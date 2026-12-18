@@ -1,0 +1,11 @@
+[package]
+name = "lapis-signer-api"
+description = "Wire contract between the lapis client and a sign backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
