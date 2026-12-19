@@ -1,6 +1,6 @@
 use gpui::{
-    App, BoxShadow, Font, FontFallbacks, Global, Hsla, Pixels, black, font, hsla, point, px, rgb,
-    white,
+    App, BoxShadow, Font, FontFallbacks, Global, Hsla, Pixels, WindowAppearance, black, font, hsla,
+    point, px, rgb, white,
 };
 
 /// The accent colour of a theme. Everything else follows from the base palette.
@@ -59,11 +59,67 @@ impl Default for ColorScheme {
     }
 }
 
+/// Whether the interface is light or dark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    Dark,
+    Light,
+}
+
+/// What decides the [`Appearance`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppearanceMode {
+    /// Whatever the system is set to, following it when it changes.
+    #[default]
+    System,
+    Dark,
+    Light,
+}
+
+impl AppearanceMode {
+    pub const ALL: &[Self] = &[Self::System, Self::Dark, Self::Light];
+
+    /// Stable identifier, for storing the choice.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|mode| mode.id() == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "跟随系统",
+            Self::Dark => "深色",
+            Self::Light => "浅色",
+        }
+    }
+
+    fn resolve(self, cx: &App) -> Appearance {
+        match self {
+            Self::Dark => Appearance::Dark,
+            Self::Light => Appearance::Light,
+            Self::System => match cx.window_appearance() {
+                WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,
+                WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,
+            },
+        }
+    }
+}
+
 /// The design tokens components read. One instance is the active theme.
 ///
-/// Surfaces are opaque and ordered from the window up. Hover, pressed and
-/// border colours are translucent white, so they work on every surface.
+/// Surfaces are opaque. Hover, pressed, border and track colours are
+/// translucent ink (white on dark, black on light), so they work on every
+/// surface and a component need not know which one it sits on.
 pub struct Theme {
+    pub mode: AppearanceMode,
+    pub appearance: Appearance,
     pub scheme: ColorScheme,
     font_family: &'static str,
     font_fallbacks: &'static [&'static str],
@@ -73,7 +129,7 @@ pub struct Theme {
     pub sidebar: Hsla,
     /// Cards and grouped content.
     pub raised: Hsla,
-    /// What floats above the page: the player bar, popovers, tooltips.
+    /// What floats above the page: menus, popovers, dialogs, tooltips.
     pub floating: Hsla,
     /// Laid over a surface under the pointer.
     pub hover: Hsla,
@@ -83,6 +139,14 @@ pub struct Theme {
     pub border_strong: Hsla,
     /// Hairline between rows.
     pub divider: Hsla,
+    /// The groove of a switch, a slider or a segmented control.
+    pub track: Hsla,
+    /// The part of a control that moves in its groove.
+    pub thumb: Hsla,
+    /// The marker of the chosen option in a segmented control.
+    pub marker: Hsla,
+    /// Dims the window behind a dialog.
+    pub scrim: Hsla,
 
     pub text: Hsla,
     pub text_secondary: Hsla,
@@ -96,6 +160,9 @@ pub struct Theme {
     /// Text and icons on `accent`.
     pub on_accent: Hsla,
     pub danger: Hsla,
+    pub success: Hsla,
+    /// Marks of audio quality.
+    pub gold: Hsla,
 
     pub radius_xs: Pixels,
     pub radius_sm: Pixels,
@@ -114,13 +181,21 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
-    pub fn dark(scheme: ColorScheme) -> Self {
+    fn new(mode: AppearanceMode, appearance: Appearance, scheme: ColorScheme) -> Self {
         let accent: Hsla = rgb(scheme.accent).into();
         let lightness = |delta: f32| Hsla {
             l: (accent.l + delta).clamp(0., 1.),
             ..accent
         };
+        let dark = appearance == Appearance::Dark;
+        // Ink of the opposite brightness, laid over surfaces at low opacity.
+        let ink = if dark { white() } else { black() };
+        let pick = |on_dark: u32, on_light: u32| -> Hsla {
+            rgb(if dark { on_dark } else { on_light }).into()
+        };
         Self {
+            mode,
+            appearance,
             scheme,
             font_family: "Segoe UI Variable Text",
             // Noto Sans SC before YaHei: YaHei has no weight between regular
@@ -133,26 +208,32 @@ impl Theme {
                 "Malgun Gothic",
             ],
 
-            window: rgb(0x101014).into(),
-            sidebar: rgb(0x16161b).into(),
-            raised: rgb(0x1c1c22).into(),
-            floating: rgb(0x24242c).into(),
-            hover: white().opacity(0.06),
-            pressed: white().opacity(0.10),
-            border: white().opacity(0.08),
-            border_strong: white().opacity(0.14),
-            divider: white().opacity(0.06),
+            window: pick(0x101014, 0xf6f6f8),
+            sidebar: pick(0x16161b, 0xececf0),
+            raised: pick(0x1c1c22, 0xffffff),
+            floating: pick(0x24242c, 0xffffff),
+            hover: ink.opacity(if dark { 0.06 } else { 0.05 }),
+            pressed: ink.opacity(if dark { 0.10 } else { 0.09 }),
+            border: ink.opacity(0.08),
+            border_strong: ink.opacity(0.14),
+            divider: ink.opacity(0.06),
+            track: ink.opacity(if dark { 0.16 } else { 0.12 }),
+            thumb: white(),
+            marker: if dark { white().opacity(0.14) } else { white() },
+            scrim: black().opacity(if dark { 0.5 } else { 0.3 }),
 
-            text: rgb(0xf3f3f6).into(),
-            text_secondary: hsla(240. / 360., 0.06, 0.70, 1.),
-            text_tertiary: hsla(240. / 360., 0.05, 0.48, 1.),
+            text: pick(0xf3f3f6, 0x18181c),
+            text_secondary: hsla(240. / 360., 0.06, if dark { 0.70 } else { 0.36 }, 1.),
+            text_tertiary: hsla(240. / 360., 0.05, if dark { 0.48 } else { 0.56 }, 1.),
 
             accent,
             accent_hover: lightness(0.06),
             accent_pressed: lightness(-0.06),
-            accent_soft: accent.opacity(0.16),
+            accent_soft: accent.opacity(if dark { 0.16 } else { 0.13 }),
             on_accent: white(),
-            danger: rgb(0xe5484d).into(),
+            danger: pick(0xe5484d, 0xd13438),
+            success: pick(0x3dd68c, 0x18a05f),
+            gold: hsla(40. / 360., 0.85, if dark { 0.62 } else { 0.38 }, 1.),
 
             radius_xs: px(4.),
             radius_sm: px(6.),
@@ -182,18 +263,26 @@ impl Theme {
         }
     }
 
+    /// Shadows are much fainter on a light surface.
+    fn shade(&self, on_dark: f32) -> Hsla {
+        black().opacity(match self.appearance {
+            Appearance::Dark => on_dark,
+            Appearance::Light => on_dark * 0.36,
+        })
+    }
+
     /// Shadow under something that floats above the page.
     pub fn shadow_floating(&self) -> Vec<BoxShadow> {
         vec![
             BoxShadow {
-                color: black().opacity(0.45),
+                color: self.shade(0.45),
                 offset: point(px(0.), px(12.)),
                 blur_radius: px(32.),
                 spread_radius: px(-4.),
                 inset: false,
             },
             BoxShadow {
-                color: black().opacity(0.30),
+                color: self.shade(0.30),
                 offset: point(px(0.), px(2.)),
                 blur_radius: px(6.),
                 spread_radius: px(0.),
@@ -205,10 +294,27 @@ impl Theme {
     /// Shadow under a card.
     pub fn shadow_raised(&self) -> Vec<BoxShadow> {
         vec![BoxShadow {
-            color: black().opacity(0.28),
+            color: self.shade(0.28),
             offset: point(px(0.), px(4.)),
             blur_radius: px(14.),
             spread_radius: px(-2.),
+            inset: false,
+        }]
+    }
+
+    /// Shadow around a thumb. It has no offset, so the thumb looks centred
+    /// in its groove. On light surfaces it is the thumb's only outline, so
+    /// it is tighter and darker there.
+    pub fn shadow_thumb(&self) -> Vec<BoxShadow> {
+        let (opacity, blur, spread) = match self.appearance {
+            Appearance::Dark => (0.16, 4., 0.),
+            Appearance::Light => (0.30, 3., 0.5),
+        };
+        vec![BoxShadow {
+            color: black().opacity(opacity),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
             inset: false,
         }]
     }
@@ -237,16 +343,43 @@ impl ActiveTheme for App {
 
 /// Switches the colour scheme and redraws every window.
 pub fn set_color_scheme(cx: &mut App, scheme: ColorScheme) {
-    install(cx, Theme::dark(scheme));
+    let mode = cx.theme().mode;
+    install(cx, mode, scheme);
     cx.refresh_windows();
 }
 
-pub(crate) fn install(cx: &mut App, theme: Theme) {
+/// Switches between light, dark and following the system, and redraws every
+/// window.
+pub fn set_appearance_mode(cx: &mut App, mode: AppearanceMode) {
+    let scheme = cx.theme().scheme;
+    install(cx, mode, scheme);
+    cx.refresh_windows();
+}
+
+/// Call when the system switched between light and dark.
+pub fn system_appearance_changed(cx: &mut App) {
+    let theme = cx.theme();
+    let (mode, scheme, current) = (theme.mode, theme.scheme, theme.appearance);
+    if mode.resolve(cx) != current {
+        install(cx, mode, scheme);
+        cx.refresh_windows();
+    }
+}
+
+pub(crate) fn install(cx: &mut App, mode: AppearanceMode, scheme: ColorScheme) {
+    let theme = Theme::new(mode, mode.resolve(cx), scheme);
     // gpui-base falls back to its own palette for what a component leaves
     // unstyled: the ink, caret and selection of text inputs, and scrollbars.
-    let colors = &mut gpui_base::Theme::global_mut(cx).tokens.colors;
+    let base = gpui_base::Theme::global_mut(cx);
+    base.appearance = match theme.appearance {
+        Appearance::Dark => gpui_base::ThemeAppearance::Dark,
+        Appearance::Light => gpui_base::ThemeAppearance::Light,
+    };
+    let colors = &mut base.tokens.colors;
     colors.background = theme.window;
     colors.foreground = theme.text;
+    colors.surface = theme.floating;
+    colors.surface_foreground = theme.text;
     colors.muted_foreground = theme.text_tertiary;
     colors.border = theme.border;
     colors.input = theme.border;

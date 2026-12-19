@@ -1,8 +1,9 @@
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement, RenderOnce,
+    SharedString, StyleRefinement, Window, div, prelude::*, px, relative,
 };
-use gpui_base::spring;
+use gpui_base::slider::SliderState;
+use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, spring};
 
 use crate::{
     ActiveTheme, Badge, BadgeTone, ButtonVariant, ComponentMeta, ComponentUse, Cover, IconButton,
@@ -13,47 +14,95 @@ static META: ComponentMeta = component_meta!("PlayerBar");
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// The bar that floats over the bottom of the window: what is playing, the
-/// transport controls, and where playback is.
+/// What happens when the queue runs out or a track ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Repeat {
+    #[default]
+    Off,
+    /// Start the queue over.
+    All,
+    /// Play the same track again.
+    One,
+}
+
+impl Repeat {
+    /// The mode the repeat button switches to.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
+}
+
+/// Height of the hit area of the seek line; the line itself is thinner.
+const SEEK_HIT: f32 = 14.;
+const SEEK_GROUP: &str = "player-bar-seek";
+
+/// The bar along the bottom of the page: what is playing, the transport
+/// controls, and where playback is.
+///
+/// The position is a slider state the owner creates with a range of 0 to 1
+/// and keeps in step with the player; dragging it is how the user seeks.
 #[derive(IntoElement)]
 pub struct PlayerBar {
     id: ElementId,
+    seek: Entity<SliderState>,
+    seeking: bool,
     cover: u64,
     title: SharedString,
     artists: SharedString,
     quality: Option<SharedString>,
     playing: bool,
     liked: bool,
-    progress: f32,
+    shuffle: bool,
+    repeat: Repeat,
     elapsed: SharedString,
     duration: SharedString,
+    tools: Vec<AnyElement>,
     on_play_pause: Option<ClickHandler>,
     on_like: Option<ClickHandler>,
     on_previous: Option<ClickHandler>,
     on_next: Option<ClickHandler>,
+    on_shuffle: Option<ClickHandler>,
+    on_repeat: Option<ClickHandler>,
     usage: ComponentUse,
 }
 
 impl PlayerBar {
     #[track_caller]
-    pub fn new(id: impl Into<ElementId>) -> Self {
+    pub fn new(id: impl Into<ElementId>, seek: &Entity<SliderState>) -> Self {
         Self {
             id: id.into(),
+            seek: seek.clone(),
+            seeking: false,
             cover: 0,
             title: SharedString::default(),
             artists: SharedString::default(),
             quality: None,
             playing: false,
             liked: false,
-            progress: 0.,
+            shuffle: false,
+            repeat: Repeat::default(),
             elapsed: SharedString::default(),
             duration: SharedString::default(),
+            tools: Vec::new(),
             on_play_pause: None,
             on_like: None,
             on_previous: None,
             on_next: None,
+            on_shuffle: None,
+            on_repeat: None,
             usage: ComponentUse::new(&META),
         }
+    }
+
+    /// The user is dragging the seek line: it stays thick and follows the
+    /// pointer exactly.
+    pub fn seeking(mut self, seeking: bool) -> Self {
+        self.seeking = seeking;
+        self
     }
 
     /// Seed of the placeholder artwork.
@@ -88,16 +137,30 @@ impl PlayerBar {
         self
     }
 
-    /// Position in the track, from 0 to 1, with both times already formatted.
-    pub fn position(
+    pub fn shuffle(mut self, shuffle: bool) -> Self {
+        self.shuffle = shuffle;
+        self
+    }
+
+    pub fn repeat(mut self, repeat: Repeat) -> Self {
+        self.repeat = repeat;
+        self
+    }
+
+    /// Both times already formatted, such as `0:47` and `3:45`.
+    pub fn times(
         mut self,
-        progress: f32,
         elapsed: impl Into<SharedString>,
         duration: impl Into<SharedString>,
     ) -> Self {
-        self.progress = progress.clamp(0., 1.);
         self.elapsed = elapsed.into();
         self.duration = duration.into();
+        self
+    }
+
+    /// Adds a control after the times: volume, queue and the like.
+    pub fn tool(mut self, tool: impl IntoElement) -> Self {
+        self.tools.push(tool.into_any_element());
         self
     }
 
@@ -132,19 +195,116 @@ impl PlayerBar {
         self.on_next = Some(Box::new(handler));
         self
     }
+
+    pub fn on_shuffle(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_shuffle = Some(Box::new(handler));
+        self
+    }
+
+    pub fn on_repeat(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_repeat = Some(Box::new(handler));
+        self
+    }
+}
+
+fn with_handler(button: IconButton, handler: Option<ClickHandler>) -> IconButton {
+    match handler {
+        Some(handler) => button.on_click(handler),
+        None => button,
+    }
 }
 
 impl RenderOnce for PlayerBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The line follows changes of position instead of jumping.
-        let progress = spring(
-            (self.id.clone(), "progress"),
-            self.progress,
-            motion::quick(),
-            window,
-            cx,
-        );
+        let position = self.seek.read(cx).percentage().end;
+        // Playback glides the line along; a drag moves it at once.
+        let shown = if self.seeking {
+            position
+        } else {
+            spring(
+                (self.id.clone(), "position"),
+                position,
+                motion::quick(),
+                window,
+                cx,
+            )
+        };
         let theme = cx.theme();
+
+        // The line is 2px at rest and grows under the pointer or while dragged.
+        let seeking = self.seeking;
+        let line_top = |thick: bool| px((SEEK_HIT - if thick { 4. } else { 2. }) / 2.);
+        let line_height = |thick: bool| px(if thick { 4. } else { 2. });
+        let thick = move |style: StyleRefinement| style.top(line_top(true)).h(line_height(true));
+        let rail_color = theme.track;
+        let seek_line = gpui_base::Slider::new(&self.seek)
+            .absolute()
+            .top(px(-SEEK_HIT / 2.))
+            .left_0()
+            .w_full()
+            .h(px(SEEK_HIT))
+            .child(
+                SliderTrack::new(&self.seek)
+                    .group(SEEK_GROUP)
+                    // Its upper half lies over the page: what is there must
+                    // not react to the pointer, but still scrolls.
+                    .block_mouse_except_scroll()
+                    .relative()
+                    .size_full()
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w_full()
+                            .top(line_top(seeking))
+                            .h(line_height(seeking))
+                            .bg(if seeking { rail_color } else { theme.divider })
+                            .group_hover(SEEK_GROUP, move |style| thick(style).bg(rail_color)),
+                    )
+                    .child(
+                        // Spans the whole track: the slider maps the pointer
+                        // onto its bounds.
+                        SliderIndicator::new(&self.seek)
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right(relative(1. - shown))
+                                    .top(line_top(seeking))
+                                    .h(line_height(seeking))
+                                    .bg(theme.accent)
+                                    .group_hover(SEEK_GROUP, thick),
+                            ),
+                    )
+                    .child(
+                        SliderThumb::new(&self.seek)
+                            .absolute()
+                            .top(px((SEEK_HIT - 12.) / 2.))
+                            .left(relative(shown))
+                            .ml(px(-6.))
+                            .size(px(12.))
+                            .child(
+                                div()
+                                    .size_full()
+                                    .rounded_full()
+                                    .bg(theme.thumb)
+                                    .shadow(theme.shadow_thumb())
+                                    .opacity(if seeking { 1. } else { 0. })
+                                    .group_hover(SEEK_GROUP, |style| style.opacity(1.)),
+                            ),
+                    ),
+            );
 
         let mut like = IconButton::new(
             "like",
@@ -160,25 +320,6 @@ impl RenderOnce for PlayerBar {
         if self.liked {
             like = like.color(theme.accent);
         }
-        if let Some(on_like) = self.on_like {
-            like = like.on_click(on_like);
-        }
-
-        let mut play_pause = IconButton::new(
-            "play-pause",
-            if self.playing {
-                IconName::PauseFilled
-            } else {
-                IconName::PlayFilled
-            },
-        )
-        .variant(ButtonVariant::Primary)
-        .size(px(40.))
-        .icon_size(px(17.))
-        .tooltip(if self.playing { "暂停" } else { "播放" });
-        if let Some(on_play_pause) = self.on_play_pause {
-            play_pause = play_pause.on_click(on_play_pause);
-        }
 
         let now_playing = div()
             .flex_1()
@@ -186,7 +327,7 @@ impl RenderOnce for PlayerBar {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(Cover::new(self.cover, px(44.)).radius(px(22.)))
+            .child(Cover::new(self.cover, px(48.)))
             .child(
                 div()
                     .min_w_0()
@@ -208,7 +349,7 @@ impl RenderOnce for PlayerBar {
                                 self.quality
                                     .map(|quality| Badge::new(quality).tone(BadgeTone::Gold)),
                             )
-                            .child(like),
+                            .child(with_handler(like, self.on_like)),
                     )
                     .child(
                         div()
@@ -219,38 +360,67 @@ impl RenderOnce for PlayerBar {
                     ),
             );
 
-        let mut previous = IconButton::new("previous", IconName::SkipBackFilled)
-            .icon_size(px(17.))
-            .color(theme.text)
-            .tooltip("上一首");
-        if let Some(on_previous) = self.on_previous {
-            previous = previous.on_click(on_previous);
+        let mut shuffle = IconButton::new("shuffle", IconName::Shuffle)
+            .icon_size(px(15.))
+            .tooltip(if self.shuffle {
+                "关闭随机播放"
+            } else {
+                "随机播放"
+            });
+        if self.shuffle {
+            shuffle = shuffle.color(theme.accent);
         }
-        let mut next = IconButton::new("next", IconName::SkipForwardFilled)
-            .icon_size(px(17.))
-            .color(theme.text)
-            .tooltip("下一首");
-        if let Some(on_next) = self.on_next {
-            next = next.on_click(on_next);
+        let mut repeat = IconButton::new(
+            "repeat",
+            if self.repeat == Repeat::One {
+                IconName::RepeatOne
+            } else {
+                IconName::Repeat
+            },
+        )
+        .icon_size(px(15.))
+        .tooltip(match self.repeat {
+            Repeat::Off => "循环播放",
+            Repeat::All => "列表循环",
+            Repeat::One => "单曲循环",
+        });
+        if self.repeat != Repeat::Off {
+            repeat = repeat.color(theme.accent);
         }
+        let play_pause = IconButton::new(
+            "play-pause",
+            if self.playing {
+                IconName::PauseFilled
+            } else {
+                IconName::PlayFilled
+            },
+        )
+        .variant(ButtonVariant::Primary)
+        .size(px(40.))
+        .icon_size(px(17.))
+        .tooltip(if self.playing { "暂停" } else { "播放" });
+        let skip = |id: &'static str, icon: IconName, tooltip: &'static str| {
+            IconButton::new(id, icon)
+                .icon_size(px(17.))
+                .color(theme.text)
+                .tooltip(tooltip)
+        };
         let transport = div()
             .flex_none()
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(
-                IconButton::new("shuffle", IconName::Shuffle)
-                    .icon_size(px(15.))
-                    .tooltip("随机播放"),
-            )
-            .child(previous)
-            .child(play_pause)
-            .child(next)
-            .child(
-                IconButton::new("repeat", IconName::Repeat)
-                    .icon_size(px(15.))
-                    .tooltip("循环"),
-            );
+            .child(with_handler(shuffle, self.on_shuffle))
+            .child(with_handler(
+                skip("previous", IconName::SkipBackFilled, "上一首"),
+                self.on_previous,
+            ))
+            .child(with_handler(play_pause, self.on_play_pause))
+            .child(with_handler(
+                skip("next", IconName::SkipForwardFilled, "下一首"),
+                self.on_next,
+            ))
+            .child(with_handler(repeat, self.on_repeat));
 
         let tools = div()
             .flex_1()
@@ -267,66 +437,30 @@ impl RenderOnce for PlayerBar {
                     .text_color(theme.text_secondary)
                     .child(format!("{} / {}", self.elapsed, self.duration)),
             )
-            .child(
-                IconButton::new("volume", IconName::Volume2)
-                    .icon_size(px(16.))
-                    .tooltip("音量"),
-            )
-            .child(
-                IconButton::new("queue", IconName::ListMusic)
-                    .icon_size(px(16.))
-                    .tooltip("播放队列"),
-            )
-            .child(
-                IconButton::new("expand", IconName::ChevronUp)
-                    .icon_size(px(17.))
-                    .tooltip("展开播放页"),
-            );
+            .children(self.tools);
 
         let bar = div()
             .id(self.id)
-            // It floats over the page: what is under it must not react.
-            .occlude()
             .relative()
+            .flex_none()
             .w_full()
-            .max_w(px(920.))
-            .h(px(64.))
-            .px(px(10.))
+            .h(px(72.))
+            .px(px(20.))
             .flex()
             .items_center()
             .gap(px(16.))
-            .rounded_full()
-            .bg(theme.floating)
-            .border_1()
-            .border_color(theme.border_strong)
-            .shadow(theme.shadow_floating())
+            .bg(theme.raised)
             .text_size(theme.text_body)
             .text_color(theme.text)
-            // The progress line runs along the straight part of the top edge.
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-1.))
-                    .left(px(32.))
-                    .right(px(32.))
-                    .h(px(2.))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(progress))
-                            .rounded_full()
-                            .bg(theme.accent)
-                            .shadow(theme.glow()),
-                    ),
-            )
             .child(now_playing)
             .child(transport)
-            .child(tools);
+            .child(tools)
+            // Last, so it is above the controls where they overlap its hit area.
+            .child(seek_line);
 
         let (playing, liked, title) = (self.playing, self.liked, self.title);
-        let fraction = self.progress;
         self.usage
-            .props(|| format!("playing={playing} liked={liked} progress={fraction:.2}"))
+            .props(|| format!("playing={playing} liked={liked} position={position:.2}"))
             .text(|| title)
             .tag(bar)
     }

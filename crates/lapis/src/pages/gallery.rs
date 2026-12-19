@@ -199,7 +199,6 @@ impl Render for GalleryPage {
                 }),
             ));
 
-        let theme = cx.theme();
         let surfaces = card("表面", "从窗口往上一层比一层亮", cx).child(
             row()
                 .child(swatch(theme.window, "window", cx))
@@ -256,7 +255,6 @@ impl Render for GalleryPage {
         let buttons = card("Button", "主要、次要、幽灵；带图标、选中、禁用", cx).child(
             row()
                 .child(
-                    Button::new("primary", "主要")
                         .variant(ButtonVariant::Primary)
                         .on_click(Self::set(cx, count)),
                 )
@@ -285,10 +283,7 @@ impl Render for GalleryPage {
                         .disabled(true),
                 )
                 .child(
-                    div()
                         .text_color(cx.theme().text_secondary)
-                        .child(format!("点了 {} 次", self.clicks)),
-                ),
         );
 
         let icon_buttons = card("IconButton", "悬停显示说明", cx).child(
@@ -318,16 +313,9 @@ impl Render for GalleryPage {
                 ),
         );
 
-        let this = cx.entity().downgrade();
         let toggles = card("Toggle", "拇指用弹簧滑动，底色渐变", cx).child(
             row()
                 .child(
-                    Toggle::new("live", self.toggle).on_change(move |next, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.toggle = next;
-                            cx.notify();
-                        });
-                    }),
                 )
                 .child(
                     div()

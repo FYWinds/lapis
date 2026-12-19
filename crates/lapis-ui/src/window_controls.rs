@@ -1,6 +1,6 @@
 use gpui::{
-    App, Hsla, IntoElement, RenderOnce, Window, WindowControlArea, div, prelude::*, px, rgb, svg,
-    white,
+    App, Global, Hsla, IntoElement, Pixels, RenderOnce, Window, WindowControlArea, WindowId, div,
+    prelude::*, px, rgb, svg, white,
 };
 
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, IconName, component_meta};
@@ -12,55 +12,68 @@ static META: ComponentMeta = component_meta!("WindowControls");
 /// which one it is, which also gives the maximise button its snap layouts.
 #[derive(IntoElement)]
 pub struct WindowControls {
+    height: Pixels,
     usage: ComponentUse,
 }
 
 impl WindowControls {
-    // No `Default`: the constructor records where it is called from.
-    #[expect(clippy::new_without_default)]
+    /// `height` is that of the title bar, so the icons sit on its centre line.
     #[track_caller]
-    pub fn new() -> Self {
+    pub fn new(height: Pixels) -> Self {
         Self {
+            height,
             usage: ComponentUse::new(&META),
         }
     }
 }
 
-fn caption(
+struct Caption {
     name: &'static str,
     area: WindowControlArea,
     icon: IconName,
-    ink: Hsla,
     hover: Hsla,
     hover_ink: Hsla,
-) -> impl IntoElement {
-    // No click handler: consuming the press would cancel the system's action.
-    div()
-        .id(name)
-        .group(name)
-        .flex_none()
-        .w(px(46.))
-        .h(px(34.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .hover(move |style| style.bg(hover))
-        .active(move |style| style.bg(hover.opacity(0.8)))
-        .occlude()
-        .window_control_area(area)
-        .child(
-            svg()
-                .path(icon.path())
-                .size(px(14.))
-                .text_color(ink)
-                .group_hover(name, move |style| style.text_color(hover_ink)),
-        )
+}
+
+impl Caption {
+    fn render(self, height: Pixels, ink: Hsla) -> impl IntoElement {
+        let (hover, hover_ink) = (self.hover, self.hover_ink);
+        // No click handler: consuming the press would cancel the system's action.
+        div()
+            .id(self.name)
+            .group(self.name)
+            .flex_none()
+            .w(px(46.))
+            .h(height)
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(hover.opacity(0.8)))
+            // Hides the drag area underneath from the pointer.
+            .occlude()
+            .window_control_area(self.area)
+            .child(
+                svg()
+                    .path(self.icon.path())
+                    .size(px(14.))
+                    .text_color(ink)
+                    .group_hover(self.name, move |style| style.text_color(hover_ink)),
+            )
+    }
 }
 
 impl RenderOnce for WindowControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (ink, hover, text) = (theme.text_secondary, theme.hover, theme.text);
+        let caption = |name, area, icon| Caption {
+            name,
+            area,
+            icon,
+            hover,
+            hover_ink: text,
+        };
         let maximize = if window.is_maximized() {
             IconName::Copy
         } else {
@@ -69,30 +82,68 @@ impl RenderOnce for WindowControls {
         let controls = div()
             .flex_none()
             .flex()
-            .child(caption(
-                "window-minimize",
-                WindowControlArea::Min,
-                IconName::Minus,
-                ink,
-                hover,
-                text,
-            ))
-            .child(caption(
-                "window-maximize",
-                WindowControlArea::Max,
-                maximize,
-                ink,
-                hover,
-                text,
-            ))
-            .child(caption(
-                "window-close",
-                WindowControlArea::Close,
-                IconName::X,
-                ink,
-                rgb(0xe81123).into(),
-                white(),
-            ));
+            .child(
+                caption("window-minimize", WindowControlArea::Min, IconName::Minus)
+                    .render(self.height, ink),
+            )
+            .child(
+                caption("window-maximize", WindowControlArea::Max, maximize)
+                    .render(self.height, ink),
+            )
+            .child(
+                Caption {
+                    hover: rgb(0xe81123).into(),
+                    hover_ink: white(),
+                    ..caption("window-close", WindowControlArea::Close, IconName::X)
+                }
+                .render(self.height, ink),
+            );
         self.usage.tag(controls)
     }
+}
+
+/// The window that draws its own title bar, and how tall the bar is.
+struct OwnTitleBar {
+    window: WindowId,
+    height: Pixels,
+}
+
+impl Global for OwnTitleBar {}
+
+/// Call from a window that draws its own title bar. What covers the whole
+/// window, such as the scrim of a dialog, then keeps the bar usable: the
+/// window can still be moved, minimised and closed.
+pub fn set_title_bar(window: &Window, height: Pixels, cx: &mut App) {
+    cx.set_global(OwnTitleBar {
+        window: window.window_handle().window_id(),
+        height,
+    });
+}
+
+/// The drag area and the window buttons again, to lay over a layer that
+/// covers the title bar. Nothing for a window with the system's title bar.
+pub(crate) fn title_bar_overlay(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
+    let bar = cx.try_global::<OwnTitleBar>()?;
+    (bar.window == window.window_handle().window_id()).then(|| {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(bar.height)
+            .child(
+                div()
+                    .id("title-bar-drag")
+                    .absolute()
+                    .inset_0()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .child(WindowControls::new(bar.height)),
+            )
+    })
 }

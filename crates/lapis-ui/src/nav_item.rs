@@ -1,5 +1,5 @@
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div,
     prelude::*, px,
 };
 
@@ -7,9 +7,16 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_
 
 static META: ComponentMeta = component_meta!("NavItem");
 
+/// Items do not nest, so one name serves every item.
+const GROUP: &str = "nav-item";
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// An entry of the sidebar that switches the page.
+///
+/// Stack items without a gap: each one is a pixel taller on both sides than
+/// its highlight, so the pointer is never between two items while the
+/// highlights still stand apart.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -21,6 +28,9 @@ pub struct NavItem {
 }
 
 impl NavItem {
+    /// Height of an item, the pixel above and below its highlight included.
+    pub const HEIGHT: f32 = 38.;
+
     #[track_caller]
     pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
         Self {
@@ -50,26 +60,48 @@ impl NavItem {
 impl RenderOnce for NavItem {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let selected_background = theme.accent_soft;
         // A selected item keeps its tint under the pointer.
-        let (hover, pressed) = if self.selected {
-            (selected_background, theme.accent.opacity(0.22))
+        let (rest, hover, pressed) = if self.selected {
+            (
+                Some(theme.accent_soft),
+                theme.accent_soft,
+                theme.accent.opacity(0.22),
+            )
         } else {
-            (theme.hover, theme.pressed)
-        };
-        let icon_color = if self.selected {
-            theme.accent
-        } else {
-            theme.text_secondary
+            (None, theme.hover, theme.pressed)
         };
 
-        let mut item = gpui_base::Button::new(self.id)
-            .w_full()
-            .h(px(36.))
+        let highlight = div()
+            .id("highlight")
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .px(px(10.))
+            .flex()
+            .items_center()
             .gap(px(10.))
-            .justify_start()
             .rounded(theme.radius_md)
+            .when_some(rest, |highlight, color| highlight.bg(color))
+            .group_hover(GROUP, move |style| style.bg(hover))
+            .group_active(GROUP, move |style| style.bg(pressed))
+            .child(Icon::new(self.icon).size(px(17.)).color(if self.selected {
+                theme.accent
+            } else {
+                theme.text_secondary
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(self.label.clone()),
+            );
+
+        let mut item = gpui_base::Button::new(self.id)
+            .group(GROUP)
+            .w_full()
+            .h(px(Self::HEIGHT))
+            .py(px(1.))
             .text_size(theme.text_body)
             .text_color(if self.selected {
                 theme.text
@@ -77,12 +109,8 @@ impl RenderOnce for NavItem {
                 theme.text_secondary
             })
             .when(self.selected, |item| item.font_weight(FontWeight::MEDIUM))
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
             .selected(self.selected)
-            .styles(move |styles| styles.selected(move |style| style.bg(selected_background)))
-            .child(Icon::new(self.icon).size(px(17.)).color(icon_color))
-            .child(self.label.clone());
+            .child(highlight);
         if let Some(on_click) = self.on_click {
             item = item.on_click(on_click);
         }

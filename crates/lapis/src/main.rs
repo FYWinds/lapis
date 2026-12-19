@@ -5,6 +5,7 @@ mod pages;
 mod player;
 mod route;
 mod shell;
+mod sidebar;
 
 use gpui::{App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use gpui_base::Root;
@@ -16,7 +17,11 @@ fn main() {
     gpui_platform::application()
         .with_assets(lapis_ui::Assets)
         .run(|cx: &mut App| {
-            lapis_ui::init(cx, lapis_ui::ColorScheme::default());
+            lapis_ui::init(
+                cx,
+                lapis_ui::AppearanceMode::default(),
+                lapis_ui::ColorScheme::default(),
+            );
             install_experiments(cx);
 
             cx.on_window_closed(|cx, _| {
@@ -41,6 +46,9 @@ fn main() {
             let window = cx.open_window(options, move |window, cx| {
                 #[cfg(feature = "devtools")]
                 lapis_devtools::attach_main_window(window, cx);
+                window
+                    .observe_window_appearance(|_, cx| lapis_ui::system_appearance_changed(cx))
+                    .detach();
                 let shell = cx.new(|cx| Shell::new(route, window, cx));
                 cx.new(|cx| Root::new(shell, window, cx))
             });

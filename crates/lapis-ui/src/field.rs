@@ -3,7 +3,7 @@
 
 use gpui::{
     App, ElementId, Entity, Focusable, IntoElement, MouseButton, RenderOnce, SharedString, Window,
-    div, prelude::*, px, relative, transparent_black, white,
+    div, prelude::*, px, relative, transparent_black,
 };
 use gpui_base::input::InputState;
 use gpui_base::slider::SliderState;
@@ -64,6 +64,8 @@ impl RenderOnce for SearchField {
             .styles(move |styles| styles.focused(move |style| style.border_color(accent)))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 state.update(cx, |state, cx| state.focus(window, cx));
+                // Keeps a focusable ancestor from taking the focus back.
+                window.prevent_default();
             })
             .child(
                 Icon::new(IconName::Search)
@@ -118,7 +120,7 @@ impl RenderOnce for Slider {
                 SliderTrack::new(&self.state)
                     .relative()
                     .size_full()
-                    .child(rail().rounded_full().bg(white().opacity(0.14)))
+                    .child(rail().rounded_full().bg(theme.track))
                     .child(
                         SliderIndicator::new(&self.state)
                             .absolute()
@@ -145,8 +147,8 @@ impl RenderOnce for Slider {
                             .ml(px(-6.))
                             .size(px(12.))
                             .rounded_full()
-                            .bg(white())
-                            .shadow_sm(),
+                            .bg(theme.thumb)
+                            .shadow(theme.shadow_thumb()),
                     ),
             );
         self.usage

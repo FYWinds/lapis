@@ -1,18 +1,19 @@
+use std::collections::HashSet;
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, IntoElement, Render, UniformListScrollHandle, Window,
-    div, prelude::*, px, uniform_list,
+    ClipboardItem, Context, Entity, FontWeight, IntoElement, Render, UniformListScrollHandle,
+    Window, div, prelude::*, px, uniform_list,
 };
 use gpui_base::Scrollbar;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Cover, IconButton, IconName,
-    TrackRow, component_meta,
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover,
+    DropdownMenu, IconButton, IconName, Menu, MenuItem, Toast, ToastTone, TrackRow, component_meta,
+    toast,
 };
 
 use crate::fixtures::{self, Playlist};
 use crate::player::FakePlayer;
-use crate::shell::PLAYER_BAR_CLEARANCE;
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 static HEADER: ComponentMeta = component_meta!("PlaylistHeader");
@@ -22,6 +23,8 @@ pub struct PlaylistPage {
     playlist: usize,
     player: Entity<FakePlayer>,
     selected: Option<usize>,
+    /// The playlists the user marked as collected, for as long as the window lives.
+    collected: HashSet<usize>,
     scroll: UniformListScrollHandle,
 }
 
@@ -33,6 +36,7 @@ impl PlaylistPage {
             playlist: 0,
             player,
             selected: None,
+            collected: HashSet::new(),
             scroll: UniformListScrollHandle::new(),
         }
     }
@@ -60,6 +64,54 @@ impl PlaylistPage {
             (hours, minutes) => format!("{hours} 小时 {minutes} 分钟"),
         };
         let index = self.playlist;
+        let collected = self.collected.contains(&index);
+
+        let mut collect = IconButton::new(
+            "collect",
+            if collected {
+                IconName::HeartFilled
+            } else {
+                IconName::Heart
+            },
+        )
+        .tooltip(if collected { "取消收藏" } else { "收藏" })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let message = if this.collected.remove(&index) {
+                Toast::new("已取消收藏")
+            } else {
+                this.collected.insert(index);
+                Toast::new("已收藏").tone(ToastTone::Success)
+            };
+            toast(cx, message.description(this.data().title.clone()));
+            cx.notify();
+        }));
+        if collected {
+            collect = collect.color(theme.accent);
+        }
+
+        let player = self.player.downgrade();
+        let more =
+            DropdownMenu::new(
+                "more",
+                IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+                move |_, _| {
+                    let player = player.clone();
+                    let title = playlist.title.clone();
+                    Menu::new()
+                        .item(MenuItem::new("播放全部").icon(IconName::Play).on_select(
+                            move |_, cx| {
+                                let _ = player.update(cx, |player, cx| player.play(index, 0, cx));
+                            },
+                        ))
+                        .separator()
+                        .item(MenuItem::new("复制歌单名").icon(IconName::Copy).on_select(
+                            move |_, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(title.to_string()));
+                                toast(cx, Toast::new("已复制歌单名"));
+                            },
+                        ))
+                },
+            );
 
         let actions = div()
             .flex()
@@ -75,10 +127,16 @@ impl PlaylistPage {
                             .update(cx, |player, cx| player.play(index, 0, cx));
                     })),
             )
-            .child(Button::new("shuffle-all", "随机播放").icon(IconName::Shuffle))
-            .child(IconButton::new("like-playlist", IconName::Heart).tooltip("收藏"))
-            .child(IconButton::new("download-playlist", IconName::Download).tooltip("下载"))
-            .child(IconButton::new("more", IconName::Ellipsis).tooltip("更多"));
+            .child(
+                Button::new("shuffle-all", "随机播放")
+                    .icon(IconName::Shuffle)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.player
+                            .update(cx, |player, cx| player.play_shuffled(index, cx));
+                    })),
+            )
+            .child(collect)
+            .child(more);
 
         let header = div()
             .flex_none()
@@ -136,29 +194,24 @@ impl PlaylistPage {
 
 impl Render for PlaylistPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.data().tracks.len();
-        // Empty rows at the end keep the last tracks clear of the player bar.
-        let clearance = (PLAYER_BAR_CLEARANCE / f32::from(TrackRow::height(cx))).ceil() as usize;
-
         let rows = uniform_list(
             "tracks",
-            count + clearance,
+            self.data().tracks.len(),
             cx.processor(move |this, range: Range<usize>, _, cx| {
-                let height = TrackRow::height(cx);
                 let (playlist, player) = (this.playlist, this.player.read(cx));
                 let playing = (player.playlist == playlist).then_some(player.track);
                 range
-                    .map(|index| -> AnyElement {
-                        let Some(track) = this.data().tracks.get(index) else {
-                            return div().h(height).into_any_element();
-                        };
-                        TrackRow::new(index, index)
+                    .map(|index| {
+                        let track = &this.data().tracks[index];
+                        let menu_open = ContextMenu::is_open(("track-menu", index), cx);
+                        let row = TrackRow::new(index, index)
                             .cover(track.cover)
                             .title(track.title.clone())
                             .artists(track.artists.clone())
                             .album(track.album.clone())
                             .duration(track.duration.clone())
-                            .selected(this.selected == Some(index))
+                            // The row its menu belongs to looks held.
+                            .selected(this.selected == Some(index) || menu_open)
                             .playing(playing == Some(index))
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                                 this.selected = Some(index);
@@ -167,8 +220,45 @@ impl Render for PlaylistPage {
                                         .update(cx, |player, cx| player.play(playlist, index, cx));
                                 }
                                 cx.notify();
-                            }))
-                            .into_any_element()
+                            }));
+                        let player = this.player.downgrade();
+                        ContextMenu::new(("track-menu", index), row, move |_, _| {
+                            let (play, queue) = (player.clone(), player.clone());
+                            Menu::new()
+                                .item(MenuItem::new("播放").icon(IconName::Play).on_select(
+                                    move |_, cx| {
+                                        let _ = play.update(cx, |player, cx| {
+                                            player.play(playlist, index, cx);
+                                        });
+                                    },
+                                ))
+                                .item(
+                                    MenuItem::new("下一首播放")
+                                        .icon(IconName::ListStart)
+                                        .on_select(move |_, cx| {
+                                            let _ = queue.update(cx, |player, cx| {
+                                                player.queue_next(playlist, index, cx);
+                                            });
+                                            toast(
+                                                cx,
+                                                Toast::new("下一首播放")
+                                                    .icon(IconName::ListStart)
+                                                    .description(track.title.clone()),
+                                            );
+                                        }),
+                                )
+                                .separator()
+                                .item(
+                                    MenuItem::new("复制歌名和歌手")
+                                        .icon(IconName::Copy)
+                                        .on_select(move |_, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                format!("{} - {}", track.title, track.artists),
+                                            ));
+                                            toast(cx, Toast::new("已复制"));
+                                        }),
+                                )
+                        })
                     })
                     .collect::<Vec<_>>()
             }),

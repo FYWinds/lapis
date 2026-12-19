@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, AssetSource, Hsla, IntoElement, Pixels, RenderOnce, SharedString, Window, prelude::*, px,
-    svg,
+    App, AssetSource, Hsla, IntoElement, Pixels, RenderOnce, SharedString, Transformation, Window,
+    prelude::*, px, radians, svg,
 };
 
 macro_rules! icons {
@@ -39,6 +39,8 @@ icons! {
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     ChevronUp => "chevron-up",
+    CircleAlert => "circle-alert",
+    CircleCheck => "circle-check",
     CircleUser => "circle-user",
     Clock => "clock",
     Compass => "compass",
@@ -53,8 +55,11 @@ icons! {
     Info => "info",
     LayoutGrid => "layout-grid",
     Library => "library",
+    Link => "link",
     List => "list",
     ListMusic => "list-music",
+    ListPlus => "list-plus",
+    ListStart => "list-start",
     Maximize => "maximize-2",
     Mic => "mic",
     MicVocal => "mic-vocal",
@@ -65,6 +70,7 @@ icons! {
     PanelLeft => "panel-left",
     Pause => "pause",
     PauseFilled => "pause-filled",
+    Pencil => "pencil",
     Play => "play",
     PlayFilled => "play-filled",
     Plus => "plus",
@@ -82,6 +88,7 @@ icons! {
     Sparkles => "sparkles",
     Square => "square",
     Sun => "sun",
+    Trash => "trash-2",
     User => "user",
     Volume1 => "volume-1",
     Volume2 => "volume-2",
@@ -116,6 +123,7 @@ pub struct Icon {
     name: IconName,
     size: Pixels,
     color: Option<Hsla>,
+    turn: f32,
 }
 
 impl Icon {
@@ -124,6 +132,7 @@ impl Icon {
             name,
             size: px(16.),
             color: None,
+            turn: 0.,
         }
     }
 
@@ -134,6 +143,12 @@ impl Icon {
 
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Turns the drawing clockwise by this fraction of a full turn.
+    pub fn turn(mut self, turn: f32) -> Self {
+        self.turn = turn;
         self
     }
 }
@@ -147,5 +162,10 @@ impl RenderOnce for Icon {
             .flex_none()
             .size(self.size)
             .text_color(color)
+            .when(self.turn != 0., |icon| {
+                icon.with_transformation(Transformation::rotate(radians(
+                    self.turn * std::f32::consts::TAU,
+                )))
+            })
     }
 }

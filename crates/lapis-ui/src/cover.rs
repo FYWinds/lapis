@@ -99,7 +99,7 @@ impl RenderOnce for Badge {
         let ink = match self.tone {
             BadgeTone::Neutral => theme.text_secondary,
             BadgeTone::Accent => theme.accent,
-            BadgeTone::Gold => hsla(42. / 360., 0.85, 0.62, 1.),
+            BadgeTone::Gold => theme.gold,
         };
         div()
             .flex_none()

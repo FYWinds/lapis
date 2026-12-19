@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    relative, white,
+    relative,
 };
 use gpui_base::spring;
 
@@ -108,8 +108,8 @@ impl RenderOnce for Segmented {
                             .w(relative(1. / count))
                             .left(relative(position / count))
                             .rounded_full()
-                            .bg(white().opacity(0.14))
-                            .shadow_sm(),
+                            .bg(theme.marker)
+                            .shadow(theme.shadow_thumb()),
                     )
                     .children(segments),
             );

@@ -17,6 +17,8 @@ pub struct DevState {
     pub maximized: bool,
     /// The colour scheme that was chosen.
     pub scheme: Option<String>,
+    /// Light, dark or following the system.
+    pub appearance: Option<String>,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
 }
@@ -58,6 +60,7 @@ mod tests {
             window: Some([120., 80., 1180., 760.]),
             maximized: true,
             scheme: Some("azure".into()),
+            appearance: Some("light".into()),
             flags: BTreeMap::from([("component-outlines".into(), true)]),
         };
         state.save(&path).unwrap();

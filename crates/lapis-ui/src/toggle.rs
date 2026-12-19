@@ -1,4 +1,4 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px, white};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px};
 use gpui_base::{Switch, SwitchThumb, SwitchTrack, spring, transition};
 
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
@@ -38,7 +38,8 @@ impl RenderOnce for Toggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let theme = cx.theme();
-        let (on, off) = (theme.accent, white().opacity(0.16));
+        let (on, off) = (theme.accent, theme.track);
+        let (thumb, thumb_shadow) = (theme.thumb, theme.shadow_thumb());
 
         // The thumb travels the track's inner width minus its own.
         let offset = spring(
@@ -67,8 +68,8 @@ impl RenderOnce for Toggle {
                 SwitchThumb::new(checked)
                     .size(px(18.))
                     .rounded_full()
-                    .bg(white())
-                    .shadow_sm()
+                    .bg(thumb)
+                    .shadow(thumb_shadow)
                     .ml(px(offset)),
             );
         let mut switch = Switch::new(self.id)

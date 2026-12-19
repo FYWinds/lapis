@@ -17,6 +17,8 @@ pub enum ButtonVariant {
     Primary,
     /// No surface until hovered.
     Ghost,
+    /// An action that destroys something.
+    Danger,
 }
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -33,6 +35,14 @@ fn palette(variant: ButtonVariant, cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
             theme.on_accent,
         ),
         ButtonVariant::Ghost => (transparent_black(), theme.hover, theme.pressed, theme.text),
+        ButtonVariant::Danger => {
+            let danger = theme.danger;
+            let shade = |delta: f32| Hsla {
+                l: (danger.l + delta).clamp(0., 1.),
+                ..danger
+            };
+            (danger, shade(0.06), shade(-0.06), theme.on_accent)
+        }
     }
 }
 
@@ -144,6 +154,7 @@ pub struct IconButton {
     icon_size: Option<Pixels>,
     color: Option<Hsla>,
     tooltip: Option<SharedString>,
+    tooltip_hidden: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
@@ -160,6 +171,7 @@ impl IconButton {
             icon_size: None,
             color: None,
             tooltip: None,
+            tooltip_hidden: false,
             disabled: false,
             on_click: None,
             usage: ComponentUse::new(&ICON_BUTTON),
@@ -191,6 +203,13 @@ impl IconButton {
     /// What the button does, shown when the pointer rests on it.
     pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.tooltip = Some(text.into());
+        self
+    }
+
+    /// Keeps the tooltip away, for as long as something the button opened
+    /// is showing next to it.
+    pub fn tooltip_hidden(mut self, hidden: bool) -> Self {
+        self.tooltip_hidden = hidden;
         self
     }
 
@@ -230,7 +249,7 @@ impl RenderOnce for IconButton {
             .disabled(self.disabled)
             .styles(|styles| styles.disabled(|style| style.opacity(0.35)))
             .child(Icon::new(self.icon).size(icon_size).color(ink));
-        if let Some(text) = self.tooltip.clone() {
+        if let Some(text) = self.tooltip.clone().filter(|_| !self.tooltip_hidden) {
             button = button.tooltip(move |_, cx| text_tooltip(text.clone(), cx));
         }
         if let Some(on_click) = self.on_click {

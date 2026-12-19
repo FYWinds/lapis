@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use gpui::{Context, Task};
+use lapis_ui::Repeat;
 
 use crate::fixtures::{self, Track};
 
@@ -11,7 +12,11 @@ pub struct FakePlayer {
     pub track: usize,
     pub playing: bool,
     pub liked: bool,
+    pub shuffle: bool,
+    pub repeat: Repeat,
     pub elapsed: u32,
+    /// A track asked to play next, ahead of the playlist's order.
+    next: Option<(usize, usize)>,
     ticker: Option<Task<()>>,
 }
 
@@ -22,7 +27,10 @@ impl FakePlayer {
             track: 3,
             playing: false,
             liked: true,
+            shuffle: false,
+            repeat: Repeat::Off,
             elapsed: 47,
+            next: None,
             ticker: None,
         }
     }
@@ -50,10 +58,64 @@ impl FakePlayer {
         cx.notify();
     }
 
-    /// Moves to the next (`1`) or previous (`-1`) track, wrapping around.
+    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
+        self.shuffle = !self.shuffle;
+        cx.notify();
+    }
+
+    pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
+        self.repeat = self.repeat.next();
+        cx.notify();
+    }
+
+    /// Jumps to a position in the current track, from 0 to 1.
+    pub fn seek(&mut self, position: f32, cx: &mut Context<Self>) {
+        let seconds = self.current().seconds;
+        self.elapsed = ((position.clamp(0., 1.) * seconds as f32) as u32).min(seconds - 1);
+        cx.notify();
+    }
+
+    /// Makes a track the one that plays after the current one.
+    pub fn queue_next(&mut self, playlist: usize, track: usize, cx: &mut Context<Self>) {
+        self.next = Some((playlist, track));
+        cx.notify();
+    }
+
+    /// The tracks that play after the current one, as `(playlist, track)`.
+    pub fn upcoming(&self, count: usize) -> Vec<(usize, usize)> {
+        let (mut playlist, mut track) = (self.playlist, self.track);
+        let mut upcoming = Vec::with_capacity(count);
+        if let Some(next) = self.next {
+            upcoming.push(next);
+            (playlist, track) = next;
+        }
+        while upcoming.len() < count {
+            track = (track + 1) % fixtures::playlists()[playlist].tracks.len();
+            upcoming.push((playlist, track));
+        }
+        upcoming
+    }
+
+    /// Turns shuffle on and starts the playlist at a track picked by the clock.
+    pub fn play_shuffled(&mut self, playlist: usize, cx: &mut Context<Self>) {
+        let count = fixtures::playlists()[playlist].tracks.len();
+        let pick = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos() as usize);
+        self.shuffle = true;
+        self.play(playlist, pick % count, cx);
+    }
+
+    /// Moves to the next (`1`) or previous (`-1`) track, wrapping around. A
+    /// track queued to play next comes first.
     pub fn skip(&mut self, by: isize, cx: &mut Context<Self>) {
-        let count = fixtures::playlists()[self.playlist].tracks.len() as isize;
-        self.track = (self.track as isize + by).rem_euclid(count) as usize;
+        match self.next.take().filter(|_| by > 0) {
+            Some((playlist, track)) => (self.playlist, self.track) = (playlist, track),
+            None => {
+                let count = fixtures::playlists()[self.playlist].tracks.len() as isize;
+                self.track = (self.track as isize + by).rem_euclid(count) as usize;
+            }
+        }
         self.elapsed = 0;
         cx.notify();
     }
@@ -77,7 +139,10 @@ impl FakePlayer {
     fn tick(&mut self, cx: &mut Context<Self>) {
         self.elapsed += 1;
         if self.elapsed >= self.current().seconds {
-            self.skip(1, cx);
+            match self.repeat {
+                Repeat::One => self.elapsed = 0,
+                Repeat::Off | Repeat::All => self.skip(1, cx),
+            }
         }
         cx.notify();
     }
