@@ -1,7 +1,7 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px};
-use gpui_base::{Switch, SwitchThumb, SwitchTrack};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px, white};
+use gpui_base::{Switch, SwitchThumb, SwitchTrack, spring, transition};
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Toggle");
 
@@ -35,26 +35,41 @@ impl Toggle {
 }
 
 impl RenderOnce for Toggle {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
+        let theme = cx.theme();
+        let (on, off) = (theme.accent, white().opacity(0.16));
+
+        // The thumb travels the track's inner width minus its own.
+        let offset = spring(
+            (self.id.clone(), "thumb"),
+            if checked { 18. } else { 0. },
+            motion::quick(),
+            window,
+            cx,
+        );
+        let track_color = transition(
+            (self.id.clone(), "track"),
+            if checked { on } else { off },
+            motion::fade(),
+            window,
+            cx,
+        );
+
         let track = SwitchTrack::new("track")
             .checked(checked)
-            .w(px(36.))
-            .h(px(20.))
+            .w(px(40.))
+            .h(px(22.))
             .p(px(2.))
             .rounded_full()
-            .bg(if checked {
-                theme.accent
-            } else {
-                theme.surface_active
-            })
+            .bg(track_color)
             .child(
                 SwitchThumb::new(checked)
-                    .size_4()
+                    .size(px(18.))
                     .rounded_full()
-                    .bg(theme.accent_text)
-                    .ml(if checked { px(16.) } else { px(0.) }),
+                    .bg(white())
+                    .shadow_sm()
+                    .ml(px(offset)),
             );
         let mut switch = Switch::new(self.id)
             .flex_none()

@@ -22,7 +22,7 @@ use gpui::{
 };
 use gpui_base::Root;
 use lapis_experiments::{Experiments, registry};
-use lapis_ui::{ActiveExperiments, ActiveTheme, Button, ComponentFrame};
+use lapis_ui::{ActiveExperiments, ActiveTheme, ColorScheme, ComponentFrame, IconName, NavItem};
 
 pub use state::DevState;
 
@@ -92,6 +92,16 @@ pub fn init(cx: &mut App, info: AppInfo) {
     cx.on_action(|_: &TogglePicker, cx| toggle_picker(cx));
     cx.on_action(|_: &ToggleDevPanel, cx| toggle_panel(cx));
     picker::init(cx);
+
+    let saved_scheme = cx
+        .global::<DevTools>()
+        .state
+        .scheme
+        .as_deref()
+        .and_then(ColorScheme::from_id);
+    if let Some(scheme) = saved_scheme {
+        lapis_ui::set_color_scheme(cx, scheme);
+    }
 }
 
 fn load_experiments(path: &std::path::Path) -> Experiments {
@@ -120,6 +130,14 @@ fn load_experiments(path: &std::path::Path) -> Experiments {
             )
         }
     }
+}
+
+/// Switches the colour scheme and remembers it for the next run.
+pub fn set_color_scheme(cx: &mut App, scheme: ColorScheme) {
+    lapis_ui::set_color_scheme(cx, scheme);
+    let dev = cx.global_mut::<DevTools>();
+    dev.state.scheme = Some(scheme.id.to_owned());
+    dev.save_state();
 }
 
 /// The page that was open when the last run ended.
@@ -202,25 +220,17 @@ pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
 
 /// The entry points of the development tools, for the app's sidebar.
 pub fn sidebar_controls(cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
     div()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap(px(2.))
         .child(
-            div()
-                .px_1()
-                .text_size(theme.text_small)
-                .text_color(theme.text_muted)
-                .child("开发构建"),
-        )
-        .child(
-            Button::new("dev-pick", "选取反馈  Ctrl+Shift+C")
+            NavItem::new("dev-pick", IconName::MousePointerClick, "选取反馈")
                 .selected(cx.global::<DevTools>().picker_open)
                 .on_click(|_, _, cx| toggle_picker(cx)),
         )
         .child(
-            Button::new("dev-panel", "开发面板  Ctrl+Shift+D")
+            NavItem::new("dev-panel", IconName::Flask, "开发面板")
                 .on_click(|_, _, cx| toggle_panel(cx)),
         )
 }

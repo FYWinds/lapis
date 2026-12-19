@@ -1,6 +1,8 @@
 //! Made-up data for building the interface before the network layer exists.
 //! Every name here is invented; none comes from a real service.
 
+use std::sync::LazyLock;
+
 use gpui::SharedString;
 
 pub struct Track {
@@ -9,11 +11,14 @@ pub struct Track {
     pub album: SharedString,
     pub duration: SharedString,
     pub seconds: u32,
+    /// Seed of the placeholder artwork; tracks of one album share it.
+    pub cover: u64,
 }
 
 pub struct Playlist {
     pub title: SharedString,
     pub description: SharedString,
+    pub cover: u64,
     pub tracks: Vec<Track>,
 }
 
@@ -58,19 +63,37 @@ const ALBUMS: &[&str] = &[
     "二十四小时便利店",
 ];
 
-/// A playlist long enough to scroll, the same on every run.
-pub fn playlist() -> Playlist {
+/// Title, description and number of tracks.
+const PLAYLISTS: &[(&str, &str, usize)] = &[
+    (
+        "我喜欢的音乐",
+        "假数据：曲名、歌手和专辑都是编的，用来在没有网络层的时候搭界面。",
+        240,
+    ),
+    ("通勤路上", "四十分钟，刚好从家到公司。", 14),
+    ("深夜写代码", "没有人声，不打断思路。", 62),
+    ("雨天", "窗外在下雨的时候听。", 27),
+    ("自习室", "循环一整个下午也不腻。", 118),
+    ("跑步", "步频一百七。", 33),
+];
+
+/// `m:ss`.
+pub fn format_time(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn playlist(index: usize, title: &str, description: &str, count: usize) -> Playlist {
     // A small linear congruential generator: varied but reproducible.
-    let mut seed = 0x2545_f491_u32;
+    let mut seed = 0x2545_f491_u32.wrapping_add((index as u32).wrapping_mul(0x9e37_79b9));
     let mut next = |modulo: usize| {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (seed >> 16) as usize % modulo
     };
-    let tracks = (0..240)
-        .map(|index| {
+    let tracks = (0..count)
+        .map(|position| {
             let title = format!(
                 "{}{}",
-                TITLE_HEADS[index % TITLE_HEADS.len()],
+                TITLE_HEADS[(position + index) % TITLE_HEADS.len()],
                 TITLE_TAILS[next(TITLE_TAILS.len())]
             );
             let first = next(ARTISTS.len());
@@ -83,18 +106,33 @@ pub fn playlist() -> Playlist {
                 _ => ARTISTS[first].to_owned(),
             };
             let seconds = 95 + next(260) as u32;
+            let album = next(ALBUMS.len());
             Track {
                 title: title.into(),
                 artists: artists.into(),
-                album: ALBUMS[next(ALBUMS.len())].into(),
-                duration: format!("{}:{:02}", seconds / 60, seconds % 60).into(),
+                album: ALBUMS[album].into(),
+                duration: format_time(seconds).into(),
                 seconds,
+                cover: (first * ALBUMS.len() + album) as u64,
             }
         })
         .collect();
     Playlist {
-        title: "界面开发用的歌单".into(),
-        description: "假数据：曲名、歌手和专辑都是编的，用来在没有网络层的时候搭界面。".into(),
+        title: title.into(),
+        description: description.into(),
+        cover: 3 + index as u64 * 5,
         tracks,
     }
+}
+
+/// A few playlists, one of them long enough to scroll; the same on every run.
+pub fn playlists() -> &'static [Playlist] {
+    static PLAYLIST_DATA: LazyLock<Vec<Playlist>> = LazyLock::new(|| {
+        PLAYLISTS
+            .iter()
+            .enumerate()
+            .map(|(index, &(title, description, count))| playlist(index, title, description, count))
+            .collect()
+    });
+    &PLAYLIST_DATA
 }

@@ -2,6 +2,7 @@
 
 mod fixtures;
 mod pages;
+mod player;
 mod route;
 mod shell;
 
@@ -12,40 +13,44 @@ use route::Route;
 use shell::Shell;
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        lapis_ui::init(cx);
-        install_experiments(cx);
+    gpui_platform::application()
+        .with_assets(lapis_ui::Assets)
+        .run(|cx: &mut App| {
+            lapis_ui::init(cx, lapis_ui::ColorScheme::default());
+            install_experiments(cx);
 
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-
-        let (route, bounds) = startup(cx);
-        let options = WindowOptions {
-            window_bounds: Some(bounds),
-            window_min_size: Some(size(px(800.), px(520.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("lapis".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let window = cx.open_window(options, move |window, cx| {
-            #[cfg(feature = "devtools")]
-            lapis_devtools::attach_main_window(window, cx);
-            let shell = cx.new(|cx| Shell::new(route, cx));
-            cx.new(|cx| Root::new(shell, window, cx))
-        });
-        // Dropping the task would cancel opening the window.
-        cx.foreground_executor()
-            .spawn(async move {
-                window.await.expect("the main window opens");
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
             })
             .detach();
-    });
+
+            let (route, bounds) = startup(cx);
+            let options = WindowOptions {
+                window_bounds: Some(bounds),
+                window_min_size: Some(size(px(960.), px(600.))),
+                // The shell draws the title bar.
+                titlebar: Some(TitlebarOptions {
+                    title: Some("lapis".into()),
+                    appears_transparent: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let window = cx.open_window(options, move |window, cx| {
+                #[cfg(feature = "devtools")]
+                lapis_devtools::attach_main_window(window, cx);
+                let shell = cx.new(|cx| Shell::new(route, window, cx));
+                cx.new(|cx| Root::new(shell, window, cx))
+            });
+            // Dropping the task would cancel opening the window.
+            cx.foreground_executor()
+                .spawn(async move {
+                    window.await.expect("the main window opens");
+                })
+                .detach();
+        });
 }
 
 #[cfg(feature = "devtools")]

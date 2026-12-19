@@ -453,7 +453,7 @@ fn context(window: &Window, cx: &App) -> bridge::Context {
             viewport.height.as_f32() as u32,
         ]),
         scale: Some(window.scale_factor()),
-        theme: Some(cx.theme().name.to_owned()),
+        theme: Some(cx.theme().scheme.id.to_owned()),
         experiments: cx
             .global::<ActiveExperiments>()
             .0
@@ -475,7 +475,7 @@ impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let small = theme.text_small;
-        let muted = theme.text_muted;
+        let muted = theme.text_secondary;
         let note = |text: SharedString| div().text_size(small).text_color(muted).child(text);
         let card = || {
             div()
@@ -483,8 +483,8 @@ impl Render for Picker {
                 .flex_col()
                 .gap_1()
                 .p_3()
-                .rounded(theme.radius_medium)
-                .bg(theme.surface)
+                .rounded(theme.radius_md)
+                .bg(theme.raised)
         };
 
         let selection = self.selection.as_ref().map(|selection| {
@@ -528,10 +528,10 @@ impl Render for Picker {
                         .w_full()
                         .h(px(104.))
                         .p_2()
-                        .rounded(theme.radius_small)
+                        .rounded(theme.radius_sm)
                         .border_1()
                         .border_color(border)
-                        .bg(theme.background)
+                        .bg(theme.window)
                         .focused(focused)
                         .styles(move |styles| {
                             styles.focused(move |style| style.border_color(accent))
@@ -678,7 +678,7 @@ impl Render for Picker {
             .border_color(theme.border)
             .text_color(theme.text)
             .text_size(px(13.))
-            .font_family(theme.font_family)
+            .font(theme.font())
             .child(
                 div().flex().items_center().justify_between().child("选取反馈").child(
                     Button::new("close-picker", "关闭").variant(ButtonVariant::Ghost).on_click(|_, _, cx| crate::toggle_picker(cx)),

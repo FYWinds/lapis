@@ -1,8 +1,10 @@
 # lapis
 
-A gpui desktop music client. Work in progress: there is a window, a component
-library in its first pieces, and one page fed with made-up data. Nothing talks
-to a network yet.
+A gpui desktop music client. Work in progress: there is the shell of the main
+window (sidebar, top bar with its own window buttons, a floating player bar),
+a component library, and a playlist page. All of it is fed with made-up data;
+the player bar counts seconds and plays nothing. Nothing talks to a network
+yet.
 
 This repository builds on its own. It holds no request-signing material; signed
 requests go through a separate sign backend reached via `crates/lapis-signer-api`.
@@ -41,11 +43,27 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
   defined and used. Write a comment, add it to the list, and send the list to a
   coding agent that implements `docs/dev-bridge.md`. Each comment travels with
   the source locations and a picture of the element.
-- **Component gallery**: a page with every component in each of its states.
+- **Component gallery**: a page with the theme, every component in each of its
+  states, and the motion presets side by side. The colour scheme is switched
+  here.
 - The page and the window frame are remembered, so a rebuild and restart comes
   back to the same place.
 
 Its files live in `%LOCALAPPDATA%\lapis\dev` (`LAPIS_DEV_DIR` overrides).
+
+## Look
+
+Everything visible is defined in `crates/lapis-ui`:
+
+- `theme.rs`: the design tokens. A colour scheme is one accent colour; the
+  rest of the dark palette is fixed.
+- `motion.rs`: the timing of every animation. Positions and sizes use springs,
+  colours and opacity use timed transitions.
+- `icon.rs`: the icon set, embedded in the binary. The drawings are from
+  [Lucide](https://lucide.dev) (ISC licence, `crates/lapis-ui/assets/LICENSE-lucide`).
+
+The interface font is Segoe UI Variable; Chinese text falls back to Noto Sans
+SC, then Microsoft YaHei UI.
 
 ## Experiments
 

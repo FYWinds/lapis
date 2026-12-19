@@ -24,13 +24,13 @@ impl Render for DevPanel {
         let heading = |text: &'static str| {
             div()
                 .text_size(theme.text_small)
-                .text_color(theme.text_muted)
+                .text_color(theme.text_secondary)
                 .child(text)
         };
         let note = |text: SharedString| {
             div()
                 .text_size(theme.text_small)
-                .text_color(theme.text_muted)
+                .text_color(theme.text_secondary)
                 .child(text)
         };
 
@@ -42,8 +42,8 @@ impl Render for DevPanel {
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .rounded(theme.radius_medium)
-                .bg(theme.surface)
+                .rounded(theme.radius_md)
+                .bg(theme.raised)
                 .child(
                     div()
                         .flex()
@@ -56,7 +56,7 @@ impl Render for DevPanel {
                                 .text_color(if overridden {
                                     theme.accent
                                 } else {
-                                    theme.text_muted
+                                    theme.text_secondary
                                 })
                                 .child(if overridden { "已覆盖" } else { "默认" }),
                         ),
@@ -102,10 +102,10 @@ impl Render for DevPanel {
             .flex_col()
             .gap_3()
             .p_4()
-            .bg(theme.background)
+            .bg(theme.window)
             .text_color(theme.text)
             .text_size(theme.text_body)
-            .font_family(theme.font_family)
+            .font(theme.font())
             .child(
                 div()
                     .flex()
@@ -129,8 +129,8 @@ impl Render for DevPanel {
                     .items_center()
                     .justify_between()
                     .p_3()
-                    .rounded(theme.radius_medium)
-                    .bg(theme.surface)
+                    .rounded(theme.radius_md)
+                    .bg(theme.raised)
                     .child(
                         div()
                             .flex()
@@ -155,8 +155,8 @@ impl Render for DevPanel {
                     .flex_col()
                     .gap_1()
                     .p_3()
-                    .rounded(theme.radius_medium)
-                    .bg(theme.surface)
+                    .rounded(theme.radius_md)
+                    .bg(theme.raised)
                     .child(note(dev.info.app.clone().into()))
                     .child(note(format!("源码：{}", dev.info.source_root).into()))
                     .child(note(format!("开发数据：{}", dev.dir.display()).into()))

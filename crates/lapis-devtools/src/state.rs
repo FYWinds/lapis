@@ -15,6 +15,8 @@ pub struct DevState {
     /// Frame of the main window, `[x, y, width, height]` in logical pixels.
     pub window: Option<[f32; 4]>,
     pub maximized: bool,
+    /// The colour scheme that was chosen.
+    pub scheme: Option<String>,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
 }
@@ -55,6 +57,7 @@ mod tests {
             route: Some("playlist".into()),
             window: Some([120., 80., 1180., 760.]),
             maximized: true,
+            scheme: Some("azure".into()),
             flags: BTreeMap::from([("component-outlines".into(), true)]),
         };
         state.save(&path).unwrap();

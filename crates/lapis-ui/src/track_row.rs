@@ -1,25 +1,30 @@
 use gpui::{
-    App, ClickEvent, ElementId, IntoElement, Pixels, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
+    div, prelude::*, px,
 };
 use lapis_experiments::registry::TrackRowDensity;
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, ExperimentsExt, component_meta};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, Cover, ExperimentsExt, Icon, IconName, component_meta,
+};
 
 static META: ComponentMeta = component_meta!("TrackRow");
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// One track in a track list: position, title and artists, album, duration.
+/// One track in a track list: position, artwork, title and artists, album,
+/// duration.
 #[derive(IntoElement)]
 pub struct TrackRow {
     id: ElementId,
     index: usize,
+    cover: u64,
     title: SharedString,
     artists: SharedString,
     album: SharedString,
     duration: SharedString,
     selected: bool,
+    playing: bool,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
 }
@@ -31,11 +36,13 @@ impl TrackRow {
         Self {
             id: id.into(),
             index,
+            cover: index as u64,
             title: SharedString::default(),
             artists: SharedString::default(),
             album: SharedString::default(),
             duration: SharedString::default(),
             selected: false,
+            playing: false,
             on_click: None,
             usage: ComponentUse::new(&META),
         }
@@ -47,6 +54,12 @@ impl TrackRow {
             TrackRowDensity::Comfortable => px(56.),
             TrackRowDensity::Compact => px(40.),
         }
+    }
+
+    /// Seed of the placeholder artwork.
+    pub fn cover(mut self, seed: u64) -> Self {
+        self.cover = seed;
+        self
     }
 
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
@@ -75,6 +88,12 @@ impl TrackRow {
         self
     }
 
+    /// This is the track being played.
+    pub fn playing(mut self, playing: bool) -> Self {
+        self.playing = playing;
+        self
+    }
+
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -89,34 +108,56 @@ impl RenderOnce for TrackRow {
         let density = cx.experiment::<TrackRowDensity>();
         let height = Self::height(cx);
         let theme = cx.theme();
-        let hover = theme.surface_hover;
-        let muted = theme.text_muted;
+        let hover = theme.hover;
+
+        let position =
+            div()
+                .flex_none()
+                .w(px(28.))
+                .flex()
+                .justify_center()
+                .child(if self.playing {
+                    Icon::new(IconName::AudioLines)
+                        .size(px(15.))
+                        .color(theme.accent)
+                        .into_any_element()
+                } else {
+                    div()
+                        .text_size(theme.text_small)
+                        .text_color(theme.text_tertiary)
+                        .child(format!("{:02}", self.index + 1))
+                        .into_any_element()
+                });
 
         let title = div()
             .truncate()
-            .text_color(if self.selected {
+            .text_color(if self.playing {
                 theme.accent
             } else {
                 theme.text
             })
+            .font_weight(FontWeight::MEDIUM)
             .child(self.title.clone());
+        let artists = div()
+            .truncate()
+            .text_size(theme.text_small)
+            .text_color(theme.text_secondary)
+            .child(self.artists.clone());
         let heading = match density {
             // Two lines: the title above the artists.
-            TrackRowDensity::Comfortable => div().flex().flex_col().gap(px(2.)).child(title).child(
-                div()
-                    .truncate()
-                    .text_size(theme.text_small)
-                    .text_color(muted)
-                    .child(self.artists.clone()),
-            ),
+            TrackRowDensity::Comfortable => div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(title)
+                .child(artists),
             // One line: the artists follow the title.
-            TrackRowDensity::Compact => div().flex().items_center().gap_2().child(title).child(
-                div()
-                    .truncate()
-                    .text_size(theme.text_small)
-                    .text_color(muted)
-                    .child(self.artists.clone()),
-            ),
+            TrackRowDensity::Compact => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(title)
+                .child(artists),
         };
 
         let mut row = div()
@@ -125,57 +166,57 @@ impl RenderOnce for TrackRow {
             .w_full()
             .flex()
             .items_center()
-            .gap_3()
-            .px_3()
-            .rounded(theme.radius_small)
+            .gap(px(12.))
+            .px(px(8.))
+            .rounded(theme.radius_md)
             .text_size(theme.text_body)
-            .when(self.selected, |row| row.bg(theme.surface))
+            .when(self.selected, |row| row.bg(theme.pressed))
             .hover(move |style| style.bg(hover))
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(32.))
-                    .flex()
-                    .justify_end()
-                    .text_size(theme.text_small)
-                    .text_color(muted)
-                    .child(format!("{:02}", self.index + 1)),
-            )
+            .child(position)
             .when(density == TrackRowDensity::Comfortable, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .size(px(40.))
-                        .rounded(theme.radius_small)
-                        .bg(theme.surface_active),
-                )
+                row.child(Cover::new(self.cover, px(40.)))
             })
-            .child(heading.flex_1().min_w_0())
             .child(
+                // The hairline sits under the text only, not under the artwork.
                 div()
-                    .flex_none()
-                    .w(px(220.))
-                    .truncate()
-                    .text_color(muted)
-                    .child(self.album.clone()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(48.))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
                     .flex()
-                    .justify_end()
-                    .text_size(theme.text_small)
-                    .text_color(muted)
-                    .child(self.duration.clone()),
+                    .items_center()
+                    .gap(px(12.))
+                    .border_b_1()
+                    .border_color(theme.divider)
+                    .child(heading.flex_1().min_w_0())
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(220.))
+                            .truncate()
+                            .text_color(theme.text_secondary)
+                            .child(self.album.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(48.))
+                            .flex()
+                            .justify_end()
+                            .text_size(theme.text_small)
+                            .text_color(theme.text_tertiary)
+                            .child(self.duration.clone()),
+                    ),
             );
         if let Some(on_click) = self.on_click {
             row = row.on_click(on_click);
         }
 
-        let (index, selected, title) = (self.index, self.selected, self.title);
+        let (index, selected, playing, title) =
+            (self.index, self.selected, self.playing, self.title);
         self.usage
-            .props(|| format!("index={index} selected={selected} density={density:?}"))
+            .props(|| {
+                format!("index={index} selected={selected} playing={playing} density={density:?}")
+            })
             .text(|| title)
             .tag(row)
     }
