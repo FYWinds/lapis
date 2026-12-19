@@ -1,0 +1,16 @@
+[package]
+name = "lapis-ui"
+description = "Design tokens and components of the lapis client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Records which component painted where, for the development pick tool.
+devtools = []
+
+[dependencies]
+gpui.workspace = true
+gpui-base.workspace = true
+lapis-experiments.workspace = true

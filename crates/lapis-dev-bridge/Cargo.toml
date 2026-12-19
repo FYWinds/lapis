@@ -1,0 +1,12 @@
+[package]
+name = "lapis-dev-bridge"
+description = "Client of the development feedback bridge: sends picked UI components and comments to a coding agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true

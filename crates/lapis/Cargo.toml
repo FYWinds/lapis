@@ -1,0 +1,20 @@
+[package]
+name = "lapis"
+description = "A gpui desktop music client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Development mode: experiment overrides, debug switches, the component
+# gallery, and the pick tool. Never part of a release build.
+devtools = ["dep:lapis-devtools", "lapis-ui/devtools", "gpui_platform/test-support"]
+
+[dependencies]
+gpui.workspace = true
+gpui-base.workspace = true
+gpui_platform.workspace = true
+lapis-devtools = { workspace = true, optional = true }
+lapis-experiments.workspace = true
+lapis-ui.workspace = true

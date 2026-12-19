@@ -1,0 +1,19 @@
+[package]
+name = "lapis-devtools"
+description = "Development mode of the lapis client: experiment overrides, debug switches, and the pick tool that sends UI feedback to a coding agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `test-support` gives `Window::render_to_image`, which the pick tool uses for
+# its pictures. The app's `devtools` feature turns on the platform's side of it.
+gpui = { workspace = true, features = ["test-support"] }
+gpui-base.workspace = true
+image.workspace = true
+lapis-dev-bridge.workspace = true
+lapis-experiments.workspace = true
+lapis-ui = { workspace = true, features = ["devtools"] }
+serde.workspace = true
+serde_json.workspace = true

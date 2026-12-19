@@ -1,0 +1,287 @@
+//! Development mode of the lapis client. The app links this crate only with
+//! its `devtools` feature; release builds contain none of it.
+//!
+//! - Experiment overrides and debug switches, in a window of their own
+//!   (`Ctrl+Shift+D`).
+//! - The pick tool (`Ctrl+Shift+C`): pick a region of the main window, write a
+//!   comment, and send both to a coding agent through `lapis-dev-bridge`.
+//! - The page and the window frame are remembered between runs, so a rebuild
+//!   and restart comes back to the same place.
+
+mod capture;
+mod panel;
+mod picker;
+mod state;
+
+use std::path::PathBuf;
+
+use gpui::{
+    AnyWindowHandle, App, BorderStyle, Bounds, Entity, Global, IntoElement, KeyBinding, Pixels,
+    TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, outline, point,
+    prelude::*, px, rems, size,
+};
+use gpui_base::Root;
+use lapis_experiments::{Experiments, registry};
+use lapis_ui::{ActiveExperiments, ActiveTheme, Button, ComponentFrame};
+
+pub use state::DevState;
+
+actions!(lapis_dev, [TogglePicker, ToggleDevPanel]);
+
+/// Debug switch: draw the bounds of every tagged component.
+pub(crate) const FLAG_COMPONENT_OUTLINES: &str = "component-outlines";
+
+/// What the app tells the development tools about itself.
+pub struct AppInfo {
+    /// Name and version, as reported to the agent.
+    pub app: String,
+    /// Absolute path of the workspace; source locations are relative to it.
+    pub source_root: String,
+}
+
+pub(crate) struct DevTools {
+    pub(crate) info: AppInfo,
+    pub(crate) dir: PathBuf,
+    pub(crate) state: DevState,
+    main_window: Option<AnyWindowHandle>,
+    panel_window: Option<AnyWindowHandle>,
+    pub(crate) picker: Option<Entity<picker::Picker>>,
+    /// The pick tool's side panel is showing in the main window.
+    pub(crate) picker_open: bool,
+}
+
+impl Global for DevTools {}
+
+impl DevTools {
+    pub(crate) fn save_state(&self) {
+        if let Err(err) = self.state.save(&self.dir.join("state.json")) {
+            eprintln!(
+                "lapis dev: cannot save {}: {err}",
+                self.dir.join("state.json").display()
+            );
+        }
+    }
+}
+
+/// Call once, after `lapis_ui::init` and before opening a window. Installs the
+/// experiments with the local overrides applied.
+pub fn init(cx: &mut App, info: AppInfo) {
+    let dir = std::env::var_os("LAPIS_DEV_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| lapis_dev_bridge::local_state_dir().map(|dir| dir.join("dev")))
+        .unwrap_or_else(|| std::env::temp_dir().join("lapis-dev"));
+
+    cx.set_global(ActiveExperiments(load_experiments(
+        &dir.join("experiments.json"),
+    )));
+    cx.set_global(DevTools {
+        info,
+        state: DevState::load(&dir.join("state.json")),
+        dir,
+        main_window: None,
+        panel_window: None,
+        picker: None,
+        picker_open: false,
+    });
+
+    cx.bind_keys([
+        KeyBinding::new("ctrl-shift-c", TogglePicker, None),
+        KeyBinding::new("ctrl-shift-d", ToggleDevPanel, None),
+    ]);
+    cx.on_action(|_: &TogglePicker, cx| toggle_picker(cx));
+    cx.on_action(|_: &ToggleDevPanel, cx| toggle_panel(cx));
+    picker::init(cx);
+}
+
+fn load_experiments(path: &std::path::Path) -> Experiments {
+    match Experiments::load(registry::ALL, path) {
+        Ok((experiments, dropped)) => {
+            for entry in dropped {
+                eprintln!(
+                    "lapis dev: ignoring an override in {}: {entry}",
+                    path.display()
+                );
+            }
+            experiments
+        }
+        Err(err) => {
+            // Keep the unreadable file for inspection and start without overrides.
+            let aside = path.with_extension("json.unreadable");
+            eprintln!(
+                "lapis dev: cannot read {} ({err}); moving it to {}",
+                path.display(),
+                aside.display()
+            );
+            let _ = std::fs::rename(path, aside);
+            Experiments::load(registry::ALL, path).map_or_else(
+                |_| Experiments::new(registry::ALL),
+                |(experiments, _)| experiments,
+            )
+        }
+    }
+}
+
+/// The page that was open when the last run ended.
+pub fn saved_route(cx: &App) -> Option<String> {
+    cx.global::<DevTools>().state.route.clone()
+}
+
+/// The frame the main window had when the last run ended.
+pub fn saved_window_bounds(cx: &App) -> Option<WindowBounds> {
+    let state = &cx.global::<DevTools>().state;
+    let [x, y, width, height] = state.window?;
+    let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+    Some(if state.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    })
+}
+
+/// Remembers the page the app is showing.
+pub fn set_route(cx: &mut App, route: &str) {
+    let dev = cx.global_mut::<DevTools>();
+    dev.state.route = Some(route.to_owned());
+    dev.save_state();
+}
+
+/// Call while building the main window. Closing that window saves its frame
+/// and quits the app, whether or not the development panel is open.
+pub fn attach_main_window(window: &mut Window, cx: &mut App) {
+    cx.global_mut::<DevTools>().main_window = Some(window.window_handle());
+    window.on_window_should_close(cx, |window, cx| {
+        let (bounds, maximized) = match window.window_bounds() {
+            WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
+            WindowBounds::Maximized(bounds) => (bounds, true),
+        };
+        let dev = cx.global_mut::<DevTools>();
+        // The window was widened to make room for the pick tool's panel.
+        let panel = if dev.picker_open && !maximized {
+            picker_width(window)
+        } else {
+            px(0.)
+        };
+        dev.state.window = Some([
+            bounds.origin.x.as_f32(),
+            bounds.origin.y.as_f32(),
+            (bounds.size.width - panel).as_f32(),
+            bounds.size.height.as_f32(),
+        ]);
+        dev.state.maximized = maximized;
+        dev.save_state();
+        cx.quit();
+        true
+    });
+}
+
+/// Call at the start of the render of a window's root view.
+pub fn begin_frame(window: &Window, cx: &mut App) {
+    ComponentFrame::begin(window, cx);
+}
+
+/// What the development tools draw over the main window, if anything.
+pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
+    if !cx.global::<DevTools>().state.flag(FLAG_COMPONENT_OUTLINES) {
+        return None;
+    }
+    let color = cx.theme().accent;
+    let outlines = canvas(
+        |_, _, _| (),
+        move |_, _, window, cx| {
+            let Some(frame) = cx.try_global::<ComponentFrame>() else {
+                return;
+            };
+            for component in frame.components(window.window_handle().window_id()) {
+                window.paint_quad(outline(component.bounds, color, BorderStyle::Solid));
+            }
+        },
+    );
+    Some(outlines.absolute().top_0().left_0().size_full())
+}
+
+/// The entry points of the development tools, for the app's sidebar.
+pub fn sidebar_controls(cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .px_1()
+                .text_size(theme.text_small)
+                .text_color(theme.text_muted)
+                .child("开发构建"),
+        )
+        .child(
+            Button::new("dev-pick", "选取反馈  Ctrl+Shift+C")
+                .selected(cx.global::<DevTools>().picker_open)
+                .on_click(|_, _, cx| toggle_picker(cx)),
+        )
+        .child(
+            Button::new("dev-panel", "开发面板  Ctrl+Shift+D")
+                .on_click(|_, _, cx| toggle_panel(cx)),
+        )
+}
+
+/// gpui gives its inspector panel this much of the window's right side.
+pub(crate) fn picker_width(window: &Window) -> Pixels {
+    rems(30.).to_pixels(window.rem_size())
+}
+
+/// Opens or closes the pick tool in the main window.
+pub(crate) fn toggle_picker(cx: &mut App) {
+    let Some(main_window) = cx.global::<DevTools>().main_window else {
+        return;
+    };
+    cx.defer(move |cx| {
+        let _ = main_window.update(cx, |_, window, cx| {
+            let opening = !cx.global::<DevTools>().picker_open;
+            window.toggle_inspector(cx);
+            cx.global_mut::<DevTools>().picker_open = opening;
+            // The panel takes its width out of the content. Widen the window
+            // by as much, so the UI under inspection keeps its layout.
+            if !window.is_maximized() {
+                let mut viewport = window.viewport_size();
+                let panel = picker_width(window);
+                viewport.width = if opening {
+                    viewport.width + panel
+                } else {
+                    (viewport.width - panel).max(px(480.))
+                };
+                window.resize(viewport);
+            }
+        });
+    });
+}
+
+/// Opens or closes the development panel window.
+pub(crate) fn toggle_panel(cx: &mut App) {
+    if let Some(panel_window) = cx.global_mut::<DevTools>().panel_window.take()
+        && panel_window
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        return;
+    }
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size(px(460.), px(700.)), cx)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("lapis 开发面板".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let opening = cx.open_window(options, |window, cx| {
+        let panel = cx.new(|_| panel::DevPanel);
+        cx.new(|cx| Root::new(panel, window, cx))
+    });
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => {
+            cx.update(|cx| cx.global_mut::<DevTools>().panel_window = Some(handle.into()))
+        }
+        Err(err) => eprintln!("lapis dev: cannot open the development panel: {err}"),
+    })
+    .detach();
+}
