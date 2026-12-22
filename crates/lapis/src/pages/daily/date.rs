@@ -9,9 +9,8 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use bytes::Bytes;
 use gpui::{
-    App, AppContext as _, Context, FontWeight, Global, IntoElement, ParentElement as _, Pixels,
-    RenderImage, SharedString, Styled as _, SvgSize, TextRun, Window, div, img, prelude::*, px,
-    size,
+    App, AppContext as _, Context, FontWeight, Global, ParentElement as _, RenderImage,
+    SharedString, Styled as _, SvgSize, TextRun, Window, div, img, prelude::*, px, size,
 };
 use lapis_model::{Artwork, Song};
 use lapis_ui::{ActiveTheme, format};

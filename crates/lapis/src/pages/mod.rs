@@ -1,3 +1,4 @@
+mod chart;
 mod charts;
 mod daily;
 #[cfg(feature = "devtools")]
@@ -5,6 +6,7 @@ mod gallery;
 mod home;
 mod liked;
 mod playlist;
+mod roam;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -37,8 +39,16 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(daily::DailyPage::new);
             OpenPage::new(route, page, cx)
         }
+        Route::Roam => {
+            let page = cx.new(roam::RoamPage::new);
+            OpenPage::new(route, page, cx)
+        }
         Route::Charts => {
             let page = cx.new(charts::ChartsPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::Chart(id) => {
+            let page = cx.new(|cx| chart::ChartPage::new(id, window, cx));
             OpenPage::new(route, page, cx)
         }
         Route::Playlist(id) => {

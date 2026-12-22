@@ -648,6 +648,7 @@ pub struct TrackRow {
     index: usize,
     /// Shown instead of its place.
     number: Option<u32>,
+    leads: bool,
     content: Content,
     columns: Option<Rc<TrackColumns>>,
     cover: CoverArt,
@@ -704,6 +705,7 @@ impl TrackRow {
             id: id.into(),
             index,
             number: None,
+            leads: false,
             content: Content::Track,
             columns: None,
             cover: CoverArt::default(),
@@ -978,6 +980,12 @@ impl TrackRow {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Its number stands out.
+    pub fn leads(mut self, leads: bool) -> Self {
+        self.leads = leads;
         self
     }
 
@@ -1273,6 +1281,15 @@ impl TrackRow {
         }
     }
 
+    fn index_words(&self, padded: bool) -> String {
+        let number = self.number.unwrap_or(self.index as u32 + 1);
+        if padded {
+            format!("{number:02}")
+        } else {
+            number.to_string()
+        }
+    }
+
     /// The number, which turns into a play button under the pointer; the row
     /// that plays shows the moving bars instead.
     fn position(&mut self, cx: &App) -> AnyElement {
@@ -1283,14 +1300,17 @@ impl TrackRow {
         let theme = cx.theme();
         let still = match self.playing {
             Some(moving) => Levels::new(px(14.), theme.accent, moving).into_any_element(),
+            // The first places of a chart, among others.
+            None if self.leads => div()
+                .text_size(theme.text_section)
+                .font_weight(FontWeight::BOLD)
+                .child(self.index_words(false))
+                .into_any_element(),
             None => div()
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .whitespace_nowrap()
-                .child(format!(
-                    "{:02}",
-                    self.number.unwrap_or(self.index as u32 + 1)
-                ))
+                .child(self.index_words(true))
                 .into_any_element(),
         };
         let Some(on_play) = self.on_play.take() else {

@@ -285,6 +285,12 @@ impl Theme {
         }
     }
 
+    /// The same on the ground of the window, for what nothing is to show
+    /// through.
+    pub fn over_window(&self, strength: f32) -> Hsla {
+        self.window.blend(self.ink(strength))
+    }
+
     /// The ink at an opacity: 0.04 to 0.07 for blocks inside a page, which
     /// never use glass.
     pub fn ink(&self, opacity: f32) -> Hsla {

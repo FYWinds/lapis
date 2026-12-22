@@ -238,7 +238,11 @@ pub fn playlist(id: PlaylistId, now: i64) -> Option<Playlist> {
         description,
         tags: Arc::new([]),
         created_at: now - 900 * DAY,
-        updated_at: now - DAY / 6,
+        // Those that change once a week did so some days ago.
+        updated_at: match ranked {
+            Some(chart) if NAMES[chart as usize].1.contains("周") => now - 3 * DAY,
+            _ => now - DAY / 6,
+        },
         subscriber_count: summary.play_count / 900,
         share_count: summary.play_count / 9_000,
         comment_count: 4_213,

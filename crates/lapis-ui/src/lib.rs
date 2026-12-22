@@ -42,6 +42,7 @@ mod nav_item;
 mod overlay;
 mod page_header;
 mod palette;
+mod place_card;
 mod play_button;
 mod player_bar;
 mod popover;
@@ -75,7 +76,7 @@ mod window_controls;
 pub use ambient::{PageTint, Wash};
 pub use avatar::Avatar;
 pub use bar_button::{BarButton, LikeButton, Liking, QualityMark};
-pub use button::{Button, ButtonVariant, IconButton};
+pub use button::{Button, ButtonVariant, IconButton, LargeButton};
 pub use capsule_button::CapsuleButton;
 pub use card::Card;
 pub use card_grid::CardGrid;
@@ -111,6 +112,7 @@ pub use nav_item::NavItem;
 pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
+pub use place_card::{PlaceCard, PlaceSize};
 pub use play_button::PlayButton;
 pub use player_bar::{
     BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,

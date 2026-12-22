@@ -43,6 +43,13 @@ fn began() -> i64 {
     morning.map_or(i64::MIN, |then| then.timestamp().as_millisecond())
 }
 
+/// The day something was at, given in milliseconds since the epoch.
+pub fn of(at: i64) -> Date {
+    let zone = now().time_zone().clone();
+    jiff::Timestamp::from_millisecond(at)
+        .map_or_else(|_| Date::default(), |at| at.to_zoned_datetime(zone).date())
+}
+
 /// `12 月 22 日`.
 pub fn date(day: Date) -> String {
     format!("{} 月 {} 日", day.month(), day.day())

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{AppContext as _, Context, EventEmitter, Task};
-use lapis_model::{Answer, Backend, Load, Result};
+use lapis_model::{Answer, Backend, Load, Playlist, PlaylistId, Result};
 use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -62,6 +62,17 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
             write: Box::new(move |profile, value| profile.cache(key(), value)),
         };
         Self::build(Some(shelf), fresh_since, ask, cx)
+    }
+}
+
+impl Asked<Playlist> {
+    /// Playlists are kept where each can be found by itself.
+    pub fn playlist(id: PlaylistId, cx: &mut Context<Self>) -> Self {
+        let shelf = Shelf {
+            read: Box::new(move |profile: Profile| profile.cached_playlist(id)),
+            write: Box::new(|profile: Profile, value| profile.cache_playlist(value)),
+        };
+        Self::build(Some(shelf), i64::MIN, move |it| it.playlist(id), cx)
     }
 }
 

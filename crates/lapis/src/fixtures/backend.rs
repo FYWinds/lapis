@@ -893,6 +893,16 @@ impl Playback for FakeBackend {
             .first()
             .copied()
             .unwrap_or(SongId(fastrand::u64(..1 << 32)));
+        match self.scene() {
+            Scene::Loading => return Box::pin(future::pending()),
+            Scene::Empty => return after(300, move || Ok(catalogue::picks(after_song, 0))),
+            Scene::NoPicks => return after(300, || Err(failed(ErrorKind::Server))),
+            scene => {
+                if let Some(kind) = scene.failure() {
+                    return after(300, move || Err(failed(kind)));
+                }
+            }
+        }
         after(300, move || Ok(catalogue::picks(after_song, 3)))
     }
 

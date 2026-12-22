@@ -21,7 +21,7 @@ use crate::playback::{Playback, Turned};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
 use crate::services::services;
-use crate::{artwork, navigator, track_menu};
+use crate::{artwork, navigator, things, track_menu};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -82,6 +82,21 @@ impl Global for Shown {}
 pub fn show_queue(cx: &mut App) {
     if let Some(Shown(panel)) = cx.try_global() {
         let _ = panel.clone().update(cx, SidePanel::open_queue);
+    }
+}
+
+/// The same with what is said about the track that plays.
+pub fn show_comments(cx: &mut App) {
+    if let Some(Shown(panel)) = cx.try_global() {
+        let _ = panel.clone().update(cx, |panel, cx| {
+            if panel.playback.read(cx).track().is_some() {
+                if panel.open {
+                    panel.go_to(Tab::Comments);
+                }
+                (panel.tab, panel.open) = (Tab::Comments, true);
+                cx.notify();
+            }
+        });
     }
 }
 
@@ -250,7 +265,7 @@ impl SidePanel {
                     _ => "",
                 };
                 let name = SharedString::from(source.name.clone());
-                (kind, name, now_route(source.origin))
+                (kind, name, now_route(source.origin, cx))
             });
         let from = if queue.is_roaming() {
             Some(("", "私人漫游".into(), Some(Route::Roam)))
@@ -584,10 +599,10 @@ impl SidePanel {
 }
 
 /// The page of what something was played from.
-fn now_route(origin: lapis_model::Origin) -> Option<Route> {
+fn now_route(origin: lapis_model::Origin, cx: &App) -> Option<Route> {
     use lapis_model::Origin;
     match origin {
-        Origin::Playlist(id) => Some(Route::Playlist(id)),
+        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),

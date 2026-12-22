@@ -160,9 +160,14 @@ pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
 
 /// Subscribes to a playlist or gives that up, and says so.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
+    subscribe_to("歌单", playlist, subscribed, cx);
+}
+
+/// The same for one that goes by another name.
+pub fn subscribe_to(what: &str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
-        Toast::new("已收藏歌单").icon(IconName::Check)
+        Toast::new(format!("已收藏{what}")).icon(IconName::Check)
     } else {
         Toast::new("已取消收藏")
             .icon(IconName::HeartOff)

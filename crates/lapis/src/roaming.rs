@@ -1,7 +1,7 @@
 //! Private roaming as the pages see it: the home pages and its own.
 
-use gpui::{App, Entity, prelude::*};
-use lapis_model::{DislikeAbout, DislikeReason, SongId, Track};
+use gpui::{App, Context, Entity, Global, prelude::*};
+use lapis_model::{DislikeAbout, DislikeReason, Error, SongId, Track};
 use lapis_player::queue::Roam;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, toast};
 
@@ -9,6 +9,48 @@ use crate::account;
 use crate::asked::Asked;
 use crate::playback::Playback;
 use crate::services::services;
+
+/// How one song came to follow another.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    On,
+    Disliked,
+    /// The one before is taken back.
+    Back,
+}
+
+/// What the player does not tell about its roaming.
+#[derive(Default)]
+struct About {
+    /// What was done to which song.
+    way: Option<(SongId, Way)>,
+    /// The first song was asked for by a page and not by the user.
+    is_quiet: bool,
+    failure: Option<Error>,
+}
+
+impl Global for About {}
+
+/// How it went on from this song.
+pub fn way(from: SongId, cx: &App) -> Way {
+    match cx.try_global::<About>().and_then(|about| about.way) {
+        Some((song, way)) if song == from => way,
+        _ => Way::On,
+    }
+}
+
+/// Why there is no song to begin with.
+pub fn failure(cx: &App) -> Option<Error> {
+    cx.try_global::<About>()?.failure.clone()
+}
+
+/// There were no songs. Says whether the user is to be told, or a page shows
+/// it where the song would be.
+pub fn failed(error: Error, cx: &mut App) -> bool {
+    let about = cx.default_global::<About>();
+    about.failure = Some(error);
+    !std::mem::take(&mut about.is_quiet)
+}
 
 /// How many of the liked songs stand for all of them.
 const LIKE: usize = 3;
@@ -34,18 +76,30 @@ pub fn prepare(cx: &mut App) {
     if !account::is_signed_in(cx) {
         return;
     }
-    let like = roam(services(cx).playback.read(cx)).like().to_vec();
+    let before = roam(services(cx).playback.read(cx));
+    if before.current().is_some() {
+        return;
+    }
+    let like = before.like().to_vec();
+    let about = cx.default_global::<About>();
+    (about.is_quiet, about.failure) = (true, None);
     services(cx).engine.player().prepare_roam(like);
 }
 
 /// Finds out about the song it stands at.
 pub fn know(cx: &mut App) {
-    if let Some(song) = song(cx)
-        && services(cx).songs.read(cx).song(song).is_none()
-    {
-        let songs = services(cx).songs.clone();
-        songs.update(cx, |songs, cx| songs.want(std::iter::once(song), cx));
+    let Some(song) = song(cx) else {
+        return;
+    };
+    let songs = services(cx).songs.clone();
+    if songs.read(cx).song(song).is_some() {
+        return;
     }
+    let along = services(cx).engine.player().picked_song(song);
+    songs.update(cx, |songs, cx| match along {
+        Some(along) => songs.add(vec![along], cx),
+        None => songs.want(std::iter::once(song), cx),
+    });
 }
 
 /// Begins, or goes on where it was left. What plays from it is paused.
@@ -55,6 +109,7 @@ pub fn toggle(cx: &mut App) {
         return playback.toggle(cx);
     }
     let like = roam(playback).like().to_vec();
+    cx.default_global::<About>().is_quiet = false;
     services(cx).engine.player().start_roam(like);
 }
 
@@ -64,14 +119,15 @@ pub fn is_familiar(cx: &App) -> bool {
 }
 
 /// From the next song on they are like the liked ones, or like anything. This
-/// one stays.
-pub fn set_familiar(familiar: bool, cx: &mut App) {
+/// one stays. Without a liked song it says so and nothing changes.
+pub fn set_familiar(familiar: bool, cx: &mut App) -> bool {
     let like = if familiar {
         let mut liked: Vec<SongId> = services(cx).library.read(cx).liked().collect();
         fastrand::shuffle(&mut liked);
         liked.truncate(LIKE);
         if liked.is_empty() {
-            return toast(cx, Toast::new("还没有喜欢的歌"));
+            toast(cx, Toast::new("还没有喜欢的歌"));
+            return false;
         }
         liked
     } else {
@@ -84,6 +140,7 @@ pub fn set_familiar(familiar: bool, cx: &mut App) {
     } else {
         player.prepare_roam(like);
     }
+    true
 }
 
 /// What a dislike of the song that plays can be about. They are asked for when
@@ -137,7 +194,13 @@ pub fn reasons_menu(
 /// Tells the service, goes on to the next one, and lets the user take it back.
 pub fn dislike(reason: DislikeReason, cx: &mut App) {
     let (is_undoable, about) = (reason.undoable, reason.about);
+    let turn = |way, cx: &mut App| {
+        let song = song(cx);
+        cx.default_global::<About>().way = song.map(|song| (song, way));
+    };
+    turn(Way::Disliked, cx);
     if !services(cx).engine.player().dislike(reason) {
+        turn(Way::On, cx);
         return;
     }
     let said = match about {
@@ -149,8 +212,9 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
     toast(
         cx,
         if is_undoable {
-            said.action("撤销", |_, cx| {
-                services(cx).engine.player().undo_dislike()
+            said.action("撤销", move |_, cx| {
+                turn(Way::Back, cx);
+                services(cx).engine.player().undo_dislike();
             })
         } else {
             said

@@ -17,7 +17,7 @@ use crate::floating::{
 };
 use crate::{
     ActiveTheme, Button, ComponentMeta, ComponentUse, Glass, GlassButton, Icon, IconButton,
-    IconName, Theme, component_meta, initials, motion,
+    IconName, LargeButton, Theme, component_meta, initials, motion,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -961,6 +961,16 @@ impl MenuTrigger for Button {
 impl MenuTrigger for IconButton {
     fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         IconButton::on_click(self, handler)
+    }
+
+    fn showing(self, showing: bool) -> Self {
+        self.held(showing)
+    }
+}
+
+impl MenuTrigger for LargeButton {
+    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        LargeButton::on_click(self, handler)
     }
 
     fn showing(self, showing: bool) -> Self {

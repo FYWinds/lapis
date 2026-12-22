@@ -1,9 +1,10 @@
 //! What pages show by its picture: a playlist, a chart, an album, an artist, a
 //! podcast. Wherever one is seen, it is opened, played and pinned the same way.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Global};
 use lapis_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, EpisodeOrder, Origin, PlayMode,
     Playability, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastSummary, Result,
@@ -55,6 +56,24 @@ struct Contents {
     /// The songs among them that are known.
     songs: Vec<Song>,
     source: Source,
+}
+
+/// Charts are playlists; that they are charts only who shows them knows.
+#[derive(Default)]
+struct Charts(HashSet<PlaylistId>);
+
+impl Global for Charts {}
+
+pub fn know_chart(id: PlaylistId, cx: &mut App) {
+    cx.default_global::<Charts>().0.insert(id);
+}
+
+/// The page of a playlist, which for a chart is another one.
+pub fn playlist_route(id: PlaylistId, cx: &App) -> Route {
+    match cx.try_global::<Charts>() {
+        Some(Charts(charts)) if charts.contains(&id) => Route::Chart(id),
+        _ => Route::Playlist(id),
+    }
 }
 
 impl Kind {
