@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use gpui::{App, Context, SharedString};
 use lapis_model::{
-    ArtistRef, Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastId, Scene, Song, Track,
+    ArtistRef, Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastId, PodcastSummary,
+    Scene, Song, Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
@@ -17,7 +18,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
 use crate::things::{self, Kind, Thing};
-use crate::{days, navigator, roaming, song_marks, words};
+use crate::{account, days, navigator, roaming, song_marks, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -421,11 +422,24 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     let all = near.then(|| data.episodes(id, cx));
     let all = all.and_then(|all| all.read(cx).value().cloned());
     let all = all.map(|page| page.items).unwrap_or_default();
-    let (episode, heard) = match left {
-        Some((episode, part)) => (Some(episode), Some(part)),
+    let (episode, heard) = match &left {
+        Some((episode, part)) => (Some(episode.clone()), Some(*part)),
         None => (all.first().cloned(), None),
     };
-    let summary = podcasts.iter().find(|podcast| podcast.id == id);
+    // One that was left is hardly among the suggested ones, but may well be
+    // subscribed to.
+    let collection = services(cx).collection.clone();
+    if left.is_some() && near && account::is_signed_in(cx) {
+        collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
+    }
+    let kept = collection
+        .read(cx)
+        .shelf::<PodcastSummary>()
+        .items()
+        .value();
+    let mut known = podcasts.iter().chain(kept.into_iter().flatten());
+    let summary = known.find(|podcast| podcast.id == id).cloned();
+    let summary = summary.as_ref();
     let title = match (&episode, summary) {
         (Some(episode), _) => episode.podcast.title.clone(),
         (None, Some(podcast)) => podcast.title.clone(),

@@ -542,12 +542,7 @@ impl Render for Below {
         let sign_in = (!account::is_signed_in(cx)).then(|| {
             let message = Message::new(IconName::CircleUser, "登录后，前面还有每日推荐和私人漫游")
                 .line()
-                .action(
-                    Button::new("sign-in", "登录")
-                        .icon(IconName::User)
-                        .variant(ButtonVariant::Primary)
-                        .on_click(|_, _, cx| login::open(cx)),
-                );
+                .action(Button::new("sign-in", "登录").on_click(|_, _, cx| login::open(cx)));
             div()
                 .px(px(metrics::GUTTER))
                 .pb(px(metrics::SECTION_GAP))

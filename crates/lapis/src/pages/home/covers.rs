@@ -923,6 +923,11 @@ impl Covers {
         } else {
             0.
         };
+        eprintln!(
+            "DBG {at} {away} {shade} {} {}",
+            self.over_next,
+            self.is_held()
+        );
         let shade = (shade > 0.).then(|| {
             div()
                 .absolute()
@@ -1080,6 +1085,7 @@ impl Covers {
             })
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 this.is_over = *over;
+                this.over_next &= *over;
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
