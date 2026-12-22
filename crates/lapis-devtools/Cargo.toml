@@ -19,3 +19,7 @@ lapis-experiments.workspace = true
 lapis-ui = { workspace = true, features = ["devtools"] }
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_Input_Ime"] }

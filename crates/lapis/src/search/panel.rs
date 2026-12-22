@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Bounds, Context, Effect, Entity, Focusable as _, FontWeight, HighlightStyle,
     IntoElement, KeyDownEvent, LinearMask, MaskStop, MouseButton, MouseMoveEvent, Pixels, Render,
-    ScrollHandle, SharedString, StyledText, Task, Window, canvas, div, point, prelude::*, px,
+    Role, ScrollHandle, SharedString, StyledText, Task, Window, canvas, div, point, prelude::*, px,
     with_effect,
 };
-use gpui_base::input::{Delete, InputEvent, InputState, MoveLeft, MoveRight};
+use gpui_base::input::{Delete, InputAccessibility, InputEvent, InputState, MoveLeft, MoveRight};
 use lapis_model::{
     BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Suggestion, Suggestions, UserId,
 };
@@ -33,6 +33,7 @@ use crate::things::Thing;
 use crate::{cards, network};
 
 const ID: &str = "search-panel";
+const ELSEWHERE: &str = "去本地与下载里找";
 /// The field while it is in use, and what the panel is centred on.
 const FIELD: f32 = 300.;
 const WIDTH: f32 = 440.;
@@ -195,6 +196,9 @@ impl SearchPanel {
                     }
                 });
             });
+        }
+        if window.is_a11y_active() {
+            this.update(cx, |this, cx| this.announce(cx));
         }
         let (field, at) = {
             let this = this.read(cx);
@@ -685,6 +689,11 @@ impl SearchPanel {
             .relative()
             .cursor_pointer()
             .id(at)
+            .role(Role::ListBoxOption)
+            .aria_label(self.name(at).unwrap_or_default())
+            .aria_position_in_set(at + 1)
+            .aria_size_of_set(self.items.len())
+            .aria_selected(self.at == Some(at))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -702,6 +711,38 @@ impl SearchPanel {
                     this.run(item, window, cx);
                 }
             }))
+    }
+
+    /// What is read out for one of the things to choose.
+    fn name(&self, at: usize) -> Option<SharedString> {
+        let item = self.items.get(at)?;
+        if let Some(words) = item.words() {
+            return Some(words.clone().into());
+        }
+        let Some(Found::Suggestions { typed, found }) = &self.found else {
+            return Some(ELSEWHERE.into());
+        };
+        let words = found.words.len().min(WORDS);
+        let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed);
+        Some(format!("{name}，{details}").into())
+    }
+
+    /// Tells a screen reader that the field has a list, and what is chosen in
+    /// that: the focus stays in the field, so only the field can say it.
+    fn announce(&self, cx: &mut App) {
+        let chosen = self.at.and_then(|at| self.name(at));
+        let label = match chosen {
+            Some(name) => {
+                let (at, count) = (self.at.unwrap_or(0) + 1, self.items.len());
+                format!("搜索，选中 {name}，第 {at} 项，共 {count} 项")
+            }
+            None => "搜索".to_owned(),
+        };
+        let told = InputAccessibility::new(Some(Role::ComboBox))
+            .with_label(Some(label.into()))
+            .with_expanded(Some(self.is_open(cx)));
+        self.field
+            .update(cx, |field, _| field.set_accessibility(told));
     }
 
     fn past(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -1011,7 +1052,7 @@ impl SearchPanel {
         let (typed, found) = match &self.found {
             Some(Found::Suggestions { typed, found }) => (typed.clone(), found.clone()),
             _ => {
-                let local = "去本地与下载里找".into_any_element();
+                let local = ELSEWHERE.into_any_element();
                 let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
                 return div()
                     .child(self.trouble(IconName::WifiOff, "没有网络，搜不到线上的歌", again, cx))
@@ -1066,6 +1107,8 @@ impl Render for SearchPanel {
         };
         div()
             .id(ID)
+            .role(Role::ListBox)
+            .aria_label("搜索建议")
             .w(px(WIDTH))
             .max_h(room)
             .p(px(8.))

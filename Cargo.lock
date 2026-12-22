@@ -3413,8 +3413,10 @@ dependencies = [
  "lapis-dev-bridge",
  "lapis-experiments",
  "lapis-ui",
+ "raw-window-handle",
  "serde",
  "serde_json",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

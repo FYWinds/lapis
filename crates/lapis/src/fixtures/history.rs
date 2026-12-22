@@ -41,6 +41,14 @@ pub fn songs(now: i64) -> Vec<Played<Song>> {
     all
 }
 
+/// What was played since the start before what was there. A song is only told
+/// once, where it was played last.
+pub fn with(heard: Vec<Played<Song>>, before: Vec<Played<Song>>) -> Vec<Played<Song>> {
+    let mut seen = HashSet::new();
+    let all = heard.into_iter().rev().chain(before);
+    all.filter(|played| seen.insert(played.item.id)).collect()
+}
+
 pub fn playlists(now: i64) -> Vec<Played<PlaylistSummary>> {
     let all = catalogue::summaries(Size::Usual);
     let mut played = played(all.len() as u64, 90, now, |place| {

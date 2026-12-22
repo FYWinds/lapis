@@ -12,15 +12,15 @@ use futures_lite::stream;
 use lapis_model::{
     Account, Accounts, Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, ArtistSummary,
     Artwork, AudioRequest, AudioStream, Catalog, ChartGroup, Cloud, CloudFile, CloudFiles, Comment,
-    CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, Devices, Discovery,
-    DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error, ErrorKind, FileTags,
-    HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep, LyricMatch, Lyrics,
-    Media, MediaRequest, Membership, NewPlaylist, Page, Person, Picks, PlayReport, Playability,
-    Playback, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary, Podcast,
-    PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, Quality, RankedSong,
-    RankingSpan, Reactions, Result, Roamed, Search, SearchOverview, SearchQuery, SessionEnd,
-    Social, Song, SongId, SongTagGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry,
-    Upload, UploadStep, Uploading, UserId, UserProfile,
+    CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, DeviceKind,
+    Devices, Discovery, DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error,
+    ErrorKind, FileTags, HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep,
+    LyricMatch, Lyrics, Media, MediaRequest, Membership, NewPlaylist, Page, Person, Picks,
+    PlayEvent, PlayReport, Playability, Playback, Played, Playlist, PlaylistEdit, PlaylistId,
+    PlaylistKind, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
+    PodcastSummary, Podcasts, Quality, RankedSong, RankingSpan, Reactions, Result, Roamed, Search,
+    SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup, Suggestions, Tag,
+    TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
@@ -186,6 +186,8 @@ struct State {
     traffic: Traffic,
     drive: Drive,
     verses: Verses,
+    /// The songs that were reported as played, the latest last.
+    heard: Vec<Played<Song>>,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -724,7 +726,8 @@ impl Library for FakeBackend {
     }
 
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
-        self.list(|_| history::songs(now()))
+        let heard = self.state().heard.clone();
+        self.list(|_| history::with(heard, history::songs(now())))
     }
 
     fn recent_playlists(&self) -> Answer<Vec<Played<PlaylistSummary>>> {
@@ -1050,7 +1053,14 @@ impl Playback for FakeBackend {
         self.change()
     }
 
-    fn report(&self, _: PlayReport) -> Answer<()> {
+    fn report(&self, report: PlayReport) -> Answer<()> {
+        if let (PlayEvent::Ended { .. }, Track::Song(id)) = (report.event, report.track)
+            && let Some(item) = catalogue::song(id)
+        {
+            let device = Some(DeviceKind::Computer);
+            let at = now();
+            self.state().heard.push(Played { item, at, device });
+        }
         after(1, || Ok(()))
     }
 

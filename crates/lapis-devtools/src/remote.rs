@@ -21,6 +21,8 @@
 //! pad X Y PIXELS
 //! key ctrl-a
 //! text WORDS
+//! compose LETTERS          what an input method has put together so far
+//! commit WORDS             and what became of it
 //! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
@@ -311,6 +313,11 @@ async fn run(
                 press(window, key, cx)?;
             }
         }
+        #[cfg(windows)]
+        "compose" | "commit" => {
+            let words = line.split_once(' ').map_or("", |(_, words)| words.trim());
+            compose(window, words, line.starts_with("commit"), cx)?;
+        }
         "wait" => {
             let time = Duration::from_millis(number(&mut words)? as u64);
             cx.background_executor().timer(time).await;
@@ -409,6 +416,46 @@ fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome 
         // A button is only pressed when the key comes up.
         window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
     })?;
+    Ok(())
+}
+
+/// Has Windows tell the window the same as when an input method is at work.
+#[cfg(windows)]
+fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncApp) -> Outcome {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, ImmSetCompositionStringW,
+        NI_COMPOSITIONSTR, SCS_SETSTR,
+    };
+
+    let handle = window.update(cx, |_, window, _| {
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    })?;
+    let Ok(RawWindowHandle::Win32(handle)) = handle else {
+        return Err("not a window of Windows".into());
+    };
+    let handle = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    let words: Vec<u16> = words.encode_utf16().collect();
+    let length = (words.len() * 2) as u32;
+    // SAFETY: the window belongs to this thread and is still there. It is not
+    // borrowed now, since these calls come back to it before they return.
+    let taken = unsafe {
+        let context = ImmGetContext(handle);
+        if context.is_null() {
+            return Err("the window has no input method".into());
+        }
+        let words = words.as_ptr().cast();
+        let mut taken =
+            ImmSetCompositionStringW(context, SCS_SETSTR, words, length, std::ptr::null(), 0);
+        if is_done {
+            taken &= ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+        }
+        ImmReleaseContext(handle, context);
+        taken
+    };
+    if taken == 0 {
+        return Err("the input method did not take it".into());
+    }
     Ok(())
 }
 
