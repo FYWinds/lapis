@@ -158,11 +158,8 @@ impl PartPage {
             LocalPart::Artist(_) => "歌手",
             LocalPart::Folder(_) => "文件夹",
         };
-        let header = PageHeader::new("header", &self.scroll, self.title()).small(
-            format!("本地音乐里的{kind}"),
-            |_, _, cx| back(cx),
-            cx,
-        );
+        let header = PageHeader::new("header", &self.scroll, self.title())
+            .small(format!("本地音乐里的{kind}"), |_, _, cx| back(cx));
         let Some(opened) = &self.opened else {
             return header.bare();
         };

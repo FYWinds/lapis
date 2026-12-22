@@ -1850,7 +1850,7 @@ fn talk(
                 .child(div().truncate().text_color(theme.text_tertiary).child(note)),
         )
         .child(
-            PlayButton::new("talk-play", 34., move |_, _, cx| played.toggle(0, cx))
+            PlayButton::new("talk-play", 34., move |_, _, cx| played.play(0, cx))
                 .still()
                 .plain()
                 .playing(playing == Some(true)),

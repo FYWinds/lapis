@@ -58,6 +58,14 @@ pub(crate) struct Manner {
 }
 
 impl Manner {
+    /// Of something that is only clicked.
+    pub fn of(on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self {
+            on_click: Some(Rc::new(on_click)),
+            ..Self::default()
+        }
+    }
+
     /// Whether a click does what the button is for.
     pub fn is_live(&self) -> bool {
         !self.disabled && self.locked.is_none()
@@ -80,6 +88,13 @@ impl Manner {
             .relative()
             .track_focus(&focus)
             .key_context(PRESSED)
+            // Whatever it is in may have a use for them as well.
+            .on_key_down(|event, _, cx| {
+                let key = &event.keystroke;
+                if matches!(&*key.key, "space" | "enter") && !key.modifiers.modified() {
+                    cx.stop_propagation();
+                }
+            })
             .disabled(self.disabled)
             .children(focus_ring(&focus, radius, window, cx));
         if self.locked.is_some() {
@@ -193,7 +208,7 @@ mod tests {
     use super::*;
     use crate::{
         BarButton, Button, CapsuleButton, Chip, IconButton, IconName, LargeButton, LikeButton,
-        Looks,
+        Looks, PlayButton, Trouble, TroubleLine,
     };
 
     actions!(press_tests, [Outside]);
@@ -208,12 +223,13 @@ mod tests {
 
     impl Render for Page {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let heard = self.heard.clone();
+            let (heard, keys) = (self.heard.clone(), self.heard.clone());
             div()
                 .size_full()
                 .track_focus(&self.focus)
                 .key_context("Page")
                 .on_action(move |_: &Outside, _, _| heard.borrow_mut().push("outside"))
+                .on_key_down(move |_, _, _| keys.borrow_mut().push("a key outside"))
                 .child((self.make)(self.heard.clone()))
         }
     }
@@ -233,13 +249,25 @@ mod tests {
                 }
             };
         }
-        let all: [fn(Heard) -> AnyElement; 7] = [
+        let all: [fn(Heard) -> AnyElement; 9] = [
             clicked!(Button::new("it", "it")),
             clicked!(IconButton::new("it", IconName::X)),
             clicked!(LargeButton::new("it", IconName::X)),
             clicked!(BarButton::new("it", IconName::X)),
             clicked!(CapsuleButton::new("it", IconName::X, "it")),
             clicked!(Chip::new("it", "it")),
+            |heard| {
+                PlayButton::new("it", 38., move |_, _, _| heard.borrow_mut().push("button"))
+                    .shown(false)
+                    .into_any_element()
+            },
+            |heard| {
+                let retry = Rc::new(move |_: &mut Window, _: &mut App| {
+                    heard.borrow_mut().push("button");
+                });
+                let (icon, text) = (IconName::X, "It failed".into());
+                TroubleLine(Trouble { icon, text, retry }).into_any_element()
+            },
             |heard| {
                 LikeButton::new("it", 1, false, move |_, _| {
                     heard.borrow_mut().push("button");

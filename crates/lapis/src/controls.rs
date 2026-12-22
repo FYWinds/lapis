@@ -1,14 +1,13 @@
 //! The buttons that work the player, the same wherever something shows what
 //! plays. Those for a podcast and for roaming stand where a song has its own.
 
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Window,
+    div, prelude::*, px,
 };
-use lapis_model::{DislikeAbout, DislikeReason, MetIn, SongId};
+use lapis_model::{MetIn, SongId};
 use lapis_player::Timer;
 use lapis_store::{
     Settings,
@@ -21,7 +20,7 @@ use lapis_ui::{
 };
 
 use crate::now;
-use crate::roaming;
+use crate::roaming::{self, Reasons};
 use crate::services::services;
 use crate::settings::{self, Section};
 use crate::transport::{self, Back, Buttons, SPEEDS, player, queue};
@@ -132,9 +131,8 @@ pub struct Controls {
     volume: Entity<SliderState>,
     /// Of podcasts.
     speed: Entity<SliderState>,
-    /// What can be said against a song while roaming, and which one.
-    reasons: (Option<SongId>, Rc<[DislikeReason]>),
-    asking: Task<()>,
+    /// What can be said against the song that plays, while roaming.
+    reasons: Option<(SongId, Reasons)>,
     _watching: [Subscription; 5],
 }
 
@@ -174,8 +172,7 @@ impl Controls {
             ],
             volume,
             speed,
-            reasons: (None, Rc::new([])),
-            asking: Task::ready(()),
+            reasons: None,
         };
         this.ask(cx);
         this
@@ -185,23 +182,12 @@ impl Controls {
     fn ask(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let song = playback.current().filter(|_| queue(cx).is_roaming());
-        if self.reasons.0 == song {
-            return;
-        }
-        self.reasons = (song, Rc::new([]));
-        let Some(song) = song else {
-            return;
-        };
-        let reasons = services(cx).ask(|it| it.dislike_reasons(song, MetIn::Roam));
-        self.asking = cx.spawn(async move |this, cx| {
-            let Ok(reasons) = reasons.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                this.reasons.1 = reasons.into();
-                cx.notify();
+        if self.reasons.as_ref().map(|(song, _)| *song) != song {
+            self.reasons = song.map(|song| {
+                let reasons = roaming::dislike_reasons(song, MetIn::Roam, cx);
+                (song, reasons)
             });
-        });
+        }
     }
 
     pub fn volume(&self, fit: &Fit) -> impl IntoElement + use<> {
@@ -360,28 +346,15 @@ impl Controls {
     /// Tells the service that the song is not wanted. It stands where the way
     /// back is otherwise: roaming has none.
     fn dislike_button(&self, fit: &Fit) -> impl IntoElement + use<> {
-        let reasons = self.reasons.1.clone();
+        let reasons = self.reasons.as_ref().map(|(_, reasons)| reasons.clone());
         let button = fit
             .button("dislike-button", IconName::ThumbsDown)
             .size(fit.skip)
             .icon_size(fit.icon + px(1.))
             .tooltip("不喜欢");
-        DropdownMenu::new(fit.id("dislike"), button, move |_, _| {
-            reasons.iter().fold(Menu::new(), |menu, reason| {
-                let icon = match reason.about {
-                    _ if !reason.undoable => IconName::Clock,
-                    DislikeAbout::Song => IconName::Music,
-                    DislikeAbout::Artist => IconName::MicVocal,
-                };
-                let reason = reason.clone();
-                menu.item(
-                    MenuItem::new(reason.label.clone())
-                        .icon(icon)
-                        .on_select(move |_, cx| {
-                            roaming::dislike(reason.clone(), cx);
-                        }),
-                )
-            })
+        DropdownMenu::new(fit.id("dislike"), button, move |_, cx| match &reasons {
+            Some(reasons) => roaming::reasons_menu(reasons, roaming::dislike, cx),
+            None => Menu::new(),
         })
         .over(&fit.region)
     }
