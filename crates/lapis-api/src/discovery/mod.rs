@@ -22,7 +22,7 @@ use crate::{
         json::{List, lax, loose, text},
         pictures::picture,
         playlists::PlaylistRecord,
-        songs::{OldSongRecord, SuggestedSong},
+        songs::{SongRecord, SuggestedSong},
     },
     transport::Request,
 };
@@ -173,7 +173,7 @@ impl ChartRecord {
 #[derive(Deserialize)]
 struct SimilarReply {
     #[serde(default)]
-    songs: List<OldSongRecord>,
+    songs: List<SongRecord>,
 }
 
 #[derive(Deserialize)]

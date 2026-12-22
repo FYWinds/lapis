@@ -156,14 +156,13 @@ impl Client {
                 .with("limit", FILES_PER_PAGE),
         );
         let reply: FilesReply = self.ask(&request).await?;
-        let received = reply.data.received();
-        let files = reply.data.usable(request.label())?;
-        let files = files
-            .into_iter()
-            .filter_map(|file| self.cloud_file(file))
-            .collect();
+        let (more, total) = (reply.has_more, reply.count);
+        let turn = |files: Vec<FileRecord>| {
+            let files = files.into_iter();
+            files.filter_map(|file| self.cloud_file(file)).collect()
+        };
         Ok(CloudFiles {
-            page: pages::page(files, offset, received, reply.has_more, reply.count),
+            page: pages::page(reply.data, offset, more, total, request.label(), turn)?,
             space: CloudSpace {
                 used: reply.size,
                 capacity: reply.max_size,
