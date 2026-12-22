@@ -19,6 +19,9 @@ use crate::services::services;
 
 /// Files that come over the network at the same time.
 const AT_ONCE: usize = 16;
+/// The same while the service takes long to answer: its answers come over one
+/// connection, which would get as much of the line as one picture.
+const FEW: usize = 3;
 /// And so many more that are larger than all of those: a cover that fills half
 /// of the page does not wait for a shelf of small ones.
 const LARGER: usize = 2;
@@ -120,6 +123,8 @@ pub struct ArtworkCache {
     known: HashMap<Artwork, Known>,
     /// When a view last drew any picture.
     drawn: HashMap<EntityId, Instant>,
+    /// How many files may come over the network now.
+    at_once: usize,
     /// Whether `start` runs once this frame is drawn.
     will_start: bool,
     /// When what was drawn since the last `start` was drawn: all of it at once.
@@ -257,6 +262,7 @@ impl ArtworkCache {
             failures: HashMap::new(),
             known: HashMap::new(),
             drawn: HashMap::new(),
+            at_once: AT_ONCE,
             will_start: false,
             frame: Instant::now(),
             bytes: 0,
@@ -473,15 +479,20 @@ impl ArtworkCache {
             largest = largest.max(pixels);
         }
         let room = if key.1 > largest {
-            AT_ONCE + LARGER
+            self.at_once + LARGER
         } else {
-            AT_ONCE
+            self.at_once
         };
         (count < room).then_some(key)
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
         self.give_up();
+        self.at_once = if services(cx).engine.is_slow() {
+            FEW
+        } else {
+            AT_ONCE
+        };
         while let Some(key) = self.next_near() {
             let asked = key.clone();
             // A smaller one is of use only if it is better than what is shown.

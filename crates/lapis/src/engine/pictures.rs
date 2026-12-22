@@ -11,7 +11,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     task::{Context, Poll},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use blocking::{Task, unblock};
@@ -233,13 +233,14 @@ fn enough(address: &str, side: u32) -> impl Iterator<Item = u32> {
 }
 
 /// The address of a picture in one of its sizes. The service makes them on
-/// demand.
+/// demand. Asked for the size alone it keeps the format, and a cover that was
+/// uploaded without losses is ten times as large as it needs to be.
 fn sized(address: &str, side: u32) -> String {
     if side == WHOLE {
         return address.to_owned();
     }
     let join = if address.contains('?') { '&' } else { '?' };
-    format!("{address}{join}param={side}y{side}")
+    format!("{address}{join}imageView=1&thumbnail={side}y{side}&type=webp&quality=85")
 }
 
 /// Files on the disk, the ones not used for longest going first. Everything
@@ -542,6 +543,8 @@ fn broken(error: reqwest::Error) -> Error {
 }
 
 async fn load(client: &Client, url: Url) -> Result<Bytes> {
+    let begun = Instant::now();
+    let size = url.query().unwrap_or("whole").to_owned();
     let mut answer = client.get(url).send().await.map_err(broken)?;
     let status = answer.status();
     if !status.is_success() {
@@ -552,6 +555,7 @@ async fn load(client: &Client, url: Url) -> Result<Bytes> {
         return Err(Error::new(kind, status.to_string()));
     }
     let length = answer.content_length().unwrap_or(0) as usize;
+    log::debug!("a picture, {size}: {length} bytes to come");
     let mut file = BytesMut::with_capacity(length.min(LARGEST));
     while let Some(piece) = answer.chunk().await.map_err(broken)? {
         if file.len() + piece.len() > LARGEST {
@@ -562,6 +566,8 @@ async fn load(client: &Client, url: Url) -> Result<Bytes> {
     if file.is_empty() {
         return Err(Error::new(ErrorKind::Server, "an empty file"));
     }
+    let took = begun.elapsed().as_millis();
+    log::debug!("a picture, {size}: {} bytes in {took} ms", file.len());
     Ok(file.freeze())
 }
 
@@ -648,7 +654,10 @@ mod tests {
         let pictures = Pictures::new(dir.path().join("pictures"), u64::MAX, &direct())?;
         let address = format!("{server}/a.jpg");
         assert_eq!(block_on(pictures.get(&address, 128))?, "picture");
-        assert_eq!(asked.recv()?, "/a.jpg?param=200y200");
+        assert_eq!(
+            asked.recv()?,
+            "/a.jpg?imageView=1&thumbnail=200y200&type=webp&quality=85"
+        );
         wait_for_disk(&pictures, &address, 200);
         assert_eq!(block_on(pictures.get(&address, 160))?, "picture");
         Ok(())
@@ -661,7 +670,10 @@ mod tests {
         let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
         let address = format!("{server}/a.jpg");
         block_on(pictures.get(&address, 400))?;
-        assert_eq!(asked.recv()?, "/a.jpg?param=400y400");
+        assert_eq!(
+            asked.recv()?,
+            "/a.jpg?imageView=1&thumbnail=400y400&type=webp&quality=85"
+        );
         wait_for_disk(&pictures, &address, 400);
         // The server is gone by now.
         assert_eq!(block_on(pictures.get(&address, 90))?, "picture");
@@ -739,8 +751,10 @@ mod tests {
     fn the_pictures_of_the_service_come_encrypted() -> Outcome {
         let secured = |address| secure(address).map(String::from);
         assert_eq!(
-            secured("http://p1.music.126.net/a.jpg?param=1y1")?,
-            "https://p1.music.126.net/a.jpg?param=1y1"
+            secured(
+                "http://p1.music.126.net/a.jpg?imageView=1&thumbnail=1y1&type=webp&quality=85"
+            )?,
+            "https://p1.music.126.net/a.jpg?imageView=1&thumbnail=1y1&type=webp&quality=85"
         );
         let other = "http://127.0.0.1:80/a.jpg";
         assert_eq!(secured(other)?, "http://127.0.0.1/a.jpg");
@@ -805,9 +819,18 @@ mod tests {
     #[test]
     fn a_size_is_added_to_the_address() {
         let sized = |address, pixels| sized(address, side(address, pixels));
-        assert_eq!(sized("http://a/b.jpg", 1), "http://a/b.jpg?param=100y100");
-        assert_eq!(sized("http://a/b?c=d", 401), "http://a/b?c=d&param=800y800");
-        assert_eq!(sized("http://a/b", 9_000), "http://a/b?param=1200y1200");
+        assert_eq!(
+            sized("http://a/b.jpg", 1),
+            "http://a/b.jpg?imageView=1&thumbnail=100y100&type=webp&quality=85"
+        );
+        assert_eq!(
+            sized("http://a/b?c=d", 401),
+            "http://a/b?c=d&imageView=1&thumbnail=800y800&type=webp&quality=85"
+        );
+        assert_eq!(
+            sized("http://a/b", 9_000),
+            "http://a/b?imageView=1&thumbnail=1200y1200&type=webp&quality=85"
+        );
         assert_eq!(sized("made-up:1", 100), "made-up:1");
     }
 }
