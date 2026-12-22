@@ -148,7 +148,7 @@ fn half_a_file_is_gone_after_the_next_start() {
     cache.prepare();
     assert!(!leftover.exists() && !orphan.exists() && !nameless.exists());
     assert!(other.exists());
-    assert!(cache.find(SongId(1), Quality::ExHigh, 0).is_some());
+    assert!(cache.find(track(1), Quality::ExHigh, 0).is_some());
 }
 
 #[test]

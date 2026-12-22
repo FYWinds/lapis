@@ -581,51 +581,95 @@ fn a_long_pause_closes_the_output_and_loses_nothing() {
     check_smooth(&heard, TONE, 0.5);
 }
 
+/// The number and position of the first track that fails.
+fn failed(rig: &Rig, id: TrackId) -> (Error, Duration) {
+    rig.until(|event| match event {
+        Event::Failed { track, error, at } => {
+            assert_eq!(*track, id);
+            Some((error.clone(), *at))
+        }
+        _ => None,
+    })
+}
+
 #[test]
-fn what_does_not_play_is_left_out() {
-    let short = |frequency| wav(RATE, &tone(frequency, RATE, 0.5, 0, RATE as usize));
-    let failed = |rig: &Rig, id: TrackId| {
-        rig.until(|event| match event {
-            Event::Failed { track, error } => {
-                assert_eq!(*track, id);
-                Some(error.clone())
-            }
-            _ => None,
-        })
-    };
+fn playing_stops_at_a_track_that_fails() {
+    let short = || wav(RATE, &tone(TONE, RATE, 0.5, 0, RATE as usize));
     let rig = Rig::new(&[("speakers", RATE)]);
-    rig.engine.play(track(1, audio("dolby.mp4")), None);
-    rig.engine.set_next(Some((track(2, short(TONE)), None)));
-    let error = failed(&rig, 1);
+    let mut dolby = track(1, audio("dolby.mp4"));
+    dolby.from = Duration::from_secs(1);
+    rig.engine.play(dolby, None);
+    rig.engine.set_next(Some((track(2, short()), None)));
+    let (error, at) = failed(&rig, 1);
     assert!(matches!(error, Error::Unsupported(Unsupported::Dolby)));
-    rig.until_started(2);
-
-    // The one after breaks, with word of it right away.
-    rig.engine.set_next(Some((track(3, vec![0; 100]), None)));
-    assert!(matches!(failed(&rig, 3), Error::Unrecognized));
-    rig.until_finished(2);
-
-    // The source breaks in the middle: what is there still plays, up to the last
-    // whole packet.
-    let file = short(TONE);
-    let size = file.len();
-    let source = Memory::partial(file, size / 2);
-    source.fail();
-    rig.engine.play(from_source(4, source), None);
-    rig.engine.set_next(Some((track(5, short(TONE)), None)));
-    rig.until_started(4);
-    assert!(matches!(failed(&rig, 4), Error::Source(_)));
-    rig.until_started(5);
-    rig.until_finished(5);
+    assert_eq!(at, Duration::from_secs(1));
     rig.until_state(State::Stopped);
-    let silence = |run: &&[f32]| run[0] == 0.0 && run.len() > 100;
-    let heard = rig.heard();
-    let gaps = heard.chunk_by(|a, b| (*a == 0.0) == (*b == 0.0));
-    let played = heard.len() - gaps.filter(silence).map(<[f32]>::len).sum::<usize>();
-    assert!(
-        (played / 2).abs_diff(5 * RATE as usize / 2) < 1200,
-        "{played}"
-    );
+    assert_eq!(rig.engine.position(), None);
+
+    // One that is only next is no reason to stop.
+    rig.engine.play(track(3, short()), None);
+    rig.engine.set_next(Some((track(4, vec![0; 100]), None)));
+    assert!(matches!(failed(&rig, 4), (Error::Unrecognized, _)));
+    rig.until_finished(3);
+    rig.until_state(State::Stopped);
+    let samples = rig.heard().len() / 2;
+    assert!(samples.abs_diff(RATE as usize) < 10, "{samples}");
+}
+
+#[test]
+fn nothing_of_the_next_track_is_heard_after_one_that_breaks_off() {
+    let file = |frequency| wav(RATE, &tone(frequency, RATE, 0.5, 0, 2 * RATE as usize));
+    let crossfade = Crossfade {
+        duration: Duration::from_millis(800),
+        curve: Curve::EqualPower,
+    };
+    for crossfade in [None, Some(crossfade)] {
+        let rig = Rig::new(&[("speakers", RATE)]);
+        let whole = file(TONE);
+        let size = whole.len();
+        // Late enough for the crossfade to be due soon.
+        let source = Memory::partial(whole, size / 2);
+        rig.engine.play(from_source(1, source.clone()), None);
+        rig.engine
+            .set_next(Some((track(2, file(3.0 * TONE)), crossfade)));
+        rig.until(|event| matches!(event, Event::Opened { track: 2, .. }).then_some(()));
+        source.fail();
+        let (error, at) = failed(&rig, 1);
+        assert!(matches!(error, Error::Source(_)));
+        assert!(
+            at.abs_diff(Duration::from_secs(1)) < Duration::from_millis(30),
+            "{at:?}"
+        );
+        rig.until_state(State::Stopped);
+
+        // What was there played, up to the last whole packet, and only that.
+        let heard = left(&rig.heard());
+        assert!(
+            heard.len().abs_diff(RATE as usize) < 1200,
+            "{}",
+            heard.len()
+        );
+        let end = &heard[heard.len() - 2400..];
+        assert!(db(fit(end, 3.0 * TONE, RATE).amplitude) < -60.0);
+
+        // It goes on when it is told to.
+        rig.engine.play(track(3, file(TONE)), crossfade);
+        rig.until_started(3);
+    }
+}
+
+#[test]
+fn a_track_that_is_cut_off_early_holds_nothing_up() {
+    let file = || wav(RATE, &tone(TONE, RATE, 0.5, 0, 2 * RATE as usize));
+    let rig = Rig::new(&[("speakers", RATE)]);
+    // Just enough to start with.
+    let size = file().len();
+    rig.engine
+        .play(from_source(1, Memory::partial(file(), size / 8)), None);
+    rig.until_started(1);
+    rig.engine.play(track(2, file()), None);
+    rig.until_started(2);
+    rig.until_finished(2);
 }
 
 #[test]

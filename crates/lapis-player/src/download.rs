@@ -12,7 +12,7 @@ use event_listener::Event;
 use futures_lite::{StreamExt, future};
 use lapis_audio::ByteSource;
 use lapis_model::{
-    AudioRequest, Backend, Error, ErrorKind, Media, MediaRequest, Purpose, Result, Scene,
+    AudioRequest, Error, ErrorKind, Media, MediaRequest, Playback, Purpose, Result, Scene,
 };
 
 use crate::{cache::Entry, clock::Clock, data::Data, fetch::Recent};
@@ -120,11 +120,6 @@ impl Download {
         self.state().gap(0, self.size).is_none()
     }
 
-    /// Up to where the file was read, or where the reader waits.
-    pub fn reading(&self) -> u64 {
-        self.state().reading
-    }
-
     /// Whether the reader needs something that is not there.
     pub fn is_waited_for(&self) -> bool {
         self.state().waiting
@@ -208,6 +203,22 @@ impl Download {
         state.failed = Some(error);
         state.wake();
     }
+
+    /// Makes up for a failure: what is missing is loaded after all.
+    pub fn revive(&self) {
+        self.state().failed = None;
+        self.look.notify(usize::MAX);
+    }
+
+    async fn revived(&self) {
+        loop {
+            let look = self.look.listen();
+            if self.state().failed.is_none() {
+                return;
+            }
+            look.await;
+        }
+    }
 }
 
 impl ByteSource for Download {
@@ -250,7 +261,7 @@ impl ByteSource for Download {
 /// Loads a file.
 pub(crate) struct Loader {
     pub download: Arc<Download>,
-    pub backend: Arc<dyn Backend>,
+    pub backend: Arc<dyn Playback>,
     pub clock: Arc<dyn Clock>,
     pub recent: Arc<Recent>,
     pub media: Media,
@@ -271,8 +282,9 @@ enum Trouble {
 }
 
 impl Loader {
-    /// Returns once the file is complete, with what is known about it.
-    pub async fn run(mut self) -> Result<Media> {
+    /// Returns once the file is complete, with what is known about it. After a
+    /// failure it waits for [`Download::revive`].
+    pub async fn run(mut self) -> Media {
         let mut failures = 0;
         while let Some((range, purpose)) = self.download.wanted().await {
             let start = range.start;
@@ -288,7 +300,7 @@ impl Loader {
                         Err(error) => error,
                     }
                 }
-                Err(Trouble::Refused(error)) => error,
+                Err(Trouble::Refused(error) | Trouble::Storage(error)) => error,
                 Err(Trouble::Broken(error)) => {
                     failures += 1;
                     if failures <= RETRIES {
@@ -297,21 +309,18 @@ impl Loader {
                     }
                     error
                 }
-                Err(Trouble::Storage(error)) => {
-                    self.download.fail(error.clone());
-                    return Err(error);
-                }
             };
-            if self.download.is_waited_for() {
-                self.download.fail(error.clone());
-                return Err(error);
-            }
-            // There is still something to play. The network may be back when
+            // There may still be something to play. The network may be back when
             // that is over.
-            self.download.needed().await;
+            if self.download.is_waited_for() {
+                self.download.fail(error);
+                self.download.revived().await;
+            } else {
+                self.download.needed().await;
+            }
             failures = 0;
         }
-        Ok(self.media)
+        self.media
     }
 
     /// Loads a part, or less of it when the reader goes elsewhere. Also tells

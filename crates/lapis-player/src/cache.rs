@@ -19,13 +19,13 @@ use std::{
 };
 
 use lapis_audio::FileSource;
-use lapis_model::{Media, Quality, SongId};
+use lapis_model::{Media, Quality, Track};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
 use crate::data::Data;
 
-/// The service may have something better for a song by now. After this many
+/// The service may have something better for a track by now. After this many
 /// milliseconds a file of less quality than wanted is no longer taken for the
 /// best there is.
 const BEST_FOR: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -50,7 +50,7 @@ impl CacheConfig {
 /// What is known about a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Meta {
-    pub song: SongId,
+    pub track: Track,
     pub quality: Quality,
     /// The highest quality that this file was the answer to, and when.
     asked: Quality,
@@ -60,6 +60,7 @@ pub(crate) struct Meta {
     pub bitrate: u32,
     pub gain: Option<f32>,
     pub peak: Option<f32>,
+    pub duration: Option<Duration>,
 }
 
 impl Meta {
@@ -71,7 +72,7 @@ impl Meta {
             md5.len() == 32 && md5.bytes().all(|byte| byte.is_ascii_hexdigit())
         })?;
         media.trial.is_none().then_some(Self {
-            song: media.song,
+            track: media.track,
             quality: media.quality,
             asked,
             asked_at: now,
@@ -80,11 +81,12 @@ impl Meta {
             bitrate: media.bitrate,
             gain: media.gain,
             peak: media.peak,
+            duration: media.duration,
         })
     }
 
     fn is_same_file(&self, other: &Self) -> bool {
-        (self.song, self.quality, &self.md5) == (other.song, other.quality, &other.md5)
+        (self.track, self.quality, &self.md5) == (other.track, other.quality, &other.md5)
     }
 
     /// Whether asking for this quality would lead to this file.
@@ -94,7 +96,11 @@ impl Meta {
     }
 
     fn stem(&self) -> String {
-        format!("{}-{:?}-{}", self.song, self.quality, self.md5).to_lowercase()
+        let track = match self.track {
+            Track::Song(id) => id.to_string(),
+            Track::Episode(id) => format!("e{id}"),
+        };
+        format!("{track}-{:?}-{}", self.quality, self.md5).to_lowercase()
     }
 }
 
@@ -138,14 +144,14 @@ impl Cache {
         work(slots.get_or_insert_with(|| scan(&self.dir)))
     }
 
-    /// The file that asking for a song in this quality would lead to.
-    pub fn find(&self, song: SongId, quality: Quality, now: i64) -> Option<Hit> {
-        self.best(|meta| meta.song == song && meta.answers(quality, now))
+    /// The file that asking for a track in this quality would lead to.
+    pub fn find(&self, track: Track, quality: Quality, now: i64) -> Option<Hit> {
+        self.best(|meta| meta.track == track && meta.answers(quality, now))
     }
 
-    /// Any file of a song, for when there is no asking.
-    pub fn find_any(&self, song: SongId) -> Option<Hit> {
-        self.best(|meta| meta.song == song)
+    /// Any file of a track, for when there is no asking.
+    pub fn find_any(&self, track: Track) -> Option<Hit> {
+        self.best(|meta| meta.track == track)
     }
 
     /// Exactly this file. It is noted that it was the answer once more.
@@ -365,15 +371,16 @@ pub(crate) fn length(size: u64, bitrate: u32) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use lapis_audio::ByteSource;
+    use lapis_model::{EpisodeId, SongId};
 
     use super::*;
     use crate::testing::md5;
 
     const NOW: i64 = 1_700_000_000_000;
 
-    fn media(song: u64, quality: Quality, file: &[u8]) -> Media {
+    fn media(id: u64, quality: Quality, file: &[u8]) -> Media {
         Media {
-            song: SongId(song),
+            track: song(id),
             url: "".into(),
             quality,
             container: None,
@@ -383,8 +390,13 @@ mod tests {
             peak: None,
             md5: Some(md5(file).into()),
             valid_for: Duration::from_secs(1200),
+            duration: None,
             trial: None,
         }
+    }
+
+    fn song(id: u64) -> Track {
+        Track::Song(SongId(id))
     }
 
     fn put(cache: &Cache, song: u64, quality: Quality, asked: Quality) {
@@ -409,7 +421,7 @@ mod tests {
         let cache = cache(&dir, 1000);
         put(&cache, 1, ExHigh, HiRes);
         put(&cache, 2, ExHigh, ExHigh);
-        let finds = |song, quality, now| cache.find(SongId(song), quality, now).is_some();
+        let finds = |id, quality, now| cache.find(song(id), quality, now).is_some();
         assert!(finds(1, ExHigh, NOW) && finds(1, Lossless, NOW) && finds(1, HiRes, NOW));
         assert!(!finds(1, Higher, NOW) && !finds(1, JyMaster, NOW));
         assert!(finds(2, ExHigh, NOW) && !finds(2, Lossless, NOW));
@@ -418,7 +430,7 @@ mod tests {
         assert!(!finds(3, ExHigh, NOW));
 
         put(&cache, 1, Lossless, Lossless);
-        let best = cache.find_any(SongId(1)).unwrap();
+        let best = cache.find_any(song(1)).unwrap();
         assert_eq!(best.entry.meta.quality, Lossless);
     }
 
@@ -436,8 +448,8 @@ mod tests {
         for song in 1..=3 {
             put(&first, song, quality, quality);
         }
-        let playing = first.find(SongId(2), quality, NOW).unwrap();
-        drop(first.find(SongId(1), quality, NOW));
+        let playing = first.find(song(2), quality, NOW).unwrap();
+        drop(first.find(song(1), quality, NOW));
         put(&first, 4, quality, quality);
         assert!(!has(3), "3 was used before 1 and 2");
         put(&first, 5, quality, quality);
@@ -450,6 +462,31 @@ mod tests {
         put(&second, 6, quality, quality);
         assert!(!has(2));
         assert!([4, 5, 6].iter().all(|song| has(*song)));
+    }
+
+    #[test]
+    fn a_song_and_an_episode_can_have_the_same_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let quality = Quality::ExHigh;
+        let first = cache(&dir, 1000);
+        put(&first, 1, quality, quality);
+        let episode = Track::Episode(EpisodeId(1));
+        assert!(first.find_any(episode).is_none());
+        let data = first.part(100);
+        data.write_at(0, &[1; 100]).unwrap();
+        let media = Media {
+            track: episode,
+            ..media(1, quality, &[1; 100])
+        };
+        let meta = Meta::new(&media, quality, NOW).unwrap();
+        assert!(first.keep(&data, meta).unwrap().is_some());
+        drop(first);
+
+        let second = cache(&dir, 1000);
+        for track in [song(1), episode] {
+            let found = second.find(track, quality, NOW).unwrap();
+            assert_eq!(found.entry.meta.track, track);
+        }
     }
 
     #[test]

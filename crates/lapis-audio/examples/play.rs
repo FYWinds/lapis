@@ -114,13 +114,25 @@ fn main() {
 
     let listener = player.clone();
     thread::spawn(move || {
+        let mut current = 0;
         for event in events {
             println!("{event:?}");
             match event {
-                Event::Started(track) => listener.prepare(track as usize + 1),
+                Event::Started(track) => {
+                    current = track;
+                    listener.prepare(track as usize + 1);
+                }
                 Event::Finished(track) if track as usize + 1 == listener.files.len() => {
                     println!("{:?}", listener.engine.stats());
                     exit(0);
+                }
+                Event::Failed { track, .. } => {
+                    let after = track as usize + 1;
+                    if track > current {
+                        listener.prepare(after);
+                    } else if let Some(next) = listener.track(after) {
+                        listener.engine.play(next, None);
+                    }
                 }
                 _ => {}
             }

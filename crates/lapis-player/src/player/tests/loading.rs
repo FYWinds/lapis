@@ -27,8 +27,9 @@ fn seeking_loads_from_there_and_nothing_twice() {
     // part that was left out follows.
     rig.player.seek(Duration::from_secs(15));
     rig.hear(0.5);
-    let at = rig.player.position().at;
-    assert!(at.abs_diff(Duration::from_millis(15_500)) < Duration::from_millis(50));
+    // A little of it may have been the old place.
+    let at = rig.player.position().at.as_secs_f64();
+    assert!((15.0..15.55).contains(&at), "{at}");
     rig.backend.change(|shop| shop.stop_at.clear());
     rig.until("all of the file", |core| core.is_complete());
     let shop = rig.backend.0.get();

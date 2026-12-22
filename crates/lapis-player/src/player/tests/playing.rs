@@ -1,23 +1,6 @@
-use lapis_model::{Access, AlbumId, AlbumRef, Artwork, Block, Playability};
+use lapis_model::{Block, EpisodeId, Playability, PodcastId};
 
 use super::*;
-
-fn details(id: u64, album: u64) -> Song {
-    Song {
-        id: SongId(id),
-        title: "".into(),
-        subtitle: None,
-        artists: [].into(),
-        album: AlbumRef {
-            id: AlbumId(album),
-            name: "".into(),
-            artwork: Artwork::None,
-        },
-        duration: Duration::from_secs(2),
-        in_cloud: false,
-        access: Access::FREE,
-    }
-}
 
 #[test]
 fn songs_follow_each_other_without_a_gap() {
@@ -55,6 +38,7 @@ fn songs_follow_each_other_without_a_gap() {
 
     // It can be played once more.
     assert_eq!(rig.song(), 3);
+    rig.desk.forbid();
     rig.player.resume();
     rig.until_playing();
 }
@@ -66,11 +50,13 @@ fn one_song_repeats_without_a_gap_and_without_asking_again() {
     rig.play(1..=2);
     let mut last = None;
     for _ in 0..4 {
-        rig.until_next_is(1);
         // Not the one from before the song started over.
+        rig.until_playing();
         rig.until("it is next again", |core| core.next_in_engine() != last);
+        rig.until_next_is(1);
         last = rig.player.shared.core().next_in_engine();
-        rig.hear(1.95);
+        // Into the next round, thanks to what was heard before.
+        rig.hear(2.0);
     }
     let heard = rig.desk.heard();
     assert_eq!(songs(&heard), [1]);
@@ -333,14 +319,13 @@ fn without_a_device_the_song_waits() {
     .start();
     rig.sell(1..=2, 2.0);
     rig.play(1..=2);
-    rig.until("no output", |core| core.snapshot().no_output);
-    assert!(matches!(rig.player.snapshot().state, PlayState::Failed(_)));
+    rig.until_failed(ErrorKind::NoOutput);
     rig.clock.pass(Duration::from_secs(60));
     assert_eq!(rig.song(), 1);
     rig.desk.set_devices(&["headphones"]);
     rig.desk.allow(Duration::from_millis(100));
     rig.until_playing();
-    assert_eq!((rig.song(), rig.player.snapshot().no_output), (1, false));
+    assert_eq!(rig.song(), 1);
     assert_eq!(
         rig.player.snapshot().output.unwrap().name.as_ref(),
         "headphones"
@@ -348,28 +333,39 @@ fn without_a_device_the_song_waits() {
 }
 
 #[test]
-fn roaming_ends_with_the_songs_there_are() {
-    let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
-    let pick = |id| crate::queue::Pick {
-        song: SongId(id),
-        play: None,
-        recommended: true,
-        alg: None,
+fn episodes_play_from_where_they_were_left() {
+    let episode = |id| Track::Episode(EpisodeId(id));
+    let rig = Rig::with_songs(1..=2);
+    let half = Duration::from_millis(500);
+    rig.player.set_start(episode(1), Some(half));
+    rig.player.set_start(episode(2), Some(half));
+    let list = [1, 2].map(|id| episode(id).into());
+    let podcast = Source {
+        origin: Origin::Podcast(PodcastId(1)),
+        name: "a podcast".into(),
+        scene: Scene::Elsewhere,
     };
-    let _ = queue.restock(Some([1, 2, 3].map(pick).into()), 0);
-    let rig = Setup {
-        queue,
-        ..Setup::default()
-    }
-    .start();
-    rig.sell(1..=3, 2.0);
-    rig.player.resume();
+    rig.player.play(list, Some(0), podcast).unwrap();
+    rig.until_next_is(2);
+    assert!(rig.player.position().at >= half);
+    // Also when that changes after it was made ready.
+    let before = rig.player.shared.core().next_in_engine();
+    rig.player.set_start(episode(2), Some(3 * half));
+    assert_ne!(rig.player.shared.core().next_in_engine(), before);
     rig.desk.allow(Duration::from_secs(60));
     rig.until_state(PlayState::Paused);
-    assert_eq!(songs(&rig.desk.heard()), [1, 2, 3]);
-    let first = rig.calls()[0].clone();
-    assert_eq!(first, Call::Media(1, Quality::ExHigh, Scene::Roam));
+    let heard = rig.desk.heard();
+    assert_eq!(songs(&heard), [1, 2]);
+    assert!(
+        heard.len().abs_diff(2 * RATE as usize) < 10,
+        "{}",
+        heard.len()
+    );
+    // Beginning anew is the caller's to say.
+    rig.desk.forbid();
+    rig.player.set_start(episode(1), None);
+    rig.player.jump(episode(1));
+    assert_eq!(rig.player.position().at, Duration::ZERO);
 }
 
 #[test]

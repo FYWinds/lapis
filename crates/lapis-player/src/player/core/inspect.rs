@@ -13,6 +13,12 @@ impl Core {
         Some((next.track, next.id?))
     }
 
+    /// The engine can go on with the next track at any moment.
+    pub fn is_next_open(&self) -> bool {
+        let next = self.next.as_ref();
+        next.is_some_and(|next| next.id.is_some() && next.length.is_some())
+    }
+
     /// The engine has opened the current track.
     pub fn is_open(&self) -> bool {
         let load = self.load.as_ref();

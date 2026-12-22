@@ -4,7 +4,7 @@ mod random;
 mod roaming;
 mod saving;
 
-use lapis_model::PlaylistId;
+use lapis_model::{EpisodeId, Origin, PlaylistId};
 
 use super::*;
 

@@ -24,11 +24,11 @@ use std::{
 };
 
 use fastrand::Rng;
-use lapis_model::{Block, PlayMode, Playability, Scene, SongId};
+use lapis_model::{Block, Pick, PlayMode, Playability, Scene, SongId, Track};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use roam::Roam;
-pub use track::{Candidate, Entry, EpisodeId, Origin, Pick, PodcastId, Source, Track};
+pub use track::{Candidate, Entry, Source};
 
 use lineup::{Blocked, Lineup, Note, Order};
 use roam::{Stopover, Waiting};
@@ -46,9 +46,10 @@ pub enum Step {
     /// Play this from the start, even if it is what played before.
     Play(Track),
     /// Ask for more songs to roam and hand the answer to [`Queue::restock`],
-    /// which says what to do then. The current track may be a new one already;
-    /// its sound waits for the answer.
-    Restock,
+    /// which says what to do then. The track, if there is one, plays from the
+    /// start in the meantime. Without one there is nothing to play while
+    /// roaming; before that, the list goes on.
+    Restock(Option<Track>),
     /// Go on with whatever is going on.
     Stay,
     Stop(Stop),
@@ -300,7 +301,9 @@ impl Queue {
         let Some(first) = first else {
             return Err(wrong.map_or(Refused::Empty, Refused::Blocked));
         };
-        Ok(self.start(tracks, first, Arc::new(source)))
+        let step = self.start(tracks, first, Arc::new(source));
+        self.lineup.whole = start.is_none();
+        Ok(step)
     }
 
     /// The current track played to its end.
@@ -309,9 +312,7 @@ impl Queue {
         let Some(track) = self.track() else {
             return Step::Stay;
         };
-        if self.roaming && self.roam.is_waiting() {
-            Step::Stay
-        } else if self.starts_over() {
+        if self.starts_over() {
             Step::Play(track)
         } else if self.roaming {
             self.roam.advance(&self.blocked)
@@ -326,7 +327,7 @@ impl Queue {
     /// If the track itself is at fault, [`Queue::update`] first: then it does
     /// not come up again.
     pub fn failed(&mut self) -> Step {
-        if self.track().is_none() || self.roaming && self.roam.is_waiting() {
+        if self.track().is_none() {
             return Step::Stay;
         }
         self.failures += 1;
@@ -636,7 +637,7 @@ impl Queue {
         }
         let Some(track) = self.roam.track() else {
             self.roam.wait_to_start();
-            return Step::Restock;
+            return Step::Restock(None);
         };
         self.enter_roam();
         Step::Play(track)
@@ -663,7 +664,7 @@ impl Queue {
             (given, songs)
         });
         if self.roam.stock(answer, now) {
-            return Step::Restock;
+            return Step::Restock(None);
         }
         let Some(waiting) = self.roam.take_waiting() else {
             return Step::Stay;
@@ -677,13 +678,14 @@ impl Queue {
         self.roam.resume(waiting, &self.blocked)
     }
 
-    /// The user does not like the current song: on to the next one.
-    pub fn dislike(&mut self, now: i64) -> Step {
+    /// The user does not like the current song: on to the next one. `goes` is
+    /// asked about songs that would have come, whether they are to go as well.
+    pub fn dislike(&mut self, now: i64, goes: impl Fn(Track) -> bool) -> Step {
         if !self.roaming || !self.roam.press(now) {
             return Step::Stay;
         }
         self.failures = 0;
-        self.roam.dislike(&self.blocked)
+        self.roam.dislike(&self.blocked, goes)
     }
 
     /// Goes back to the song disliked last, if it is not too long ago.

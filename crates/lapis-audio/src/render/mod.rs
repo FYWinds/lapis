@@ -74,6 +74,8 @@ pub(crate) enum Notice {
     Started(u64),
     /// The current voice came to its end.
     Ended(u64),
+    /// The current voice broke off.
+    Broken(u64),
     /// The current voice has to wait for data.
     Starved(u64),
     /// It goes on.
@@ -97,6 +99,9 @@ pub struct Renderer {
     /// The state of `current` the engine was told last.
     told: Option<Notice>,
     next: Option<Next>,
+    /// The last current voice broke off: nothing follows until the engine says
+    /// what to do.
+    broken: bool,
     fading: [Option<Voice>; FADING],
     /// Zero when paused.
     transport: Ramp,
@@ -114,6 +119,7 @@ impl Renderer {
             current: None,
             told: None,
             next: None,
+            broken: false,
             fading: Default::default(),
             transport: Ramp::at(1.0),
             volume: Ramp::at(shared.volume()),
@@ -192,8 +198,13 @@ impl Renderer {
                 .current
                 .iter()
                 .chain(next)
-                .chain(self.fading.iter().flatten())
                 .all(|voice| voice.can_play(frames, self.lengths))
+                // One that is cut off may never get more than it has.
+                && self
+                    .fading
+                    .iter()
+                    .flatten()
+                    .all(|voice| voice.is_abandoned() || voice.can_play(frames, self.lengths))
     }
 
     fn is_halted(&self) -> bool {
@@ -254,7 +265,13 @@ impl Renderer {
             }
             let voice = self.current.take();
             if let Some(voice) = &voice {
-                tell(&mut self.lines.notices, Notice::Ended(voice.serial));
+                self.broken = voice.is_broken();
+                let notice = if self.broken {
+                    Notice::Broken(voice.serial)
+                } else {
+                    Notice::Ended(voice.serial)
+                };
+                tell(&mut self.lines.notices, notice);
             }
             retire(&mut self.lines.retired, voice);
             // Goes on in the same block, right after the last frame.
@@ -266,6 +283,7 @@ impl Renderer {
     /// Makes the next voice the current one when there is none.
     fn follow(&mut self) {
         if self.current.is_none()
+            && !self.broken
             && let Some(next) = self.next.take_if(|next| next.voice.is_ready())
         {
             self.current = Some(next.voice);
@@ -278,11 +296,12 @@ impl Renderer {
             return;
         };
         let left = current.left();
+        let broken = current.is_broken();
         let Some(next) = self.next.take_if(|next| {
             let due = match next.how {
                 Entry::Splice { .. } => false,
                 Entry::FadeAtEnd { frames, .. } => {
-                    left.is_some_and(|left| left <= u64::from(frames))
+                    !broken && left.is_some_and(|left| left <= u64::from(frames))
                 }
                 Entry::FadeNow { .. } => true,
             };
@@ -339,6 +358,10 @@ impl Renderer {
             match command {
                 Command::Cut(voice) => self.cut(voice),
                 Command::Next(next) => {
+                    let now = |next: &Next| matches!(next.how, Entry::FadeNow { .. });
+                    if next.as_ref().is_some_and(now) {
+                        self.broken = false;
+                    }
                     let old = std::mem::replace(&mut self.next, next);
                     retire(&mut self.lines.retired, old.map(|next| next.voice));
                 }
@@ -360,6 +383,7 @@ impl Renderer {
     fn cut(&mut self, voice: Option<Voice>) {
         let next = self.next.take().map(|next| next.voice);
         retire(&mut self.lines.retired, next);
+        self.broken = false;
         let old = std::mem::replace(&mut self.current, voice);
         self.let_fade(old);
         let halted = self.is_halted();

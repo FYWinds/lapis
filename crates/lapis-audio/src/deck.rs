@@ -213,7 +213,7 @@ fn serve(mailbox: &Mailbox, mut decoder: Decoder, report: &dyn Fn(DeckEvent)) {
                     serial: Some(serial),
                     error,
                 });
-                feed.close(End::Closed);
+                feed.close(End::Broken);
                 if let Some(seam) = settle(mailbox) {
                     seam.pass(Resampler::new(decoder.format().sample_rate, rate));
                 }

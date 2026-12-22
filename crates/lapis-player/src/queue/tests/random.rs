@@ -2,11 +2,9 @@
 //! naive description of it says: which tracks are in it, and that what it shows
 //! is what plays.
 
-use std::collections::BTreeSet;
-
 use super::*;
 
-type Tracks = BTreeSet<Track>;
+type Tracks = HashSet<Track>;
 
 struct Run {
     queue: Queue,
@@ -17,19 +15,6 @@ struct Run {
     /// The same for the queue behind the heartbeat mode, with the tracks the
     /// user added since.
     before: Option<(Tracks, Tracks)>,
-}
-
-impl PartialOrd for Track {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Track {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        let key = |track: &Self| (is_episode(*track), id(*track));
-        key(self).cmp(&key(other))
-    }
 }
 
 impl Run {
@@ -97,18 +82,15 @@ impl Run {
                     assert_eq!(step, expected.map_or(Step::Stay, Step::Play));
                 }
             }
-            25..40 => {
-                let waiting = roaming && self.queue.roam.is_waiting();
-                match self.queue.finished() {
-                    Step::Play(track) => assert_eq!(Some(track), following),
-                    Step::Stop(stop) => assert_eq!((stop, following), (Stop::End, None)),
-                    Step::Stay => assert!(waiting || current.is_none()),
-                    Step::Restock => assert!(roaming),
-                }
-            }
+            25..40 => match self.queue.finished() {
+                Step::Play(track) => assert_eq!(Some(track), following),
+                Step::Stop(stop) => assert_eq!((stop, following), (Stop::End, None)),
+                Step::Stay => assert_eq!(current, None),
+                Step::Restock(track) => assert_eq!((roaming, track), (true, following)),
+            },
             40..48 => match self.queue.failed() {
                 Step::Play(track) if !roaming => assert_eq!(Some(track), first),
-                Step::Play(_) | Step::Restock | Step::Stay | Step::Stop(_) => {}
+                Step::Play(_) | Step::Restock(_) | Step::Stay | Step::Stop(_) => {}
             },
             48..56 => {
                 let back = self.queue.preceding();
@@ -231,7 +213,9 @@ impl Run {
                 let picks = self.picks();
                 let _ = self.queue.restock(picks, self.now);
                 if self.rng.u8(..4) == 0 {
-                    let _ = self.queue.dislike(self.now);
+                    let _ = self
+                        .queue
+                        .dislike(self.now, |track| id(track).is_multiple_of(5));
                     let _ = self.queue.undo_dislike();
                 }
             }

@@ -94,10 +94,21 @@ fn a_song_cut_off_by_the_network_goes_on_there() {
     });
     let at = rig.player.position().at;
     assert!(at > Duration::from_millis(1900), "{at:?}");
+    rig.desk.forbid();
     rig.player.resume();
     rig.until_playing();
     assert!(rig.player.position().at >= at);
     assert_eq!(rig.song(), 1);
+
+    // Only what was missing is loaded, from the address there was.
+    let end = 10 * SECOND + 44;
+    rig.until("all of the song", Core::is_complete);
+    let shop = rig.backend.0.get();
+    assert_eq!(shop.given(1), end);
+    let ranges = shop.audio(1);
+    assert_eq!(ranges[0], 0..end);
+    assert!(ranges[1..].iter().all(|range| range.start == 2 * SECOND));
+    assert_eq!(shop.media().iter().filter(|song| **song == 1).count(), 1);
 }
 
 #[test]

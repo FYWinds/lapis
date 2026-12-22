@@ -1,0 +1,239 @@
+//! Playing what the service chooses: roaming and the heartbeat mode.
+
+use lapis_model::{ArtistId, DislikeAbout, DislikeReason, Pick, Picks, Roamed};
+
+use super::*;
+use crate::{player::SetbackKind, queue::Heartbeat};
+
+pub(super) struct Disliked {
+    song: SongId,
+    reason: DislikeReason,
+    telling: Task<()>,
+}
+
+impl Core {
+    /// Gets the first songs before anybody wants to hear them.
+    pub fn prepare_roam(&mut self) {
+        if self.queue.roam().current().is_none() {
+            self.ask_for_songs();
+        }
+    }
+
+    pub(super) fn ask_for_songs(&mut self) {
+        if self.asking.is_none() {
+            let backend = self.fetcher.backend.clone();
+            let work = async move { backend.roam().await };
+            self.asking = Some(self.spawn(work, Self::restocked));
+        }
+    }
+
+    fn restocked(&mut self, answer: Result<Picks>) {
+        self.asking = None;
+        let (picks, error) = self.take_in(answer);
+        let now = self.clock.wall();
+        let was_roaming = self.queue.is_roaming();
+        let step = self.queue().restock(picks, now);
+        match step {
+            Step::Restock(_) => self.ask_for_songs(),
+            // The failure is that of playing: there is nothing else to play.
+            Step::Stop(_) => self.failed = Some(error.unwrap_or_else(nothing)),
+            step => {
+                // Roaming, there are songs left, and it asks again at the next.
+                if !self.queue.is_roaming() && self.queue.roam().current().is_none() {
+                    self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
+                }
+                self.obey(step, !was_roaming);
+            }
+        }
+        self.plan();
+    }
+
+    /// Nothing can play until more songs are there.
+    pub(super) fn wait_for_songs(&mut self, by_hand: bool) {
+        if by_hand {
+            self.end(PlayEnd::Skipped);
+            self.paused = false;
+        }
+        self.close();
+        self.failed = None;
+        self.from = Duration::ZERO;
+        self.out_of_songs = true;
+    }
+
+    /// The current song, if it is one that roaming came up with.
+    fn roamed(&self) -> Option<Roamed> {
+        if !self.queue.is_roaming() || self.out_of_songs {
+            return None;
+        }
+        let entry = self.queue.current()?;
+        match entry.track {
+            Track::Song(song) if entry.source.is_none() => Some(Roamed {
+                song,
+                alg: entry.alg.cloned(),
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn next(&mut self) {
+        let left = self.roamed();
+        let listened = self.listened();
+        let now = self.clock.wall();
+        let step = self.queue().next(now);
+        if step != Step::Stay
+            && let Some(left) = left
+        {
+            self.skipped(left, listened);
+        }
+        self.obey(step, true);
+        self.plan();
+    }
+
+    fn skipped(&self, song: Roamed, listened: Duration) {
+        let backend = self.fetcher.backend.clone();
+        let work = async move {
+            if let Err(error) = backend.skip_roamed(song, listened).await {
+                log::warn!("the service does not know of a skipped song: {error}");
+            }
+        };
+        self.executor.spawn(work).detach();
+    }
+
+    pub fn dislike(&mut self, reason: DislikeReason) -> bool {
+        let Some(song) = self.roamed() else {
+            return false;
+        };
+        let song_id = song.song;
+        let listened = self.listened();
+        let now = self.clock.wall();
+        let picked = &self.picked;
+        let disliked = match reason.about {
+            DislikeAbout::Artist => picked.get(&song.song),
+            DislikeAbout::Song => None,
+        };
+        // Zero is nobody in particular.
+        let by = |artist: ArtistId, song: &Song| {
+            artist.0 != 0 && song.artists.iter().any(|other| other.id == artist)
+        };
+        let goes = |track| {
+            let Track::Song(other) = track else {
+                return false;
+            };
+            let (Some(disliked), Some(other)) = (disliked, picked.get(&other)) else {
+                return false;
+            };
+            disliked.artists.iter().any(|artist| by(artist.id, other))
+        };
+        let step = Arc::make_mut(&mut self.queue).dislike(now, goes);
+        if step == Step::Stay {
+            return false;
+        }
+
+        let backend = self.fetcher.backend.clone();
+        let (disliked, why) = (song.clone(), reason.clone());
+        let work = async move { backend.dislike_roamed(disliked, why).await };
+        let done = move |core: &mut Self, answer| {
+            if let Err(error) = answer {
+                core.set_back(SetbackKind::Dislike, error);
+            }
+            core.skipped(song, listened);
+        };
+        let disliked = Disliked {
+            song: song_id,
+            reason,
+            telling: self.spawn(work, done),
+        };
+        if let Some(old) = self.disliked.replace(disliked) {
+            old.telling.detach();
+        }
+        self.obey(step, true);
+        self.plan();
+        true
+    }
+
+    pub fn undo_dislike(&mut self) {
+        let step = self.queue().undo_dislike();
+        if step == Step::Stay {
+            return;
+        }
+        if let Some(disliked) = self.disliked.take() {
+            let Disliked {
+                song,
+                reason,
+                telling,
+            } = disliked;
+            if reason.undoable {
+                let backend = self.fetcher.backend.clone();
+                let work = async move {
+                    // There is nothing to take back before.
+                    telling.await;
+                    backend.undo_dislike(song, reason).await
+                };
+                let done = |core: &mut Self, answer| {
+                    if let Err(error) = answer {
+                        core.set_back(SetbackKind::Dislike, error);
+                    }
+                };
+                self.spawn(work, done).detach();
+            } else {
+                telling.detach();
+            }
+        }
+        self.obey(step, true);
+        self.plan();
+    }
+
+    pub fn picked_song(&self, song: SongId) -> Option<Song> {
+        self.picked.get(&song).cloned()
+    }
+
+    pub fn start_heartbeat(&mut self, liked: impl IntoIterator<Item = Candidate>) -> bool {
+        let details = &self.details;
+        let liked = liked.into_iter().map(|song| judged(details, song));
+        let queue = Arc::make_mut(&mut self.queue);
+        let Some(seed) = queue.start_heartbeat(liked) else {
+            return false;
+        };
+        let backend = self.fetcher.backend.clone();
+        let work = async move { backend.heartbeat(seed.song).await };
+        self.heartbeat = Some(self.spawn(work, move |core, answer| {
+            core.heartbeat = None;
+            let (picks, error) = core.take_in(answer);
+            if core.queue().finish_heartbeat(seed, picks) == Heartbeat::Failed {
+                core.set_back(SetbackKind::Heartbeat, error.unwrap_or_else(nothing));
+            }
+            core.plan();
+        }));
+        true
+    }
+
+    /// Learns what came along with the songs of an answer.
+    fn take_in(&mut self, answer: Result<Picks>) -> (Option<Vec<Pick>>, Option<Error>) {
+        let Picks { mut picks, songs } = match answer {
+            Ok(picks) => picks,
+            Err(error) => return (None, Some(error)),
+        };
+        for song in songs {
+            self.know(&song);
+            self.picked.insert(song.id, song);
+        }
+        for pick in &mut picks {
+            let detail = self.details.get(&pick.song);
+            pick.play = pick.play.or(detail.map(|detail| detail.play));
+        }
+        (Some(picks), None)
+    }
+
+    fn set_back(&mut self, kind: SetbackKind, error: Error) {
+        let number = self.number();
+        self.setback = Some(Setback {
+            number,
+            kind,
+            error,
+        });
+    }
+}
+
+fn nothing() -> Error {
+    Error::new(ErrorKind::Server, "the service came up with no songs")
+}

@@ -89,11 +89,14 @@ pub enum Event {
     Started(TrackId),
     /// The current track came to its end on its own.
     Finished(TrackId),
-    /// The track does not play, or not any further. If it was the current one,
-    /// what comes next goes on by itself.
+    /// The track does not play, or not any further than `at`. If it was the
+    /// current one, that is the end of playing, as if by [`Engine::stop`]: the
+    /// next one does not start.
     Failed {
         track: TrackId,
         error: Error,
+        /// Where it was heard last, or would have started.
+        at: Duration,
     },
     /// [`Engine::devices`] has changed.
     Devices,
@@ -386,7 +389,10 @@ struct Loaded {
     flowing: bool,
     /// `Event::Started` was sent.
     announced: bool,
+    /// Why there is no more to play than what was decoded.
     failure: Option<Error>,
+    /// All of that was played, and the reason was not heard of yet.
+    broken: bool,
 }
 
 impl Loaded {
@@ -547,6 +553,7 @@ impl Control {
                 self.emit(Event::Failed {
                     track: track.id,
                     error: error.into(),
+                    at: track.from,
                 });
                 return None;
             }
@@ -563,6 +570,7 @@ impl Control {
             flowing: false,
             announced: false,
             failure: None,
+            broken: false,
         })
     }
 
@@ -571,6 +579,9 @@ impl Control {
         self.next = None;
         let old = self.current.take();
         self.current = self.load(track, crossfade);
+        if self.current.is_none() {
+            return self.stop();
+        }
         self.playing = true;
         self.retries = 0;
 
@@ -679,7 +690,7 @@ impl Control {
             // Replaced in the meantime.
             return;
         };
-        let track = loaded.id;
+        let (track, at) = (loaded.id, loaded.at);
         match event {
             DeckEvent::Opened(format) => {
                 if let Some(duration) = format.duration {
@@ -708,18 +719,12 @@ impl Control {
                             current.deck.end_alone();
                         }
                     }
-                    self.emit(Event::Failed { track, error });
-                } else if serial.is_some() {
+                    self.emit(Event::Failed { track, error, at });
+                } else if serial.is_none() || loaded.broken {
+                    self.break_off(error);
+                } else {
                     // What was decoded before plays to the end first.
                     loaded.failure = Some(error);
-                } else {
-                    self.current = None;
-                    self.emit(Event::Failed { track, error });
-                    if let Some(next) = &mut self.next {
-                        // It may be waiting for the end of the one that failed.
-                        next.silence();
-                    }
-                    self.go_on();
                 }
             }
         }
@@ -739,6 +744,7 @@ impl Control {
             return;
         };
         current.failure = None;
+        current.broken = false;
         let voice = self.voice(&mut current, None);
         let entry = current.crossfade.and_then(|crossfade| {
             let frames = self.crossfade_frames(&crossfade, &[&current]);
@@ -896,8 +902,8 @@ impl Control {
                 if is(&self.next, serial) {
                     // It faded in before the other one ended.
                     let old = std::mem::replace(&mut self.current, self.next.take());
-                    if let Some(mut old) = old {
-                        self.conclude(&mut old);
+                    if let Some(old) = old {
+                        self.emit(Event::Finished(old.id));
                         self.leaving.push(old);
                     }
                 }
@@ -913,10 +919,18 @@ impl Control {
                 }
             }
             Notice::Ended(serial) if is(&self.current, serial) => {
-                if let Some(mut old) = self.current.take() {
-                    self.conclude(&mut old);
+                if let Some(old) = self.current.take() {
+                    self.emit(Event::Finished(old.id));
                 }
                 self.go_on();
+            }
+            Notice::Broken(serial) if is(&self.current, serial) => {
+                if let Some(current) = &mut self.current {
+                    current.broken = true;
+                    if let Some(error) = current.failure.take() {
+                        self.break_off(error);
+                    }
+                }
             }
             Notice::Starved(serial) | Notice::Flowing(serial) if is(&self.current, serial) => {
                 if let Some(current) = &mut self.current {
@@ -927,12 +941,18 @@ impl Control {
         }
     }
 
-    fn conclude(&mut self, loaded: &mut Loaded) {
-        let track = loaded.id;
-        self.emit(match loaded.failure.take() {
-            Some(error) => Event::Failed { track, error },
-            None => Event::Finished(track),
-        });
+    /// The current track plays no further, and neither does anything else.
+    fn break_off(&mut self, error: Error) {
+        let Some(current) = &self.current else {
+            return;
+        };
+        let track = current.id;
+        let heard = lock(&self.status).position(&self.shared);
+        let at = heard
+            .filter(|heard| heard.track == track && current.serial.is_some())
+            .map_or(current.at, |heard| heard.at);
+        self.stop();
+        self.emit(Event::Failed { track, error, at });
     }
 
     // The output.

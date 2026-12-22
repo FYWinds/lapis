@@ -53,8 +53,9 @@ fn roaming_goes_on_after_loading() {
     let mut loaded = reload(&queue);
     assert!(loaded.is_roaming() && !loaded.roam().is_waiting());
     assert_eq!(now(&loaded), 2);
-    assert_eq!(loaded.next(1000), Step::Restock);
-    assert_eq!(loaded.restock(picks(4..=6), 0), play(3));
+    assert_eq!(loaded.next(1000), Step::Restock(Some(song(3))));
+    assert_eq!(loaded.finished(), Step::Restock(None));
+    assert_eq!(loaded.restock(picks(4..=6), 0), play(4));
 }
 
 #[test]

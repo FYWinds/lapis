@@ -1,4 +1,4 @@
-//! From a song to something that can be played.
+//! From a track to something that can be played.
 
 use std::{
     collections::VecDeque,
@@ -8,7 +8,7 @@ use std::{
 
 use blocking::unblock;
 use lapis_audio::{ByteSource, Loudness};
-use lapis_model::{Backend, ErrorKind, Media, MediaRequest, Quality, Result, SongId, Trial};
+use lapis_model::{ErrorKind, Media, MediaRequest, Playback, Quality, Result, Track, Trial};
 
 use crate::{
     cache::{Cache, Entry, Hit, Meta, length},
@@ -27,7 +27,7 @@ const GAIN_REFERENCE: f32 = -18.0;
 pub(crate) struct Recent(Mutex<VecDeque<Answered>>);
 
 struct Answered {
-    song: SongId,
+    track: Track,
     asked: Quality,
     media: Media,
     at: Instant,
@@ -37,7 +37,7 @@ impl Recent {
     pub fn get(&self, request: MediaRequest, now: Instant) -> Option<Media> {
         let recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let fits = |answered: &&Answered| {
-            (answered.song, answered.asked) == (request.song, request.quality)
+            (answered.track, answered.asked) == (request.track, request.quality)
                 && now.duration_since(answered.at) < answered.media.valid_for
         };
         recent.iter().find(fits).map(|found| found.media.clone())
@@ -45,11 +45,11 @@ impl Recent {
 
     pub fn put(&self, request: MediaRequest, media: &Media, now: Instant) {
         let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (song, asked) = (request.song, request.quality);
-        recent.retain(|old| (old.song, old.asked) != (song, asked));
+        let (track, asked) = (request.track, request.quality);
+        recent.retain(|old| (old.track, old.asked) != (track, asked));
         recent.truncate(RECENT - 1);
         recent.push_front(Answered {
-            song,
+            track,
             asked,
             media: media.clone(),
             at: now,
@@ -68,7 +68,7 @@ pub struct Stream {
     pub quality: Quality,
     /// Bits per second.
     pub bitrate: u32,
-    /// Only this part of the song plays. Positions count from its start.
+    /// Only this part of the track plays. Positions count from its start.
     pub trial: Option<Trial>,
 }
 
@@ -77,6 +77,8 @@ pub struct Stream {
 pub(crate) struct Sound {
     pub stream: Stream,
     pub size: u64,
+    /// Of the whole track, also when only a part of it plays.
+    pub duration: Option<Duration>,
     pub loudness: Option<Loudness>,
     pub source: Arc<dyn ByteSource>,
     pub kind: Kind,
@@ -98,6 +100,7 @@ impl Sound {
                 trial: None,
             },
             size: hit.source.size(),
+            duration: meta.duration,
             loudness: loudness(meta.gain, meta.peak),
             source: Arc::new(hit.source),
             kind: Kind::Cached(hit.entry),
@@ -120,15 +123,15 @@ fn loudness(gain: Option<f32>, peak: Option<f32>) -> Option<Loudness> {
 }
 
 pub(crate) struct Fetcher {
-    pub backend: Arc<dyn Backend>,
+    pub backend: Arc<dyn Playback>,
     pub clock: Arc<dyn Clock>,
     pub cache: Option<Arc<Cache>>,
     pub recent: Arc<Recent>,
 }
 
 impl Fetcher {
-    /// Finds the sound of a song. With a loader, that has to run for it to be
-    /// there. `duration` is that of the song if it is known, and `bad` a file
+    /// Finds the sound of a track. With a loader, that has to run for it to be
+    /// there. `duration` is that of the track if it is known, and `bad` a file
     /// that turned out not to play.
     pub async fn open(
         &self,
@@ -137,7 +140,7 @@ impl Fetcher {
         bad: Option<Arc<Entry>>,
     ) -> Result<(Sound, Option<Loader>)> {
         let now = self.clock.wall();
-        let MediaRequest { song, quality, .. } = request;
+        let MediaRequest { track, quality, .. } = request;
         if let Some(bad) = bad {
             self.disk(move |cache| {
                 cache.remove(&bad);
@@ -149,7 +152,8 @@ impl Fetcher {
         let media = match self.recent.get(request, self.clock.now()) {
             Some(media) => media,
             None => {
-                if let Some(hit) = self.disk(move |cache| cache.find(song, quality, now)).await {
+                let found = self.disk(move |cache| cache.find(track, quality, now));
+                if let Some(hit) = found.await {
                     return Ok((Sound::cached(hit), None));
                 }
                 match self.backend.media(request).await {
@@ -158,7 +162,7 @@ impl Fetcher {
                         media
                     }
                     Err(error) if error.kind == ErrorKind::Offline => {
-                        let hit = self.disk(move |cache| cache.find_any(song)).await;
+                        let hit = self.disk(move |cache| cache.find_any(track)).await;
                         return hit.map(|hit| (Sound::cached(hit), None)).ok_or(error);
                     }
                     Err(error) => return Err(error),
@@ -185,16 +189,21 @@ impl Fetcher {
                 trial: media.trial,
             },
             size,
+            duration: media.duration,
             loudness: loudness(media.gain, media.peak),
             source: download.clone(),
             kind: Kind::Download(download.clone()),
+        };
+        let plays = match media.trial {
+            Some(trial) => trial.end.checked_sub(trial.start),
+            None => sound.duration.or(duration),
         };
         let loader = Loader {
             download,
             backend: self.backend.clone(),
             clock: self.clock.clone(),
             recent: self.recent.clone(),
-            duration: duration.or(length(size, media.bitrate)).unwrap_or_default(),
+            duration: plays.or(length(size, media.bitrate)).unwrap_or_default(),
             media,
             request,
             refreshes: Vec::new(),

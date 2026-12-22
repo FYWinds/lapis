@@ -2,19 +2,21 @@ mod caching;
 mod failing;
 mod loading;
 mod playing;
+mod reporting;
+mod roaming;
 
 use std::collections::VecDeque;
 
 use lapis_audio::Engine;
-use lapis_model::{ErrorKind, PlaylistId, Purpose, Scene, SongId};
+use lapis_model::{
+    Access, AlbumId, AlbumRef, Artwork, ErrorKind, Origin, PlaylistId, Purpose, Scene, SongId,
+};
 use tempfile::TempDir;
 
 use super::*;
-use crate::{
-    queue::Origin,
-    testing::{
-        Call, ClockHandle, Desk, DeskHost, RATE, TestBackend, TestClock, is_level, level, md5, wav,
-    },
+use crate::testing::{
+    Call, ClockHandle, Desk, DeskHost, RATE, TestBackend, TestClock, is_level, level, md5, number,
+    wav,
 };
 
 /// Bytes of a second of the songs that `Rig` sells.
@@ -150,13 +152,13 @@ impl Rig {
         });
     }
 
-    /// Waits until the engine knows what comes next.
+    /// Waits until the engine knows what comes next and is ready for it.
     #[track_caller]
     fn until_next_is(&self, song: u64) {
         self.until_playing();
         self.until(&format!("song {song} is next"), |core| {
-            core.next_in_engine()
-                .is_some_and(|(next, _)| next == track(song))
+            let next = core.next_in_engine().map(|(next, _)| number(next));
+            next == Some(song) && core.is_next_open()
         });
     }
 
@@ -194,10 +196,7 @@ fn track(song: u64) -> Track {
 }
 
 fn now(snapshot: &Snapshot) -> u64 {
-    match snapshot.queue.current().unwrap().track {
-        Track::Song(song) => song.0,
-        Track::Episode(_) => unreachable!("only songs are played here"),
-    }
+    number(snapshot.queue.current().unwrap().track)
 }
 
 /// The songs that were heard for some time, one after the other.
@@ -212,6 +211,26 @@ fn songs(heard: &[f32]) -> Vec<u64> {
         }
     }
     songs
+}
+
+fn details(id: u64, album: u64) -> Song {
+    Song {
+        id: SongId(id),
+        title: "".into(),
+        subtitle: None,
+        artists: [].into(),
+        album: AlbumRef {
+            id: AlbumId(album),
+            name: "".into(),
+            artwork: Artwork::None,
+        },
+        duration: Duration::from_secs(2),
+        disc: 0,
+        number: 0,
+        released_at: None,
+        in_cloud: false,
+        access: Access::FREE,
+    }
 }
 
 fn refusals(kind: ErrorKind, count: usize) -> VecDeque<ErrorKind> {

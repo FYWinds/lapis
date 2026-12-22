@@ -21,7 +21,9 @@ use blocking::unblock;
 use event_listener::Event;
 use futures_lite::future::block_on;
 use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError};
-use lapis_model::{Backend, PlayMode, PlayState, Quality, Song};
+use lapis_model::{
+    DislikeReason, Error, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
+};
 
 use self::core::Core;
 use crate::{
@@ -29,11 +31,11 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Candidate, Queue, Refused, Source, Track},
+    queue::{Candidate, Queue, Refused, Source},
 };
 
 pub struct Config {
-    pub backend: Arc<dyn Backend>,
+    pub backend: Arc<dyn Playback>,
     /// Without one, files are kept in memory while they are played.
     pub cache: Option<CacheConfig>,
     /// A new one, or one that was saved. That is paused.
@@ -101,26 +103,50 @@ impl Default for Fade {
 /// How things are. Cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Snapshot {
+    /// With [`ErrorKind::NoOutput`] it goes on by itself when a device appears.
+    /// Without songs to roam it is a failure as well, and [`Player::resume`]
+    /// asks for them again.
+    ///
+    /// [`ErrorKind::NoOutput`]: lapis_model::ErrorKind::NoOutput
     pub state: PlayState,
-    /// Would play, but there is no device to play on. It goes on by itself when
-    /// one appears. `state` is a failure then.
-    pub no_output: bool,
     /// The current track, what follows and the play mode. It never changes:
     /// the player goes on with another one.
     pub queue: Arc<Queue>,
     /// `None` until it is known.
     pub stream: Option<Stream>,
+    /// The latest one. It stays until there is another.
+    pub setback: Option<Setback>,
     pub settings: Settings,
     pub devices: Arc<[Device]>,
     /// The device that is played on.
     pub output: Option<Device>,
 }
 
+/// Something the user asked for that did not work out, while playing goes on
+/// as before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setback {
+    /// Another one each time, to tell it from one that was shown already.
+    pub number: u64,
+    pub kind: SetbackKind,
+    pub error: Error,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetbackKind {
+    /// The heartbeat mode has no songs. It is off, and the queue as it was.
+    Heartbeat,
+    /// There are no songs to roam. What played before goes on.
+    Roam,
+    /// The service did not take a dislike, or not take it back.
+    Dislike,
+}
+
 impl PartialEq for Snapshot {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.queue, &other.queue)
             && self.state == other.state
-            && self.no_output == other.no_output
+            && self.setback == other.setback
             && self.stream == other.stream
             && self.settings == other.settings
             && self.devices == other.devices
@@ -214,6 +240,17 @@ impl Player {
         if let Some(cache) = cache.clone() {
             executor.spawn(unblock(move || cache.prepare())).detach();
         }
+        let (reports, reported) = async_channel::unbounded();
+        let backend = config.backend.clone();
+        // One after the other: the service goes by the order.
+        let report = async move {
+            while let Ok(report) = reported.recv().await {
+                if let Err(error) = backend.report(report).await {
+                    log::warn!("something played goes unreported: {error}");
+                }
+            }
+        };
+        executor.spawn(report).detach();
         let fetcher = Fetcher {
             backend: config.backend,
             clock: clock.clone(),
@@ -230,6 +267,7 @@ impl Player {
                 config.queue,
                 config.from,
                 config.settings,
+                reports,
             )),
             signal: Arc::default(),
         });
@@ -292,19 +330,18 @@ impl Player {
         self.shared.update(|core| core.play(list, start, source))
     }
 
+    /// See [`Queue::next`].
     pub fn next(&self) {
-        let step = |queue: &mut Queue, now| queue.next(now);
-        self.shared.update(|core| core.step(step));
+        self.shared.update(Core::next);
     }
 
     pub fn previous(&self) {
-        let step = |queue: &mut Queue, _| queue.previous();
-        self.shared.update(|core| core.step(step));
+        self.shared.update(|core| core.step(Queue::previous));
     }
 
     /// Goes to a track that is in the queue.
     pub fn jump(&self, track: Track) {
-        let step = |queue: &mut Queue, _| queue.jump(track);
+        let step = |queue: &mut Queue| queue.jump(track);
         self.shared.update(|core| core.step(step));
     }
 
@@ -360,6 +397,70 @@ impl Player {
     /// turn out blocked are passed over.
     pub fn learn<'a>(&self, songs: impl IntoIterator<Item = &'a Song>) {
         self.shared.update(|core| core.learn(songs));
+    }
+
+    /// Where a track starts from now on, for episodes that were not heard to
+    /// their end; `None` for the beginning. Also counts when the queue comes to
+    /// the track by itself, but moves nothing that plays already. It is up to
+    /// the caller to keep it current by [`Player::position`].
+    pub fn set_start(&self, track: Track, start: Option<Duration>) {
+        self.shared.update(|core| core.set_start(track, start));
+    }
+
+    /// Turns the heartbeat mode on; see [`Queue::start_heartbeat`]. False if
+    /// that cannot be. The current song plays on in any case, and what comes
+    /// after it changes when the songs are there. If there are none, a
+    /// [`Setback`] tells. [`Player::set_mode`] with another mode turns it off.
+    pub fn start_heartbeat(&self, liked: impl IntoIterator<Item = Candidate>) -> bool {
+        self.shared.update(|core| core.start_heartbeat(liked))
+    }
+
+    /// See [`Queue::leave_heartbeat`].
+    pub fn leave_heartbeat(&self) {
+        self.shared.update(|core| core.edit(Queue::leave_heartbeat));
+    }
+
+    // Roaming.
+
+    /// See [`Queue::start_roam`]. More songs are asked for in time.
+    pub fn start_roam(&self) {
+        self.shared.update(|core| core.step(Queue::start_roam));
+    }
+
+    /// Gets the first songs to roam, if there are none, without playing them.
+    pub fn prepare_roam(&self) {
+        self.shared.update(Core::prepare_roam);
+    }
+
+    /// See [`Queue::set_roam_repeat`].
+    pub fn set_roam_repeat(&self, repeat: bool) {
+        let edit = |queue: &mut Queue| queue.set_roam_repeat(repeat);
+        self.shared.update(|core| core.edit(edit));
+    }
+
+    /// Tells the service that the user does not like the roamed song that
+    /// plays, and goes on to the next one. False if nothing was done: there is
+    /// no such song, or it is too soon after the last press. If the service
+    /// does not take it, a [`Setback`] tells.
+    pub fn dislike(&self, reason: DislikeReason) -> bool {
+        self.shared.update(|core| core.dislike(reason))
+    }
+
+    /// Goes back to the song disliked last, and tells the service if the reason
+    /// is one that can be taken back.
+    pub fn undo_dislike(&self) {
+        self.shared.update(Core::undo_dislike);
+    }
+
+    /// The details of a song the service chose, if they came along.
+    pub fn picked_song(&self, song: SongId) -> Option<Song> {
+        self.shared.core().picked_song(song)
+    }
+
+    /// How the window is, for the reports of what was played: whether it has
+    /// the focus, and whether the small one has taken its place.
+    pub fn set_window(&self, focused: bool, mini: bool) {
+        self.shared.update(|core| core.set_window(focused, mini));
     }
 
     /// Stops and forgets everything that has to do with the account.

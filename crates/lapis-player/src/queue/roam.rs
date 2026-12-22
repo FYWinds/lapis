@@ -1,8 +1,9 @@
 use std::{collections::HashSet, sync::Arc};
 
+use lapis_model::Track;
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Source, Step, Stop, Track, lineup::Blocked};
+use super::{Entry, Source, Step, Stop, lineup::Blocked};
 
 /// How many songs the service gives at a time.
 const BATCH: usize = 3;
@@ -51,9 +52,9 @@ pub(super) struct Stopover {
 pub(super) enum Waiting {
     /// Roaming starts; until then the other queue goes on.
     Start,
-    /// The current song plays.
+    /// Nothing: the current song plays already.
     Current,
-    /// There was no next song to go to.
+    /// The next one plays, which there was none of.
     Next,
 }
 
@@ -66,6 +67,7 @@ impl Roam {
             source: song.source.as_deref(),
             recommended: false,
             alg: song.alg.as_ref(),
+            whole_list: false,
         })
     }
 
@@ -79,7 +81,8 @@ impl Roam {
         self.repeat
     }
 
-    /// Whether playing waits for more songs. Pressing next does nothing then.
+    /// Whether more songs are on their way that something depends on. Pressing
+    /// next does nothing then.
     pub fn is_waiting(&self) -> bool {
         self.waiting.is_some()
     }
@@ -142,12 +145,12 @@ impl Roam {
     pub(super) fn advance(&mut self, blocked: &Blocked) -> Step {
         let Some(at) = self.next_at(blocked) else {
             self.waiting = Some(Waiting::Next);
-            return Step::Restock;
+            return Step::Restock(None);
         };
         let track = self.go(at);
         if self.at + LOW >= self.songs.len() {
             self.waiting = Some(Waiting::Current);
-            return Step::Restock;
+            return Step::Restock(Some(track));
         }
         Step::Play(track)
     }
@@ -183,16 +186,21 @@ impl Roam {
     /// What plays now that more songs arrived, or did not.
     pub(super) fn resume(&mut self, waiting: Waiting, blocked: &Blocked) -> Step {
         let track = match waiting {
-            Waiting::Start | Waiting::Current => self.track(),
+            Waiting::Start => self.track(),
+            Waiting::Current => return Step::Stay,
             Waiting::Next => self.next_at(blocked).map(|at| self.go(at)),
         };
         track.map_or(Step::Stop(Stop::End), Step::Play)
     }
 
-    pub(super) fn dislike(&mut self, blocked: &Blocked) -> Step {
+    /// `goes` is asked about its own songs that would have come.
+    pub(super) fn dislike(&mut self, blocked: &Blocked, goes: impl Fn(Track) -> bool) -> Step {
         // It stays in the list, behind: were it gone, it could be taken in
         // again with the next answer.
         self.disliked = self.track();
+        let ahead = self.songs.split_off((self.at + 1).min(self.songs.len()));
+        let stays = |song: &Stopover| song.source.is_some() || !goes(song.track);
+        self.songs.extend(ahead.into_iter().filter(stays));
         self.advance(blocked)
     }
 

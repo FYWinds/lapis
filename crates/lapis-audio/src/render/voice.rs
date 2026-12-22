@@ -24,6 +24,8 @@ pub(crate) enum End {
     Closed = 1,
     /// The same, but the last few frames are at the start of the next ring.
     Continued = 2,
+    /// What is in the ring is all that could be read.
+    Broken = 3,
 }
 
 impl Feed {
@@ -53,7 +55,8 @@ impl Feed {
         match self.end.load(Ordering::Acquire) {
             0 => End::Open,
             1 => End::Closed,
-            _ => End::Continued,
+            2 => End::Continued,
+            _ => End::Broken,
         }
     }
 }
@@ -150,6 +153,16 @@ impl Voice {
         self.severed || self.feed.end() != End::Open && self.buffered() == 0
     }
 
+    /// Whether it ends where it does because the rest cannot be read.
+    pub fn is_broken(&self) -> bool {
+        self.feed.end() == End::Broken
+    }
+
+    /// Whether whoever fills the ring has left, so that waiting is of no use.
+    pub(super) fn is_abandoned(&self) -> bool {
+        self.samples.is_abandoned()
+    }
+
     pub fn played(&self) -> u64 {
         self.played
     }
@@ -185,7 +198,11 @@ impl Voice {
             self.edge.go(1.0, if self.soft { lengths.edge } else { 0 });
             self.soft = true;
         }
-        let sealed = end == End::Closed || end == End::Continued && spliced;
+        let sealed = match end {
+            End::Closed | End::Broken => true,
+            End::Continued => spliced,
+            End::Open => false,
+        };
         if self.flow == Flow::Flowing && !sealed && buffered < wanted + lengths.edge as usize {
             self.flow = Flow::Ebbing;
             self.edge.go(0.0, lengths.edge.min(buffered as u32));

@@ -17,9 +17,9 @@ use bytes::Bytes;
 use futures_core::Stream;
 use lapis_audio::{self as audio, Device, DeviceId, Host, MakeRenderer, OutputError};
 use lapis_model::{
-    Account, Answer, AudioRequest, AudioStream, Backend, Error, ErrorKind, LoginCode, LoginStep,
-    Media, MediaRequest, Playlist, PlaylistId, PlaylistSummary, Purpose, Quality, Result, Scene,
-    SessionEnd, Song, SongId, Trial,
+    Answer, AudioRequest, AudioStream, DislikeReason, Download, Error, ErrorKind, Media,
+    MediaRequest, Picks, PlayReport, Playback, PlaylistId, Purpose, Quality, Result, Roamed, Scene,
+    SongId, Track, Trial,
 };
 
 use crate::{cache::digest, clock::Clock};
@@ -195,6 +195,11 @@ pub enum Call {
         range: Range<u64>,
         purpose: Purpose,
     },
+    Roam,
+    Heartbeat(u64),
+    Skipped(Roamed, Duration),
+    Disliked(Roamed, Arc<str>),
+    Undone(u64, Arc<str>),
 }
 
 /// What the service does; everything by the number of the song.
@@ -218,10 +223,20 @@ pub struct Shop {
     /// Address and digest of another file from now on.
     pub replaced: HashSet<u64>,
     pub trial: Option<Trial>,
+    pub duration: Option<Duration>,
     pub gain: Option<f32>,
     addresses: u64,
     /// Bytes given out, in the order they were.
     pub given: Vec<(u64, Range<u64>)>,
+    /// Answers to questions for songs to roam and for the heartbeat mode. As
+    /// long as there are none, those wait.
+    pub roams: VecDeque<Result<Picks>>,
+    pub hearts: VecDeque<Result<Picks>>,
+    pub refuse_dislike: Option<ErrorKind>,
+    pub reports: Vec<PlayReport>,
+    pub refuse_reports: Option<ErrorKind>,
+    /// Playlists that were played once more.
+    pub counted: Vec<u64>,
     wakers: Vec<Waker>,
 }
 
@@ -353,7 +368,7 @@ fn error(kind: ErrorKind) -> Error {
 }
 
 fn media(shop: &mut Shop, request: MediaRequest) -> Result<Media> {
-    let song = request.song.0;
+    let song = number(request.track);
     if shop.offline {
         return Err(error(ErrorKind::Offline));
     }
@@ -373,7 +388,7 @@ fn media(shop: &mut Shop, request: MediaRequest) -> Result<Media> {
         md5(file)
     };
     Ok(Media {
-        song: request.song,
+        track: request.track,
         url: shop.addresses.to_string().into(),
         quality: *quality,
         container: None,
@@ -386,6 +401,7 @@ fn media(shop: &mut Shop, request: MediaRequest) -> Result<Media> {
         peak: None,
         md5: Some(digest.into()),
         valid_for: Duration::from_secs(1200),
+        duration: shop.duration,
         trial: shop.trial,
     })
 }
@@ -439,9 +455,9 @@ impl Stream for Transfer {
     }
 }
 
-impl Backend for TestBackend {
+impl Playback for TestBackend {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
-        let song = request.song.0;
+        let song = number(request.track);
         self.change(|shop| {
             let call = Call::Media(song, request.quality, request.scene);
             shop.calls.push(call);
@@ -468,7 +484,7 @@ impl Backend for TestBackend {
     }
 
     fn audio(&self, request: AudioRequest) -> Answer<AudioStream> {
-        let song = request.media.song.0;
+        let song = number(request.media.track);
         let answer = self.change(|shop| {
             shop.calls.push(Call::Audio {
                 song,
@@ -495,41 +511,70 @@ impl Backend for TestBackend {
         })
     }
 
-    fn account(&self) -> Answer<Option<Account>> {
+    fn roam(&self) -> Answer<Picks> {
+        self.change(|shop| shop.calls.push(Call::Roam));
+        Box::pin(self.when(|shop| shop.roams.pop_front()))
+    }
+
+    fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
+        self.change(|shop| shop.calls.push(Call::Heartbeat(seed.0)));
+        Box::pin(self.when(|shop| shop.hearts.pop_front()))
+    }
+
+    fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()> {
+        self.change(|shop| shop.calls.push(Call::Skipped(skipped, listened)));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()> {
+        let answer = self.change(|shop| {
+            shop.calls.push(Call::Disliked(song, reason.key));
+            shop.refuse_dislike.map_or(Ok(()), |kind| Err(error(kind)))
+        });
+        Box::pin(async { answer })
+    }
+
+    fn report(&self, report: PlayReport) -> Answer<()> {
+        let answer = self.change(|shop| {
+            shop.reports.push(report);
+            shop.refuse_reports.map_or(Ok(()), |kind| Err(error(kind)))
+        });
+        Box::pin(async { answer })
+    }
+
+    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
+        self.change(|shop| shop.calls.push(Call::Undone(song.0, reason.key)));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn count_playlist_play(&self, id: PlaylistId) -> Answer<()> {
+        self.change(|shop| shop.counted.push(id.0));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn download(&self, _: Track, _: Quality) -> Answer<Download> {
         unused()
     }
 
-    fn login_code(&self) -> Answer<LoginCode> {
+    fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
         unused()
     }
 
-    fn login_step(&self, _: &LoginCode) -> Answer<LoginStep> {
-        unused()
-    }
-
-    fn sign_out(&self) -> Answer<()> {
-        unused()
-    }
-
-    fn session_ended(&self) -> Answer<SessionEnd> {
-        unused()
-    }
-
-    fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
-        unused()
-    }
-
-    fn playlist(&self, _: PlaylistId) -> Answer<Playlist> {
-        unused()
-    }
-
-    fn songs(&self, _: Vec<SongId>) -> Answer<Vec<Song>> {
+    fn set_reporting(&self, _: bool) -> Answer<()> {
         unused()
     }
 }
 
 fn unused<T>() -> T {
     unreachable!("the player has no use for this")
+}
+
+/// The number of a song or an episode.
+pub fn number(track: Track) -> u64 {
+    match track {
+        Track::Song(id) => id.0,
+        Track::Episode(id) => id.0,
+    }
 }
 
 // The sound device.
@@ -574,6 +619,11 @@ impl Desk {
     pub fn allow(&self, time: Duration) {
         let frames = (time.as_secs_f64() * f64::from(RATE)) as u64;
         self.sound.change(|sound| sound.allowed += frames);
+    }
+
+    /// Takes back what it was allowed and has not played yet.
+    pub fn forbid(&self) {
+        self.sound.change(|sound| sound.allowed = sound.count);
     }
 
     /// The same, and waits until it has.
@@ -679,13 +729,9 @@ impl Host for DeskHost {
         let (desk, stopped) = (self.0.clone(), stop.clone());
         let thread = thread::spawn(move || {
             let mut block = [0.0; 2 * BLOCK];
-            let mut waited = 0;
             while !stopped.load(Ordering::Relaxed) {
-                // Also takes in what the engine wants. A track that is cut off
-                // before much of it was decoded never gets ready, so there is
-                // an end to waiting, as with a real device.
-                let ready = renderer.is_ready(BLOCK) || waited > 300;
-                waited = if ready { 0 } else { waited + 1 };
+                // Also takes in what the engine wants.
+                let ready = renderer.is_ready(BLOCK);
                 let may = {
                     let sound = desk.sound.get();
                     sound.count < sound.allowed

@@ -3,20 +3,24 @@ use super::*;
 /// Roaming at the first of 1, 2, 3.
 fn roaming() -> Queue {
     let mut queue = Queue::new(1);
-    assert_eq!(queue.start_roam(), Step::Restock);
+    assert_eq!(queue.start_roam(), Step::Restock(None));
     assert_eq!(queue.restock(picks(1..=3), 0), play(1));
     queue
+}
+
+fn restock(id: u64) -> Step {
+    Step::Restock(Some(song(id)))
 }
 
 #[test]
 fn a_list_goes_on_until_the_first_songs_are_there() {
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
-    assert_eq!(queue.start_roam(), Step::Restock);
+    assert_eq!(queue.start_roam(), Step::Restock(None));
     assert_eq!((queue.is_roaming(), queue.next(0)), (false, play(2)));
     assert_eq!(queue.restock(None, 0), Step::Stay);
     assert_eq!((queue.is_roaming(), now(&queue)), (false, 2));
 
-    assert_eq!(queue.start_roam(), Step::Restock);
+    assert_eq!(queue.start_roam(), Step::Restock(None));
     assert_eq!(queue.restock(picks(11..=13), 0), play(11));
     assert!(queue.is_roaming());
     assert_eq!(queue.source(), None);
@@ -60,13 +64,13 @@ fn more_songs_are_asked_for_at_every_second_of_three() {
     let mut asked = Vec::new();
     for index in 1..=9 {
         match queue.next(index * 1000) {
-            Step::Restock => {
+            Step::Restock(track) => {
                 asked.push(index);
                 assert!(queue.roam().is_waiting());
-                assert_eq!(now(&queue), index as u64 + 1, "the new song shows already");
+                assert_eq!(track, Some(song(index as u64 + 1)));
                 let from = queue.roam.songs.last().unwrap().track;
                 let answer = picks(id(from) + 1..=id(from) + 3);
-                assert_eq!(queue.restock(answer, 0), play(index as u64 + 1));
+                assert_eq!(queue.restock(answer, 0), Step::Stay);
             }
             step => assert_eq!(step, play(index as u64 + 1)),
         }
@@ -99,7 +103,7 @@ fn songs_it_has_already_keep_their_place() {
 fn a_short_answer_is_followed_by_one_more_question() {
     let mut queue = Queue::new(1);
     let _ = queue.start_roam();
-    assert_eq!(queue.restock(picks([1]), 0), Step::Restock);
+    assert_eq!(queue.restock(picks([1]), 0), Step::Restock(None));
     assert!(!queue.is_roaming());
     assert_eq!(queue.restock(picks([2]), 0), play(1));
 }
@@ -107,34 +111,32 @@ fn a_short_answer_is_followed_by_one_more_question() {
 #[test]
 fn pressing_next_does_not_count_while_waiting_or_too_soon() {
     let mut queue = roaming();
-    assert_eq!(queue.next(1000), Step::Restock);
+    assert_eq!(queue.next(1000), restock(2));
     assert_eq!(queue.next(9000), Step::Stay);
-    assert_eq!(queue.dislike(9000), Step::Stay);
-    assert_eq!(queue.finished(), Step::Stay);
-    assert_eq!(queue.failed(), Step::Stay);
-    assert_eq!(queue.restock(picks(4..=6), 0), play(2));
+    assert_eq!(queue.dislike(9000, |_| false), Step::Stay);
+    assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
+    assert_eq!(now(&queue), 2);
 
     assert_eq!(queue.next(1249), Step::Stay);
-    assert_eq!(queue.dislike(1249), Step::Stay);
+    assert_eq!(queue.dislike(1249, |_| false), Step::Stay);
     assert_eq!(queue.next(1250), play(3));
     // The end of a song is not a press, and neither is a failure.
     assert_eq!(queue.failed(), play(4));
     // The clock was set back.
-    assert_eq!(queue.next(-5000), Step::Restock);
-    assert_eq!(now(&queue), 5);
+    assert_eq!(queue.next(-5000), restock(5));
 }
 
 #[test]
 fn without_more_songs_the_ones_there_play_to_the_end() {
     let mut queue = roaming();
-    let _ = queue.finished();
-    assert_eq!(queue.restock(None, 0), play(2));
-    let _ = queue.finished();
-    assert_eq!(queue.restock(None, 0), play(3));
+    // Also when a song is over before the answer comes.
+    assert_eq!(queue.finished(), restock(2));
+    assert_eq!(queue.finished(), restock(3));
+    assert_eq!(queue.restock(None, 0), Step::Stay);
     // No song to show in its place yet.
-    assert_eq!((queue.finished(), now(&queue)), (Step::Restock, 3));
+    assert_eq!((queue.finished(), now(&queue)), (Step::Restock(None), 3));
     assert_eq!(queue.restock(None, 0), Step::Stop(Stop::End));
-    assert_eq!(queue.next(0), Step::Restock);
+    assert_eq!(queue.next(0), Step::Restock(None));
     assert_eq!(queue.restock(picks(4..=6), 0), play(4));
 }
 
@@ -142,7 +144,7 @@ fn without_more_songs_the_ones_there_play_to_the_end() {
 fn its_own_repeat_is_apart_from_the_play_modes() {
     let mut queue = roaming();
     queue.set_mode(PlayMode::LoopOne);
-    assert_eq!(queue.finished(), Step::Restock);
+    assert_eq!(queue.finished(), restock(2));
     let _ = queue.restock(picks(4..=6), 0);
 
     queue.set_mode(PlayMode::LoopAll);
@@ -166,10 +168,8 @@ fn blocked_songs_are_passed_over() {
 #[test]
 fn failures_in_a_row_end_roaming_too() {
     let mut queue = roaming();
-    assert_eq!(queue.failed(), Step::Restock);
-    assert_eq!(queue.restock(None, 0), play(2));
-    assert_eq!(queue.failed(), Step::Restock);
-    assert_eq!(queue.restock(None, 0), play(3));
+    assert_eq!(queue.failed(), restock(2));
+    assert_eq!(queue.failed(), restock(3));
     assert_eq!(queue.failed(), Step::Stop(Stop::Failures));
 }
 
@@ -178,21 +178,24 @@ fn a_dislike_leads_on_and_can_be_undone() {
     let mut queue = Queue::new(1);
     let _ = queue.start_roam();
     let _ = queue.restock(picks(1..=9), 0);
-    assert_eq!(queue.dislike(1000), play(2));
+    assert_eq!(queue.dislike(1000, |_| false), play(2));
     assert_eq!(queue.undo_dislike(), play(1));
     assert_eq!(queue.undo_dislike(), Step::Stay);
     assert_eq!(queue.next(2000), play(2));
 
     // Undone while more songs are on their way: they are not waited for.
     let mut queue = roaming();
-    assert_eq!(queue.dislike(0), Step::Restock);
+    assert_eq!(queue.dislike(0, |_| false), restock(2));
     assert_eq!(queue.undo_dislike(), play(1));
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
     assert_eq!(now(&queue), 1);
 
-    // Songs by an artist one does not want to hear.
-    queue.remove([song(1), song(2), song(4)]);
-    assert_eq!(queue.next(1000), play(3));
+    // Along with others by an artist one does not want to hear, but not with
+    // what the user put in.
+    let _ = queue.play_last(candidates([7]), playlist(1));
+    let goes = |track| [song(1), song(2), song(4), song(5), song(7)].contains(&track);
+    assert_eq!(queue.dislike(1000, goes), play(3));
+    assert_eq!(queue.next(2000), restock(6));
 }
 
 #[test]
@@ -231,15 +234,14 @@ fn a_song_can_be_put_in_between() {
     assert_eq!(queue.next(0), play(70));
     assert_eq!(queue.current().unwrap().source, Some(&playlist(1)));
     assert!(upcoming(&queue).is_empty());
-    assert_eq!(queue.next(1000), Step::Restock);
-    assert_eq!(now(&queue), 2);
+    assert_eq!(queue.next(1000), restock(2));
 }
 
 #[test]
 fn dropping_what_comes_keeps_the_current_song() {
     let mut queue = roaming();
     queue.clear_upcoming();
-    assert_eq!((now(&queue), queue.next(0)), (1, Step::Restock));
+    assert_eq!((now(&queue), queue.next(0)), (1, Step::Restock(None)));
     assert_eq!(queue.restock(picks(21..=23), 0), play(21));
 }
 

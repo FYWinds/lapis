@@ -4,10 +4,10 @@ use std::{
 };
 
 use fastrand::Rng;
-use lapis_model::{Block, PlayMode};
+use lapis_model::{Block, PlayMode, Track};
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Source, Track, save};
+use super::{Entry, Source, save};
 
 /// Tracks in a queue that turned out not to play.
 pub(super) type Blocked = HashMap<Track, Block>;
@@ -59,6 +59,9 @@ pub(super) struct Lineup {
     pub source: Option<Arc<Source>>,
     /// Started as a list of episodes: play modes do not apply to it.
     pub episodes: bool,
+    /// Started without picking a track.
+    #[serde(default)]
+    pub whole: bool,
     /// In the order of the source, whatever the play mode.
     pub list: Vec<Track>,
     /// The current track in `list`. Means nothing while that is empty.
@@ -84,6 +87,7 @@ impl Lineup {
                 .or(self.source.as_deref()),
             recommended: note.is_some_and(|note| note.recommended),
             alg: note.and_then(|note| note.alg.as_ref()),
+            whole_list: self.whole && note.is_none_or(|note| note.source.is_none()),
         }
     }
 

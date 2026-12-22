@@ -1,24 +1,7 @@
 use std::sync::Arc;
 
-use lapis_model::{AlbumId, ArtistId, Playability, PlaylistId, Scene, Song, SongId};
+use lapis_model::{Origin, Playability, Scene, Song, SongId, Track};
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EpisodeId(pub u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PodcastId(pub u64);
-
-/// One thing to play. A queue holds a track at most once, so the track itself
-/// names its place there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Track {
-    Song(SongId),
-    Episode(EpisodeId),
-}
 
 /// The list something was played from, as the interface names it and leads back
 /// to it.
@@ -28,19 +11,6 @@ pub struct Source {
     pub name: Arc<str>,
     /// What the service is told when it is asked for the sound.
     pub scene: Scene,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Origin {
-    Playlist(PlaylistId),
-    Album(AlbumId),
-    Artist(ArtistId),
-    Podcast(PodcastId),
-    /// Today's recommendations.
-    Daily,
-    /// Has no page to go back to, like a selection of songs.
-    Other,
 }
 
 /// A track on its way into the queue, with what is known about playing it.
@@ -73,19 +43,6 @@ impl From<&Song> for Candidate {
     }
 }
 
-/// A song the service chose, for the heartbeat mode or for roaming.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pick {
-    pub song: SongId,
-    pub play: Option<Playability>,
-    /// New to the user, as opposed to one of the liked songs mixed in. Says
-    /// nothing for roaming.
-    pub recommended: bool,
-    /// The service's name for why it chose the song. It wants it back when the
-    /// song is skipped or reported.
-    pub alg: Option<Arc<str>>,
-}
-
 /// A track in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entry<'a> {
@@ -96,4 +53,6 @@ pub struct Entry<'a> {
     /// Came with the heartbeat mode and is not one of the liked songs.
     pub recommended: bool,
     pub alg: Option<&'a Arc<str>>,
+    /// The list it is from was started as a whole, not by picking a track.
+    pub whole_list: bool,
 }
