@@ -904,3 +904,38 @@ impl Render for CloudPage {
         ComponentUse::new(&META).tag(frame)
     }
 }
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_fixtures::{Scene, Traffic};
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn the_rest_is_not_given_up_when_it_fails(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        world.backend.set_traffic(Traffic::LongDrive);
+        let window = cx.add_empty_window();
+        let page = window.update(|window, cx| cx.new(|cx| CloudPage::new(window, cx)));
+        let count = |page: &CloudPage| page.files.value().map_or(0, Vec::len);
+        made_up::until(cx, "the first files", |cx| count(page.read(cx)) > 0);
+        let first = page.read_with(cx, |page, _| count(page));
+
+        world.backend.set_scene(Scene::Error);
+        page.update(cx, CloudPage::go_on);
+        made_up::until(cx, "the failure", |cx| {
+            page.read(cx).piece.error().is_some()
+        });
+        // The list asks whenever it is drawn.
+        page.update(cx, CloudPage::go_on);
+        page.read_with(cx, |page, _| {
+            assert!(!page.is_whole() && !page.piece.is_loading());
+        });
+
+        world.backend.set_scene(Scene::Usual);
+        page.update(cx, CloudPage::retry);
+        made_up::until(cx, "more of them", |cx| count(page.read(cx)) > first);
+    }
+}
