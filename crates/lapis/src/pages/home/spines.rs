@@ -26,6 +26,7 @@ use lapis_ui::{
     PlayButton, Skeleton, format, is_anything_open, metrics, motion, page_width, tipped,
 };
 
+use super::spring::Spring;
 use crate::account::{self, Act};
 use crate::artwork;
 use crate::dialogs;
@@ -46,33 +47,6 @@ const FADE: Duration = Duration::from_millis(150);
 /// Room above and below for what is not clipped.
 const AIR: f32 = 4.;
 const GROUP: &str = "spines";
-
-#[derive(Clone, Copy, Default)]
-struct Spring {
-    x: f32,
-    v: f32,
-}
-
-impl Spring {
-    fn at(x: f32) -> Self {
-        Self { x, v: 0. }
-    }
-
-    /// Goes on for a time towards `to`, exactly, so that any length of a frame
-    /// will do. Whether it still moves.
-    fn step(&mut self, to: f32, time: f32, still: f32) -> bool {
-        let away = self.x - to;
-        let y = self.v + PULL * away;
-        let decay = (-PULL * time).exp();
-        self.x = to + (away + y * time) * decay;
-        self.v = (self.v - PULL * y * time) * decay;
-        if (self.x - to).abs() > still || self.v.abs() > still * PULL {
-            return true;
-        }
-        *self = Self::at(to);
-        false
-    }
-}
 
 /// How large everything is, for the room there is.
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -281,13 +255,13 @@ impl Spines {
         let mut moves = false;
         for (at, spring) in self.moving.open.iter_mut().enumerate() {
             let to = f32::from(u8::from(at == self.now));
-            if spring.x != to || spring.v != 0. {
-                moves |= spring.step(to, time, 0.0005);
+            if spring.x != to || spring.speed != 0. {
+                moves |= spring.step(to, PULL, time, 0.0005);
             }
         }
         if self.moving.scroll.x != self.moving.aim {
             let aim = self.moving.aim;
-            moves |= self.moving.scroll.step(aim, time, 0.2);
+            moves |= self.moving.scroll.step(aim, PULL, time, 0.2);
         }
         self.moving.then = moves.then_some(now);
         moves
@@ -772,7 +746,7 @@ mod tests {
         for (frame, aim) in [0, 1, 1, 2, 2, 0, 0, 1].into_iter().enumerate() {
             let time = 0.004 + frame as f32 * 0.003;
             for (at, spring) in springs.iter_mut().enumerate() {
-                spring.step(f32::from(u8::from(at == aim)), time, 0.);
+                spring.step(f32::from(u8::from(at == aim)), PULL, time, 0.);
             }
             let sum: f32 = springs.iter().map(|spring| spring.x).sum();
             assert!((sum - 1.).abs() < 0.001, "{sum}");
