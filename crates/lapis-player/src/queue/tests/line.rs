@@ -51,7 +51,7 @@ fn the_end_of_the_list_comes_after_the_line() {
     assert_eq!(queue.next(0), Step::Stay);
     assert_eq!(queue.finished(), Step::Stop(Stop::End));
     // What is put behind the list then is what comes.
-    let _ = queue.play_last(candidates([3]), playlist(1));
+    let _ = queue.play_next(candidates([3]), playlist(1));
     assert_eq!(queue.finished(), play(3));
 }
 
@@ -79,7 +79,7 @@ fn the_first_plays_when_nothing_else_does() {
     assert_eq!(queue.finished(), Step::Stop(Stop::End));
 
     // A list can still grow behind it.
-    assert_eq!(queue.play_last(candidates([5, 6]), playlist(3)), Step::Stay);
+    assert_eq!(queue.play_next(candidates([5, 6]), playlist(3)), Step::Stay);
     assert_eq!(all(&queue), (2, vec![], vec![5, 6]));
     assert_eq!(queue.source(), Some(&playlist(3)));
     assert_eq!(queue.finished(), play(5));
@@ -394,9 +394,6 @@ fn both_ways_of_adding_can_be_mixed() {
     // Next is next, also with others in line.
     let _ = queue.play_next(candidates([23, 12, 1]), playlist(3));
     assert_eq!(all(&queue), (1, vec![23, 12, 11], vec![22, 21, 2, 3]));
-    let _ = queue.play_last(candidates([31, 11]), playlist(3));
-    assert_eq!(line(&queue), [23, 12, 11]);
-    assert_eq!(upcoming(&queue), [22, 21, 2, 3, 31, 11]);
 
     // With the last one of the line playing, next is in the list again.
     for _ in 0..3 {
@@ -646,18 +643,13 @@ impl Run {
                         new.push(track);
                     }
                 }
-                if self.rng.bool() {
-                    let to_line = !self.queue.line.waiting.is_empty();
-                    let _ = self.queue.play_next(tracks, playlist(2));
-                    if to_line {
-                        new.retain(|track| Some(*track) != current);
-                        expected.retain(|track| !new.contains(track));
-                        expected.splice(..0, new);
-                    } else {
-                        self.list.extend(new);
-                    }
+                let to_line = !self.queue.line.waiting.is_empty();
+                let _ = self.queue.play_next(tracks, playlist(2));
+                if to_line {
+                    new.retain(|track| Some(*track) != current);
+                    expected.retain(|track| !new.contains(track));
+                    expected.splice(..0, new);
                 } else {
-                    let _ = self.queue.play_last(tracks, playlist(2));
                     self.list.extend(new);
                 }
             }

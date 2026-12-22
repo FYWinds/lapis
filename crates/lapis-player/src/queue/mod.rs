@@ -536,27 +536,45 @@ impl Queue {
         tracks: impl IntoIterator<Item = Candidate>,
         source: Source,
     ) -> Step {
-        if self.line.waiting.is_empty() {
-            return self.add(tracks, source, true);
+        if !self.line.waiting.is_empty() {
+            let current = self.track();
+            let source = Arc::new(source);
+            for (at, track) in self.admit(tracks, current).into_iter().enumerate() {
+                let added = Added::new(track, source.clone());
+                self.line.insert(added, at, &self.blocked);
+            }
+            return Step::Stay;
         }
-        let current = self.track();
+        let tracks = self.admit(tracks, self.stands_at());
+        let Some(first) = tracks.first().copied() else {
+            return Step::Stay;
+        };
         let source = Arc::new(source);
-        for (at, track) in self.admit(tracks, current).into_iter().enumerate() {
-            let added = Added::new(track, source.clone());
-            self.line.insert(added, at, &self.blocked);
+        if self.roaming {
+            let songs = tracks.into_iter().map(|track| Stopover {
+                track,
+                alg: None,
+                source: Some(source.clone()),
+            });
+            self.roam.add(songs.collect());
+            return Step::Stay;
         }
+        if self.track().is_none() {
+            return self.start(tracks, first, source);
+        }
+        self.lineup.source.get_or_insert_with(|| source.clone());
+        let tracks = tracks.into_iter().map(|track| {
+            // A recommended song stays one when the user moves it ahead.
+            let note = Note {
+                source: Some(source.clone()),
+                ..self.lineup.notes.get(&track).cloned().unwrap_or_default()
+            };
+            (track, note)
+        });
+        let tracks = tracks.collect();
+        self.lineup.add(tracks, self.flow());
+        self.settle();
         Step::Stay
-    }
-
-    /// Puts tracks at the end of the list, whether or not others wait in line.
-    /// Ones that are in the list already move there. When the list goes round
-    /// its beginning comes after that.
-    pub fn play_last(
-        &mut self,
-        tracks: impl IntoIterator<Item = Candidate>,
-        source: Source,
-    ) -> Step {
-        self.add(tracks, source, false)
     }
 
     /// Puts tracks at the end of the line. They play in the order they came,
@@ -632,8 +650,7 @@ impl Queue {
                     && let Some(added) = self.line.take(track)
                 {
                     self.lineup.source.get_or_insert(added.source.clone());
-                    self.lineup
-                        .add(vec![(track, added.into_note())], true, flow);
+                    self.lineup.add(vec![(track, added.into_note())], flow);
                 }
                 self.lineup.shift(track, place, flow, &self.blocked);
             }
@@ -641,9 +658,8 @@ impl Queue {
         self.settle();
     }
 
-    /// Puts a track in the place of another: the same recording under a number
-    /// that plays, or a new recommendation for one the user did not like. Tells
-    /// to play it if it is the current one.
+    /// Puts a track in the place of another, like a new recommendation for one
+    /// the user did not like. Tells to play it if it is the current one.
     pub fn replace(&mut self, old: Track, new: impl Into<Candidate>) -> Step {
         let new = new.into();
         if self.roaming || self.judge(new).is_some() {
@@ -672,15 +688,6 @@ impl Queue {
                 self.past.retain(|past| matches!(past, Past::Line(_)));
             }
         }
-    }
-
-    /// Forgets everything but the mode, for a change of account.
-    pub fn reset(&mut self) {
-        *self = Self {
-            order: self.order,
-            rng: self.rng.clone(),
-            ..Self::new(0)
-        };
     }
 
     /// What became known about playing some tracks. Blocked ones stay in the
@@ -842,13 +849,13 @@ impl Queue {
         if let Some(current) = lineup.current() {
             if before.position(current).is_none() {
                 let note = lineup.notes.remove(&current).unwrap_or_default();
-                before.add(vec![(current, note)], true, Order::Sequence);
+                before.add(vec![(current, note)], Order::Sequence);
             }
             before.go(current);
         } else {
             before.leave();
         }
-        before.add(added, true, self.order);
+        before.add(added, self.order);
         self.lineup = before;
     }
 }
@@ -967,7 +974,7 @@ impl Queue {
 
     /// Forgets songs the service chose too long ago. Call it after loading a
     /// saved queue.
-    pub fn expire_roam(&mut self, now: i64) {
+    pub(crate) fn expire_roam(&mut self, now: i64) {
         self.roam.expire(now, self.roaming);
     }
 
@@ -1099,44 +1106,6 @@ impl Queue {
         self.lineup.go(first);
         self.settle();
         Step::Play(first)
-    }
-
-    fn add(
-        &mut self,
-        tracks: impl IntoIterator<Item = Candidate>,
-        source: Source,
-        next: bool,
-    ) -> Step {
-        let tracks = self.admit(tracks, self.stands_at());
-        let Some(first) = tracks.first().copied() else {
-            return Step::Stay;
-        };
-        let source = Arc::new(source);
-        if self.roaming {
-            let songs = tracks.into_iter().map(|track| Stopover {
-                track,
-                alg: None,
-                source: Some(source.clone()),
-            });
-            self.roam.add(songs.collect(), next);
-            return Step::Stay;
-        }
-        if self.track().is_none() {
-            return self.start(tracks, first, source);
-        }
-        self.lineup.source.get_or_insert_with(|| source.clone());
-        let tracks = tracks.into_iter().map(|track| {
-            // A recommended song stays one when the user moves it ahead.
-            let note = Note {
-                source: Some(source.clone()),
-                ..self.lineup.notes.get(&track).cloned().unwrap_or_default()
-            };
-            (track, note)
-        });
-        let tracks = tracks.collect();
-        self.lineup.add(tracks, next, self.flow());
-        self.settle();
-        Step::Stay
     }
 
     /// `None` with nowhere to go.
