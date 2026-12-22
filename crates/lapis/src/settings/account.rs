@@ -112,7 +112,7 @@ impl Content {
     }
 
     fn ask_for_devices(&mut self, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().devices();
+        let answer = services(cx).ask(|it| it.devices());
         self.list.is_asking = true;
         self.refused = None;
         cx.notify();
@@ -137,7 +137,7 @@ impl Content {
     }
 
     fn remove(&mut self, device: Device, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().remove_device(&device.key);
+        let answer = services(cx).ask(|it| it.remove_device(&device.key));
         let user = self.user;
         self.removing = Some(device.key.clone());
         self.refused = None;

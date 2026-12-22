@@ -783,7 +783,10 @@ fn menu(
 /// Plays a playlist without opening it.
 fn play(id: PlaylistId, cx: &mut App) {
     let services = services(cx);
-    let (answer, playback) = (services.backend().playlist(id), services.playback.clone());
+    let (answer, playback) = (
+        services.ask(|it| it.playlist(id)),
+        services.playback.clone(),
+    );
     cx.spawn(async move |cx| match answer.await {
         Ok(playlist) => playback.update(cx, |it, cx| it.play_playlist(playlist, cx)),
         Err(error) => cx.update(|cx| {

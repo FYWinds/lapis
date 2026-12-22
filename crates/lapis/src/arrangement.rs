@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
-use lapis_model::{Answer, PlaylistId};
+use lapis_model::{Answer, Backend, PlaylistId};
 use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
@@ -93,7 +93,7 @@ impl Arrangement {
                 let name = match kept {
                     Some(name) => name,
                     None => {
-                        let asked = cx.update(|cx| ask_name(pin, cx));
+                        let asked = cx.update(|cx| services(cx).ask(|it| ask_name(pin, &**it)));
                         match asked.await {
                             Ok(name) => name.to_string(),
                             Err(error) => {
@@ -144,8 +144,7 @@ impl Arrangement {
     }
 }
 
-fn ask_name(pin: Pin, cx: &App) -> Answer<Arc<str>> {
-    let backend = services(cx).backend();
+fn ask_name(pin: Pin, backend: &dyn Backend) -> Answer<Arc<str>> {
     match pin {
         Pin::Playlist(id) | Pin::Chart(id) => {
             let playlist = backend.playlist(id);

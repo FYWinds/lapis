@@ -17,7 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::switch::{self, Switch, Telling};
-use crate::{network, services::services, words};
+use crate::{services::services, words};
 
 /// One kind of them.
 pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
@@ -172,7 +172,7 @@ impl Collection {
         let is_new = shelf.items.value().is_none();
         shelf.items.begin();
         let kept = is_new.then(|| profile.cached(T::key()));
-        let first = T::ask(services(cx).backend(), me, None);
+        let first = services(cx).ask(|it| T::ask(&**it, me, None));
         shelf.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
                 && let Ok(Some(kept)) = kept.await
@@ -195,7 +195,6 @@ impl Collection {
                     }
                     Err(error) => {
                         let _ = this.update(cx, |this, cx| {
-                            network::heard(&Err::<(), _>(error.clone()), cx);
                             T::shelf_mut(this).items.finish(Err(error));
                             cx.notify();
                         });
@@ -214,7 +213,7 @@ impl Collection {
                         shelf.items.begin();
                     }
                     cx.notify();
-                    next.map(|next| T::ask(services(cx).backend(), me, Some(next)))
+                    next.map(|next| services(cx).ask(|it| T::ask(&**it, me, Some(next))))
                 });
                 match asked {
                     Ok(Some(asked)) => piece = asked.await,
@@ -331,7 +330,7 @@ impl<T: Collected> Switch for T {
     }
 
     fn tell(&self, on: bool, cx: &App) -> Answer<()> {
-        T::tell(services(cx).backend(), self.id(), on)
+        services(cx).ask(|it| T::tell(&**it, self.id(), on))
     }
 
     fn refused(&self, on: bool, error: Error, _: &mut Collection, cx: &mut Context<Collection>) {

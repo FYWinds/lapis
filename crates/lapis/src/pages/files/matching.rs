@@ -18,7 +18,7 @@ use lapis_ui::{
 use super::{name_of, shelf};
 use crate::services::services;
 use crate::song_marks::names;
-use crate::{artwork, network, words};
+use crate::{artwork, words};
 
 /// After the last key, before the service is asked.
 const PAUSE: Duration = Duration::from_millis(300);
@@ -101,13 +101,12 @@ impl Matching {
             }
             let Ok(answer) = this.update(cx, |_, cx| {
                 let query = SearchQuery::new(words);
-                services(cx).backend().search_songs(query, None)
+                services(cx).ask(|it| it.search_songs(query, None))
             }) else {
                 return;
             };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 this.chosen = 0;
                 this.songs
                     .finish(answer.map(|page| this.ranked(page.items)));

@@ -148,7 +148,8 @@ impl RecentPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         fn records<T>(
             key: fn() -> CacheKey<Vec<Played<T>>>,
-            ask: impl Fn(&dyn lapis_model::Backend) -> lapis_model::Answer<Vec<Played<T>>> + 'static,
+            ask: impl Fn(&Arc<dyn lapis_model::Backend>) -> lapis_model::Answer<Vec<Played<T>>>
+            + 'static,
             came: impl Fn(&mut RecentPage, &mut Context<RecentPage>) + 'static,
             cx: &mut Context<RecentPage>,
         ) -> Records<T>

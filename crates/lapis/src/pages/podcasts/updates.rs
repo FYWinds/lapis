@@ -71,7 +71,7 @@ impl UpdatesPage {
         let pieces = cx.new(|_| {
             Pieces::new(
                 |episode: &Episode| episode.id.0,
-                |from, cx| services(cx).backend().podcast_updates(from),
+                |from, cx| services(cx).ask(|it| it.podcast_updates(from)),
             )
         });
         cx.observe(&pieces, |this, _, cx| this.sort_out(cx))

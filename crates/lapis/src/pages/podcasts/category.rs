@@ -87,8 +87,7 @@ impl CategoryPage {
             let mut pieces = Pieces::new(
                 |podcast: &PodcastSummary| podcast.id.0,
                 move |from, cx: &App| {
-                    let backend = services(cx).backend();
-                    backend.podcasts_in(number.id(), part.clone(), from)
+                    services(cx).ask(|it| it.podcasts_in(number.id(), part.clone(), from))
                 },
             );
             pieces.more(cx);

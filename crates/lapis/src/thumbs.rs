@@ -8,7 +8,7 @@ use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::playback::Turned;
 use crate::switch::{self, Switch, Telling};
-use crate::{network, services::services, words};
+use crate::{services::services, words};
 
 #[derive(Default)]
 pub struct Thumbs {
@@ -45,12 +45,11 @@ impl Thumbs {
         if self.known.contains_key(&episode) || !self.asking.insert(episode) {
             return;
         }
-        let answer = services(cx).backend().reactions(Track::Episode(episode));
+        let answer = services(cx).ask(|it| it.reactions(Track::Episode(episode)));
         let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 if services(cx).era() != era {
                     return;
                 }
@@ -123,7 +122,7 @@ impl Switch for EpisodeId {
     }
 
     fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
-        services(cx).backend().set_episode_liked(*self, liked)
+        services(cx).ask(|it| it.set_episode_liked(*self, liked))
     }
 
     fn refused(&self, liked: bool, error: Error, _: &mut Thumbs, cx: &mut Context<Thumbs>) {
