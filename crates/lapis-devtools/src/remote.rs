@@ -1,0 +1,376 @@
+//! Works the main window from a script, for looking at states a person gets
+//! into with the pointer: hovering, dragging, the middle of an animation. The
+//! input goes into the window itself, so the pointer and the focus of whoever
+//! uses the computer stay where they are.
+//!
+//! With `LAPIS_DEV_REMOTE` set to a directory, a file `run` that appears there
+//! is taken as a script, one command to a line, and `done` is written when it
+//! is over, with what was said on the way. Distances are logical pixels, times
+//! milliseconds.
+//!
+//! ```text
+//! move X Y                 with `ctrl` or `shift` after it, like all input
+//! down X Y [right]
+//! up X Y [right]
+//! click X Y [right] [double]
+//! drag X Y X Y TIME        down, along the line, and still held
+//! glide X Y X Y TIME       the same without a button
+//! wheel X Y LINES          downwards positive
+//! pad X Y PIXELS
+//! key ctrl-a
+//! text WORDS
+//! wait TIME
+//! shot NAME [X Y W H]      writes NAME.png
+//! burst NAME COUNT TIME [X Y W H]
+//! size W H
+//! set CHOICE OPTION        a choice of the development panel
+//! theme dark
+//! say                      what the app has to say about itself
+//! ```
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::str::SplitWhitespace;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, Window, point, px, size,
+};
+use lapis_ui::AppearanceMode;
+
+use crate::DevTools;
+
+const LOOK: Duration = Duration::from_millis(30);
+/// Between two positions of a pointer on its way.
+const STEP: Duration = Duration::from_millis(8);
+
+/// What the app says about itself when a script asks.
+pub type Report = Box<dyn Fn(&mut Window, &mut App) -> String>;
+
+pub(crate) fn dir() -> Option<PathBuf> {
+    std::env::var_os("LAPIS_DEV_REMOTE").map(PathBuf::from)
+}
+
+/// Follows the scripts for as long as the window is there.
+pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
+    let Some(dir) = dir() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LOOK).await;
+            let script = dir.join("run");
+            let Ok(text) = std::fs::read_to_string(&script) else {
+                continue;
+            };
+            // Renamed into place by whoever writes it, so it is complete.
+            let _ = std::fs::remove_file(&script);
+            let mut said = String::new();
+            for line in text.lines().map(str::trim) {
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Err(error) = run(line, &dir, window, &mut said, cx).await {
+                    let _ = writeln!(said, "{line}: {error}");
+                }
+            }
+            let part = dir.join("done.part");
+            if std::fs::write(&part, said).is_ok() {
+                let _ = std::fs::rename(part, dir.join("done"));
+            }
+        }
+    })
+    .detach();
+}
+
+type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn number(words: &mut SplitWhitespace) -> Outcome<f32> {
+    Ok(words.next().ok_or("a number is missing")?.parse()?)
+}
+
+fn place(words: &mut SplitWhitespace) -> Outcome<Point<Pixels>> {
+    Ok(point(px(number(words)?), px(number(words)?)))
+}
+
+/// The words after the places: buttons, keys held.
+struct Manner {
+    button: MouseButton,
+    count: usize,
+    modifiers: Modifiers,
+}
+
+impl Manner {
+    fn of(words: SplitWhitespace) -> Self {
+        let mut manner = Self {
+            button: MouseButton::Left,
+            count: 1,
+            modifiers: Modifiers::default(),
+        };
+        for word in words {
+            match word {
+                "right" => manner.button = MouseButton::Right,
+                "double" => manner.count = 2,
+                "ctrl" => manner.modifiers.control = true,
+                "shift" => manner.modifiers.shift = true,
+                _ => {}
+            }
+        }
+        manner
+    }
+
+    fn moved(&self, position: Point<Pixels>, held: bool) -> PlatformInput {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: held.then_some(self.button),
+            modifiers: self.modifiers,
+        })
+    }
+
+    fn down(&self, position: Point<Pixels>, click_count: usize) -> PlatformInput {
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: self.button,
+            position,
+            modifiers: self.modifiers,
+            click_count,
+            first_mouse: false,
+        })
+    }
+
+    fn up(&self, position: Point<Pixels>, click_count: usize) -> PlatformInput {
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: self.button,
+            position,
+            modifiers: self.modifiers,
+            click_count,
+        })
+    }
+}
+
+async fn send(
+    window: AnyWindowHandle,
+    cx: &mut AsyncApp,
+    events: impl IntoIterator<Item = PlatformInput>,
+) -> Outcome {
+    for event in events {
+        window.update(cx, |_, window, cx| {
+            window.dispatch_event(event, cx);
+        })?;
+        // What it hits is only known once the last one was drawn.
+        cx.background_executor().timer(STEP * 2).await;
+    }
+    Ok(())
+}
+
+async fn run(
+    line: &str,
+    dir: &Path,
+    window: AnyWindowHandle,
+    said: &mut String,
+    cx: &mut AsyncApp,
+) -> Outcome {
+    let mut words = line.split_whitespace();
+    let command = words.next().unwrap_or_default();
+    match command {
+        "move" => {
+            let at = place(&mut words)?;
+            send(window, cx, [Manner::of(words).moved(at, false)]).await?;
+        }
+        "down" => {
+            let at = place(&mut words)?;
+            let manner = Manner::of(words);
+            send(window, cx, [manner.moved(at, false), manner.down(at, 1)]).await?;
+        }
+        "up" => {
+            let at = place(&mut words)?;
+            let manner = Manner::of(words);
+            send(window, cx, [manner.up(at, 1), manner.moved(at, false)]).await?;
+        }
+        "click" => {
+            let at = place(&mut words)?;
+            let manner = Manner::of(words);
+            send(window, cx, [manner.moved(at, false)]).await?;
+            for count in 1..=manner.count {
+                send(window, cx, [manner.down(at, count), manner.up(at, count)]).await?;
+            }
+        }
+        "drag" | "glide" => {
+            let (from, to) = (place(&mut words)?, place(&mut words)?);
+            let length = Duration::from_millis(number(&mut words)? as u64);
+            let manner = Manner::of(words);
+            let held = command == "drag";
+            send(window, cx, [manner.moved(from, false)]).await?;
+            if held {
+                send(window, cx, [manner.down(from, 1)]).await?;
+            }
+            let start = Instant::now();
+            loop {
+                let part = (start.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.);
+                let at = from + (to - from) * part;
+                window.update(cx, |_, window, cx| {
+                    window.dispatch_event(manner.moved(at, held), cx);
+                })?;
+                cx.background_executor().timer(STEP).await;
+                if part >= 1. {
+                    break;
+                }
+            }
+        }
+        "wheel" | "pad" => {
+            let position = place(&mut words)?;
+            let way = number(&mut words)?;
+            let delta = if command == "wheel" {
+                ScrollDelta::Lines(point(0., -way))
+            } else {
+                ScrollDelta::Pixels(point(px(0.), px(-way)))
+            };
+            let event = PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta,
+                modifiers: Manner::of(words).modifiers,
+                ..ScrollEvent::default()
+            });
+            send(window, cx, [event]).await?;
+        }
+        "key" => {
+            let key = words.next().ok_or("no key")?;
+            let key = Keystroke::parse_with_os(key, OperatingSystem::Windows)
+                .map_err(|error| error.to_string())?;
+            press(window, key, cx)?;
+        }
+        "text" => {
+            let text = line.strip_prefix("text").unwrap_or_default().trim();
+            for letter in text.chars() {
+                let key = Keystroke {
+                    key: letter.to_string(),
+                    key_char: Some(letter.to_string()),
+                    ..Keystroke::default()
+                };
+                press(window, key, cx)?;
+            }
+        }
+        "wait" => {
+            let time = Duration::from_millis(number(&mut words)? as u64);
+            cx.background_executor().timer(time).await;
+        }
+        "shot" => {
+            let name = words.next().ok_or("no name")?;
+            let region = region(&mut words);
+            let file = dir.join(name).with_extension("png");
+            capture(window, region, file, cx)?;
+        }
+        "burst" => {
+            let name = words.next().ok_or("no name")?;
+            let count = number(&mut words)? as usize;
+            let every = Duration::from_millis(number(&mut words)? as u64);
+            let region = region(&mut words);
+            let start = Instant::now();
+            for index in 0..count {
+                let _ = writeln!(
+                    said,
+                    "{name}-{index:02} at {} ms",
+                    start.elapsed().as_millis()
+                );
+                let file = dir.join(format!("{name}-{index:02}.png"));
+                capture(window, region, file, cx)?;
+                let next = every * (index as u32 + 1);
+                let rest = next.saturating_sub(start.elapsed());
+                cx.background_executor().timer(rest).await;
+            }
+        }
+        "size" => {
+            let (width, height) = (number(&mut words)?, number(&mut words)?);
+            window.update(cx, |_, window, _| {
+                window.resize(size(px(width), px(height)))
+            })?;
+            cx.background_executor()
+                .timer(Duration::from_millis(400))
+                .await;
+        }
+        "set" => {
+            let (id, option) = (words.next().ok_or("no choice")?, words.next());
+            let option = option.ok_or("no option")?;
+            cx.update(|cx| {
+                let choices = &cx.global::<DevTools>().choices;
+                let choice = choices.iter().position(|choice| choice.id == id)?;
+                let options = &choices[choice].options;
+                let index = options.iter().position(|(id, _)| *id == option)?;
+                crate::choose(cx, choice, index);
+                Some(())
+            })
+            .ok_or("no such choice")?;
+        }
+        "theme" => {
+            let mode = words.next().and_then(AppearanceMode::from_id);
+            let mode = mode.ok_or("no such theme")?;
+            cx.update(|cx| crate::set_appearance_mode(cx, mode));
+        }
+        "say" => {
+            let report = window.update(cx, |_, window, cx| {
+                let report = cx.global_mut::<DevTools>().report.take()?;
+                let text = report(window, cx);
+                cx.global_mut::<DevTools>().report = Some(report);
+                Some(text)
+            })?;
+            let _ = writeln!(said, "{}", report.unwrap_or_default());
+        }
+        _ => return Err("not a command".into()),
+    }
+    Ok(())
+}
+
+fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome {
+    window.update(cx, |_, window, cx| {
+        window.dispatch_keystroke(key.clone(), cx);
+        // A button is only pressed when the key comes up.
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
+    })?;
+    Ok(())
+}
+
+/// Left, top, width and height.
+type Region = Option<[f32; 4]>;
+
+fn region(words: &mut SplitWhitespace) -> Region {
+    let mut next = || number(words).ok();
+    Some([next()?, next()?, next()?, next()?])
+}
+
+/// Writes what the window showed last. The file is made in the background, so
+/// that a series of pictures does not slow down what it is of.
+fn capture(window: AnyWindowHandle, region: Region, file: PathBuf, cx: &mut AsyncApp) -> Outcome {
+    let (picture, scale) = window.update(cx, |_, window, _| {
+        (window.render_to_image(), window.scale_factor())
+    })?;
+    let picture = picture.map_err(|error| error.to_string())?;
+    let work = async move {
+        let (width, height) = (
+            i32::from(picture.size().width) as u32,
+            i32::from(picture.size().height) as u32,
+        );
+        let mut pixels = picture.as_bytes().to_vec();
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+            pixel[3] = 0xff;
+        }
+        let Some(mut image) = image::RgbaImage::from_raw(width, height, pixels) else {
+            return;
+        };
+        if let Some(region) = region {
+            let [x, y, w, h] = region.map(|side| (side * scale).max(0.) as u32);
+            image = image::imageops::crop_imm(&image, x, y, w, h).to_image();
+        }
+        // Whoever waits for it finds all of it or nothing.
+        let part = file.with_extension("part");
+        if image
+            .save_with_format(&part, image::ImageFormat::Png)
+            .is_ok()
+        {
+            let _ = std::fs::rename(part, file);
+        }
+    };
+    cx.background_executor().spawn(work).detach();
+    Ok(())
+}

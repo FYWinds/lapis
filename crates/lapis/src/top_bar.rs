@@ -1,20 +1,16 @@
 use gpui::{
     AnyElement, Context, ElementId, Entity, Focusable as _, FontWeight, IntoElement, Render,
-    SharedString, Subscription, Window, WindowControlArea, div, prelude::*, px,
+    Subscription, Window, WindowControlArea, div, prelude::*, px,
 };
 use gpui_base::{Presence, spring};
-use lapis_model::Membership;
-use lapis_store::settings::Theme;
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, AppearanceMode, Avatar, Badge, BadgeTone, ButtonVariant, ComponentMeta,
-    ComponentUse, ConfirmDialog, Cover, DropdownMenu, Glass, GlassButton, IconButton, IconName,
-    InputState, Menu, MenuItem, ScrollEdge, SearchField, component_meta, motion,
+    ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, Glass, IconButton, IconName,
+    InputState, ScrollEdge, SearchField, component_meta, motion,
 };
 
-use crate::engine::Change;
+use crate::account::AccountCapsule;
 use crate::navigator::{HEADLINE_COVER, Navigator};
-use crate::services::{change_account, services};
 
 static META: ComponentMeta = component_meta!("TopBar");
 static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
@@ -28,20 +24,16 @@ const GAP: f32 = 10.;
 pub struct TopBar {
     navigator: Entity<Navigator>,
     search: Entity<InputState>,
-    leaving: bool,
-    _watching: [Subscription; 2],
+    account: Entity<AccountCapsule>,
+    _watching: Subscription,
 }
 
 impl TopBar {
     pub fn new(navigator: Entity<Navigator>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let library = services(cx).library.clone();
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、歌单")),
-            leaving: false,
-            _watching: [
-                cx.observe(&navigator, |_, _, cx| cx.notify()),
-                cx.observe(&library, |_, _, cx| cx.notify()),
-            ],
+            account: cx.new(AccountCapsule::new),
+            _watching: cx.observe(&navigator, |_, _, cx| cx.notify()),
             navigator,
         }
     }
@@ -160,84 +152,6 @@ impl TopBar {
                 .into_any_element(),
         )
     }
-
-    fn account(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let user = services(cx).library.read(cx).user().cloned();
-        let theme = cx.theme();
-        let capsule = GlassButton::new("account", px(CAPSULE / 2.))
-            .h(px(CAPSULE))
-            .pl(px(6.))
-            .pr(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_color(theme.text_on_glass);
-        let signed_in = user.is_some();
-        let capsule = match user {
-            Some(account) => {
-                let name = SharedString::from(account.user.name.clone());
-                capsule
-                    .child(Avatar::new(px(24.)).name(name.clone()))
-                    .child(div().max_w(px(96.)).truncate().child(name))
-                    .children(
-                        (account.membership != Membership::None)
-                            .then(|| Badge::new("会员").tone(BadgeTone::Accent)),
-                    )
-            }
-            None => capsule.child(Avatar::new(px(24.))).child("未登录"),
-        };
-        let this = cx.entity().downgrade();
-        let menu =
-            DropdownMenu::new("account-menu", capsule, move |_, cx| {
-                let mode = cx.theme().mode;
-                let modes = AppearanceMode::ALL
-                    .iter()
-                    .fold(Menu::new(), |menu, &choice| {
-                        menu.item(
-                            MenuItem::new(choice.name())
-                                .chosen(choice == mode)
-                                .on_select(move |_, cx| set_appearance(choice, cx)),
-                        )
-                    });
-                let menu = Menu::new().item(
-                    MenuItem::new("深浅色")
-                        .icon(match mode {
-                            AppearanceMode::System => IconName::Monitor,
-                            AppearanceMode::Dark => IconName::Moon,
-                            AppearanceMode::Light => IconName::Sun,
-                        })
-                        .submenu(modes),
-                );
-                if !signed_in {
-                    return menu;
-                }
-                let this = this.clone();
-                menu.separator()
-                    .item(MenuItem::new("退出登录").icon(IconName::LogOut).on_select(
-                        move |_, cx| {
-                            let _ = this.update(cx, |this, cx| {
-                                this.leaving = true;
-                                cx.notify();
-                            });
-                        },
-                    ))
-            });
-        div().flex_none().occlude().child(menu)
-    }
-}
-
-fn set_appearance(mode: AppearanceMode, cx: &mut gpui::App) {
-    let theme = match mode {
-        AppearanceMode::System => Theme::System,
-        AppearanceMode::Dark => Theme::Dark,
-        AppearanceMode::Light => Theme::Light,
-    };
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| settings.appearance.theme = theme);
-    #[cfg(feature = "devtools")]
-    lapis_devtools::set_appearance_mode(cx, mode);
-    #[cfg(not(feature = "devtools"))]
-    lapis_ui::set_appearance_mode(cx, mode);
 }
 
 impl Render for TopBar {
@@ -256,21 +170,7 @@ impl Render for TopBar {
             cx,
         );
         let headline = self.headline(window, cx);
-        let (arrows, account) = (self.arrows(cx), self.account(cx));
-
-        let this = cx.entity().downgrade();
-        let close = this.clone();
-        let dialog = ConfirmDialog::new("sign-out", self.leaving)
-            .title("退出登录？")
-            .description("设置留在这台电脑上，歌单和收藏下次登录还在。")
-            .confirm_label("退出登录")
-            .on_confirm(|_, cx| change_account(Change::SignOut, cx))
-            .on_close(move |_, cx| {
-                let _ = close.update(cx, |this, cx| {
-                    this.leaving = false;
-                    cx.notify();
-                });
-            });
+        let arrows = self.arrows(cx);
 
         let under = scroll.is_under();
         let bar = div()
@@ -305,11 +205,10 @@ impl Render for TopBar {
                     )
                     .children(headline)
                     .child(div().flex_1())
-                    .child(account),
+                    .child(div().flex_none().occlude().child(self.account.clone())),
             );
         div()
             .child(ScrollEdge::new(under).headed(scroll.is_headed()))
             .child(ComponentUse::new(&META).tag(bar))
-            .child(dialog)
     }
 }

@@ -2,12 +2,14 @@
 mod gallery;
 mod playlist;
 mod start;
+mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
 use lapis_model::Error;
 use lapis_model::ErrorKind;
-use lapis_ui::{Button, IconName, Message};
+use lapis_ui::{Button, ButtonVariant, IconName, Message};
 
+use crate::login;
 use crate::navigator::OpenPage;
 use crate::route::Route;
 use crate::words;
@@ -19,6 +21,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
     match route {
         Route::Start => {
             let page = cx.new(start::StartPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::Settings | Route::Person(_) => {
+            let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
             OpenPage::new(route, page, cx)
         }
         Route::Playlist(id) => {
@@ -57,7 +63,13 @@ fn failure(error: &Error, retry: impl Fn(&mut Window, &mut App) + 'static) -> Me
     };
     let message = Message::new(icon, title).text(text).page();
     match error.kind {
-        ErrorKind::SignedOut | ErrorKind::Denied | ErrorKind::NotFound => message,
+        ErrorKind::SignedOut => message.action(
+            Button::new("sign-in", "登录")
+                .icon(IconName::User)
+                .variant(ButtonVariant::Primary)
+                .on_click(|_, _, cx| login::open(cx)),
+        ),
+        ErrorKind::Denied | ErrorKind::NotFound => message,
         _ => message.action(
             Button::new("retry", "重试")
                 .icon(IconName::RotateCw)

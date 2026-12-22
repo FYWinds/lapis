@@ -134,6 +134,10 @@ impl FeedbackDemo {
                     .on_change(Self::toggle(cx, |this, next| this.comments = next)),
             ))
             .button(
+                Button::new("edit-delete", "删除歌单")
+                    .on_click(Self::click(cx, |this| this.deleting = true)),
+            )
+            .button(
                 Button::new("edit-cancel", "取消").on_click(Self::click(cx, |this| {
                     this.editing = false;
                     this.outcome = "编辑：取消".into();
@@ -198,7 +202,7 @@ impl FeedbackDemo {
 
         card(
             "Dialog",
-            "Esc 或点遮罩关闭，Tab 只在对话框里转；危险操作回车不确认",
+            "Esc 或点外面关闭，Tab 只在对话框里转；回车是主按钮",
             cx,
         )
         .child(
@@ -242,7 +246,7 @@ impl FeedbackDemo {
         let undo = Rc::new(Self::handler(cx, |this, _| this.undone += 1));
         card(
             "Toast",
-            "4 秒后自己消失，悬停时暂停；最多同时三条",
+            "3.2 秒后自己消失，带按钮的 5 秒；悬停时不消失；最多同时三条",
             cx,
         )
         .child(

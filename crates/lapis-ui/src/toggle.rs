@@ -1,6 +1,7 @@
 use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px};
 use gpui_base::{Switch, SwitchThumb, SwitchTrack, spring, transition};
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Toggle");
@@ -44,7 +45,7 @@ impl RenderOnce for Toggle {
         // The thumb travels the track's inner width minus its own.
         let offset = spring(
             (self.id.clone(), "thumb"),
-            if checked { 18. } else { 0. },
+            if checked { 14. } else { 0. },
             motion::quick(),
             window,
             cx,
@@ -56,24 +57,31 @@ impl RenderOnce for Toggle {
             window,
             cx,
         );
+        let focus = focus_of(&self.id, window, cx);
+        let ring = focus_ring(&focus, px(11.), window, cx);
 
         let track = SwitchTrack::new("track")
             .checked(checked)
-            .w(px(40.))
+            .relative()
+            .w(px(36.))
             .h(px(22.))
-            .p(px(2.))
+            .p(px(3.))
             .rounded_full()
             .bg(track_color)
             .child(
                 SwitchThumb::new(checked)
-                    .size(px(18.))
+                    .size(px(16.))
                     .rounded_full()
                     .bg(thumb)
                     .shadow(thumb_shadow)
                     .ml(px(offset)),
-            );
+            )
+            .children(ring);
         let mut switch = Switch::new(self.id)
+            .track_focus(&focus)
+            .key_context(PRESSED)
             .flex_none()
+            .cursor_pointer()
             .checked(checked)
             .child(track);
         if let Some(on_change) = self.on_change {

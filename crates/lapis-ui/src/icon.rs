@@ -40,6 +40,7 @@ icons! {
     ChevronLeft => "chevron-left",
     ChevronRight => "chevron-right",
     ChevronUp => "chevron-up",
+    ChevronsUpDown => "chevrons-up-down",
     CircleAlert => "circle-alert",
     CircleCheck => "circle-check",
     CircleUser => "circle-user",
@@ -98,6 +99,7 @@ icons! {
     SkipForwardFilled => "skip-forward-filled",
     Sliders => "sliders-horizontal",
     Sparkles => "sparkles",
+    Spinner => "spinner",
     Square => "square",
     Sun => "sun",
     Trash => "trash-2",
@@ -157,6 +159,7 @@ pub struct Icon {
     size: Pixels,
     color: Option<Hsla>,
     turn: f32,
+    hovered: Option<(&'static str, Hsla)>,
 }
 
 impl Icon {
@@ -166,6 +169,7 @@ impl Icon {
             size: px(16.),
             color: None,
             turn: 0.,
+            hovered: None,
         }
     }
 
@@ -176,6 +180,12 @@ impl Icon {
 
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
+        self
+    }
+
+    /// Another colour while the pointer is over `group`.
+    pub fn hovered(mut self, group: &'static str, color: Hsla) -> Self {
+        self.hovered = Some((group, color));
         self
     }
 
@@ -195,6 +205,9 @@ impl RenderOnce for Icon {
             .flex_none()
             .size(self.size)
             .text_color(color)
+            .when_some(self.hovered, |icon, (group, color)| {
+                icon.group_hover(group, move |style| style.text_color(color))
+            })
             .when(self.turn != 0., |icon| {
                 icon.with_transformation(Transformation::rotate(radians(
                     self.turn * std::f32::consts::TAU,

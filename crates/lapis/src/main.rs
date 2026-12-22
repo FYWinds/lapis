@@ -1,15 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod artwork;
 mod engine;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
 mod library;
+mod login;
+mod logs;
 mod main_window;
 mod navigator;
 mod now_bar;
 mod pages;
 mod playback;
+mod qr_code;
 mod route;
 mod services;
 mod shell;
@@ -52,6 +56,7 @@ fn main() {
             return;
         }
     };
+    logs::start(ground.dir());
     let (ring, rings) = async_channel::unbounded();
     let answering = instance::answer(ground.dir(), move || {
         // Fails only when the program is about to end.
@@ -78,6 +83,7 @@ fn main() {
     if let Some(engine) = engine.take() {
         Engine::close(engine);
     }
+    logs::finish();
 }
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
@@ -184,6 +190,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_ui::MorphStyle;
     use now_bar::ModeMotion;
 
+    offer_paces(cx);
     let is_made_up = matches!(source, Source::MadeUp { .. });
     lapis_devtools::offer(
         cx,
@@ -201,6 +208,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     );
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
+        offer_sessions(backend, cx);
     }
     lapis_devtools::offer(
         cx,
@@ -251,6 +259,139 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                     }
                     Some(account) => services::change_account(Change::SignedIn(account), cx),
                     None => services::change_account(Change::Ended(Default::default()), cx),
+                }
+            }),
+        },
+    );
+}
+
+/// What moves is hard to judge at its own pace.
+#[cfg(feature = "devtools")]
+fn offer_paces(cx: &mut App) {
+    const PACES: [(&str, &str, u32); 3] = [
+        ("normal", "原速", 1),
+        ("slow", "慢 8 倍", 8),
+        ("slower", "慢 20 倍", 20),
+    ];
+    let pace = Rc::new(Cell::new(0));
+    let now = pace.clone();
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "pace",
+            title: "动画快慢",
+            note: "所有动画一起变慢，好看清中间的样子",
+            options: PACES.map(|(id, name, _)| (id, name)).to_vec(),
+            current: Box::new(move |_| now.get()),
+            choose: Rc::new(move |index, _| {
+                pace.set(index);
+                lapis_ui::motion::set_pace(PACES[index].2);
+            }),
+        },
+    );
+}
+
+/// Who scans the code to sign in, and how it ends.
+#[cfg(feature = "devtools")]
+fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use engine::Change;
+    use fixtures::{Phone, ways_to_end};
+    use lapis_devtools::Choice;
+    use lapis_model::Membership;
+    use lapis_store::settings::Motion;
+
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "phone",
+            title: "登录时手机怎么做",
+            note: "从下一张二维码开始",
+            options: Phone::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let phone = now.phone();
+                Phone::ALL.iter().position(|it| it.0 == phone).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_phone(Phone::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    const LEVELS: [Membership; 3] = [Membership::None, Membership::Vip, Membership::Svip];
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "membership",
+            title: "账号的会员",
+            note: "",
+            options: vec![("none", "不是会员"), ("vip", "VIP"), ("svip", "SVIP")],
+            current: Box::new(move |_| {
+                let level = now.me().map_or(Membership::Vip, |me| me.membership);
+                LEVELS.iter().position(|it| *it == level).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                then.set_membership(LEVELS[index]);
+                if let (true, Some(account)) = (services::are_installed(cx), then.me()) {
+                    services::change_account(Change::Refreshed(account), cx);
+                }
+            }),
+        },
+    );
+    let then = backend.clone();
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "session",
+            title: "登录失效",
+            note: "点一下就发生",
+            options: std::iter::once(("lasts", "没有失效"))
+                .chain(ways_to_end().map(|(id, name, _)| (id, name)))
+                .collect(),
+            current: Box::new(|_| 0),
+            choose: Rc::new(move |index, _| {
+                let way = index
+                    .checked_sub(1)
+                    .and_then(|at| ways_to_end().into_iter().nth(at));
+                if let Some((.., end)) = way {
+                    then.end_session(end);
+                }
+            }),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "sign-out",
+            title: "退出登录时",
+            note: "",
+            options: vec![("clean", "清掉保存的登录"), ("stays", "清不掉")],
+            current: Box::new(move |_| now.session_stays().into()),
+            choose: Rc::new(move |index, _| then.set_session_stays(index == 1)),
+        },
+    );
+    const MOTIONS: [Motion; 3] = [Motion::System, Motion::Full, Motion::Reduced];
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "motion",
+            title: "动画",
+            note: "和设置里的是同一项",
+            options: vec![
+                ("system", "跟随系统"),
+                ("full", "都有"),
+                ("reduced", "减少"),
+            ],
+            current: Box::new(|cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let motion = services::services(cx).settings.read(cx).appearance.motion;
+                MOTIONS.iter().position(|it| *it == motion).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| settings.appearance.motion = MOTIONS[index]);
                 }
             }),
         },

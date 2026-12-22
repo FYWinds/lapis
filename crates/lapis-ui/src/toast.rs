@@ -4,26 +4,32 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     App, ElementId, FontWeight, Global, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
-    Window, deferred, div, prelude::*, px,
+    Window, deferred, div, prelude::*, px, with_effect,
 };
-use gpui_base::{ElementExt as _, Presence};
+use gpui_base::{ElementExt as _, Presence, spring};
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, Theme, component_meta,
-    metrics::BAR_ROOM, motion,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, PageRoom, Theme,
+    component_meta, metrics::BAR_ROOM, motion,
 };
 
 static META: ComponentMeta = component_meta!("ToastLayer");
 
-/// How long a toast stays while the pointer is elsewhere.
-const TIMEOUT: Duration = Duration::from_secs(4);
+/// How long a toast stays, and how long one that offers something to do.
+const TIMEOUT: Duration = Duration::from_millis(3200);
+const ACTION_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Toasts on screen at once; a new one beyond this pushes out the oldest.
 const LIMIT: usize = 3;
-/// How long a leaving toast stays mounted: a little longer than
-/// `motion::exit()`, so its fade finishes first.
+/// How long a leaving toast stays mounted: a little longer than it fades and
+/// the others take its place.
 const LINGER: Duration = Duration::from_millis(240);
 /// Paints above dialogs (10) and below popups of gpui-base (100).
 const PRIORITY: usize = 50;
+/// Where the lowest one stands over the player bar, and how much further up
+/// while the bar for several rows is there.
+const LIFT: f32 = 20.;
+const BATCH_LIFT: f32 = 48.;
 
 /// What a toast's icon says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -105,14 +111,28 @@ impl Toast {
 
 /// Shows `toast` at the bottom of the page.
 pub fn toast(cx: &mut App, toast: Toast) {
-    update(cx, |queue, now| queue.push(toast, now));
+    let stay = if toast.action.is_some() {
+        ACTION_TIMEOUT
+    } else {
+        TIMEOUT
+    };
+    update(cx, |queue, now| queue.push(toast, stay, now));
+}
+
+/// Whether any message is on screen.
+#[allow(dead_code, reason = "for what else stands at the bottom of a page")]
+pub(crate) fn has_toasts(cx: &App) -> bool {
+    cx.try_global::<Toasts>()
+        .is_some_and(|toasts| toasts.queue.entries.iter().any(Entry::active))
 }
 
 struct Entry<T> {
     id: u64,
     value: T,
-    /// Time left before it starts leaving, counted only while not paused.
-    remaining: Duration,
+    /// How long it stays when nobody looks at it.
+    stay: Duration,
+    /// When it starts leaving. `None` while the pointer is on it.
+    due: Option<Instant>,
     left_at: Option<Instant>,
 }
 
@@ -126,10 +146,6 @@ impl<T> Entry<T> {
 struct Queue<T> {
     entries: Vec<Entry<T>>,
     next_id: u64,
-    /// The toast under the pointer; while there is one, no clock runs.
-    hovered: Option<u64>,
-    /// When the clocks were last brought up to date.
-    settled_at: Option<Instant>,
 }
 
 impl<T> Default for Queue<T> {
@@ -137,41 +153,22 @@ impl<T> Default for Queue<T> {
         Self {
             entries: Vec::new(),
             next_id: 0,
-            hovered: None,
-            settled_at: None,
         }
     }
 }
 
 impl<T> Queue<T> {
-    /// Counts the time since the last change against each running clock.
-    fn settle(&mut self, now: Instant) {
-        if let Some(then) = self.settled_at
-            && self.hovered.is_none()
-        {
-            let elapsed = now.saturating_duration_since(then);
-            for entry in self.entries.iter_mut().filter(|entry| entry.active()) {
-                entry.remaining = entry.remaining.saturating_sub(elapsed);
-            }
-        }
-        self.settled_at = Some(now);
-    }
-
-    fn push(&mut self, value: T, now: Instant) {
-        self.settle(now);
+    fn push(&mut self, value: T, stay: Duration, now: Instant) {
         self.entries.push(Entry {
             id: self.next_id,
             value,
-            remaining: TIMEOUT,
+            stay,
+            due: Some(now + stay),
             left_at: None,
         });
         self.next_id += 1;
-        let excess = self
-            .entries
-            .iter()
-            .filter(|entry| entry.active())
-            .count()
-            .saturating_sub(LIMIT);
+        let active = || self.entries.iter().filter(|entry| entry.active()).count();
+        let excess = active().saturating_sub(LIMIT);
         for entry in self
             .entries
             .iter_mut()
@@ -182,55 +179,43 @@ impl<T> Queue<T> {
         }
     }
 
-    fn dismiss(&mut self, id: u64, now: Instant) {
-        self.settle(now);
-        if let Some(entry) = self
-            .entries
+    fn active_mut(&mut self, id: u64) -> Option<&mut Entry<T>> {
+        self.entries
             .iter_mut()
             .find(|entry| entry.id == id && entry.active())
-        {
+    }
+
+    fn dismiss(&mut self, id: u64, now: Instant) {
+        if let Some(entry) = self.active_mut(id) {
             entry.left_at = Some(now);
         }
     }
 
+    /// Its time starts again when the pointer leaves.
     fn hover(&mut self, id: u64, hovered: bool, now: Instant) {
-        self.settle(now);
-        if hovered {
-            self.hovered = Some(id);
-        } else if self.hovered == Some(id) {
-            self.hovered = None;
+        if let Some(entry) = self.active_mut(id) {
+            entry.due = (!hovered).then(|| now + entry.stay);
         }
     }
 
     /// Sends off toasts whose time is up and forgets those done leaving.
     fn advance(&mut self, now: Instant) {
-        self.settle(now);
-        for entry in self.entries.iter_mut() {
-            if entry.active() && entry.remaining.is_zero() {
+        for entry in &mut self.entries {
+            if entry.active() && entry.due.is_some_and(|due| due <= now) {
                 entry.left_at = Some(now);
             }
         }
-        self.entries.retain(|entry| {
-            entry
-                .left_at
-                .is_none_or(|left| now.saturating_duration_since(left) < LINGER)
-        });
-        if let Some(hovered) = self.hovered
-            && !self.entries.iter().any(|entry| entry.id == hovered)
-        {
-            self.hovered = None;
-        }
+        self.entries
+            .retain(|entry| entry.left_at.is_none_or(|left| now < left + LINGER));
     }
 
     /// Time until the next toast should start or finish leaving.
     fn next_change(&self, now: Instant) -> Option<Duration> {
         self.entries
             .iter()
-            .filter_map(|entry| match entry.left_at {
-                Some(left) => Some(LINGER.saturating_sub(now.saturating_duration_since(left))),
-                None => self.hovered.is_none().then_some(entry.remaining),
-            })
+            .filter_map(|entry| entry.left_at.map(|left| left + LINGER).or(entry.due))
             .min()
+            .map(|at| at.saturating_duration_since(now))
     }
 }
 
@@ -297,14 +282,30 @@ impl Default for ToastLayer {
     }
 }
 
+/// How far a toast is there.
+struct Stage {
+    active: bool,
+    /// Its opacity, and how much room it has.
+    shown: f32,
+    /// How much of the way up it has come.
+    risen: f32,
+}
+
 impl RenderOnce for ToastLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let batch = if PageRoom::get(cx).batch {
+            BATCH_LIFT
+        } else {
+            0.
+        };
+        let batch = spring("toast-lift", batch, motion::quick(), window, cx);
         let entries: Vec<(u64, Toast, bool)> = cx
             .try_global::<Toasts>()
             .into_iter()
             .flat_map(|toasts| &toasts.queue.entries)
             .map(|entry| (entry.id, entry.value.clone(), entry.active()))
             .collect();
+        let count = entries.len();
 
         let slots: Vec<_> = entries
             .into_iter()
@@ -313,7 +314,7 @@ impl RenderOnce for ToastLayer {
                     .transition(if active {
                         motion::enter()
                     } else {
-                        motion::exit()
+                        motion::fade()
                     })
                     .sample(window, cx);
                 if !shown.should_render() {
@@ -325,7 +326,12 @@ impl RenderOnce for ToastLayer {
                     })
                     .read(cx)
                     .clone();
-                Some(slot(id, toast, shown.progress, height, cx))
+                let stage = Stage {
+                    active,
+                    shown: shown.progress,
+                    risen: if active { shown.progress } else { 1. },
+                };
+                Some(slot(id, toast, stage, height, window, cx))
             })
             .collect();
 
@@ -338,14 +344,11 @@ impl RenderOnce for ToastLayer {
             .justify_end()
             .items_center()
             .px(px(16.))
-            .pb(px(BAR_ROOM + 20.))
+            .pb(px(BAR_ROOM + LIFT + batch))
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
             .children(slots);
-        let count = cx
-            .try_global::<Toasts>()
-            .map_or(0, |toasts| toasts.queue.entries.len());
         self.usage
             .props(|| format!("toasts={count}"))
             .tag(deferred(layer).with_priority(PRIORITY))
@@ -358,18 +361,21 @@ impl RenderOnce for ToastLayer {
 fn slot(
     id: u64,
     toast: Toast,
-    progress: f32,
+    stage: Stage,
     height: Rc<Cell<Pixels>>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let icon = toast
-        .leading_icon()
-        .map(|icon| Icon::new(icon).size(px(16.)).color(toast.icon_color(theme)));
     let action = toast.action.clone().map(|(label, handler)| {
+        let focus = focus_of(&key("toast-action", id), window, cx);
+        let ring = focus_ring(&focus, px(13.), window, cx);
+        let theme = cx.theme();
         let hover = theme.hover;
         div()
             .id(key("toast-action", id))
+            .relative()
+            .track_focus(&focus.tab_stop(true))
+            .key_context(PRESSED)
             .flex_none()
             .h(px(26.))
             .px(px(10.))
@@ -386,7 +392,12 @@ fn slot(
                 update(cx, |queue, now| queue.dismiss(id, now));
             })
             .child(label)
+            .children(ring)
     });
+    let theme = cx.theme();
+    let icon = toast
+        .leading_icon()
+        .map(|icon| Icon::new(icon).size(px(16.)).color(toast.icon_color(theme)));
 
     let card = gpui_base::Toast::new(key("toast", id))
         // Presses and hovers stay on the toast, also over a dialog's scrim.
@@ -395,16 +406,12 @@ fn slot(
             let hovered = *hovered;
             update(cx, |queue, now| queue.hover(id, hovered, now));
         })
-        .relative()
         .flex()
         .items_center()
         .gap(px(10.))
         .max_w(px(520.))
         .min_h(px(38.))
         .px(px(16.))
-        .py(px(6.))
-        .opacity(progress)
-        .child(Glass::small(px(19.)).backing(0.35).pane(cx))
         .children(icon)
         .child(div().min_w_0().truncate().child(toast.title.clone()))
         .children(toast.description.clone().map(|description| {
@@ -415,19 +422,35 @@ fn slot(
                 .child(description)
         }))
         .children(action);
+    let glass = Glass::small(px(19.)).backing(0.35);
+    let scale = if stage.active {
+        1.
+    } else {
+        0.96 + 0.04 * stage.shown
+    };
+    // Still, it is drawn like the rest of the window, which reads better.
+    let card = if stage.shown < 1. {
+        with_effect(card, glass.effect(theme).opacity(stage.shown).scale(scale)).into_any_element()
+    } else {
+        div()
+            .relative()
+            .child(glass.pane(cx))
+            .child(card.relative())
+            .into_any_element()
+    };
 
     let measured = height.get();
     div()
         .relative()
         .flex_none()
         .w_full()
-        .h(measured * progress)
+        .h(measured * stage.shown)
         .child(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom_0()
+                .bottom(px(-14. * (1. - stage.risen)))
                 .pt(px(8.))
                 .flex()
                 .justify_center()
@@ -461,7 +484,7 @@ mod tests {
         let start = Instant::now();
         let mut queue = Queue::default();
         for index in 0..4 {
-            queue.push(index, at(start, index * 10));
+            queue.push(index, TIMEOUT, at(start, index * 10));
         }
         assert_eq!(ids(&queue), [(0, false), (1, true), (2, true), (3, true)]);
         queue.advance(at(start, 30) + LINGER);
@@ -469,10 +492,10 @@ mod tests {
     }
 
     #[test]
-    fn a_toast_leaves_after_its_timeout_and_unmounts_after_lingering() {
+    fn a_toast_leaves_after_its_time_and_unmounts_after_lingering() {
         let start = Instant::now();
         let mut queue = Queue::default();
-        queue.push((), start);
+        queue.push((), TIMEOUT, start);
         assert_eq!(queue.next_change(start), Some(TIMEOUT));
         queue.advance(start + TIMEOUT);
         assert_eq!(ids(&queue), [(0, false)]);
@@ -483,33 +506,17 @@ mod tests {
     }
 
     #[test]
-    fn hovering_stops_every_clock_until_the_pointer_leaves() {
+    fn the_one_under_the_pointer_stays_and_starts_again_afterwards() {
         let start = Instant::now();
         let mut queue = Queue::default();
-        queue.push((), start);
-        queue.push((), start);
+        queue.push((), TIMEOUT, start);
+        queue.push((), ACTION_TIMEOUT, start);
         queue.hover(1, true, at(start, 1000));
-        assert_eq!(queue.next_change(at(start, 1000)), None);
-        // Ten seconds under the pointer cost nothing.
         queue.advance(at(start, 11_000));
-        assert_eq!(ids(&queue), [(0, true), (1, true)]);
-        queue.hover(1, false, at(start, 11_000));
-        assert_eq!(
-            queue.next_change(at(start, 11_000)),
-            Some(TIMEOUT - Duration::from_millis(1000))
-        );
-    }
-
-    #[test]
-    fn dismissing_a_hovered_toast_lets_the_others_run_once_it_is_gone() {
-        let start = Instant::now();
-        let mut queue = Queue::default();
-        queue.push((), start);
-        queue.push((), start);
-        queue.hover(0, true, start);
-        queue.dismiss(0, start);
-        queue.advance(start + LINGER);
-        assert_eq!(ids(&queue), [(1, true)]);
-        assert_eq!(queue.next_change(start + LINGER), Some(TIMEOUT));
+        assert_eq!(ids(&queue), [(0, false), (1, true)]);
+        queue.advance(at(start, 12_000));
+        assert_eq!(queue.next_change(at(start, 12_000)), None);
+        queue.hover(1, false, at(start, 12_000));
+        assert_eq!(queue.next_change(at(start, 12_000)), Some(ACTION_TIMEOUT));
     }
 }

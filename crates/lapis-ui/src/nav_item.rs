@@ -3,6 +3,7 @@ use gpui::{
     prelude::*, px,
 };
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
 
 static META: ComponentMeta = component_meta!("NavItem");
@@ -74,7 +75,9 @@ impl NavItem {
 }
 
 impl RenderOnce for NavItem {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = focus_of(&self.id, window, cx);
+        let ring = focus_ring(&focus, cx.theme().radius_md, window, cx);
         let theme = cx.theme();
         // A selected item keeps its tint under the pointer.
         let (rest, hover, pressed) = if self.selected {
@@ -93,6 +96,7 @@ impl RenderOnce for NavItem {
 
         let highlight = div()
             .id("highlight")
+            .relative()
             .flex_1()
             .min_w_0()
             .h_full()
@@ -115,9 +119,13 @@ impl RenderOnce for NavItem {
                     .min_w_0()
                     .truncate()
                     .child(self.label.clone()),
-            );
+            )
+            // On its edge: there is no room around an item where it would show.
+            .children(ring.map(|ring| ring.inset_0().rounded(theme.radius_md)));
 
         let mut item = gpui_base::Button::new(self.id)
+            .track_focus(&focus)
+            .key_context(PRESSED)
             .group(GROUP)
             .w_full()
             .h(px(self.height))

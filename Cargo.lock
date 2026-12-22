@@ -3271,6 +3271,7 @@ dependencies = [
  "gpui-base",
  "gpui_platform",
  "image",
+ "jiff",
  "lapis-api",
  "lapis-audio",
  "lapis-devtools",
@@ -3283,6 +3284,7 @@ dependencies = [
  "lapis-ui",
  "log",
  "md-5",
+ "qrcode",
  "reqwest",
  "serde",
  "serde_json",
@@ -3495,6 +3497,7 @@ dependencies = [
  "jiff",
  "kurbo",
  "lapis-experiments",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

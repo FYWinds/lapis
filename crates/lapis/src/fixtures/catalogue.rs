@@ -248,7 +248,7 @@ pub fn me() -> UserRef {
     UserRef {
         id: UserId(1),
         name: "一只路过的猫".into(),
-        avatar: Artwork::None,
+        avatar: Artwork::Remote("made-up:58".into()),
     }
 }
 

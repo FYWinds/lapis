@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_base::transition;
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::metrics::TOP_BAR;
 use crate::{ActiveTheme, Appearance, Theme, motion};
 
@@ -253,6 +254,8 @@ impl RenderOnce for GlassButton {
                 down: false,
                 at: Point::default(),
             });
+        let focus = focus_of(&self.id, window, cx);
+        let ring = focus_ring(&focus, self.radius, window, cx);
         let (hovered, down, at) = {
             let state = state.read(cx);
             (state.hovered || self.held, state.down, state.at)
@@ -309,6 +312,8 @@ impl RenderOnce for GlassButton {
             .relative()
             .flex_none()
             .cursor_pointer()
+            .track_focus(&focus.tab_stop(true))
+            .key_context(PRESSED)
             .on_hover(move |hovered, _, cx| {
                 let hovered = *hovered;
                 hover.update(cx, |state, cx| {
@@ -330,6 +335,7 @@ impl RenderOnce for GlassButton {
             .child(glass.pane(cx))
             .child(div().absolute().inset_0().rounded(self.radius).bg(tint))
             .child(content.relative())
+            .children(ring)
     }
 }
 

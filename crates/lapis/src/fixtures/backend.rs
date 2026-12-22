@@ -25,6 +25,7 @@ use lapis_model::{
 
 use super::{
     catalogue::{self, Size},
+    session::{Ends, Look, Phone},
     sound,
 };
 
@@ -108,6 +109,16 @@ struct State {
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
+    /// `None` until the development panel chooses one.
+    membership: Option<Membership>,
+    phone: Phone,
+    /// Counts the codes, so that no two are the same.
+    codes: u32,
+    /// How often the latest code was looked at.
+    looks: u32,
+    /// The saved session cannot be removed.
+    session_stays: bool,
+    ends: Ends,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -153,6 +164,40 @@ impl FakeBackend {
         self.state().scene = scene;
     }
 
+    #[cfg(feature = "devtools")]
+    pub fn phone(&self) -> Phone {
+        self.state().phone
+    }
+
+    /// Goes for the next code.
+    #[cfg(feature = "devtools")]
+    pub fn set_phone(&self, phone: Phone) {
+        self.state().phone = phone;
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_membership(&self, membership: Membership) {
+        self.state().membership = Some(membership);
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn session_stays(&self) -> bool {
+        self.state().session_stays
+    }
+
+    /// Whether signing out leaves the saved session on this machine.
+    #[cfg(feature = "devtools")]
+    pub fn set_session_stays(&self, stays: bool) {
+        self.state().session_stays = stays;
+    }
+
+    /// Signs the account out from the far side.
+    #[cfg(feature = "devtools")]
+    pub fn end_session(&self, end: SessionEnd) {
+        self.set_scene(Scene::SignedOut);
+        self.state().ends.happen(end);
+    }
+
     /// Who is signed in.
     pub fn me(&self) -> Option<Account> {
         let user = match self.scene() {
@@ -162,7 +207,7 @@ impl FakeBackend {
         };
         Some(Account {
             user,
-            membership: Membership::Vip,
+            membership: self.state().membership.unwrap_or(Membership::Vip),
         })
     }
 
@@ -207,25 +252,72 @@ impl Accounts for FakeBackend {
     }
 
     fn login_code(&self) -> Answer<LoginCode> {
-        after(200, || {
-            Ok(LoginCode {
-                key: "made-up".into(),
-                content: "made-up".into(),
-            })
+        let mut state = self.state();
+        if state.phone == Phone::WaitsForCode {
+            return Box::pin(future::pending());
+        }
+        state.codes += 1;
+        state.looks = 0;
+        let (failure, number) = (state.phone.failure(), state.codes);
+        after(700, move || match failure {
+            Some(error) => Err(error),
+            None => {
+                // As long as a real one, so that the drawing is as dense.
+                let key = format!("{number:08}-0000-4000-8000-00000000cafe");
+                Ok(LoginCode {
+                    content: format!("https://music.example.com/login?codekey={key}").into(),
+                    key: key.into(),
+                })
+            }
         })
     }
 
     fn login_step(&self, _: &LoginCode) -> Answer<LoginStep> {
-        after(1_000, || Ok(LoginStep::Waiting))
+        let (phone, looks) = {
+            let mut state = self.state();
+            state.looks += 1;
+            log::debug!("code {} is looked at, time {}", state.codes, state.looks);
+            (state.phone, state.looks)
+        };
+        let who = match phone {
+            Phone::IsAnothers => catalogue::somebody_else(),
+            _ => catalogue::me(),
+        };
+        let step = match phone.look(looks) {
+            Look::Nothing => Ok(LoginStep::Waiting),
+            Look::Offline => Err(failed(ErrorKind::Offline)),
+            Look::Expired => Ok(LoginStep::Expired),
+            Look::Scanned => Ok(LoginStep::Scanned {
+                name: who.name,
+                avatar: who.avatar,
+            }),
+            Look::Agreed => {
+                self.set_scene(match phone {
+                    Phone::IsAnothers => Scene::SomebodyElse,
+                    _ => Scene::Usual,
+                });
+                self.me()
+                    .map(LoginStep::Done)
+                    .ok_or_else(|| failed(ErrorKind::SignedOut))
+            }
+        };
+        after(1_000, || step)
     }
 
     fn sign_out(&self) -> Answer<()> {
         self.set_scene(Scene::SignedOut);
-        after(100, || Ok(()))
+        let stays = self.state().session_stays;
+        after(100, move || {
+            if stays {
+                Err(failed(ErrorKind::Storage))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn session_ended(&self) -> Answer<SessionEnd> {
-        Box::pin(future::pending())
+        self.state().ends.next()
     }
 
     fn devices(&self) -> Answer<Devices> {

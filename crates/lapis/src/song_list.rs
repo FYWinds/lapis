@@ -17,6 +17,7 @@ use lapis_ui::{
     TrackColumn, TrackRow, TrackTable, metrics, toast,
 };
 
+use crate::account::{Act, locked, needs_account};
 use crate::artwork;
 use crate::playback::Turned;
 use crate::services::services;
@@ -272,7 +273,10 @@ impl SongList {
                     }),
             )
             .separator()
-            .item(heart.on_select(move |_, cx| like(id, !liked, cx)))
+            .item(needs_account(
+                heart.on_select(move |_, cx| like(id, !liked, cx)),
+                cx,
+            ))
             .separator()
             .item(
                 MenuItem::new("复制歌名和歌手")
@@ -287,6 +291,9 @@ impl SongList {
 
 /// Likes a song or takes it back, and says so.
 pub fn like(song: SongId, liked: bool, cx: &mut App) {
+    if locked(Act::Like, cx).is_some() {
+        return;
+    }
     let library = services(cx).library.clone();
     library.update(cx, |library, cx| library.set_liked(song, liked, cx));
     toast(

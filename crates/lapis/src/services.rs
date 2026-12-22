@@ -9,18 +9,18 @@ use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Backend, SessionEnd};
-use lapis_store::Settings;
+use lapis_model::{Account, Backend, SessionEnd};
+use lapis_store::{Settings, settings::Motion};
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::{
     artwork::ArtworkCache,
     engine::{Change, Changed, Engine, Notice},
     library::Library,
-    navigator,
+    login, navigator,
     playback::Playback,
-    route::Route,
     songs::Songs,
 };
 
@@ -78,9 +78,12 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
+    let settings = services.settings.clone();
     cx.set_global(services);
 
     keep_records(&engine, cx);
+    apply_motion(cx);
+    cx.observe(&settings, |_, cx| apply_motion(cx)).detach();
     follow_account(&engine, happened, cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
@@ -108,6 +111,17 @@ pub fn engine(cx: &App) -> Option<Arc<Engine>> {
 pub fn change_account(change: Change, cx: &App) {
     // Fails only when the program is about to end.
     let _ = services(cx).changes.try_send(change);
+}
+
+/// Has things move as much as the user wants them to, or as the system says.
+/// It does not tell when that changes, so call this whenever it may have.
+pub fn apply_motion(cx: &mut App) {
+    let preference = match services(cx).settings.read(cx).appearance.motion {
+        Motion::System => ReduceMotionPreference::System,
+        Motion::Full => ReduceMotionPreference::Allow,
+        Motion::Reduced => ReduceMotionPreference::Reduce,
+    };
+    gpui_base::set_reduce_motion_preference(preference, cx);
 }
 
 /// Forgets everything that was loaded, and asks for what is always there
@@ -212,7 +226,7 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
                 return;
             };
             let end = match &change {
-                Change::Ended(end) => Some(end.clone()),
+                Change::Ended(end) => Some((end.clone(), engine.account())),
                 _ => None,
             };
             let work = cx.background_spawn(async move { engine.change(change).await });
@@ -224,7 +238,7 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
 }
 
 /// Brings the interface to where the account is.
-fn show(changed: Changed, end: Option<SessionEnd>, cx: &mut App) {
+fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut App) {
     match changed {
         Changed::Nothing => {}
         Changed::Looks => {
@@ -238,19 +252,15 @@ fn show(changed: Changed, end: Option<SessionEnd>, cx: &mut App) {
         }
         Changed::Account { session_left } => {
             reload(cx);
-            navigator::restart(Some(Route::Start), cx);
+            navigator::restart(None, cx);
             if session_left {
-                let left = Toast::new("已退出，但这台电脑上的登录信息没能删掉")
-                    .description("下次打开时可能还在，到时候再退出一次");
+                let left = Toast::new("退出了，但登录信息没能删掉，下次打开时可能还在");
                 toast(cx, left.tone(ToastTone::Error));
             }
         }
     }
-    if let Some(end) = end {
-        let title = end.title.unwrap_or_else(|| "登录已经失效".into());
-        let text = end.message.unwrap_or_else(|| "要重新登录".into());
-        let ended = Toast::new(title).description(text);
-        toast(cx, ended.tone(ToastTone::Error));
+    if let Some((end, who)) = end {
+        login::session_ended(end, who, cx);
     }
 }
 

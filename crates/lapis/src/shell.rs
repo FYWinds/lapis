@@ -10,6 +10,7 @@ use lapis_ui::{
 };
 
 use crate::artwork;
+use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now_bar::NowBar;
 use crate::playback::Turned;
@@ -20,7 +21,7 @@ use crate::top_bar::TopBar;
 
 static META: ComponentMeta = component_meta!("Shell");
 
-actions!(lapis, [GoBack, GoForward, FocusSearch]);
+actions!(lapis, [GoBack, GoForward, FocusSearch, OpenSettings]);
 
 /// The frame of the main window. The page fills all of it; the sidebar, the
 /// capsules of the top bar and the player bar are glass floating over it.
@@ -31,9 +32,10 @@ pub struct Shell {
     sidebar: Entity<Sidebar>,
     top_bar: Entity<TopBar>,
     now_bar: Entity<NowBar>,
+    login: Entity<LoginLayer>,
     /// The colours of what plays, or of what played before until those arrive.
     palette: Palette,
-    _watching: [Subscription; 5],
+    _watching: [Subscription; 6],
 }
 
 /// Call once; the keys work in every window that shows the shell.
@@ -42,6 +44,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
         KeyBinding::new("ctrl-k", FocusSearch, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
     ]);
 }
 
@@ -61,7 +64,13 @@ impl Shell {
             sidebar: cx.new(|cx| Sidebar::new(navigator.clone(), cx)),
             top_bar: cx.new(|cx| TopBar::new(navigator.clone(), window, cx)),
             now_bar: cx.new(NowBar::new),
+            login: cx.new(LoginLayer::new),
             _watching: [
+                // Without a focus no key would arrive anywhere.
+                cx.on_focus_lost(window, |this, window, cx| {
+                    let around = window.focus_lost_restore_target(cx);
+                    around.unwrap_or(this.focus.clone()).focus(window, cx);
+                }),
                 cx.observe(&navigator, |_, _, cx| cx.notify()),
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 // The colours of the playing cover arrive with the cover.
@@ -153,6 +162,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &GoBack, _, cx| {
                 this.navigator.update(cx, |it, cx| it.go_back(cx));
             }))
+            .on_action(|_: &OpenSettings, _, cx| navigator::go(Route::Settings, cx))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| {
                 this.navigator.update(cx, |it, cx| it.go_forward(cx));
             }))
@@ -199,6 +209,7 @@ impl Render for Shell {
                     .h(px(PLAYER_BAR))
                     .child(kept(self.now_bar.clone(), cx)),
             )
+            .child(self.login.clone())
             .child(ToastLayer::new())
             .child(
                 div()
