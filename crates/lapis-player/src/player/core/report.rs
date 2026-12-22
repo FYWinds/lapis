@@ -47,10 +47,10 @@ impl Core {
     /// The current track can be heard from now on.
     pub(super) fn hear(&mut self) {
         self.count();
-        let (Some(entry), Some(load)) = (self.queue.current(), &self.load) else {
+        let (Some(entry), Some(load)) = (self.queue.current(), self.load()) else {
             return;
         };
-        let Some(sound) = &load.sound else {
+        let Some(sound) = load.sound() else {
             return;
         };
         let (track, from_file, is_known) = match &sound.kind {
