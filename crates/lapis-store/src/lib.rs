@@ -12,13 +12,13 @@
 //! Points in time are milliseconds since the epoch.
 
 mod database;
-mod files;
 mod preferences;
 pub mod settings;
 mod store;
 
 pub use database::{Database, Opened, Reply, Schema, Step};
-pub use preferences::{Preferences, Watch};
+pub use lapis_disk::Watch;
+pub use preferences::Preferences;
 /// For the [`Schema`]s and the work of other crates: only one version of SQLite
 /// can be linked into a program.
 pub use rusqlite;

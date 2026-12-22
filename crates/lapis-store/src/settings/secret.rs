@@ -4,16 +4,11 @@
 //! this machine can open. Plain text counts, too, so that they can be typed in
 //! by hand; [`seal`] replaces it.
 
-use std::{fmt, io, ptr, slice, sync::Arc};
+use std::{fmt, io, sync::Arc};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
+use lapis_disk::{protect, unprotect};
 use toml_edit::{InlineTable, Item, TableLike, Value as Toml};
-use windows_sys::Win32::{
-    Foundation::LocalFree,
-    Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-    },
-};
 
 use super::value::Value;
 
@@ -128,72 +123,37 @@ fn open(sealed: &str) -> Option<String> {
     String::from_utf8(unprotect(&sealed).ok()?).ok()
 }
 
-fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
-    let input = blob(plain)?;
-    let mut output = EMPTY;
-    // SAFETY: `input` points at `plain` for the whole call and is only read;
-    // the optional pointers may be null; `output` receives an allocation that
-    // `take` copies and frees.
-    unsafe {
-        let ok = CryptProtectData(
-            &input,
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        take(ok, output)
+/// Takes the secrets that are plain text out of a file that cannot be
+/// understood. It goes by what the lines look like, and a bit too far if in
+/// doubt.
+pub(crate) fn mask(text: &str) -> String {
+    let mut masked = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let end = SECRETS.iter().filter_map(|(_, key)| secret_in(line, key));
+        match end.min() {
+            Some(at) => {
+                masked.push_str(&line[..at]);
+                masked.push_str(" \"(removed)\"");
+                masked.push_str(&line[line.trim_end().len()..]);
+            }
+            None => masked.push_str(line),
+        }
     }
+    masked
 }
 
-fn unprotect(sealed: &[u8]) -> io::Result<Vec<u8>> {
-    let input = blob(sealed)?;
-    let mut output = EMPTY;
-    // SAFETY: as in `protect`.
-    unsafe {
-        let ok = CryptUnprotectData(
-            &input,
-            ptr::null_mut(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        take(ok, output)
-    }
-}
-
-const EMPTY: CRYPT_INTEGER_BLOB = CRYPT_INTEGER_BLOB {
-    cbData: 0,
-    pbData: ptr::null_mut(),
-};
-
-fn blob(data: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
-    Ok(CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(data.len()).map_err(io::Error::other)?,
-        pbData: data.as_ptr().cast_mut(),
+/// Where the value of a secret begins in a line.
+fn secret_in(line: &str, key: &str) -> Option<usize> {
+    let lower = line.to_ascii_lowercase();
+    lower.match_indices(key).find_map(|(at, _)| {
+        let after = &line[at + key.len()..];
+        // The name may be in quotes, and what follows need not be right.
+        let value = after
+            .trim_start_matches(['"', '\''])
+            .trim_start()
+            .strip_prefix(['=', ':'])?;
+        let sealed = value.trim_start().strip_prefix('{');
+        let sealed = sealed.is_some_and(|rest| rest.trim_start().starts_with(SEALED));
+        (!sealed && !value.trim().is_empty()).then(|| line.len() - value.len())
     })
-}
-
-/// # Safety
-///
-/// `ok` and `output` must come from the same call of one of the two functions
-/// above.
-unsafe fn take(ok: i32, output: CRYPT_INTEGER_BLOB) -> io::Result<Vec<u8>> {
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if output.pbData.is_null() {
-        return Ok(Vec::new());
-    }
-    // SAFETY: on success the system allocated `cbData` bytes at `pbData`, and
-    // they are ours to free.
-    unsafe {
-        let data = slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(data)
-    }
 }

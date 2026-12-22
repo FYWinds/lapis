@@ -11,10 +11,10 @@ mod value;
 use std::{mem, path::PathBuf, sync::Arc};
 
 use lapis_model::Quality;
-use toml_edit::{Array, TableLike};
+use toml_edit::{Array, DocumentMut, TableLike};
 
 pub use secret::Secret;
-pub(crate) use secret::seal;
+pub(crate) use secret::{mask, seal};
 pub use shortcuts::{Action, InvalidShortcut, NoShortcut, Reach, Shortcut, Shortcuts};
 
 use value::{Value, choice, group, read_group, record, write_group};
@@ -71,6 +71,14 @@ settings! {
 }
 
 impl Settings {
+    /// Does to `onto` what was done to `base` to get to this.
+    pub(crate) fn rebase(&self, base: &Self, onto: &Self) -> Self {
+        let mut file = DocumentMut::new();
+        onto.write(&Self::default(), file.as_table_mut());
+        self.write(base, file.as_table_mut());
+        Self::read(file.as_table())
+    }
+
     /// Everything as it was in the beginning, but for what nobody could guess
     /// back or did not choose on a settings page: the signing service, the
     /// user's own equalizer presets and folders, and [`Remembered`].

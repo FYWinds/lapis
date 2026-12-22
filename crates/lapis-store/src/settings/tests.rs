@@ -201,6 +201,8 @@ fn shortcuts_are_the_same_however_they_are_written() {
     );
     assert_eq!(shortcut("ctrl++").unwrap().to_string(), "Ctrl++");
     assert_eq!(shortcut("shift+f").unwrap().to_string(), "Shift+F");
+    let odd = shortcut("Ctrl+ß").unwrap();
+    assert_eq!(shortcut(&odd.to_string()), Some(odd));
     for wrong in ["", "Ctrl+", "Ctrl", "Hyper+A", "Ctrl+AB", "Ctrl+ ", "+A"] {
         assert_eq!(wrong.parse::<Shortcut>(), Err(InvalidShortcut), "{wrong}");
     }

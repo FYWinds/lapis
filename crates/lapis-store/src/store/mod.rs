@@ -10,7 +10,11 @@ mod seen;
 #[cfg(test)]
 mod tests;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use lapis_model::UserId;
 use rusqlite::Connection;
@@ -23,7 +27,7 @@ pub use queue::SavedQueue;
 pub use searches::PastSearch;
 pub use seen::{Collected, CollectedState, Update};
 
-use crate::{Database, Reply, Schema, files};
+use crate::{Database, Reply, Schema};
 
 /// The tables of [`Store`].
 pub const SCHEMA: Schema = Schema {
@@ -31,8 +35,15 @@ pub const SCHEMA: Schema = Schema {
     steps: &[|file| file.execute_batch(include_str!("schema.sql"))],
 };
 
-/// All tables that have an owner.
-const OWNED: [&str; 9] = [
+/// What can be had from the service again is in a file of its own: it is most of
+/// what is written, and if that file is damaged nothing is lost.
+const CACHE: Schema = Schema {
+    name: "cache",
+    steps: &[|file| file.execute_batch(include_str!("cache.sql"))],
+};
+
+/// All other tables that have an owner.
+const OWNED: [&str; 8] = [
     "searches",
     "episodes",
     "lists",
@@ -41,7 +52,6 @@ const OWNED: [&str; 9] = [
     "queue_positions",
     "seen",
     "layouts",
-    "cache",
 ];
 
 /// Milliseconds since the epoch.
@@ -51,22 +61,26 @@ type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 #[derive(Clone)]
 pub struct Store {
     database: Database,
+    cache: Database,
     clock: Clock,
     /// Bytes.
     cache_limit: u64,
 }
 
 impl Store {
-    /// Uses `lapis.db` in `dir`.
+    /// Uses `lapis.db` and `cache.db` in `dir`.
     pub fn open(dir: impl AsRef<Path>) -> Self {
-        Self::new(Database::open(dir.as_ref().join("lapis.db"), [SCHEMA]))
+        let dir = dir.as_ref();
+        Self::new(Database::open(dir.join("lapis.db"), [SCHEMA]), dir)
     }
 
     /// Uses a file that others use, too. It has to be opened with [`SCHEMA`].
-    pub fn new(database: Database) -> Self {
+    /// The cache is still `cache.db` in `dir`.
+    pub fn new(database: Database, dir: impl AsRef<Path>) -> Self {
         Self {
             database,
-            clock: Arc::new(files::now),
+            cache: Database::open_cache(dir.as_ref().join("cache.db"), CACHE),
+            clock: Arc::new(now),
             cache_limit: 64 << 20,
         }
     }
@@ -100,14 +114,14 @@ impl Store {
 
     /// How much the cached content of all accounts takes, in bytes.
     pub fn cache_size(&self) -> Reply<u64> {
-        self.database.run(|file| cache::size(file))
+        self.cache.run(|file| cache::size(file))
     }
 
     /// For all accounts. Nothing is lost that cannot be loaded again.
     pub fn clear_cache(&self) -> Reply<()> {
-        self.database.run(|file| {
+        self.cache.run(|file| {
             file.execute("DELETE FROM cache", [])?;
-            give_back(file)
+            shrink(file)
         })
     }
 }
@@ -127,14 +141,19 @@ impl Profile {
     /// Forgets everything about this account. The settings are not part of it.
     pub fn erase(&self) -> Reply<()> {
         let owner = self.owner;
-        self.store.database.run(move |file| {
+        let records = self.store.database.run(move |file| {
             let change = file.transaction()?;
             for table in OWNED {
                 change.execute(&format!("DELETE FROM {table} WHERE owner = ?"), [owner])?;
             }
             change.commit()?;
-            give_back(file)
-        })
+            shrink(file)
+        });
+        let cache = self.store.cache.run(move |file| {
+            file.execute("DELETE FROM cache WHERE owner = ?", [owner])?;
+            shrink(file)
+        });
+        Reply::several(async move { records.await.and(cache.await) })
     }
 
     fn run<T: Send + 'static>(
@@ -150,9 +169,26 @@ impl Profile {
     }
 }
 
-/// Makes the file smaller by what is no longer used.
+/// Makes the file smaller by what is no longer used, as soon as SQLite gets
+/// around to it.
 fn give_back(file: &Connection) -> rusqlite::Result<()> {
-    file.execute_batch("PRAGMA incremental_vacuum")
+    // Every step gives back one page.
+    let mut vacuum = file.prepare("PRAGMA incremental_vacuum")?;
+    let mut pages = vacuum.query([])?;
+    while pages.next()?.is_some() {}
+    Ok(())
+}
+
+/// Makes the file smaller now: somebody is looking.
+fn shrink(file: &Connection) -> rusqlite::Result<()> {
+    give_back(file)?;
+    file.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64)
 }
 
 fn millis(time: Duration) -> i64 {

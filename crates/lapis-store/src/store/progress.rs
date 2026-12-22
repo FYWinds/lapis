@@ -1,14 +1,14 @@
 //! Where things were left.
 
-use std::{sync::Arc, time::Duration};
+use std::{iter, sync::Arc, time::Duration};
 
 use lapis_model::{Artwork, Episode, EpisodeId, Origin, PodcastId, Track};
 use rusqlite::{OptionalExtension, Row, params};
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
     Profile,
-    cache::{Reader, album_key, episode_key, playlist_key, podcast_key},
+    cache::{album_key, episode_key, playlist_key, podcast_key},
     duration, millis,
 };
 use crate::Reply;
@@ -173,22 +173,42 @@ impl Profile {
 
     /// What can be gone on with, the latest first.
     pub fn unfinished_episodes(&self, limit: u32) -> Reply<Vec<UnfinishedEpisode>> {
-        self.read_cache(move |cache| {
-            let mut query = cache.file.prepare_cached(
+        let unfinished = self.run(move |file, owner| {
+            let mut query = file.prepare_cached(
                 "SELECT * FROM episodes WHERE owner = ? AND finished = 0
                  ORDER BY at DESC LIMIT ?",
             )?;
-            let rows = query.query_map([cache.owner, limit.into()], episode)?;
-            rows.map(|progress| {
-                let progress = progress?;
-                let cached = cache.get(&episode_key(progress.episode))?;
-                Ok(UnfinishedEpisode {
-                    progress,
-                    episode: cached.map(|cached| cached.value),
-                })
-            })
-            .collect()
+            query
+                .query_map([owner, limit.into()], episode)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        });
+        let profile = self.clone();
+        Reply::several(async move {
+            let unfinished = unfinished.await?;
+            let keys = unfinished.iter().map(|one| episode_key(one.episode));
+            let episodes = profile.look_up(keys.collect()).await;
+            let pairs = unfinished.into_iter().zip(episodes);
+            Ok(pairs
+                .map(|(progress, episode)| UnfinishedEpisode { progress, episode })
+                .collect())
         })
+    }
+
+    /// Something from the cache for each of the keys, as far as it is there.
+    async fn look_up<T>(&self, keys: Vec<String>) -> Vec<Option<T>>
+    where
+        T: DeserializeOwned + Send + 'static,
+    {
+        let count = keys.len();
+        let found = self.read_cache(move |cache| {
+            keys.iter()
+                .map(|key| Ok(cache.get(key)?.map(|cached| cached.value)))
+                .collect()
+        });
+        // It goes without, too.
+        found
+            .await
+            .unwrap_or_else(|_| iter::repeat_with(|| None).take(count).collect())
     }
 
     /// Notes how far a playlist or an album was played. As cheap as
@@ -237,12 +257,17 @@ impl Profile {
 
     /// The latest first.
     pub fn lists(&self, limit: u32) -> Reply<Vec<ListProgress>> {
-        self.read_cache(move |cache| {
-            let mut query = cache.file.prepare_cached(
+        // All of them begin with this, and nothing else of them is needed.
+        #[derive(Deserialize)]
+        struct Content {
+            summary: ListFace,
+        }
+        let lists = self.run(move |file, owner| {
+            let mut query = file.prepare_cached(
                 "SELECT origin, track, number, count, position, at FROM lists
-                 WHERE owner = ? ORDER BY at DESC LIMIT ?",
+                 WHERE owner = ? ORDER BY at DESC",
             )?;
-            let rows = query.query_map([cache.owner, limit.into()], |row| {
+            let rows = query.query_map([owner], |row| {
                 Ok(ListProgress {
                     origin: from_json(row, 0)?,
                     face: None,
@@ -255,32 +280,34 @@ impl Profile {
                     at: row.get(5)?,
                 })
             })?;
-            rows.map(|list| {
-                let list = list?;
-                Ok(ListProgress {
-                    face: face(cache, list.origin)?,
-                    ..list
-                })
+            // Another version may have written what this one does not know.
+            rows.filter(|row| match row {
+                Err(error @ rusqlite::Error::FromSqlConversionFailure(..)) => {
+                    log::warn!("left out where a list was: {error}");
+                    false
+                }
+                _ => true,
             })
-            .collect()
+            .take(limit as usize)
+            .collect::<rusqlite::Result<Vec<_>>>()
+        });
+        let profile = self.clone();
+        Reply::several(async move {
+            let mut lists = lists.await?;
+            let keys = lists.iter().map(|list| match list.origin {
+                Origin::Playlist(id) => playlist_key(id),
+                Origin::Album(id) => album_key(id),
+                Origin::Podcast(id) => podcast_key(id),
+                // Nothing has this one.
+                _ => String::new(),
+            });
+            let found = profile.look_up::<Content>(keys.collect()).await;
+            for (list, content) in lists.iter_mut().zip(found) {
+                list.face = content.map(|content| content.summary);
+            }
+            Ok(lists)
         })
     }
-}
-
-fn face(cache: &mut Reader<'_>, origin: Origin) -> rusqlite::Result<Option<ListFace>> {
-    // All of them begin with this, and nothing else of them is needed.
-    #[derive(Deserialize)]
-    struct Content {
-        summary: ListFace,
-    }
-    let key = match origin {
-        Origin::Playlist(id) => playlist_key(id),
-        Origin::Album(id) => album_key(id),
-        Origin::Podcast(id) => podcast_key(id),
-        _ => return Ok(None),
-    };
-    let content = cache.get::<Content>(&key)?;
-    Ok(content.map(|content| content.value.summary))
 }
 
 fn episode(row: &Row<'_>) -> rusqlite::Result<EpisodeProgress> {
@@ -299,7 +326,7 @@ fn json(value: &impl serde::Serialize) -> rusqlite::Result<String> {
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
 }
 
-fn from_json<T: serde::de::DeserializeOwned>(row: &Row<'_>, at: usize) -> rusqlite::Result<T> {
+fn from_json<T: DeserializeOwned>(row: &Row<'_>, at: usize) -> rusqlite::Result<T> {
     let text = row.get_ref(at)?;
     serde_json::from_str(text.as_str()?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(at, text.data_type(), error.into())

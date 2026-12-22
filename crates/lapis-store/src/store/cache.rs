@@ -207,7 +207,8 @@ impl Profile {
     ) -> Reply<()> {
         let now = self.now();
         let limit = self.store.cache_limit;
-        self.run(move |file, owner| {
+        let owner = self.owner;
+        self.store.cache.run(move |file| {
             let change = file.transaction()?;
             let put = change.prepare_cached(
                 "INSERT INTO cache (owner, key, data, size, saved_at, used_at)
@@ -233,12 +234,11 @@ impl Profile {
         work: impl FnOnce(&mut Reader<'_>) -> rusqlite::Result<T> + Send + 'static,
     ) -> Reply<T> {
         let now = self.now();
-        self.run(move |file, owner| {
-            let change = file.transaction()?;
+        let owner = self.owner;
+        self.store.cache.run(move |file| {
             let (found, used) = {
                 let mut reader = Reader {
-                    file: &change,
-                    get: change.prepare_cached(
+                    get: file.prepare_cached(
                         "SELECT id, data, saved_at, used_at FROM cache WHERE owner = ? AND key = ?",
                     )?,
                     owner,
@@ -247,15 +247,26 @@ impl Profile {
                 };
                 (work(&mut reader)?, reader.used)
             };
-            for id in used {
-                change
-                    .prepare_cached("UPDATE cache SET used_at = ? WHERE id = ?")?
-                    .execute([now, id])?;
+            // What was found is good all the same.
+            if let Err(error) = note_use(file, now, &used) {
+                log::warn!("cannot note what was used in the cache: {error}");
             }
-            change.commit()?;
             Ok(found)
         })
     }
+}
+
+fn note_use(file: &mut Connection, now: i64, used: &[i64]) -> rusqlite::Result<()> {
+    if used.is_empty() {
+        return Ok(());
+    }
+    let change = file.transaction()?;
+    for id in used {
+        change
+            .prepare_cached("UPDATE cache SET used_at = ? WHERE id = ?")?
+            .execute([now, *id])?;
+    }
+    change.commit()
 }
 
 fn song_key(id: SongId) -> String {
@@ -306,9 +317,8 @@ impl Writer<'_> {
 }
 
 pub(super) struct Reader<'a> {
-    pub file: &'a Connection,
     get: CachedStatement<'a>,
-    pub owner: i64,
+    owner: i64,
     now: i64,
     /// The rows whose use has to be noted.
     used: Vec<i64>,

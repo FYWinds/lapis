@@ -1,0 +1,15 @@
+[package]
+name = "lapis-disk"
+description = "What everything that keeps files needs: encryption, writing safely, one process at a time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+event-listener = "5.4.2"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[dev-dependencies]
+futures-lite = "2.7.0"
+tempfile = "3.27.0"

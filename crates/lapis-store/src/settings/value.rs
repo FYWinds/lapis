@@ -5,6 +5,7 @@
 //! that is not understood here stays in the file as it is.
 
 use std::{
+    borrow::Cow,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::Arc,
@@ -18,6 +19,14 @@ pub(super) trait Value: Sized {
     /// `None` if it makes no sense.
     fn read(value: &Toml) -> Option<Self>;
     fn write(&self) -> Toml;
+    /// What to put in the place of `old`, which said `known`. `None` for taking
+    /// it out.
+    fn update(&self, _known: &Self, default: &Self, _old: Option<&Toml>) -> Option<Toml>
+    where
+        Self: PartialEq,
+    {
+        (self != default).then(|| self.write())
+    }
     /// Brings a value set by the program within its limits.
     fn tidy(&mut self) {}
 }
@@ -56,13 +65,35 @@ pub(super) fn write_group<G: Group + PartialEq>(
 }
 
 pub(super) fn read_value<V: Value>(group: &str, key: &str, table: &dyn TableLike) -> Option<V> {
-    let item = table.get(key).filter(|item| !item.is_none())?;
-    let value = item.as_value().and_then(V::read);
+    let value = value_of(table.get(key)?)?;
+    let value = V::read(&value);
     if value.is_none() {
         // Not what it says: there are passwords among the settings.
         log::warn!("the setting {group}.{key} makes no sense, its default is used");
     }
     value
+}
+
+/// However it is written: `[[a.b]]` is the same as `b = [{ … }]`.
+fn value_of(item: &Item) -> Option<Cow<'_, Toml>> {
+    match item {
+        Item::Value(value) => Some(Cow::Borrowed(value)),
+        item => item.clone().into_value().ok().map(Cow::Owned),
+    }
+}
+
+pub(super) fn update_value<V: Value + PartialEq>(
+    value: &V,
+    known: &V,
+    default: &V,
+    key: &str,
+    table: &mut dyn TableLike,
+) {
+    if value != known {
+        let old = table.get(key).and_then(value_of);
+        let new = value.update(known, default, old.as_deref());
+        write_value(key, new, table);
+    }
 }
 
 /// Comments around the old value stay.
@@ -125,13 +156,13 @@ macro_rules! group {
 
             fn write(&self, known: &Self, table: &mut dyn toml_edit::TableLike) {
                 let default = Self::default();
-                $(
-                    if self.$field != known.$field {
-                        let value = (self.$field != default.$field)
-                            .then(|| $crate::settings::value::Value::write(&self.$field));
-                        $crate::settings::value::write_value(stringify!($field), value, table);
-                    }
-                )*
+                $($crate::settings::value::update_value(
+                    &self.$field,
+                    &known.$field,
+                    &default.$field,
+                    stringify!($field),
+                    table,
+                );)*
             }
 
             fn tidy(&mut self) {
@@ -293,14 +324,50 @@ impl<V: Value> Value for Option<V> {
     }
 }
 
-/// Entries that make no sense are left out.
-impl<V: Value> Value for Vec<V> {
+/// Entries that make no sense are left out, but stay in the file.
+impl<V: Value + PartialEq> Value for Vec<V> {
     fn read(value: &Toml) -> Option<Self> {
         Some(value.as_array()?.iter().filter_map(V::read).collect())
     }
 
     fn write(&self) -> Toml {
         self.iter().map(V::write).collect::<Array>().into()
+    }
+
+    /// Entry by entry: there may be some that nobody here put there or can read.
+    fn update(&self, known: &Self, _default: &Self, old: Option<&Toml>) -> Option<Toml> {
+        let old = old.and_then(Toml::as_array);
+        let mut found: Vec<(&Toml, Option<V>)> = old
+            .into_iter()
+            .flatten()
+            .map(|entry| (entry, V::read(entry)))
+            .collect();
+        let mut entries = Vec::new();
+        for value in self {
+            let same = found
+                .iter()
+                .position(|(_, entry)| entry.as_ref() == Some(value));
+            match same {
+                Some(at) => entries.push(found.remove(at).0.clone()),
+                None if known.contains(value) => {} // Taken out of the file by hand.
+                None => entries.push(value.write()),
+            }
+        }
+        let others = found.into_iter().filter(|(_, entry)| {
+            let removed = entry.as_ref().is_some_and(|entry| known.contains(entry));
+            !removed
+        });
+        entries.extend(others.map(|(entry, _)| entry.clone()));
+        // None is the default of every list here.
+        if entries.is_empty() {
+            return None;
+        }
+        let mut new = old.cloned().unwrap_or_default();
+        new.clear();
+        for entry in entries {
+            new.push_formatted(entry);
+        }
+        Some(new.into())
     }
 
     fn tidy(&mut self) {

@@ -16,7 +16,7 @@ const ME: Option<UserId> = Some(UserId(1));
 struct Setup {
     store: Store,
     time: Arc<AtomicI64>,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 /// Every look at the clock takes a millisecond.
@@ -28,7 +28,7 @@ fn setup() -> Setup {
         store: Store::open(dir.path())
             .with_clock(Arc::new(move || clock.fetch_add(1, Ordering::Relaxed))),
         time,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -121,7 +121,13 @@ fn fill(profile: &Profile) {
 
 /// How many rows each owner has in each table that has owners.
 fn rows(store: &Store, owner: i64) -> Vec<(String, i64)> {
-    get(store.database().run(move |file| {
+    let mut rows = rows_in(store.database(), owner);
+    rows.extend(rows_in(&store.cache, owner));
+    rows
+}
+
+fn rows_in(database: &Database, owner: i64) -> Vec<(String, i64)> {
+    get(database.run(move |file| {
         let mut tables = file.prepare(
             "SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
              WHERE m.type = 'table' AND c.name = 'owner'",
@@ -467,22 +473,27 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     assert!(get(store.cache_size()) <= 10_000);
 
     // One too much: down to nine tenths of the limit.
-    let before = file_size(&store);
     page(&me, "6");
     assert!(!has(&me, "2") && !has(&me, "3"));
     assert!(has(&other, "1") && has(&me, "4") && has(&me, "5") && has(&me, "6"));
     assert_eq!(words(&me).len(), 1);
 
+    for number in 0..300 {
+        let store = store.clone().with_cache_limit(10_000_000);
+        let key = CacheKey::other(&number.to_string());
+        drop(store.profile(ME).cache(key, "x".repeat(10_000)));
+    }
+    assert!(file_size(&setup) > 2_000_000);
     get(store.clear_cache());
     assert_eq!(get(store.cache_size()), 0);
-    assert!(file_size(&store) < before);
+    assert!(file_size(&setup) < 100_000);
 }
 
-/// In pages.
-fn file_size(store: &Store) -> i64 {
-    get(store
-        .database()
-        .run(|file| file.query_row("PRAGMA page_count", [], |row| row.get(0))))
+/// Of the cache, on the disk.
+fn file_size(setup: &Setup) -> u64 {
+    get(setup.store.cache.flush());
+    let path = setup.dir.path().join("cache.db");
+    std::fs::metadata(path).unwrap().len()
 }
 
 #[test]
@@ -563,4 +574,57 @@ fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
     assert_eq!(titles[&origins[1]], None);
     let others = store.profile(None).cached_episodes(vec![EpisodeId(1)]);
     assert!(get(others).is_empty());
+}
+
+#[test]
+fn a_row_that_nobody_understands_is_left_out() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let known = Origin::Album(AlbumId(1));
+    get(profile.save_list(known, spot(1)));
+    get(profile.save_list(Origin::Album(AlbumId(2)), spot(2)));
+    get(profile.run(|file, _| {
+        file.execute(
+            r#"UPDATE lists SET origin = '{"hologram":2}' WHERE number = 2"#,
+            [],
+        )
+    }));
+    let lists = get(profile.lists(1));
+    assert_eq!(lists.len(), 1);
+    assert_eq!(lists[0].origin, known);
+}
+
+#[test]
+fn reading_goes_on_when_the_cache_cannot_be_written_or_is_damaged() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    get(profile.cache_episodes(vec![an_episode(1)]));
+    get(profile.save_episode(EpisodeId(1), PodcastId(7), secs(60), secs(600)));
+    setup.pass(2 * HOUR);
+    get(setup
+        .store
+        .cache
+        .run(|file| file.execute_batch("PRAGMA query_only = ON")));
+    assert_eq!(get(profile.cached_episodes(vec![EpisodeId(1)])).len(), 1);
+    get(setup
+        .store
+        .cache
+        .run(|file| file.execute_batch("PRAGMA query_only = OFF; DROP TABLE cache")));
+    let unfinished = get(profile.unfinished_episodes(9));
+    assert_eq!(unfinished.len(), 1);
+    assert_eq!(unfinished[0].episode, None);
+}
+
+#[test]
+fn a_damaged_cache_leaves_nothing_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("cache.db"), [7; 10_000]).unwrap();
+    let store = Store::open(dir.path());
+    let profile = store.profile(ME);
+    get(profile.cache(CacheKey::other("page"), 7));
+    drop((store, profile));
+    let files = std::fs::read_dir(dir.path()).unwrap();
+    let mut names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
+    names.sort();
+    assert_eq!(names, ["cache.db", "lapis.db"]);
 }

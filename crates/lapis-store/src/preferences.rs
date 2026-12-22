@@ -10,19 +10,27 @@ use std::{
 };
 
 use event_listener::Event;
+use lapis_disk::{Signal, Watch, backup_path, replace};
 use lapis_model::{Error, ErrorKind, Result};
 use toml_edit::DocumentMut;
 
-use crate::{Settings, files, settings::seal};
+use crate::{
+    Settings,
+    settings::{mask, seal},
+};
 
 const FILE: &str = "settings.toml";
 const HEADER: &str = "# The settings of lapis. What is not in here has its default.\n\n";
 
 /// How long changes are gathered before they are written together.
 const GATHER: Duration = Duration::from_millis(500);
-/// How long to wait after the file could not be written. Virus scanners hold on
-/// to files that are new.
+/// How long to wait after the file could not be read or written. Virus scanners
+/// hold on to files that are new.
 const RETRY: Duration = Duration::from_secs(5);
+/// How often, and with which pauses, it is read at the start before going on
+/// without it.
+const TRIES: u32 = 10;
+const PAUSE: Duration = Duration::from_millis(50);
 /// Lines that are taken out of a damaged file before giving up on it.
 const REPAIRS: usize = 50;
 
@@ -31,15 +39,14 @@ const REPAIRS: usize = 50;
 pub struct Preferences {
     shared: Arc<Shared>,
     writer: Option<JoinHandle<()>>,
-    backup: Option<PathBuf>,
 }
 
 struct Shared {
     state: Mutex<State>,
     /// For the thread that writes.
     wake: Condvar,
-    changed: Event,
-    /// An attempt to write is over.
+    changed: Signal,
+    /// An attempt to read or write is over.
     attempted: Event,
 }
 
@@ -56,21 +63,35 @@ struct State {
     problem: Option<Error>,
     hurry: bool,
     closing: bool,
+    /// Why the file has not been read yet.
+    unread: Option<Error>,
+    backup: Option<PathBuf>,
 }
 
 impl Preferences {
     /// Reads `settings.toml` in `dir`, which need not exist. Always gives
-    /// something to work with. The only call here that waits for the disk.
+    /// something to work with; see [`Self::unread`] and [`Self::backup`] for
+    /// what it is. The only call here that waits for the disk.
     pub fn open(dir: impl AsRef<Path>) -> Self {
         let mut file = SettingsFile {
             path: dir.as_ref().join(FILE),
             known: Settings::default(),
         };
-        let backup = file.open().unwrap_or_else(|error| {
-            // It is read again before anything is written to it.
-            log::warn!("cannot read the settings: {error}");
-            None
-        });
+        let mut tries = 1;
+        let opened = loop {
+            match file.open() {
+                Err(_) if tries < TRIES => thread::sleep(PAUSE),
+                opened => break opened,
+            }
+            tries += 1;
+        };
+        let (backup, unread) = match opened {
+            Ok(backup) => (backup, None),
+            Err(error) => {
+                log::warn!("cannot read the settings: {error}");
+                (None, Some(failure(&error)))
+            }
+        };
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 settings: Arc::new(file.known.clone()),
@@ -81,29 +102,41 @@ impl Preferences {
                 problem: None,
                 hurry: false,
                 closing: false,
+                unread,
+                backup,
             }),
             wake: Condvar::new(),
-            changed: Event::new(),
+            changed: Signal::new(),
             attempted: Event::new(),
         });
         let writer = thread::Builder::new()
             .name("lapis settings".into())
             .spawn({
                 let shared = shared.clone();
-                move || shared.write_changes(file)
+                move || shared.work(file)
             })
             .expect("a thread");
         Self {
             shared,
             writer: Some(writer),
-            backup,
         }
     }
 
-    /// Where the file was put if it was damaged. As much of it as could be
-    /// understood is in use.
-    pub fn backup(&self) -> Option<&Path> {
-        self.backup.as_deref()
+    /// Why the file could not be read yet, if there is one. The settings are
+    /// the defaults then and say nothing about what the user has chosen, so
+    /// nothing that they would not like should be done by them. It is tried
+    /// again and again; once it works, the file and what was changed here since
+    /// are put together, and [`Self::watch`] tells.
+    pub fn unread(&self) -> Option<Error> {
+        self.shared.state().unread.clone()
+    }
+
+    /// Where the file was put the last time it was found damaged: at the start,
+    /// or later, after somebody has edited it. Then [`Self::watch`] tells, too.
+    /// As much of it as could be understood is in use, or was already. The
+    /// secrets in it that were not encrypted are taken out.
+    pub fn backup(&self) -> Option<PathBuf> {
+        self.shared.state().backup.clone()
     }
 
     pub fn get(&self) -> Arc<Settings> {
@@ -117,32 +150,18 @@ impl Preferences {
         let state = self.shared.state();
         let mut settings = Settings::clone(&state.settings);
         change(&mut settings);
-        self.replace(state, settings);
+        self.shared.replace(state, settings);
     }
 
     /// Takes all settings from somewhere else, like the ones from before a
     /// change that is undone.
     pub fn set(&self, settings: Settings) {
-        self.replace(self.shared.state(), settings);
+        self.shared.replace(self.shared.state(), settings);
     }
 
-    fn replace(&self, mut state: MutexGuard<'_, State>, mut settings: Settings) {
-        settings.tidy();
-        if *state.settings == settings {
-            return;
-        }
-        state.settings = Arc::new(settings);
-        state.version += 1;
-        drop(state);
-        self.shared.changed.notify(usize::MAX);
-        self.shared.wake.notify_one();
-    }
-
+    /// Tells when the settings are other ones, or how the file is.
     pub fn watch(&self) -> Watch {
-        Watch {
-            seen: self.shared.state().version,
-            shared: self.shared.clone(),
-        }
+        self.shared.changed.watch()
     }
 
     /// Writes what is not in the file yet and tells how that went.
@@ -182,36 +201,12 @@ impl Drop for Preferences {
         if let Some(writer) = self.writer.take() {
             let _ = writer.join();
         }
-        self.shared.changed.notify(usize::MAX);
+        self.shared.changed.close();
     }
 }
 
-/// Tells when the settings are other ones.
-pub struct Watch {
-    shared: Arc<Shared>,
-    seen: u64,
-}
-
-impl Watch {
-    /// Waits for a change since the last call. Several changes may be told as
-    /// one. False when the [`Preferences`] are gone. Can be awaited on any
-    /// executor.
-    pub async fn changed(&mut self) -> bool {
-        loop {
-            let changed = self.shared.changed.listen();
-            {
-                let state = self.shared.state();
-                if state.version != self.seen {
-                    self.seen = state.version;
-                    return true;
-                }
-                if state.closing {
-                    return false;
-                }
-            }
-            changed.await;
-        }
-    }
+fn failure(error: &io::Error) -> Error {
+    Error::new(ErrorKind::Storage, error.to_string())
 }
 
 impl Shared {
@@ -220,10 +215,24 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write_changes(&self, mut file: SettingsFile) {
+    fn replace(&self, mut state: MutexGuard<'_, State>, mut settings: Settings) {
+        settings.tidy();
+        if *state.settings == settings {
+            return;
+        }
+        state.settings = Arc::new(settings);
+        state.version += 1;
+        drop(state);
+        self.changed.notify();
+        self.wake.notify_one();
+    }
+
+    /// Reads the file if that did not work at the start, and writes to it.
+    fn work(&self, mut file: SettingsFile) {
         let mut state = self.state();
         loop {
-            if state.version == state.written {
+            let unread = state.unread.is_some();
+            if state.version == state.written && (!unread || state.closing) {
                 state.hurry = false;
                 if state.closing {
                     return;
@@ -231,7 +240,7 @@ impl Shared {
                 state = self.wait(state, None);
                 continue;
             }
-            let pause = if state.problem.is_some() {
+            let pause = if unread || state.problem.is_some() {
                 RETRY
             } else {
                 GATHER
@@ -242,6 +251,33 @@ impl Shared {
             }
             state.hurry = false;
             let last = state.closing;
+            if unread {
+                drop(state);
+                let opened = file.open();
+                state = self.state();
+                match opened {
+                    Ok(backup) => {
+                        // Nothing was changed but defaults so far.
+                        let settings = state.settings.rebase(&Settings::default(), &file.known);
+                        state.settings = Arc::new(settings);
+                        state.version += 1;
+                        state.unread = None;
+                        state.backup = backup;
+                        self.changed.notify();
+                    }
+                    Err(error) => {
+                        log::warn!("still cannot read the settings: {error}");
+                        state.attempts += 1;
+                        state.attempted = state.version;
+                        state.problem = Some(failure(&error));
+                        self.attempted.notify(usize::MAX);
+                        if last {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
             let version = state.version;
             let settings = state.settings.clone();
             drop(state);
@@ -251,13 +287,17 @@ impl Shared {
             state.attempts += 1;
             state.attempted = version;
             state.problem = match result {
-                Ok(()) => {
+                Ok(backup) => {
                     state.written = version;
+                    if backup.is_some() {
+                        state.backup = backup;
+                        self.changed.notify();
+                    }
                     None
                 }
                 Err(error) => {
                     log::warn!("cannot write the settings: {error}");
-                    Some(Error::new(ErrorKind::Storage, error.to_string()))
+                    Some(failure(&error))
                 }
             };
             self.attempted.notify(usize::MAX);
@@ -326,8 +366,10 @@ impl SettingsFile {
     }
 
     /// Somebody may have edited the file since it was read, so it is read again
-    /// and only gets what changed here.
-    fn save(&mut self, settings: &Settings) -> io::Result<()> {
+    /// and only gets what changed here. Returns where it was put if they
+    /// damaged it.
+    fn save(&mut self, settings: &Settings) -> io::Result<Option<PathBuf>> {
+        let mut damaged = None;
         let mut document = match self.load()? {
             Found::Intact(document) => document,
             Found::Nothing => {
@@ -336,8 +378,9 @@ impl SettingsFile {
                 document.decor_mut().set_prefix(HEADER);
                 document
             }
-            Found::Damaged { rest, .. } => {
+            Found::Damaged { rest, backup } => {
                 self.known = Settings::read(rest.as_table());
+                damaged = Some(backup);
                 rest
             }
         };
@@ -345,11 +388,11 @@ impl SettingsFile {
         seal(document.as_table_mut())?;
         self.write(&document)?;
         self.known = settings.clone();
-        Ok(())
+        Ok(damaged)
     }
 
     fn write(&self, document: &DocumentMut) -> io::Result<()> {
-        files::replace(&self.path, document.to_string().as_bytes())
+        replace(&self.path, document.to_string().as_bytes())
     }
 
     fn load(&self) -> io::Result<Found> {
@@ -363,11 +406,19 @@ impl SettingsFile {
         {
             return Ok(Found::Intact(document));
         }
-        let backup = files::backup_of(&self.path);
-        fs::copy(&self.path, &backup)?;
+        let text = String::from_utf8_lossy(&bytes);
+        let backup = backup_path(&self.path);
+        let masked = mask(&text);
+        // Exactly as it was, unless there is something to hide.
+        let kept = if masked == text {
+            &bytes
+        } else {
+            masked.as_bytes()
+        };
+        replace(&backup, kept)?;
         log::warn!("the settings are damaged; the file is kept beside the new one");
         Ok(Found::Damaged {
-            rest: repair(&String::from_utf8_lossy(&bytes)),
+            rest: repair(&text),
             backup,
         })
     }
@@ -408,11 +459,13 @@ fn repair(text: &str) -> DocumentMut {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
     use futures_lite::future::{block_on, poll_once};
     use tempfile::TempDir;
 
     use super::*;
-    use crate::settings::{Accent, Action, Reach, Secret, Theme};
+    use crate::settings::{Accent, Action, Gains, Preset, Reach, Secret, Theme};
 
     fn dir_with(text: impl AsRef<[u8]>) -> TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -422,6 +475,22 @@ mod tests {
 
     fn text(dir: &TempDir) -> String {
         fs::read_to_string(dir.path().join(FILE)).unwrap()
+    }
+
+    /// As virus scanners do: others may read it, but not replace it.
+    fn hold(dir: &TempDir) -> fs::File {
+        open_shared(dir, 1)
+    }
+
+    /// Nobody else gets at it.
+    fn seize(dir: &TempDir) -> fs::File {
+        open_shared(dir, 0)
+    }
+
+    fn open_shared(dir: &TempDir, share: u32) -> fs::File {
+        let mut options = fs::File::options();
+        options.read(true).share_mode(share);
+        options.open(dir.path().join(FILE)).unwrap()
     }
 
     fn backups(dir: &TempDir) -> Vec<PathBuf> {
@@ -512,7 +581,7 @@ mod tests {
         assert_eq!(settings.appearance.accent, Accent::Blue);
         assert!(!settings.desktop_lyrics.shown);
         assert_ne!(settings.lyrics, Settings::default().lyrics);
-        let backup = preferences.backup().unwrap().to_owned();
+        let backup = preferences.backup().unwrap();
         assert_eq!(fs::read_to_string(&backup).unwrap(), broken);
 
         drop(preferences);
@@ -546,20 +615,22 @@ mod tests {
     #[test]
     fn an_interrupted_write_loses_nothing() {
         let dir = dir_with("[appearance]\ntheme = \"dark\"\n");
-        let temporary = dir.path().join("settings.toml.tmp");
-        fs::write(&temporary, "[appearance]\nthe").unwrap();
+        fs::write(
+            dir.path().join("settings.toml.1-0.tmp"),
+            "[appearance]\nthe",
+        )
+        .unwrap();
         let preferences = Preferences::open(dir.path());
         assert_eq!(preferences.get().appearance.theme, Theme::Dark);
 
-        // The new file cannot even be begun.
-        fs::remove_file(&temporary).unwrap();
-        fs::create_dir(&temporary).unwrap();
+        // Somebody else is reading and does not let it be replaced.
+        let reading = hold(&dir);
         preferences.update(|settings| settings.appearance.theme = Theme::Light);
         let error = block_on(preferences.flush()).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Storage);
         assert!(text(&dir).contains("dark"));
 
-        fs::remove_dir(&temporary).unwrap();
+        drop(reading);
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains("light"));
     }
@@ -692,5 +763,121 @@ mod tests {
         // Undone.
         preferences.set(Settings::clone(&before));
         assert_eq!(preferences.get(), before);
+    }
+
+    fn preset(name: &str) -> Preset {
+        Preset {
+            name: name.into(),
+            gains: Gains([1.0; 10]),
+        }
+    }
+
+    fn presets(preferences: &Preferences) -> Vec<String> {
+        let settings = preferences.get();
+        let presets = settings.equalizer.presets.iter();
+        presets.map(|preset| preset.name.to_string()).collect()
+    }
+
+    const FLAT: &str = "gains = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]";
+
+    #[test]
+    fn a_file_that_cannot_be_read_at_the_start_is_not_overwritten() {
+        let dir = dir_with(format!(
+            "[privacy]\nreport_plays = false\n\
+             [appearance]\ntheme = \"dark\"\naccent = \"blue\"\n\
+             [equalizer]\npresets = [{{ name = \"old\", {FLAT} }}]\n"
+        ));
+        let before = text(&dir);
+        let seized = seize(&dir);
+        let preferences = Preferences::open(dir.path());
+        assert_eq!(preferences.unread().unwrap().kind, ErrorKind::Storage);
+        let mut watch = preferences.watch();
+        preferences.update(|settings| {
+            settings.appearance.theme = Theme::Light;
+            settings.equalizer.presets.push(preset("new"));
+        });
+        assert!(block_on(watch.changed()));
+        assert!(block_on(preferences.flush()).is_err());
+        drop(seized);
+        assert_eq!(text(&dir), before);
+
+        block_on(preferences.flush()).unwrap();
+        assert!(block_on(watch.changed()));
+        assert_eq!(preferences.unread(), None);
+        let settings = preferences.get();
+        assert!(!settings.privacy.report_plays);
+        assert_eq!(settings.appearance.theme, Theme::Light);
+        assert_eq!(settings.appearance.accent, Accent::Blue);
+        assert_eq!(presets(&preferences), ["new", "old"]);
+        drop(preferences);
+        assert_eq!(Preferences::open(dir.path()).get(), settings);
+    }
+
+    #[test]
+    fn a_file_that_is_only_busy_for_a_moment_is_waited_for() {
+        let dir = dir_with("[appearance]\ntheme = \"dark\"\n");
+        let seized = seize(&dir);
+        let other = thread::spawn(move || {
+            thread::sleep(PAUSE * 2);
+            drop(seized);
+        });
+        let preferences = Preferences::open(dir.path());
+        assert_eq!(preferences.unread(), None);
+        assert_eq!(preferences.get().appearance.theme, Theme::Dark);
+        other.join().unwrap();
+    }
+
+    #[test]
+    fn entries_of_a_list_that_make_no_sense_stay() {
+        let dir = dir_with(format!(
+            "[[equalizer.presets]]\nname = \"loud\"\ngains = [99, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n\
+             [[equalizer.presets]]\nname = \"flat\"\n{FLAT}\n"
+        ));
+        let preferences = Preferences::open(dir.path());
+        assert_eq!(presets(&preferences), ["flat"]);
+        preferences.update(|settings| settings.equalizer.presets.push(preset("new")));
+        block_on(preferences.flush()).unwrap();
+        assert!(text(&dir).contains("loud") && text(&dir).contains("99"));
+
+        // One that is added by hand meanwhile stays, one that is taken out does
+        // not come back.
+        let edited = text(&dir)
+            .replace("\"loud\"", "\"louder\"")
+            .replace("\"flat\"", "\"by hand\"");
+        fs::write(dir.path().join(FILE), edited).unwrap();
+        preferences.update(|settings| settings.equalizer.presets.retain(|one| &*one.name != "new"));
+        drop(preferences);
+        let preferences = Preferences::open(dir.path());
+        assert_eq!(presets(&preferences), ["by hand"]);
+        assert!(text(&dir).contains("louder"));
+        preferences.update(|settings| settings.equalizer.presets.clear());
+        drop(preferences);
+        assert!(text(&dir).contains("louder") && !text(&dir).contains("by hand"));
+    }
+
+    #[test]
+    fn a_file_that_is_damaged_while_running_is_told_about_without_its_secrets() {
+        let dir = dir_with("[signing]\ntoken = \"typed-in\"\n");
+        let preferences = Preferences::open(dir.path());
+        let mut watch = preferences.watch();
+        let sealed = text(&dir);
+        let broken = format!(
+            "{sealed}[proxy]\r\n'password' = \"typed-in\r\nmode = none\r\n[appearance\r\n\
+             signing = {{ token = \"typed-in\" }}\r\nhost = \"example\"\r\n"
+        );
+        fs::write(dir.path().join(FILE), broken).unwrap();
+        preferences.update(|settings| settings.remembered.muted = true);
+        assert!(block_on(watch.changed()));
+        block_on(preferences.flush()).unwrap();
+        assert!(block_on(watch.changed()));
+        let backup = fs::read_to_string(preferences.backup().unwrap()).unwrap();
+        assert!(!backup.contains("typed-in"), "{backup}");
+        assert!(backup.contains("sealed = ") && backup.contains("host = \"example\"\r\n"));
+        assert_eq!(backup.lines().count(), sealed.lines().count() + 6);
+
+        drop(preferences);
+        let settings = Preferences::open(dir.path()).get();
+        assert!(settings.remembered.muted);
+        assert_eq!(settings.signing.token.text(), Some("typed-in"));
     }
 }

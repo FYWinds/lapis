@@ -86,7 +86,7 @@ pub struct Shortcut {
     pub alt: bool,
     pub shift: bool,
     pub win: bool,
-    /// One character, in upper case, or one of [`Shortcut::KEYS`].
+    /// One character, in upper case if it has one, or one of [`Shortcut::KEYS`].
     pub key: Box<str>,
 }
 
@@ -188,7 +188,13 @@ fn key_named(name: &str) -> Option<Box<str>> {
     let mut characters = name.chars();
     if let (Some(character), None) = (characters.next(), characters.next()) {
         let fits = !character.is_whitespace() && !character.is_control();
-        return fits.then(|| character.to_uppercase().collect());
+        let mut upper = character.to_uppercase();
+        // Some have none that is a single character.
+        let key = match (upper.next(), upper.next()) {
+            (Some(upper), None) => upper,
+            _ => character,
+        };
+        return fits.then(|| key.to_string().into());
     }
     let known = Shortcut::KEYS.iter();
     known
