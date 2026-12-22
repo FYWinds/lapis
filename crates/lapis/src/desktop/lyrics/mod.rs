@@ -6,6 +6,7 @@
 mod hover;
 pub mod ink;
 mod lines;
+pub mod names;
 mod place;
 #[cfg(feature = "devtools")]
 mod report;

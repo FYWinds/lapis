@@ -9,7 +9,7 @@ use gpui::{
     div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, with_effect,
 };
 use gpui_base::{Easing, Transition, transition};
-use lapis_store::settings::{DesktopAlignment, LyricColor, LyricDirection, SecondLine};
+use lapis_store::settings::{LyricColor, SecondLine};
 use lapis_ui::{
     ActiveTheme, Icon, IconName, LyricStyle, LyricText, Palette, Segmented, line_width, motion,
 };
@@ -18,6 +18,7 @@ use super::{
     DesktopLyrics,
     hover::Shown,
     ink::{self, Ground, Ink},
+    names::{DIRECTIONS, SECOND_LINES, alignments},
     place::{self, STRIP, Tools},
 };
 use crate::{
@@ -546,30 +547,9 @@ impl ToolsView {
                 hint(desk, cx),
             )
         };
-        const SECONDS: [(SecondLine, &str); 4] = [
-            (SecondLine::None, "不显示"),
-            (SecondLine::Next, "下一句"),
-            (SecondLine::Translation, "翻译"),
-            (SecondLine::Romanization, "音译"),
-        ];
-        const DIRECTIONS: [(LyricDirection, &str); 2] = [
-            (LyricDirection::Horizontal, "横排"),
-            (LyricDirection::Vertical, "竖排"),
-        ];
-        let is_vertical = direction == LyricDirection::Vertical;
-        let alignments = [
-            (
-                DesktopAlignment::Start,
-                if is_vertical { "靠上" } else { "居左" },
-            ),
-            (DesktopAlignment::Center, "居中"),
-            (
-                DesktopAlignment::End,
-                if is_vertical { "靠下" } else { "居右" },
-            ),
-        ];
+        let alignments = alignments(direction);
         let desk = self.desk.clone();
-        let second = chooser("second", &SECONDS, second, {
+        let second = chooser("second", &SECOND_LINES, second, {
             let desk = desk.clone();
             move |second, cx| desk.read(cx).change(|look| look.second_line = second, cx)
         });

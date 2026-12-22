@@ -14,7 +14,10 @@ use lapis_ui::{ActiveTheme, IconName, Toast, toast};
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, Slide, button, dots};
-use crate::desktop::lyrics::ink::{self, Ink};
+use crate::desktop::lyrics::{
+    ink::{self, Ink},
+    names::{DIRECTIONS, SECOND_LINES, alignments},
+};
 use crate::now::Now;
 
 pub struct Content {
@@ -305,12 +308,7 @@ impl Shows for Content {
             "desktop-second",
             "第二行",
             setting!(desktop_lyrics.second_line),
-            &[
-                (SecondLine::None, "不显示"),
-                (SecondLine::Next, "下一句"),
-                (SecondLine::Translation, "翻译"),
-                (SecondLine::Romanization, "音译"),
-            ],
+            &SECOND_LINES,
         )
         .hint(match now.second_line {
             SecondLine::Translation | SecondLine::Romanization => "这首歌没有时，显示下一句",
@@ -340,25 +338,14 @@ impl Shows for Content {
             "desktop-direction",
             "方向",
             setting!(desktop_lyrics.direction),
-            &[
-                (LyricDirection::Horizontal, "横排"),
-                (LyricDirection::Vertical, "竖排"),
-            ],
+            &DIRECTIONS,
         )
         .words("竖着");
-        let (start, end) = match now.direction {
-            LyricDirection::Horizontal => ("居左", "居右"),
-            LyricDirection::Vertical => ("靠上", "靠下"),
-        };
         let alignment = Item::segments(
             "desktop-alignment",
             "对齐",
             setting!(desktop_lyrics.alignment),
-            &[
-                (DesktopAlignment::Start, start),
-                (DesktopAlignment::Center, "居中"),
-                (DesktopAlignment::End, end),
-            ],
+            &alignments(now.direction),
         )
         .words("居中 左 右");
         let outline = Item::switch(
