@@ -176,6 +176,7 @@ pub fn pressed(key: &Keystroke) -> Option<Pressed> {
 /// The key of this keyboard that writes something, and whether it takes Shift.
 pub fn on_layout(letter: char) -> Option<(VIRTUAL_KEY, bool)> {
     let letter = letter.to_lowercase().next()?;
+    // SAFETY: takes a number, and only looks at the layout of the keyboard.
     let code = unsafe { VkKeyScanW(u16::try_from(u32::from(letter)).ok()?) };
     let [key, held] = code.to_le_bytes();
     // With more than Shift it is another shortcut than the one that was meant.
@@ -189,6 +190,7 @@ fn unshifted(key: &str) -> Option<String> {
         return None;
     };
     let (key, _) = on_layout(letter).filter(|(_, is_shifted)| *is_shifted)?;
+    // SAFETY: the same.
     let plain = unsafe { MapVirtualKeyW(key.0.into(), MAPVK_VK_TO_CHAR) };
     // The highest bit marks an accent.
     char::from_u32(plain & 0xffff)

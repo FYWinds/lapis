@@ -155,7 +155,7 @@ pub fn episode(
     let card = Card::new(("episode", id.0), shape, width, episode.title.clone())
         .cover(cover)
         .playing(episodes::playing(id, cx))
-        .on_play(move |_, _, cx| played.toggle(at, cx))
+        .on_play(move |_, _, cx| played.play(at, cx))
         .menu(move |_, cx| group.menu(at, cx));
     let card = if shape == CardShape::Row {
         // A small picture has no room for words on it.
@@ -183,15 +183,6 @@ pub fn chart(
     cx: &mut App,
 ) -> Card {
     of(Thing::from(chart), shape, width, window, cx).details(chart.schedule.clone())
-}
-
-pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
-    let card = of(Thing::from(person), CardShape::Round, width, window, cx);
-    match (&person.signature, person.fan_count) {
-        (Some(signature), _) if !signature.is_empty() => card.details(signature.clone()),
-        (_, Some(fans)) => card.details(format!("{} 粉丝", count(fans))),
-        _ => card,
-    }
 }
 
 /// A chart with its first songs.
