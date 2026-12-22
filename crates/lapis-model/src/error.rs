@@ -26,6 +26,8 @@ pub enum ErrorKind {
     Verification,
     /// This client does not understand the answer.
     Protocol,
+    /// Something on this machine could not be read or written.
+    Storage,
 }
 
 impl Error {

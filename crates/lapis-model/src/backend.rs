@@ -1,7 +1,9 @@
 use std::{pin::Pin, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
-    Account, Media, Playlist, PlaylistId, PlaylistSummary, Quality, Result, Song, SongId, UserRef,
+    Account, Artwork, Media, Playlist, PlaylistId, PlaylistSummary, Quality, Result, Song, SongId,
 };
 
 /// An answer on its way. It must make progress on any executor: a backend that
@@ -27,6 +29,10 @@ pub trait Backend: Send + Sync + 'static {
     /// Forgets the session here, even when the service cannot be told.
     fn sign_out(&self) -> Answer<()>;
 
+    /// Answers once the service ends the session by itself: signed in on too
+    /// many devices, password changed. Ask again after it answered.
+    fn session_ended(&self) -> Answer<SessionEnd>;
+
     /// The account's own playlists, the liked songs first, then the ones it
     /// subscribed to.
     fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>>;
@@ -37,8 +43,7 @@ pub trait Backend: Send + Sync + 'static {
     /// longer has are left out.
     fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>>;
 
-    /// The sound of a song in at most this quality.
-    fn media(&self, song: SongId, quality: Quality) -> Answer<Media>;
+    fn media(&self, request: MediaRequest) -> Answer<Media>;
 }
 
 /// One attempt at signing in with a phone.
@@ -52,9 +57,43 @@ pub struct LoginCode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoginStep {
     Waiting,
-    /// Scanned; to be confirmed on the phone.
-    Scanned(UserRef),
+    /// Scanned; to be confirmed on the phone. Who it is, as far as it is told
+    /// before that.
+    Scanned {
+        name: Arc<str>,
+        avatar: Artwork,
+    },
     Done(Account),
     /// Expired or turned down on the phone: the service does not say which.
     Expired,
+}
+
+/// What the service says when it ends a session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionEnd {
+    pub title: Option<Arc<str>>,
+    pub message: Option<Arc<str>>,
+    /// It also wants the queue emptied.
+    pub clear_queue: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaRequest {
+    pub song: SongId,
+    /// The most that is wanted; the answer may be less.
+    pub quality: Quality,
+    pub scene: Scene,
+}
+
+/// Where a song was put into the queue from. The service wants to know when
+/// asked for the sound, because rights can depend on it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Scene {
+    Liked,
+    Heartbeat,
+    Roam,
+    Daily,
+    Search,
+    #[default]
+    Elsewhere,
 }
