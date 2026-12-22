@@ -42,7 +42,7 @@ pub use download::{
 /// Tells when the state of one of them is another one.
 pub use lapis_disk::Watch;
 pub use library::{
-    CuePart, FileState, Folder, FolderId, Group, Library, LibraryOptions, LibraryState, LocalSong,
+    CuePart, FileState, Folder, Group, Library, LibraryOptions, LibraryState, LocalSong,
     LocalSound, MatchedBy, Online, OnlineSong, SCHEMA as LIBRARY_SCHEMA, Scan, Songs, find_groups,
 };
 pub use ncm::{AudioFile, AudioReader, NcmFile};

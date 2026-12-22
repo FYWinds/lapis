@@ -21,10 +21,12 @@ use std::{
 use async_io::Timer;
 use blocking::unblock;
 use lapis_disk::Watch;
-use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result, SongId};
+use lapis_model::{
+    Answer, Catalog, Error, ErrorKind, FileId, FolderId, LyricSheet, Result, SongId,
+};
 use lapis_store::{Database, Opened, Preferences, Schema};
 
-pub use song::{CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong};
+pub use song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong};
 pub use state::{Folder, Group, LibraryState, Scan, Songs, find_groups};
 
 use self::{

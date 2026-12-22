@@ -16,7 +16,6 @@ use lapis_ui::{
     Palette, Progress, QualityMark, Trouble, format,
 };
 
-use crate::pages::files;
 use crate::playback::{QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::search::Term;
@@ -250,7 +249,9 @@ fn source_route(cx: &mut App) -> Option<Route> {
     }
     let source = queue.current()?.source?;
     match source.origin {
-        Origin::Local => Some(files::route_of(source, cx)),
+        Origin::Local => Some(Route::Local),
+        Origin::LocalPart(part) => Some(Route::LocalPart(part)),
+        Origin::Downloads => Some(Route::Downloads),
         Origin::Cloud => Some(Route::Cloud),
         Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
         Origin::Album(id) => Some(Route::Album(id)),

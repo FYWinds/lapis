@@ -8,10 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
-use lapis_files::{
-    Downloaded, DownloadsState, FileState, FolderId, Format, Item, LibraryState, LocalSong,
-};
-use lapis_model::{Block, Catalog, ErrorKind, FileId, Playability, Quality, Song, Track};
+use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
+use lapis_model::{Block, Catalog, ErrorKind, FileId, FolderId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 

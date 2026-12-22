@@ -5,8 +5,8 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, Playability, PlaylistId, PodcastId,
-    Quality, RankingSpan, Result, Song, SongId, UserId,
+    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, FolderId, Playability, PlaylistId,
+    PodcastId, Quality, RankingSpan, Result, Song, SongId, UserId,
 };
 
 /// Sound, songs for the queue, and telling the service what became of them.
@@ -97,8 +97,21 @@ pub enum Origin {
     Cloud,
     /// The music library of this machine.
     Local,
+    LocalPart(LocalPart),
+    /// What was downloaded.
+    Downloads,
     /// Has no page to go back to, like a selection of songs.
     Other,
+}
+
+/// Some of the music library of this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LocalPart {
+    /// By a number made of what tells it from others.
+    Album(u64),
+    Artist(u64),
+    Folder(FolderId),
 }
 
 /// How the queue goes on. One button goes through them in this order.

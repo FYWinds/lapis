@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Task, Window, div, prelude::*, px,
 };
 use lapis_files::{DownloadId, FailureKind, Item, MoveState, Space};
-use lapis_model::Playability;
+use lapis_model::{Origin, Playability};
 use lapis_store::Opened;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
@@ -72,7 +72,7 @@ pub struct Downloads {
 impl EventEmitter<Cross> for Downloads {}
 
 fn spec(tab: Tab) -> ListSpec {
-    let source = groups::source(DOWNLOADS);
+    let source = groups::downloads_source();
     let mut spec = ListSpec::new(source.clone());
     spec.kind = Some(Rc::new(DownloadKind { source }));
     spec.taking_out = Some(TakingOut {
@@ -292,7 +292,7 @@ impl Downloads {
     }
 
     pub fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(&groups::source(DOWNLOADS), cx) == Some(true)
+        groups::playing(Origin::Downloads, cx) == Some(true)
     }
 
     /// The largest first, to see what one could do without.

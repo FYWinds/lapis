@@ -29,7 +29,7 @@ use lapis_ui::{
 };
 
 pub use self::cloud::CloudPage;
-pub use self::groups::route_of;
+pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
 use crate::outside::{self, Wanted};
