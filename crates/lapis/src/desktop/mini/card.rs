@@ -134,7 +134,7 @@ impl Mini {
             motion::since(since, TURN, Easing::EaseOut, window, cx)
         });
         if done >= 1. {
-            self.ground.update(cx, super::Ground::forget);
+            (self.ground).update(cx, |ground, cx| ground.forget(cx));
         }
         let ground = self.ground.read(cx);
         let appearance = cx.theme().appearance;
