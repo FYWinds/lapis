@@ -63,6 +63,9 @@ pub struct Tuning {
     pub connect_timeout: Duration,
     /// Without a single byte; an answer may take longer as a whole.
     pub read_timeout: Duration,
+    /// How long the first section of the home page asked for waits for others. A
+    /// page asks for all of its sections at once.
+    pub gathering: Duration,
     /// Between two questions about a login code.
     pub poll_interval: Duration,
     /// Between coming to the time of a token refresh and asking for it.
@@ -90,6 +93,7 @@ impl Default for Tuning {
             machine: Identity::from_machine,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(15),
+            gathering: Duration::from_millis(20),
             poll_interval: Duration::from_secs(1),
             refresh_delay: Duration::from_secs(3),
             silence: Duration::from_secs(10),
