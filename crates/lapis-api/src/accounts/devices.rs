@@ -95,7 +95,7 @@ impl DeviceRecord {
 
 impl Client {
     pub(super) async fn devices(self: Arc<Self>) -> Result<Devices> {
-        let membership = self.state().signed_in()?.membership;
+        let membership = self.signed_in()?.0.membership;
         let request = Request::new(
             "/api/middle/user/device/list",
             Params::default().with("excStatus", 9),

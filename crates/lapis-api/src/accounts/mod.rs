@@ -137,10 +137,7 @@ impl Client {
     }
 
     async fn refresh_account(self: Arc<Self>) -> Result<Account> {
-        let (known, epoch) = {
-            let state = self.state();
-            (state.signed_in()?.clone(), state.epoch)
-        };
+        let (known, epoch) = self.signed_in()?;
         let request = Request::new(ACCOUNT, Params::default());
         let mut account = self
             .ask::<AccountReply>(&request)
@@ -160,7 +157,7 @@ impl Client {
         };
         let is_news = {
             let mut state = self.state();
-            let is_news = state.epoch == epoch && account != known;
+            let is_news = state.epoch() == epoch && account != known;
             if is_news {
                 state.saved.account = Some(account.clone());
             }

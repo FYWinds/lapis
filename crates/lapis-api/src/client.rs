@@ -28,7 +28,7 @@ use crate::{
     discovery::Waiting,
     ending::Ending,
     gate::Gate,
-    known::Known,
+    known::{Catalogue, Known},
     params::Params,
     playback::Reports,
     refusal,
@@ -133,9 +133,17 @@ pub struct Client {
     /// Held while the sign-in is checked or refreshed: the answer to one would
     /// be about a token the other has just replaced.
     watch: AsyncMutex<Watch>,
+    /// Held while the account's playlists are asked for: many things want to know
+    /// them first.
+    pub listing: AsyncMutex<()>,
     /// Held while the service is asked about a login code.
     pub login: Arc<AsyncMutex<()>>,
 }
+
+/// The time from one sign-in or sign-out to the next. Answers to questions asked
+/// in another one must not leave anything behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Epoch(u64);
 
 pub struct State {
     /// Everything here is for this one.
@@ -144,11 +152,10 @@ pub struct State {
     /// Missing until the first request.
     pub engine: Option<Arc<Engine>>,
     pub saved: Saved,
-    /// Goes up whenever somebody signs in or out: answers to questions asked
-    /// before that must not leave anything behind.
-    pub epoch: u64,
+    epoch: Epoch,
     pub attempt: Option<Attempt>,
-    pub known: Known,
+    known: Known,
+    pub catalogue: Catalogue,
     refresher: Option<AbortHandle>,
 }
 
@@ -160,10 +167,18 @@ impl State {
             .filter(|_| self.saved.cookies.has(USER, cookies::now()))
     }
 
-    /// The account, for what cannot be had without one.
-    pub fn signed_in(&self) -> Result<&Account> {
-        self.account()
-            .ok_or_else(|| Error::new(ErrorKind::SignedOut, "nobody is signed in"))
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
+
+    pub fn known(&self) -> &Known {
+        &self.known
+    }
+
+    /// For what an answer to a question asked in `epoch` teaches. `None` when
+    /// that is over.
+    pub fn known_in(&mut self, epoch: Epoch) -> Option<&mut Known> {
+        (self.epoch == epoch).then_some(&mut self.known)
     }
 
     /// What the service knows the sign-in by, for when it is over here.
@@ -178,7 +193,7 @@ impl State {
         self.saved.cookies.end_sign_in();
         self.attempt = None;
         self.known = Known::default();
-        self.epoch += 1;
+        self.epoch.0 += 1;
         if let Some(refresher) = self.refresher.take() {
             refresher.abort();
         }
@@ -282,9 +297,10 @@ impl Client {
             signer: config.signer,
             engine: None,
             saved: store.load()?,
-            epoch: 0,
+            epoch: Epoch(0),
             attempt: None,
             known: Known::default(),
+            catalogue: Catalogue::default(),
             refresher: None,
         };
         let ending = Ending::default();
@@ -316,12 +332,22 @@ impl Client {
             state: Mutex::new(state),
             connecting: AsyncMutex::default(),
             watch: AsyncMutex::default(),
+            listing: AsyncMutex::default(),
             login: Arc::default(),
         })
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The account, for what cannot be had without one, and since when.
+    pub fn signed_in(&self) -> Result<(Account, Epoch)> {
+        let state = self.state();
+        let account = state.account().cloned();
+        account
+            .map(|account| (account, state.epoch))
+            .ok_or_else(|| Error::new(ErrorKind::SignedOut, "nobody is signed in"))
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -469,11 +495,8 @@ impl Client {
         request: Request,
         known: &[(i64, ErrorKind)],
     ) -> Result<Reply> {
-        let epoch = {
-            let state = self.state();
-            state.signed_in()?;
-            request.epoch().unwrap_or(state.epoch)
-        };
+        let (_, now) = self.signed_in()?;
+        let epoch = request.epoch().unwrap_or(now);
         let request = request.once().during(epoch);
         self.call(&request).await?.accept_change(known)
     }
@@ -561,7 +584,7 @@ impl Client {
 
     /// The service said that the sign-in of a request is over. `token` is what
     /// proved it.
-    async fn refused(self: Arc<Self>, epoch: u64, token: Option<String>) {
+    async fn refused(self: Arc<Self>, epoch: Epoch, token: Option<String>) {
         let Ok(mut watch) = self.watch.try_lock() else {
             // Somebody is finding out already; their finding holds for this one.
             drop(self.watch.lock().await);
@@ -582,7 +605,7 @@ impl Client {
         }
     }
 
-    async fn check_sign_in(self: &Arc<Self>, watch: &mut Watch, epoch: u64) {
+    async fn check_sign_in(self: &Arc<Self>, watch: &mut Watch, epoch: Epoch) {
         if watch
             .valid_until
             .is_some_and(|until| Instant::now() < until)
@@ -648,7 +671,7 @@ impl Client {
         {
             let mut state = self.state();
             state.saved.cookies.remove(VISITOR);
-            state.epoch += 1;
+            state.epoch.0 += 1;
         }
         if let Err(error) = self.prepare().await {
             log::warn!("the device was not registered again: {error}");
