@@ -18,7 +18,7 @@ use crate::data::artwork;
 use crate::data::asked::{Asked, Stale};
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::{login, words};
+use crate::{login, text, words};
 
 /// How long what is in a tab takes to come up, and from how far below.
 const COME: Duration = Duration::from_millis(360);
@@ -44,7 +44,7 @@ pub fn ask<P: 'static, T: Clone + Send + 'static>(
 /// network the whole window says so already.
 pub fn stale(error: &Error, cx: &mut App) {
     if error.kind != ErrorKind::Offline {
-        toast(cx, words::failed("没能刷新，这里是上次的内容", error));
+        toast(cx, words::failed(text::pages::not_renewed(), error));
     }
 }
 
@@ -55,15 +55,19 @@ pub fn failure(error: &Error, again: impl Fn(&mut Window, &mut App) + 'static) -
         ErrorKind::Offline => return offline(again).page(),
         ErrorKind::SignedOut => {
             let told = error.notice.as_ref().map(|_| words::trouble(error));
-            return signed_out(told.unwrap_or_else(|| SYNCED.into()));
+            return signed_out(told.unwrap_or_else(|| synced().into()));
         }
         ErrorKind::Denied => (
             IconName::Lock,
-            "没有权限查看",
-            Some("对方把这里设成了只有自己可见"),
+            text::pages::denied(),
+            Some(text::pages::denied_hint()),
         ),
-        ErrorKind::NotFound => (IconName::Inbox, "这里已经没有了", Some("它可能已经被删除")),
-        _ => (IconName::CircleAlert, "没能加载出来", None),
+        ErrorKind::NotFound => (
+            IconName::Inbox,
+            text::pages::gone(),
+            Some(text::pages::gone_hint()),
+        ),
+        _ => (IconName::CircleAlert, text::common::not_loaded(), None),
     };
     let text = match text.filter(|_| error.notice.is_none()) {
         Some(text) => text.into(),
@@ -77,22 +81,24 @@ pub fn failure(error: &Error, again: impl Fn(&mut Window, &mut App) + 'static) -
 }
 
 /// What signing in is good for on most pages.
-pub const SYNCED: &str = "登录后，你的歌单和收藏会同步过来";
+pub fn synced() -> &'static str {
+    text::pages::account_only_hint()
+}
 
 /// What a page says that only an account has.
 pub fn signed_out(text: impl Into<SharedString>) -> Message {
-    let sign_in = Button::new("sign-in", "登录")
+    let sign_in = Button::new("sign-in", text::common::sign_in())
         .icon(IconName::User)
         .variant(ButtonVariant::Primary)
         .on_click(|_, _, cx| login::open(cx));
-    Message::new(IconName::CircleUser, "登录后才能看到")
+    Message::new(IconName::CircleUser, text::pages::account_only())
         .text(text)
         .page()
         .action(sign_in)
 }
 
 pub fn retry(again: impl Fn(&mut Window, &mut App) + 'static) -> Button {
-    Button::new("retry", "重试")
+    Button::new("retry", text::common::retry())
         .icon(IconName::RotateCw)
         .on_click(move |_, window, cx| again(window, cx))
 }
@@ -105,7 +111,7 @@ pub fn trouble(
     retry: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Message {
     if error.is_gone() {
-        gone.action(back("回去")).page()
+        gone.action(back(text::pages::gone_back())).page()
     } else {
         failure(error, retry)
     }
@@ -120,10 +126,10 @@ pub fn back(label: &'static str) -> Button {
 }
 
 fn offline(again: impl Fn(&mut Window, &mut App) + 'static) -> Message {
-    Message::new(IconName::WifiOff, "没有网络")
-        .text("下载好的歌和本地音乐还能听")
+    Message::new(IconName::WifiOff, text::common::no_network())
+        .text(text::pages::offline_hint())
         .action(
-            Button::new("local", "看看本地与下载")
+            Button::new("local", text::pages::see_local())
                 .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
         )
         .action(retry(again))

@@ -13,6 +13,7 @@ use crate::search::hits;
 use crate::services::services;
 use crate::song_list::Entry;
 use crate::song_list::ListSpec;
+use crate::text;
 use crate::things::episodes as podcast_episodes;
 
 impl SearchPage {
@@ -91,7 +92,7 @@ impl SearchPage {
                 use TrackColumn::*;
                 vec![Cover, Title, Heard, Plays, Published, Duration]
             });
-            spec.labels = vec![(TrackColumn::Title, "节目".into())];
+            spec.labels = vec![(TrackColumn::Title, text::common::episode().into())];
             spec.noun = ("节目", "期");
             spec.kind = Some(Rc::new(kind));
             spec.sortable = false;

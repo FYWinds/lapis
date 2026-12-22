@@ -577,7 +577,7 @@ impl Render for RecentPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new("recent", &self.scroll);
         if !account::is_signed_in(cx) {
-            let page = frame.child(common::signed_out(common::SYNCED));
+            let page = frame.child(common::signed_out(common::synced()));
             return ComponentUse::new(&META).tag(page);
         }
         let notice = (!is_reported(cx) && self.has_songs(cx)).then(|| {

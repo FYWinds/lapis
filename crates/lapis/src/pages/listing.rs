@@ -11,6 +11,7 @@ use lapis_ui::{
 
 use crate::shell::navigator::{Action, Headline};
 use crate::song_list::{Entry, ListSpec, SongList};
+use crate::text;
 
 /// There is no list before there are songs for it.
 pub struct Listing {
@@ -161,9 +162,9 @@ fn acting(songs: Option<&Entity<SongList>>, act: fn(&SongList, &mut App)) -> OnC
 pub fn play_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
     let list = songs.map(|songs| songs.read(cx));
     let (label, icon) = if list.is_some_and(|list| list.is_playing(cx)) {
-        ("暂停", IconName::PauseFilled)
+        (text::common::pause(), IconName::PauseFilled)
     } else {
-        ("播放全部", IconName::PlayFilled)
+        (text::common::play_all(), IconName::PlayFilled)
     };
     Button::new("play-all", label)
         .icon(icon)
@@ -175,7 +176,7 @@ pub fn play_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
 }
 
 pub fn shuffle_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
-    Button::new("shuffle-all", "随机播放")
+    Button::new("shuffle-all", text::common::shuffle())
         .icon(IconName::Shuffle)
         .disabled(songs.is_none_or(|songs| songs.read(cx).is_empty()))
         .on_click(acting(songs, SongList::play_shuffled))
@@ -184,7 +185,7 @@ pub fn shuffle_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
 /// `pick` turns to the list first, if the page has other tabs.
 pub fn pick_button(pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> IconButton {
     IconButton::new("pick", IconName::ListChecks)
-        .tooltip("多选")
+        .tooltip(text::common::select_many())
         .on_click(pick)
 }
 

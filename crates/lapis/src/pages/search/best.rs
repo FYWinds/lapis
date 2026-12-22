@@ -13,6 +13,7 @@ use lapis_ui::{
 
 use crate::shell::account::{self, Act};
 use crate::shell::navigator;
+use crate::text;
 use crate::things::cards;
 use crate::things::song_marks::names;
 use crate::things::{self, Thing};
@@ -40,9 +41,9 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
         BestMatch::Artist(artist) => {
             let details = match artist.album_count {
                 0 => String::new(),
-                count => format!("{} 张专辑", thousands(count as usize)),
+                count => text::search::albums_of_artist(thousands(count as usize)),
             };
-            ("歌手".into(), details)
+            (text::common::artist().into(), details)
         }
         BestMatch::Album(album) => {
             let year = album.released_at.map(|at| Calendar::now().day(at).year());
@@ -59,13 +60,14 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
             let owner = playlist.owner.as_ref().map(|owner| owner.name.to_string());
             let songs = playlist
                 .song_count
-                .map(|count| format!("{} 首", thousands(count as usize)));
-            let plays = format!("播放 {} 次", count(playlist.play_count));
-            ("歌单".into(), join([owner, songs, Some(plays)]))
+                .map(|count| text::common::songs(thousands(count as usize)));
+            let plays = text::common::plays(count(playlist.play_count));
+            let details = join([owner, songs, Some(plays)]);
+            (text::common::playlist().into(), details)
         }
         BestMatch::Podcast(podcast) => {
-            let details = format!("{} 期", thousands(podcast.episode_count as usize));
-            ("播客".into(), details)
+            let details = text::common::episodes(thousands(podcast.episode_count as usize));
+            (text::common::podcast().into(), details)
         }
     }
 }
@@ -82,9 +84,9 @@ fn keep(thing: &Thing, cx: &App) -> Option<Button> {
     let (act, label) = things::keep_words(thing, is_kept);
     let (label, icon) = match (is_kept, act) {
         (false, _) => (label, IconName::Plus),
-        (true, Act::Follow) => ("已关注", IconName::Check),
-        (true, Act::Subscribe) => ("已订阅", IconName::Check),
-        (true, _) => ("已收藏", IconName::Check),
+        (true, Act::Follow) => (text::search::followed(), IconName::Check),
+        (true, Act::Subscribe) => (text::search::subscribed(), IconName::Check),
+        (true, _) => (text::common::saved(), IconName::Check),
     };
     let thing = thing.clone();
     let button = Button::new("best-keep", label)
@@ -111,9 +113,9 @@ pub fn card(
     let is_artist = matches!(best, BestMatch::Artist(_));
     let is_playing = kind.playing(cx) == Some(true);
     let (label, icon) = match (is_playing, is_artist) {
-        (true, _) => ("暂停", IconName::PauseFilled),
-        (false, true) => ("播放热门", IconName::PlayFilled),
-        (false, false) => ("播放", IconName::PlayFilled),
+        (true, _) => (text::common::pause(), IconName::PauseFilled),
+        (false, true) => (text::search::play_popular(), IconName::PlayFilled),
+        (false, false) => (text::common::play(), IconName::PlayFilled),
     };
     let keep = keep(&thing, cx);
     let played = thing.clone();

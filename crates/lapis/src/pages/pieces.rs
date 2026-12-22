@@ -13,6 +13,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::app::network::Back;
 use crate::data::asked::or_kept;
 use crate::services::services;
+use crate::text;
 
 type Ask<T> = Rc<dyn Fn(Option<Cursor>, &App) -> Answer<Page<T>>>;
 
@@ -301,16 +302,16 @@ pub fn at_end<T: 'static>(
 
 /// What stands under a list whose next piece could not be had.
 pub fn rest_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    end_failed("后面的没能加载出来", again)
+    end_failed(text::pages::rest_not_loaded(), again)
 }
 
 /// The same under one that is from last time.
 pub fn renewal_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    end_failed("没能刷新，这里是上次的内容", again)
+    end_failed(text::pages::not_renewed(), again)
 }
 
 fn end_failed(text: &'static str, again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    let again = Button::new("next-piece", "再试一次")
+    let again = Button::new("next-piece", text::common::try_again())
         .small()
         .on_click(move |_, window, cx| again(window, cx));
     let failed = Message::new(IconName::CircleAlert, text);
@@ -351,10 +352,12 @@ pub fn end_row<T: 'static>(
         let loading = line
             .text_color(theme.text_secondary)
             .child(Spinner::new(px(14.), theme.text_secondary))
-            .child("正在加载");
+            .child(text::common::loading());
         return Some(end().child(loading));
     }
-    let all = line.text_color(theme.text_tertiary).child("没有更多了");
+    let all = line
+        .text_color(theme.text_tertiary)
+        .child(text::common::no_more());
     (state.items.len() > FEW).then(|| end().child(all))
 }
 

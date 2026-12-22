@@ -8,6 +8,7 @@ use gpui::{AnyElement, App, Div, Entity, SharedString, Window, div, prelude::*, 
 use lapis_ui::{Button, IconName, Message, Section, metrics, motion};
 
 use crate::data::asked::Asked;
+use crate::text;
 
 /// How long an answer somebody waited for takes to come up, and from how far
 /// below.
@@ -94,10 +95,10 @@ pub fn rise(body: Div, came: Option<Instant>, window: &mut Window, cx: &App) -> 
 
 /// One line in place of what could not be had.
 pub fn failed(name: &str, id: &'static str, retry: impl Fn(&mut App) + 'static) -> Message {
-    Message::new(IconName::CircleAlert, format!("{name}没能加载出来"))
+    Message::new(IconName::CircleAlert, text::pages::part_not_loaded(name))
         .line()
         .action(
-            Button::new((id, 0_usize), "重试")
+            Button::new((id, 0_usize), text::common::retry())
                 .icon(IconName::RotateCw)
                 .on_click(move |_, _, cx| retry(cx)),
         )

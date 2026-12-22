@@ -11,6 +11,7 @@ use lapis_ui::{ActiveTheme, BarButton, FadingEnd, IconName, Message, format, for
 
 use super::{Body, Comments};
 use crate::services::services;
+use crate::text;
 
 /// Where a pane is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +114,7 @@ impl Comments {
                 .child(if is_sheet {
                     format::count(self.count)
                 } else {
-                    format!("共 {} 条", thousands(self.count as usize))
+                    text::comments::total(thousands(self.count as usize))
                 })
         });
         let head = div().flex_none().flex().items_center().gap(px(8.));
@@ -127,7 +128,7 @@ impl Comments {
                     div()
                         .text_size(theme.text_emphasis)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("评论"),
+                        .child(text::common::comments()),
                 )
         } else {
             head.min_h(px(40.))
@@ -141,7 +142,7 @@ impl Comments {
             .children(orders)
             .children(close.map(|close| {
                 BarButton::new("close-comments", IconName::X)
-                    .tooltip("关闭")
+                    .tooltip(text::common::close())
                     .act(move |window, cx| {
                         close(window, cx);
                         None
@@ -163,8 +164,8 @@ impl Comments {
         let body = match self.thread {
             Some(_) => self.body(window, cx),
             None => Body::Note(
-                Message::new(IconName::MessageCircle, "这首歌没有评论")
-                    .text("它只在这台电脑上，没有和曲库里的歌对上"),
+                Message::new(IconName::MessageCircle, text::comments::not_possible())
+                    .text(text::comments::not_possible_hint()),
             ),
         };
         let is_loaded = matches!(body, Body::List(_));

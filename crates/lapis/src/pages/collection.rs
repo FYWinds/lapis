@@ -915,7 +915,7 @@ impl Render for CollectionPage {
                 .child(self.tabs(has_tools, cx))
                 .child(body)
         } else {
-            frame.child(common::signed_out(common::SYNCED))
+            frame.child(common::signed_out(common::synced()))
         };
         ComponentUse::new(&META).tag(page)
     }

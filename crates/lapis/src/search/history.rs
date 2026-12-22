@@ -6,7 +6,7 @@ use lapis_store::{PastSearch, Reply};
 use lapis_ui::{IconName, Toast, toast};
 
 use crate::services::services;
-use crate::words;
+use crate::{text, words};
 
 pub struct History {
     /// The latest first. `None` until they are read.
@@ -76,8 +76,8 @@ impl History {
             past.retain(|it| it.words != gone.words);
         }
         let removed = services(cx).engine.profile().remove_search(&gone.words);
-        let said = format!("已删除「{}」", gone.words);
-        self.told(removed, "没能删除", said, vec![gone], cx);
+        let said = text::search::deleted(&gone.words);
+        self.told(removed, text::search::not_deleted(), said, vec![gone], cx);
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -85,7 +85,8 @@ impl History {
             return;
         };
         let cleared = services(cx).engine.profile().clear_searches();
-        self.told(cleared, "没能清空", "已清空搜索历史".into(), gone, cx);
+        let said = text::search::cleared().into();
+        self.told(cleared, text::search::not_cleared(), said, gone, cx);
     }
 
     /// Says that they are gone once they are, with the way back.
@@ -103,7 +104,7 @@ impl History {
             }
             let this = cx.weak_entity();
             let said = Toast::new(said).icon(IconName::Trash);
-            let said = said.action("撤销", move |_, cx| {
+            let said = said.action(text::common::undo(), move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.restore(gone.clone(), cx));
             });
             toast(cx, said);
@@ -114,7 +115,7 @@ impl History {
         let restored = services(cx).engine.profile().restore_searches(gone);
         self.once(restored, cx, |restored, cx| {
             if let Err(error) = restored {
-                toast(cx, words::failed("没能撤销", &error));
+                toast(cx, words::failed(text::common::not_undone(), &error));
             }
         });
     }

@@ -37,6 +37,7 @@ use crate::search::{self, Term};
 use crate::services::services;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
+use crate::text;
 
 static META: ComponentMeta = component_meta!("SearchPage");
 
@@ -60,23 +61,47 @@ enum Tab {
     Users,
 }
 
-const TABS: [(Tab, &str, &str); 9] = [
-    (Tab::All, "综合", ""),
-    (Tab::Songs, "歌曲", "首"),
-    (Tab::Playlists, "歌单", "个"),
-    (Tab::Albums, "专辑", "张"),
-    (Tab::Artists, "歌手", "位"),
-    (Tab::Podcasts, "播客", "个"),
-    (Tab::Episodes, "节目", "期"),
-    (Tab::Lyrics, "歌词", "首"),
-    (Tab::Users, "用户", "位"),
+const TABS: [Tab; 9] = [
+    Tab::All,
+    Tab::Songs,
+    Tab::Playlists,
+    Tab::Albums,
+    Tab::Artists,
+    Tab::Podcasts,
+    Tab::Episodes,
+    Tab::Lyrics,
+    Tab::Users,
 ];
 
 impl Tab {
-    /// Its name, and what one counts in it.
-    fn words(self) -> (&'static str, &'static str) {
-        let words = TABS.iter().find(|(tab, ..)| *tab == self);
-        words.map_or(("", ""), |(_, label, unit)| (*label, *unit))
+    fn name(self) -> &'static str {
+        match self {
+            Self::All => text::search::mixed(),
+            Self::Songs => text::common::song(),
+            Self::Playlists => text::common::playlist(),
+            Self::Albums => text::common::album(),
+            Self::Artists => text::common::artist(),
+            Self::Podcasts => text::common::podcast(),
+            Self::Episodes => text::common::episode(),
+            Self::Lyrics => text::search::lyrics(),
+            Self::Users => text::search::users(),
+        }
+    }
+
+    /// So many of what is in it, in words.
+    fn counted(self, total: u32) -> String {
+        let count = thousands(total as usize);
+        match self {
+            // These have no total.
+            Self::All | Self::Lyrics => count,
+            Self::Songs => text::common::songs(count),
+            Self::Playlists => text::search::playlist_count(count),
+            Self::Albums => text::search::album_count(count),
+            Self::Artists => text::search::artist_count(count),
+            Self::Podcasts => text::search::podcast_count(count),
+            Self::Episodes => text::common::episodes(count),
+            Self::Users => text::search::user_count(count),
+        }
     }
 
     fn of(kind: SearchKind) -> Self {
@@ -347,7 +372,7 @@ impl SearchPage {
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_narrow = page_width(window, cx) < px(NARROW);
         let row = Tabs::new("tabs", self.tab)
-            .items(TABS.map(|(tab, label, _)| (tab, label)))
+            .items(TABS.map(|tab| (tab, tab.name())))
             .divider(true)
             .tight(is_narrow)
             .on_change({
@@ -374,22 +399,21 @@ impl SearchPage {
         let total = total.filter(|total| *total > 0 && !is_narrow);
         let theme = cx.theme();
         let total = total.map(|total| {
-            let (_, unit) = self.tab.words();
             div()
                 .flex_none()
                 .whitespace_nowrap()
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
-                .child(format!("{} {unit}", thousands(total as usize)))
+                .child(self.tab.counted(total))
         });
         let list = found.song_list.songs().cloned();
         let play = list.filter(|_| self.tab == Tab::Songs).map(|list| {
             let playback = services(cx).playback.read(cx);
             let is_playing = playback.plays_list(&source(self.shown)) == Some(true);
             let (label, icon) = if is_playing {
-                ("暂停", IconName::PauseFilled)
+                (text::common::pause(), IconName::PauseFilled)
             } else {
-                ("播放全部", IconName::PlayFilled)
+                (text::common::play_all(), IconName::PlayFilled)
             };
             Button::new("play-found", label)
                 .small()
@@ -426,7 +450,7 @@ impl SearchPage {
                 .gap_x(px(12.))
                 .gap_y(px(2.))
                 .text_color(theme.text_secondary)
-                .child(format!("显示的是「{}」的结果", correction.words))
+                .child(text::search::corrected(&correction.words))
                 .child(
                     div()
                         .id("original")
@@ -436,7 +460,7 @@ impl SearchPage {
                         .border_b_1()
                         .border_color(theme.border_strong)
                         .on_click(move |_, _, cx| search::open(original.clone(), cx))
-                        .child(format!("仍然搜索「{}」", correction.original.words)),
+                        .child(text::search::corrected_original(&correction.original.words)),
                 ),
         )
     }

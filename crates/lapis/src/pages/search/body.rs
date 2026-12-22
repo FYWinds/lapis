@@ -12,7 +12,7 @@ use lapis_model::{
 };
 use lapis_ui::{
     ActiveTheme, Button, Card, CardGrid, CardShape, Chip, IconName, Message, Section, Shelf,
-    TrackColumn, TrackRow, TrackTable, format::thousands, metrics, page_width,
+    TrackColumn, TrackRow, TrackTable, metrics, page_width,
 };
 
 use super::super::common;
@@ -23,6 +23,7 @@ use super::{SONGS, SearchPage, Tab, best, source};
 use crate::search;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text;
 use crate::things::cards;
 use crate::things::episodes as podcast_episodes;
 use crate::things::people;
@@ -45,7 +46,7 @@ impl SearchPage {
         let retry = move |_: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.retry(cx));
         };
-        let gone = Message::new(IconName::Search, "没能加载出来");
+        let gone = Message::new(IconName::Search, text::common::not_loaded());
         common::trouble(error, gone, retry)
             .below(px(TABS_HEIGHT))
             .into_any_element()
@@ -95,7 +96,7 @@ impl SearchPage {
         };
         let top = all.best.as_ref().map(|best| {
             let best = best::card(best, is_beside, window, cx);
-            let best = Section::new("best", "最匹配").child(best);
+            let best = Section::new("best", text::search::best()).child(best);
             let songs = has_songs.then(|| songs(cx)).flatten();
             if is_beside {
                 div()
@@ -158,10 +159,10 @@ impl SearchPage {
         all: &SearchOverview,
         cx: &mut Context<Self>,
     ) -> Section {
-        let (label, unit) = tab.words();
+        let label = tab.name();
         let more = match tab.total(all) {
-            Some(total) => format!("全部 {} {unit}", thousands(total as usize)),
-            None => "查看全部".into(),
+            Some(total) => text::search::all_of_kind(tab.counted(total)),
+            None => text::common::see_all().into(),
         };
         let this = cx.entity();
         Section::new(label, label).more(more, move |_, cx| {
@@ -182,7 +183,7 @@ impl SearchPage {
             return None;
         }
         let shape = shape(tab);
-        let shelf = Shelf::new(tab.words().0, items.len(), move |at, width, window, cx| {
+        let shelf = Shelf::new(tab.name(), items.len(), move |at, width, window, cx| {
             card(&items[at], width, window, cx)
         });
         Some(self.section(tab, all, cx).child(shelf.shape(shape)))
@@ -219,14 +220,16 @@ impl SearchPage {
             Some(correction) => correction.words.clone(),
             None => self.shown.words(),
         };
-        let (label, _) = self.tab.words();
+        let title = text::search::none_of_kind(words, self.tab.name());
         let this = cx.entity();
-        Message::new(IconName::Search, format!("没有和「{words}」有关的{label}"))
-            .text("别的类别里有")
+        Message::new(IconName::Search, title)
+            .text(text::search::none_of_kind_hint())
             .action(
-                Button::new("to-all", "看综合结果").on_click(move |_, _, cx| {
-                    this.update(cx, |this, cx| this.turn_to(Tab::All, cx));
-                }),
+                Button::new("to-all", text::search::none_of_kind_see_mixed()).on_click(
+                    move |_, _, cx| {
+                        this.update(cx, |this, cx| this.turn_to(Tab::All, cx));
+                    },
+                ),
             )
             .below(px(TABS_HEIGHT))
     }
@@ -248,7 +251,7 @@ impl SearchPage {
                 .gap(px(12.))
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
-                .child("大家在搜")
+                .child(text::search::nothing_popular())
                 .child(
                     div()
                         .max_w(px(520.))
@@ -262,11 +265,11 @@ impl SearchPage {
         // Both together stand in the middle.
         let bars = metrics::TOP_BAR + metrics::BAR_ROOM + 24.;
         let height = window.viewport_size().height - px(bars + TABS_HEIGHT);
-        let title = format!("没有找到「{}」", self.shown.words());
+        let title = text::search::nothing(self.shown.words());
         let message = Message::new(IconName::Search, title)
-            .text("看看有没有错字，或者换个短一点的词")
+            .text(text::search::nothing_hint())
             .action(
-                Button::new("to-local", "去本地与下载里找")
+                Button::new("to-local", text::search::in_local())
                     .icon(IconName::HardDrive)
                     .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
             );
@@ -297,9 +300,10 @@ impl SearchPage {
         match self.tab {
             Tab::All => {
                 let is_beside = page_width(window, cx) >= px(BESIDE);
-                let best = Section::new("best", "最匹配").child(best::pending(is_beside, cx));
+                let best =
+                    Section::new("best", text::search::best()).child(best::pending(is_beside, cx));
                 let songs = table(SONGS, vec![Cover, Title, Album, Duration]).headless();
-                let songs = Section::new("songs", "歌曲").child(songs);
+                let songs = Section::new("songs", text::common::song()).child(songs);
                 let top = if is_beside {
                     div()
                         .flex()
@@ -315,7 +319,8 @@ impl SearchPage {
                 } else {
                     div().child(best).child(songs)
                 };
-                let playlists = Section::new("playlists", "歌单").child(shelf(CardShape::Square));
+                let playlists = Section::new("playlists", text::common::playlist())
+                    .child(shelf(CardShape::Square));
                 div().child(top).child(playlists)
             }
             Tab::Songs => {
@@ -325,7 +330,7 @@ impl SearchPage {
             Tab::Lyrics => div().child(table(12, vec![Cover, Title, Artists, Duration])),
             Tab::Episodes => {
                 let table = table(12, vec![Cover, Title, Plays, Published, Duration]);
-                div().child(table.labels([(Title, "节目".into())]))
+                div().child(table.labels([(Title, text::common::episode().into())]))
             }
             Tab::Users => div().child(CardGrid::new(people::SHAPE, 12, |at, width, _, _| {
                 people::pending(people::Among::Found, width, at).into_any_element()
@@ -408,7 +413,7 @@ fn podcast_card(
     if podcast.fee == PodcastFee::Free {
         card.into_any_element()
     } else {
-        card.badge("付费").into_any_element()
+        card.badge(text::common::paid()).into_any_element()
     }
 }
 
