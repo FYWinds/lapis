@@ -881,8 +881,11 @@ impl Mini {
         is_done
     }
 
-    fn button_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn button_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.put_down(window, cx) {
+            let scale = window.scale_factor();
+            let at = self.handle.on_desktop(event.position, scale);
+            self.set_over(contains(self.on_desktop(window, cx), at), cx);
             // The click that ends it is not one on what is below.
             cx.stop_propagation();
         }

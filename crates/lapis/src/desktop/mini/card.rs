@@ -47,6 +47,8 @@ const HOLD: f32 = 5.;
 const CORNER: f32 = 14.;
 /// The seek line and the buttons on the cover.
 const MORE: f32 = 87.;
+/// The name and the artist there, with the room below them.
+const WORDS: f32 = 58.;
 
 /// What plays, for one picture of the card.
 struct About {
@@ -495,7 +497,6 @@ impl Mini {
         div()
             .size_full()
             .relative()
-            .when(!is_wide && awake >= 1., |strip| strip)
             .children((is_wide || awake < 1.).then_some(rest))
             .children(buttons)
             .children(edge)
@@ -509,12 +510,17 @@ impl Mini {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        // From where on it is fog, as a share of the height.
-        let from = match (awake > 0., about.trouble.is_some()) {
-            (true, _) if self.is_awake(window, cx) => 0.18,
-            (_, true) => 0.38,
-            _ => 0.58,
+        // From where on it is fog, as a share of the height. A small card has
+        // its words further up than that.
+        let is_awake = self.is_awake(window, cx);
+        let has_failed = about.trouble.is_some();
+        let from = match (is_awake, has_failed) {
+            (true, _) => 0.18,
+            (false, true) => 0.38,
+            (false, false) => 0.58,
         };
+        let words = WORDS + MORE * amount(is_awake) + 36. * amount(has_failed);
+        let from = (1. - words / height - 0.22).clamp(0., from);
         let rise = Transition::new(motion::paced(Duration::from_millis(300)))
             .easing(motion::EMPHASIZED_OUT);
         let from = transition("mini-fog", from, rise.clone(), window, cx);
@@ -529,7 +535,7 @@ impl Mini {
         // Comes up with the fog, for the words that do.
         let dark = linear_gradient(
             180.,
-            linear_color_stop(black().opacity(0.), 0.75 * from - 0.135),
+            linear_color_stop(black().opacity(0.), (0.75 * from - 0.135).max(0.)),
             linear_color_stop(black().opacity(depth), 0.7 * from + 0.374),
         );
         let fog = ground.now().map(|paper| {
@@ -543,13 +549,7 @@ impl Mini {
             )
         });
         let words = self.words(about, cx.theme().text_emphasis, window, cx);
-        let risen = transition(
-            "mini-more",
-            amount(self.is_awake(window, cx)),
-            rise,
-            window,
-            cx,
-        );
+        let risen = transition("mini-more", amount(is_awake), rise, window, cx);
         let more = (risen > 0.).then(|| {
             let first = self.like("cover-like", about, 32., 18., cx);
             let transport = self.transport("mini-cover", first.into_any_element(), about, cx);
@@ -607,7 +607,7 @@ impl Mini {
             return line.child("你加到队列里的");
         }
         match now::source(queue) {
-            Some((kind, name, _)) if kind.is_empty() => line.child(name),
+            Some(("", name, _)) => line.child(name),
             Some((kind, name, _)) => line.child(format!("来自{kind}")).child(
                 div()
                     .min_w_0()
