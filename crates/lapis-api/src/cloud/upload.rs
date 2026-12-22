@@ -43,10 +43,10 @@ use crate::{
     transport::{Reply, Request, receive},
 };
 
-/// The service's own client asks both without encryption. That would show the
-/// sign-in to everybody on the way.
-const MAIN_HOST: &str = "https://music.163.com";
-const UPLOAD_HOST: &str = "https://musicupload.netease.com";
+/// The service's own client goes through a second host for most of this, and
+/// without encryption: that shows the sign-in to everybody on the way. The
+/// second host has no certificate of its own; this one answers the same.
+const HOST: &str = "https://music.163.com";
 
 /// They know which hosts of the service's own storage are up.
 const BALANCERS: [&str; 4] = [
@@ -306,7 +306,7 @@ impl Client {
         let checked = self
             .ask_uploads(
                 epoch,
-                MAIN_HOST,
+                HOST,
                 "/api/cloud/upload/check",
                 json!({
                     "bitrate": kbps,
@@ -562,12 +562,10 @@ impl Client {
         }
         let path = "/api/whale/token/alloc";
         let mut reply = self
-            .send_uploads(epoch, UPLOAD_HOST, path, None, form.clone())
+            .send_uploads(epoch, HOST, path, None, form.clone())
             .await;
         if is_worth_repeating(&reply) {
-            reply = self
-                .send_uploads(epoch, UPLOAD_HOST, path, None, form)
-                .await;
+            reply = self.send_uploads(epoch, HOST, path, None, form).await;
         }
         Ok(reply?.accept_change(&[])?.read::<SlotReply>()?.data)
     }
@@ -638,11 +636,9 @@ impl Client {
             "type": kind,
         });
         let path = "/api/nos/token/alloc";
-        let mut reply = self
-            .ask_uploads(epoch, UPLOAD_HOST, path, wanted.clone())
-            .await;
+        let mut reply = self.ask_uploads(epoch, HOST, path, wanted.clone()).await;
         if is_worth_repeating(&reply) {
-            reply = self.ask_uploads(epoch, UPLOAD_HOST, path, wanted).await;
+            reply = self.ask_uploads(epoch, HOST, path, wanted).await;
         }
         let slot = reply?.accept_change(&[])?.read::<SmallSlotReply>()?.result;
         let hosts = self.storage_hosts(&slot.bucket).await?;
@@ -670,7 +666,7 @@ impl Client {
         entry: Value,
     ) -> Result<(SongId, Option<Duration>)> {
         let mut answer = self
-            .ask_uploads(epoch, UPLOAD_HOST, "/api/upload/cloud/info/v2", entry)
+            .ask_uploads(epoch, HOST, "/api/upload/cloud/info/v2", entry)
             .await?;
         let entered = answer.read::<EnteredReply>();
         if answer.code == 409

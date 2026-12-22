@@ -26,9 +26,9 @@ const LIST: &str = "/api/v1/cloud/get";
 const STATUS: &str = "/api/v1/cloud/music/status";
 const PUBLISH: &str = "/api/cloud/pub/v2";
 const CHECK: &str = "/https/music.163.com/eapi/cloud/upload/check";
-const LEAVE: &str = "/https/musicupload.netease.com/api/whale/token/alloc";
-const SMALL_LEAVE: &str = "/https/musicupload.netease.com/eapi/nos/token/alloc";
-const ENTER: &str = "/https/musicupload.netease.com/eapi/upload/cloud/info/v2";
+const LEAVE: &str = "/https/music.163.com/api/whale/token/alloc";
+const SMALL_LEAVE: &str = "/https/music.163.com/eapi/nos/token/alloc";
+const ENTER: &str = "/https/music.163.com/eapi/upload/cloud/info/v2";
 const PIECES: &str = "/http/storage.example/bucket/dir%2Fkey";
 const PARTS: &str = "/https/bucket.oss.example/dir/key";
 

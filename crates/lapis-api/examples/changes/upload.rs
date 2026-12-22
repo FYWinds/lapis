@@ -34,10 +34,10 @@ pub const STEPS: [Step; 4] = [
         requests: &[
             "read   /api/pc/version",
             "read   /api/v1/cloud/get            (first page)",
-            "CHANGE /api/cloud/upload/check      on music.163.com",
-            "CHANGE /api/whale/token/alloc       on musicupload.netease.com",
+            "CHANGE /api/cloud/upload/check",
+            "CHANGE /api/whale/token/alloc",
             "CHANGE the file itself              to the storage named there; not kept apart",
-            "CHANGE /api/upload/cloud/info/v2    on musicupload.netease.com",
+            "CHANGE /api/upload/cloud/info/v2",
             "read   /api/v1/cloud/music/status   until it is ready",
             "CHANGE /api/cloud/pub/v2",
             FILES,
