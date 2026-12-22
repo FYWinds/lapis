@@ -29,7 +29,7 @@ use super::{
     transfer::{self, SPARE, digest},
 };
 use crate::{
-    Failure, Progress, paths,
+    Failure, Progress, paths, text,
     transfers::{Meter, Reason as _},
     worker::Hub as _,
 };
@@ -747,12 +747,7 @@ fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>)
         }
         to.sync_all()?;
         drop(to);
-        let expected: String = hash
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if digest(temporary)? != expected {
+        if digest(temporary)? != text::hex(&hash.finalize()) {
             let detail = "the copy is not like the file";
             return Err(Failure::new(FailureKind::Damaged, detail));
         }
