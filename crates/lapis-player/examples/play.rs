@@ -29,7 +29,7 @@ use lapis_model::{
     Playlist, PlaylistId, PlaylistKind, Quality, Result, Roamed, Scene, Song, SongId, Track,
 };
 use lapis_player::{
-    CacheConfig, Config, Player, Settings,
+    CacheConfig, Config, Listener, Player, Settings,
     queue::{Candidate, Queue, Source},
 };
 
@@ -111,11 +111,15 @@ fn run(options: &Options) -> Outcome<()> {
         api: open(options)?,
         report: options.report,
     });
-    if ask(backend.pass(Api::account))?.is_none() {
+    let Some(account) = ask(backend.pass(Api::account))? else {
         return Err("There is no session. Sign in with the console of lapis-api first.".into());
-    }
+    };
     let config = Config {
         backend: backend.clone(),
+        listener: Some(Listener {
+            user: account.user.id,
+            membership: account.membership,
+        }),
         cache: options
             .cache
             .then(|| CacheConfig::new(options.data.join("audio"))),

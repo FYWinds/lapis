@@ -17,11 +17,12 @@ pub mod queue;
 #[cfg(test)]
 mod testing;
 
-pub use cache::CacheConfig;
+pub use cache::{CacheConfig, Listener};
 pub use fetch::Stream;
 pub use lapis_audio::{
     BAND_FREQUENCIES, BANDS, ByteSource, Curve, Device, DeviceId, Equalizer, FileSource, Host,
     MAX_BAND_GAIN, MAX_CROSSFADE, OutputError, Part,
 };
+pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
-pub use player::{Config, Fade, Player, Position, Setback, SetbackKind, Settings, Snapshot, Watch};
+pub use player::{Config, Fade, Player, Position, Setback, SetbackKind, Settings, Snapshot};

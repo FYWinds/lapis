@@ -15,7 +15,12 @@ use lapis_model::{
     AudioRequest, Error, ErrorKind, Media, MediaRequest, Playback, Purpose, Result, Scene,
 };
 
-use crate::{cache::Entry, clock::Clock, data::Data, fetch::Recent};
+use crate::{
+    cache::Entry,
+    clock::Clock,
+    data::Data,
+    fetch::{Question, Recent},
+};
 
 /// A reader this far ahead gets there sooner by waiting than by asking again.
 const SOON: u64 = 256 * 1024;
@@ -266,7 +271,7 @@ pub(crate) struct Loader {
     pub recent: Arc<Recent>,
     pub media: Media,
     /// What `media` is the answer to.
-    pub request: MediaRequest,
+    pub question: Question,
     pub duration: Duration,
     /// When new addresses were asked for.
     pub refreshes: Vec<Instant>,
@@ -374,7 +379,7 @@ impl Loader {
         }
         let answer = self.backend.media(MediaRequest {
             scene: Scene::Elsewhere,
-            ..self.request
+            ..self.question.request
         });
         let Some(media) = unless(self.clock.sleep(REFRESH_WAIT), answer).await else {
             return refused("no new address came in time");
@@ -384,7 +389,7 @@ impl Loader {
             return refused("the new address is for another file");
         }
         self.media = media;
-        self.recent.put(self.request, &self.media, now);
+        self.recent.put(self.question, &self.media, now);
         Ok(())
     }
 }
@@ -409,7 +414,8 @@ mod tests {
 
     #[test]
     fn a_slow_reader_does_not_end_the_transfer_that_feeds_it() {
-        let download = Download::new(1 << 20, Data::memory(1 << 20));
+        let data = Data::memory(1 << 20).expect("it is small");
+        let download = Download::new(1 << 20, data);
         let mut cx = Context::from_waker(Waker::noop());
         let mut buf = [0; 100];
         assert!(download.poll_read_at(&mut cx, 0, &mut buf).is_pending());

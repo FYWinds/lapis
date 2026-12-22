@@ -13,47 +13,69 @@ use lapis_model::{
 };
 
 use crate::{
-    LocalFiles,
-    cache::{Cache, Entry, Hit, Meta, length},
+    Listener, LocalFiles,
+    cache::{Asked, Cache, Entry, Hit, Meta, length},
     clock::Clock,
     data::Data,
-    download::{Download, Loader},
+    download::{Download, Loader, storage},
 };
 
 /// How many answers are remembered.
 const RECENT: usize = 6;
 /// The service gives the gain that brings a song to this loudness, in LUFS.
 const GAIN_REFERENCE: f32 = -18.0;
+/// Far more than any song or episode has, in bytes. A larger size is a mistake
+/// of the service, and must not fill up the disk.
+const LARGEST: u64 = 2 << 30;
 
 /// The latest answers of the service, for as long as their addresses work.
 #[derive(Default)]
 pub(crate) struct Recent(Mutex<VecDeque<Answered>>);
 
+/// What the service is asked, and for whom.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Question {
+    pub request: MediaRequest,
+    pub by: Option<Listener>,
+}
+
+impl Question {
+    fn is_same(&self, other: &Self) -> bool {
+        let key = |of: &Self| (of.request.track, of.request.quality, of.by);
+        key(self) == key(other)
+    }
+
+    fn asked(&self, now: i64) -> Asked {
+        Asked {
+            by: self.by,
+            quality: self.request.quality,
+            at: now,
+        }
+    }
+}
+
 struct Answered {
-    track: Track,
-    asked: Quality,
+    question: Question,
     media: Media,
     at: Instant,
 }
 
 impl Recent {
-    pub fn get(&self, request: MediaRequest, now: Instant) -> Option<Media> {
+    pub fn get(&self, question: &Question, now: Instant) -> Option<Media> {
         let recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let fits = |answered: &&Answered| {
-            (answered.track, answered.asked) == (request.track, request.quality)
+            answered.question.is_same(question)
                 && now.duration_since(answered.at) < answered.media.valid_for
         };
         recent.iter().find(fits).map(|found| found.media.clone())
     }
 
-    pub fn put(&self, request: MediaRequest, media: &Media, now: Instant) {
+    pub fn put(&self, question: Question, media: &Media, now: Instant) {
         let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (track, asked) = (request.track, request.quality);
-        recent.retain(|old| (old.track, old.asked) != (track, asked));
+        recent.retain(|old| !old.question.is_same(&question));
         recent.truncate(RECENT - 1);
         recent.push_front(Answered {
-            track,
-            asked,
+            question,
             media: media.clone(),
             at: now,
         });
@@ -175,11 +197,12 @@ impl Fetcher {
     /// that turned out not to play.
     pub async fn open(
         &self,
-        request: MediaRequest,
+        question: Question,
         duration: Option<Duration>,
         bad: Option<Arc<Entry>>,
     ) -> Result<(Sound, Option<Loader>)> {
         let now = self.clock.wall();
+        let Question { request, by } = question;
         let MediaRequest { track, quality, .. } = request;
         if let Some(bad) = bad {
             self.disk(move |cache| {
@@ -192,28 +215,33 @@ impl Fetcher {
             return Ok((self.file(id).await?, None));
         }
 
-        let media = match self.recent.get(request, self.clock.now()) {
+        let media = match self.recent.get(&question, self.clock.now()) {
             Some(media) => media,
             None => {
-                let found = self.disk(move |cache| cache.find(track, quality, now));
+                let found = self.disk(move |cache| cache.find(track, quality, by, now));
                 if let Some(hit) = found.await {
                     return Ok((Sound::cached(hit), None));
                 }
                 match self.backend.media(request).await {
+                    Ok(media) if media.size > LARGEST => {
+                        let error = format!("an audio file of {} bytes", media.size);
+                        return Err(Error::new(ErrorKind::Protocol, error));
+                    }
                     Ok(media) => {
-                        self.recent.put(request, &media, self.clock.now());
+                        self.recent.put(question, &media, self.clock.now());
                         media
                     }
                     Err(error) if error.kind == ErrorKind::Offline => {
-                        let hit = self.disk(move |cache| cache.find_any(track)).await;
+                        let hit = self.disk(move |cache| cache.find_any(track, by)).await;
                         return hit.map(|hit| (Sound::cached(hit), None)).ok_or(error);
                     }
                     Err(error) => return Err(error),
                 }
             }
         };
-        if let Some(meta) = Meta::new(&media, quality, now)
-            && let Some(hit) = self.disk(move |cache| cache.find_same(&meta)).await
+        let asked = question.asked(now);
+        if let Some(meta) = Meta::new(&media)
+            && let Some(hit) = self.disk(move |cache| cache.find_same(&meta, asked)).await
         {
             return Ok((Sound::cached(hit), None));
         }
@@ -224,7 +252,8 @@ impl Fetcher {
             Some(cache) => cache.part(size),
             None => Data::memory(size),
         });
-        let download = Download::new(size, data.await);
+        let data = data.await.map_err(|error| storage(&error))?;
+        let download = Download::new(size, data);
         let sound = Sound {
             stream: Stream {
                 quality: media.quality,
@@ -249,7 +278,7 @@ impl Fetcher {
             recent: self.recent.clone(),
             duration: plays.or(length(size, media.bitrate)).unwrap_or_default(),
             media,
-            request,
+            question,
             refreshes: Vec::new(),
         };
         Ok((sound, Some(loader)))
@@ -261,12 +290,13 @@ impl Fetcher {
     }
 
     /// Puts a complete download into the cache.
-    pub async fn keep(&self, download: Arc<Download>, media: Media, asked: Quality) {
-        let meta = Meta::new(&media, asked, self.clock.wall());
+    pub async fn keep(&self, download: Arc<Download>, media: Media, question: Question) {
+        let meta = Meta::new(&media);
         let (Some(cache), Some(meta)) = (self.cache.clone(), meta) else {
             return;
         };
-        unblock(move || match cache.keep(&download.data, meta) {
+        let asked = question.asked(self.clock.wall());
+        unblock(move || match cache.keep(&download.data, meta, asked) {
             Ok(Some(entry)) => {
                 let _ = download.kept.set(entry);
             }

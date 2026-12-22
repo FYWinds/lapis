@@ -19,7 +19,8 @@ use std::{
 };
 
 use lapis_audio::FileSource;
-use lapis_model::{Media, Quality, Track};
+use lapis_disk::replace;
+use lapis_model::{Media, Membership, Quality, Track, UserId};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
@@ -47,14 +48,33 @@ impl CacheConfig {
     }
 }
 
+/// Who listens. What the service gives for a track, and whether it gives all of
+/// it, depends on that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listener {
+    pub user: UserId,
+    pub membership: Membership,
+}
+
+/// What a file was the answer to.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Asked {
+    pub by: Option<Listener>,
+    pub quality: Quality,
+    pub at: i64,
+}
+
+impl Asked {
+    fn is_recent(&self, now: i64) -> bool {
+        (0..BEST_FOR).contains(&now.saturating_sub(self.at))
+    }
+}
+
 /// What is known about a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Meta {
     pub track: Track,
     pub quality: Quality,
-    /// The highest quality that this file was the answer to, and when.
-    asked: Quality,
-    asked_at: i64,
     md5: Arc<str>,
     size: u64,
     pub bitrate: u32,
@@ -66,7 +86,7 @@ pub(crate) struct Meta {
 impl Meta {
     /// `None` for what must not be kept: an excerpt is not the song, and
     /// without a digest nobody can tell whether the file is right.
-    pub fn new(media: &Media, asked: Quality, now: i64) -> Option<Self> {
+    pub fn new(media: &Media) -> Option<Self> {
         let md5 = media.md5.clone().filter(|md5| {
             // It becomes part of a file name.
             md5.len() == 32 && md5.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -74,8 +94,6 @@ impl Meta {
         media.trial.is_none().then_some(Self {
             track: media.track,
             quality: media.quality,
-            asked,
-            asked_at: now,
             md5,
             size: media.size,
             bitrate: media.bitrate,
@@ -89,10 +107,10 @@ impl Meta {
         (self.track, self.quality, &self.md5) == (other.track, other.quality, &other.md5)
     }
 
-    /// Whether asking for this quality would lead to this file.
-    fn answers(&self, wanted: Quality, now: i64) -> bool {
-        let still = (0..BEST_FOR).contains(&now.saturating_sub(self.asked_at));
-        self.quality == wanted || still && (self.quality..=self.asked).contains(&wanted)
+    /// Whether asking would lead to this file, going by an earlier answer.
+    fn answers(&self, wanted: Quality, before: &Asked, now: i64) -> bool {
+        let still = before.is_recent(now);
+        self.quality == wanted || still && (self.quality..=before.quality).contains(&wanted)
     }
 
     fn stem(&self) -> String {
@@ -115,7 +133,41 @@ pub(crate) struct Entry {
 
 struct Slot {
     entry: Arc<Entry>,
+    /// The best question of each listener. What one was given is not there for
+    /// the others.
+    asked: Vec<Asked>,
     used: SystemTime,
+}
+
+/// What the small file says.
+#[derive(Serialize)]
+struct Note<'a> {
+    #[serde(flatten)]
+    meta: &'a Meta,
+    asked: &'a [Asked],
+}
+
+#[derive(Deserialize)]
+struct SavedNote {
+    #[serde(flatten)]
+    meta: Meta,
+    asked: Vec<Asked>,
+}
+
+impl Slot {
+    fn asked_by(&self, by: Option<Listener>) -> Option<&Asked> {
+        self.asked.iter().find(|asked| asked.by == by)
+    }
+
+    /// Notes that the file was the answer once more.
+    fn answer(&mut self, new: Asked) -> io::Result<()> {
+        match self.asked.iter_mut().find(|asked| asked.by == new.by) {
+            Some(old) if old.quality > new.quality && old.is_recent(new.at) => return Ok(()),
+            Some(old) => *old = new,
+            None => self.asked.push(new),
+        }
+        write_note(&self.entry, &self.asked)
+    }
 }
 
 pub(crate) struct Cache {
@@ -147,42 +199,45 @@ impl Cache {
     }
 
     /// The file that asking for a track in this quality would lead to.
-    pub fn find(&self, track: Track, quality: Quality, now: i64) -> Option<Hit> {
-        self.best(|meta| meta.track == track && meta.answers(quality, now))
+    pub fn find(
+        &self,
+        track: Track,
+        quality: Quality,
+        by: Option<Listener>,
+        now: i64,
+    ) -> Option<Hit> {
+        self.best(|slot| {
+            let meta = &slot.entry.meta;
+            let before = slot.asked_by(by).filter(|_| meta.track == track);
+            before.is_some_and(|before| meta.answers(quality, before, now))
+        })
     }
 
-    /// Any file of a track, for when there is no asking.
-    pub fn find_any(&self, track: Track) -> Option<Hit> {
-        self.best(|meta| meta.track == track)
+    /// Any file of a track that this listener was given, for when there is no
+    /// asking.
+    pub fn find_any(&self, track: Track, by: Option<Listener>) -> Option<Hit> {
+        self.best(|slot| slot.entry.meta.track == track && slot.asked_by(by).is_some())
     }
 
-    /// Exactly this file. It is noted that it was the answer once more.
-    pub fn find_same(&self, wanted: &Meta) -> Option<Hit> {
+    /// Exactly this file, which is the answer to a question.
+    pub fn find_same(&self, wanted: &Meta, asked: Asked) -> Option<Hit> {
         self.with(|slots| {
             let at = slots
                 .iter()
                 .position(|slot| slot.entry.meta.is_same_file(wanted))?;
-            let old = &slots[at].entry;
-            // Whoever holds the old one would no longer keep the file here.
-            if wanted.asked >= old.meta.asked && Arc::strong_count(old) == 1 {
-                let entry = Entry {
-                    meta: wanted.clone(),
-                    path: old.path.clone(),
-                };
-                if write_meta(&entry).is_ok() {
-                    slots[at].entry = Arc::new(entry);
-                }
+            if let Err(error) = slots[at].answer(asked) {
+                log::warn!("an answer was not noted in the audio cache: {error}");
             }
             open(slots, at)
         })
     }
 
-    fn best(&self, fits: impl Fn(&Meta) -> bool) -> Option<Hit> {
+    fn best(&self, fits: impl Fn(&Slot) -> bool) -> Option<Hit> {
         self.with(|slots| {
             loop {
                 let fitting = slots.iter().enumerate();
                 let (at, _) = fitting
-                    .filter(|(_, slot)| fits(&slot.entry.meta))
+                    .filter(|(_, slot)| fits(slot))
                     .max_by_key(|(_, slot)| slot.entry.meta.quality)?;
                 // One that cannot be opened is gone from the list.
                 if let Some(hit) = open(slots, at) {
@@ -194,14 +249,14 @@ impl Cache {
 
     /// Room for a file that is about to be loaded. In memory if the disk has
     /// none.
-    pub fn part(&self, size: u64) -> Data {
+    pub fn part(&self, size: u64) -> io::Result<Data> {
         // Not before unfinished files were cleared away.
         self.prepare();
         // More than one player may use the same directory.
         static NUMBER: AtomicU64 = AtomicU64::new(0);
         let number = NUMBER.fetch_add(1, Ordering::Relaxed);
         let path = self.dir.join(format!("{}-{number}.part", process::id()));
-        Data::create(path, size).unwrap_or_else(|error| {
+        Data::create(path, size).or_else(|error| {
             log::warn!("no room in the audio cache: {error}");
             Data::memory(size)
         })
@@ -209,7 +264,7 @@ impl Cache {
 
     /// Takes a complete file in. `None` if it is not what it should be, or
     /// cannot be kept.
-    pub fn keep(&self, data: &Data, meta: Meta) -> io::Result<Option<Arc<Entry>>> {
+    pub fn keep(&self, data: &Data, meta: Meta, asked: Asked) -> io::Result<Option<Arc<Entry>>> {
         if meta.size > self.limit || !data.is_file() {
             return Ok(None);
         }
@@ -219,18 +274,21 @@ impl Cache {
         }
         data.sync()?;
         self.with(|slots| {
-            let same = |slot: &&Slot| slot.entry.meta.is_same_file(&meta);
-            if let Some(slot) = slots.iter().find(same) {
+            let same = |slot: &&mut Slot| slot.entry.meta.is_same_file(&meta);
+            if let Some(slot) = slots.iter_mut().find(same) {
+                slot.answer(asked)?;
                 return Ok(Some(slot.entry.clone()));
             }
             let path = self.dir.join(meta.stem()).with_extension("audio");
             let entry = Arc::new(Entry { meta, path });
-            write_meta(&entry)?;
+            let asked = vec![asked];
+            write_note(&entry, &asked)?;
             data.keep_as(&entry.path)?;
             let used = SystemTime::now();
             touch(&entry.path, used);
             slots.push(Slot {
                 entry: entry.clone(),
+                asked,
                 used,
             });
             self.evict(slots);
@@ -297,7 +355,11 @@ fn scan(dir: &Path) -> Vec<Slot> {
     let files = fs::read_dir(dir).into_iter().flatten().flatten();
     for path in files.map(|file| file.path()) {
         match path.extension().and_then(|extension| extension.to_str()) {
-            Some("part") => {
+            Some("part") if is_left_over(&path) => {
+                let _ = fs::remove_file(&path);
+            }
+            // Half of a small file.
+            Some("tmp") => {
                 let _ = fs::remove_file(&path);
             }
             Some("audio") => match read(&path) {
@@ -311,12 +373,20 @@ fn scan(dir: &Path) -> Vec<Slot> {
     slots
 }
 
+/// Whether nobody loads into it any more. Another process may.
+fn is_left_over(part: &Path) -> bool {
+    let file = OpenOptions::new().write(true).open(part);
+    file.is_ok_and(|file| file.try_lock().is_ok())
+}
+
 fn read(path: &Path) -> Option<Slot> {
-    let meta: Meta = serde_json::from_slice(&fs::read(path.with_extension("json")).ok()?).ok()?;
+    let note = fs::read(path.with_extension("json")).ok()?;
+    let SavedNote { meta, asked } = serde_json::from_slice(&note).ok()?;
     let file = fs::metadata(path).ok()?;
     let fits = file.len() == meta.size && path.file_stem()?.to_str()? == meta.stem();
     fits.then(|| Slot {
         used: file.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+        asked,
         entry: Arc::new(Entry {
             meta,
             path: path.to_owned(),
@@ -324,9 +394,10 @@ fn read(path: &Path) -> Option<Slot> {
     })
 }
 
-fn write_meta(entry: &Entry) -> io::Result<()> {
-    let json = serde_json::to_vec(&entry.meta)?;
-    fs::write(entry.path.with_extension("json"), json)
+fn write_note(entry: &Entry, asked: &[Asked]) -> io::Result<()> {
+    let meta = &entry.meta;
+    let json = serde_json::to_vec(&Note { meta, asked })?;
+    replace(entry.path.with_extension("json"), &json)
 }
 
 /// The audio file goes first: without the other one it would be removed at the
@@ -401,12 +472,18 @@ mod tests {
         Track::Song(SongId(id))
     }
 
-    fn put(cache: &Cache, song: u64, quality: Quality, asked: Quality) {
+    fn asked(quality: Quality, by: Option<Listener>) -> Asked {
+        let at = NOW;
+        Asked { by, quality, at }
+    }
+
+    fn put(cache: &Cache, song: u64, quality: Quality, wanted: Quality) {
         let file = [song as u8; 100];
-        let data = cache.part(100);
+        let data = cache.part(100).unwrap();
         data.write_at(0, &file).unwrap();
-        let meta = Meta::new(&media(song, quality, &file), asked, NOW).unwrap();
-        assert!(cache.keep(&data, meta).unwrap().is_some());
+        let meta = Meta::new(&media(song, quality, &file)).unwrap();
+        let kept = cache.keep(&data, meta, asked(wanted, None)).unwrap();
+        assert!(kept.is_some());
     }
 
     fn cache(dir: &tempfile::TempDir, limit: u64) -> Cache {
@@ -423,7 +500,7 @@ mod tests {
         let cache = cache(&dir, 1000);
         put(&cache, 1, ExHigh, HiRes);
         put(&cache, 2, ExHigh, ExHigh);
-        let finds = |id, quality, now| cache.find(song(id), quality, now).is_some();
+        let finds = |id, quality, now| cache.find(song(id), quality, None, now).is_some();
         assert!(finds(1, ExHigh, NOW) && finds(1, Lossless, NOW) && finds(1, HiRes, NOW));
         assert!(!finds(1, Higher, NOW) && !finds(1, JyMaster, NOW));
         assert!(finds(2, ExHigh, NOW) && !finds(2, Lossless, NOW));
@@ -432,8 +509,60 @@ mod tests {
         assert!(!finds(3, ExHigh, NOW));
 
         put(&cache, 1, Lossless, Lossless);
-        let best = cache.find_any(song(1)).unwrap();
+        let best = cache.find_any(song(1), None).unwrap();
         assert_eq!(best.entry.meta.quality, Lossless);
+    }
+
+    #[test]
+    fn what_one_listener_was_given_is_not_there_for_another() {
+        use Quality::{ExHigh, HiRes, Lossless};
+        let listener = |user, membership| {
+            let user = UserId(user);
+            Some(Listener { user, membership })
+        };
+        let free = listener(1, Membership::None);
+        let member = listener(1, Membership::Vip);
+        let other = listener(2, Membership::Vip);
+        let dir = tempfile::tempdir().unwrap();
+        let first = cache(&dir, 1000);
+        let file = [1; 100];
+        let data = first.part(100).unwrap();
+        data.write_at(0, &file).unwrap();
+        let meta = Meta::new(&media(1, ExHigh, &file)).unwrap();
+        let kept = first.keep(&data, meta.clone(), asked(Lossless, free));
+        assert!(kept.unwrap().is_some());
+        let playing = first.find(song(1), Lossless, free, NOW).unwrap();
+        for by in [member, other, None] {
+            assert!(first.find(song(1), ExHigh, by, NOW).is_none());
+            assert!(first.find_any(song(1), by).is_none());
+        }
+
+        // It need not be loaded again, even if it plays just now. A lesser
+        // question does not take away what is known from a better one.
+        assert!(first.find_same(&meta, asked(HiRes, other)).is_some());
+        assert!(first.find_same(&meta, asked(ExHigh, other)).is_some());
+        drop((playing, first));
+        let second = cache(&dir, 1000);
+        assert!(second.find(song(1), HiRes, other, NOW).is_some());
+        assert!(second.find(song(1), Lossless, free, NOW).is_some());
+        assert!(second.find(song(1), HiRes, free, NOW).is_none());
+        assert!(second.find_any(song(1), member).is_none());
+    }
+
+    #[test]
+    fn what_another_player_is_loading_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = cache(&dir, 1000);
+        let file = [1; 100];
+        let data = first.part(100).unwrap();
+        cache(&dir, 1000).prepare();
+        data.write_at(0, &file).unwrap();
+        let meta = Meta::new(&media(1, Quality::ExHigh, &file)).unwrap();
+        let kept = first.keep(&data, meta, asked(Quality::ExHigh, None));
+        assert!(kept.unwrap().is_some());
+        // Others can read it even while the one who loaded it has it open.
+        let hit = cache(&dir, 1000).find_any(song(1), None).unwrap();
+        assert_eq!(fs::read(&hit.entry.path).unwrap(), file);
     }
 
     #[test]
@@ -450,8 +579,8 @@ mod tests {
         for song in 1..=3 {
             put(&first, song, quality, quality);
         }
-        let playing = first.find(song(2), quality, NOW).unwrap();
-        drop(first.find(song(1), quality, NOW));
+        let playing = first.find(song(2), quality, None, NOW).unwrap();
+        drop(first.find(song(1), quality, None, NOW));
         put(&first, 4, quality, quality);
         assert!(!has(3), "3 was used before 1 and 2");
         put(&first, 5, quality, quality);
@@ -473,20 +602,21 @@ mod tests {
         let first = cache(&dir, 1000);
         put(&first, 1, quality, quality);
         let episode = Track::Episode(EpisodeId(1));
-        assert!(first.find_any(episode).is_none());
-        let data = first.part(100);
+        assert!(first.find_any(episode, None).is_none());
+        let data = first.part(100).unwrap();
         data.write_at(0, &[1; 100]).unwrap();
         let media = Media {
             track: episode,
             ..media(1, quality, &[1; 100])
         };
-        let meta = Meta::new(&media, quality, NOW).unwrap();
-        assert!(first.keep(&data, meta).unwrap().is_some());
+        let meta = Meta::new(&media).unwrap();
+        let kept = first.keep(&data, meta, asked(quality, None));
+        assert!(kept.unwrap().is_some());
         drop(first);
 
         let second = cache(&dir, 1000);
         for track in [song(1), episode] {
-            let found = second.find(track, quality, NOW).unwrap();
+            let found = second.find(track, quality, None, NOW).unwrap();
             assert_eq!(found.entry.meta.track, track);
         }
     }
@@ -495,6 +625,6 @@ mod tests {
     fn a_digest_that_is_none_does_not_get_into_a_file_name() {
         let mut media = media(1, Quality::ExHigh, &[1; 10]);
         media.md5 = Some("../../../../../../../../../evil.".into());
-        assert_eq!(Meta::new(&media, Quality::ExHigh, NOW), None);
+        assert_eq!(Meta::new(&media), None);
     }
 }

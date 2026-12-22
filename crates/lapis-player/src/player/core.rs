@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use async_channel::Sender;
+use async_channel::{Receiver, Sender};
 use async_executor::{Executor, Task};
 use lapis_audio::{
     self as audio, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, State, TrackId,
@@ -29,10 +29,11 @@ use self::{
 };
 use super::{Fade, Position, Setback, Settings, Shared, Snapshot};
 use crate::{
+    Listener,
     cache::{Entry, length},
     clock::Clock,
     download::{Download, Loader, storage},
-    fetch::{Fetcher, Kind, Sound},
+    fetch::{Fetcher, Kind, Question, Sound},
     queue::{Candidate, Queue, Refused, Source, Step},
 };
 
@@ -70,6 +71,7 @@ pub(super) struct Core {
 
     queue: Arc<Queue>,
     settings: Settings,
+    listener: Option<Listener>,
     details: HashMap<Track, Detail>,
     /// Where tracks start that do not start at the beginning.
     starts: HashMap<Track, Duration>,
@@ -108,6 +110,8 @@ pub(super) struct Core {
     uncounted: Option<PlaylistId>,
     window: Window,
     reports: Sender<PlayReport>,
+    /// The other end, to take back what is still there.
+    unreported: Receiver<PlayReport>,
 
     last_number: u64,
     /// What everybody was told last.
@@ -125,8 +129,9 @@ struct Detail {
 struct Load {
     number: u64,
     track: Track,
-    /// The one that was asked for.
+    /// The one that was asked for, and for whom.
     quality: Quality,
+    by: Option<Listener>,
     sound: Option<Sound>,
     /// What the engine knows it by.
     id: Option<TrackId>,
@@ -145,11 +150,12 @@ struct Load {
 }
 
 impl Load {
-    fn new(number: u64, track: Track, quality: Quality) -> Self {
+    fn new(number: u64, track: Track, quality: Quality, by: Option<Listener>) -> Self {
         Self {
             number,
             track,
             quality,
+            by,
             sound: None,
             id: None,
             fade: None,
@@ -196,10 +202,11 @@ impl Core {
         clock: Arc<dyn Clock>,
         fetcher: Fetcher,
         engine: Engine,
+        listener: Option<Listener>,
         mut queue: Queue,
         from: Duration,
         settings: Settings,
-        reports: Sender<PlayReport>,
+        (reports, unreported): (Sender<PlayReport>, Receiver<PlayReport>),
     ) -> Self {
         engine.set_volume(settings.volume);
         engine.set_equalizer(settings.equalizer);
@@ -217,6 +224,7 @@ impl Core {
             output: None,
             queue: Arc::new(queue),
             settings,
+            listener,
             details: HashMap::new(),
             starts: HashMap::new(),
             load: None,
@@ -239,6 +247,7 @@ impl Core {
             uncounted: None,
             window: Window::default(),
             reports,
+            unreported,
             last_number: 0,
             told: None,
         }
@@ -275,6 +284,9 @@ impl Core {
                 core.from = core.at();
                 core.plan();
             }));
+        }
+        if snapshot.state == PlayState::Playing {
+            self.hear_change();
         }
         let changed = self.told.as_ref() != Some(&snapshot);
         self.told = Some(snapshot);
@@ -453,14 +465,30 @@ impl Core {
         self.from = Duration::ZERO;
         self.paused = true;
         self.failed = None;
-        self.hearing = None;
         self.picked.clear();
         self.starts.clear();
         self.asking = None;
         self.heartbeat = None;
         self.setback = None;
         self.disliked = None;
-        self.uncounted = None;
+        self.drop_reports();
+    }
+
+    pub fn set_listener(&mut self, listener: Option<Listener>) {
+        let user = |listener: Option<Listener>| listener.map(|listener| listener.user);
+        if user(listener) != user(self.listener) {
+            self.drop_reports();
+        }
+        if listener == self.listener {
+            return;
+        }
+        self.listener = listener;
+        // The answers that are still to come would be those to somebody else.
+        let waits = self.load.as_ref().is_some_and(|load| load.sound.is_none());
+        if waits || self.switch.is_some() {
+            self.reopen();
+        }
+        self.plan();
     }
 
     pub fn pause(&mut self) {
@@ -533,17 +561,29 @@ impl Core {
     pub fn set_quality(&mut self, quality: Quality) {
         self.settings.quality = quality;
         self.switch = None;
-        if let Some(load) = &self.load
-            && load.quality != quality
+        if self
+            .load
+            .as_ref()
+            .is_some_and(|load| load.quality != quality)
         {
-            let track = load.track;
-            if load.sound.is_some() {
-                self.switch = Some(self.open(track));
-            } else {
-                self.load = Some(self.open(track));
-            }
+            self.reopen();
         }
         self.plan();
+    }
+
+    /// Asks for the current track once more. What there is of it goes on until
+    /// the answer is there.
+    fn reopen(&mut self) {
+        let Some(load) = &self.load else {
+            return;
+        };
+        let (track, goes_on) = (load.track, load.sound.is_some());
+        let new = Some(self.open(track));
+        if goes_on {
+            self.switch = new;
+        } else {
+            self.load = new;
+        }
     }
 
     // The current track.
@@ -592,8 +632,10 @@ impl Core {
             self.paused = false;
         }
 
-        let quality = self.settings.quality;
-        let fits = |load: &Load| load.track == track && load.quality == quality && !load.broken;
+        let (quality, by) = (self.settings.quality, self.listener);
+        let fits = |load: &Load| {
+            (load.track, load.quality, load.by) == (track, quality, by) && !load.broken
+        };
         let again = self
             .load
             .take()
@@ -624,7 +666,7 @@ impl Core {
     /// Asks for the sound of a track.
     fn open(&mut self, track: Track) -> Load {
         let number = self.number();
-        let quality = self.settings.quality;
+        let (quality, by) = (self.settings.quality, self.listener);
         let scene = self.queue.scene(track);
         let duration = self.detail(track).map(|detail| detail.duration);
         let bad = self.bad.take();
@@ -634,8 +676,9 @@ impl Core {
             quality,
             scene,
         };
-        let work = async move { fetcher.open(request, duration, bad).await };
-        let mut load = Load::new(number, track, quality);
+        let question = Question { request, by };
+        let work = async move { fetcher.open(question, duration, bad).await };
+        let mut load = Load::new(number, track, quality, by);
         load._opening = Some(self.spawn(work, move |core, result| core.opened(number, result)));
         load
     }
@@ -679,18 +722,18 @@ impl Core {
 
     fn load_file(&self, number: u64, loader: Loader) -> Task<()> {
         let download = loader.download.clone();
-        let asked = loader.request.quality;
+        let question = loader.question;
         // An error reaches the engine through the source, when there is nothing
         // left to play.
         self.spawn(loader.run(), move |core, media| {
-            core.loaded(number, download, media, asked);
+            core.loaded(number, download, media, question);
         })
     }
 
-    fn loaded(&mut self, number: u64, download: Arc<Download>, media: Media, asked: Quality) {
+    fn loaded(&mut self, number: u64, download: Arc<Download>, media: Media, question: Question) {
         let fetcher = self.fetcher.clone();
         // Not lost when the next track starts at this moment.
-        let keep = async move { fetcher.keep(download, media, asked).await };
+        let keep = async move { fetcher.keep(download, media, question).await };
         self.executor.spawn(keep).detach();
         if self.load.as_ref().is_some_and(|load| load.number == number) {
             self.plan();
@@ -731,6 +774,10 @@ impl Core {
         {
             // There is no other one.
             old.quality = new.quality;
+            old.by = new.by;
+            if let Some(hearing) = &mut self.hearing {
+                hearing.changed = true;
+            }
             return self.plan();
         }
         let audible = !self.paused && self.engine_state == State::Playing;
@@ -883,9 +930,11 @@ impl Core {
 
     /// Sees to it that the next track is loaded in time, and is the right one.
     fn plan(&mut self) {
-        let quality = self.settings.quality;
+        let (quality, by) = (self.settings.quality, self.listener);
         let following = self.queue.following();
-        let outdated = |next: &mut Load| Some(next.track) != following || next.quality != quality;
+        let outdated = |next: &mut Load| {
+            Some(next.track) != following || (next.quality, next.by) != (quality, by)
+        };
         if let Some(old) = self.next.take_if(outdated)
             && old.id.is_some()
         {
@@ -900,12 +949,12 @@ impl Core {
         if self.next.is_none() {
             if track == load.track {
                 // Two can read the same file, but only once it is complete.
-                if !load.is_complete() || load.quality != quality {
+                if !load.is_complete() || (load.quality, load.by) != (quality, by) {
                     return;
                 }
                 let sound = load.sound.clone();
                 let number = self.number();
-                let mut next = Load::new(number, track, quality);
+                let mut next = Load::new(number, track, quality, by);
                 next.sound = sound;
                 self.next = Some(next);
             } else if self.has_time() {

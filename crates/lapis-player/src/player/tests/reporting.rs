@@ -1,4 +1,4 @@
-use lapis_model::{AlbumId, PlayEnd, PlayEvent, PlayReport, Trial};
+use lapis_model::{AlbumId, Membership, PlayEnd, PlayEvent, PlayReport, Trial, UserId};
 
 use super::*;
 
@@ -211,6 +211,33 @@ fn the_last_reports_are_handed_over_before_leaving() {
 }
 
 #[test]
+fn what_one_account_played_is_not_reported_for_the_next() {
+    for clears in [true, false] {
+        let rig = Rig::with_songs(1..=4);
+        rig.backend.change(|shop| shop.hold_reports = true);
+        rig.play(1..=3);
+        rig.until_playing();
+        rig.player.next();
+        rig.until_playing();
+        // The first one is on its way, two more wait behind it.
+        rig.reports::<1>(1);
+        if clears {
+            rig.player.clear();
+        }
+        let listener = Listener {
+            user: UserId(2),
+            membership: Membership::None,
+        };
+        rig.player.set_listener(Some(listener));
+        rig.backend.change(|shop| shop.hold_reports = false);
+        rig.play([4]);
+        rig.until_playing();
+        let [start] = rig.reports(2);
+        assert_eq!((start.track, start.event), (track(4), PlayEvent::Started));
+    }
+}
+
+#[test]
 fn another_quality_is_a_start_but_no_end() {
     let rig = Rig::with_songs(1..=2);
     let trial = Trial {
@@ -241,6 +268,48 @@ fn another_quality_is_a_start_but_no_end() {
     rig.player.next();
     let [end] = rig.reports(3);
     assert_eq!(end.event, ended(PlayEnd::Skipped, SECOND));
+}
+
+#[test]
+fn another_quality_is_a_start_even_if_it_is_the_same_file() {
+    let rig = Rig::with_songs(1..=2);
+    rig.play(1..=2);
+    rig.listen(3 * SECOND);
+    rig.player.set_quality(Quality::Lossless);
+    let [start] = rig.reports(2);
+    assert_eq!(
+        (start.event, start.quality),
+        (PlayEvent::Started, Quality::ExHigh)
+    );
+
+    // Not before there is sound.
+    rig.player.pause();
+    rig.player.set_quality(Quality::HiRes);
+    rig.until("the answer", |core| !core.is_switching());
+    rig.reports::<1>(2);
+    rig.player.resume();
+    let [start] = rig.reports(3);
+    assert_eq!(start.event, PlayEvent::Started);
+    rig.listen(SECOND);
+    rig.player.next();
+    let [end] = rig.reports(4);
+    assert_eq!(end.event, ended(PlayEnd::Skipped, SECOND));
+}
+
+#[test]
+fn the_last_song_ends_only_once_it_is_over() {
+    let rig = Rig::with_songs([1]);
+    rig.player.set_mode(PlayMode::Sequence);
+    rig.play([1]);
+    rig.listen(SECOND);
+    // There is no next one, so it goes on.
+    rig.player.next();
+    rig.listen(SECOND);
+    rig.reports::<1>(1);
+    rig.desk.allow(3 * SECOND);
+    rig.until_state(PlayState::Paused);
+    let [end] = rig.reports(2);
+    assert_eq!(end.event, ended(PlayEnd::Finished, 2 * SECOND));
 }
 
 #[test]

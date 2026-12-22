@@ -33,6 +33,7 @@ struct Rig {
 
 struct Setup {
     backend: TestBackend,
+    listener: Option<Listener>,
     cache: Option<CacheConfig>,
     files: Option<Arc<dyn LocalFiles>>,
     queue: Queue,
@@ -45,6 +46,7 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             backend: TestBackend::new(),
+            listener: None,
             cache: None,
             files: None,
             queue: Queue::new(1),
@@ -69,6 +71,7 @@ impl Setup {
         let desk = Desk::new(&self.devices);
         let config = Config {
             backend: Arc::new(self.backend.clone()),
+            listener: self.listener,
             cache: self.cache,
             files: self.files,
             queue: self.queue,

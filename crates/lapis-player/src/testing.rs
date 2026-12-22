@@ -225,6 +225,8 @@ pub struct Shop {
     pub trial: Option<Trial>,
     pub duration: Option<Duration>,
     pub gain: Option<f32>,
+    /// Said of all files, whatever is true.
+    pub size: Option<u64>,
     addresses: u64,
     /// Bytes given out, in the order they were.
     pub given: Vec<(u64, Range<u64>)>,
@@ -394,7 +396,7 @@ fn media(shop: &mut Shop, request: MediaRequest) -> Result<Media> {
         url: shop.addresses.to_string().into(),
         quality: *quality,
         container: None,
-        size: file.len() as u64,
+        size: shop.size.unwrap_or(file.len() as u64),
         bitrate: 8 * file[28..32]
             .iter()
             .rev()

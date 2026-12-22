@@ -7,10 +7,7 @@ mod tests;
 use std::{
     io,
     ops::Range,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -18,16 +15,16 @@ use std::{
 use async_channel::Sender;
 use async_executor::Executor;
 use blocking::unblock;
-use event_listener::Event;
 use futures_lite::future::{self, block_on};
 use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError};
+use lapis_disk::{Signal, Watch};
 use lapis_model::{
     DislikeReason, Error, FileId, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
 };
 
 use self::core::Core;
 use crate::{
-    CacheConfig, LocalFiles, Stream,
+    CacheConfig, Listener, LocalFiles, Stream,
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
@@ -36,6 +33,9 @@ use crate::{
 
 pub struct Config {
     pub backend: Arc<dyn Playback>,
+    /// As in [`Player::set_listener`]. Before the account is known, the one of
+    /// the last time will do.
+    pub listener: Option<Listener>,
     /// Without one, files are kept in memory while they are played.
     pub cache: Option<CacheConfig>,
     /// Without it, a [`Track::File`] does not play.
@@ -180,15 +180,7 @@ pub struct Player {
 
 struct Shared {
     core: Mutex<Core>,
-    signal: Arc<Signal>,
-}
-
-/// Outlives the player in the hands of those who watch it.
-#[derive(Default)]
-struct Signal {
-    version: AtomicU64,
-    closed: AtomicBool,
-    event: Event,
+    signal: Signal,
 }
 
 impl Shared {
@@ -204,8 +196,7 @@ impl Shared {
             (result, core.settle())
         };
         if changed {
-            self.signal.version.fetch_add(1, Ordering::Release);
-            self.signal.event.notify(usize::MAX);
+            self.signal.notify();
         }
         result
     }
@@ -246,7 +237,7 @@ impl Player {
             executor.spawn(unblock(move || cache.prepare())).detach();
         }
         let (reports, reported) = async_channel::unbounded();
-        let backend = config.backend.clone();
+        let (backend, unreported) = (config.backend.clone(), reported.clone());
         // One after the other: the service goes by the order.
         let report = async move {
             while let Ok(report) = reported.recv().await {
@@ -270,12 +261,13 @@ impl Player {
                 clock.clone(),
                 fetcher,
                 engine,
+                config.listener,
                 config.queue,
                 config.from,
                 config.settings,
-                reports,
+                (reports, unreported),
             )),
-            signal: Arc::default(),
+            signal: Signal::new(),
         });
 
         let me = Arc::downgrade(&shared);
@@ -320,11 +312,7 @@ impl Player {
 
     /// Tells about changes of the snapshot from now on.
     pub fn watch(&self) -> Watch {
-        let signal = self.shared.signal.clone();
-        Watch {
-            seen: signal.version.load(Ordering::Acquire),
-            signal,
-        }
+        self.shared.signal.watch()
     }
 
     // Going from track to track.
@@ -480,9 +468,18 @@ impl Player {
         self.shared.update(|core| core.set_window(focused, mini));
     }
 
-    /// Stops and forgets everything that has to do with the account.
+    /// Stops and forgets everything that has to do with the account, also what
+    /// was played and not reported yet. [`Player::set_listener`] tells who
+    /// comes next.
     pub fn clear(&self) {
         self.shared.update(Core::clear);
+    }
+
+    /// Who is signed in, and with what membership. To be told whenever either
+    /// changes: files in the cache that somebody else was given are not played.
+    /// The current track goes on.
+    pub fn set_listener(&self, listener: Option<Listener>) {
+        self.shared.update(|core| core.set_listener(listener));
     }
 
     // Settings.
@@ -520,32 +517,6 @@ impl Drop for Player {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
-        self.shared.signal.closed.store(true, Ordering::Release);
-        self.shared.signal.event.notify(usize::MAX);
-    }
-}
-
-/// Tells when the snapshot of a player is another one.
-pub struct Watch {
-    signal: Arc<Signal>,
-    seen: u64,
-}
-
-impl Watch {
-    /// Waits for a change since the last call. Several changes may be told as
-    /// one. False when the player is gone. Can be awaited on any executor.
-    pub async fn changed(&mut self) -> bool {
-        loop {
-            let event = self.signal.event.listen();
-            if self.signal.closed.load(Ordering::Acquire) {
-                return false;
-            }
-            let version = self.signal.version.load(Ordering::Acquire);
-            if version != self.seen {
-                self.seen = version;
-                return true;
-            }
-            event.await;
-        }
+        self.shared.signal.close();
     }
 }

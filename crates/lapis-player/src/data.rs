@@ -8,6 +8,9 @@ use std::{
 
 use crate::cache::digest;
 
+/// The most of a file that is held in memory.
+const MOST_IN_MEMORY: u64 = 512 << 20;
+
 /// Where the bytes of a file that is being loaded are put, in any order.
 pub(crate) enum Data {
     File {
@@ -27,6 +30,9 @@ impl Data {
             .write(true)
             .create_new(true)
             .open(&path)?;
+        // Tells other processes that it is in use. At worst one removes it, and
+        // it cannot be kept.
+        let _ = file.try_lock();
         // From here on it is removed when something goes wrong.
         let data = Self::File {
             file,
@@ -38,8 +44,12 @@ impl Data {
         Ok(data)
     }
 
-    pub fn memory(size: u64) -> Self {
-        Self::Memory(RwLock::new(vec![0; size as usize].into()))
+    pub fn memory(size: u64) -> io::Result<Self> {
+        if size > MOST_IN_MEMORY {
+            let error = "the audio file is too large to be held in memory";
+            return Err(io::Error::new(io::ErrorKind::OutOfMemory, error));
+        }
+        Ok(Self::Memory(RwLock::new(vec![0; size as usize].into())))
     }
 
     pub fn is_file(&self) -> bool {
@@ -95,13 +105,15 @@ impl Data {
 
     /// Gives the file its final name. It stays open.
     pub fn keep_as(&self, to: &Path) -> io::Result<()> {
-        let Self::File { path, .. } = self else {
+        let Self::File { file, path } = self else {
             return Err(io::ErrorKind::Unsupported.into());
         };
         let mut path = path.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(from) = path.as_ref() {
             fs::rename(from, to)?;
             *path = None;
+            // Whoever opens it now is to read it.
+            file.unlock()?;
         }
         Ok(())
     }

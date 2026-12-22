@@ -29,6 +29,9 @@ pub(super) struct Hearing {
     listened: Duration,
     /// Since when there is sound without a break.
     since: Option<Instant>,
+    /// The quality was changed since, but to the same file. That is reported
+    /// like any other change, once there is sound.
+    pub changed: bool,
 }
 
 impl Core {
@@ -80,8 +83,24 @@ impl Core {
             report,
             listened: Duration::ZERO,
             since: None,
+            changed: false,
         });
         self.count();
+    }
+
+    /// Reports the current track once more if that is due.
+    pub(super) fn hear_change(&mut self) {
+        if self.hearing.as_ref().is_some_and(|hearing| hearing.changed) {
+            self.hear();
+        }
+    }
+
+    /// What was played belongs to an account that is no longer there. The
+    /// service would take it for the next one's.
+    pub(super) fn drop_reports(&mut self) {
+        self.hearing = None;
+        self.uncounted = None;
+        while self.unreported.try_recv().is_ok() {}
     }
 
     /// Counts the time with sound. To be called after every change.

@@ -1,6 +1,6 @@
 use std::{fs, path::PathBuf};
 
-use lapis_model::Trial;
+use lapis_model::{Membership, Trial, UserId};
 
 use super::*;
 
@@ -76,6 +76,93 @@ fn the_best_there_was_need_not_be_asked_for_again() {
 }
 
 #[test]
+fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
+    let (backend, dir) = stocked();
+    let listener = |user, membership| {
+        let user = UserId(user);
+        Some(Listener { user, membership })
+    };
+    let setup = Setup {
+        listener: listener(1, Membership::Vip),
+        ..Setup::cached(&backend, &dir)
+    };
+    let rig = setup.start();
+    rig.play([1]);
+    rig.until("the file is kept", |core| core.is_kept());
+    let loaded = backend.0.get().audio(1);
+
+    // The same file with other rights.
+    for (user, membership) in [(1, Membership::None), (2, Membership::Vip)] {
+        rig.player.clear();
+        rig.player.set_listener(listener(user, membership));
+        rig.play([1]);
+        rig.until("the cached file", |core| core.is_cached());
+    }
+    assert_eq!(backend.0.get().media(), [1, 1, 1]);
+    assert_eq!(backend.0.get().audio(1), loaded);
+
+    // Whoever is given an excerpt does not hear all of it.
+    let trial = Trial {
+        start: Duration::ZERO,
+        end: Duration::from_secs(2),
+    };
+    backend.change(|shop| shop.trial = Some(trial));
+    rig.player.clear();
+    rig.player.set_listener(listener(3, Membership::None));
+    rig.play([1]);
+    rig.until_playing();
+    assert_eq!(rig.player.snapshot().stream.unwrap().trial, Some(trial));
+
+    // Nor does anybody offline who never had it.
+    backend.change(|shop| shop.offline = true);
+    rig.player.clear();
+    rig.player.set_listener(listener(4, Membership::Svip));
+    rig.play([1]);
+    rig.until_failed(ErrorKind::Offline);
+    rig.player.clear();
+    rig.player.set_listener(listener(1, Membership::Vip));
+    rig.play([1]);
+    rig.until("the cached file", |core| core.is_cached());
+}
+
+#[test]
+fn what_was_loaded_ahead_is_asked_for_again_when_the_membership_changes() {
+    let rig = Rig::with_songs(1..=3);
+    rig.play(1..=3);
+    rig.until_next_is(2);
+    let listener = Listener {
+        user: UserId(1),
+        membership: Membership::Vip,
+    };
+    rig.player.set_listener(Some(listener));
+    rig.until_next_is(2);
+    assert_eq!(rig.backend.0.get().media(), [1, 2, 2]);
+    // The current one is not disturbed.
+    rig.hear(0.5);
+    assert_eq!(songs(&rig.desk.heard()), [1]);
+}
+
+#[test]
+fn a_size_that_cannot_be_true_takes_up_no_room() {
+    let (backend, dir) = stocked();
+    for size in [u64::MAX, 3 << 30] {
+        backend.change(|shop| shop.size = Some(size));
+        let rig = Setup::cached(&backend, &dir).start();
+        rig.play([1]);
+        rig.until_failed(ErrorKind::Protocol);
+    }
+    // Too much for the memory, where there is no cache.
+    backend.change(|shop| shop.size = Some(1 << 30));
+    let setup = Setup {
+        backend,
+        ..Setup::default()
+    };
+    let rig = setup.start();
+    rig.play([1]);
+    rig.until_failed(ErrorKind::Storage);
+}
+
+#[test]
 fn a_damaged_file_in_the_cache_is_loaded_again() {
     let (backend, dir) = stocked();
     fill(&backend, &dir);
@@ -148,7 +235,8 @@ fn half_a_file_is_gone_after_the_next_start() {
     cache.prepare();
     assert!(!leftover.exists() && !orphan.exists() && !nameless.exists());
     assert!(other.exists());
-    assert!(cache.find(track(1), Quality::ExHigh, 0).is_some());
+    let found = cache.find(track(1), Quality::ExHigh, None, 0);
+    assert!(found.is_some());
 }
 
 #[test]
