@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use gpui::{App, ClipboardItem};
+use gpui::App;
 use lapis_files::Item;
 use lapis_model::{Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, clipboard, toast};
 
 use crate::account::needs_account;
 use crate::route::Route;
@@ -148,9 +148,9 @@ fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>
 
 /// Puts the address of something on the web into the clipboard, for who says so
 /// by other means than [`copy_link`].
-pub fn put_link(kind: &str, id: u64, cx: &App) {
+pub fn put_link(kind: &str, id: u64, cx: &mut App) {
     let address = format!("https://music.163.com/{kind}?id={id}");
-    cx.write_to_clipboard(ClipboardItem::new_string(address));
+    clipboard::write(address, cx);
 }
 
 /// Puts the address of something on the web into the clipboard.
