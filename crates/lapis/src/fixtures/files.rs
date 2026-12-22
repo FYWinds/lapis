@@ -27,6 +27,8 @@ pub enum Traffic {
     Mixed,
     Limit,
     SignedOut,
+    /// The files are as large as they may be, which hardly a disk has room for.
+    Large,
     /// The connection is gone after a while.
     Breaks,
     /// 1,486 files.
@@ -42,11 +44,12 @@ pub enum Traffic {
 impl Traffic {
     /// Identifier and name of each, for the development panel.
     #[cfg(feature = "devtools")]
-    pub const ALL: [(Self, &str, &str); 10] = [
+    pub const ALL: [(Self, &str, &str); 11] = [
         (Self::Usual, "usual", "平常"),
         (Self::Mixed, "mixed", "下载有几种失败"),
         (Self::Limit, "limit", "下载次数用完"),
         (Self::SignedOut, "signed-out", "下载时登录失效"),
+        (Self::Large, "large", "磁盘装不下要下载的"),
         (Self::Breaks, "breaks", "传到一半断网"),
         (Self::LongDrive, "long-drive", "云盘 1486 首"),
         (Self::LittleRoom, "little-room", "云盘快满"),
@@ -95,6 +98,7 @@ pub fn download(
         _ => {}
     }
     let size = match size {
+        _ if traffic == Traffic::Large => 1 << 40,
         0 => length.as_secs() * 40_000,
         size => size,
     };
@@ -208,7 +212,7 @@ fn file(number: u64, now: i64) -> CloudFile {
 }
 
 impl Drive {
-    fn fill(&mut self, traffic: Traffic, now: i64) {
+    pub fn fill(&mut self, traffic: Traffic, now: i64) {
         // Only these are about what is in it.
         let wanted = match traffic {
             Traffic::LongDrive
