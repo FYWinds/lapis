@@ -20,6 +20,7 @@ use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::navigator::{Headline, Page};
+use crate::text;
 use crate::things::song_rows::moved;
 use crate::things::{self, Thing};
 use crate::things::{cards, song_rows};
@@ -71,7 +72,7 @@ impl ChartsPage {
         let all: usize = groups.iter().map(count).sum();
         let chip = |name: Option<SharedString>, count: usize, cx: &mut Context<Self>| {
             let chosen = self.group == name;
-            let label = name.clone().unwrap_or_else(|| "全部".into());
+            let label = name.clone().unwrap_or_else(|| text::common::all().into());
             Chip::new(ElementId::Name(label.clone()), label)
                 .count(count.to_string())
                 .chosen(chosen)
@@ -83,7 +84,8 @@ impl ChartsPage {
                     }
                 }))
         };
-        let mut section = Section::new("others", "更多榜单").tool(chip(None, all, cx));
+        let section = Section::new("others", text::charts::others());
+        let mut section = section.tool(chip(None, all, cx));
         for group in groups.iter().filter(|group| count(group) > 0) {
             section = section.tool(chip(Some(group.name.clone().into()), count(group), cx));
         }
@@ -163,8 +165,8 @@ fn official(chart: &Chart, window: &mut Window, cx: &mut App) -> impl IntoElemen
     let theme = cx.theme();
     let (hover, ground, over) = (theme.hover, theme.ink(0.08), theme.ink(0.16));
     let (icon, tip) = match playing {
-        Some(true) => (IconName::PauseFilled, "暂停"),
-        _ => (IconName::PlayFilled, "播放"),
+        Some(true) => (IconName::PauseFilled, text::common::pause()),
+        _ => (IconName::PlayFilled, text::common::play()),
     };
     let played = thing.clone();
     let play = div()
@@ -261,7 +263,7 @@ impl Page for ChartsPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: "排行榜".into(),
+            title: text::common::charts().into(),
             cover: CoverArt::default(),
             playing: false,
             play: None,
@@ -275,7 +277,7 @@ impl Render for ChartsPage {
         let page = PageFrame::new("charts", &self.scroll).child(ListHeader::new(
             "title",
             &self.scroll,
-            "排行榜",
+            text::common::charts(),
         ));
         let again = {
             let charts = self.charts.clone();
@@ -284,8 +286,8 @@ impl Render for ChartsPage {
         let charts = self.charts.read(cx).load().clone();
         let page = match (charts.value(), charts.error()) {
             (Some(groups), _) if groups.is_empty() => page.child(
-                Message::new(IconName::Chart, "现在没有榜单")
-                    .text("过一会儿再来看")
+                Message::new(IconName::Chart, text::charts::none())
+                    .text(text::charts::none_hint())
                     .action(common::retry(again)),
             ),
             (Some(groups), _) => {
@@ -294,7 +296,8 @@ impl Render for ChartsPage {
                 let main = (!main.is_empty()).then(|| {
                     let main = main.into_iter().map(|chart| official(chart, window, cx));
                     let main: Vec<_> = main.collect();
-                    Section::new("official", "官方榜").child(leads(window, cx).children(main))
+                    Section::new("official", text::charts::official())
+                        .child(leads(window, cx).children(main))
                 });
                 page.children(main).child(self.others(groups, cx))
             }
@@ -305,8 +308,8 @@ impl Render for ChartsPage {
                 let others = CardGrid::new(CardShape::Square, 10, |at, width, _, _| {
                     Card::loading(CardShape::Square, width, at).into_any_element()
                 });
-                page.child(Section::new("official", "官方榜").child(main))
-                    .child(Section::new("others", "更多榜单").child(others))
+                page.child(Section::new("official", text::charts::official()).child(main))
+                    .child(Section::new("others", text::charts::others()).child(others))
             }
         };
         usage.tag(div().size_full().child(page))

@@ -15,6 +15,7 @@ use crate::data::collection;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::account::Act;
+use crate::text;
 use crate::things;
 use crate::things::Thing;
 
@@ -66,9 +67,9 @@ impl ArtistPage {
             account::is_signed_in(cx) && shelf.changed(self.id.0).unwrap_or(artist.followed)
         };
         let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
+            (text::common::pause(), IconName::PauseFilled)
         } else {
-            ("播放热门", IconName::PlayFilled)
+            (text::artist::play_hot(), IconName::PlayFilled)
         };
         let play = Button::new("play-hot", label)
             .icon(icon)
@@ -77,9 +78,9 @@ impl ArtistPage {
             .disabled(is_empty)
             .on_click(cx.listener(|this, _, _, cx| this.play(cx)));
         let (label, icon) = if kept {
-            ("已关注", IconName::UserCheck)
+            (text::artist::followed(), IconName::UserCheck)
         } else {
-            ("关注", IconName::UserPlus)
+            (text::common::follow(), IconName::UserPlus)
         };
         let follow = {
             let artist = summary.clone();
@@ -91,7 +92,7 @@ impl ArtistPage {
         let thing = Thing::from(summary);
         let more = DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
             move |_, cx| things::menu(&thing, cx),
         );
 
@@ -120,14 +121,14 @@ impl ArtistPage {
                 .hover(move |style| style.text_color(text))
                 .on_click(cx.listener(|this, _, _, cx| this.turn_to(Tab::About, cx)))
                 .child(SharedString::from(words.join(" ")));
-            tipped("introduction-tip", "看完整的简介", words)
+            tipped("introduction-tip", text::artist::read_introduction(), words)
         });
         let albums = self.albums.read(cx).count();
         let albums = albums.unwrap_or(summary.album_count as usize);
         let numbers = format!(
-            "{} 首歌  ·  {} 张专辑",
-            thousands(artist.song_count as usize),
-            thousands(albums)
+            "{}  ·  {}",
+            text::artist::song_total(thousands(artist.song_count as usize)),
+            text::artist::album_total(thousands(albums))
         );
         let title = div()
             .relative()
@@ -167,7 +168,7 @@ impl ArtistPage {
                             .text_size(theme.text_small)
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.accent)
-                            .child("歌手"),
+                            .child(text::common::artist()),
                     )
                     .child(title)
                     .children(alias)

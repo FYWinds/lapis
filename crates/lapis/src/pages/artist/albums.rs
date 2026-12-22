@@ -11,6 +11,7 @@ use lapis_ui::{
 
 use super::super::pieces::{self};
 use super::{ArtistPage, failed};
+use crate::text;
 use crate::things::cards;
 use crate::words;
 
@@ -25,11 +26,17 @@ pub(super) enum AlbumOrder {
     Name,
 }
 
-const ALBUM_ORDERS: [(AlbumOrder, &str); 3] = [
-    (AlbumOrder::New, "最新"),
-    (AlbumOrder::Old, "最早"),
-    (AlbumOrder::Name, "名字"),
-];
+impl AlbumOrder {
+    const ALL: [Self; 3] = [Self::New, Self::Old, Self::Name];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => text::common::latest(),
+            Self::Old => text::artist::oldest_first(),
+            Self::Name => text::common::name(),
+        }
+    }
+}
 
 /// Which albums are shown, and in what order.
 #[derive(Debug, Clone, PartialEq)]
@@ -90,9 +97,9 @@ impl ArtistPage {
             let selected = years
                 .iter()
                 .position(|(year, _)| Some(*year) == self.choice.year);
-            let all = SelectOption::new("全部年份");
+            let all = SelectOption::new(text::artist::all_years());
             let options = years.iter().map(|(year, count)| {
-                let option = SelectOption::new(format!("{year} 年"));
+                let option = SelectOption::new(text::artist::year(year));
                 if is_whole {
                     option.detail(count.to_string())
                 } else {
@@ -109,7 +116,7 @@ impl ArtistPage {
                     this.update(cx, |this, cx| this.choose(|choice| choice.year = year, cx));
                 })
         });
-        let selected = (ALBUM_ORDERS.iter()).position(|(order, _)| *order == self.choice.order);
+        let selected = (AlbumOrder::ALL.iter()).position(|order| *order == self.choice.order);
         let this = cx.entity();
         div()
             .flex()
@@ -119,9 +126,9 @@ impl ArtistPage {
             .child(
                 Select::new("album-order", selected.unwrap_or(0))
                     .quiet()
-                    .options(ALBUM_ORDERS.map(|(_, name)| SelectOption::new(name)))
+                    .options(AlbumOrder::ALL.map(|order| SelectOption::new(order.label())))
                     .on_change(move |index, _, cx| {
-                        let order = ALBUM_ORDERS[index].0;
+                        let order = AlbumOrder::ALL[index];
                         this.update(cx, |this, cx| {
                             this.choose(|choice| choice.order = order, cx);
                         });
@@ -169,10 +176,10 @@ impl ArtistPage {
         let albums = self.albums.read(cx);
         if albums.items.is_empty() {
             if albums.error().is_some() {
-                return div().child(failed("专辑", "albums", &self.albums));
+                return div().child(failed(text::common::album(), "albums", &self.albums));
             }
             if albums.is_whole() {
-                return div().child(Message::new(IconName::Disc, "还没有专辑"));
+                return div().child(Message::new(IconName::Disc, text::artist::no_albums()));
             }
             return div().child(CardGrid::new(CardShape::Square, 12, |at, width, _, _| {
                 Card::loading(CardShape::Square, width, at).into_any_element()
@@ -180,19 +187,20 @@ impl ArtistPage {
         }
         let kinds = self.kinds(cx);
         let body = if shown.is_empty() && self.albums.read(cx).is_whole() {
-            let year = self.choice.year.map(|year| format!("{year} 年"));
-            let kind = self.choice.kind.clone().unwrap_or("专辑".into());
+            let kind = self.choice.kind.as_deref();
+            let kind = kind.unwrap_or(text::common::album());
+            let none = match self.choice.year {
+                Some(year) => text::artist::none_in_year(year, kind),
+                None => text::artist::none_of_kind(kind),
+            };
             let this = cx.entity();
-            let reset = Button::new("all-albums", "看全部专辑").on_click(move |_, _, cx| {
+            let reset = Button::new("all-albums", text::artist::see_all_albums());
+            let reset = reset.on_click(move |_, _, cx| {
                 this.update(cx, |this, cx| {
                     this.choose(|choice| (choice.kind, choice.year) = (None, None), cx);
                 });
             });
-            let none = Message::new(
-                IconName::Disc,
-                format!("{}没有{kind}", year.unwrap_or_default()),
-            );
-            div().child(none.action(reset))
+            div().child(Message::new(IconName::Disc, none).action(reset))
         } else {
             let names = shown.clone();
             let grid = CardGrid::new(
@@ -221,7 +229,11 @@ impl ArtistPage {
 
     /// The kinds there are, to choose from.
     pub(super) fn kinds(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        const USUAL: [&str; 3] = ["专辑", "EP", "单曲"];
+        let usual = [
+            text::common::album(),
+            text::words::ep(),
+            text::words::single(),
+        ];
         let albums = self.albums.read(cx);
         let is_whole = albums.is_whole();
         let mut kinds: Vec<(SharedString, usize)> = Vec::new();
@@ -235,10 +247,10 @@ impl ArtistPage {
         if kinds.len() < 2 {
             return None;
         }
-        let place = |name: &str| USUAL.iter().position(|usual| *usual == name);
-        kinds.sort_by_key(|(name, _)| place(name).unwrap_or(USUAL.len()));
+        let place = |name: &str| usual.iter().position(|usual| *usual == name);
+        kinds.sort_by_key(|(name, _)| place(name).unwrap_or(usual.len()));
         let chosen = self.choice.kind.clone();
-        let all = (None, "全部".into(), None);
+        let all = (None, text::common::all().into(), None);
         let kinds = kinds.into_iter().map(|(name, count)| {
             let count = is_whole.then(|| thousands(count));
             (Some(name.clone()), name, count)

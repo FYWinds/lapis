@@ -41,7 +41,7 @@ use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, Taking
 use crate::things::song_actions;
 use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::things::{self, Thing};
-use crate::{dialogs, search, words};
+use crate::{dialogs, search, text, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
@@ -100,7 +100,7 @@ impl PlaylistPage {
             asked: common::ask(|cx| Asked::playlist(id, cx), Self::look, cx),
             playlist: None,
             completing: Task::ready(()),
-            listing: Listing::new(&scroll).searched("在歌单里找", window, cx),
+            listing: Listing::new(&scroll).searched(text::playlist::find(), window, cx),
             comments: None,
             often: None,
             filter: None,
@@ -190,8 +190,8 @@ impl PlaylistPage {
                 let removing = page.clone();
                 spec.taking_out = Some(TakingOut {
                     icon: IconName::Trash,
-                    label: "从歌单移除",
-                    short: "移除",
+                    label: text::playlist::remove_songs(),
+                    short: text::common::remove(),
                     run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = removing.update(cx, |page, cx| page.remove(list, gone, cx));
                     })),
@@ -203,8 +203,8 @@ impl PlaylistPage {
             PlaylistKind::Liked => {
                 spec.taking_out = Some(TakingOut {
                     icon: IconName::HeartOff,
-                    label: "取消喜欢",
-                    short: "取消喜欢",
+                    label: text::common::unlike(),
+                    short: text::common::unlike(),
                     run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = page.update(cx, |page, cx| page.unlike(list, gone, cx));
                     })),
@@ -223,10 +223,14 @@ impl PlaylistPage {
         let change = SongsChange::Remove(gone.songs.clone());
         let answer = library.update(cx, |library, cx| library.change_songs(id, change, cx));
         let (back, restored) = (list.clone(), gone.clone());
-        let said = taken(&gone, "已移除").icon(IconName::Trash);
+        let said = match only(&gone) {
+            Some(title) => text::playlist::removed_song(title),
+            None => text::playlist::removed_songs(gone.songs.len()),
+        };
+        let said = Toast::new(said).icon(IconName::Trash);
         let said = show_toast(
             cx,
-            said.action("撤销", move |_, cx| {
+            said.action(text::common::undo(), move |_, cx| {
                 let _ = back.update(cx, |list, cx| list.put_back(&restored, cx));
                 // The page may be gone, or show it anew.
                 let order = (back.read_with(cx, |list, _| list.ids()))
@@ -246,7 +250,7 @@ impl PlaylistPage {
                         }
                         Ok(()) => {}
                         Err(error) => {
-                            toast(cx, words::failed("没能撤销", &error));
+                            toast(cx, words::failed(text::common::not_undone(), &error));
                             let _ = list.update(cx, |list, cx| list.leave_out(&gone, cx));
                         }
                     });
@@ -259,7 +263,7 @@ impl PlaylistPage {
                 cx.update(|cx| {
                     said.withdraw(cx);
                     let _ = list.update(cx, |list, cx| list.put_back(&gone, cx));
-                    toast(cx, words::failed("没能从歌单移除", &error));
+                    toast(cx, words::failed(text::playlist::not_removed(), &error));
                 });
             }
         })
@@ -274,11 +278,15 @@ impl PlaylistPage {
             }
         });
         let page = cx.entity().downgrade();
-        let said = taken(&gone, "已取消喜欢").icon(IconName::HeartOff);
+        let said = match only(&gone) {
+            Some(title) => text::playlist::unliked_song(title),
+            None => text::playlist::unliked_songs(gone.songs.len()),
+        };
+        let said = Toast::new(said).icon(IconName::HeartOff);
         let back = gone.clone();
         let said = show_toast(
             cx,
-            said.action("撤销", move |_, cx| {
+            said.action(text::common::undo(), move |_, cx| {
                 let library = services(cx).library.clone();
                 library.update(cx, |library, cx| {
                     // Each goes to the top, so the first one is liked last.
@@ -309,10 +317,10 @@ impl PlaylistPage {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(()) => {
-                    let said = Toast::new("顺序已保存").icon(IconName::Check);
+                    let said = Toast::new(text::playlist::order_saved()).icon(IconName::Check);
                     toast(
                         cx,
-                        said.action("撤销", move |_, cx| {
+                        said.action(text::common::undo(), move |_, cx| {
                             Self::order_back(id, &list, &moved, &page, cx);
                         }),
                     );
@@ -338,7 +346,7 @@ impl PlaylistPage {
         cx.spawn(async move |cx| {
             if let Err(error) = answer.await {
                 cx.update(|cx| {
-                    toast(cx, words::failed("没能撤销", &error));
+                    toast(cx, words::failed(text::common::not_undone(), &error));
                     let _ = page.update(cx, |page, cx| page.ask_again(cx));
                 });
             }
@@ -355,10 +363,10 @@ impl PlaylistPage {
     ) {
         let _ = list.update(cx, |list, cx| list.move_back(moved, cx));
         if error.kind == ErrorKind::Outdated {
-            toast(cx, Toast::new("歌单在别处改过，已经换成最新的"));
+            toast(cx, Toast::new(text::playlist::changed_elsewhere()));
             let _ = page.update(cx, |page, cx| page.ask_again(cx));
         } else {
-            toast(cx, words::failed("顺序没存上", error));
+            toast(cx, words::failed(text::playlist::order_not_saved(), error));
         }
     }
 
@@ -405,13 +413,13 @@ impl PlaylistPage {
         let link = title.clone();
         let menu = Menu::new()
             .item(
-                MenuItem::new("播放")
+                MenuItem::new(text::common::play())
                     .icon(IconName::Play)
                     .disabled(is_empty)
                     .on_select(move |_, cx| play.update(cx, |songs, cx| songs.play_anew(cx))),
             )
             .item(
-                MenuItem::new("随机播放")
+                MenuItem::new(text::common::shuffle())
                     .icon(IconName::Shuffle)
                     .disabled(is_empty)
                     .on_select(move |_, cx| {
@@ -427,12 +435,12 @@ impl PlaylistPage {
         let menu = menu
             .item(arrangement::pin_item(pin, name, cx))
             .item(
-                MenuItem::new("复制链接")
+                MenuItem::new(text::common::copy_link())
                     .icon(IconName::Link)
                     .on_select(move |_, cx| song_actions::copy_link("playlist", id.0, &link, cx)),
             )
             .item(
-                MenuItem::new("下载全部")
+                MenuItem::new(text::playlist::download_all())
                     .icon(IconName::Download)
                     .disabled(is_empty)
                     .on_select(move |_, cx| things::download(&thing, cx)),
@@ -441,7 +449,7 @@ impl PlaylistPage {
             return menu;
         }
         menu.separator().item(
-            MenuItem::new("删除歌单")
+            MenuItem::new(text::playlist::delete())
                 .icon(IconName::Trash)
                 .danger()
                 .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),
@@ -472,33 +480,33 @@ impl PlaylistPage {
         let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
             .cover(cover)
             .kind(if summary.private {
-                "歌单 · 只有自己能看到"
+                text::playlist::private()
             } else {
-                "歌单"
+                text::common::playlist()
             })
             .introduction(playlist.description.clone())
-            .fact(format!("{} 首", thousands(count)));
+            .fact(text::common::songs(thousands(count)));
         if let Some(owner) = &summary.owner {
             header = common::owner(header, owner, window, cx);
         }
         // It was made together with the account, which says nothing.
         if summary.kind != PlaylistKind::Liked {
             let day = Calendar::now().date(playlist.created_at);
-            header = header.made(format!("{day} 创建"));
+            header = header.made(text::playlist::created_on(day));
         }
         if let Some(length) = self.length(cx) {
             header = header.fact(format::length(length));
         }
         if summary.play_count > 0 {
-            header = header.fact(format!("播放 {} 次", format::count(summary.play_count)));
+            header = header.fact(text::common::plays(format::count(summary.play_count)));
         }
 
         let is_mine = matches!(summary.kind, PlaylistKind::Liked | PlaylistKind::Own);
         let subscribe = (!is_mine).then(|| {
             let (label, icon) = if self.is_subscribed(cx) {
-                ("已收藏", IconName::Check)
+                (text::common::saved(), IconName::Check)
             } else {
-                ("收藏", IconName::Plus)
+                (text::common::save(), IconName::Plus)
             };
             Button::new("subscribe", label)
                 .icon(icon)
@@ -513,7 +521,7 @@ impl PlaylistPage {
         });
         let edit = (summary.kind == PlaylistKind::Own).then(|| {
             IconButton::new("edit", IconName::Pencil)
-                .tooltip("编辑歌单")
+                .tooltip(text::playlist::edit())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(playlist) = &this.playlist {
                         dialogs::edit_playlist(Playlist::clone(playlist), cx);
@@ -535,29 +543,26 @@ impl PlaylistPage {
         let this = cx.entity();
         header.action(DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
             move |_, cx| Self::menu(&this, cx),
         ))
     }
 
-    fn tabs(kind: PlaylistKind) -> &'static [(Tab, &'static str)] {
+    fn tabs(kind: PlaylistKind) -> impl Iterator<Item = (Tab, &'static str)> {
+        let tabs = [
+            (Tab::Songs, text::common::song()),
+            (Tab::Comments, text::common::comments()),
+            (Tab::Details, text::playlist::details()),
+        ];
         // Nobody else sees the liked songs here, so there is nothing to read.
-        if kind == PlaylistKind::Liked {
-            &[(Tab::Songs, "歌曲"), (Tab::Details, "详情")]
-        } else {
-            &[
-                (Tab::Songs, "歌曲"),
-                (Tab::Comments, "评论"),
-                (Tab::Details, "详情"),
-            ]
-        }
+        let has_comments = kind != PlaylistKind::Liked;
+        (tabs.into_iter()).filter(move |(tab, _)| has_comments || *tab != Tab::Comments)
     }
 
     fn tab_row(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tabs = Self::tabs(playlist.summary.kind);
         let count = self.listing.len(cx);
         let mut row = Tabs::new("tabs", self.tab)
-            .items(tabs.iter().copied())
+            .items(Self::tabs(playlist.summary.kind))
             .count(Tab::Songs, thousands(count))
             .divider(true)
             .on_change({
@@ -580,7 +585,7 @@ impl PlaylistPage {
     fn tools(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let filter = (playlist.summary.kind == PlaylistKind::Liked).then(|| {
             let this = cx.entity();
-            let button = Button::new("filter", "筛选")
+            let button = Button::new("filter", text::playlist::filter())
                 .icon(IconName::Funnel)
                 .variant(ButtonVariant::Ghost)
                 .small()
@@ -631,7 +636,7 @@ impl PlaylistPage {
         let Some(groups) = asked.value() else {
             if let Some(error) = asked.load().error().cloned() {
                 self.filter = None;
-                toast(cx, words::failed("没能取到标签", &error));
+                toast(cx, words::failed(text::playlist::tags_not_loaded(), &error));
             }
             return;
         };
@@ -697,7 +702,11 @@ impl PlaylistPage {
             .text_size(theme.text_small)
             .text_color(theme.text_tertiary)
             .children(chips)
-            .child(div().ml(px(4.)).child(format!("{} 首", thousands(found))))
+            .child(
+                div()
+                    .ml(px(4.))
+                    .child(text::common::songs(thousands(found))),
+            )
             .child(div().flex_1())
             .child(
                 div()
@@ -706,24 +715,26 @@ impl PlaylistPage {
                     .text_color(theme.text_secondary)
                     .hover(move |style| style.text_color(text).underline())
                     .on_click(move |_, _, cx| clear.update(cx, |it, cx| it.clear(cx)))
-                    .child("清除筛选"),
+                    .child(text::playlist::clear_filter()),
             );
         Some(row.into_any_element())
     }
 
     fn nothing(kind: PlaylistKind) -> Message {
         let home = || {
-            Button::new("home", "去首页看看").on_click(|_, _, cx| navigator::go(Route::Home, cx))
+            Button::new("home", text::common::to_home())
+                .on_click(|_, _, cx| navigator::go(Route::Home, cx))
         };
         match kind {
-            PlaylistKind::Liked => Message::new(IconName::Heart, "还没有喜欢的歌")
-                .text("点歌曲旁边的心，就会收在这里")
+            PlaylistKind::Liked => Message::new(IconName::Heart, text::playlist::no_liked_songs())
+                .text(text::playlist::no_liked_songs_hint())
                 .action(home()),
-            PlaylistKind::Own => Message::new(IconName::ListMusic, "歌单还是空的")
-                .text("在任何一首歌的菜单里选「收藏到歌单」，就会出现在这里")
+            PlaylistKind::Own => Message::new(IconName::ListMusic, text::playlist::empty())
+                .text(text::playlist::empty_hint_own())
                 .action(home()),
             PlaylistKind::Subscribed | PlaylistKind::Other => {
-                Message::new(IconName::ListMusic, "歌单还是空的").text("创建者还没有放歌进来")
+                Message::new(IconName::ListMusic, text::playlist::empty())
+                    .text(text::playlist::empty_hint_other())
             }
         }
     }
@@ -734,8 +745,8 @@ impl PlaylistPage {
         let retry = move |_: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.ask_again(cx));
         };
-        let gone = Message::new(IconName::ListMusic, "这个歌单不在了")
-            .text("它可能已经被删除，或者只有创建者自己能看到");
+        let gone = Message::new(IconName::ListMusic, text::playlist::gone())
+            .text(text::playlist::gone_hint());
         common::trouble(error, gone, retry)
     }
 
@@ -750,7 +761,10 @@ impl PlaylistPage {
         let is_liked = summary.kind == PlaylistKind::Liked;
         let text = (!is_liked).then(|| {
             let text = playlist.description.clone();
-            text.map_or("没有写介绍。".into(), SharedString::from)
+            text.map_or_else(
+                || text::playlist::no_introduction().into(),
+                SharedString::from,
+            )
         });
         let tags = playlist.tags.iter().map(|tag| {
             let (name, words) = (SharedString::from(tag.clone()), tag.clone());
@@ -774,20 +788,30 @@ impl PlaylistPage {
                         .truncate()
                         .child(SharedString::from(owner.name)),
                 );
-            facts = facts.fact("创建者", owner);
+            facts = facts.fact(text::playlist::creator(), owner);
         }
         facts = facts
-            .fact("创建", calendar.date(playlist.created_at))
-            .fact("最近更新", calendar.ago(playlist.updated_at));
+            .fact(
+                text::playlist::created(),
+                calendar.date(playlist.created_at),
+            )
+            .fact(text::playlist::updated(), calendar.ago(playlist.updated_at));
         if !is_liked {
             let (kept, shared) = (playlist.subscriber_count, playlist.share_count);
             facts = facts
-                .fact("收藏", format!("{} 人", format::count(kept)))
-                .fact("分享", format!("{} 次", format::count(shared)));
+                .fact(
+                    text::playlist::saves(),
+                    text::playlist::saves_count(format::count(kept)),
+                )
+                .fact(
+                    text::playlist::shares(),
+                    text::playlist::shares_count(format::count(shared)),
+                );
         }
         let known = self.listing.songs().map(|songs| songs.read(cx).known());
         if let Some(known) = known.filter(|known| known.missing == 0 && known.blocked > 0) {
-            facts = facts.fact("不能播放", format!("{} 首", thousands(known.blocked)));
+            let count = text::common::songs(thousands(known.blocked));
+            facts = facts.fact(text::playlist::blocked(), count);
         }
         facts.draw(window, cx)
     }
@@ -817,12 +841,9 @@ impl PlaylistPage {
     }
 }
 
-/// Says which songs went.
-fn taken(gone: &Gone, word: &str) -> Toast {
-    match (&*gone.songs, &gone.title) {
-        ([_], Some(title)) => Toast::new(format!("{word}《{title}》")),
-        (songs, _) => Toast::new(format!("{word} {} 首歌", songs.len())),
-    }
+/// What the only song that went is called, if that is known.
+fn only(gone: &Gone) -> Option<&SharedString> {
+    gone.title.as_ref().filter(|_| gone.songs.len() == 1)
 }
 
 impl Page for PlaylistPage {
@@ -874,7 +895,7 @@ impl Render for PlaylistPage {
                     .child(
                         common::section().child(
                             Tabs::new("tabs", Tab::Songs)
-                                .items(Self::tabs(PlaylistKind::Other).iter().copied())
+                                .items(Self::tabs(PlaylistKind::Other))
                                 .divider(true),
                         ),
                     )

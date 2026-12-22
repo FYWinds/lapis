@@ -38,7 +38,7 @@ use crate::things::song_actions;
 use crate::things::song_marks;
 use crate::things::song_rows::moved;
 use crate::things::{self, Thing};
-use crate::{dialogs, words};
+use crate::{dialogs, text, words};
 
 static META: ComponentMeta = component_meta!("ChartPage");
 
@@ -52,7 +52,12 @@ enum Tab {
     Comments,
 }
 
-const TABS: [(Tab, &str); 2] = [(Tab::Songs, "歌曲"), (Tab::Comments, "评论")];
+fn tabs() -> [(Tab, &'static str); 2] {
+    [
+        (Tab::Songs, text::common::song()),
+        (Tab::Comments, text::common::comments()),
+    ]
+}
 
 /// Which places are shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,10 +73,10 @@ impl Which {
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "全部",
-            Self::New => "新上榜",
-            Self::Up => "上升",
-            Self::Down => "下降",
+            Self::All => text::common::all(),
+            Self::New => text::chart::new_entry(),
+            Self::Up => text::chart::up(),
+            Self::Down => text::chart::down(),
         }
     }
 
@@ -141,7 +146,7 @@ impl ChartPage {
             chart: None,
             completing: Task::ready(()),
             charts,
-            listing: Listing::new(&scroll).searched("在榜单里找", window, cx),
+            listing: Listing::new(&scroll).searched(text::chart::find(), window, cx),
             moves: Moves::default(),
             tells: false,
             which: Which::All,
@@ -301,7 +306,7 @@ impl ChartPage {
     fn subscribe(&self, cx: &mut Context<Self>) {
         if let Some(chart) = &self.chart {
             let summary = chart.summary.clone();
-            dialogs::subscribe_to("榜单", summary, !self.is_subscribed(cx), cx);
+            dialogs::subscribe_to(text::common::chart(), summary, !self.is_subscribed(cx), cx);
         }
     }
 
@@ -311,15 +316,14 @@ impl ChartPage {
         let mut all = groups.iter().flat_map(|group| &group.charts);
         let schedule = all.find(|chart| chart.id == self.id);
         let schedule = schedule.map(|chart| &*chart.schedule);
+        let schedule = schedule.filter(|schedule| !schedule.is_empty());
         let day = days::of(chart.updated_at);
-        let last = if day == days::now().date() {
-            "今天更新过".to_owned()
-        } else {
-            format!("上次是 {}", days::date(day))
-        };
-        match schedule.filter(|schedule| !schedule.is_empty()) {
-            Some(schedule) => format!("{schedule}，{last}"),
-            None => last,
+        let is_today = day == days::now().date();
+        match (schedule, is_today) {
+            (Some(schedule), true) => text::chart::scheduled_today(schedule),
+            (Some(schedule), false) => text::chart::scheduled_on(schedule, days::date(day)),
+            (None, true) => text::chart::updated_today().to_owned(),
+            (None, false) => text::chart::updated_on(days::date(day)),
         }
     }
 
@@ -335,17 +339,17 @@ impl ChartPage {
         let size = PageHeader::cover_size(window, cx);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let (keep, kept) = if self.is_subscribed(cx) {
-            ("已收藏", IconName::Check)
+            (text::common::saved(), IconName::Check)
         } else {
-            ("收藏", IconName::Plus)
+            (text::common::save(), IconName::Plus)
         };
         let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
             .cover(cover)
-            .kind("排行榜")
+            .kind(text::common::charts())
             .made(self.updated(chart, cx))
-            .fact(format!("{} 首", thousands(count)))
-            .fact(format!("播放 {} 次", format::count(summary.play_count)))
-            .fact(format!("{} 人收藏", format::count(chart.subscriber_count)))
+            .fact(text::common::songs(thousands(count)))
+            .fact(text::common::plays(format::count(summary.play_count)))
+            .fact(text::chart::saved_by(format::count(chart.subscriber_count)))
             .action(self.listing.play_button(cx))
             .action(self.listing.shuffle_button(cx))
             .action(
@@ -364,7 +368,7 @@ impl ChartPage {
         let thing = self.thing();
         header.action(DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
             move |_, cx| things::menu(&thing, cx),
         ))
     }
@@ -375,7 +379,7 @@ impl ChartPage {
             .unwrap_or(chart.comment_count);
         let this = cx.entity();
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .count(Tab::Songs, thousands(chart.entries.len()))
             .divider(true)
             .on_change(move |tab, _, cx| {
@@ -465,10 +469,10 @@ impl ChartPage {
     }
 
     fn nothing() -> Message {
-        Message::new(IconName::Chart, "这张榜还没有歌")
-            .text("更新之后就有了")
+        Message::new(IconName::Chart, text::chart::no_songs())
+            .text(text::chart::no_songs_hint())
             .action(
-                Button::new("charts", "看看别的榜")
+                Button::new("charts", text::chart::see_others())
                     .on_click(|_, _, cx| navigator::go(Route::Charts, cx)),
             )
     }
@@ -488,7 +492,8 @@ impl ChartPage {
                     && self.listing.words(cx).trim().is_empty();
                 let body = div().children(self.filters(cx)).children(first);
                 if none {
-                    body.child(Message::new(IconName::Funnel, "这一期没有").text("换个条件看看"))
+                    let none = Message::new(IconName::Funnel, text::chart::none_of_these());
+                    body.child(none.text(text::chart::none_of_these_hint()))
                 } else {
                     body.child(songs.clone())
                 }
@@ -503,11 +508,11 @@ impl ChartPage {
 
     fn failure(&self, error: &lapis_model::Error) -> Message {
         if error.is_gone() {
-            return Message::new(IconName::Chart, "这张榜不在了")
-                .text("它可能已经停止更新")
+            return Message::new(IconName::Chart, text::chart::gone())
+                .text(text::chart::gone_hint())
                 .page()
                 .action(
-                    Button::new("charts", "看看别的榜")
+                    Button::new("charts", text::chart::see_others())
                         .on_click(|_, _, cx| navigator::go(Route::Charts, cx)),
                 );
         }
@@ -593,7 +598,7 @@ impl Render for ChartPage {
                     let sizes = place_sizes(window, cx);
                     let cards = (1..).zip(sizes);
                     let cards = cards.map(|(rank, size)| PlaceCard::loading(rank, size));
-                    let tabs = Tabs::new("tabs", Tab::Songs).items(TABS).divider(true);
+                    let tabs = Tabs::new("tabs", Tab::Songs).items(tabs()).divider(true);
                     frame
                         .child(PageHeader::loading(window, cx))
                         .child(common::section().child(tabs))

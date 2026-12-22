@@ -16,6 +16,7 @@ use crate::data::{artists, artwork};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{Knowledge, SongList};
+use crate::text;
 
 /// So many artists are named, and only those with more than one song.
 const ARTISTS: usize = 10;
@@ -105,7 +106,7 @@ impl Often {
             .text_size(theme.text_section)
             .line_height(px(28.))
             .font_weight(FontWeight::SEMIBOLD)
-            .child("出现最多的歌手");
+            .child(text::playlist::frequent_artists());
         let (small, quiet) = (theme.text_small, theme.text_tertiary);
         let shelf = Shelf::new("artists", singers.len(), move |index, width, window, cx| {
             let artist = &singers[index];
@@ -147,7 +148,7 @@ impl Often {
                         .text_center()
                         .text_size(small)
                         .text_color(quiet)
-                        .child(format!("{} 首", thousands(artist.songs))),
+                        .child(text::common::songs(thousands(artist.songs))),
                 )
                 .into_any_element()
         });
