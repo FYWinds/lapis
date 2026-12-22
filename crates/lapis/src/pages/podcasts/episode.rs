@@ -29,7 +29,8 @@ use crate::comments::Comments;
 use crate::controls::{Controls, sleep_menu, sleep_text};
 use crate::episodes::{self, Group};
 use crate::introduction::Introduction;
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::listened::Heard;
+use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::next_words;
@@ -77,7 +78,6 @@ pub struct EpisodePage {
     is_open: bool,
     /// When it was folded or unfolded.
     folded: Option<Instant>,
-    version: u64,
     had_timer: bool,
     controls: Entity<Controls>,
     scroll: PageScroll,
@@ -92,8 +92,11 @@ impl EpisodePage {
         let (collection, library) = (services.collection.clone(), services.library.clone());
         cx.observe(&playback, |this, _, cx| this.played(cx))
             .detach();
-        cx.observe(&listened, |this, _, cx| this.played(cx))
-            .detach();
+        cx.subscribe(&listened, |this, _, heard, cx| match heard {
+            Heard::Further { episode, .. } if *episode != this.id => {}
+            _ => cx.notify(),
+        })
+        .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
@@ -117,7 +120,6 @@ impl EpisodePage {
             height: Rc::default(),
             is_open: false,
             folded: None,
-            version: 0,
             had_timer: false,
             controls,
             scroll: PageScroll::new(),
@@ -231,8 +233,17 @@ impl EpisodePage {
             loop {
                 let piece = cx
                     .update(|cx| services(cx).ask(|it| it.podcast_episodes(podcast, order, from)));
-                let Ok(Piece { items, next, .. }) = piece.await else {
-                    return;
+                let Piece { items, next, .. } = match piece.await {
+                    Ok(piece) => piece,
+                    Err(error) => {
+                        log::warn!("nobody knows what is around an episode: {error}");
+                        let _ = this.update(cx, |this, _| {
+                            // It is this very one, and is at its end. The next
+                            // answer about the episode may try again.
+                            this.looking.take().into_iter().for_each(Task::detach);
+                        });
+                        return;
+                    }
                 };
                 all.extend(items);
                 let place = all.iter().position(|episode| episode.id == id);
@@ -273,15 +284,12 @@ impl EpisodePage {
 
     // Playing it.
 
-    /// Draws again only where it can have changed something here.
+    /// Draws the time that is left until it stops.
     fn played(&mut self, cx: &mut Context<Self>) {
-        let services = services(cx);
-        let version = services.listened.read(cx).version();
-        let has_timer = services.playback.read(cx).snapshot().timer.is_some();
-        let is_current = episodes::playing(self.id, cx).is_some();
-        if version != self.version || is_current || has_timer || self.had_timer {
+        let playback = services(cx).playback.read(cx);
+        let has_timer = playback.snapshot().timer.is_some();
+        if has_timer || self.had_timer {
             self.had_timer = has_timer;
-            self.version = version;
             cx.notify();
         }
     }
@@ -844,7 +852,7 @@ impl Page for EpisodePage {
             cover,
             playing: episodes::playing(episode.id, cx) == Some(true),
             play: can_play.then(|| {
-                let play: parts::Play = Rc::new(move |_, cx| {
+                let play: Action = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));

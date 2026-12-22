@@ -16,7 +16,7 @@ use lapis_model::{
     Podcast, PodcastFee, PodcastId, Result, Thread, Track,
 };
 use lapis_player::queue::Source;
-use lapis_store::{CacheKey, Cached, CollectedState};
+use lapis_store::{CacheKey, CollectedState};
 use lapis_ui::format::{Calendar, count, thousands};
 use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Cell, Chip, ComponentMeta, ComponentUse,
@@ -27,9 +27,11 @@ use lapis_ui::{
 
 use super::super::common::{come, comments, section, stale, trouble};
 use super::parts;
+use crate::asked::or_kept;
 use crate::comments::Comments;
 use crate::episodes;
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::listened::Heard;
+use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -70,10 +72,11 @@ enum Filter {
     Free,
 }
 
-/// What was found for some words. `None` until the service has answered.
+/// What was found for some words.
 struct Found {
     words: SharedString,
-    episodes: Option<Result<Vec<Arc<Episode>>>>,
+    /// Until there is an answer, those found for the words before.
+    episodes: Load<Vec<Arc<Episode>>>,
     _asking: Task<()>,
 }
 
@@ -121,8 +124,6 @@ pub struct PodcastPage {
     tab: Tab,
     /// When another tab or filter was chosen.
     turned: Option<Instant>,
-    /// Of what was heard, as the list shows it.
-    version: u64,
     scroll: PageScroll,
     asking: Task<()>,
 }
@@ -139,7 +140,8 @@ impl PodcastPage {
         })
         .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
-        cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
+        cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
+            .detach();
         listened.update(cx, |listened, cx| listened.want_podcast(id, cx));
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("在节目里找"));
         cx.observe(&find, |this, find, cx| {
@@ -172,7 +174,6 @@ impl PodcastPage {
             comments: None,
             tab: Tab::Episodes,
             turned: None,
-            version: 0,
             scroll: PageScroll::new(),
             asking: Task::ready(()),
         };
@@ -190,14 +191,12 @@ impl PodcastPage {
         let kept = (self.podcast.value().is_none())
             .then(|| (services(cx).engine.profile()).cached(CacheKey::podcast(self.id)));
         self.asking = cx.spawn(async move |this, cx| {
-            if let Some(kept) = kept
-                && let Ok(Some(Cached { value, .. })) = kept.await
-            {
+            let answer = or_kept(kept, answer, |kept| {
                 let _ = this.update(cx, |this, cx| {
-                    this.podcast = Load::kept(Arc::new(value));
+                    this.podcast = Load::kept(Arc::new(kept.value));
                     this.renew(cx);
                 });
-            }
+            });
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
         });
@@ -257,15 +256,13 @@ impl PodcastPage {
         let first = key.as_ref().filter(|_| self.episodes.is_empty());
         let kept = first.map(|_| profile.cached(CacheKey::podcast_episodes(id)));
         self.fetching = cx.spawn(async move |this, cx| {
-            if let Some(kept) = kept
-                && let Ok(Some(Cached { value, .. })) = kept.await
-            {
+            let answer = or_kept(kept, answer, |kept| {
                 let _ = this.update(cx, |this, cx| {
-                    this.take(value.items, true, cx);
+                    this.take(kept.value.items, true, cx);
                     // There is more, but how to ask for it is not known.
                     this.next = None;
                 });
-            }
+            });
             let answer = answer.await;
             if let (Ok(piece), Some(key)) = (&answer, key) {
                 drop(profile.cache(key, piece.clone()));
@@ -359,10 +356,7 @@ impl PodcastPage {
     /// Those to be shown, in the order of the list.
     fn shown(&self, cx: &App) -> Vec<Arc<Episode>> {
         let all = match &self.found {
-            Some(Found { episodes, .. }) => match episodes {
-                Some(Ok(found)) => found,
-                _ => return Vec::new(),
-            },
+            Some(found) => found.episodes.value().map_or(&[][..], Vec::as_slice),
             None => &self.episodes,
         };
         let passes = |episode: &&Arc<Episode>| self.passes(episode, cx);
@@ -425,16 +419,13 @@ impl PodcastPage {
     }
 
     /// Something was heard, here or elsewhere.
-    fn heard(&mut self, cx: &mut Context<Self>) {
-        let listened = services(cx).listened.read(cx);
-        let version = listened.version();
-        let is_ours = listened.current_podcast() == Some(self.id);
-        if version == self.version && !is_ours {
-            return;
-        }
+    fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
         // What can be heard may have changed as well.
-        let is_other = version != self.version && self.has_price();
-        self.version = version;
+        let is_other = match heard {
+            Heard::Changed => self.has_price(),
+            Heard::Further { podcast, .. } if *podcast == Some(self.id) => false,
+            Heard::Further { .. } => return,
+        };
         self.look_through(cx);
         let is_other = is_other
             || self.filter != Filter::All
@@ -477,7 +468,11 @@ impl PodcastPage {
         self.sought = Some(id);
         let answer = services(cx).ask(|it| it.episodes(vec![id]));
         cx.spawn(async move |this, cx| {
-            let Some(episode) = answer.await.ok().and_then(|found| found.into_iter().next()) else {
+            let found = answer.await.unwrap_or_else(|error| {
+                log::warn!("the episode one left was not found: {error}");
+                Vec::new()
+            });
+            let Some(episode) = found.into_iter().next() else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
@@ -538,7 +533,8 @@ impl PodcastPage {
         spec.sortable = false;
         spec.near_end = Some(Rc::new(move |cx| {
             let _ = page.update(cx, |page, cx| {
-                if page.found.is_none() {
+                // After one that could not be had there is a button to try again.
+                if page.found.is_none() && page.piece.error().is_none() {
                     page.load_more(cx);
                 }
             });
@@ -626,8 +622,11 @@ impl PodcastPage {
             self.found = None;
             return self.renew(cx);
         }
-        // Until there is an answer, that to the words before stays.
-        let answered = self.found.take().and_then(|found| found.episodes);
+        let mut episodes = self
+            .found
+            .take()
+            .map_or_else(Load::default, |it| it.episodes);
+        episodes.begin();
         let (id, asked) = (self.id, words.clone());
         let asking = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPED).await;
@@ -662,14 +661,14 @@ impl PodcastPage {
                 let found = answer.map(|found| found.into_iter().map(&mut keep).collect());
                 drop(known);
                 if let Some(state) = &mut this.found {
-                    state.episodes = Some(found);
+                    state.episodes.finish(found);
                 }
                 this.renew(cx);
             });
         });
         self.found = Some(Found {
             words,
-            episodes: answered,
+            episodes,
             _asking: asking,
         });
         cx.notify();
@@ -970,12 +969,12 @@ impl PodcastPage {
         let is_empty = (self.songs.as_ref()).is_none_or(|songs| songs.read(cx).is_empty());
         let retry = Button::new("retry-list", "重试").icon(IconName::RotateCw);
         if let Some(found) = &self.found {
-            return match &found.episodes {
-                Some(Err(error)) => Some(failed(error)),
-                Some(Ok(_)) if is_empty => {
+            return match found.episodes.error() {
+                Some(error) => Some(failed(error)),
+                None if found.episodes.value().is_some() && is_empty => {
                     Some(Message::new(IconName::Search, "没有找到").text("换个词试试"))
                 }
-                _ => None,
+                None => None,
             };
         }
         if self.episodes.is_empty() {
@@ -1010,7 +1009,7 @@ impl PodcastPage {
             return list.child(nothing);
         }
         let is_there = match &self.found {
-            Some(found) => found.episodes.is_some(),
+            Some(found) => found.episodes.value().is_some(),
             None => !self.episodes.is_empty(),
         };
         match self
@@ -1189,7 +1188,7 @@ impl Page for PodcastPage {
                 .as_ref()
                 .is_some_and(|it| episodes::playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
-                let play: parts::Play = Rc::new(move |_, cx| {
+                let play: Action = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));

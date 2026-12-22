@@ -119,7 +119,10 @@ impl CategoryPage {
         }
         let updates = services.engine.profile().updates(mine);
         cx.spawn(async move |this, cx| {
-            let updates = updates.await.unwrap_or_default();
+            let updates = updates.await.unwrap_or_else(|error| {
+                log::warn!("nobody knows what is new in them: {error}");
+                Vec::new()
+            });
             let _ = this.update(cx, |this, cx| {
                 this.news = (updates.into_iter())
                     .filter_map(|update| match update.item {
