@@ -33,6 +33,7 @@ mod song_actions;
 mod song_list;
 mod songs;
 mod tag_picker;
+mod thumbs;
 mod top_bar;
 mod track_menu;
 mod words;
@@ -113,6 +114,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     #[cfg(feature = "devtools")]
     offer_choices(&source, cx);
 
+    desktop::identify(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -259,6 +261,26 @@ fn offer_choices(source: &Source, cx: &mut App) {
                     preferences.update(|settings| {
                         settings.now_playing.mode_animation = ModeAnimation::ALL[index];
                     });
+                }
+            }),
+        },
+    );
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "notify-song",
+            title: "换歌通知",
+            note: "改的是设置里的那一项，主窗口不在前面时才弹",
+            options: vec![("off", "关"), ("on", "开")],
+            current: Box::new(|cx| {
+                let is_on = services::are_installed(cx)
+                    && services::services(cx).settings.read(cx).system.notify_song;
+                is_on.into()
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| settings.system.notify_song = index == 1);
                 }
             }),
         },

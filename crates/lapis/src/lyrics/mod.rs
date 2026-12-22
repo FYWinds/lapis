@@ -10,7 +10,7 @@ mod view;
 use std::collections::VecDeque;
 
 use gpui::{App, Context, Entity, Task};
-use lapis_model::{Load, Phase, SongId, Track};
+use lapis_model::{Answer, FileId, Load, Lyrics, Phase, SongId, Track};
 
 pub use self::{
     island::Island,
@@ -29,7 +29,8 @@ enum Place {
     Song(SongId),
     /// Only the user's own drive knows the song.
     Cloud(SongId),
-    Nowhere,
+    /// Beside the file, or else with the song it is, if that is known.
+    File(FileId, Option<SongId>),
 }
 
 /// The words of the current track.
@@ -98,10 +99,9 @@ impl CurrentLyrics {
                     Place::Song(id)
                 }
             }),
-            Some(Track::File(_)) => playback.song().map(|song| match song.id {
-                SongId(0) => Place::Nowhere,
-                id => Place::Song(id),
-            }),
+            Some(Track::File(file)) => playback
+                .song()
+                .map(|song| Place::File(file, (song.id.0 != 0).then_some(song.id))),
             Some(Track::Episode(_)) | None => None,
         };
         if (self.track, self.place) == (track, place) {
@@ -132,13 +132,22 @@ impl CurrentLyrics {
     fn ask(&mut self, cx: &mut Context<Self>) {
         self.words.begin();
         cx.notify();
-        let backend = services(cx).backend();
-        let answer = match self.place {
-            Some(Place::Song(id)) => backend.lyrics(id),
-            Some(Place::Cloud(id)) => backend.cloud_lyrics(id),
-            Some(Place::Nowhere) => {
-                self.words = Load::ready(Words::Missing);
-                return;
+        let engine = services(cx).engine.clone();
+        let answer: Answer<Lyrics> = match self.place {
+            Some(Place::Song(id)) => engine.backend().lyrics(id),
+            Some(Place::Cloud(id)) => engine.backend().cloud_lyrics(id),
+            Some(Place::File(file, song)) => {
+                let beside = engine.local_lyrics(file);
+                let known = song.map(|id| engine.backend().lyrics(id));
+                Box::pin(async move {
+                    if let Ok(Some(sheet)) = beside.await {
+                        return Ok(Lyrics::Written(sheet));
+                    }
+                    match known {
+                        Some(known) => known.await,
+                        None => Ok(Lyrics::Missing),
+                    }
+                })
             }
             // It is asked once the song is known.
             None => return,

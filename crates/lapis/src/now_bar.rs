@@ -8,8 +8,8 @@ use lapis_player::queue::Queue;
 use lapis_store::settings::{ModeAnimation, Output};
 use lapis_ui::{
     ActiveTheme, BarButton, BarState, DropdownMenu, FloatRegion, IconName, Link, Menu, MenuItem,
-    ModeButton, MorphStyle, NowPlaying, PlayerBar, Popover, Segmented, Slider, TipAnchor,
-    VolumeButton,
+    ModeButton, MorphStyle, NowPlaying, PlayerBar, Popover, Segmented, Slider, TipAnchor, Toast,
+    VolumeButton, toast,
 };
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -310,8 +310,17 @@ impl NowBar {
     /// What the key for it does: gives the heart or takes it back, and says so
     /// there.
     pub fn like(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(said) = Now::get(cx).and_then(|now| now::like(&now, cx)) {
+        let Some(now) = Now::get(cx) else {
+            return;
+        };
+        let Some(said) = now::like(&now, cx) else {
+            return;
+        };
+        if now.song.is_some() {
             self.heart.flash(said, window, cx);
+        } else {
+            // There is no heart for a podcast to say it over.
+            toast(cx, Toast::new(said).icon(IconName::ThumbsUp));
         }
     }
 
