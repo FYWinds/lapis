@@ -1,0 +1,612 @@
+//! The current track, and the one after it.
+
+use std::mem;
+
+use super::{
+    load::{Found, Load, Stage, Turn, Wish},
+    *,
+};
+use crate::{
+    cache::length,
+    download::{Download, Loader, storage},
+    fetch::{Bad, Question},
+};
+
+/// How long a failure is shown before the next track starts.
+const SHOW_FAILURE: Duration = Duration::from_secs(1);
+/// Loading the next track must not take the network from the current one, so
+/// this much of that has to be there first.
+const COMFORT: Duration = Duration::from_secs(12);
+/// Nor is it worth it before somebody has listened for this part of a track.
+const SETTLED: f64 = 0.05;
+/// How much of the next track is loaded while this much of the current one has
+/// played. Most of what is skipped is skipped early.
+const AHEAD: [(f64, Duration); 3] = [
+    (0.3, Duration::from_secs(10)),
+    (0.5, Duration::from_secs(20)),
+    (0.8, Duration::from_secs(60)),
+];
+/// And after that.
+const MOST_AHEAD: Duration = Duration::from_secs(600);
+/// The old quality goes over into the new one.
+const SWITCH: Crossfade = Crossfade {
+    duration: Duration::from_millis(200),
+    curve: Curve::EqualPower,
+};
+
+/// What becomes of the current track.
+#[expect(clippy::large_enum_variant, reason = "there is one of it")]
+pub(super) enum Now {
+    /// Nobody asked for it yet.
+    Idle,
+    Track {
+        load: Load,
+        /// The same track in another quality.
+        switch: Option<Load>,
+    },
+    Failed {
+        error: Error,
+        /// What there is of it, if the reason is one that may pass.
+        held: Option<Load>,
+    },
+    /// The last song to roam is over, or was left, and no other is there yet.
+    /// With a failure, none is on its way either.
+    OutOfSongs { failed: Option<Error> },
+}
+
+/// Who wants another track.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum By {
+    User,
+    /// The one before is over, or does not play.
+    Itself,
+}
+
+impl Core {
+    pub(super) fn load(&self) -> Option<&Load> {
+        match &self.now {
+            Now::Track { load, .. } => Some(load),
+            _ => None,
+        }
+    }
+
+    pub(super) fn sound(&self) -> Option<&Sound> {
+        self.load()?.sound()
+    }
+
+    pub(super) fn is_out_of_songs(&self) -> bool {
+        matches!(self.now, Now::OutOfSongs { .. })
+    }
+
+    pub(super) fn set_now(&mut self, now: Now) {
+        self.now = now;
+        self.jobs.remove(&Errand::Skip);
+    }
+
+    /// All that the engine may have.
+    fn loads(&mut self) -> impl Iterator<Item = &mut Load> {
+        let (load, switch) = match &mut self.now {
+            Now::Track { load, switch } => (Some(load), switch.as_mut()),
+            _ => (None, None),
+        };
+        [load, switch, self.next.as_mut()].into_iter().flatten()
+    }
+
+    fn wish(&self, track: Track) -> Wish {
+        Wish {
+            track,
+            quality: self.settings.quality,
+            by: self.listener,
+        }
+    }
+
+    // The current track.
+
+    pub(super) fn obey(&mut self, step: Step, by: By) {
+        let track = match step {
+            Step::Play(track) => track,
+            Step::PlayAndRestock(track) => {
+                self.ask_for_songs();
+                track
+            }
+            Step::Restock => return self.ask_for_songs(),
+            Step::RunDry => {
+                self.ask_for_songs();
+                // The song that was to be left goes on until there is another.
+                if by == By::Itself || !self.is_audible() {
+                    self.wait_for_songs(by);
+                }
+                return;
+            }
+            Step::Stay => return,
+            Step::Stop => {
+                self.close();
+                self.from = Duration::ZERO;
+                self.paused = true;
+                return;
+            }
+        };
+        match by {
+            By::User => self.reporter.ended(PlayEnd::Skipped),
+            By::Itself if self.follow(track) => return,
+            By::Itself => {}
+        }
+        self.start(track, self.start_of(track), by);
+    }
+
+    fn is_audible(&self) -> bool {
+        !self.paused && self.engine_state == State::Playing
+    }
+
+    /// Where a track starts when it is not told.
+    fn start_of(&self, track: Track) -> Duration {
+        self.starts.get(&track).copied().unwrap_or_default()
+    }
+
+    /// Plays a track in place of whatever there is now.
+    pub(super) fn start(&mut self, track: Track, from: Duration, by: By) {
+        let mut fade = None;
+        if by == By::User {
+            let fades = self.settings.fade.on_skip && self.is_audible();
+            fade = fades.then(|| self.crossfade());
+            self.paused = false;
+        }
+        let wish = self.wish(track);
+        let fits = |load: &Load| load.fits(wish);
+        let old = match mem::replace(&mut self.now, Now::Idle) {
+            Now::Track { load, .. } if load.is_complete() => Some(load).filter(fits),
+            // What was loaded before the network was gone need not be loaded
+            // again.
+            Now::Failed { held, .. } => {
+                let held = held.filter(fits);
+                if let Some(found) = held.as_ref().and_then(Load::found) {
+                    found.revive();
+                }
+                held
+            }
+            _ => None,
+        };
+        let load = match self.next.take().filter(fits).or(old) {
+            Some(load) => load,
+            None => self.open(track, None),
+        };
+        self.put_on(load, from, fade);
+    }
+
+    fn put_on(&mut self, mut load: Load, from: Duration, fade: Option<Crossfade>) {
+        load.take_back();
+        load.fade = fade;
+        self.from = from;
+        let is_ready = load.sound().is_some();
+        self.set_now(Now::Track { load, switch: None });
+        if is_ready {
+            self.hand_over();
+        } else if fade.is_some() {
+            // The old one goes on until this one is there, but not further.
+            self.engine.set_next(None);
+        } else {
+            self.engine.stop();
+        }
+    }
+
+    /// Asks for the sound of a track, which may not be this one.
+    fn open(&mut self, track: Track, bad: Option<Bad>) -> Load {
+        let number = self.number();
+        let wish = self.wish(track);
+        let scene = self.queue.scene(track);
+        let duration = self.detail(track).map(|detail| detail.duration);
+        let fetcher = self.fetcher.clone();
+        let request = MediaRequest {
+            track,
+            quality: wish.quality,
+            scene,
+        };
+        let question = Question {
+            request,
+            by: wish.by,
+        };
+        let work = async move { fetcher.open(question, duration, bad).await };
+        let _asking = self.spawn(work, move |core, result| core.opened(number, result));
+        Load::new(number, wish, Stage::Opening { _asking })
+    }
+
+    /// Asks for the current track once more. What there is of it goes on until
+    /// the answer is there.
+    pub(super) fn reopen(&mut self) {
+        let Some(track) = self.load().map(|load| load.wish.track) else {
+            return;
+        };
+        let mut new = self.open(track, None);
+        if let Now::Track { load, switch } = &mut self.now {
+            if load.sound().is_some() {
+                *switch = Some(new);
+            } else {
+                new.fade = load.fade;
+                *load = new;
+            }
+        }
+    }
+
+    fn opened(&mut self, number: u64, result: Result<(Sound, Option<Loader>)>) {
+        let is = |load: Option<&Load>| load.is_some_and(|load| load.number == number);
+        let is_current = is(self.load());
+        let is_switch = matches!(&self.now, Now::Track { switch, .. } if is(switch.as_ref()));
+        if !is_current && !is_switch && !is(self.next.as_ref()) {
+            return;
+        }
+        let stage = match result {
+            Ok((sound, loader)) => {
+                let transfer = loader.map(|loader| self.load_file(number, loader));
+                Stage::Ready(Found::new(sound, transfer))
+            }
+            Err(error) if is_current => return self.fail(error),
+            Err(error) => {
+                log::warn!("a track cannot be loaded ahead: {error}");
+                Stage::Broken
+            }
+        };
+        if let Some(load) = self.loads().find(|load| load.number == number) {
+            load.stage = stage;
+        }
+        if is_current {
+            self.hand_over();
+        } else if is_switch {
+            self.switch_over();
+        } else {
+            self.plan();
+        }
+    }
+
+    fn load_file(&self, number: u64, loader: Loader) -> Task<()> {
+        let download = loader.download.clone();
+        let question = loader.question;
+        // An error reaches the engine through the source, when there is nothing
+        // left to play.
+        self.spawn(loader.run(), move |core, media| {
+            core.loaded(number, download, media, question);
+        })
+    }
+
+    fn loaded(&mut self, number: u64, download: Arc<Download>, media: Media, question: Question) {
+        let fetcher = self.fetcher.clone();
+        // Not lost when the next track starts at this moment.
+        let keep = async move { fetcher.keep(download, media, question).await };
+        self.executor.spawn(keep).detach();
+        if self.load().is_some_and(|load| load.number == number) {
+            self.plan();
+        }
+    }
+
+    /// Gives the current track to the engine.
+    fn hand_over(&mut self) {
+        let id = self.number();
+        let speed = self.speed();
+        let Now::Track { load, .. } = &mut self.now else {
+            return;
+        };
+        let Stage::Ready(found) = &mut load.stage else {
+            return;
+        };
+        found.give(id);
+        found.allow(u64::MAX, Purpose::Play);
+        let track = engine_track(id, &found.sound, self.from);
+        self.engine.set_speed(speed);
+        self.engine.play(track, load.fade.take());
+        if self.paused {
+            self.engine.pause();
+        }
+        if let Some(next) = &mut self.next {
+            // The engine has forgotten it.
+            next.take_back();
+        }
+    }
+
+    /// Goes on in the other quality, now that it is there.
+    fn switch_over(&mut self) {
+        let Now::Track { load: old, switch } = &mut self.now else {
+            return;
+        };
+        // The old quality is better than none.
+        let Some(mut new) = switch.take().filter(|new| new.sound().is_some()) else {
+            return;
+        };
+        let file = |load: &Load| load.sound().map(|sound| (sound.stream, sound.size));
+        if file(old) == file(&new) {
+            // There is no other one.
+            old.wish = new.wish;
+            // Which quality is asked for makes no difference to a file that is
+            // on this machine.
+            let is_file = |sound: &Sound| matches!(sound.kind, Kind::File(_));
+            if !old.sound().is_some_and(is_file) {
+                self.reporter.outdate();
+            }
+            return self.plan();
+        }
+        new.fade = self.is_audible().then_some(SWITCH);
+        self.from = self.at();
+        self.set_now(Now::Track {
+            load: new,
+            switch: None,
+        });
+        self.hand_over();
+    }
+
+    fn finished(&mut self) {
+        self.reporter.ended(PlayEnd::Finished);
+        if self.take_track_end() {
+            self.paused = true;
+        }
+        let step = self.queue().finished();
+        self.obey(step, By::Itself);
+    }
+
+    /// Goes along with the engine if that goes over to this track by itself.
+    fn follow(&mut self, track: Track) -> bool {
+        let is_given = |next: &mut Load| next.wish.track == track && next.id().is_some();
+        let Some(mut load) = self.next.take_if(is_given) else {
+            return false;
+        };
+        if let Some(found) = load.found_mut() {
+            found.allow(u64::MAX, Purpose::Play);
+            if let Some(given) = &mut found.given {
+                given.turn = Turn::ComesByItself;
+            }
+        }
+        self.from = load.from;
+        self.set_now(Now::Track { load, switch: None });
+        true
+    }
+
+    /// The current track does not play, or not any further.
+    fn fail(&mut self, error: Error) {
+        self.reporter.ended(PlayEnd::Failed);
+        self.engine.stop();
+        if let Some(next) = &mut self.next {
+            next.take_back();
+        }
+        // With these the next track would fail as well, and the one after it.
+        let holds = matches!(
+            error.kind,
+            ErrorKind::Offline | ErrorKind::SignedOut | ErrorKind::Verification
+        );
+        let held = match mem::replace(&mut self.now, Now::Idle) {
+            Now::Track { load, .. } if holds && load.sound().is_some() => Some(load),
+            _ => None,
+        };
+        self.set_now(Now::Failed { error, held });
+        if holds || self.paused || self.take_track_end() {
+            return;
+        }
+        self.later(Errand::Skip, self.clock.sleep(SHOW_FAILURE), |core, ()| {
+            // What is wrong stays to be seen.
+            match core.queue().failed() {
+                Step::Stop => {}
+                step => core.obey(step, By::Itself),
+            }
+        });
+    }
+
+    // What the engine tells.
+
+    pub fn heard_from_engine(&mut self, event: audio::Event) {
+        match event {
+            audio::Event::State(state) => self.engine_state = state,
+            audio::Event::Opened { track, format } => {
+                let mut loads = self.loads();
+                if let Some(load) = loads.find(|load| load.id() == Some(track))
+                    && let Some(found) = load.found_mut()
+                {
+                    found.length = format.duration;
+                }
+            }
+            audio::Event::Started(track) => self.started(track),
+            audio::Event::Finished(track) if self.is_current(track) => self.finished(),
+            audio::Event::Failed { track, error, at } => self.broken(track, &error, at),
+            audio::Event::Devices => self.devices = self.engine.devices().into(),
+            audio::Event::Output(device) => self.output = device,
+            audio::Event::DeviceLost => {
+                self.from = self.at();
+                self.paused = true;
+            }
+            audio::Event::OutputFailed(error) => log::warn!("{error}"),
+            audio::Event::Finished(_) => {}
+        }
+    }
+
+    fn is_current(&self, id: TrackId) -> bool {
+        self.load().is_some_and(|load| load.id() == Some(id))
+    }
+
+    fn started(&mut self, id: TrackId) {
+        let Now::Track { load, .. } = &mut self.now else {
+            return;
+        };
+        let Some(given) = load.found_mut().and_then(|found| found.given.as_mut()) else {
+            return;
+        };
+        if given.id == id {
+            given.turn = Turn::Started;
+            self.hear();
+            self.plan();
+        } else if given.turn == Turn::ComesByItself {
+            // The engine went on before it heard that something else is next.
+            self.hand_over();
+        }
+    }
+
+    /// `at` is where it was heard last.
+    fn broken(&mut self, id: TrackId, error: &audio::Error, at: Duration) {
+        // A file may have been damaged since it was put there. If the one in the
+        // cache is of an unknown kind, another one of the service would be, too.
+        let is_unknown = matches!(error, audio::Error::Unsupported(_));
+        let bad = |load: &Load| match &load.sound()?.kind {
+            Kind::Cached(entry) if !is_unknown => Some(Bad::Cached(entry.clone())),
+            Kind::File(_) if !matches!(load.wish.track, Track::File(_)) => {
+                Some(Bad::Downloaded(load.wish.track))
+            }
+            _ => None,
+        };
+        let is_it = |load: &&Load| load.id() == Some(id);
+        if let Some(load) = self.load().filter(is_it) {
+            let (track, bad) = (load.wish.track, bad(load));
+            self.from = at;
+            if bad.is_none() {
+                return self.fail(translate(error));
+            }
+            log::warn!("a file on this machine does not play: {error}");
+            self.reporter.ended(PlayEnd::Failed);
+            self.next = None;
+            let load = self.open(track, bad);
+            self.put_on(load, at, None);
+        } else if let Some(next) = self.next.as_ref().filter(is_it) {
+            let (track, bad) = (next.wish.track, bad(next));
+            log::warn!("the next track does not play: {error}");
+            if bad.is_some() {
+                self.next = Some(self.open(track, bad));
+            } else if let Some(next) = &mut self.next {
+                next.stage = Stage::Broken;
+            }
+        }
+    }
+
+    // What comes next.
+
+    /// Sees to it that the next track is loaded in time, and is the right one.
+    pub(super) fn plan(&mut self) {
+        let wish = self.queue.following().map(|track| self.wish(track));
+        if let Some(mut old) = self.next.take_if(|next| Some(next.wish) != wish)
+            && old.take_back()
+        {
+            self.engine.set_next(None);
+        }
+        if self.plays_alone()
+            && let Some(next) = &mut self.next
+            && next.take_back()
+        {
+            self.engine.set_next(None);
+        }
+        let Some(load) = self.load().filter(|load| load.has_started()) else {
+            return;
+        };
+        let Some(wish) = wish else {
+            return;
+        };
+        if self.next.is_none() {
+            if wish.track == load.wish.track {
+                // Two can read the same file, but only once it is complete.
+                let can_share = load.fits(wish) && load.is_complete();
+                let Some(sound) = load.sound().filter(|_| can_share).cloned() else {
+                    return;
+                };
+                let stage = Stage::Ready(Found::new(sound, None));
+                self.next = Some(Load::new(self.number(), wish, stage));
+            } else if self.has_time() {
+                self.next = Some(self.open(wish.track, None));
+            }
+        }
+        self.hand_next();
+    }
+
+    /// The engine must not go on to the next track by itself: it is time to
+    /// stop then, or that plays at another speed.
+    fn plays_alone(&self) -> bool {
+        let next = self.next.as_ref();
+        self.timer == Some(Timer::TrackEnd)
+            || next.is_some_and(|next| self.speed_of(next.wish.track) != self.speed())
+    }
+
+    /// Whether loading something else does not disturb the current track.
+    fn has_time(&self) -> bool {
+        if self.load().is_some_and(Load::is_complete) {
+            return true;
+        }
+        let position = self.position();
+        progress(&position) >= SETTLED
+            && position.buffered.end.saturating_sub(position.at) > COMFORT.mul_f32(self.speed())
+    }
+
+    /// Tells the engine what comes next, once that is there, and lets as much
+    /// of it load as is worth it.
+    fn hand_next(&mut self) {
+        let Some(next) = &self.next else {
+            return;
+        };
+        let track = next.wish.track;
+        let progress = progress(&self.position());
+        let ahead = AHEAD.iter().find(|(until, _)| progress < *until);
+        let ahead = ahead.map_or(MOST_AHEAD, |(_, ahead)| *ahead);
+        let plays = self.plays(next).filter(|plays| !plays.is_zero());
+        let part = plays.map_or(1.0, |plays| ahead.div_duration_f64(plays));
+        let from = self.start_of(track);
+        let fade = self.fade_into(track);
+        let (id, alone) = (self.number(), self.plays_alone());
+        let Some(next) = &mut self.next else {
+            return;
+        };
+        let Stage::Ready(found) = &mut next.stage else {
+            return;
+        };
+        found.allow((part * found.sound.size as f64) as u64, Purpose::Preload);
+        if !alone && (found.given.is_none() || (next.fade, next.from) != (fade, from)) {
+            found.give(id);
+            next.fade = fade;
+            next.from = from;
+            let track = engine_track(id, &found.sound, from);
+            self.engine.set_next(Some((track, fade)));
+        }
+    }
+
+    fn crossfade(&self) -> Crossfade {
+        Crossfade {
+            duration: self.settings.fade.duration,
+            curve: self.settings.fade.curve,
+        }
+    }
+
+    /// How the current track goes over into this one at its end.
+    fn fade_into(&self, next: Track) -> Option<Crossfade> {
+        let fade = &self.settings.fade;
+        let current = self.track()?;
+        let keep = current == next || fade.keep_albums && self.is_same_album(current, next);
+        (fade.at_end && !keep).then(|| self.crossfade())
+    }
+
+    /// How long the file of a load plays, as well as that is known.
+    pub(super) fn plays(&self, load: &Load) -> Option<Duration> {
+        let sound = load.sound();
+        let trial = sound.and_then(|sound| sound.stream.trial);
+        load.found()
+            .and_then(|found| found.length)
+            .or_else(|| trial.and_then(|trial| trial.end.checked_sub(trial.start)))
+            .or_else(|| sound?.duration)
+            .or_else(|| self.detail(load.wish.track).map(|detail| detail.duration))
+            .or_else(|| sound.and_then(|sound| length(sound.size, sound.stream.bitrate)))
+    }
+}
+
+fn progress(position: &Position) -> f64 {
+    let length = position.length.filter(|length| !length.is_zero());
+    length.map_or(0.0, |length| position.at.div_duration_f64(length))
+}
+
+fn engine_track(id: TrackId, sound: &Sound, from: Duration) -> audio::Track {
+    audio::Track {
+        id,
+        source: sound.source.clone(),
+        part: sound.part,
+        from,
+        loudness: sound.loudness,
+    }
+}
+
+/// Finds the reason that was given to the engine through a source.
+fn translate(error: &audio::Error) -> Error {
+    let audio::Error::Source(source) = error else {
+        return Error::new(ErrorKind::Protocol, error.to_string());
+    };
+    let reason = source.get_ref().and_then(|error| error.downcast_ref());
+    let reason: Option<&Error> = reason;
+    reason
+        .cloned()
+        .unwrap_or_else(|| storage(source as &io::Error))
+}
