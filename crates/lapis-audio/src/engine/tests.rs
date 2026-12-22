@@ -483,6 +483,7 @@ fn a_seek_lands_on_the_sample_without_a_click() {
         }
         let to = Duration::from_millis(3210);
         rig.engine.seek(to);
+        assert_eq!(rig.engine.position().unwrap().at, to);
         if pause {
             sleep(Duration::from_millis(100));
             assert_eq!(rig.engine.position().unwrap().at, to);

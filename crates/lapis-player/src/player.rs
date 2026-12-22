@@ -443,6 +443,8 @@ impl Player {
 
     pub fn seek(&self, to: Duration) {
         self.shared.update(|core| core.seek(to));
+        // The snapshot is the same, but whoever keeps the place has to know.
+        self.shared.signal.notify();
     }
 
     // Changing the queue.

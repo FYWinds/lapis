@@ -328,6 +328,11 @@ impl Engine {
 
     /// Goes to a position in the current track.
     pub fn seek(&self, to: Duration) {
+        // It is there for whoever asks before the thread has come to it.
+        if let Some(current) = &mut lock(&self.status).current {
+            current.at = current.duration.map_or(to, |duration| to.min(duration));
+            current.serial = None;
+        }
         self.send(Message::Seek(to));
     }
 

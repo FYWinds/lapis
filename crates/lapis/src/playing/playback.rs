@@ -192,7 +192,7 @@ impl Playback {
     pub fn follow(&mut self, cx: &mut Context<Self>) {
         let now = services(cx).engine.player().snapshot();
         if now == self.snapshot {
-            return;
+            return self.see_spot(cx);
         }
         let before = std::mem::replace(&mut self.snapshot, now);
         let now = &self.snapshot;
@@ -248,9 +248,12 @@ impl Playback {
             }
             self.is_new = true;
             self.look_up(cx);
-        } else if moved && !moves {
+        } else {
             self.see_spot(cx);
-            if let Some(spot) = &self.spot {
+            if let Some(spot) = &self.spot
+                && moved
+                && !moves
+            {
                 services(cx).engine.keep_episode(spot);
             }
         }
@@ -631,6 +634,7 @@ impl Playback {
 mod tests {
     use gpui::{App, TestAppContext};
     use lapis_fixtures::Scene as Situation;
+    use lapis_model::PodcastId;
 
     use super::*;
     use crate::made_up::{self, until};
@@ -644,7 +648,7 @@ mod tests {
         let track = Candidate {
             track,
             play: None,
-            podcast: None,
+            podcast: matches!(track, Track::Episode(_)).then_some(PodcastId(1)),
         };
         let playback = cx.read(|cx| services(cx).playback.clone());
         playback.update(cx, |playback, cx| {
@@ -677,5 +681,25 @@ mod tests {
         play(Track::Song(second), cx);
         until(cx, "the second song", |cx| song(cx) == Some(second));
         assert!(!cx.read(|cx| playback.read(cx).has_lost_episode()));
+    }
+
+    #[gpui::test]
+    fn an_episode_moved_while_paused_is_left_there(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        let episode = EpisodeId(10_127);
+        play(Track::Episode(episode), cx);
+        until(cx, "the episode", |cx| {
+            playback.read(cx).is_playing() && playback.read(cx).position(cx).length.is_some()
+        });
+
+        cx.read(|cx| services(cx).engine.player().pause());
+        until(cx, "a pause", |cx| !playback.read(cx).is_playing());
+        let place = Duration::from_secs(90);
+        cx.read(|cx| services(cx).engine.player().seek(place));
+        until(cx, "the place", |cx| {
+            let spot = playback.read(cx).spot;
+            spot.is_some_and(|spot| spot.at >= place)
+        });
     }
 }
