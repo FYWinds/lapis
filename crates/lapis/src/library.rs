@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use async_lock::Mutex;
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_model::{
-    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId,
+    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId, UserId,
 };
 use lapis_store::CacheKey;
 use lapis_ui::{Toast, ToastTone, toast};
@@ -72,6 +72,10 @@ impl Library {
         self.account.as_ref()
     }
 
+    pub fn user_id(&self) -> Option<UserId> {
+        self.user().map(|account| account.user.id)
+    }
+
     pub fn seen_at(&self) -> Option<i64> {
         self.seen_at
     }
@@ -95,8 +99,7 @@ impl Library {
     }
 
     pub fn set_account(&mut self, account: Option<Account>, cx: &mut Context<Self>) {
-        let id = |account: &Option<Account>| account.as_ref().map(|it| it.user.id);
-        if id(&self.account) != id(&account) {
+        if self.user_id() != account.as_ref().map(|account| account.user.id) {
             self.playlists.clear();
             self.liked.clear();
             self.telling.clear();
@@ -236,17 +239,17 @@ mod tests {
 
     use super::*;
     use crate::fixtures::Scene;
-    use crate::testing::World;
+    use crate::made_up;
 
     #[gpui::test]
     fn a_heart_goes_back_when_the_service_refuses(cx: &mut TestAppContext) {
         let song = SongId(100_001);
-        let mut world = World::new(Scene::Usual, cx);
-        world.until("the playlists", |cx| {
+        let world = made_up::start(cx);
+        made_up::until(cx, "the playlists", |cx| {
             services(cx).library.read(cx).playlists().value().is_some()
         });
         world.backend.set_scene(Scene::Denied);
-        let was = world.cx.update(|cx| {
+        let was = cx.update(|cx| {
             let library = services(cx).library.clone();
             library.update(cx, |library, cx| {
                 let was = library.is_liked(song);
@@ -255,10 +258,10 @@ mod tests {
                 was
             })
         });
-        world.until("the answer", |cx| {
+        made_up::until(cx, "the answer", |cx| {
             !services(cx).library.read(cx).telling.contains(song)
         });
         let is_liked = |cx: &App| services(cx).library.read(cx).is_liked(song);
-        assert_eq!(world.cx.read(is_liked), was);
+        assert_eq!(cx.read(is_liked), was);
     }
 }

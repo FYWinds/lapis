@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
-use lapis_model::{Answer, PlaylistId, UserId};
+use lapis_model::{Answer, PlaylistId};
 use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
@@ -13,8 +13,8 @@ use crate::services::services;
 
 pub struct Arrangement {
     layout: Layout,
-    /// Whose it is, once that has been read.
-    owner: Option<Option<UserId>>,
+    /// What is there is still that of the account before, if there was one.
+    is_reading: bool,
     reading: Task<()>,
     /// What the pinned things are called that nothing else here knows.
     names: HashMap<Pin, SharedString>,
@@ -26,29 +26,25 @@ impl Arrangement {
     pub fn new() -> Self {
         Self {
             layout: Layout::default(),
-            owner: None,
+            is_reading: true,
             reading: Task::ready(()),
             names: HashMap::new(),
             looking: HashMap::new(),
         }
     }
 
-    /// Reads that of whoever is signed in now, if it is not there yet.
+    /// Reads that of whoever is signed in now.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
-        let engine = &services(cx).engine;
-        let owner = Some(engine.account().map(|account| account.user.id));
-        if self.owner == owner {
-            return;
-        }
-        self.owner = owner;
+        self.is_reading = true;
         self.looking.clear();
-        let layout = engine.profile().layout();
+        let layout = services(cx).engine.profile().layout();
         self.reading = cx.spawn(async move |this, cx| {
             let layout = layout.await.unwrap_or_else(|error| {
                 log::error!("how the sidebar is arranged cannot be read: {error}");
                 Layout::default()
             });
             let _ = this.update(cx, |this, cx| {
+                this.is_reading = false;
                 this.layout = layout;
                 this.look_up(cx);
                 cx.notify();
@@ -73,6 +69,12 @@ impl Arrangement {
             self.names.insert(pin, name);
             cx.notify();
         }
+    }
+
+    /// Asks again for the names that could not be had.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.looking.clear();
+        self.look_up(cx);
     }
 
     /// Finds out what pinned things are called: from the last time, or else
@@ -114,8 +116,12 @@ impl Arrangement {
         self.layout.folded.contains(&section)
     }
 
-    /// Changes something and writes it down.
+    /// Changes something and writes it down. Not before it is there: it would
+    /// be written down over what this account had.
     pub fn change(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        if self.is_reading {
+            return;
+        }
         let mut layout = self.layout.clone();
         change(&mut layout);
         if layout != self.layout {

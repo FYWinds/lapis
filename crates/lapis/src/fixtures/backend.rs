@@ -1211,7 +1211,11 @@ impl Social for FakeBackend {
             reactions.liked = true;
             reactions.like_count += 1;
         }
-        after(250, move || Ok(reactions))
+        let is_offline = self.scene() == Scene::Offline;
+        after(250, move || match is_offline {
+            true => Err(failed(ErrorKind::Offline)),
+            false => Ok(reactions),
+        })
     }
 
     fn user(&self, id: UserId) -> Answer<UserProfile> {

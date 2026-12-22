@@ -20,21 +20,22 @@ use lapis_store::CacheKey;
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Card, CardGrid, CardShape, Chip, ComponentMeta,
-    ComponentUse, DropdownMenu, FindField, IconButton, IconName, InputState, LinkText, Message,
-    PageFrame, PageRoom, PageScroll, Section, Select, SelectOption, Shelf, Skeleton, SongRow, Tabs,
-    TrackColumn, TrackRow, TrackTable, component_meta, metrics, motion, page_width, tipped,
+    ComponentUse, DropdownMenu, IconButton, IconName, LinkText, Message, PageFrame, PageRoom,
+    PageScroll, Section, Select, SelectOption, Shelf, Skeleton, SongRow, Tabs, TrackColumn,
+    TrackRow, TrackTable, component_meta, metrics, motion, page_width, tipped,
 };
 
 use self::photo::{Photo, Shape};
 use super::album::{kind, year_and_kind};
 use super::common::{self, Facts};
+use super::listing::Listing;
 use super::pieces::{self, Pieces};
 use crate::account::{self, Act};
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::song_list::{Entry, ListSpec, SongList, Sorting};
+use crate::song_list::{Entry, ListSpec, Sorting};
 use crate::song_rows::Group;
 use crate::things::{self, Thing};
 use crate::{artwork, cards, collection, navigator, network, song_marks};
@@ -151,11 +152,10 @@ pub struct ArtistPage {
     artist: Load<Arc<Artist>>,
     hot: Option<Group>,
     songs: Entity<Pieces<Song>>,
-    list: Option<Entity<SongList>>,
+    listing: Listing,
     /// How many songs the list has been told of.
     listed: usize,
     order: SongOrder,
-    find: Entity<InputState>,
     albums: Entity<Pieces<AlbumSummary>>,
     choice: Choice,
     shown: Option<Shown>,
@@ -167,6 +167,7 @@ pub struct ArtistPage {
     turned: Option<Instant>,
     /// Where the tabs are when they have come up to the top bar.
     tabs_at: Rc<Cell<Option<Pixels>>>,
+    /// The row that plays is to be shown once all songs are there.
     shows_playing: bool,
     scroll: PageScroll,
     asking: [Task<()>; 2],
@@ -181,16 +182,7 @@ impl ArtistPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("找歌或专辑"));
-        cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
-            if let Some(list) = &this.list {
-                list.update(cx, |list, cx| list.look_for(words, cx));
-            }
-            this.songs_came(cx);
-            cx.notify();
-        })
-        .detach();
+        let scroll = PageScroll::new();
         let songs = cx.new(|_| {
             Pieces::new(
                 |song: &Song| song.id.0,
@@ -213,15 +205,16 @@ impl ArtistPage {
         if cx.has_global::<OpenAt>() {
             cx.remove_global::<OpenAt>();
         }
+        let mut listing = Listing::new(&scroll).searched("找歌或专辑", window, cx);
+        listing.set_shown(tab == Tab::Songs, cx);
         let mut this = Self {
             id,
             artist: Load::default(),
             hot: None,
             songs,
-            list: None,
+            listing,
             listed: 0,
             order: SongOrder::Hot,
-            find,
             albums,
             choice: Choice::ALL,
             shown: None,
@@ -232,7 +225,7 @@ impl ArtistPage {
             turned: None,
             tabs_at: Rc::default(),
             shows_playing: false,
-            scroll: PageScroll::new(),
+            scroll,
             asking: [Task::ready(()), Task::ready(())],
         };
         this.load(cx);
@@ -348,7 +341,7 @@ impl ArtistPage {
         let awaited = is_coming.then(|| all.unwrap_or(artist.song_count as usize));
         // Rows in an order of their own would jump about with every piece, so
         // the list gets the rest of them together.
-        let is_ordered = self.order != SongOrder::Hot && self.list.is_some();
+        let is_ordered = self.order != SongOrder::Hot && self.listing.songs().is_some();
         if self.listed != songs.items.len() && (is_whole || !is_ordered) {
             self.listed = songs.items.len();
             let known = songs.items.clone();
@@ -358,28 +351,18 @@ impl ArtistPage {
                 .collect();
             let shared = services(cx).songs.clone();
             shared.update(cx, |songs, cx| songs.add(known, cx));
-            match &self.list {
-                Some(list) => list.update(cx, |list, cx| list.replace(entries, cx)),
-                None => {
-                    let spec = self.spec(artist);
-                    let (words, order) = (self.find.read(cx).value(), self.order);
-                    let list = cx.new(|cx| {
-                        let mut list = SongList::new(entries, spec, self.scroll.clone(), cx);
-                        list.put_in_order(order.sorting(), cx);
-                        list.look_for(words, cx);
-                        list
-                    });
-                    cx.observe(&list, |_, _, cx| cx.notify()).detach();
-                    self.list = Some(list);
-                }
-            }
+            let spec = self.spec(artist);
+            self.listing.show(entries, |_| spec, cx);
         }
-        if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.await_more(awaited, cx));
-            if self.shows_playing && is_whole {
-                self.shows_playing = false;
-                list.read(cx).show_playing(cx);
-            }
+        if let Some(list) = self.listing.songs() {
+            let sorting = self.order.sorting();
+            list.update(cx, |list, cx| {
+                list.put_in_order(sorting, cx);
+                list.await_more(awaited, cx);
+            });
+        }
+        if is_whole && std::mem::take(&mut self.shows_playing) {
+            self.listing.show_playing(cx);
         }
         cx.notify();
     }
@@ -415,9 +398,7 @@ impl ArtistPage {
         }
         self.tab = tab;
         self.turned = Some(Instant::now());
-        if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.set_shown(tab == Tab::Songs, cx));
-        }
+        self.listing.set_shown(tab == Tab::Songs, cx);
         if tab == Tab::Songs {
             self.want_songs(cx);
         }
@@ -435,9 +416,6 @@ impl ArtistPage {
 
     fn put_in_order(&mut self, order: SongOrder, cx: &mut Context<Self>) {
         self.order = order;
-        if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.put_in_order(order.sorting(), cx));
-        }
         self.songs_came(cx);
         self.rest_at_tabs();
     }
@@ -675,7 +653,7 @@ impl ArtistPage {
                         this.update(cx, |this, cx| this.put_in_order(SONG_ORDERS[index].0, cx));
                     }),
             )
-            .child(FindField::new("find", &self.find))
+            .children(self.listing.find_field())
     }
 
     fn album_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -876,7 +854,7 @@ impl ArtistPage {
     }
 
     fn all_songs(&self, cx: &mut Context<Self>) -> gpui::Div {
-        if let Some(list) = &self.list {
+        if let Some(list) = self.listing.songs() {
             let failed = self.songs.read(cx).error().is_some();
             let failed = failed.then(|| pieces::end_row(&self.songs, cx));
             return div().child(list.clone()).children(failed.flatten());
@@ -1038,7 +1016,9 @@ impl ArtistPage {
 
     fn about(&self, artist: &Artist, window: &Window, cx: &App) -> gpui::Div {
         let introduction = artist.introduction.clone();
-        let mut facts = Facts::new(introduction.map_or("还没有简介。".into(), SharedString::from));
+        let mut facts = Facts::new(Some(
+            introduction.map_or("还没有简介。".into(), SharedString::from),
+        ));
         if !artist.aliases.is_empty() {
             let aliases: Vec<&str> = artist.aliases.iter().map(|alias| &**alias).collect();
             facts = facts.fact("别名", aliases.join(" / "));
@@ -1164,9 +1144,10 @@ impl Page for ArtistPage {
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.turn_to(Tab::Songs, cx);
-            match &this.list {
-                Some(list) if this.songs.read(cx).is_whole() => list.read(cx).show_playing(cx),
-                _ => this.shows_playing = true,
+            if this.songs.read(cx).is_whole() {
+                this.listing.show_playing(cx);
+            } else {
+                this.shows_playing = true;
             }
         });
     }
@@ -1182,26 +1163,17 @@ impl Render for ArtistPage {
                 // for here because nothing else on the page may show it.
                 let size = px(HEADLINE_COVER);
                 artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.hero(&artist, window, cx));
                 if is_empty(&artist) {
                     let none = Message::new(IconName::MicVocal, "还没有歌")
                         .text("关注之后，发了新歌会出现在收藏里");
                     frame.child(none)
                 } else {
-                    let mut frame = frame
+                    let frame = frame
                         .child(self.tab_row(&artist, cx))
                         .child(self.body(&artist, window, cx));
-                    if let Some(list) = self.list.clone() {
-                        if self.tab == Tab::Songs {
-                            frame = frame.guide(list.read(cx).guide(cx));
-                        }
-                        for floating in SongList::above(&list, window, cx) {
-                            frame = frame.above(floating);
-                        }
-                    }
-                    frame
+                    self.listing.frame(frame, window, cx)
                 }
             }
             None => match self.artist.phase() {

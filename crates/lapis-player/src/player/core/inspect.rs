@@ -4,30 +4,30 @@ use super::*;
 
 impl Core {
     pub fn has_started(&self) -> bool {
-        self.load.as_ref().is_some_and(|load| load.started)
+        self.load().is_some_and(Load::has_started)
     }
 
     /// What the engine was told to play next, by its number there.
     pub fn next_in_engine(&self) -> Option<(Track, TrackId)> {
         let next = self.next.as_ref()?;
-        Some((next.track, next.id?))
+        Some((next.wish.track, next.id()?))
     }
 
     /// The engine can go on with the next track at any moment.
     pub fn is_next_open(&self) -> bool {
-        let next = self.next.as_ref();
-        next.is_some_and(|next| next.id.is_some() && next.length.is_some())
+        self.next.as_ref().is_some_and(is_open)
     }
 
     /// The engine has opened the current track and is at it.
     pub fn is_open(&self) -> bool {
-        let load = self.load.as_ref().filter(|load| load.length.is_some());
-        let id = load.and_then(|load| load.id);
-        id.is_some() && self.engine.position().map(|position| position.track) == id
+        let Some(load) = self.load().filter(|load| is_open(load)) else {
+            return false;
+        };
+        self.engine.position().map(|position| position.track) == load.id()
     }
 
     pub fn is_complete(&self) -> bool {
-        self.load.as_ref().is_some_and(Load::is_complete)
+        self.load().is_some_and(Load::is_complete)
     }
 
     pub fn is_cached(&self) -> bool {
@@ -40,7 +40,7 @@ impl Core {
     }
 
     fn kind(&self) -> Option<&Kind> {
-        Some(&self.load.as_ref()?.sound.as_ref()?.kind)
+        Some(&self.sound()?.kind)
     }
 
     /// The engine has read all there is and waits for more.
@@ -49,11 +49,18 @@ impl Core {
     }
 
     pub fn is_switching(&self) -> bool {
-        self.switch.is_some()
+        matches!(
+            self.now,
+            Now::Track {
+                switch: Some(_),
+                ..
+            }
+        )
     }
 
     pub fn is_next_broken(&self) -> bool {
-        self.next.as_ref().is_some_and(|next| next.broken)
+        let next = self.next.as_ref();
+        next.is_some_and(|next| matches!(next.stage, load::Stage::Broken))
     }
 
     /// A failure is shown and the next track about to start.
@@ -64,4 +71,8 @@ impl Core {
     pub fn engine_is_silent(&self) -> bool {
         self.engine_state == State::Stopped
     }
+}
+
+fn is_open(load: &Load) -> bool {
+    load.id().is_some() && load.found().is_some_and(|found| found.length.is_some())
 }
