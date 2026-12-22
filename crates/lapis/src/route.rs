@@ -22,6 +22,8 @@ pub enum Route {
     /// What plays, over the whole window.
     NowPlaying,
     Playlist(PlaylistId),
+    /// A playlist whose order means something.
+    Chart(PlaylistId),
     Album(AlbumId),
     Artist(ArtistId),
     Podcast(PodcastId),
@@ -99,6 +101,7 @@ impl Route {
     pub fn id(self) -> String {
         match self {
             Self::Playlist(id) => format!("playlist/{id}"),
+            Self::Chart(id) => format!("chart/{id}"),
             Self::Album(id) => format!("album/{id}"),
             Self::Artist(id) => format!("artist/{id}"),
             Self::Podcast(id) => format!("podcast/{id}"),
@@ -121,6 +124,7 @@ impl Route {
         let number = number.parse().ok()?;
         Some(match kind {
             "playlist" => Self::Playlist(PlaylistId(number)),
+            "chart" => Self::Chart(PlaylistId(number)),
             "album" => Self::Album(AlbumId(number)),
             "artist" => Self::Artist(ArtistId(number)),
             "podcast" => Self::Podcast(PodcastId(number)),

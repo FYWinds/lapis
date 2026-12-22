@@ -618,6 +618,8 @@ fn now_route(origin: lapis_model::Origin) -> Option<Route> {
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),
+        Origin::Daily => Some(Route::Daily),
+        Origin::Roam => Some(Route::Roam),
         _ => None,
     }
 }

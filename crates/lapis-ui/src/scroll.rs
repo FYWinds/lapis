@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, EntityId, FontWeight, HitboxBehavior,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce,
-    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div,
     linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
 use gpui_base::{Easing, spring, transition};
 
+use crate::floating;
 use crate::metrics::{BAR_ROOM, FLOAT_GAP, GUTTER, LIST_OUTSET, PAGE_LEFT, TOP_BAR};
 use crate::rows::Headings;
 use crate::tip::tipped;
@@ -117,6 +118,8 @@ struct Bar {
 struct Inner {
     handle: ScrollHandle,
     glide: Cell<Option<Glide>>,
+    /// How far the page was scrolled in the last frame.
+    seen: Cell<Pixels>,
     title_end: Cell<Option<f32>>,
     rows: Cell<Option<RowSpan>>,
     /// What stands between those rows. The places along the bar do not count
@@ -128,6 +131,8 @@ struct Inner {
     sought: Cell<Option<usize>>,
     /// The colour of the page's cover, for its top.
     tint: Cell<Option<Rgb>>,
+    /// The colours all of the page is in, and how strongly.
+    field: Cell<Option<([Rgb; 4], f32)>>,
     bar: RefCell<Bar>,
 }
 
@@ -337,6 +342,10 @@ impl PageScroll {
 
     pub(crate) fn tint(&self) -> Option<Rgb> {
         self.0.tint.get()
+    }
+
+    pub(crate) fn field(&self) -> Option<([Rgb; 4], f32)> {
+        self.0.field.get()
     }
 
     pub(crate) fn note_stuck(&self, stuck: bool) {
@@ -632,6 +641,8 @@ impl Grip {
     }
 }
 
+type OnWheel = Rc<dyn Fn(Point<Pixels>, f32, &mut Window, &mut App) -> bool>;
+
 /// The scrolling frame of a page. Everything given to it scrolls; it keeps
 /// clear of the bars itself.
 #[derive(IntoElement)]
@@ -639,6 +650,7 @@ pub struct PageFrame {
     id: ElementId,
     scroll: PageScroll,
     guide: Option<ListGuide>,
+    on_wheel: Option<OnWheel>,
     children: Vec<AnyElement>,
     above: Vec<AnyElement>,
 }
@@ -647,10 +659,12 @@ impl PageFrame {
     /// `id` tells the pages apart; one page has one frame.
     pub fn new(id: impl Into<ElementId>, scroll: &PageScroll) -> Self {
         scroll.0.tint.set(None);
+        scroll.0.field.set(None);
         Self {
             id: id.into(),
             scroll: scroll.clone(),
             guide: None,
+            on_wheel: None,
             children: Vec::new(),
             above: Vec::new(),
         }
@@ -661,6 +675,24 @@ impl PageFrame {
     /// [`PageTint`](crate::PageTint) draws it.
     pub fn tint(self, color: Option<Rgb>) -> Self {
         self.scroll.0.tint.set(color);
+        self
+    }
+
+    /// Puts all of the page, and what is behind the glass around it, into the
+    /// light of [these colours](crate::Palette::field).
+    pub fn field(self, field: Option<([Rgb; 4], f32)>) -> Self {
+        self.scroll.0.field.set(field);
+        self
+    }
+
+    /// Asked about a mouse wheel first, with where the pointer is and how many
+    /// pixels it turned by, downwards positive. With `true` something else
+    /// moved and the page stays.
+    pub fn on_wheel(
+        mut self,
+        handler: impl Fn(Point<Pixels>, f32, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.on_wheel = Some(Rc::new(handler));
         self
     }
 
@@ -688,6 +720,9 @@ impl RenderOnce for PageFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = self.scroll;
         scroll.advance(window, cx);
+        if scroll.0.seen.replace(scroll.offset()) != scroll.offset() {
+            floating::scrolled(window, cx);
+        }
         if self.guide.is_none() {
             scroll.0.rows.set(None);
             scroll.0.stuck.set(false);
@@ -700,6 +735,7 @@ impl RenderOnce for PageFrame {
         };
         let room = PageRoom::get(cx);
 
+        let on_wheel = self.on_wheel;
         let wheel = {
             let grip = grip.clone();
             canvas(
@@ -717,7 +753,13 @@ impl RenderOnce for PageFrame {
                             && hitbox.should_handle_scroll(window)
                         {
                             cx.stop_propagation();
-                            grip.scroll.wheel(-lines.y * LINE);
+                            let by = -lines.y * LINE;
+                            let is_taken =
+                                |on_wheel: &OnWheel| on_wheel(event.position, by, window, cx);
+                            if on_wheel.as_ref().is_some_and(is_taken) {
+                                return;
+                            }
+                            grip.scroll.wheel(by);
                             cx.notify(grip.view);
                         }
                     });

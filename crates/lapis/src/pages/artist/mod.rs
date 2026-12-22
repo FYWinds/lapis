@@ -754,9 +754,9 @@ impl ArtistPage {
         };
         let hot = self.hot.clone().map(|hot| {
             let columns = if page >= TWO_COLUMNS { 2 } else { 1 };
-            let rows: Vec<_> = (0..hot.songs.len().min(HOT * columns))
+            let rows: Vec<_> = (0..hot.picks.len().min(HOT * columns))
                 .map(|at| {
-                    let song = &hot.songs[at];
+                    let song = &hot.picks[at].song;
                     let row = hot.row(at, window, cx).rank(at as u32 + 1);
                     // The artist goes without saying, the others do not.
                     if song.artists.len() > 1 {

@@ -257,6 +257,7 @@ impl Words {
             .flex()
             .flex_col()
             .gap(px(2.))
+            .line_height(relative(1.4))
             .child(
                 div()
                     .truncate()
@@ -372,12 +373,14 @@ impl RenderOnce for SongRow {
             greyed: self.greyed,
             lit: self.playing.is_some(),
         };
-        let end = div()
-            .flex_none()
-            .text_size(theme.text_small)
-            .text_color(theme.text_tertiary)
-            .font_features(format::tabular())
-            .child(self.end);
+        let end = (!self.end.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .font_features(format::tabular())
+                .child(self.end)
+        });
         let row = row
             .id(self.id)
             .group(GROUP)
@@ -395,7 +398,7 @@ impl RenderOnce for SongRow {
             .child(cover)
             .child(words.draw(cx))
             .children(self.moved.map(Moved))
-            .child(end);
+            .children(end);
         let row = match self.menu {
             Some(menu) => ContextMenu::new(menu_id, row, move |window, cx| menu(window, cx))
                 .into_any_element(),

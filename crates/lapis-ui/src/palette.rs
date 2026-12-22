@@ -21,7 +21,8 @@ impl Rgb {
         r.max(g).max(b) - r.min(g).min(b)
     }
 
-    fn mix(self, other: Self, amount: f32) -> Self {
+    /// Part of the way from `self` to `other`.
+    pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut out = self.0;
         for (value, other) in out.iter_mut().zip(other.0) {
             *value += (other - *value) * amount;
@@ -70,18 +71,21 @@ impl Tone {
         let [lowest, span, most] = self.range(appearance);
         let [lightness, a, b] = oklab(color);
         let hue = b.atan2(a);
-        let target = lowest + span * lightness;
-        let mut chroma = a.hypot(b).min(most);
-        // Less colourful until it exists in sRGB.
-        for _ in 0..12 {
-            let linear = from_oklab([target, chroma * hue.cos(), chroma * hue.sin()]);
-            if chroma < 0.002 || linear.iter().all(|v| (-0.001..=1.001).contains(v)) {
-                return encode(linear);
-            }
-            chroma *= 0.85;
-        }
-        encode(from_oklab([target, 0., 0.]))
+        within_srgb(lowest + span * lightness, a.hypot(b).min(most), hue)
     }
+}
+
+/// The colour of this lightness and hue, as colourful as sRGB lets it be up to
+/// `chroma`.
+fn within_srgb(lightness: f32, mut chroma: f32, hue: f32) -> Rgb {
+    for _ in 0..12 {
+        let linear = from_oklab([lightness, chroma * hue.cos(), chroma * hue.sin()]);
+        if chroma < 0.002 || linear.iter().all(|v| (-0.001..=1.001).contains(v)) {
+            return encode(linear);
+        }
+        chroma *= 0.85;
+    }
+    encode(from_oklab([lightness, 0., 0.]))
 }
 
 /// The colours that stand for a cover.
@@ -92,6 +96,9 @@ pub struct Palette {
     /// The one people would name: colourful and neither very dark nor very
     /// light. A grey cover gives a grey.
     pub vibrant: Rgb,
+    /// More of them, each with its share of the picture, heaviest first. Those
+    /// there are not have no share.
+    pub colors: [(Rgb, f32); FIELD],
     /// The cover as [`MESH`] by [`MESH_ROWS`] large pixels, row by row: enough
     /// to draw it blurred beyond recognition.
     pub mesh: [Rgb; MESH * MESH_ROWS],
@@ -100,6 +107,9 @@ pub struct Palette {
 /// How many colours across, and down, a [`Palette::mesh`] has.
 pub(crate) const MESH: usize = 5;
 pub(crate) const MESH_ROWS: usize = 3;
+
+/// How many colours a [`Palette`] has at most for the light behind a page.
+const FIELD: usize = 6;
 
 /// Colours the pixels are sorted into.
 const COLORS: usize = 8;
@@ -119,6 +129,7 @@ impl Palette {
             Rgb([0.36, 0.36, 0.39]),
         ],
         vibrant: Rgb([0.47, 0.47, 0.52]),
+        colors: [(Rgb([0.36, 0.36, 0.39]), 1. / FIELD as f32); FIELD],
         mesh: [Rgb([0.36, 0.36, 0.39]); MESH * MESH_ROWS],
     };
 
@@ -144,6 +155,10 @@ impl Palette {
         Self {
             main: [at(0), at(1), at(2)],
             vibrant,
+            colors: std::array::from_fn(|index| match swatches.get(index) {
+                Some(swatch) => (swatch.color, swatch.weight),
+                None => (heaviest.color, 0.),
+            }),
             mesh: mesh(pixels),
         }
     }
@@ -155,6 +170,12 @@ impl Palette {
         Self {
             main: [from, to, from.mix(to, 0.5)],
             vibrant: from,
+            colors: std::array::from_fn(|index| match index {
+                0 => (from, 0.4),
+                1 => (to, 0.35),
+                2 => (from.mix(to, 0.5), 0.25),
+                _ => (from, 0.),
+            }),
             mesh: std::array::from_fn(|index| {
                 let (x, y) = (index % MESH, index / MESH);
                 from.mix(to, (x + 2 * y) as f32 / (MESH + 2 * MESH_ROWS - 3) as f32)
@@ -168,6 +189,11 @@ impl Palette {
         for (color, other) in main.iter_mut().zip(other.main) {
             *color = color.mix(other, amount);
         }
+        let mut colors = self.colors;
+        for ((color, weight), (other, share)) in colors.iter_mut().zip(other.colors) {
+            *color = color.mix(other, amount);
+            *weight += (share - *weight) * amount;
+        }
         let mut mesh = self.mesh;
         for (color, other) in mesh.iter_mut().zip(other.mesh) {
             *color = color.mix(other, amount);
@@ -175,8 +201,55 @@ impl Palette {
         Self {
             main,
             vibrant: self.vibrant.mix(other.vibrant, amount),
+            colors,
             mesh,
         }
+    }
+
+    /// Four colours for the light under a whole page: what lies under the
+    /// others, the brightest one, which stands where there are no words, and
+    /// two more. Text of the theme can be read on all of them.
+    pub fn field(&self, appearance: Appearance) -> [Rgb; 4] {
+        let is_light = appearance == Appearance::Light;
+        let mut colors = self.colors.map(|(color, share)| {
+            let [lightness, a, b] = oklab(color);
+            let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.));
+            // Yellow made dark looks like mud, so it turns towards amber.
+            let mud = if is_light {
+                0.
+            } else {
+                (1. - (hue - 95.).abs() / 45.).clamp(0., 1.)
+            };
+            // The colourful ones count for more than there is of them.
+            let weight = share * (0.15 + chroma * 4.) * (1. - 0.35 * mud);
+            (
+                [lightness, chroma * (1. - 0.2 * mud), hue - 38. * mud],
+                weight,
+            )
+        });
+        colors.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let last = colors.iter().rposition(|(_, weight)| *weight > 0.);
+        let last = last.unwrap_or(0);
+        let tone = |index: usize, lift: f32| {
+            let [lightness, chroma, hue] = colors[index.min(last)].0;
+            // Without a colour of its own a cover leaves the page clean: nearly
+            // white, or nearly black.
+            let grey = 1. - (chroma / 0.05).clamp(0., 1.);
+            let (lightness, chroma) = if is_light {
+                let lightness = 0.895 + 0.04 * lightness + lift + 0.045 * grey;
+                (lightness, (chroma * 0.55).min(0.062))
+            } else {
+                let lightness = 0.255 + 0.09 * lightness + lift - 0.035 * grey;
+                (lightness, (chroma * 0.85).min(0.115))
+            };
+            within_srgb(lightness.min(0.985), chroma, hue.to_radians())
+        };
+        let lifts = if is_light {
+            [0., 0.01, 0., 0.03]
+        } else {
+            [0., 0.12, 0.02, -0.01]
+        };
+        std::array::from_fn(|index| tone(index, lifts[index]))
     }
 }
 

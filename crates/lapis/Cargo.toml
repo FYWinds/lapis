@@ -15,6 +15,7 @@ devtools = ["dep:lapis-audio", "dep:lapis-devtools", "lapis-ui/devtools", "gpui_
 async-channel = "2.5.0"
 async-lock = "3.5.0"
 blocking = "1.7.0"
+base64.workspace = true
 bytes = "1.12.2"
 dirs = "6.0.0"
 fastrand = "2.5.0"
@@ -61,6 +62,9 @@ windows = { version = "0.62.2", features = [
 ] }
 windows-registry = "0.6.1"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+embed-resource = "3.0.12"
 
 [dev-dependencies]
 lapis-audio.workspace = true

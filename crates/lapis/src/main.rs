@@ -3,11 +3,13 @@
 mod account;
 mod arrangement;
 mod artwork;
+mod asked;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
 mod collection;
 mod comments;
 mod controls;
+mod days;
 mod desktop;
 mod dialogs;
 mod engine;
@@ -32,6 +34,7 @@ mod pages;
 mod playback;
 mod qr_code;
 mod queue_pane;
+mod roaming;
 mod route;
 mod search;
 mod services;

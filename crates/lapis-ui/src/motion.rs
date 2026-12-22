@@ -37,6 +37,20 @@ pub fn paced(length: Duration) -> Duration {
     length * PACE.load(Ordering::Relaxed)
 }
 
+/// Seconds since something began, as far as it moves.
+pub fn passed(since: Instant) -> f32 {
+    elapsed(since, Instant::now()).as_secs_f32()
+}
+
+/// How far something has faded in, also where nothing moves.
+pub fn faded(since: Instant, length: Duration, window: &mut Window) -> f32 {
+    let part = passed(since) / length.as_secs_f32();
+    if part < 1. {
+        window.request_animation_frame();
+    }
+    part.min(1.)
+}
+
 fn millis(length: u64) -> Duration {
     paced(Duration::from_millis(length))
 }

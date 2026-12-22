@@ -405,7 +405,7 @@ impl Introduction {
     /// reach 8 beyond the text on both sides.
     pub fn songs(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let songs = self.songs.as_ref()?;
-        let count = songs.songs.len();
+        let count = songs.picks.len();
         let rows: Vec<_> = (0..count).map(|at| songs.row(at, window, cx)).collect();
         let theme = cx.theme();
         let title = heading(cx)
