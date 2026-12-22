@@ -18,6 +18,7 @@ mod navigator;
 mod network;
 mod now;
 mod now_bar;
+mod onboarding;
 mod pages;
 mod playback;
 mod qr_code;
@@ -223,6 +224,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
         offer_sessions(backend, cx);
+        offer_first_start(cx);
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
@@ -375,6 +377,26 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                     }
                     Some(account) => services::change_account(Change::SignedIn(account), cx),
                     None => services::change_account(Change::Ended(Default::default()), cx),
+                }
+            }),
+        },
+    );
+}
+
+/// What is only seen once, or from the settings.
+#[cfg(feature = "devtools")]
+fn offer_first_start(cx: &mut App) {
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "first-start",
+            title: "首次启动",
+            note: "和设置里的是同一个",
+            options: vec![("none", "照旧"), ("again", "重新走一遍")],
+            current: Box::new(|cx| onboarding::is_open(cx).into()),
+            choose: Rc::new(|index, cx| {
+                if index == 1 && services::are_installed(cx) {
+                    onboarding::open_again(cx);
                 }
             }),
         },

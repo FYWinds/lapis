@@ -25,6 +25,7 @@ use crate::{
     library::Library,
     login, navigator,
     network::Network,
+    onboarding,
     playback::Playback,
     settings,
     songs::Songs,
@@ -192,7 +193,8 @@ pub fn apply_looks(cx: &mut App) {
     }
     let is_first = !cx.has_global::<Applied>();
     cx.set_global(Applied(looks));
-    if settings::is_open(cx) && !is_first {
+    let is_chosen_now = settings::is_open(cx) || onboarding::is_open(cx);
+    if is_chosen_now && !is_first {
         lapis_ui::fade_to_looks(cx, looks);
     } else {
         lapis_ui::set_looks(cx, looks);
@@ -341,7 +343,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
         }
     }
     if let Some((end, who)) = end {
-        login::session_ended(end, who, cx);
+        onboarding::after(cx, move |cx| login::session_ended(end, who, cx));
     }
 }
 

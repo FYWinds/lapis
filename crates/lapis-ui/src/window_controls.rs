@@ -123,27 +123,34 @@ pub fn set_title_bar(window: &Window, height: Pixels, cx: &mut App) {
 /// The drag area and the window buttons again, to lay over a layer that
 /// covers the title bar. Nothing for a window with the system's title bar.
 pub(crate) fn title_bar_overlay(window: &Window, cx: &App) -> Option<impl IntoElement + use<>> {
-    let bar = cx.try_global::<OwnTitleBar>()?;
-    (bar.window == window.window_handle().window_id()).then(|| {
+    let (drag, controls) = title_bar_parts(window, cx)?;
+    Some(
         div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
+            .child(drag)
+            .child(div().absolute().top_0().right_0().child(controls)),
+    )
+}
+
+/// The same apart from each other, for a layer that has something of its own
+/// in the title bar: the drag area belongs under that.
+pub(crate) fn title_bar_parts(
+    window: &Window,
+    cx: &App,
+) -> Option<(impl IntoElement + use<>, WindowControls)> {
+    let bar = cx.try_global::<OwnTitleBar>()?;
+    (bar.window == window.window_handle().window_id()).then(|| {
+        let drag = div()
+            .id("title-bar-drag")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
             .h(bar.height)
-            .child(
-                div()
-                    .id("title-bar-drag")
-                    .absolute()
-                    .inset_0()
-                    .window_control_area(WindowControlArea::Drag),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .child(WindowControls::new(bar.height)),
-            )
+            .window_control_area(WindowControlArea::Drag);
+        (drag, WindowControls::new(bar.height))
     })
 }

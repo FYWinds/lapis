@@ -40,6 +40,8 @@ use lapis_ui::{
 };
 
 use self::item::{Group, Item};
+pub use self::look::home_name;
+pub use self::player::style_name;
 use crate::navigator;
 use crate::services::services;
 

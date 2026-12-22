@@ -168,9 +168,12 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
+    icon_after: Option<IconName>,
     variant: ButtonVariant,
     selected: bool,
     small: bool,
+    large: bool,
+    muted: bool,
     is_round: bool,
     min_width: Option<Pixels>,
     manner: Manner,
@@ -184,9 +187,12 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            icon_after: None,
             variant: ButtonVariant::default(),
             selected: false,
             small: false,
+            large: false,
+            muted: false,
             is_round: false,
             min_width: None,
             manner: Manner::default(),
@@ -196,6 +202,12 @@ impl Button {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// An icon behind the words, for one that leads on.
+    pub fn icon_after(mut self, icon: IconName) -> Self {
+        self.icon_after = Some(icon);
         self
     }
 
@@ -213,6 +225,18 @@ impl Button {
     /// Lower, with smaller words.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Higher, with larger words, for a page that has nothing else on it.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    /// Its words are as quiet as those around it.
+    pub fn muted(mut self) -> Self {
+        self.muted = true;
         self
     }
 
@@ -251,11 +275,15 @@ impl RenderOnce for Button {
         let (accent, on_accent, radius) = (theme.accent, theme.on_accent, theme.radius_md);
         let (height, padding, text) = if self.small {
             (28., 12., theme.text_small)
+        } else if self.large {
+            (40., 20., theme.text_of(14.))
         } else {
             (32., 14., theme.text_body)
         };
         let radius = if self.is_round {
             px(height / 2.)
+        } else if self.large {
+            px(10.)
         } else {
             radius
         };
@@ -275,7 +303,11 @@ impl RenderOnce for Button {
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(if quiet { theme.text_secondary } else { ink })
+            .text_color(if quiet || self.muted {
+                theme.text_secondary
+            } else {
+                ink
+            })
             .bg(if self.manner.held {
                 pressed
             } else {
@@ -288,7 +320,8 @@ impl RenderOnce for Button {
                     .disabled(|style| style.opacity(0.4))
             })
             .children(self.icon.map(|icon| Icon::new(icon).size(px(15.))))
-            .child(self.label.clone());
+            .child(self.label.clone())
+            .children(self.icon_after.map(|icon| Icon::new(icon).size(px(16.))));
         let (disabled, locked) = (self.manner.disabled, self.manner.locked.is_some());
         let button = self
             .manner

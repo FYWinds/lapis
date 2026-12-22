@@ -6,6 +6,8 @@
 mod backend;
 mod catalogue;
 mod connection;
+#[cfg(feature = "devtools")]
+mod folders;
 mod pictures;
 mod playlists;
 mod session;
@@ -16,6 +18,8 @@ pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
 #[cfg(feature = "devtools")]
 pub use connection::Signer;
+#[cfg(feature = "devtools")]
+pub use folders::next_folder;
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};

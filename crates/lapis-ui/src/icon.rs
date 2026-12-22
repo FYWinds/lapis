@@ -58,6 +58,8 @@ icons! {
     CircleUser => "circle-user",
     Clock => "clock",
     Cloud => "cloud",
+    CloudOff => "cloud-off",
+    CloudUpload => "cloud-upload",
     Compass => "compass",
     Copy => "copy",
     Disc => "disc-3",
