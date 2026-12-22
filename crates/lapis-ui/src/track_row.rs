@@ -2,7 +2,6 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
@@ -11,12 +10,14 @@ use gpui::{
 };
 use lapis_experiments::registry::TrackRowDensity;
 
+use crate::marks::{self, Marks};
 use crate::measure::text_width;
+use crate::play_cover::{PlayCover, play_look};
 use crate::rows::{Rows, StickyHead};
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
-    ExperimentsExt, Glass, Headings, HeardMark, Icon, IconButton, IconName, Levels, LinkText, Menu,
-    Move, Moved, PageScroll, Skeleton, component_meta, floating, metrics, motion, tipped,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu,
+    ExperimentsExt, Glass, Headings, HeardMark, Icon, IconButton, IconName, Levels, LikeButton,
+    LinkText, Menu, Move, Moved, PageScroll, Skeleton, component_meta, floating, metrics, tipped,
 };
 
 static META: ComponentMeta = component_meta!("TrackRow");
@@ -36,6 +37,7 @@ const LEAST_BY: f32 = 48.;
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 type KeyHandler = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App) + 'static>;
+type LikeHandler = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 type RowBuilder = Rc<dyn Fn(usize, &mut Window, &mut App) -> TrackRow>;
 type RangeHandler = Box<dyn Fn(Range<usize>, &mut Window, &mut App)>;
@@ -688,16 +690,14 @@ pub struct TrackRow {
     size: SharedString,
     format: Option<(Badge, Option<SharedString>)>,
     duration: SharedString,
-    marks: Vec<(Badge, Option<SharedString>)>,
+    marks: Marks,
     cloud: bool,
-    greyed: bool,
     blocked: Option<SharedString>,
     selected: bool,
     ticked: Option<bool>,
     focused: bool,
     pointed: bool,
     liked: bool,
-    popped: Option<Instant>,
     /// How far it is on its way out of the list.
     leaving: f32,
     coming: f32,
@@ -709,7 +709,7 @@ pub struct TrackRow {
     on_press: Option<PressHandler>,
     on_click: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
-    on_like: Option<(ClickHandler, Option<SharedString>)>,
+    on_like: Option<(LikeHandler, Option<SharedString>)>,
     on_title: Option<ClickHandler>,
     usage: ComponentUse,
 }
@@ -753,14 +753,12 @@ impl TrackRow {
             duration: SharedString::default(),
             marks: Vec::new(),
             cloud: false,
-            greyed: false,
             blocked: None,
             selected: false,
             ticked: None,
             focused: false,
             pointed: false,
             liked: false,
-            popped: None,
             leaving: 0.,
             coming: 1.,
             playing: None,
@@ -796,7 +794,6 @@ impl TrackRow {
         Self {
             content: Content::Missing,
             title: reason.into(),
-            greyed: true,
             ..Self::new(id, index)
         }
     }
@@ -1004,13 +1001,7 @@ impl TrackRow {
         self
     }
 
-    /// Everything steps back, for what cannot be played.
-    pub fn greyed(mut self, greyed: bool) -> Self {
-        self.greyed = greyed;
-        self
-    }
-
-    /// It does not play, and why, in a word or two.
+    /// It does not play, and why, in a word or two. Everything in it steps back.
     pub fn blocked(mut self, why: impl Into<SharedString>) -> Self {
         self.blocked = Some(why.into());
         self
@@ -1053,12 +1044,6 @@ impl TrackRow {
     /// What is in it takes the place of something else, and has come so far.
     pub fn coming(mut self, part: f32) -> Self {
         self.coming = part;
-        self
-    }
-
-    /// When its heart was pressed, which makes that jump.
-    pub fn popped(mut self, at: Option<Instant>) -> Self {
-        self.popped = at;
         self
     }
 
@@ -1149,7 +1134,7 @@ impl TrackRow {
     pub fn on_like(
         mut self,
         locked: Option<SharedString>,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_like = Some((Box::new(handler), locked));
         self
@@ -1185,7 +1170,7 @@ impl TrackRow {
                 .into_any_element()
         };
         let text = |text: LinkText| {
-            let ink = if self.greyed {
+            let ink = if self.is_greyed() {
                 theme.text_tertiary
             } else {
                 theme.text_secondary
@@ -1261,32 +1246,21 @@ impl TrackRow {
         }
     }
 
-    fn heart(&mut self, window: &mut Window, cx: &App) -> AnyElement {
+    fn heart(&mut self, _window: &mut Window, cx: &App) -> AnyElement {
         let Some((on_like, locked)) = self.on_like.take() else {
             return div().into_any_element();
         };
-        let icon = if self.liked {
-            IconName::HeartFilled
-        } else {
-            IconName::Heart
-        };
-        let scale = (self.popped).map_or(1., |since| motion::pop(since, window, cx));
-        let button = IconButton::new("like", icon)
-            .size(px(28.))
-            .icon_size(px(15. * scale))
-            .tooltip(if self.liked { "取消喜欢" } else { "喜欢" })
-            .locked(locked)
-            .on_click(on_like);
-        let button = if self.liked {
-            button.color(cx.theme().accent)
-        } else {
-            button
-        };
-        let waits = !self.liked && scale == 1.;
+        let button = LikeButton::new("like", 0, self.liked, move |window, cx| {
+            on_like(window, cx);
+            None
+        })
+        .size(px(28.))
+        .color(cx.theme().text_secondary)
+        .locked(locked);
         div()
             .id("like-cell")
             .on_click(keep)
-            .when(waits, |cell| {
+            .when(!self.liked, |cell| {
                 cell.invisible().group_hover(GROUP, |style| style.visible())
             })
             .child(button)
@@ -1324,13 +1298,9 @@ impl TrackRow {
         }
     }
 
-    /// What the play button of the row looks like, and what it says.
-    fn play_look(&self) -> (IconName, SharedString) {
-        match (&self.blocked, self.playing) {
-            (Some(why), _) => (IconName::Ban, why.clone()),
-            (None, Some(true)) => (IconName::PauseFilled, "暂停".into()),
-            _ => (IconName::PlayFilled, "播放".into()),
-        }
+    /// There is nothing to play.
+    fn is_greyed(&self) -> bool {
+        self.blocked.is_some() || self.content == Content::Missing
     }
 
     fn index_words(&self, padded: bool) -> String {
@@ -1368,7 +1338,7 @@ impl TrackRow {
         let Some(on_play) = self.on_play.take() else {
             return still;
         };
-        let (icon, tip) = self.play_look();
+        let (icon, tip) = play_look(self.blocked.as_ref(), self.playing);
         let ink = if self.blocked.is_some() {
             theme.text_tertiary
         } else {
@@ -1411,47 +1381,20 @@ impl TrackRow {
     /// The cover. In a list without numbers the play button and the bars lie
     /// on it.
     fn picture(&mut self, columns: &TrackColumns, cx: &App) -> AnyElement {
-        let size = Self::cover_side(columns.dense);
-        let cover = Cover::new(self.cover.clone(), size);
-        let faded = div()
-            .when(self.greyed, |cell| cell.opacity(0.4))
-            .child(cover);
-        if columns.has(TrackColumn::Index) {
-            return faded.into_any_element();
-        }
-        let theme = cx.theme();
-        let over = || {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius_sm)
-                .bg(gpui::black().opacity(0.45))
-        };
-        let (icon, _) = self.play_look();
-        div()
-            .relative()
-            .child(faded)
-            .children(self.playing.map(|moving| {
-                over()
-                    .group_hover(GROUP, |style| style.invisible())
-                    .child(Levels::new(px(14.), gpui::white(), moving))
-            }))
-            .children(self.on_play.take().map(|on_play| {
-                over()
-                    .id("play")
-                    .invisible()
-                    .group_hover(GROUP, |style| style.visible())
-                    .cursor_pointer()
-                    .on_click(move |event, window, cx| {
-                        cx.stop_propagation();
-                        on_play(event, window, cx);
-                    })
-                    .child(Icon::new(icon).size(px(15.)).color(gpui::white()))
-            }))
-            .into_any_element()
+        let plays_here = !columns.has(TrackColumn::Index);
+        let radius = cx.theme().radius_sm;
+        PlayCover::new(
+            self.cover.clone(),
+            Self::cover_side(columns.dense),
+            radius,
+            GROUP,
+            self.blocked.as_ref(),
+            self.playing.filter(|_| plays_here),
+        )
+        .greyed(self.is_greyed())
+        .in_table()
+        .on_play(self.on_play.take_if(|_| plays_here).map(Rc::from))
+        .into_any_element()
     }
 
     /// The title and what stands under it or after it, and the row's buttons.
@@ -1492,7 +1435,7 @@ impl TrackRow {
         }
         let artists_fit = is_alone || !one_line || room - least - 6. >= LEAST_BY.min(by.max(1.));
         let ink = match self.playing {
-            _ if self.greyed => theme.text_tertiary,
+            _ if self.is_greyed() => theme.text_tertiary,
             Some(_) => theme.accent,
             None => theme.text,
         };
@@ -1526,20 +1469,7 @@ impl TrackRow {
                 .text_color(theme.text_tertiary)
                 .child(alias)
         });
-        let cloud = self.cloud.then(|| {
-            let icon = Icon::new(IconName::Cloud)
-                .size(px(13.))
-                .color(theme.text_tertiary);
-            tipped("cloud", "在你的云盘里", icon)
-        });
-        let marks: Vec<_> = std::mem::take(&mut self.marks)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (mark, tip))| match tip {
-                Some(tip) => tipped(("mark", index), tip, mark).into_any_element(),
-                None => mark.into_any_element(),
-            })
-            .collect();
+        let marks: Vec<_> = marks::draw(std::mem::take(&mut self.marks), self.cloud, cx).collect();
         let reason = (self.reason.clone()).filter(|_| !columns.has(TrackColumn::Reason));
         let note = self
             .note
@@ -1553,17 +1483,18 @@ impl TrackRow {
                 .text_color(theme.text_tertiary)
                 .child(note)
         });
+        let quiet = if self.is_greyed() {
+            theme.text_tertiary
+        } else {
+            theme.text_secondary
+        };
         let artists = |cell: gpui::Div| {
             let artists = (!self.artists.is_empty()).then(|| {
                 div()
                     .min_w_0()
                     .flex_shrink(100.)
                     .text_size(theme.text_small)
-                    .text_color(if self.greyed {
-                        theme.text_tertiary
-                    } else {
-                        theme.text_secondary
-                    })
+                    .text_color(quiet)
                     .child(self.artists.clone())
             });
             cell.children(artists).children(note)
@@ -1575,19 +1506,11 @@ impl TrackRow {
         } else if let Some(under) = self.under.take() {
             let second = line().gap(px(5.));
             let (first, second) = if one_line {
-                (first.children(marks).children(cloud), second)
+                (first.children(marks), second)
             } else {
-                (first, second.children(marks).children(cloud))
+                (first, second.children(marks))
             };
-            let under = div()
-                .min_w_0()
-                .truncate()
-                .text_color(if self.greyed {
-                    theme.text_tertiary
-                } else {
-                    theme.text_secondary
-                })
-                .child(under);
+            let under = div().min_w_0().truncate().text_color(quiet).child(under);
             div()
                 .min_w_0()
                 .flex()
@@ -1596,14 +1519,14 @@ impl TrackRow {
                 .child(first)
                 .child(second.child(under))
         } else if one_line {
-            let first = first.children(marks).children(cloud);
+            let first = first.children(marks);
             if is_alone || !artists_fit || self.artists.is_empty() {
                 first
             } else {
                 artists(first)
             }
         } else {
-            let second = line().gap(px(5.)).children(marks).children(cloud);
+            let second = line().gap(px(5.)).children(marks);
             div()
                 .min_w_0()
                 .flex()

@@ -292,7 +292,6 @@ pub struct SongList {
     /// Where a range starts, and the row the keyboard is at.
     anchor: Option<u32>,
     cursor: Option<u32>,
-    popped: Option<(u32, Instant)>,
     leaving: Option<Leaving>,
     /// What is in one row gives way to something else, or just has.
     exchange: Option<Exchange>,
@@ -364,7 +363,6 @@ impl SongList {
             has_bar: false,
             anchor: None,
             cursor: None,
-            popped: None,
             leaving: None,
             exchange: None,
             coming: None,
@@ -402,7 +400,7 @@ impl SongList {
         self.picked = self.picked.iter().filter_map(moved).collect();
         self.anchor = self.anchor.as_ref().and_then(moved);
         self.cursor = self.cursor.as_ref().and_then(moved);
-        (self.popped, self.leaving, self.slide, self.drag) = (None, None, None, None);
+        (self.leaving, self.slide, self.drag) = (None, None, None);
         self.order = (0..entries.len() as u32).collect();
         self.entries = entries;
         self.at = at;
@@ -483,7 +481,7 @@ impl SongList {
         // Until the new rows are in order the old ones show.
         self.view = self.view.iter().filter_map(moved).collect();
         (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
-        (self.popped, self.leaving, self.slide, self.drag) = (None, None, None, None);
+        (self.leaving, self.slide, self.drag) = (None, None, None);
         self.rows = rows;
         self.held = held;
         self.order = (0..entries.len() as u32).collect();
