@@ -10,7 +10,17 @@ use gpui::{
 
 use crate::PageScroll;
 
-type Render = Box<dyn Fn(Range<usize>, Pixels, &mut Window, &mut App) -> Vec<AnyElement>>;
+/// What the rows of a list are drawn into.
+#[derive(Debug, Clone, Copy)]
+pub struct RowsRoom {
+    pub width: Pixels,
+    /// The row the pointer is over, as far as the places of the rows tell;
+    /// something else may lie on top.
+    pub pointed: Option<usize>,
+}
+
+type Render = Box<dyn Fn(Range<usize>, RowsRoom, &mut Window, &mut App) -> Vec<AnyElement>>;
+type Drift = Box<dyn Fn(usize) -> Pixels>;
 
 /// Takes the room of all its rows and draws only those one can see, so ten
 /// thousand scroll like ten.
@@ -26,16 +36,17 @@ pub struct Rows {
     head: Pixels,
     scroll: PageScroll,
     render: Render,
+    drift: Option<(Pixels, Drift)>,
 }
 
 impl Rows {
-    /// `render` builds the rows of a range; it is also given how wide they are.
+    /// `render` builds the rows of a range.
     pub fn new<R: IntoElement>(
         id: impl Into<ElementId>,
         count: usize,
         height: Pixels,
         scroll: &PageScroll,
-        render: impl Fn(Range<usize>, Pixels, &mut Window, &mut App) -> Vec<R> + 'static,
+        render: impl Fn(Range<usize>, RowsRoom, &mut Window, &mut App) -> Vec<R> + 'static,
     ) -> Self {
         Self {
             id: id.into(),
@@ -43,18 +54,26 @@ impl Rows {
             height,
             head: px(0.),
             scroll: scroll.clone(),
-            render: Box::new(move |range, width, window, cx| {
-                render(range, width, window, cx)
+            render: Box::new(move |range, room, window, cx| {
+                render(range, room, window, cx)
                     .into_iter()
                     .map(IntoElement::into_any_element)
                     .collect()
             }),
+            drift: None,
         }
     }
 
     /// How much of the page's top a head that sticks there covers.
     pub fn head(mut self, height: Pixels) -> Self {
         self.head = height;
+        self
+    }
+
+    /// Draws every row so far from its place, for rows on their way there. None
+    /// may be farther off than `farthest`.
+    pub fn drifting(mut self, farthest: Pixels, by: impl Fn(usize) -> Pixels + 'static) -> Self {
+        self.drift = Some((farthest, Box::new(by)));
         self
     }
 }
@@ -108,15 +127,24 @@ impl Element for Rows {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
+        let moved = self
+            .scroll
+            .note_rows(bounds, self.head, self.height, self.count);
+        if moved != px(0.) || self.scroll.is_seeking() {
+            // The page itself follows in the next frame.
+            window.request_animation_frame();
+        }
         // Far down a long list the position has lost its last digits. Rounded
         // to device pixels all rows move together, and their edges stay sharp.
-        let top = window.pixel_snap(bounds.top());
-        self.scroll
-            .note_rows(top, self.head, self.height, self.count);
+        let top = window.pixel_snap(bounds.top() - moved);
         let mask = window.content_mask().bounds;
+        let farthest = self
+            .drift
+            .as_ref()
+            .map_or(px(0.), |(farthest, _)| *farthest);
         let range = rows_between(
-            mask.top() - top,
-            mask.bottom() - top,
+            mask.top() - top - farthest,
+            mask.bottom() - top + farthest,
             self.height,
             self.count,
         );
@@ -125,13 +153,26 @@ impl Element for Rows {
             AvailableSpace::Definite(bounds.size.width),
             AvailableSpace::Definite(self.height),
         );
-        let mut rows = (self.render)(range, bounds.size.width, window, cx);
-        for (index, row) in rows.iter_mut().enumerate() {
-            let y = top + self.height * (first + index) as f32;
+        let mut drawn = Vec::with_capacity(range.len());
+        let mouse = window.mouse_position();
+        let inside = mouse.x >= bounds.left() && mouse.x < bounds.right() && mouse.y >= top;
+        let pointed = inside
+            .then(|| ((mouse.y - top) / self.height) as usize)
+            .filter(|row| range.contains(row));
+        let room = RowsRoom {
+            width: bounds.size.width,
+            pointed,
+        };
+        let rows = (self.render)(range, room, window, cx);
+        for (index, mut row) in rows.into_iter().enumerate() {
+            let index = first + index;
+            let drift = self.drift.as_ref().map_or(px(0.), |(_, by)| by(index));
+            let y = top + self.height * index as f32 + drift;
             row.layout_as_root(available, window, cx);
             row.prepaint_at(point(bounds.left(), y), window, cx);
+            drawn.push(row);
         }
-        rows
+        drawn
     }
 
     fn paint(
@@ -149,7 +190,6 @@ impl Element for Rows {
         }
     }
 }
-
 type RenderHead = Box<dyn FnOnce(bool, Pixels, &mut Window, &mut App) -> AnyElement>;
 
 /// The head of a list, which stays under the top bar while its rows pass

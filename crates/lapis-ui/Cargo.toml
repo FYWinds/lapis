@@ -16,3 +16,6 @@ gpui-base.workspace = true
 jiff.workspace = true
 kurbo.workspace = true
 lapis-experiments.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Globalization"] }

@@ -44,12 +44,12 @@ impl RenderOnce for Skeleton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Every skeleton breathes on one shared clock, so a screen of them
         // pulses together; a slow pulse needs no more than 30 frames a second.
-        let pulse = Animation::new(Duration::from_millis(1800))
+        let pulse = Animation::new(Duration::from_millis(2800))
             .repeat_synced()
             .with_max_fps(30.)
-            .with_easing(pulsating_between(0.45, 1.));
+            .with_easing(pulsating_between(0.5, 1.));
         self.usage
-            .tag(self.base.bg(cx.theme().track).with_animation(
+            .tag(self.base.bg(cx.theme().ink(0.1)).with_animation(
                 "skeleton",
                 pulse,
                 |block, opacity| block.opacity(opacity),

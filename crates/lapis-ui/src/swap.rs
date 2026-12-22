@@ -1,0 +1,153 @@
+//! What stands in one place and changes with the track: the old leaves before
+//! the new comes, and a run of changes shows only the last one.
+
+use std::time::{Duration, Instant};
+
+use gpui::{App, ElementId, IntoElement, Pixels, RenderOnce, Window, div, prelude::*, px};
+use gpui_base::Easing;
+
+use crate::{Cover, CoverArt, motion};
+
+const OUT: Duration = Duration::from_millis(120);
+const IN: Duration = Duration::from_millis(360);
+/// How far below its place the new one starts.
+const RISE: f32 = 4.;
+
+struct Change<T> {
+    shown: T,
+    /// What was there before, until it has faded.
+    leaving: Option<T>,
+    since: Option<Instant>,
+}
+
+/// One frame of a change.
+pub(crate) struct Swapped<T> {
+    pub value: T,
+    pub opacity: f32,
+    pub below: Pixels,
+}
+
+/// What to show for `value` at this moment.
+pub(crate) fn swap<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    value: &T,
+    window: &mut Window,
+    cx: &mut App,
+) -> Swapped<T> {
+    let state = window.use_keyed_state(id, cx, |_, _| Change {
+        shown: value.clone(),
+        leaving: None,
+        since: None,
+    });
+    let now = Instant::now();
+    state.update(cx, |state, _| {
+        if state.shown != *value {
+            let before = std::mem::replace(&mut state.shown, value.clone());
+            let is_leaving = state
+                .since
+                .is_some_and(|since| motion::elapsed(since, now) < OUT);
+            if !is_leaving {
+                state.leaving = Some(before);
+                state.since = Some(now);
+            }
+        }
+    });
+    let (leaving, shown, since) = {
+        let state = state.read(cx);
+        (state.leaving.clone(), state.shown.clone(), state.since)
+    };
+    let still = |value| Swapped {
+        value,
+        opacity: 1.,
+        below: px(0.),
+    };
+    let Some(since) = since.filter(|_| !cx.reduce_motion()) else {
+        return still(shown);
+    };
+    let elapsed = motion::elapsed(since, now);
+    if elapsed >= OUT + IN {
+        return still(shown);
+    }
+    window.request_animation_frame();
+    match leaving {
+        Some(leaving) if elapsed < OUT => Swapped {
+            value: leaving,
+            opacity: 1. - elapsed.as_secs_f32() / OUT.as_secs_f32(),
+            below: px(0.),
+        },
+        _ => {
+            let part = elapsed.saturating_sub(OUT).as_secs_f32() / IN.as_secs_f32();
+            let done = motion::EMPHASIZED_OUT.sample(part);
+            Swapped {
+                value: shown,
+                opacity: done,
+                below: px(RISE * (1. - done)),
+            }
+        }
+    }
+}
+
+struct Exchange {
+    under: CoverArt,
+    over: CoverArt,
+    since: Option<Instant>,
+}
+
+/// A cover that fades into the next one once that is there.
+#[derive(IntoElement)]
+pub struct CoverSwap {
+    id: ElementId,
+    art: CoverArt,
+    size: Pixels,
+    radius: Pixels,
+}
+
+impl CoverSwap {
+    pub fn new(id: impl Into<ElementId>, art: CoverArt, size: Pixels, radius: Pixels) -> Self {
+        Self {
+            id: id.into(),
+            art,
+            size,
+            radius,
+        }
+    }
+}
+
+impl RenderOnce for CoverSwap {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id, cx, |_, _| Exchange {
+            under: self.art.clone(),
+            over: self.art.clone(),
+            since: None,
+        });
+        state.update(cx, |state, _| {
+            let is_waiting = matches!(self.art, CoverArt::Loading);
+            if state.over.is(&self.art) || is_waiting {
+                return;
+            }
+            state.under = std::mem::replace(&mut state.over, self.art.clone());
+            state.since = Some(Instant::now());
+        });
+        let (under, over, since) = {
+            let state = state.read(cx);
+            (state.under.clone(), state.over.clone(), state.since)
+        };
+        let done = since.map_or(1., |since| {
+            motion::since(since, IN, Easing::EaseOut, window, cx)
+        });
+        div()
+            .relative()
+            .flex_none()
+            .size(self.size)
+            .when(done < 1., |cover| {
+                cover.child(Cover::new(under, self.size).radius(self.radius))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .opacity(done)
+                    .child(Cover::new(over, self.size).radius(self.radius)),
+            )
+    }
+}

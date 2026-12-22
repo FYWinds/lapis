@@ -12,6 +12,7 @@ mod capture;
 mod frame_log;
 mod panel;
 mod picker;
+mod remote;
 mod state;
 
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ use lapis_ui::{
     ActiveExperiments, ActiveTheme, AppearanceMode, ColorScheme, ComponentFrame, IconName, NavItem,
 };
 
+pub use remote::Report;
 pub use state::DevState;
 
 actions!(lapis_dev, [TogglePicker, ToggleDevPanel]);
@@ -72,6 +74,7 @@ pub(crate) struct DevTools {
     pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
+    pub(crate) report: Option<Report>,
 }
 
 impl Global for DevTools {}
@@ -119,6 +122,7 @@ pub fn init(cx: &mut App, info: AppInfo) {
         picker_open: false,
         choices: Vec::new(),
         frames: frame_log::FrameLog::default(),
+        report: None,
     });
 
     cx.bind_keys([
@@ -216,6 +220,12 @@ pub(crate) fn choose(cx: &mut App, choice: usize, option: usize) {
     cx.refresh_windows();
 }
 
+/// Has the app say something about itself to a script that asks for it, such as
+/// how far a page is scrolled.
+pub fn set_report(cx: &mut App, report: Report) {
+    cx.global_mut::<DevTools>().report = Some(report);
+}
+
 /// The page that was open when the last run ended.
 pub fn saved_route(cx: &App) -> Option<String> {
     cx.global::<DevTools>().state.route.clone()
@@ -244,6 +254,7 @@ pub fn set_route(cx: &mut App, route: &str) {
 /// and quits the app, whether or not the development panel is open.
 pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     cx.global_mut::<DevTools>().main_window = Some(window.window_handle());
+    remote::listen(window.window_handle(), cx);
     window.on_window_should_close(cx, |window, cx| {
         let (bounds, maximized) = match window.window_bounds() {
             WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
@@ -276,7 +287,7 @@ pub fn window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
     if std::env::var_os("LAPIS_DEV_BACKGROUND").is_some() {
         options.focus = false;
     }
-    if cx.global::<DevTools>().state.flag(FLAG_FRAME_LOG) {
+    if cx.global::<DevTools>().state.flag(FLAG_FRAME_LOG) || remote::dir().is_some() {
         // Otherwise a window in the background only gets thirty a second.
         options.inactive_frame_interval = None;
     }

@@ -88,7 +88,7 @@ fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
 }
 
 /// Gets the file of a picture that is drawn so many pixels wide.
-fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
+pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     let engine = &services(cx).engine;
     let none = |what| Error::new(ErrorKind::NotFound, what);
     match artwork {
@@ -104,6 +104,24 @@ fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
         }
         Artwork::None => Box::pin(async move { Err(none("no picture")) }),
     }
+}
+
+/// A picture for something that is not in the cache. It takes a while.
+pub fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
+    Some(decode(file, pixels)?.picture)
+}
+
+/// The middle of a picture as the service takes it for a cover.
+pub fn square_jpeg(file: &[u8]) -> Option<Bytes> {
+    const SIDE: u32 = 800;
+    let picture = image::load_from_memory(file).ok()?;
+    let side = picture.width().min(picture.height()).min(SIDE);
+    let square = picture.resize_to_fill(side, side, FilterType::CatmullRom);
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+        .encode_image(&square.into_rgb8())
+        .ok()?;
+    Some(jpeg.into())
 }
 
 impl ArtworkCache {

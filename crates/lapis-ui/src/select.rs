@@ -7,7 +7,7 @@ use gpui::{
 use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{Align, POPUP_PRIORITY, Placement, Positioner, Presence, Scrollbar};
 
-use crate::checkbox::focus_ring;
+use crate::focus::focus_ring;
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, component_meta, motion,
 };
@@ -179,7 +179,7 @@ impl RenderOnce for Select {
         let presence = Presence::new((self.id.clone(), "list"), is_open)
             .transition(motion::fade())
             .sample(window, cx);
-        let ring = focus.is_focused(window) && window.last_input_was_keyboard();
+        let ring = focus_ring(&focus, cx.theme().radius_md, window, cx);
         let viewport = window.viewport_size();
 
         let options: Rc<[SelectOption]> = self.options.into();
@@ -213,21 +213,19 @@ impl RenderOnce for Select {
             .relative()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(8.))
             .h(px(32.))
-            .pl(px(14.))
-            .pr(px(10.))
+            .pl(px(12.))
+            .pr(px(8.))
             .rounded(theme.radius_md)
             .text_size(theme.text_body)
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text)
-            .bg(if is_open { theme.pressed } else { theme.hover })
-            .when(ring, |trigger| {
-                trigger.child(focus_ring(theme.radius_md, theme.accent))
-            })
+            .bg(theme.ink(if is_open { 0.12 } else { 0.07 }))
+            .children(ring)
             .when(disabled, |trigger| trigger.opacity(0.4))
             .when(!disabled, |trigger| {
-                let (pressed, active) = (theme.pressed, theme.border_strong);
+                let (pressed, active) = (theme.ink(0.12), theme.border_strong);
                 let state = state.clone();
                 trigger
                     .cursor_pointer()
@@ -258,8 +256,8 @@ impl RenderOnce for Select {
                     ),
             )
             .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(15.))
+                Icon::new(IconName::ChevronsUpDown)
+                    .size(px(13.))
                     .color(theme.text_secondary),
             )
             .child(

@@ -1,12 +1,13 @@
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce,
-    SharedString, Window, prelude::*, px, transparent_black,
+    App, ClickEvent, CursorStyle, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, Pixels,
+    RenderOnce, SharedString, Window, prelude::*, px, transparent_black,
 };
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, floating};
+use crate::floating::{self, TipAnchor};
+use crate::focus::{PRESSED, focus_of, focus_ring};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
 
 static BUTTON: ComponentMeta = component_meta!("Button");
 static ICON_BUTTON: ComponentMeta = component_meta!("IconButton");
@@ -24,7 +25,7 @@ pub enum ButtonVariant {
     Danger,
 }
 
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Background at rest, hovered and pressed, and the ink on it.
 fn palette(variant: ButtonVariant, cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
@@ -49,6 +50,118 @@ fn palette(variant: ButtonVariant, cx: &App) -> (Hsla, Hsla, Hsla, Hsla) {
     }
 }
 
+/// How faded a control is that would work with an account.
+pub(crate) const LOCKED: f32 = 0.4;
+
+/// What buttons of every shape do the same: the ring of the focus, what they
+/// say about themselves, and what a click does.
+#[derive(Default)]
+struct Manner {
+    tooltip: Option<SharedString>,
+    locked: Option<SharedString>,
+    held: bool,
+    disabled: bool,
+    anchor: Option<TipAnchor>,
+    focus: Option<FocusHandle>,
+    on_click: Option<ClickHandler>,
+}
+
+impl Manner {
+    /// `hover` and `pressed` are the backgrounds.
+    fn apply(
+        self,
+        id: &ElementId,
+        button: gpui_base::Button,
+        (hover, pressed): (Hsla, Hsla),
+        radius: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement + use<> {
+        let focus = self.focus.unwrap_or_else(|| focus_of(id, window, cx));
+        let anchor = self.anchor.unwrap_or_default();
+        let mut button = button
+            .relative()
+            .track_focus(&focus)
+            .key_context(PRESSED)
+            .disabled(self.disabled)
+            .children(focus_ring(&focus, radius, window, cx));
+        button = if self.locked.is_some() {
+            button.opacity(LOCKED).cursor(CursorStyle::Arrow)
+        } else {
+            button
+                .when(!self.disabled, |button| button.cursor_pointer())
+                .hover(move |style| style.bg(hover))
+                .active(move |style| style.bg(pressed))
+        };
+        let tip = self.locked.clone().or(self.tooltip);
+        if let Some(text) = tip.filter(|_| !self.held && !self.disabled) {
+            let (id, at) = (id.clone(), anchor.clone());
+            button = button.on_hover(move |hovered, window, cx| {
+                floating::hover_tip(&id, at.bounds(), &text, *hovered, window, cx);
+            });
+        }
+        if let Some(why) = self.locked {
+            let (id, at) = (id.clone(), anchor.clone());
+            button = button.on_click(move |_, window, cx| {
+                floating::flash_tip(&id, at.bounds(), why.clone(), window, cx);
+            });
+        } else if let Some(on_click) = self.on_click {
+            button = button.on_click(move |event, window, cx| on_click(event, window, cx));
+        }
+        floating::measured(button, anchor.cell())
+    }
+}
+
+/// The setters both buttons have.
+macro_rules! manner {
+    () => {
+        /// What the button does, shown when the pointer rests on it.
+        pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+            self.manner.tooltip = Some(text.into());
+            self
+        }
+
+        /// Looks pressed and says nothing, while what it opened is showing.
+        pub fn held(mut self, held: bool) -> Self {
+            self.manner.held = held;
+            self
+        }
+
+        pub fn disabled(mut self, disabled: bool) -> Self {
+            self.manner.disabled = disabled;
+            self
+        }
+
+        /// There is a reason why it does nothing now. It is faded then, and
+        /// says the reason instead of what it is for; a click says it at once
+        /// and does nothing else.
+        pub fn locked(mut self, why: Option<SharedString>) -> Self {
+            self.manner.locked = why;
+            self
+        }
+
+        /// Where it stands, to have it say something with [`TipAnchor::flash`].
+        pub fn anchor(mut self, anchor: &TipAnchor) -> Self {
+            self.manner.anchor = Some(anchor.clone());
+            self
+        }
+
+        /// The focus it has, for whoever wants to put it there.
+        pub fn focus(mut self, focus: &FocusHandle) -> Self {
+            self.manner.focus = Some(focus.clone());
+            self
+        }
+
+        pub fn on_click(
+            mut self,
+            handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        ) -> Self {
+            self.manner.on_click = Some(Rc::new(handler));
+            self
+        }
+    };
+}
+
 /// A push button with a text label and an optional icon before it.
 #[derive(IntoElement)]
 pub struct Button {
@@ -57,9 +170,10 @@ pub struct Button {
     icon: Option<IconName>,
     variant: ButtonVariant,
     selected: bool,
-    held: bool,
-    disabled: bool,
-    on_click: Option<ClickHandler>,
+    small: bool,
+    is_round: bool,
+    min_width: Option<Pixels>,
+    manner: Manner,
     usage: ComponentUse,
 }
 
@@ -72,9 +186,10 @@ impl Button {
             icon: None,
             variant: ButtonVariant::default(),
             selected: false,
-            held: false,
-            disabled: false,
-            on_click: None,
+            small: false,
+            is_round: false,
+            min_width: None,
+            manner: Manner::default(),
             usage: ComponentUse::new(&BUTTON),
         }
     }
@@ -95,46 +210,78 @@ impl Button {
         self
     }
 
-    /// Looks pressed, while what it opened is showing.
-    pub fn held(mut self, held: bool) -> Self {
-        self.held = held;
+    /// Lower, with smaller words.
+    pub fn small(mut self) -> Self {
+        self.small = true;
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
+    /// With round ends.
+    pub fn round(mut self) -> Self {
+        self.is_round = true;
         self
     }
 
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
+    /// Whether it is what the view around it is for.
+    pub(crate) fn is_main(&self) -> bool {
+        matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Danger)
+    }
+
+    /// What a click does, unless it does nothing now.
+    pub(crate) fn handler(&self) -> Option<ClickHandler> {
+        let manner = &self.manner;
+        if manner.disabled || manner.locked.is_some() {
+            return None;
+        }
+        manner.on_click.clone()
+    }
+
+    pub fn min_width(mut self, width: Pixels) -> Self {
+        self.min_width = Some(width);
         self
     }
+
+    manner!();
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (background, hover, pressed, ink) = palette(self.variant, cx);
         let theme = cx.theme();
-        let (accent, on_accent) = (theme.accent, theme.on_accent);
+        let (accent, on_accent, radius) = (theme.accent, theme.on_accent, theme.radius_md);
+        let (height, padding, text) = if self.small {
+            (28., 12., theme.text_small)
+        } else {
+            (32., 14., theme.text_body)
+        };
+        let radius = if self.is_round {
+            px(height / 2.)
+        } else {
+            radius
+        };
 
-        let mut button = gpui_base::Button::new(self.id)
+        // Round ones stand among other quiet things.
+        let quiet = self.is_round && self.variant == ButtonVariant::Ghost;
+        let button = gpui_base::Button::new(self.id.clone())
             .flex_none()
-            .h(px(32.))
-            .px(px(14.))
+            .h(px(height))
+            .px(px(padding))
             .gap(px(7.))
-            .rounded(theme.radius_md)
-            .text_size(theme.text_body)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(ink)
-            .bg(if self.held { pressed } else { background })
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
+            .when_some(self.min_width, |button, width| button.min_w(width))
+            .rounded(radius)
+            .text_size(text)
+            .font_weight(if quiet {
+                FontWeight::NORMAL
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(if quiet { theme.text_secondary } else { ink })
+            .bg(if self.manner.held {
+                pressed
+            } else {
+                background
+            })
             .selected(self.selected)
-            .disabled(self.disabled)
             .styles(move |styles| {
                 styles
                     .selected(move |style| style.bg(accent).text_color(on_accent))
@@ -142,14 +289,18 @@ impl RenderOnce for Button {
             })
             .children(self.icon.map(|icon| Icon::new(icon).size(px(15.))))
             .child(self.label.clone());
-        if let Some(on_click) = self.on_click {
-            button = button.on_click(on_click);
-        }
+        let (disabled, locked) = (self.manner.disabled, self.manner.locked.is_some());
+        let button = self
+            .manner
+            .apply(&self.id, button, (hover, pressed), radius, window, cx);
 
-        let (variant, selected, disabled, label) =
-            (self.variant, self.selected, self.disabled, self.label);
+        let (variant, selected, label) = (self.variant, self.selected, self.label);
         self.usage
-            .props(|| format!("variant={variant:?} selected={selected} disabled={disabled}"))
+            .props(|| {
+                format!(
+                    "variant={variant:?} selected={selected} disabled={disabled} locked={locked}"
+                )
+            })
             .text(|| label)
             .tag(button)
     }
@@ -164,10 +315,7 @@ pub struct IconButton {
     size: Pixels,
     icon_size: Option<Pixels>,
     color: Option<Hsla>,
-    tooltip: Option<SharedString>,
-    held: bool,
-    disabled: bool,
-    on_click: Option<ClickHandler>,
+    manner: Manner,
     usage: ComponentUse,
 }
 
@@ -181,10 +329,7 @@ impl IconButton {
             size: px(32.),
             icon_size: None,
             color: None,
-            tooltip: None,
-            held: false,
-            disabled: false,
-            on_click: None,
+            manner: Manner::default(),
             usage: ComponentUse::new(&ICON_BUTTON),
         }
     }
@@ -211,70 +356,49 @@ impl IconButton {
         self
     }
 
-    /// What the button does, shown when the pointer rests on it.
-    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(text.into());
-        self
-    }
-
-    /// Looks pressed and says nothing, while what it opened is showing.
-    pub fn held(mut self, held: bool) -> Self {
-        self.held = held;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
-    }
+    manner!();
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (background, hover, pressed, ink) = palette(self.variant, cx);
+        let theme = cx.theme();
+        let quiet = self.variant == ButtonVariant::Ghost && self.color.is_none();
         let ink = self
             .color
-            .unwrap_or(if self.variant == ButtonVariant::Ghost {
-                cx.theme().text_secondary
-            } else {
-                ink
-            });
-        let icon_size = self.icon_size.unwrap_or(self.size * 0.5);
+            .unwrap_or(if quiet { theme.text_secondary } else { ink });
+        // Under the pointer it is as clear as text.
+        let lit = quiet && self.manner.locked.is_none() && !self.manner.disabled;
+        let icon = Icon::new(self.icon)
+            .size(self.icon_size.unwrap_or(self.size * 0.5))
+            .color(ink)
+            .when(lit, |icon| icon.hovered(GROUP, theme.text));
 
-        let id = self.id.clone();
-        let mut button = gpui_base::Button::new(self.id)
+        let button = gpui_base::Button::new(self.id.clone())
+            .group(GROUP)
             .flex_none()
             .size(self.size)
             .rounded_full()
-            .bg(if self.held { pressed } else { background })
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
-            .disabled(self.disabled)
+            .bg(if self.manner.held {
+                pressed
+            } else {
+                background
+            })
             .styles(|styles| styles.disabled(|style| style.opacity(0.35)))
-            .child(Icon::new(self.icon).size(icon_size).color(ink));
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        if let Some(text) = self.tooltip.clone().filter(|_| !self.held) {
-            let at = bounds.clone();
-            button = button.on_hover(move |hovered, window, cx| {
-                floating::hover_tip(&id, at.get(), &text, *hovered, window, cx);
-            });
-        }
-        if let Some(on_click) = self.on_click {
-            button = button.on_click(on_click);
-        }
+            .child(icon);
+        let tooltip = self.manner.tooltip.clone();
+        let radius = self.size / 2.;
+        let button = self
+            .manner
+            .apply(&self.id, button, (hover, pressed), radius, window, cx);
 
-        let (icon, variant, tooltip) = (self.icon, self.variant, self.tooltip);
+        let (icon, variant) = (self.icon, self.variant);
         self.usage
             .props(|| format!("icon={icon:?} variant={variant:?}"))
             .text(|| tooltip.unwrap_or_default())
-            .tag(floating::measured(button, bounds))
+            .tag(button)
     }
 }
+
+/// What the icon of an [`IconButton`] goes by to know the pointer is there.
+const GROUP: &str = "lapis-icon-button";

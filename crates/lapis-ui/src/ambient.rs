@@ -4,17 +4,19 @@
 //! Both are shaders because they are wide, dark gradients: without a dither
 //! they show bands.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Corners, CustomShader, IntoElement, Pixels, RenderOnce, ShaderUniforms, Window,
-    canvas, prelude::*, px, relative,
+    canvas, point, prelude::*, px, relative,
 };
 use gpui_base::Easing;
 
 use crate::palette::{Palette, Rgb, Tone};
-use crate::{ActiveTheme, Appearance, motion};
+use crate::{ActiveTheme, Appearance, PageScroll, motion};
 
 static WASH: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
@@ -163,35 +165,96 @@ impl RenderOnce for Wash {
     }
 }
 
-/// A colour of a cover from the top of a page down, fading out. Laid under the
-/// page across the whole window, also under the glass.
+/// How long the colour of one page takes to give way to that of the next.
+const TURN: Duration = Duration::from_millis(420);
+
+/// A colour at the top of a page, how strong it is and how far the page is
+/// scrolled.
+type Laid = (Rgb, f32, Pixels);
+
+/// The colour of the page on screen, and what it takes over from.
+#[derive(Default)]
+struct Turn {
+    page: Option<PageScroll>,
+    color: Option<Rgb>,
+    since: Option<Instant>,
+    before: Option<Laid>,
+}
+
+impl Turn {
+    fn follow(&mut self, page: &PageScroll, window: &mut Window, cx: &App) -> [Option<Laid>; 2] {
+        let done = |since: Option<Instant>, window: &mut Window| {
+            since.map_or(1., |since| {
+                motion::since(since, TURN, Easing::EaseOut, window, cx)
+            })
+        };
+        let color = page.tint();
+        if self.page.as_ref() != Some(page) || self.color != color {
+            let left = self.page.as_ref().map_or(px(0.), |page| page.offset());
+            let strength = done(self.since, window);
+            *self = Self {
+                page: Some(page.clone()),
+                color,
+                since: Some(Instant::now()),
+                before: self.color.map(|color| (color, strength, left)),
+            };
+        }
+        let done = done(self.since, window);
+        let before = self
+            .before
+            .map(|(color, strength, left)| (color, strength * (1. - done), left));
+        [before, color.map(|color| (color, done, page.offset()))]
+    }
+}
+
+/// The colour of a page's cover from its top down, fading out. Laid under the
+/// page across the whole window, also under the glass, and scrolled away with
+/// the page. There is one for all pages, so that the colour of the last one
+/// can fade into that of the next.
 #[derive(IntoElement)]
-pub(crate) struct PageTint {
-    color: Rgb,
-    opacity: f32,
+pub struct PageTint {
+    page: PageScroll,
 }
 
 impl PageTint {
-    pub const HEIGHT: f32 = 440.;
+    const HEIGHT: f32 = 440.;
 
-    pub fn new(color: Rgb, opacity: f32) -> Self {
-        Self { color, opacity }
+    /// `page` is the scroll of the page on screen.
+    pub fn new(page: &PageScroll) -> Self {
+        Self { page: page.clone() }
     }
 }
 
 impl RenderOnce for PageTint {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let appearance = cx.theme().appearance;
         let strength = match appearance {
             Appearance::Dark => 0.90,
             Appearance::Light => 0.85,
         };
-        let color = Tone::Header.apply(self.color, appearance);
-        let uniforms = uniforms(&[with_alpha(color, strength * self.opacity)]);
+        let turn = window
+            .use_keyed_state("page-tint", cx, |_, _| {
+                Rc::new(RefCell::new(Turn::default()))
+            })
+            .read(cx)
+            .clone();
+        let page = self.page;
         canvas(
-            |_, _, _| {},
-            move |bounds: Bounds<Pixels>, _, window: &mut Window, cx: &mut App| {
-                window.paint_shader(bounds, Corners::default(), &TINT, uniforms, cx);
+            |_, _, _| (),
+            move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+                // Not before painting: a cached page renders as late as in
+                // prepaint, and may scroll itself or change its colour then.
+                let laid = turn.borrow_mut().follow(&page, window, cx);
+                for (color, opacity, scrolled) in laid.into_iter().flatten() {
+                    if opacity <= 0. || scrolled >= bounds.size.height {
+                        continue;
+                    }
+                    let color = Tone::Header.apply(color, appearance);
+                    let uniforms = uniforms(&[with_alpha(color, strength * opacity)]);
+                    let top = point(bounds.left(), bounds.top() - scrolled);
+                    let bounds = Bounds::new(top, bounds.size);
+                    window.paint_shader(bounds, Corners::default(), &TINT, uniforms, cx);
+                }
             },
         )
         .absolute()

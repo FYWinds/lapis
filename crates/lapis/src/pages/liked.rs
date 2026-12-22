@@ -11,12 +11,12 @@ use crate::{
 
 /// The way to the liked songs, which cannot be named before the playlists are
 /// there.
-pub struct StartPage {
+pub struct LikedPage {
     library: Entity<Library>,
     scroll: PageScroll,
 }
 
-impl StartPage {
+impl LikedPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let library = services(cx).library.clone();
         cx.observe(&library, |this, _, cx| {
@@ -39,12 +39,12 @@ impl StartPage {
             .flatten()
             .find(|playlist| playlist.kind == PlaylistKind::Liked);
         if let Some(id) = liked.map(|liked| liked.id) {
-            navigator::replace(Route::Start, Route::Playlist(id), cx);
+            navigator::replace(Route::Liked, Route::Playlist(id), cx);
         }
     }
 }
 
-impl Page for StartPage {
+impl Page for LikedPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
     }
@@ -54,9 +54,9 @@ impl Page for StartPage {
     }
 }
 
-impl Render for StartPage {
+impl Render for LikedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let frame = PageFrame::new("start", &self.scroll);
+        let frame = PageFrame::new("liked", &self.scroll);
         let library = self.library.read(cx);
         let failure = match library.playlists().phase() {
             _ if library.user().is_none() => {
@@ -70,7 +70,7 @@ impl Render for StartPage {
                 let library = services(cx).library.clone();
                 library.update(cx, |library, cx| library.reload(cx));
             })),
-            None => frame.child(PageHeader::loading(window)),
+            None => frame.child(PageHeader::loading(window, cx)),
         }
     }
 }

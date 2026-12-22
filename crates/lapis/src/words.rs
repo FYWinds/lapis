@@ -30,8 +30,8 @@ pub fn trouble(error: &Error) -> SharedString {
         return notice.clone().into();
     }
     match error.kind {
-        ErrorKind::Offline => "没有网络",
-        ErrorKind::Server => "服务器没有回应，再试一次通常就好",
+        ErrorKind::Offline => "网络断开了",
+        ErrorKind::Server => "服务器没有回应，过一会儿再试",
         ErrorKind::SignedOut => "要先登录",
         ErrorKind::Denied => "没有权限",
         ErrorKind::NotFound => "它已经不在了",

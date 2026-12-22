@@ -1,12 +1,16 @@
-//! Gallery cards for the checkbox, the select, tabs and the avatar.
+//! Gallery cards for the checkbox, the select, text fields, tabs and the avatar,
+//! and for what needs an account.
 
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    Context, Div, ImageFrame, IntoElement, Render, RenderImage, SharedString, Window, div,
-    prelude::*, px,
+    ClickEvent, Context, Div, Entity, Focusable as _, ImageFrame, IntoElement, Render, RenderImage,
+    SharedString, Window, div, prelude::*, px,
 };
-use lapis_ui::{ActiveTheme, Avatar, Checkbox, Select, SelectOption, Tabs};
+use lapis_ui::{
+    ActiveTheme, Avatar, Button, ButtonVariant, Checkbox, Dialog, IconButton, IconName, InputState,
+    Select, SelectOption, Tabs, TextArea, TextField, TextareaState, TipAnchor,
+};
 
 use super::{card, row};
 
@@ -31,10 +35,20 @@ pub struct FormsDemo {
     section: usize,
     library: usize,
     portrait: Option<Arc<RenderImage>>,
+    name: Entity<InputState>,
+    /// That of the playlist in the dialog.
+    new_name: Entity<InputState>,
+    address: Entity<InputState>,
+    about: Entity<TextareaState>,
+    creating: bool,
+    private: bool,
+    /// Somebody wanted a playlist without a name.
+    nameless: bool,
+    likes: TipAnchor,
 }
 
 impl FormsDemo {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self {
             lyrics: true,
             tracks: [true, false, true],
@@ -46,6 +60,14 @@ impl FormsDemo {
             section: 0,
             library: 1,
             portrait: portrait(),
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("歌单的名字")),
+            new_name: cx.new(|cx| InputState::new(window, cx).placeholder("歌单的名字")),
+            address: cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1")),
+            about: cx.new(|cx| TextareaState::new(window, cx).placeholder("说说这个歌单")),
+            creating: false,
+            private: false,
+            nameless: false,
+            likes: TipAnchor::new(),
         }
     }
 
@@ -61,6 +83,126 @@ impl FormsDemo {
                 cx.notify();
             });
         }
+    }
+}
+
+/// What can be typed into, and a dialog that begins in a field.
+impl FormsDemo {
+    fn fields(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let wrong = !self.address.read(cx).value().is_empty()
+            && self
+                .address
+                .read(cx)
+                .value()
+                .parse::<std::net::IpAddr>()
+                .is_err();
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            this.creating = false;
+            cx.notify();
+        };
+        let this = cx.entity().downgrade();
+        let create = Dialog::new("create-playlist", self.creating)
+            .title("新建歌单")
+            .begin_with(&self.new_name, cx)
+            .on_close(move |_, cx| {
+                let _ = this.update(cx, close);
+            })
+            .child(
+                TextField::new("playlist-name", &self.new_name)
+                    .max(40)
+                    .error(self.nameless.then_some("先起个名字")),
+            )
+            .child(
+                Checkbox::new("playlist-private", self.private)
+                    .label("只有自己能看到")
+                    .on_change(Self::set(cx, |this, next| this.private = next)),
+            )
+            .button(
+                Button::new("create-cancel", "取消")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx))),
+            )
+            .button(
+                Button::new("create-go", "创建")
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.nameless = this.new_name.read(cx).value().trim().is_empty();
+                        if this.nameless {
+                            this.new_name.focus_handle(cx).focus(window, cx);
+                            return cx.notify();
+                        }
+                        close(this, cx);
+                    })),
+            );
+        card(
+            "TextField 和 TextArea",
+            "聚焦时边框变主色；写到上限就写不进去；出错时说明在下面",
+            cx,
+        )
+        .child(
+            row()
+                .items_start()
+                .gap(px(28.))
+                .child(
+                    labelled(
+                        "最多 40 字",
+                        TextField::new("field-name", &self.name).max(40),
+                        cx,
+                    )
+                    .w(px(220.)),
+                )
+                .child(
+                    labelled(
+                        "会出错的",
+                        TextField::new("field-address", &self.address)
+                            .error(wrong.then_some("这不是一个 IP 地址")),
+                        cx,
+                    )
+                    .w(px(220.)),
+                )
+                .child(
+                    labelled(
+                        "多行",
+                        TextArea::new("field-about", &self.about).max(1_000),
+                        cx,
+                    )
+                    .w(px(280.)),
+                ),
+        )
+        .child(
+            row().child(Button::new("open-create", "新建歌单").on_click(cx.listener(
+                |this, _: &ClickEvent, _, cx| {
+                    this.creating = true;
+                    cx.notify();
+                },
+            ))),
+        )
+        .child(create)
+    }
+
+    fn without_account(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let why = |what: &str| Some(SharedString::from(format!("登录后才能{what}")));
+        let likes = self.likes.clone();
+        card(
+            "没登录时",
+            "淡的，点了不做事，马上写为什么；悬停照常出提示",
+            cx,
+        )
+        .child(
+            row()
+                .child(
+                    IconButton::new("locked-like", IconName::Heart)
+                        .tooltip("喜欢")
+                        .locked(why("喜欢")),
+                )
+                .child(
+                    Button::new("locked-keep", "收藏")
+                        .icon(IconName::Plus)
+                        .locked(why("收藏")),
+                )
+                .child(self.likes.wrap(Button::new("flash", "马上写一句").on_click(
+                    move |_, window, cx| likes.flash("已添加到我喜欢的音乐", window, cx),
+                ))),
+        )
     }
 }
 
@@ -283,6 +425,8 @@ impl Render for FormsDemo {
             .gap(px(16.))
             .child(checkboxes)
             .child(selects)
+            .child(self.fields(cx))
+            .child(self.without_account(cx))
             .child(tabs)
             .child(avatars)
     }

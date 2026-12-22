@@ -1,0 +1,148 @@
+//! The bar for everything that is picked, over the player bar.
+
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, IntoElement, SharedString, Window,
+    div, prelude::*, px,
+};
+use gpui_base::{Transition, transition};
+use lapis_model::Playability;
+use lapis_ui::format::thousands;
+use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, motion};
+
+use super::SongList;
+use crate::account::{self, Act};
+use crate::dialogs;
+use crate::song_actions::{self, Pick};
+
+const UP: Duration = Duration::from_millis(300);
+const DOWN: Duration = Duration::from_millis(200);
+/// How far below its place it starts.
+const RISE: f32 = 16.;
+
+pub(super) fn bar(
+    list: &Entity<SongList>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let is_out = list.read(cx).is_batching();
+    let shown = transition(
+        ElementId::from(("batch-bar", list.entity_id())),
+        if is_out { 1. } else { 0. },
+        Transition::new(if is_out { UP } else { DOWN }).easing(motion::EMPHASIZED_OUT),
+        window,
+        cx,
+    );
+    if shown <= 0. {
+        return None;
+    }
+    let this = list.read(cx);
+    let count = this.batched;
+    let picks = this.picks(cx);
+    let is_idle = count == 0;
+    let is_blocked = !(picks.iter()).any(|pick| pick.song.access.play == Playability::Playable);
+    let taking_out = this.spec.taking_out.clone();
+    let room = PageRoom::get(cx);
+    let is_wide = window.viewport_size().width >= px(metrics::NARROW);
+
+    let button = |id: &'static str, icon: IconName, label: &'static str| {
+        CapsuleButton::new(id, icon, label).short(!is_wide)
+    };
+    let own = |act: fn(&SongList, &mut App)| {
+        let list = list.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            // Not through `update`: the player and the dialogs read the list.
+            let list = list.clone();
+            cx.defer(move |cx| list.update(cx, |list, cx| act(list, cx)));
+        }
+    };
+    let (icon, label) = song_actions::next_words(cx);
+    let play = button("batch-play", IconName::Play, "播放")
+        .disabled(is_blocked)
+        .on_click(own(SongList::play_picks));
+    let next = button("batch-next", icon, label)
+        .disabled(is_blocked)
+        .on_click(own(|list, cx| {
+            let (picks, source) = (list.picks(cx), list.spec.source.clone());
+            song_actions::play_next(&picks, source, cx);
+        }));
+    let keep = button("batch-keep", IconName::ListPlus, "收藏到歌单")
+        .disabled(is_idle)
+        .locked(account::locked(Act::Keep, cx).filter(|_| !is_idle))
+        .on_click(own(|list, cx| {
+            let ids = (list.picks(cx).iter()).filter_map(Pick::id).collect();
+            dialogs::collect(ids, cx);
+        }));
+    let download = button("batch-download", IconName::Download, "下载")
+        .disabled(is_blocked)
+        .on_click(own(|list, cx| {
+            let plays =
+                |pick: &Pick| pick.id().is_some() && pick.song.access.play == Playability::Playable;
+            let picks = list.picks(cx).into_iter().filter(plays);
+            song_actions::download(picks.map(|pick| pick.song).collect(), cx);
+        }));
+    let take_out = taking_out.map(|taking_out| {
+        let list = list.clone();
+        CapsuleButton::new("batch-take", taking_out.icon, taking_out.short)
+            .danger()
+            .disabled(is_idle)
+            .on_click(move |_, _, cx| list.update(cx, |list, cx| list.take_picks(cx)))
+    });
+    let close = list.clone();
+    let close = CapsuleButton::new("batch-close", IconName::X, "取消选择")
+        .short(true)
+        .on_click(move |_, _, cx| close.update(cx, |list, cx| list.drop_picks(cx)));
+    let theme = cx.theme();
+    let words: SharedString = if is_idle {
+        "选择歌曲".into()
+    } else {
+        format!("已选 {} 首", thousands(count)).into()
+    };
+    let line = || {
+        div()
+            .flex_none()
+            .w(px(1.))
+            .h(px(18.))
+            .mx(px(6.))
+            .bg(theme.border_strong)
+    };
+    let bar = div()
+        .relative()
+        .top(px(RISE * (1. - shown)))
+        .h(px(44.))
+        .pl(px(16.))
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .occlude()
+        .child(Glass::small(px(22.)).backing(0.45).pane(cx))
+        .child(
+            div()
+                .min_w(px(64.))
+                .whitespace_nowrap()
+                .text_size(theme.text_body)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(words),
+        )
+        .child(line())
+        .child(play)
+        .child(next)
+        .child(keep)
+        .child(download)
+        .children(take_out)
+        .child(line())
+        .child(close);
+    let bar = div()
+        .absolute()
+        .left(px(metrics::PAGE_LEFT))
+        .right(room.right)
+        .bottom(px(metrics::BAR_ROOM + 16.))
+        .flex()
+        .justify_center()
+        .opacity(shown)
+        .child(bar);
+    Some(bar.into_any_element())
+}

@@ -2,6 +2,7 @@ mod feedback;
 mod forms;
 mod menus;
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -10,11 +11,11 @@ use gpui::{
 };
 use gpui_base::{Presence, Spring, spring};
 use lapis_ui::{
-    ActiveTheme, AppearanceMode, Badge, BadgeTone, Button, ButtonVariant, ColorScheme,
+    ActiveTheme, AppearanceMode, Badge, BadgeTone, BarState, Button, ButtonVariant, ColorScheme,
     ComponentMeta, ComponentUse, Cover, FloatRegion, Glass, GlassButton, Icon, IconButton,
-    IconName, InputState, Menu, MenuItem, ModeButton, MorphStyle, NavItem, NowPlaying, PageFrame,
-    PageScroll, PlayerBar, SearchField, Segmented, Slider, SliderState, Toggle, TrackRow,
-    component_meta, motion,
+    IconName, InputState, LikeButton, Liking, Link, Menu, MenuItem, ModeButton, MorphStyle,
+    NavItem, NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented,
+    Slider, SliderState, Toggle, TrackRow, component_meta, motion,
 };
 
 use crate::navigator::{Headline, Page};
@@ -532,24 +533,38 @@ impl Render for GalleryPage {
         )
         .style(MorphStyle::ALL[self.motion])
         .over(&self.region);
-        let sought = this.clone();
+        let (sought, played, hearts) = (this.clone(), this.clone(), this.clone());
+        let liking = if self.liked { Liking::Yes } else { Liking::No };
+        let like = LikeButton::new("gallery-like", 7, liking, move |_, cx| {
+            let _ = hearts.update(cx, |this, cx| {
+                this.liked = !this.liked;
+                cx.notify();
+            });
+            None
+        });
         let length = Duration::from_secs(187);
         let bar = PlayerBar::new("gallery-player-bar", &self.region)
             .now(Some(NowPlaying {
                 cover: 7.into(),
-                title: "晚风里的 Garden".into(),
-                artists: "青柠计划".into(),
-                liked: self.liked,
-                position: length.mul_f32(self.position),
-                length,
-                quality: None,
+                title: Link::plain("晚风里的 Garden"),
+                artists: Rc::new([Link::plain("青柠计划")]),
+                progress: Progress {
+                    at: length.mul_f32(self.position),
+                    length,
+                    speed: 0.,
+                },
+                state: BarState::Sounding,
+                marks: vec![like.into_any_element()],
+                open: Rc::new(|_, _| {}),
             }))
             .playing(self.playing)
             .mode(mode)
-            .on_play_pause(Self::set(cx, |this| this.playing = !this.playing))
-            .on_like(Self::set(cx, |this| this.liked = !this.liked))
-            .on_previous(Self::set(cx, |this| this.position = 0.))
-            .on_next(Self::set(cx, |this| this.position = 0.))
+            .on_play_pause(move |_, cx| {
+                let _ = played.update(cx, |this, cx| {
+                    this.playing = !this.playing;
+                    cx.notify();
+                });
+            })
             .on_seek(move |to, _, cx| {
                 let _ = sought.update(cx, |this, cx| {
                     this.position = to;

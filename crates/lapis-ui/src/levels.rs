@@ -19,6 +19,8 @@ pub struct Levels {
     height: Pixels,
     color: Hsla,
     moving: bool,
+    bars: usize,
+    width: Pixels,
 }
 
 impl Levels {
@@ -27,6 +29,17 @@ impl Levels {
             height,
             color,
             moving,
+            bars: BARS.len(),
+            width: px(2.),
+        }
+    }
+
+    /// Three thicker ones, to lie over a cover.
+    pub fn three(height: Pixels, color: Hsla, moving: bool) -> Self {
+        Self {
+            bars: 3,
+            width: px(2.5),
+            ..Self::new(height, color, moving)
         }
     }
 }
@@ -40,19 +53,16 @@ impl RenderOnce for Levels {
                 .with_scaling(size(1., level))
                 .with_translation(point(px(0.), height * ((1. - level) / 2.)))
         };
+        let (width, color) = (self.width, self.color);
         let moving = self.moving && !cx.reduce_motion();
-        div()
-            .flex_none()
-            .h(height)
-            .flex()
-            .gap(px(2.))
-            .children(BARS.map(|(rise, rest)| {
+        div().flex_none().h(height).flex().gap(px(2.)).children(
+            BARS.into_iter().take(self.bars).map(move |(rise, rest)| {
                 let bar = svg()
                     .path(LEVEL_BAR)
                     .flex_none()
-                    .w(px(2.))
+                    .w(width)
                     .h(height)
-                    .text_color(self.color);
+                    .text_color(color);
                 if moving {
                     bar.with_timed_transformation(
                         TimedTransformation::new(Duration::from_millis(rise * 2))
@@ -66,6 +76,7 @@ impl RenderOnce for Levels {
                 } else {
                     bar.with_transformation(stand(rest))
                 }
-            }))
+            }),
+        )
     }
 }

@@ -1,10 +1,21 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Task};
-use lapis_model::{Account, ErrorKind, Load, PlaylistSummary, SongId};
+use async_lock::Mutex;
+use gpui::{Context, EventEmitter, Task};
+use lapis_model::{Account, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId};
+use lapis_store::CacheKey;
 use lapis_ui::{Toast, ToastTone, toast};
 
-use crate::{services::services, words};
+use crate::{network, services::services, words};
+
+mod changes;
+
+pub use changes::SongsChange;
+
+/// Several likes that fail together are one failure to the user.
+const TOGETHER: Duration = Duration::from_millis(1500);
 
 /// What belongs to the account.
 pub struct Library {
@@ -19,7 +30,22 @@ pub struct Library {
     telling: HashMap<SongId, Task<()>>,
     /// Asking for all of it; a new question drops the old one.
     asking: [Task<()>; 2],
+    /// Changes to one playlist wait for each other.
+    turns: HashMap<PlaylistId, Arc<Mutex<()>>>,
+    complained: Option<Instant>,
 }
+
+/// What a page that shows some of it cannot see from the library alone.
+pub enum LibraryEvent {
+    /// Other songs are in a playlist, by somebody else than its page.
+    Songs(PlaylistId),
+    /// A song could not be liked, or still is.
+    Refused(SongId),
+    /// The user changed what one says about itself.
+    Edited(Box<Playlist>),
+}
+
+impl EventEmitter<LibraryEvent> for Library {}
 
 fn nothing() -> [Task<()>; 2] {
     [Task::ready(()), Task::ready(())]
@@ -33,6 +59,8 @@ impl Library {
             liked: HashSet::new(),
             telling: HashMap::new(),
             asking: nothing(),
+            turns: HashMap::new(),
+            complained: None,
         }
     }
 
@@ -42,6 +70,11 @@ impl Library {
 
     pub fn playlists(&self) -> &Load<Vec<PlaylistSummary>> {
         &self.playlists
+    }
+
+    /// The songs the account likes, in no order.
+    pub fn liked(&self) -> impl Iterator<Item = SongId> {
+        self.liked.iter().copied()
     }
 
     pub fn is_liked(&self, song: SongId) -> bool {
@@ -68,9 +101,26 @@ impl Library {
         self.playlists.begin();
         cx.notify();
         let playlists = services(cx).backend().my_playlists();
+        let profile = services(cx).engine.profile();
+        let known = self.playlists.value().is_some();
+        let kept = (!known).then(|| profile.cached(CacheKey::my_playlists()));
         let asking = cx.spawn(async move |this, cx| {
+            // Those of the last time, until there is an answer.
+            if let Some(kept) = kept
+                && let Ok(Some(kept)) = kept.await
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.playlists = Load::ready(kept.value);
+                    this.playlists.begin();
+                    cx.notify();
+                });
+            }
             let playlists = playlists.await;
+            if let Ok(playlists) = &playlists {
+                drop(profile.cache(CacheKey::my_playlists(), playlists.clone()));
+            }
             let _ = this.update(cx, |this, cx| {
+                network::heard(&playlists, cx);
                 this.playlists.finish(playlists);
                 cx.notify();
             });
@@ -80,26 +130,41 @@ impl Library {
 
     fn ask_for_liked(&self, cx: &mut Context<Self>) -> Task<()> {
         let liked = services(cx).backend().liked_songs();
-        cx.spawn(async move |this, cx| match liked.await {
-            Ok(songs) => {
+        let profile = services(cx).engine.profile();
+        let kept = (self.liked.is_empty()).then(|| profile.cached(CacheKey::liked_songs()));
+        cx.spawn(async move |this, cx| {
+            if let Some(kept) = kept
+                && let Ok(Some(kept)) = kept.await
+            {
                 let _ = this.update(cx, |this, cx| {
-                    let changing: Vec<_> = this.telling.keys().copied().collect();
-                    let mut liked: HashSet<_> = songs.into_iter().collect();
-                    // The answer may be from before the service was told.
-                    for song in changing {
-                        if this.liked.contains(&song) {
-                            liked.insert(song);
-                        } else {
-                            liked.remove(&song);
-                        }
+                    if this.telling.is_empty() {
+                        this.liked = kept.value.into_iter().collect();
+                        cx.notify();
                     }
-                    this.liked = liked;
-                    cx.notify();
                 });
             }
-            // The hearts stay as they are, which nothing on the page of the
-            // playlist repairs; there is no better place to say so.
-            Err(error) => log::warn!("which songs are liked is not known: {error}"),
+            match liked.await {
+                Ok(songs) => {
+                    drop(profile.cache(CacheKey::liked_songs(), songs.clone()));
+                    let _ = this.update(cx, |this, cx| {
+                        let changing: Vec<_> = this.telling.keys().copied().collect();
+                        let mut liked: HashSet<_> = songs.into_iter().collect();
+                        // The answer may be from before the service was told.
+                        for song in changing {
+                            if this.liked.contains(&song) {
+                                liked.insert(song);
+                            } else {
+                                liked.remove(&song);
+                            }
+                        }
+                        this.liked = liked;
+                        cx.notify();
+                    });
+                }
+                // The hearts stay as they are, which nothing on the page of the
+                // playlist repairs; there is no better place to say so.
+                Err(error) => log::warn!("which songs are liked is not known: {error}"),
+            }
         })
     }
 
@@ -151,15 +216,20 @@ impl Library {
             } else {
                 self.liked.insert(song);
             }
+            cx.emit(LibraryEvent::Refused(song));
             cx.notify();
         }
-        let title = if liked {
-            "没能添加到我喜欢的音乐"
-        } else {
-            "没能取消喜欢"
-        };
-        let failed = Toast::new(title).description(words::trouble(&error));
-        toast(cx, failed.tone(ToastTone::Error));
+        let now = Instant::now();
+        if self.complained.is_none_or(|last| now - last > TOGETHER) {
+            self.complained = Some(now);
+            let title = if liked {
+                "没能添加到我喜欢的音乐"
+            } else {
+                "没能取消喜欢"
+            };
+            let failed = Toast::new(title).description(words::trouble(&error));
+            toast(cx, failed.tone(ToastTone::Error));
+        }
         if error.kind == ErrorKind::Server {
             // It may have happened all the same.
             self.asking[1] = self.ask_for_liked(cx);

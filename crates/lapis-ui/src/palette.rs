@@ -10,6 +10,12 @@ use crate::Appearance;
 pub struct Rgb(pub [f32; 3]);
 
 impl Rgb {
+    /// How bright it looks, from 0 to 1.
+    pub(crate) fn luminance(self) -> f32 {
+        let [r, g, b] = self.0;
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
     fn chroma(self) -> f32 {
         let [r, g, b] = self.0;
         r.max(g).max(b) - r.min(g).min(b)
@@ -86,7 +92,14 @@ pub struct Palette {
     /// The one people would name: colourful and neither very dark nor very
     /// light. A grey cover gives a grey.
     pub vibrant: Rgb,
+    /// The cover as [`MESH`] by [`MESH_ROWS`] large pixels, row by row: enough
+    /// to draw it blurred beyond recognition.
+    pub mesh: [Rgb; MESH * MESH_ROWS],
 }
+
+/// How many colours across, and down, a [`Palette::mesh`] has.
+pub(crate) const MESH: usize = 5;
+pub(crate) const MESH_ROWS: usize = 3;
 
 /// Colours the pixels are sorted into.
 const COLORS: usize = 8;
@@ -106,10 +119,11 @@ impl Palette {
             Rgb([0.36, 0.36, 0.39]),
         ],
         vibrant: Rgb([0.47, 0.47, 0.52]),
+        mesh: [Rgb([0.36, 0.36, 0.39]); MESH * MESH_ROWS],
     };
 
-    /// From BGRA pixels. A few thousand say as much as a million: shrink the
-    /// picture first.
+    /// From the BGRA pixels of a square picture. A few thousand say as much as a
+    /// million: shrink the picture first.
     pub fn from_bgra(pixels: &[u8]) -> Self {
         let mut colors: Vec<[u8; 3]> = pixels
             .as_chunks::<4>()
@@ -130,6 +144,7 @@ impl Palette {
         Self {
             main: [at(0), at(1), at(2)],
             vibrant,
+            mesh: mesh(pixels),
         }
     }
 
@@ -140,6 +155,10 @@ impl Palette {
         Self {
             main: [from, to, from.mix(to, 0.5)],
             vibrant: from,
+            mesh: std::array::from_fn(|index| {
+                let (x, y) = (index % MESH, index / MESH);
+                from.mix(to, (x + 2 * y) as f32 / (MESH + 2 * MESH_ROWS - 3) as f32)
+            }),
         }
     }
 
@@ -149,9 +168,14 @@ impl Palette {
         for (color, other) in main.iter_mut().zip(other.main) {
             *color = color.mix(other, amount);
         }
+        let mut mesh = self.mesh;
+        for (color, other) in mesh.iter_mut().zip(other.mesh) {
+            *color = color.mix(other, amount);
+        }
         Self {
             main,
             vibrant: self.vibrant.mix(other.vibrant, amount),
+            mesh,
         }
     }
 }
@@ -165,6 +189,22 @@ pub(crate) fn seed_colors(seed: u64) -> (Hsla, Hsla) {
         hsla(hue, 0.46, 0.52, 1.),
         hsla((hue + 0.10).fract(), 0.52, 0.26, 1.),
     )
+}
+
+/// The average of each part of a square picture.
+fn mesh(pixels: &[u8]) -> [Rgb; MESH * MESH_ROWS] {
+    let pixels = pixels.as_chunks::<4>().0;
+    let side = pixels.len().isqrt();
+    let mut sums = [([0_u32; 3], 0_u32); MESH * MESH_ROWS];
+    for (index, &[b, g, r, _]) in pixels.iter().enumerate().take(side * side) {
+        let (x, y) = (index % side * MESH / side, index / side * MESH_ROWS / side);
+        let (sum, count) = &mut sums[y * MESH + x];
+        for (sum, value) in sum.iter_mut().zip([r, g, b]) {
+            *sum += u32::from(value);
+        }
+        *count += 1;
+    }
+    sums.map(|(sum, count)| Rgb(sum.map(|value| value as f32 / count.max(1) as f32 / 255.)))
 }
 
 fn liveliness(swatch: &Swatch) -> f32 {
@@ -307,6 +347,25 @@ mod tests {
         let flat = Palette::from_bgra(&bgra(&[([255, 255, 255], 4096)]));
         assert_eq!(flat.main, [Rgb([1.; 3]); 3]);
         assert_eq!(Palette::from_bgra(&[]), Palette::NEUTRAL);
+    }
+
+    #[test]
+    fn the_mesh_keeps_what_is_where() {
+        // Red above, blue below.
+        let side = 30;
+        let pixels: Vec<u8> = (0..side * side)
+            .flat_map(|index| {
+                if index / side < side / 2 {
+                    [0, 0, 255, 255]
+                } else {
+                    [255, 0, 0, 255]
+                }
+            })
+            .collect();
+        let mesh = Palette::from_bgra(&pixels).mesh;
+        assert_eq!(mesh[0], Rgb([1., 0., 0.]));
+        assert_eq!(mesh[MESH * MESH_ROWS - 1], Rgb([0., 0., 1.]));
+        assert_eq!(mesh[MESH], Rgb([0.5, 0., 0.5]));
     }
 
     #[test]

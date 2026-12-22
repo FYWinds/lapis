@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, Task};
+use gpui::{AppContext as _, Context, Task};
 use lapis_model::{Block, Playability, Song, SongId, Track};
 use lapis_player::queue::Candidate;
 
-use crate::services::services;
+use crate::{network, services::services};
 
 /// Rows on their way across the window are not asked for: only what is still
 /// wanted after this long.
@@ -28,8 +28,8 @@ pub enum Known {
 pub struct Songs {
     known: HashMap<SongId, Known>,
     asked: HashSet<SongId>,
-    /// Of the list on screen, the ones to ask for.
-    wanted: Vec<SongId>,
+    /// Of the lists on screen, the ones to ask for.
+    wanted: [Vec<SongId>; 2],
     waiting: Option<Task<()>>,
     open: usize,
     /// Changes when everything is forgotten; answers from before do not count.
@@ -41,7 +41,7 @@ impl Songs {
         Self {
             known: HashMap::new(),
             asked: HashSet::new(),
-            wanted: Vec::new(),
+            wanted: Default::default(),
             waiting: None,
             open: 0,
             era: 0,
@@ -66,6 +66,7 @@ impl Songs {
             Some(Known::Gone) => Candidate {
                 track: Track::Song(id),
                 play: Some(Playability::Blocked(Block::NoCopyright)),
+                podcast: None,
             },
             Some(Known::Failed) | None => id.into(),
         }
@@ -85,7 +86,7 @@ impl Songs {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.known.clear();
         self.asked.clear();
-        self.wanted.clear();
+        self.wanted = Default::default();
         self.era += 1;
         cx.notify();
     }
@@ -94,9 +95,18 @@ impl Songs {
     /// not known yet are asked for once the list rests, or a few times a
     /// second while it moves.
     pub fn want(&mut self, ids: impl Iterator<Item = SongId>, cx: &mut Context<Self>) {
-        self.wanted.clear();
-        self.wanted
-            .extend(ids.filter(|id| !self.known.contains_key(id) && !self.asked.contains(id)));
+        self.want_in(0, ids, cx);
+    }
+
+    /// The same for the queue, which is on screen beside a page.
+    pub fn want_in_queue(&mut self, ids: impl Iterator<Item = SongId>, cx: &mut Context<Self>) {
+        self.want_in(1, ids, cx);
+    }
+
+    fn want_in(&mut self, list: usize, ids: impl Iterator<Item = SongId>, cx: &mut Context<Self>) {
+        let wanted = &mut self.wanted[list];
+        wanted.clear();
+        wanted.extend(ids.filter(|id| !self.known.contains_key(id) && !self.asked.contains(id)));
         self.wait(cx);
     }
 
@@ -108,7 +118,7 @@ impl Songs {
     }
 
     fn wait(&mut self, cx: &mut Context<Self>) {
-        if self.wanted.is_empty() || self.waiting.is_some() || self.open >= AT_ONCE {
+        if self.wanted.iter().all(Vec::is_empty) || self.waiting.is_some() || self.open >= AT_ONCE {
             return;
         }
         self.waiting = Some(cx.spawn(async move |this, cx| {
@@ -121,21 +131,40 @@ impl Songs {
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
-        let ids = std::mem::take(&mut self.wanted);
-        if ids.is_empty() {
-            return;
+        let [mut ids, queued] = std::mem::take(&mut self.wanted);
+        ids.extend(queued);
+        if !ids.is_empty() {
+            self.open += 1;
+            self.request(ids, true, cx).detach();
         }
+    }
+
+    /// Asks for songs that are not on screen: for a list that needs all of its
+    /// own. The question goes on when the task is dropped.
+    pub fn fetch(&mut self, ids: Vec<SongId>, cx: &mut Context<Self>) -> Task<()> {
+        self.request(ids, false, cx)
+    }
+
+    /// Whether it is neither known nor on its way.
+    pub fn is_missing(&self, id: SongId) -> bool {
+        !self.known.contains_key(&id) && !self.asked.contains(&id)
+    }
+
+    fn request(&mut self, ids: Vec<SongId>, on_screen: bool, cx: &mut Context<Self>) -> Task<()> {
         self.asked.extend(&ids);
-        self.open += 1;
         let answer = services(cx).backend().songs(ids.clone());
         let era = self.era;
+        let (done, finished) = async_channel::bounded::<()>(1);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.open -= 1;
+                if on_screen {
+                    this.open -= 1;
+                }
                 if this.era != era {
                     return;
                 }
+                network::heard(&answer, cx);
                 let rest = match answer {
                     Ok(songs) => {
                         this.add(songs, cx);
@@ -149,8 +178,13 @@ impl Songs {
                 }
                 cx.notify();
             });
+            drop(done);
         })
         .detach();
+        cx.background_spawn(async move {
+            // Never sent anything: it only ends.
+            let _ = finished.recv().await;
+        })
     }
 
     /// One song, asked for if need be.

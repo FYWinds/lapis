@@ -1,8 +1,17 @@
 //! Numbers and times in words, the same everywhere.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
+use gpui::{FontFeatureTag, FontFeatures};
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
+
+/// Digits of one width, for a number that changes in place.
+pub fn tabular() -> FontFeatures {
+    static TABULAR: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures::new(FontFeatureTag::new(*b"tnum").map(|tag| (tag, 1))));
+    TABULAR.clone()
+}
 
 /// `3:05`, or `1:02:03` from an hour on.
 pub fn clock(length: Duration) -> String {
@@ -41,6 +50,19 @@ pub fn count(value: u64) -> String {
     }
 }
 
+/// How large a file is: `812 KB`, `8.4 MB`, `1.2 GB`.
+pub fn size(bytes: u64) -> String {
+    const KB: f64 = 1024.;
+    let bytes = bytes as f64;
+    if bytes < KB * KB {
+        format!("{:.0} KB", bytes / KB)
+    } else if bytes < KB * KB * KB {
+        format!("{:.1} MB", bytes / KB / KB)
+    } else {
+        format!("{:.1} GB", bytes / KB / KB / KB)
+    }
+}
+
 /// `10,240`.
 pub fn thousands(value: usize) -> String {
     let digits = value.to_string();
@@ -67,6 +89,32 @@ impl Calendar {
         Self {
             zone: TimeZone::system(),
             now: Timestamp::now().as_millisecond(),
+        }
+    }
+
+    /// The same more loosely, for what people say: `刚刚`, `5 分钟前`,
+    /// `今天 14:05`, `昨天 23:10`, `3月5日`, `2024年3月5日`.
+    pub fn moment(&self, at: i64) -> String {
+        let minutes = (self.now - at) / 60_000;
+        match minutes {
+            ..1 => return "刚刚".to_owned(),
+            1..60 => return format!("{minutes} 分钟前"),
+            _ => {}
+        }
+        let (day, today) = (self.day(at), self.day(self.now));
+        let time = || {
+            let at = Timestamp::from_millisecond(at).unwrap_or_default();
+            let time = at.to_zoned_datetime(self.zone.clone()).time();
+            format!("{:02}:{:02}", time.hour(), time.minute())
+        };
+        if day == today {
+            format!("今天 {}", time())
+        } else if day.tomorrow().is_ok_and(|next| next == today) {
+            format!("昨天 {}", time())
+        } else if day.year() == today.year() {
+            format!("{}月{}日", day.month() as u32, day.day())
+        } else {
+            format!("{}年{}月{}日", day.year(), day.month() as u32, day.day())
         }
     }
 

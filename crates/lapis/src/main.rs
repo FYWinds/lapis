@@ -1,22 +1,38 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
+mod arrangement;
 mod artwork;
+mod comments;
+mod dialogs;
 mod engine;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
+mod keys;
 mod library;
+mod login;
+mod logs;
 mod main_window;
 mod navigator;
+mod network;
+mod now;
 mod now_bar;
 mod pages;
 mod playback;
+mod qr_code;
+mod queue_pane;
 mod route;
+mod search;
 mod services;
 mod shell;
+mod side_panel;
 mod sidebar;
+mod song_actions;
 mod song_list;
 mod songs;
+mod tag_picker;
 mod top_bar;
+mod track_menu;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -52,6 +68,7 @@ fn main() {
             return;
         }
     };
+    logs::start(ground.dir());
     let (ring, rings) = async_channel::unbounded();
     let answering = instance::answer(ground.dir(), move || {
         // Fails only when the program is about to end.
@@ -78,6 +95,7 @@ fn main() {
     if let Some(engine) = engine.take() {
         Engine::close(engine);
     }
+    logs::finish();
 }
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
@@ -89,7 +107,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     };
     lapis_ui::init(cx, mode, lapis_ui::ColorScheme::default());
     install_experiments(cx);
-    shell::bind_keys(cx);
+    keys::bind(&ground.preferences().get().shortcuts, cx);
     #[cfg(feature = "devtools")]
     offer_choices(&source, cx);
 
@@ -181,9 +199,9 @@ fn install_experiments(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_devtools::Choice;
-    use lapis_ui::MorphStyle;
-    use now_bar::ModeMotion;
+    use lapis_store::settings::ModeAnimation;
 
+    offer_paces(cx);
     let is_made_up = matches!(source, Source::MadeUp { .. });
     lapis_devtools::offer(
         cx,
@@ -201,22 +219,167 @@ fn offer_choices(source: &Source, cx: &mut App) {
     );
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
+        offer_sessions(backend, cx);
     }
+    offer_tracks(cx);
+    lapis_devtools::set_report(cx, Box::new(report));
+    // What moves is hard to judge at its own pace.
+    const PACES: [(&str, &str, u32); 3] = [
+        ("normal", "原速", 1),
+        ("slow", "慢 8 倍", 8),
+        ("slower", "慢 20 倍", 20),
+    ];
     lapis_devtools::offer(
         cx,
         Choice {
-            id: "mode-motion",
+            id: "mode-animation",
             title: "播放模式的切换动画",
-            note: "点播放条左边的模式按钮看",
-            options: MorphStyle::ALL
-                .map(|style| (style.id(), style.name()))
-                .to_vec(),
+            note: "改的是设置里的那一项，设置页还没做",
+            options: vec![("replace", "替换"), ("blur", "模糊"), ("draw", "描边")],
             current: Box::new(|cx| {
-                let style = cx.try_global::<ModeMotion>().map(|it| it.0);
-                let is = |it: &MorphStyle| Some(*it) == style;
-                MorphStyle::ALL.iter().position(is).unwrap_or(0)
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let settings = services::services(cx).settings.read(cx);
+                ModeAnimation::ALL
+                    .iter()
+                    .position(|it| *it == settings.now_playing.mode_animation)
+                    .unwrap_or(0)
             }),
-            choose: Rc::new(|index, cx| cx.set_global(ModeMotion(MorphStyle::ALL[index]))),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| {
+                        settings.now_playing.mode_animation = ModeAnimation::ALL[index];
+                    });
+                }
+            }),
+        },
+    );
+    let pace = Rc::new(Cell::new(0));
+    let now = pace.clone();
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "pace",
+            title: "动画快慢",
+            note: "所有动画一起变慢，好看清中间的样子",
+            options: PACES.map(|(id, name, _)| (id, name)).to_vec(),
+            current: Box::new(move |_| now.get()),
+            choose: Rc::new(move |index, _| {
+                pace.set(index);
+                lapis_ui::motion::set_pace(PACES[index].2);
+            }),
+        },
+    );
+}
+
+/// What a script that works the window wants to know about it.
+#[cfg(feature = "devtools")]
+fn report(_: &mut gpui::Window, cx: &mut App) -> String {
+    if !services::are_installed(cx) {
+        return "starting".to_owned();
+    }
+    let services = services::services(cx);
+    let playback = services.playback.read(cx);
+    let snapshot = playback.snapshot();
+    let queue = &snapshot.queue;
+    let name = |track: lapis_model::Track| match track {
+        lapis_model::Track::Song(id) => match services.songs.read(cx).song(id) {
+            Some(song) => song.title.to_string(),
+            None => id.to_string(),
+        },
+        other => format!("{other:?}"),
+    };
+    let names = |tracks: &mut dyn Iterator<Item = lapis_player::queue::Entry<'_>>| {
+        let names: Vec<_> = tracks.take(4).map(|entry| name(entry.track)).collect();
+        names.join("、")
+    };
+    let position = services.engine.player().position();
+    let settings = services.settings.read(cx);
+    format!(
+        "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+        playback.track().map(name).unwrap_or_default(),
+        snapshot.state,
+        position.at.as_secs_f32(),
+        playback.mode(),
+        queue.mode(),
+        queue.heartbeat().is_some(),
+        queue.is_roaming(),
+        queue.roam().repeats(),
+        queue.line().count(),
+        names(&mut queue.line()),
+        queue.upcoming().count(),
+        names(&mut queue.upcoming()),
+        settings.remembered.volume,
+        settings.remembered.muted,
+        snapshot.speed,
+        snapshot.timer,
+        lapis_ui::PageRoom::get(cx),
+        services.network.read(cx).is_offline(),
+        song_list::report(cx),
+    )
+}
+
+/// Starts what no page leads to yet.
+#[cfg(feature = "devtools")]
+fn offer_tracks(cx: &mut App) {
+    use lapis_model::{EpisodeId, Origin, PodcastId, Scene, Track};
+    use lapis_player::queue::{Candidate, Source};
+
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "play",
+            title: "放点别的",
+            note: "还没有页面能放的东西，点一下就放",
+            options: vec![
+                ("none", "照旧"),
+                ("podcast", "播客"),
+                ("roam", "私人漫游"),
+                ("line", "手动加三首"),
+            ],
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                if !services::are_installed(cx) {
+                    return;
+                }
+                let services = services::services(cx);
+                let player = services.engine.player();
+                let source = |origin: Origin, name: &str| Source {
+                    origin,
+                    name: name.into(),
+                    scene: Scene::Elsewhere,
+                };
+                match index {
+                    1 => {
+                        let podcast = PodcastId(3);
+                        let episodes = (120..132).map(|id| Candidate {
+                            track: Track::Episode(EpisodeId(id)),
+                            play: None,
+                            podcast: Some(podcast),
+                        });
+                        let _ = player.play(
+                            episodes.collect::<Vec<_>>(),
+                            Some(2),
+                            source(Origin::Podcast(podcast), "晚安电波"),
+                        );
+                    }
+                    2 => player.start_roam(services.library.read(cx).liked().collect()),
+                    3 => {
+                        let songs = fixtures::picks(lapis_model::SongId(100_321), 3).songs;
+                        let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
+                        let preferences = services.engine.preferences();
+                        preferences.update(|settings| {
+                            settings.playback.play_next = lapis_store::settings::PlayNext::Line;
+                        });
+                        player.set_adding(lapis_player::queue::Adding::Line);
+                        player.play_next(songs, source(Origin::Other, "手动"));
+                    }
+                    _ => {}
+                }
+            }),
         },
     );
 }
@@ -251,6 +414,139 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                     }
                     Some(account) => services::change_account(Change::SignedIn(account), cx),
                     None => services::change_account(Change::Ended(Default::default()), cx),
+                }
+            }),
+        },
+    );
+}
+
+/// What moves is hard to judge at its own pace.
+#[cfg(feature = "devtools")]
+fn offer_paces(cx: &mut App) {
+    const PACES: [(&str, &str, u32); 3] = [
+        ("normal", "原速", 1),
+        ("slow", "慢 8 倍", 8),
+        ("slower", "慢 20 倍", 20),
+    ];
+    let pace = Rc::new(Cell::new(0));
+    let now = pace.clone();
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "pace",
+            title: "动画快慢",
+            note: "所有动画一起变慢，好看清中间的样子",
+            options: PACES.map(|(id, name, _)| (id, name)).to_vec(),
+            current: Box::new(move |_| now.get()),
+            choose: Rc::new(move |index, _| {
+                pace.set(index);
+                lapis_ui::motion::set_pace(PACES[index].2);
+            }),
+        },
+    );
+}
+
+/// Who scans the code to sign in, and how it ends.
+#[cfg(feature = "devtools")]
+fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use engine::Change;
+    use fixtures::{Phone, ways_to_end};
+    use lapis_devtools::Choice;
+    use lapis_model::Membership;
+    use lapis_store::settings::Motion;
+
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "phone",
+            title: "登录时手机怎么做",
+            note: "从下一张二维码开始",
+            options: Phone::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let phone = now.phone();
+                Phone::ALL.iter().position(|it| it.0 == phone).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_phone(Phone::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    const LEVELS: [Membership; 3] = [Membership::None, Membership::Vip, Membership::Svip];
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "membership",
+            title: "账号的会员",
+            note: "",
+            options: vec![("none", "不是会员"), ("vip", "VIP"), ("svip", "SVIP")],
+            current: Box::new(move |_| {
+                let level = now.me().map_or(Membership::Vip, |me| me.membership);
+                LEVELS.iter().position(|it| *it == level).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                then.set_membership(LEVELS[index]);
+                if let (true, Some(account)) = (services::are_installed(cx), then.me()) {
+                    services::change_account(Change::Refreshed(account), cx);
+                }
+            }),
+        },
+    );
+    let then = backend.clone();
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "session",
+            title: "登录失效",
+            note: "点一下就发生",
+            options: std::iter::once(("lasts", "没有失效"))
+                .chain(ways_to_end().map(|(id, name, _)| (id, name)))
+                .collect(),
+            current: Box::new(|_| 0),
+            choose: Rc::new(move |index, _| {
+                let way = index
+                    .checked_sub(1)
+                    .and_then(|at| ways_to_end().into_iter().nth(at));
+                if let Some((.., end)) = way {
+                    then.end_session(end);
+                }
+            }),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "sign-out",
+            title: "退出登录时",
+            note: "",
+            options: vec![("clean", "清掉保存的登录"), ("stays", "清不掉")],
+            current: Box::new(move |_| now.session_stays().into()),
+            choose: Rc::new(move |index, _| then.set_session_stays(index == 1)),
+        },
+    );
+    const MOTIONS: [Motion; 3] = [Motion::System, Motion::Full, Motion::Reduced];
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "motion",
+            title: "动画",
+            note: "和设置里的是同一项",
+            options: vec![
+                ("system", "跟随系统"),
+                ("full", "都有"),
+                ("reduced", "减少"),
+            ],
+            current: Box::new(|cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let motion = services::services(cx).settings.read(cx).appearance.motion;
+                MOTIONS.iter().position(|it| *it == motion).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| settings.appearance.motion = MOTIONS[index]);
                 }
             }),
         },

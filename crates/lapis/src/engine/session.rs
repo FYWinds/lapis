@@ -1,15 +1,18 @@
 //! Signing in and out. The player, the uploads and the records belong to an
 //! account; the downloads and the music library do not.
 
-use std::{mem, sync::Arc};
+use std::{
+    mem,
+    sync::{Arc, atomic::Ordering},
+};
 
-use lapis_model::{Account, ErrorKind, Membership, SessionEnd};
+use lapis_model::{Account, Error, ErrorKind, Membership, SessionEnd};
 use lapis_player::Listener;
 use lapis_store::Profile;
 
 use super::{
     Engine, listener, lock,
-    queue::{Kept, Restored, save},
+    queue::{Restored, save},
 };
 
 /// Something that happened to the account.
@@ -27,13 +30,21 @@ pub enum Change {
     Ended(SessionEnd),
     /// The account as the service has it now.
     Refreshed(Account),
+    /// The service is to see a made-up device from now on, or this one again.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "comes with the page for the settings")
+    )]
+    RandomDevice(bool),
 }
 
 /// What came of a [`Change`], for the interface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Changed {
     /// Everything stays as it is.
     Nothing,
+    /// It could not be done, and everything stays as it is.
+    Failed(Error),
     /// Another name or picture.
     Looks,
     /// What may be played is something else now: whatever is known about songs
@@ -66,8 +77,8 @@ impl Engine {
                 }
                 self.close_uploads();
                 self.open_uploads(account.user.id);
-                self.downloads.hold(false);
                 *lock(&self.account) = Some(account);
+                self.hold_transfers();
                 Changed::Account {
                     session_left: false,
                 }
@@ -84,6 +95,20 @@ impl Engine {
             }
             Change::Ended(end) => {
                 self.leave(end.clear_queue).await;
+                Changed::Account {
+                    session_left: false,
+                }
+            }
+            Change::RandomDevice(random) => {
+                if let Some(api) = &self.api
+                    && let Err(error) = api.set_random_device(random).await
+                {
+                    return Changed::Failed(error);
+                }
+                // The service signed the account out on the way.
+                self.leave(true).await;
+                self.preferences()
+                    .update(|settings| settings.privacy.random_device = random);
                 Changed::Account {
                     session_left: false,
                 }
@@ -119,8 +144,8 @@ impl Engine {
             self.take_over(None, nobody);
         }
         self.close_uploads();
-        self.downloads.hold(true);
         *lock(&self.account) = None;
+        self.hold_transfers();
     }
 
     /// Puts the queue aside and goes on with that of somebody else.
@@ -131,11 +156,8 @@ impl Engine {
             .player
             .switch_account(listener, restored.queue, restored.at);
         let old = mem::replace(&mut *lock(&self.profile), profile);
-        save(&old, &left.queue, &kept.list, left.at);
-        *kept = Kept {
-            queue: Some(self.player.snapshot().queue),
-            list: restored.list,
-        };
+        save(&old, &left.queue, left.at);
+        *kept = Some(self.player.snapshot().queue);
     }
 
     /// The queue plays on and belongs to somebody else now.
@@ -143,9 +165,26 @@ impl Engine {
         let mut kept = lock(&self.kept);
         self.player.set_listener(listener);
         let queue = self.player.snapshot().queue;
-        save(&profile, &queue, &kept.list, self.player.position().at);
+        save(&profile, &queue, self.player.position().at);
         *lock(&self.profile) = profile;
-        kept.queue = Some(Arc::clone(&queue));
+        *kept = Some(Arc::clone(&queue));
+    }
+
+    /// Tells whether there is a network. What is loaded or sent waits for it.
+    pub fn set_offline(&self, offline: bool) {
+        self.offline.store(offline, Ordering::Relaxed);
+        self.hold_transfers();
+    }
+
+    /// Without a network there is nothing to load or send, and nobody else but
+    /// an account may load.
+    pub(super) fn hold_transfers(&self) {
+        let offline = self.offline.load(Ordering::Relaxed);
+        self.downloads
+            .hold(offline || lock(&self.account).is_none());
+        if let Some(uploads) = &*lock(&self.uploads) {
+            uploads.hold(offline);
+        }
     }
 
     fn close_uploads(&self) {
