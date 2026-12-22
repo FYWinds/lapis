@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement, Pixels,
-    Render, SharedString, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Pixels, Render,
+    SharedString, Window, canvas, div, prelude::*, px, relative,
 };
 use lapis_model::{
     AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, Origin, Phase, Scene, Song,
@@ -26,10 +26,9 @@ use lapis_ui::{
 };
 
 use self::photo::{Photo, Shape};
-use super::album::{kind, year_and_kind};
 use super::common::{self, Facts};
 use super::listing::Listing;
-use super::part::Stand;
+use super::part::{self, Stand};
 use super::pieces::{self, AnyPieces, Pieces};
 use crate::account::{self, Act};
 use crate::asked::Asked;
@@ -40,12 +39,12 @@ use crate::services::services;
 use crate::song_list::{Entry, ListSpec, Sorting};
 use crate::song_rows::Group;
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, song_marks};
+use crate::{artwork, cards, collection, navigator, song_marks, words};
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 
-/// Album this new are marked.
-const FRESH: Duration = Duration::from_secs(45 * 24 * 60 * 60);
+/// Albums of so many days are marked as new.
+const FRESH: i32 = 45;
 /// Songs one hears most: so many in a column, and at most two of them.
 const HOT: usize = 6;
 /// Albums on the shelf.
@@ -73,17 +72,6 @@ enum Tab {
 }
 
 const ORDER: [Tab; 4] = [Tab::Home, Tab::Songs, Tab::Albums, Tab::About];
-
-/// The tab the next page of an artist opens with.
-struct OpenAt(ArtistId, Tab);
-
-impl Global for OpenAt {}
-
-/// Opens the page of an artist at the albums.
-pub fn go_to_albums(id: ArtistId, cx: &mut App) {
-    cx.set_global(OpenAt(id, Tab::Albums));
-    navigator::go(Route::Artist(id), cx);
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SongOrder {
@@ -177,7 +165,12 @@ pub struct ArtistPage {
 }
 
 impl ArtistPage {
-    pub fn new(id: ArtistId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        id: ArtistId,
+        albums_first: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let (playback, collection) = {
             let services = services(cx);
             (services.playback.clone(), services.collection.clone())
@@ -201,13 +194,7 @@ impl ArtistPage {
         cx.observe(&songs, |this, _, cx| this.songs_came(cx))
             .detach();
         cx.observe(&albums, |_, _, cx| cx.notify()).detach();
-        let tab = match cx.try_global::<OpenAt>() {
-            Some(OpenAt(at, tab)) if *at == id => *tab,
-            _ => Tab::Home,
-        };
-        if cx.has_global::<OpenAt>() {
-            cx.remove_global::<OpenAt>();
-        }
+        let tab = if albums_first { Tab::Albums } else { Tab::Home };
         let mut listing = Listing::new(&scroll).searched("找歌或专辑", window, cx);
         listing.set_shown(tab == Tab::Songs, cx);
         albums.update(cx, |albums, cx| albums.more(cx));
@@ -735,7 +722,7 @@ impl ArtistPage {
         });
 
         let albums = self.albums.read(cx);
-        let failed = albums.error().is_some() && albums.items.is_empty();
+        let is_failed = albums.error().is_some() && albums.items.is_empty();
         let (is_pending, all) = (albums.is_pending(), albums.items.clone());
         let beside = if page >= ROOMY { 308. } else { 256. };
         let latest =
@@ -743,16 +730,16 @@ impl ArtistPage {
                 let width = px(beside - metrics::GUTTER);
                 let card = match all.first() {
                     Some(album) => {
-                        let kind = kind(album.kind.as_ref());
+                        let kind = words::album_kind(album.kind.as_ref());
                         let details = match album.released_at {
                             Some(at) => format!("{} · {kind}", calendar.date(at)),
                             None => kind.to_string(),
                         };
                         let card = cards::album(album, CardShape::Square, width, window, cx);
                         let card = card.details(details);
-                        let is_new = album.released_at.is_some_and(|at| {
-                            calendar.days_since(at) < (FRESH.as_secs() / 86_400) as i32
-                        });
+                        let is_new = album
+                            .released_at
+                            .is_some_and(|at| calendar.days_since(at) < FRESH);
                         if is_new { card.badge("新") } else { card }
                     }
                     None => Card::loading(CardShape::Square, width, 0),
@@ -772,12 +759,8 @@ impl ArtistPage {
             .child(div().flex_1().min_w_0().children(hot))
             .children(latest);
 
-        let more_albums = if failed {
-            let albums = self.albums.clone();
-            let retry = move |_: &mut Window, cx: &mut App| {
-                albums.update(cx, |albums, cx| albums.retry(cx));
-            };
-            let failed = common::part_failed("专辑没能加载出来", retry);
+        let more_albums = if is_failed {
+            let failed = failed("专辑", "albums", &self.albums);
             Some(Section::new("albums", "专辑").child(failed))
         } else if is_pending {
             Some(Section::new("albums", "专辑").child(pending_shelf(CardShape::Square)))
@@ -786,7 +769,7 @@ impl ArtistPage {
             let shelf = Shelf::new("albums", shown.len(), move |at, width, window, cx| {
                 let album = &shown[at];
                 cards::album(album, CardShape::Square, width, window, cx)
-                    .details(year_and_kind(album, &Calendar::now()))
+                    .details(words::year_and_kind(album, &Calendar::now()))
                     .into_any_element()
             });
             Some(
@@ -821,11 +804,7 @@ impl ArtistPage {
         }
         let songs = self.songs.read(cx);
         if songs.error().is_some() {
-            let songs = self.songs.clone();
-            let retry = move |_: &mut Window, cx: &mut App| {
-                songs.update(cx, |songs, cx| songs.retry(cx));
-            };
-            return div().child(common::part_failed("歌曲没能加载出来", retry));
+            return div().child(failed("歌曲", "songs", &self.songs));
         }
         if songs.is_whole() {
             return div().child(Message::new(IconName::Music, "还没有歌"));
@@ -845,7 +824,7 @@ impl ArtistPage {
         let choice = &self.choice;
         let is_chosen = |album: &&AlbumSummary| {
             let year = || Some(calendar.day(album.released_at?).year());
-            (choice.kind.as_ref()).is_none_or(|it| *it == kind(album.kind.as_ref()))
+            (choice.kind.as_ref()).is_none_or(|it| *it == words::album_kind(album.kind.as_ref()))
                 && (choice.year).is_none_or(|wanted| year() == Some(wanted))
         };
         let mut albums: Vec<AlbumSummary> = all.iter().filter(is_chosen).cloned().collect();
@@ -872,11 +851,7 @@ impl ArtistPage {
         let albums = self.albums.read(cx);
         if albums.items.is_empty() {
             if albums.error().is_some() {
-                let albums = self.albums.clone();
-                let retry = move |_: &mut Window, cx: &mut App| {
-                    albums.update(cx, |albums, cx| albums.retry(cx));
-                };
-                return div().child(common::part_failed("专辑没能加载出来", retry));
+                return div().child(failed("专辑", "albums", &self.albums));
             }
             if albums.is_whole() {
                 return div().child(Message::new(IconName::Disc, "还没有专辑"));
@@ -908,7 +883,7 @@ impl ArtistPage {
                 move |at, width, window, cx| {
                     let album = &shown[at];
                     cards::album(album, CardShape::Square, width, window, cx)
-                        .details(year_and_kind(album, &Calendar::now()))
+                        .details(words::year_and_kind(album, &Calendar::now()))
                         .into_any_element()
                 },
             )
@@ -933,7 +908,7 @@ impl ArtistPage {
         let is_whole = albums.is_whole();
         let mut kinds: Vec<(SharedString, usize)> = Vec::new();
         for album in &albums.items {
-            let name = kind(album.kind.as_ref());
+            let name = SharedString::from(words::album_kind(album.kind.as_ref()).to_owned());
             match kinds.iter_mut().find(|(other, _)| *other == name) {
                 Some((_, count)) => *count += 1,
                 None => kinds.push((name, 1)),
@@ -1078,6 +1053,13 @@ fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
         )
 }
 
+/// One line in place of a list of which nothing could be had.
+fn failed<T: 'static>(name: &str, id: &'static str, list: &Entity<Pieces<T>>) -> gpui::Div {
+    let list = list.clone();
+    let failed = part::failed(name, id, move |cx| AnyPieces::retry(&list, cx));
+    div().px(px(metrics::GUTTER)).child(failed)
+}
+
 impl Page for ArtistPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
@@ -1110,6 +1092,16 @@ impl Page for ArtistPage {
                 this.shows_playing = true;
             }
         });
+    }
+
+    fn turn_to(this: &Entity<Self>, route: Route, cx: &mut App) -> bool {
+        let tab = match route {
+            Route::ArtistAlbums(id) if id == this.read(cx).id => Tab::Albums,
+            Route::Artist(id) if id == this.read(cx).id => Tab::Home,
+            _ => return false,
+        };
+        this.update(cx, |this, cx| this.turn_to(tab, cx));
+        true
     }
 }
 

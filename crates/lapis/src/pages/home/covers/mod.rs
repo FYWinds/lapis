@@ -163,7 +163,7 @@ impl Covers {
     fn note_swap(&mut self, items: &[Item], cx: &App) {
         let song = |items: &[Item]| {
             let item = items.iter().find(|item| item.slot == Slot::Roam)?;
-            Some((item.now.as_ref()?.id, item.artwork.clone(), item.seed))
+            Some((item.now()?.id, item.artwork.clone(), item.seed))
         };
         if let (Some((before, artwork, seed)), Some((now, ..))) = (song(&self.items), song(items))
             && before != now
@@ -315,7 +315,7 @@ impl Covers {
                 continue;
             }
             let palette = artwork::palette(&item.artwork, item.seed, cx);
-            let Some(palette) = palette.filter(|_| !item.is_coming) else {
+            let Some(palette) = palette.filter(|_| !item.is_coming()) else {
                 continue;
             };
             let mut colors = palette.field(appearance);

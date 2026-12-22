@@ -103,7 +103,7 @@ impl Covers {
         let item = &self.items[at];
         // Loaded in one size, not anew with every pixel the window grows by.
         let size = px(PICTURE / window.scale_factor());
-        let art = if item.is_coming {
+        let art = if item.is_coming() {
             CoverArt::Loading
         } else {
             artwork::cover(&item.artwork, item.seed, size, window, cx)

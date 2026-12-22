@@ -5,18 +5,16 @@ use std::sync::Arc;
 use gpui::{
     App, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_model::{BestMatch, PlaylistSummary};
+use lapis_model::BestMatch;
 use lapis_ui::format::{Calendar, count, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, IconName, Skeleton, metrics,
 };
 
 use crate::account::{self, Act};
-use crate::pages::album;
-use crate::services::services;
 use crate::song_marks::names;
 use crate::things::{self, Thing};
-use crate::{cards, collection, dialogs, navigator};
+use crate::{cards, navigator, words};
 
 /// Beside the songs it is this wide.
 pub const WIDTH: f32 = 320.;
@@ -50,7 +48,10 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
                 Some(names(&album.artists).to_string()),
                 year.map(|year| year.to_string()),
             ];
-            (album::kind(album.kind.as_ref()), join(parts))
+            (
+                words::album_kind(album.kind.as_ref()).to_owned().into(),
+                join(parts),
+            )
         }
         BestMatch::Playlist(playlist) => {
             let owner = playlist.owner.as_ref().map(|owner| owner.name.to_string());
@@ -74,67 +75,24 @@ fn join<const COUNT: usize>(parts: [Option<String>; COUNT]) -> String {
 
 /// Takes it into the collection, or out of it. Not for what is the account's
 /// own.
-fn keep(best: &BestMatch, cx: &App) -> Option<Button> {
-    let button = |is_kept: bool, [no, yes]: [&'static str; 2], act: Act| {
-        let (label, icon) = if is_kept {
-            (yes, IconName::Check)
-        } else {
-            (no, IconName::Plus)
-        };
-        Button::new("best-keep", label)
-            .icon(icon)
-            .locked(account::locked(act, cx))
+fn keep(thing: &Thing, cx: &App) -> Option<Button> {
+    let is_kept = things::is_kept(thing, cx)?;
+    let (act, label) = things::keep_words(thing, is_kept);
+    let (label, icon) = match (is_kept, act) {
+        (false, _) => (label, IconName::Plus),
+        (true, Act::Follow) => ("已关注", IconName::Check),
+        (true, Act::Subscribe) => ("已订阅", IconName::Check),
+        (true, _) => ("已收藏", IconName::Check),
     };
-    let collection = services(cx).collection.read(cx);
-    Some(match best {
-        BestMatch::Artist(artist) => {
-            let is_kept = account::is_signed_in(cx) && is_in(collection, artist);
-            let artist = artist.clone();
-            button(is_kept, ["关注", "已关注"], Act::Follow).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                collection::keep(artist.clone(), !is_kept, cx);
-            })
-        }
-        BestMatch::Album(album) => {
-            let is_kept = account::is_signed_in(cx) && is_in(collection, album);
-            let album = album.clone();
-            button(is_kept, ["收藏", "已收藏"], Act::Keep).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                collection::keep(album.clone(), !is_kept, cx);
-            })
-        }
-        BestMatch::Podcast(podcast) => {
-            let is_kept = account::is_signed_in(cx) && is_in(collection, podcast);
-            let podcast = podcast.clone();
-            button(is_kept, ["订阅", "已订阅"], Act::Subscribe).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                collection::keep(podcast.clone(), !is_kept, cx);
-            })
-        }
-        BestMatch::Playlist(playlist) => {
-            let is_kept = is_subscribed(playlist, cx)?;
-            let playlist = playlist.clone();
-            button(is_kept, ["收藏", "已收藏"], Act::Keep).on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                dialogs::subscribe(playlist.clone(), !is_kept, cx);
-            })
-        }
-    })
-}
-
-fn is_in<T: collection::Collected>(collection: &collection::Collection, item: &T) -> bool {
-    collection.shelf::<T>().has(item.id()).unwrap_or(false)
-}
-
-/// `None` for the account's own.
-fn is_subscribed(playlist: &PlaylistSummary, cx: &App) -> Option<bool> {
-    let library = services(cx).library.read(cx);
-    let me = library.user_id();
-    if me.is_some() && playlist.owner.as_ref().map(|owner| owner.id) == me {
-        return None;
-    }
-    let mine = library.playlists().value().into_iter().flatten();
-    Some(mine.into_iter().any(|it| it.id == playlist.id))
+    let thing = thing.clone();
+    let button = Button::new("best-keep", label)
+        .icon(icon)
+        .locked(account::locked(act, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            things::keep(&thing, !is_kept, cx);
+        });
+    Some(button)
 }
 
 /// `beside` the songs, as high as they are, or above them.
@@ -155,7 +113,7 @@ pub fn card(
         (false, true) => ("播放热门", IconName::PlayFilled),
         (false, false) => ("播放", IconName::PlayFilled),
     };
-    let keep = keep(best, cx);
+    let keep = keep(&thing, cx);
     let played = thing.clone();
     let play = Button::new("best-play", label)
         .icon(icon)

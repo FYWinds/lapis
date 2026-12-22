@@ -25,6 +25,8 @@ const TOGETHER: Duration = Duration::from_millis(1500);
 pub struct Library {
     /// `None` while nobody is signed in.
     account: Option<Account>,
+    /// Who that was, also after they left.
+    last: Option<UserId>,
     /// When the service last said who that is and what they may do.
     seen_at: Option<i64>,
     /// In the order of the service: the liked songs, own ones, subscribed ones.
@@ -58,6 +60,7 @@ fn nothing() -> [Task<()>; 2] {
 impl Library {
     pub fn new(account: Option<Account>) -> Self {
         Self {
+            last: account.as_ref().map(|account| account.user.id),
             account,
             seen_at: None,
             playlists: Load::default(),
@@ -75,6 +78,11 @@ impl Library {
 
     pub fn user_id(&self) -> Option<UserId> {
         self.user().map(|account| account.user.id)
+    }
+
+    /// Whether they are who is signed in, or was until they left.
+    pub fn is_own(&self, user: UserId) -> bool {
+        self.last == Some(user)
     }
 
     pub fn seen_at(&self) -> Option<i64> {
@@ -107,6 +115,7 @@ impl Library {
             self.seen_at = None;
         }
         self.account = account;
+        self.last = self.user_id().or(self.last);
         cx.notify();
     }
 

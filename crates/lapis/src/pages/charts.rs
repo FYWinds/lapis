@@ -253,12 +253,7 @@ fn ranked(row: SongRow, chart: &Thing, entry: &ChartEntry) -> SongRow {
         .moved(moved(entry.rank, entry.last_rank))
         .end("")
         .on_play(move |_, _, cx| {
-            let playback = services(cx).playback.read(cx);
-            if playback.track() == Some(Track::Song(song)) {
-                playback.toggle(cx);
-            } else {
-                things::play_from(&chart, song, cx);
-            }
+            things::press(&chart, song, cx);
         })
 }
 

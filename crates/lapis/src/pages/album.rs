@@ -12,8 +12,8 @@ use gpui::{
 };
 use lapis_files::JobState;
 use lapis_model::{
-    Album, AlbumId, AlbumKind, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Phase,
-    Playability, Scene, Song, Thread, Track,
+    Album, AlbumId, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Phase, Playability, Scene,
+    Song, Thread, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -24,7 +24,6 @@ use lapis_ui::{
     Tabs, Toast, TrackColumn, TrackRow, TrackTable, component_meta, metrics, page_width, toast,
 };
 
-use super::artist;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
@@ -36,7 +35,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, song_actions, song_marks};
+use crate::{artwork, cards, collection, navigator, song_actions, song_marks, words};
 
 static META: ComponentMeta = component_meta!("AlbumPage");
 
@@ -84,25 +83,6 @@ pub struct AlbumPage {
     about: Option<(ArtistId, [Task<()>; 2])>,
     looking: Option<Task<()>>,
     _following: Task<()>,
-}
-
-/// What an album is, in a word.
-pub fn kind(kind: Option<&AlbumKind>) -> SharedString {
-    match kind {
-        Some(AlbumKind::Ep) => "EP".into(),
-        Some(AlbumKind::Single) => "单曲".into(),
-        Some(AlbumKind::Other(kind)) => kind.clone().into(),
-        Some(AlbumKind::Album) | None => "专辑".into(),
-    }
-}
-
-/// `2024 · EP`, for the card of an album whose artist goes without saying.
-pub fn year_and_kind(album: &AlbumSummary, calendar: &Calendar) -> String {
-    let kind = kind(album.kind.as_ref());
-    match album.released_at {
-        Some(at) => format!("{} · {kind}", calendar.day(at).year()),
-        None => kind.to_string(),
-    }
 }
 
 fn length<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Duration {
@@ -416,7 +396,7 @@ impl AlbumPage {
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
             .cover(cover)
-            .kind(kind(summary.kind.as_ref()))
+            .kind(words::album_kind(summary.kind.as_ref()).to_owned())
             .introduction(album.description.clone());
         if let [first, others @ ..] = &*summary.artists {
             let id = first.id;
@@ -581,7 +561,7 @@ impl AlbumPage {
         let text = album.description.clone();
         let mut facts = Facts::new(Some(text.map_or("没有介绍。".into(), SharedString::from)))
             .fact("歌手", song_marks::artists(&summary.artists))
-            .fact("类型", kind(summary.kind.as_ref()));
+            .fact("类型", words::album_kind(summary.kind.as_ref()).to_owned());
         if let Some(at) = summary.released_at {
             facts = facts.fact("发行", Calendar::now().day_in_words(at));
         }
@@ -616,11 +596,13 @@ impl AlbumPage {
         let shelf = Shelf::new("others", others.len(), move |index, width, window, cx| {
             let album = &others[index];
             cards::album(album, CardShape::Square, width, window, cx)
-                .details(year_and_kind(album, &Calendar::now()))
+                .details(words::year_and_kind(album, &Calendar::now()))
                 .into_any_element()
         });
         let section = Section::new("more-of", format!("{}的其他专辑", artist.name))
-            .more("查看全部", move |_, cx| artist::go_to_albums(id, cx))
+            .more("查看全部", move |_, cx| {
+                navigator::go(Route::ArtistAlbums(id), cx)
+            })
             .child(shelf);
         Some(div().pt(px(26.)).child(section))
     }

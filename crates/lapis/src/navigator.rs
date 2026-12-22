@@ -24,6 +24,9 @@ pub trait Page: Render + Sized {
     /// What the top bar says once the page's title has scrolled away.
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline>;
 
+    /// One comes back to it after another page.
+    fn returned(_this: &Entity<Self>, _cx: &mut App) {}
+
     /// Leads to what plays, if it is somewhere on this page.
     fn show_playing(_this: &Entity<Self>, _cx: &mut App) {}
 
@@ -58,6 +61,7 @@ pub struct OpenPage {
     pub view: AnyView,
     pub scroll: PageScroll,
     pub headline: HeadlineOf,
+    returned: Rc<dyn Fn(&mut App)>,
     show_playing: Rc<dyn Fn(&mut App)>,
     turn_to: TurnTo,
 }
@@ -71,6 +75,10 @@ impl OpenPage {
             headline: Rc::new({
                 let page = page.clone();
                 move |window, cx| P::headline(&page, window, cx)
+            }),
+            returned: Rc::new({
+                let page = page.clone();
+                move |cx| P::returned(&page, cx)
             }),
             show_playing: Rc::new({
                 let page = page.clone();
@@ -248,7 +256,7 @@ impl Navigator {
         if let Some(page) = self.back.pop() {
             let left = std::mem::replace(&mut self.current, page);
             self.forward.push(left);
-            self.turned(true, cx);
+            self.come_back(true, cx);
         }
     }
 
@@ -256,8 +264,15 @@ impl Navigator {
         if let Some(page) = self.forward.pop() {
             let left = std::mem::replace(&mut self.current, page);
             self.back.push(left);
-            self.turned(false, cx);
+            self.come_back(false, cx);
         }
+    }
+
+    fn come_back(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        self.turned(backwards, cx);
+        // The page may want to know where it is.
+        let returned = self.current.returned.clone();
+        cx.defer(move |cx| returned(cx));
     }
 
     fn turned(&mut self, backwards: bool, cx: &mut Context<Self>) {

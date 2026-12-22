@@ -161,7 +161,7 @@ pub fn leads(tile: Tile, data: &HomeData, cx: &App) -> (Option<Route>, Option<la
 }
 
 fn top_chart(data: &HomeData, cx: &App) -> Option<PlaylistId> {
-    data.all_charts(cx).next().map(|chart| chart.id)
+    data.ordered_charts(cx).first().map(|chart| chart.id)
 }
 
 /// The place a tile is drawn in.

@@ -101,7 +101,7 @@ struct Turn {
     since: Instant,
     /// The old one is gone.
     is_new: bool,
-    _then: Task<()>,
+    then: Task<()>,
 }
 
 /// What glides when the places change.
@@ -255,7 +255,7 @@ impl Today {
             cx.background_executor().timer(motion::paced(COME)).await;
             let _ = this.update(cx, |this, _| {
                 if let Some(turn) = this.turns.remove(&which) {
-                    turn._then.detach();
+                    turn.then.detach();
                 }
             });
         });
@@ -264,7 +264,7 @@ impl Today {
             Turn {
                 since: Instant::now(),
                 is_new: false,
-                _then: then,
+                then,
             },
         );
         cx.notify();

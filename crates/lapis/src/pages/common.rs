@@ -24,32 +24,6 @@ const BELOW: f32 = 6.;
 /// Text is not wider than this.
 const TEXT: f32 = 760.;
 
-/// Calls `back` whenever the user comes back to a page that was left.
-pub fn on_return<T: 'static>(
-    route: Route,
-    back: impl Fn(&mut T, &mut Context<T>) + 'static,
-    cx: &mut Context<T>,
-) {
-    // The very first page is made before there is anything to go back with.
-    cx.spawn(async move |this, cx| {
-        let _ = this.update(cx, |_, cx| {
-            let Some(navigator) = navigator::installed(cx) else {
-                return;
-            };
-            let mut is_away = navigator.read(cx).current().route != route;
-            cx.observe(&navigator, move |this, navigator, cx| {
-                let was_away = is_away;
-                is_away = navigator.read(cx).current().route != route;
-                if was_away && !is_away {
-                    back(this, cx);
-                }
-            })
-            .detach();
-        });
-    })
-    .detach();
-}
-
 /// Asks for what a page is about. It has a look whenever something came of it.
 pub fn ask<P: 'static, T: Clone + Send + 'static>(
     make: impl FnOnce(&mut Context<Asked<T>>) -> Asked<T>,
@@ -151,21 +125,6 @@ fn offline(again: impl Fn(&mut Window, &mut App) + 'static) -> Message {
                 .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
         )
         .action(retry(again))
-}
-
-/// One line in place of a part of a page that could not be had.
-pub fn part_failed(
-    what: &'static str,
-    retry: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let again = Button::new("retry-part", "重试")
-        .small()
-        .on_click(move |_, window, cx| retry(window, cx));
-    div().px(px(metrics::GUTTER)).child(
-        Message::new(IconName::CircleAlert, what)
-            .line()
-            .action(again),
-    )
 }
 
 /// Who is behind it, in the header of its page. Leads to them.

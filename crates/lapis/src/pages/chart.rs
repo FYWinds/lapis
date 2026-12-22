@@ -409,53 +409,44 @@ impl ChartPage {
     ) -> impl IntoElement + use<> {
         let sizes = place_sizes(window, cx);
         let thing = self.thing();
-        let mut ranked: Vec<_> = self
-            .moves
-            .iter()
-            .map(|(song, place)| (*song, *place))
-            .collect();
-        ranked.retain(|(_, (rank, _))| *rank <= APART as u32);
-        ranked.sort_unstable_by_key(|(_, (rank, _))| *rank);
-        let cards = ranked
-            .into_iter()
-            .zip(sizes)
-            .map(|((id, (rank, last)), size)| {
-                let Some(song) = services(cx).songs.read(cx).song(id).cloned() else {
-                    return PlaceCard::loading(rank, size);
-                };
-                let cover = &song.album.artwork;
-                let cover =
-                    artwork::cover(cover, artwork::seed(&song.album), size.cover(), window, cx);
-                let playback = services(cx).playback.read(cx);
-                let track = Track::Song(id);
-                let playing = (playback.track() == Some(track)).then(|| playback.is_playing());
-                let blocked = match song.access.play {
-                    Playability::Blocked(why) => Some(words::blocked(why).into()),
-                    Playability::Playable => None,
-                };
-                let liked = services(cx).library.read(cx).is_liked(id);
-                let (list, of_menu) = (songs.clone(), thing.clone());
-                let card = PlaceCard::new(
-                    ElementId::from(("place", id.0)),
-                    rank,
-                    size,
-                    song.title.clone(),
-                )
-                .cover(cover)
-                .artists(song_marks::artists(&song.artists))
-                .moved(moved(rank, last))
-                .playing(playing)
-                .blocked(blocked)
-                .on_like(liked, account::locked(Act::Like, cx), move |_, cx| {
-                    song_actions::like(id, !liked, cx);
-                })
-                .menu(move |_, cx| things::song_menu(&of_menu, id, cx))
-                .on_play(move |_, _, cx| {
-                    list.update(cx, |list, cx| list.play_track(track, cx));
-                });
-                song_marks::marks_without_quality(&song)
-                    .fold(card, |card, (mark, tip)| card.mark(mark, tip))
+        let entries = self.chart.iter().flat_map(|chart| &*chart.entries);
+        let cards = entries.zip(1..).zip(sizes).map(|((entry, rank), size)| {
+            let (id, last) = (entry.song, entry.last_rank);
+            let Some(song) = services(cx).songs.read(cx).song(id).cloned() else {
+                return PlaceCard::loading(rank, size);
+            };
+            let cover = &song.album.artwork;
+            let cover = artwork::cover(cover, artwork::seed(&song.album), size.cover(), window, cx);
+            let playback = services(cx).playback.read(cx);
+            let track = Track::Song(id);
+            let playing = (playback.track() == Some(track)).then(|| playback.is_playing());
+            let blocked = match song.access.play {
+                Playability::Blocked(why) => Some(words::blocked(why).into()),
+                Playability::Playable => None,
+            };
+            let liked = services(cx).library.read(cx).is_liked(id);
+            let (list, of_menu) = (songs.clone(), thing.clone());
+            let card = PlaceCard::new(
+                ElementId::from(("place", id.0)),
+                rank,
+                size,
+                song.title.clone(),
+            )
+            .cover(cover)
+            .artists(song_marks::artists(&song.artists))
+            .moved(moved(rank, last))
+            .playing(playing)
+            .blocked(blocked)
+            .on_like(liked, account::locked(Act::Like, cx), move |_, cx| {
+                song_actions::like(id, !liked, cx);
+            })
+            .menu(move |_, cx| things::song_menu(&of_menu, id, cx))
+            .on_play(move |_, _, cx| {
+                list.update(cx, |list, cx| list.play_track(track, cx));
             });
+            song_marks::marks_without_quality(&song)
+                .fold(card, |card, (mark, tip)| card.mark(mark, tip))
+        });
         places(sizes, cards.collect::<Vec<_>>())
     }
 

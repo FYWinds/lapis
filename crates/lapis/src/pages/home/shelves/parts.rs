@@ -14,7 +14,7 @@ use lapis_ui::{
 
 use super::super::below::set_source;
 use super::super::data::{HomeData, chart_entry, ranked};
-use super::super::going::Left;
+use super::super::going::{Left, What};
 use super::rows::SEED;
 use crate::artwork;
 use crate::cards;
@@ -181,12 +181,7 @@ pub(super) fn chart_column(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let playback = services(cx).playback.read(cx);
-                    if playback.track() == Some(Track::Song(id)) {
-                        playback.toggle(cx);
-                    } else {
-                        things::play_from(&from, id, cx);
-                    }
+                    things::press(&from, id, cx);
                 })
                 .child(
                     div()
@@ -440,20 +435,20 @@ pub(super) fn resume_card(
     let played = left.clone();
     let play = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| played.toggle(cx);
     let from_menu = left.clone();
-    if let Some(thing) = left.thing() {
-        let what = match thing.kind {
-            Kind::Album(_) => "专辑",
-            Kind::Chart(_) => "榜单",
-            _ => "歌单",
-        };
-        return cards::of(thing.clone(), shape, width, window, cx)
-            .details(format!("{what} · {}", calendar.ago(left.at)))
-            .playing(left.playing(cx))
-            .on_play(play)
-            .into_any_element();
-    }
-    let Some(episode) = left.episode().cloned() else {
-        return div().into_any_element();
+    let episode = match &left.what {
+        What::Episode(episode) => episode.clone(),
+        What::List { thing, .. } => {
+            let what = match thing.kind {
+                Kind::Album(_) => "专辑",
+                Kind::Chart(_) => "榜单",
+                _ => "歌单",
+            };
+            return cards::of(thing.clone(), shape, width, window, cx)
+                .details(format!("{what} · {}", calendar.ago(left.at)))
+                .playing(left.playing(cx))
+                .on_play(play)
+                .into_any_element();
+        }
     };
     let side = Card::cover_size(shape, width);
     let cover = episodes::art(&episode.artwork, side, window, cx);

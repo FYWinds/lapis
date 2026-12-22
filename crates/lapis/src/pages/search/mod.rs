@@ -34,7 +34,7 @@ use super::common;
 use super::listing::Listing;
 use super::pieces::{AnyPieces, Pieces};
 use crate::episodes as podcast_episodes;
-use crate::navigator::{self, Headline, Navigator, Page};
+use crate::navigator::{self, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::search::{self, Term, hits};
@@ -193,19 +193,13 @@ pub fn open(term: Term, cx: &mut App) -> Entity<SearchPage> {
     let user = me(cx);
     let open = cx.try_global::<Open>().and_then(|open| open.0.upgrade());
     if let Some(page) = open.filter(|page| page.read(cx).user == user) {
+        // Whoever opens it is the navigator, which is held.
+        let turned = page.clone();
+        cx.defer(move |cx| turned.update(cx, |page, cx| page.turn(term, cx)));
         return page;
     }
     let page = cx.new(|cx| SearchPage::new(term, user, cx));
     cx.set_global(Open(page.downgrade()));
-    let follows = page.downgrade();
-    // It may be the first page, before there is anything to go between pages.
-    cx.defer(move |cx| {
-        if let Some((page, navigator)) = follows.upgrade().zip(navigator::installed(cx)) {
-            page.update(cx, |_, cx| {
-                cx.observe(&navigator, SearchPage::turn).detach();
-            });
-        }
-    });
     page
 }
 
@@ -247,10 +241,7 @@ impl SearchPage {
     // Going from one search to another.
 
     /// Another page of the history is open.
-    fn turn(&mut self, navigator: Entity<Navigator>, cx: &mut Context<Self>) {
-        let Route::Search(term) = navigator.read(cx).current().route else {
-            return;
-        };
+    fn turn(&mut self, term: Term, cx: &mut Context<Self>) {
         if term == self.term {
             return;
         }
@@ -271,8 +262,11 @@ impl SearchPage {
         }
         // Nobody comes back to what is no longer in the history.
         let shown = self.shown;
-        let routes: Vec<Route> = navigator.read(cx).routes().collect();
-        (self.found).retain(|term, _| *term == shown || routes.contains(&Route::Search(*term)));
+        if let Some(navigator) = navigator::installed(cx) {
+            let routes: Vec<Route> = navigator.read(cx).routes().collect();
+            let is_open = |term: &Term| routes.contains(&Route::Search(*term));
+            (self.found).retain(|term, _| *term == shown || is_open(term));
+        }
         self.look_for(term, cx);
     }
 
@@ -1132,6 +1126,13 @@ fn user_card(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) 
 impl Page for SearchPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        let route = navigator::installed(cx).map(|it| it.read(cx).current().route);
+        if let Some(Route::Search(term)) = route {
+            this.update(cx, |this, cx| this.turn(term, cx));
+        }
     }
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {

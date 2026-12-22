@@ -22,6 +22,7 @@ use lapis_ui::{
 
 use super::common;
 use super::listing::{self, Listing};
+use super::part;
 use super::search::Episodes;
 use crate::asked::{Answered, Asked};
 use crate::navigator::{self, Headline, Page};
@@ -169,13 +170,6 @@ impl RecentPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-        let back = |this: &mut Self, cx: &mut Context<Self>| {
-            this.again(cx);
-            // It may be another day by now.
-            this.list_songs(cx);
-            this.list_episodes(cx);
-        };
-        common::on_return(Route::Recent, back, cx);
         let scroll = PageScroll::new();
         let mut episode_list = Listing::new(&scroll);
         episode_list.set_shown(false, cx);
@@ -502,12 +496,10 @@ impl RecentPage {
                     && self.episode_list.songs().is_none()
                 {
                     let records = self.episodes.clone();
-                    Some(heard.child(common::part_failed(
-                        "节目没能加载出来",
-                        move |_, cx| {
-                            records.update(cx, |records, cx| records.again(cx));
-                        },
-                    )))
+                    let failed = part::failed("节目", "episodes-failed", move |cx| {
+                        records.update(cx, |records, cx| records.again(cx));
+                    });
+                    Some(heard.child(div().px(px(metrics::GUTTER)).child(failed)))
                 } else {
                     let list = self.episode_list.songs().cloned();
                     let list = list.filter(|list| !list.read(cx).is_empty());
@@ -536,6 +528,15 @@ impl RecentPage {
 impl Page for RecentPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        this.update(cx, |this, cx| {
+            this.again(cx);
+            // It may be another day by now.
+            this.list_songs(cx);
+            this.list_episodes(cx);
+        });
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {

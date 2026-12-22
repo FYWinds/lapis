@@ -188,8 +188,7 @@ fn album(
     };
     let artwork = (thing.artwork.clone(), seed);
     let facts = whole.as_ref().map(|album| {
-        let kind = album.summary.kind.as_ref();
-        let kind = kind.map_or("专辑", words::album_kind);
+        let kind = words::album_kind(album.summary.kind.as_ref());
         format!("{kind} · {} 首", album.songs.len())
     });
     let by = song_marks::artists(artists);
@@ -277,14 +276,7 @@ fn songs_of(thing: &Thing, songs: Vec<Song>) -> Group {
 
 fn plays_from(thing: &Thing, id: SongId, row: SongRow) -> SongRow {
     let thing = thing.clone();
-    row.on_play(move |_, _, cx| {
-        let playback = services(cx).playback.read(cx);
-        if playback.track() == Some(Track::Song(id)) {
-            playback.toggle(cx);
-        } else {
-            things::play_from(&thing, id, cx);
-        }
-    })
+    row.on_play(move |_, _, cx| things::press(&thing, id, cx))
 }
 
 pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {

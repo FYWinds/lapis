@@ -16,7 +16,7 @@ use crate::things::{self, Kind, Summary, Thing};
 use crate::{episodes, route::Route};
 
 #[derive(Clone)]
-enum What {
+pub enum What {
     List {
         thing: Thing,
         track: Track,
@@ -29,7 +29,7 @@ enum What {
 /// One of them.
 #[derive(Clone)]
 pub struct Left {
-    what: What,
+    pub what: What,
     moment: Duration,
     /// How much of all of it was heard.
     pub part: f32,
@@ -112,31 +112,14 @@ impl Left {
         }
     }
 
-    pub fn thing(&self) -> Option<&Thing> {
-        match &self.what {
-            What::List { thing, .. } => Some(thing),
-            What::Episode(_) => None,
-        }
-    }
-
-    pub fn episode(&self) -> Option<&Arc<Episode>> {
-        match &self.what {
-            What::List { .. } => None,
-            What::Episode(episode) => Some(episode),
-        }
-    }
-
-    /// How long there is still to hear, of an episode.
-    pub fn rest(&self) -> Option<String> {
-        self.episode()
-            .map(|episode| length(episode.duration.saturating_sub(self.moment)))
-    }
-
     /// Where it was left, in few words.
     pub fn short(&self) -> String {
-        match (&self.what, self.rest()) {
-            (What::List { number, .. }, _) => format!("第 {number} 首"),
-            (_, rest) => format!("还剩 {}", rest.unwrap_or_default()),
+        match &self.what {
+            What::List { number, .. } => format!("第 {number} 首"),
+            What::Episode(episode) => {
+                let rest = episode.duration.saturating_sub(self.moment);
+                format!("还剩 {}", length(rest))
+            }
         }
     }
 
