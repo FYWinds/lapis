@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Effect, ExternalPaths, FontWeight,
-    IntoElement, PathPromptOptions, ScrollHandle, SharedString, Window, black, div, point,
-    prelude::*, px, relative, white, with_effect,
+    IntoElement, ScrollHandle, SharedString, Window, black, div, point, prelude::*, px, relative,
+    white, with_effect,
 };
 use gpui_base::transition;
 use lapis_files::{Folder, FolderId, LibraryState, Scan};
@@ -19,6 +19,7 @@ use lapis_ui::{
 };
 
 use super::{Place, Tour, text, title};
+use crate::outside::{self, Wanted};
 use crate::services::services;
 use crate::{artwork, words};
 
@@ -148,20 +149,10 @@ impl Folders {
 
 impl Tour {
     fn choose_folders(&self, cx: &mut Context<Self>) {
-        #[cfg(feature = "devtools")]
-        if let Some(folder) = crate::fixtures::next_folder() {
-            return Self::add_folders(vec![folder], cx);
-        }
-        let folders = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: true,
-            prompt: Some("选几个文件夹".into()),
-        });
+        let folders = outside::choose(Wanted::Folders, "选几个文件夹", cx);
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(folders))) = folders.await {
-                let _ = this.update(cx, |_, cx| Self::add_folders(folders, cx));
-            }
+            let folders = folders.await;
+            let _ = this.update(cx, |_, cx| Self::add_folders(folders, cx));
         })
         .detach();
     }

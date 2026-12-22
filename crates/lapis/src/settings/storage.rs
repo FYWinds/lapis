@@ -185,7 +185,7 @@ impl Content {
         cx.notify();
         let chosen = outside::choose(Wanted::Folder, "用这个文件夹", cx);
         self.asking = cx.spawn(async move |this, cx| {
-            let Some(folder) = chosen.await else {
+            let Some(folder) = chosen.await.pop() else {
                 return;
             };
             let checked = if folder.parent().is_none() {

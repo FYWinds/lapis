@@ -8,8 +8,6 @@ mod catalogue;
 mod connection;
 mod devices;
 mod downloads;
-#[cfg(feature = "devtools")]
-mod folders;
 mod pictures;
 mod playlists;
 #[cfg(feature = "devtools")]
@@ -23,8 +21,6 @@ pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
 #[cfg(feature = "devtools")]
 pub use connection::Signer;
-#[cfg(feature = "devtools")]
-pub use folders::next_folder;
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use pretend::{Releases, offer, offer_made_up, pretend};

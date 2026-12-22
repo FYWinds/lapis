@@ -231,7 +231,7 @@ impl Content {
         cx.notify();
         let chosen = outside::choose(Wanted::File, "使用", cx);
         self.choosing = cx.spawn(async move |this, cx| {
-            let Some(path) = chosen.await else {
+            let Some(path) = chosen.await.pop() else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {

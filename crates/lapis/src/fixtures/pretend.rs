@@ -16,7 +16,7 @@ pub struct Pretend {
     pub disk_is_full: bool,
     /// Folders and pages do not open but are noted in `opened.txt` in the data
     /// directory, and the system is not asked for files: `pick.txt` in there
-    /// says which one was chosen.
+    /// says, line by line, what was chosen.
     pub stays_inside: bool,
     /// Where new versions come from. `None` as it really is.
     pub releases: Option<Releases>,
@@ -58,7 +58,7 @@ pub fn offer(cx: &mut App) {
         Choice {
             id: "outside",
             title: "打开文件夹、网页和选文件",
-            note: "只记下来时，选到的是数据目录的 pick.txt 里写的那一个",
+            note: "只记下来时，选到的是数据目录的 pick.txt 里一行一个写的",
             options: vec![("real", "真的打开"), ("note", "只记下来")],
             current: Box::new(|cx| pretend(cx).stays_inside.into()),
             choose: Rc::new(|index, cx| change(cx, |it| it.stays_inside = index == 1)),

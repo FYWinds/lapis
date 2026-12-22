@@ -10,7 +10,7 @@ use lapis_api::{Api, Proxy, SignerConfig, SigningStatus};
 use lapis_disk::Watch;
 use lapis_files::Library;
 use lapis_model::Answer;
-use lapis_store::{Store, settings as stored};
+use lapis_store::settings as stored;
 
 use super::{Engine, lock, settings};
 
@@ -75,11 +75,6 @@ impl Engine {
     /// The music library of this machine.
     pub fn local(&self) -> &Library {
         &self.local
-    }
-
-    /// The records of everybody who was signed in here.
-    pub fn store(&self) -> &Store {
-        &self.store
     }
 
     /// Where downloads go.

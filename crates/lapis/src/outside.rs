@@ -64,28 +64,30 @@ fn note(target: &str, cx: &App) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wanted {
     Folder,
+    Folders,
     File,
 }
 
-/// Has the user choose one. `label` is on the button that does it. `None` if
+/// Has the user choose. `label` is on the button that does it. Nothing comes if
 /// they did not.
-pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Option<PathBuf>> {
+pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf>> {
     #[cfg(feature = "devtools")]
     if pretend(cx).stays_inside {
         let note = services(cx).engine.dir().join("pick.txt");
         return cx.background_spawn(async move {
-            let text = std::fs::read_to_string(note).ok()?;
-            Some(PathBuf::from(text.trim())).filter(|path| !path.as_os_str().is_empty())
+            let text = std::fs::read_to_string(note).unwrap_or_default();
+            let lines = text.lines().filter(|line| !line.is_empty());
+            lines.map(PathBuf::from).collect()
         });
     }
     let answer = cx.prompt_for_paths(PathPromptOptions {
         files: wanted == Wanted::File,
-        directories: wanted == Wanted::Folder,
-        multiple: false,
+        directories: wanted != Wanted::File,
+        multiple: wanted == Wanted::Folders,
         prompt: Some(label.into()),
     });
     cx.spawn(async move |cx| match answer.await {
-        Ok(Ok(chosen)) => chosen?.into_iter().next(),
+        Ok(Ok(chosen)) => chosen.unwrap_or_default(),
         Ok(Err(error)) => {
             log::error!("the system does not let one choose: {error}");
             cx.update(|cx| {
@@ -94,9 +96,9 @@ pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Option<Path
                     Toast::new("系统的选择窗口打不开").tone(ToastTone::Error),
                 )
             });
-            None
+            Vec::new()
         }
         // It went away with its window.
-        Err(_) => None,
+        Err(_) => Vec::new(),
     })
 }
