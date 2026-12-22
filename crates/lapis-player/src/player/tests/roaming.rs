@@ -222,6 +222,28 @@ fn another_kind_of_roaming_is_another_try() {
 }
 
 #[test]
+fn the_last_song_goes_on_until_there_is_another() {
+    let rig = Rig::with_songs(1..=9);
+    rig.answer(picks([1]));
+    rig.answer(failure(ErrorKind::Server));
+    rig.player.start_roam(vec![]);
+    rig.until_song(1);
+    rig.until_playing();
+    rig.answer(failure(ErrorKind::Server));
+    rig.clock.pass(Duration::from_secs(1));
+    rig.player.next();
+    rig.until_set_back(SetbackKind::Roam, ErrorKind::Server);
+    assert_eq!(rig.song(), 1);
+    assert_eq!(rig.player.snapshot().state, PlayState::Playing);
+
+    rig.answer(picks(4..=6));
+    rig.clock.pass(Duration::from_secs(1));
+    rig.player.next();
+    rig.until_song(4);
+    rig.until_playing();
+}
+
+#[test]
 fn a_list_goes_on_until_there_is_something_to_roam() {
     let rig = Rig::with_songs(1..=9);
     rig.play(1..=2);

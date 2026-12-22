@@ -754,7 +754,14 @@ impl Catalog for FakeBackend {
             return Box::pin(future::pending());
         }
         let playlist = self.state().shelf.get(id, scene.size(), now());
-        let playlist = playlist.or_else(|| home::playlist(id, now()));
+        let playlist = playlist.or_else(|| {
+            let mut playlist = home::playlist(id, now())?;
+            if scene == Scene::Empty {
+                playlist.entries = Vec::new().into();
+                playlist.songs = Vec::new();
+            }
+            Some(playlist)
+        });
         let playlist = playlist.map(|playlist| self.with_hearts(playlist));
         // Those of others can be seen by anybody.
         let is_public = playlist
@@ -872,6 +879,7 @@ impl Discovery for FakeBackend {
     ) -> Answer<Option<DailySong>> {
         self.suggest(false, move |scene| match scene {
             Scene::NoPicks => Ok(None),
+            Scene::HalfHome => Err(failed(ErrorKind::Server)),
             _ => Ok(home::instead_of(song)),
         })
     }

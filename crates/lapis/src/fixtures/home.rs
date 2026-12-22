@@ -132,6 +132,10 @@ fn last_rank(chart: u64, rank: u32) -> LastRank {
     if chart == 7 {
         return LastRank::Unknown;
     }
+    // And on another nothing moved.
+    if chart == 8 {
+        return LastRank::At(rank);
+    }
     let dice = mix(chart * 1_000 + u64::from(rank));
     match dice % 9 {
         0 => LastRank::New,
