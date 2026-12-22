@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     App, Global, KeyBinding, KeyBindingContextPredicate, KeyBindingMetaIndex, Keystroke, NoAction,
@@ -39,11 +38,6 @@ actions!(
 /// The context of the shell. The keys count wherever nothing inside of it has
 /// a use for them.
 pub const SHELL: &str = "Shell";
-
-/// How far an arrow jumps in a song.
-pub const STEP: Duration = Duration::from_secs(5);
-/// How much louder or quieter one press makes it, in percent.
-pub const VOLUME_STEP: i16 = 5;
 
 /// Sets the keys the user can choose apart from all the others.
 const CHOSEN: KeyBindingMetaIndex = KeyBindingMetaIndex(1);
