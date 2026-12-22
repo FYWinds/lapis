@@ -93,7 +93,7 @@ impl Client {
 
         let count = u32::try_from(size.div_ceil(PART))
             .map_err(|_| refused(ErrorKind::Refused, "too large a file"))?;
-        // Made ahead of the stream, for the reason given at `Client::songs`.
+        // Made ahead of the stream, for the reason given at `batches::collect`.
         let missing: Vec<_> = (1..=count)
             .filter(|number| !done.contains_key(number))
             .map(|number| self.put_part(slot, content, range(number), number, &upload))
