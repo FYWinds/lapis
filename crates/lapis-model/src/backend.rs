@@ -1,5 +1,7 @@
-use std::{pin::Pin, sync::Arc};
+use std::{ops::Range, pin::Pin, sync::Arc, time::Duration};
 
+use bytes::Bytes;
+use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -44,6 +46,14 @@ pub trait Backend: Send + Sync + 'static {
     fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>>;
 
     fn media(&self, request: MediaRequest) -> Answer<Media>;
+
+    /// The bytes of a file, from the start of the range on. Answers once the
+    /// server agreed to send them; the stream may end early with an error, and
+    /// what came before it is good. [`ErrorKind::Expired`] asks for a new
+    /// address, everything else was already tried more than once.
+    ///
+    /// [`ErrorKind::Expired`]: crate::ErrorKind::Expired
+    fn audio(&self, request: AudioRequest) -> Answer<AudioStream>;
 }
 
 /// One attempt at signing in with a phone.
@@ -83,6 +93,25 @@ pub struct MediaRequest {
     /// The most that is wanted; the answer may be less.
     pub quality: Quality,
     pub scene: Scene,
+}
+
+/// Dropping it ends the transfer.
+pub type AudioStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
+
+#[derive(Debug, Clone)]
+pub struct AudioRequest {
+    pub media: Media,
+    /// Bytes, within the size of the file.
+    pub range: Range<u64>,
+    /// How long the whole file plays, as far as the song tells.
+    pub duration: Duration,
+    pub purpose: Purpose,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Play,
+    Preload,
 }
 
 /// Where a song was put into the queue from. The service wants to know when

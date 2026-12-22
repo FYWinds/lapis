@@ -15,7 +15,10 @@ mod load;
 mod playback;
 mod user;
 
-pub use backend::{Answer, Backend, LoginCode, LoginStep, MediaRequest, Scene, SessionEnd};
+pub use backend::{
+    Answer, AudioRequest, AudioStream, Backend, LoginCode, LoginStep, MediaRequest, Purpose, Scene,
+    SessionEnd,
+};
 pub use catalog::{
     Access, AlbumRef, ArtistRef, Artwork, Block, Playability, Playlist, PlaylistKind,
     PlaylistSummary, Quality, Song, Tag, TrackEntry,

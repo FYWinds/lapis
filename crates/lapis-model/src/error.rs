@@ -22,6 +22,8 @@ pub enum ErrorKind {
     Denied,
     /// Deleted, or never existed.
     NotFound,
+    /// The address no longer works; a new one may.
+    Expired,
     /// The service wants a human check first.
     Verification,
     /// This client does not understand the answer.
