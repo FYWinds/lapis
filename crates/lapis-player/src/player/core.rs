@@ -289,6 +289,14 @@ impl Core {
     pub fn settle(&mut self) -> bool {
         self.count();
         self.note_mode();
+        // Everybody goes by whether it is another one: they draw it anew, and
+        // write all of it to the disk.
+        if let Some(told) = &self.told
+            && !Arc::ptr_eq(&told.queue, &self.queue)
+            && told.queue == self.queue
+        {
+            self.queue = told.queue.clone();
+        }
         let snapshot = self.snapshot();
         if snapshot.state != PlayState::Playing {
             self.tick = None;

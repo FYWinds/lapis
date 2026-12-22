@@ -235,6 +235,19 @@ fn a_blocked_song_is_passed_over_as_soon_as_that_is_known() {
 }
 
 #[test]
+fn nobody_is_told_when_nothing_is_new() {
+    let rig = Rig::with_songs(1..=2);
+    rig.play(1..=2);
+    rig.until_next_is(2);
+    rig.player.learn([&details(1, 0), &details(2, 0)]);
+    let queue = rig.player.snapshot().queue;
+    let mut watch = rig.player.watch();
+    rig.player.learn([&details(1, 0), &details(3, 0)]);
+    assert!(Arc::ptr_eq(&queue, &rig.player.snapshot().queue));
+    assert_eq!(block_on(future::poll_once(watch.changed())), None);
+}
+
+#[test]
 fn songs_fade_over_unless_they_are_of_one_album() {
     let fade = Fade {
         duration: Duration::from_millis(500),
