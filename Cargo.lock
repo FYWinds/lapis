@@ -3291,6 +3291,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "async-lock",
+ "base64",
  "blocking",
  "bytes",
  "dirs",

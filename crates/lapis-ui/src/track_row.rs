@@ -16,8 +16,8 @@ use crate::measure::text_width;
 use crate::rows::{Rows, StickyHead};
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
-    ExperimentsExt, Glass, Headings, Icon, IconButton, IconName, Levels, LinkText, Menu,
-    PageScroll, Skeleton, component_meta, floating, metrics, motion, tipped,
+    ExperimentsExt, Glass, Headings, Icon, IconButton, IconName, Levels, LinkText, Menu, Move,
+    Moved, PageScroll, Skeleton, component_meta, floating, metrics, motion, tipped,
 };
 
 static META: ComponentMeta = component_meta!("TrackRow");
@@ -58,6 +58,10 @@ pub enum TrackColumn {
     Artists,
     /// Only the artists that do not go without saying in this list.
     Guests,
+    /// How it came to its place on a chart.
+    Move,
+    /// Why it is in the list. Where there is no room it follows the artists.
+    Reason,
     Album,
     Like,
     /// How often it was played.
@@ -112,6 +116,14 @@ impl TrackColumn {
             Self::Device => fixed("设备", 60., 8),
             Self::Size => fixed("大小", 64., 5),
             Self::Format => fixed("格式", 48., 6),
+            Self::Move => fixed("升降", 40., 0),
+            Self::Reason => Spec {
+                label: "推荐理由",
+                least: 150.,
+                most: 230.,
+                share: 0.26,
+                drop: 5,
+            },
             Self::Artists => Spec {
                 label: "歌手",
                 least: 110.,
@@ -150,14 +162,14 @@ impl TrackColumn {
     }
 
     fn is_centred(self) -> bool {
-        matches!(self, Self::Index | Self::Like)
+        matches!(self, Self::Index | Self::Like | Self::Move)
     }
 
     /// Whether a list can be put in the order of it.
     fn is_sortable(self) -> bool {
         !matches!(
             self,
-            Self::Index | Self::Cover | Self::Like | Self::Device | Self::Times
+            Self::Index | Self::Cover | Self::Like | Self::Device | Self::Times | Self::Reason
         )
     }
 }
@@ -620,7 +632,12 @@ struct Act {
     icon: IconName,
     tip: SharedString,
     locked: Option<SharedString>,
-    on_click: ClickHandler,
+    does: Does,
+}
+
+enum Does {
+    Click(ClickHandler),
+    Opens(Box<dyn Fn(&mut Window, &mut App) -> Menu>),
 }
 
 /// One track in a list. It goes into a [`TrackTable`], which gives it its
@@ -643,6 +660,8 @@ pub struct TrackRow {
     /// Stands under the title instead of the artists.
     under: Option<AnyElement>,
     plays: SharedString,
+    moved: Option<Move>,
+    reason: Option<SharedString>,
     /// How often it was played, and what part of the most that is.
     times: (SharedString, f32),
     added: SharedString,
@@ -663,6 +682,7 @@ pub struct TrackRow {
     popped: Option<Instant>,
     /// How far it is on its way out of the list.
     leaving: f32,
+    coming: f32,
     /// The current track, and whether it is moving.
     playing: Option<bool>,
     light: f32,
@@ -695,6 +715,8 @@ impl TrackRow {
             album: LinkText::new("album"),
             under: None,
             plays: SharedString::default(),
+            moved: None,
+            reason: None,
             times: (SharedString::default(), 0.),
             added: SharedString::default(),
             released: SharedString::default(),
@@ -713,6 +735,7 @@ impl TrackRow {
             liked: false,
             popped: None,
             leaving: 0.,
+            coming: 1.,
             playing: None,
             light: 0.,
             menu: None,
@@ -872,6 +895,18 @@ impl TrackRow {
         self
     }
 
+    /// Where it stood on the chart before. `None` where the chart does not say.
+    pub fn moved(mut self, moved: Option<Move>) -> Self {
+        self.moved = moved;
+        self
+    }
+
+    /// Why it is in the list, in words.
+    pub fn reason(mut self, reason: Option<SharedString>) -> Self {
+        self.reason = reason;
+        self
+    }
+
     /// When it came out.
     pub fn released(mut self, released: impl Into<SharedString>) -> Self {
         self.released = released.into();
@@ -969,6 +1004,12 @@ impl TrackRow {
         self
     }
 
+    /// What is in it takes the place of something else, and has come so far.
+    pub fn coming(mut self, part: f32) -> Self {
+        self.coming = part;
+        self
+    }
+
     /// When its heart was pressed, which makes that jump.
     pub fn popped(mut self, at: Option<Instant>) -> Self {
         self.popped = at;
@@ -1008,7 +1049,26 @@ impl TrackRow {
             icon,
             tip: tip.into(),
             locked,
-            on_click: Box::new(handler),
+            does: Does::Click(Box::new(handler)),
+        });
+        self
+    }
+
+    /// The same for one that opens a menu.
+    pub fn choice(
+        mut self,
+        name: &'static str,
+        icon: IconName,
+        tip: impl Into<SharedString>,
+        locked: Option<SharedString>,
+        menu: impl Fn(&mut Window, &mut App) -> Menu + 'static,
+    ) -> Self {
+        self.acts.push(Act {
+            name,
+            icon,
+            tip: tip.into(),
+            locked,
+            does: Does::Opens(Box::new(menu)),
         });
         self
     }
@@ -1086,6 +1146,8 @@ impl TrackRow {
             TrackColumn::Title => self.name(columns, width, window, cx),
             TrackColumn::Artists => text(self.artists.clone()),
             TrackColumn::Guests => text(self.guests.clone()),
+            TrackColumn::Move => div().children(self.moved.map(Moved)).into_any_element(),
+            TrackColumn::Reason => quiet(self.reason.clone().unwrap_or_default()),
             TrackColumn::Album => text(self.album.clone()),
             TrackColumn::Plays => quiet(self.plays.clone()),
             TrackColumn::Times => {
@@ -1192,7 +1254,9 @@ impl TrackRow {
                 })
                 .into_any_element(),
             TrackColumn::Like => div().into_any_element(),
-            TrackColumn::Guests | TrackColumn::Device => div().into_any_element(),
+            TrackColumn::Guests | TrackColumn::Device | TrackColumn::Move => {
+                div().into_any_element()
+            }
             TrackColumn::Album | TrackColumn::Artists => {
                 bar(part(5), 9.).rounded_full().into_any_element()
             }
@@ -1387,7 +1451,12 @@ impl TrackRow {
                 None => mark.into_any_element(),
             })
             .collect();
-        let note = self.note.take().map(|note| {
+        let reason = (self.reason.clone()).filter(|_| !columns.has(TrackColumn::Reason));
+        let note = self
+            .note
+            .take()
+            .or(reason.map(|why| format!("· {why}").into()));
+        let note = note.map(|note| {
             div()
                 .min_w_0()
                 .truncate()
@@ -1466,7 +1535,7 @@ impl TrackRow {
     /// Whether the buttons are out, and if so whether all of them: with too
     /// little room only the one for the menu is, which has the others in it.
     fn buttons_out(&self, room: f32, cx: &App) -> Option<bool> {
-        let open = floating::is_open(&self.menu_id("more"), cx);
+        let open = self.has_open(cx);
         let some = !self.acts.is_empty() || self.menu.is_some();
         ((self.pointed || open) && some)
             .then(|| self.menu.is_none() || self.buttons_width(true) <= room)
@@ -1483,7 +1552,7 @@ impl TrackRow {
     fn buttons(&mut self, all: Option<bool>, cx: &App) -> Option<AnyElement> {
         let all = all?;
         let id = self.menu_id("more");
-        let open = floating::is_open(&id, cx);
+        let open = self.has_open(cx);
         let mut acts = std::mem::take(&mut self.acts);
         if !all {
             acts.clear();
@@ -1497,11 +1566,19 @@ impl TrackRow {
                 move |window, cx| menu(window, cx),
             )
         });
+        let owner = self.id.clone();
         let acts = acts.into_iter().map(|act| {
-            button(act.name, act.icon)
+            let button = button(act.name, act.icon)
                 .tooltip(act.tip)
-                .locked(act.locked)
-                .on_click(act.on_click)
+                .locked(act.locked);
+            match act.does {
+                Does::Click(on_click) => button.on_click(on_click).into_any_element(),
+                Does::Opens(menu) => {
+                    let id = ElementId::from((owner.clone(), act.name));
+                    DropdownMenu::new(id, button, move |window, cx| menu(window, cx))
+                        .into_any_element()
+                }
+            }
         });
         let buttons = div()
             .flex_none()
@@ -1515,6 +1592,17 @@ impl TrackRow {
             .children(acts)
             .children(more);
         Some(buttons.into_any_element())
+    }
+
+    /// Whether a menu of one of its buttons is open.
+    fn has_open(&self, cx: &App) -> bool {
+        let menus = self
+            .acts
+            .iter()
+            .filter(|act| matches!(act.does, Does::Opens(_)));
+        std::iter::once("more")
+            .chain(menus.map(|act| act.name))
+            .any(|name| floating::is_open(&self.menu_id(name), cx))
     }
 
     fn menu_id(&self, name: &'static str) -> ElementId {
@@ -1610,7 +1698,12 @@ impl RenderOnce for TrackRow {
                 }
             })
             .children(light)
-            .children(cells)
+            .children(cells.into_iter().map(|cell| {
+                cell.when(self.coming < 1., |cell| {
+                    let below = px(6. * (1. - self.coming));
+                    cell.relative().top(below).opacity(self.coming)
+                })
+            }))
             .children(ring);
         if let Some(on_press) = self.on_press.take() {
             row = row.on_mouse_down(MouseButton::Left, on_press);

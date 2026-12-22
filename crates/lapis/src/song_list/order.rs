@@ -42,6 +42,9 @@ pub struct Entry {
     /// Stands under the title: a line of its words, and which bytes of that
     /// were looked for.
     pub line: Option<(SharedString, Vec<Range<usize>>)>,
+    /// How many places it climbed on a chart. Those that are new climbed more
+    /// than any other.
+    pub climbed: Option<i32>,
 }
 
 /// What a list of files says besides the song.
@@ -63,6 +66,7 @@ impl Entry {
             group: 0,
             device: None,
             line: None,
+            climbed: None,
         }
     }
 
@@ -305,7 +309,13 @@ impl Question {
                     Some(given(it).file.as_ref()?.format.clone())
                 });
             }
+            TrackColumn::Move => {
+                sort_by_key(view, from_end, |it| {
+                    Some(std::cmp::Reverse(given(it).climbed?))
+                });
+            }
             TrackColumn::Index
+            | TrackColumn::Reason
             | TrackColumn::Cover
             | TrackColumn::Like
             | TrackColumn::Guests

@@ -399,6 +399,13 @@ impl Player {
         self.shared.update(|core| core.step(step));
     }
 
+    /// See [`Queue::replace`].
+    pub fn replace(&self, old: Track, new: impl Into<Candidate>) {
+        let new = new.into();
+        let step = |queue: &mut Queue| queue.replace(old, new);
+        self.shared.update(|core| core.step(step));
+    }
+
     pub fn pause(&self) {
         self.shared.update(Core::pause);
     }

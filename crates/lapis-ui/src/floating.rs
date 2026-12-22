@@ -377,6 +377,13 @@ fn settle(outcome: Outcome, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Builds the open menu again, for one that waits for what is to be in it.
+pub fn refresh_menu(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Host>() {
+        rebuild_menu(window, cx);
+    }
+}
+
 /// Makes the open menu anew, for what has changed since it opened.
 fn rebuild_menu(window: &mut Window, cx: &mut App) {
     let Some(Float {

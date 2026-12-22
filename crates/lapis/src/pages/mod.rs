@@ -1,4 +1,5 @@
 mod charts;
+mod daily;
 #[cfg(feature = "devtools")]
 mod gallery;
 mod home;
@@ -30,6 +31,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Home => {
             let page = cx.new(home::HomePage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::Daily => {
+            let page = cx.new(daily::DailyPage::new);
             OpenPage::new(route, page, cx)
         }
         Route::Charts => {

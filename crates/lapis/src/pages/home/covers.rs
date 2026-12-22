@@ -1162,7 +1162,7 @@ impl Covers {
             .mb(px(40. - SHADOW))
             // The shadows of the covers are cut off with them.
             .overflow_x_hidden()
-            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, _, cx| {
+            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 let ScrollDelta::Pixels(by) = event.delta else {
                     if event.modifiers.shift
                         && let ScrollDelta::Lines(lines) = event.delta
