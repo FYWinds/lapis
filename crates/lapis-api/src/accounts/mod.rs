@@ -3,8 +3,9 @@
 mod devices;
 mod login;
 mod membership;
+mod session;
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use futures_util::stream;
 use lapis_model::{
@@ -12,16 +13,10 @@ use lapis_model::{
     Membership, Result, SessionEnds,
 };
 use serde::Deserialize;
-use tokio::time::timeout;
 
-pub use self::login::Attempt;
+pub use self::{login::Attempt, session::SignInWatch};
 use crate::{
-    Api,
-    client::{Client, Engine},
-    cookies::Jar,
-    params::Params,
-    records::json::lax,
-    records::users::UserRecord,
+    Api, client::Client, params::Params, records::json::lax, records::users::UserRecord,
     transport::Request,
 };
 
@@ -86,9 +81,6 @@ impl Accounts for Api {
 /// Asks who the cookies belong to.
 const ACCOUNT: &str = "/api/w/nuser/account/get";
 
-/// For telling the service that somebody signed out.
-const GOODBYE: Duration = Duration::from_secs(5);
-
 #[derive(Deserialize)]
 struct AccountReply {
     account: Option<AccountRecord>,
@@ -121,24 +113,6 @@ impl AccountReply {
 }
 
 impl Client {
-    /// Tells the service that a session is over. Nobody waits for it: without
-    /// the cookies, which are forgotten here, the session is lost either way.
-    pub fn say_goodbye(self: &Arc<Self>, session: Option<(Arc<Engine>, Jar)>) {
-        let Some((engine, jar)) = session else {
-            return;
-        };
-        let client = self.clone();
-        tokio::spawn(async move {
-            let request = Request::new("/api/logout", Params::default()).once();
-            let told = client.exchange(&engine, &request, Some(&jar));
-            match timeout(GOODBYE, told).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => log::warn!("the service does not know of the end: {error}"),
-                Err(_) => log::warn!("the service does not know of the end: no answer in time"),
-            }
-        });
-    }
-
     async fn refresh_account(self: Arc<Self>) -> Result<Account> {
         let (known, epoch) = self.signed_in()?;
         let request = Request::new(ACCOUNT, Params::default());
