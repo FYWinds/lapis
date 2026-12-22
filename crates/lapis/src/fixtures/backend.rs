@@ -28,7 +28,7 @@ use super::{
     connection::Signing,
     playlists::{self, Shelf},
     session::{Ends, Look, Phone},
-    sound,
+    sound::{self, Silence},
     talk::Talk,
 };
 
@@ -138,6 +138,7 @@ pub struct FakeBackend(Mutex<State>);
 #[derive(Default)]
 struct State {
     signing: Arc<Signing>,
+    silence: Silence,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -230,6 +231,11 @@ impl FakeBackend {
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
+    }
+
+    /// What there is to play on.
+    pub fn silence(&self) -> Silence {
+        self.state().silence.clone()
     }
 
     /// Who signs what is asked for.

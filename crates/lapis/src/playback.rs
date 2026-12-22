@@ -24,12 +24,18 @@ pub const MODES: [PlayMode; 5] = [
     PlayMode::Shuffle,
     PlayMode::Heartbeat,
 ];
-pub const QUALITIES: [Quality; 5] = [
+/// The ones that need less of a membership first.
+pub const QUALITIES: [Quality; 10] = [
     Quality::Standard,
     Quality::Higher,
     Quality::ExHigh,
     Quality::Lossless,
     Quality::HiRes,
+    Quality::JyEffect,
+    Quality::Dolby,
+    Quality::JyMaster,
+    Quality::Sky,
+    Quality::Vivid,
 ];
 /// How often it is written down how far a song has come, in seconds.
 const KEEP_EVERY: u32 = 5;

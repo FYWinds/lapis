@@ -8,8 +8,11 @@
 mod about;
 mod account;
 mod art;
+mod blend;
 mod desktop;
+mod eq_plot;
 mod equalizer;
+mod fade_art;
 mod item;
 mod keys;
 mod look;
@@ -39,6 +42,7 @@ use lapis_ui::{
     motion, tipped, toast,
 };
 
+pub use self::equalizer::name as equalizer_name;
 use self::item::{Group, Item};
 use crate::navigator;
 use crate::services::services;
@@ -898,14 +902,19 @@ impl SettingsLayer {
             .child(
                 div()
                     .when(item.is_dim, |content| {
-                        content
-                            .opacity(0.4)
-                            .child(div().absolute().inset_0().occlude())
+                        // The keyboard still comes by, but presses nothing.
+                        content.opacity(0.4).capture_key_down(|event, _, cx| {
+                            if !matches!(event.keystroke.key.as_str(), "tab" | "escape") {
+                                cx.stop_propagation();
+                            }
+                        })
                     })
                     .child(content)
                     .when(item.is_dim, |content| {
-                        // Over the controls, so that none of them is pressed.
-                        content.child(div().absolute().inset_0().occlude())
+                        // Over the controls, so that none of them is pressed. The
+                        // wheel still scrolls the page.
+                        let cover = div().absolute().inset_0();
+                        content.child(cover.block_mouse_except_scroll())
                     }),
             )
             .children(lit)

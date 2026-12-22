@@ -208,7 +208,10 @@ fn start_player(source: &Source, config: Config) -> std::result::Result<Player, 
     match source {
         Source::Service => Player::new(config),
         #[cfg(any(test, feature = "devtools"))]
-        Source::MadeUp { .. } => Player::with_host(|| Ok(fixtures::Silence), config),
+        Source::MadeUp { backend, .. } => {
+            let silence = backend.silence();
+            Player::with_host(move || Ok(silence), config)
+        }
     }
 }
 

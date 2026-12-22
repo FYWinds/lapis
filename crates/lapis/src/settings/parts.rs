@@ -315,15 +315,20 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
                 .track_focus(&handle)
                 .key_context(focus::PRESSED)
                 .text_color(if chosen { lit } else { theme.text_secondary })
-                .hover(move |style| style.text_color(lit))
+                .hover(move |style| {
+                    let style = style.text_color(lit);
+                    if framed || chosen {
+                        style
+                    } else {
+                        style.bg(hover)
+                    }
+                })
                 .when(!framed, |card| {
                     card.px(px(4.))
                         .py(px(8.))
+                        .line_height(gpui::relative(1.4))
                         .rounded(theme.radius_md)
                         .when(chosen, |card| card.bg(theme.ink(0.08)))
-                        .when(!chosen, |card| {
-                            card.hover(move |style| style.bg(hover).text_color(lit))
-                        })
                 })
                 .on_click(move |_, window, cx| act(value, window, cx))
                 .when_some(picture.on_enter, |card, enter| {
