@@ -52,6 +52,11 @@ impl Arrangement {
         });
     }
 
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn has_read(&self) -> bool {
+        !self.is_reading
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
