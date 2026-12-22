@@ -15,6 +15,7 @@ mod picker;
 mod remote;
 mod state;
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -293,6 +294,16 @@ pub fn keep_frame(window: &Window, cx: &mut App) {
 /// the user works on.
 pub fn is_in_background() -> bool {
     std::env::var_os("LAPIS_DEV_BACKGROUND").is_some()
+}
+
+thread_local! {
+    pub(crate) static CURSOR: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+}
+
+/// Where a script says that the pointer is on the desktop, for windows that
+/// look for it there. To be asked on the main thread.
+pub fn cursor() -> Option<(i32, i32)> {
+    CURSOR.get()
 }
 
 /// Adapts the options of the main window to the debug switches. With
