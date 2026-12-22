@@ -2,6 +2,7 @@
 //! thing at a time as a large cover, tiles about today, or shelves. They are
 //! put together from the same answers.
 
+mod arrange;
 pub(super) mod below;
 mod covers;
 #[allow(dead_code, reason = "comes with the home page of shelves")]
@@ -9,6 +10,8 @@ mod data;
 #[allow(dead_code, reason = "comes with the home page of shelves")]
 mod going;
 mod item;
+mod shelves;
+mod spines;
 mod today;
 
 use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*};
@@ -21,6 +24,7 @@ use lapis_ui::{
 
 use self::covers::Covers;
 use self::data::HomeData;
+use self::shelves::Shelves;
 use self::today::Today;
 use crate::navigator;
 use crate::navigator::{Headline, Page};
@@ -33,6 +37,7 @@ static META: ComponentMeta = component_meta!("HomePage");
 enum Form {
     Covers(Entity<Covers>),
     Today(Entity<Today>),
+    Shelves(Entity<Shelves>),
 }
 
 pub struct HomePage {
@@ -82,7 +87,7 @@ impl HomePage {
         self.data.update(cx, |data, cx| data.look_back(cx));
         match &self.form {
             Form::Today(today) => today.update(cx, |today, cx| today.look_again(cx)),
-            Form::Covers(_) => {}
+            Form::Covers(_) | Form::Shelves(_) => {}
         }
     }
 
@@ -96,6 +101,10 @@ impl HomePage {
             let today = cx.new(|cx| Today::new(data.clone(), cx));
             return Form::Today(today);
         }
+        if which == Home::Shelves {
+            let shelves = cx.new(|cx| Shelves::new(data.clone(), scroll.clone(), cx));
+            return Form::Shelves(shelves);
+        }
         let covers = cx.new(|cx| Covers::new(data.clone(), scroll.clone(), cx));
         cx.observe(&covers, |_, _, cx| cx.notify()).detach();
         Form::Covers(covers)
@@ -103,8 +112,8 @@ impl HomePage {
 
     /// In place of all of it, where there is nothing to be shown.
     fn instead(&self, cx: &App) -> Option<Message> {
-        // Its tiles say each for itself how it is, and some need nobody.
-        let speaks = matches!(self.form, Form::Today(_));
+        // Their parts say each for itself how it is, and some need nobody.
+        let speaks = matches!(self.form, Form::Today(_) | Form::Shelves(_));
         if speaks || services(cx).network.read(cx).is_offline() {
             return None;
         }
@@ -177,6 +186,7 @@ impl Render for HomePage {
                     .child(covers.clone())
             }
             Form::Today(today) => frame.child(today.clone()),
+            Form::Shelves(shelves) => frame.child(shelves.clone()),
         };
         usage.tag(div().size_full().child(frame))
     }

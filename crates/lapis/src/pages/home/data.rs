@@ -9,7 +9,7 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use lapis_model::{
     Album, AlbumId, AlbumSummary, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
     EpisodeOrder, Error, Feature, HomeContent, HomeKind, HomeSection, Page, Playlist, PlaylistCard,
-    PlaylistId, PlaylistSummary, PodcastId, PodcastSummary, Song, Track,
+    PlaylistId, PlaylistSummary, PodcastId, PodcastSummary, Song, SongId, TagGroup, Track,
 };
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
@@ -49,6 +49,8 @@ pub struct HomeData {
     updates: Option<Entity<Asked<Page<Episode>>>>,
     similar: HashMap<ArtistId, Entity<Asked<Vec<ArtistSummary>>>>,
     tagged: HashMap<Arc<str>, Entity<Asked<Vec<PlaylistSummary>>>>,
+    songs_like: HashMap<SongId, Entity<Asked<Vec<Song>>>>,
+    tags: Option<Entity<Asked<Vec<Arc<str>>>>>,
     /// Waits for another batch.
     another: HashMap<HomeKind, Subscription>,
 }
@@ -202,6 +204,34 @@ impl HomeData {
         similar.clone()
     }
 
+    /// Songs like another one. The service has five of them.
+    pub fn similar_songs(
+        &mut self,
+        id: SongId,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asked<Vec<Song>>> {
+        let similar = self.songs_like.entry(id).or_insert_with(|| {
+            let similar = cx.new(|cx| Asked::fleeting(move |it| it.similar_songs(id), cx));
+            cx.observe(&similar, |_, _, cx| cx.notify()).detach();
+            similar
+        });
+        similar.clone()
+    }
+
+    /// Kinds of music there are playlists of, one of each group in turn.
+    pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Arc<str>>>> {
+        let tags = self.tags.get_or_insert_with(|| {
+            let ask = |it: &dyn lapis_model::Backend| -> lapis_model::Answer<Vec<Arc<str>>> {
+                let groups = it.playlist_tags();
+                Box::pin(async move { Ok(in_turn(&groups.await?)) })
+            };
+            let tags = cx.new(|cx| Asked::fleeting(ask, cx));
+            cx.observe(&tags, |_, _, cx| cx.notify()).detach();
+            tags
+        });
+        tags.clone()
+    }
+
     /// Playlists of one kind of music.
     pub fn tagged(
         &mut self,
@@ -333,9 +363,24 @@ impl HomeData {
 
     /// Asks for another batch, and says so if there is none.
     pub fn another(&mut self, kind: HomeKind, cx: &mut Context<Self>) {
+        self.ask_another(kind, false, cx);
+    }
+
+    /// The same, but what is there goes at once.
+    pub fn renew(&mut self, kind: HomeKind, cx: &mut Context<Self>) {
+        self.ask_another(kind, true, cx);
+    }
+
+    fn ask_another(&mut self, kind: HomeKind, clears: bool, cx: &mut Context<Self>) {
         let section = self.section(kind, cx);
         let before = section.read(cx).value().cloned();
-        section.update(cx, |section, cx| section.again(cx));
+        section.update(cx, |section, cx| {
+            if clears {
+                section.renew(cx);
+            } else {
+                section.again(cx);
+            }
+        });
         let waiting = cx.subscribe(
             &section,
             move |this, section, _: &crate::asked::Answered, cx| {
@@ -349,6 +394,13 @@ impl HomeData {
         );
         self.another.insert(kind, waiting);
     }
+}
+
+fn in_turn(groups: &[TagGroup]) -> Vec<Arc<str>> {
+    let most = groups.iter().map(|group| group.tags.len()).max();
+    let turns = 0..most.unwrap_or(0);
+    let all = turns.flat_map(|at| groups.iter().filter_map(move |group| group.tags.get(at)));
+    all.take(12).cloned().collect()
 }
 
 #[derive(Default)]

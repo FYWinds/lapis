@@ -50,7 +50,7 @@ impl Below {
 
 /// What a part of a page shows: what is in it, what stands there while it
 /// loads, or that it could not be had. Nothing where the service has none.
-#[allow(clippy::too_many_arguments, reason = "each is another thing")]
+#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
 pub fn part(
     id: &'static str,
     name: &'static str,

@@ -126,13 +126,6 @@ impl Left {
         }
     }
 
-    pub fn route(&self) -> Route {
-        match &self.what {
-            What::List { thing, .. } => thing.kind.route(),
-            What::Episode(episode) => Route::Episode(episode.id),
-        }
-    }
-
     /// How long there is still to hear, of an episode.
     pub fn rest(&self) -> Option<String> {
         self.episode()

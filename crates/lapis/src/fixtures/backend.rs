@@ -229,6 +229,7 @@ impl FakeBackend {
     pub fn set_scene(&self, scene: Scene) {
         self.state().scene = scene;
         #[cfg(feature = "devtools")]
+        #[cfg(feature = "devtools")]
         super::set_past(scene != Scene::Empty);
     }
 
