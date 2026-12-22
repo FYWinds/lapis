@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_base::{Easing, spring, transition};
 
+use crate::floating;
 use crate::metrics::{BAR_ROOM, FLOAT_GAP, GUTTER, LIST_OUTSET, PAGE_LEFT, TOP_BAR};
 use crate::rows::Headings;
 use crate::tip::tipped;
@@ -117,6 +118,8 @@ struct Bar {
 struct Inner {
     handle: ScrollHandle,
     glide: Cell<Option<Glide>>,
+    /// How far the page was scrolled in the last frame.
+    seen: Cell<Pixels>,
     title_end: Cell<Option<f32>>,
     rows: Cell<Option<RowSpan>>,
     /// What stands between those rows. The places along the bar do not count
@@ -709,6 +712,9 @@ impl RenderOnce for PageFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = self.scroll;
         scroll.advance(window, cx);
+        if scroll.0.seen.replace(scroll.offset()) != scroll.offset() {
+            floating::scrolled(window, cx);
+        }
         if self.guide.is_none() {
             scroll.0.rows.set(None);
             scroll.0.stuck.set(false);

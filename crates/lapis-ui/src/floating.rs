@@ -906,6 +906,18 @@ pub(crate) fn hide_tip(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// What a tip was about has moved from under the pointer, or a moment later
+/// will have.
+pub(crate) fn scrolled(window: &mut Window, cx: &mut App) {
+    let has_tip = |host: &Host| {
+        let tip = host.tip.as_ref();
+        tip.is_some_and(|tip| !matches!(tip.state, TipState::Leaving(_)))
+    };
+    if cx.try_global::<Host>().is_some_and(has_tip) {
+        window.defer(cx, hide_tip);
+    }
+}
+
 fn draw_tip(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let window_id = window.window_handle().window_id();
     let tip = cx.try_global::<Host>()?.tip.as_ref()?;

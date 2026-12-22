@@ -25,6 +25,7 @@ use crate::{
     network::Network,
     playback::Playback,
     songs::Songs,
+    thumbs::Thumbs,
 };
 
 pub struct Services {
@@ -39,6 +40,8 @@ pub struct Services {
     pub collection: Entity<Collection>,
     /// The songs known so far.
     pub songs: Entity<Songs>,
+    /// The episodes the account likes.
+    pub thumbs: Entity<Thumbs>,
     pub artwork: Entity<ArtworkCache>,
     /// What plays.
     pub playback: Entity<Playback>,
@@ -88,6 +91,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         library: cx.new(|_| Library::new(engine.account())),
         collection: cx.new(|_| Collection::default()),
         songs: cx.new(|_| Songs::new()),
+        thumbs: cx.new(|_| Thumbs::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         network: cx.new(|_| Network::new()),
@@ -153,12 +157,13 @@ pub fn reload(cx: &mut App) {
     let services = services(cx);
     let account = services.engine.account();
     let (library, songs) = (services.library.clone(), services.songs.clone());
-    let collection = services.collection.clone();
+    let (collection, thumbs) = (services.collection.clone(), services.thumbs.clone());
     let user = account.as_ref().map(|account| account.user.id);
     let arrangement = services.arrangement.clone();
     arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
     collection.update(cx, |collection, cx| collection.follow(user, cx));
+    thumbs.update(cx, Thumbs::clear);
     library.update(cx, |library, cx| {
         library.set_account(account, cx);
         library.reload(cx);
