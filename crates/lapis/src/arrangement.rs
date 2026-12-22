@@ -1,8 +1,12 @@
 //! How the user has arranged the sidebar, kept in the records of the account.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
-use lapis_model::{PlaylistId, UserId};
-use lapis_store::{Layout, Pin, SidebarSection};
+use lapis_model::{Answer, PlaylistId, UserId};
+use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
 use crate::services::services;
@@ -12,6 +16,10 @@ pub struct Arrangement {
     /// Whose it is, once that has been read.
     owner: Option<Option<UserId>>,
     reading: Task<()>,
+    /// What the pinned things are called that nothing else here knows.
+    names: HashMap<Pin, SharedString>,
+    /// Finding that out. Each is asked about once.
+    looking: HashMap<Pin, Task<()>>,
 }
 
 impl Arrangement {
@@ -20,6 +28,8 @@ impl Arrangement {
             layout: Layout::default(),
             owner: None,
             reading: Task::ready(()),
+            names: HashMap::new(),
+            looking: HashMap::new(),
         }
     }
 
@@ -31,6 +41,7 @@ impl Arrangement {
             return;
         }
         self.owner = owner;
+        self.looking.clear();
         let layout = engine.profile().layout();
         self.reading = cx.spawn(async move |this, cx| {
             let layout = layout.await.unwrap_or_else(|error| {
@@ -39,6 +50,7 @@ impl Arrangement {
             });
             let _ = this.update(cx, |this, cx| {
                 this.layout = layout;
+                this.look_up(cx);
                 cx.notify();
             });
         });
@@ -46,6 +58,52 @@ impl Arrangement {
 
     pub fn layout(&self) -> &Layout {
         &self.layout
+    }
+
+    /// What something is called that is pinned, once that is known.
+    pub fn name(&self, pin: Pin) -> Option<&SharedString> {
+        self.names.get(&pin)
+    }
+
+    /// Remembers it, also for the next start.
+    fn set_name(&mut self, pin: Pin, name: SharedString, cx: &mut Context<Self>) {
+        if let Some(key) = name_key(pin) {
+            let profile = services(cx).engine.profile();
+            drop(profile.cache(key, name.to_string()));
+            self.names.insert(pin, name);
+            cx.notify();
+        }
+    }
+
+    /// Finds out what pinned things are called: from the last time, or else
+    /// from the service.
+    fn look_up(&mut self, cx: &mut Context<Self>) {
+        for &pin in &self.layout.pins {
+            let Some(key) = name_key(pin) else {
+                continue;
+            };
+            if self.names.contains_key(&pin) || self.looking.contains_key(&pin) {
+                continue;
+            }
+            let kept = services(cx).engine.profile().cached(key);
+            let looking = cx.spawn(async move |this, cx| {
+                let kept = kept.await.ok().flatten().map(|kept| kept.value);
+                let name = match kept {
+                    Some(name) => name,
+                    None => {
+                        let asked = cx.update(|cx| ask_name(pin, cx));
+                        match asked.await {
+                            Ok(name) => name.to_string(),
+                            Err(error) => {
+                                return log::warn!("what is pinned has no name: {error}");
+                            }
+                        }
+                    }
+                };
+                let _ = this.update(cx, |this, cx| this.set_name(pin, name.into(), cx));
+            });
+            self.looking.insert(pin, looking);
+        }
     }
 
     pub fn is_pinned(&self, pin: Pin) -> bool {
@@ -80,6 +138,41 @@ impl Arrangement {
     }
 }
 
+/// Where the name of a pinned thing is kept. The places of the app have theirs.
+fn name_key(pin: Pin) -> Option<CacheKey<String>> {
+    let (kind, id) = match pin {
+        Pin::Playlist(id) | Pin::Chart(id) => ("playlist", id.0),
+        Pin::Album(id) => ("album", id.0),
+        Pin::Artist(id) => ("artist", id.0),
+        Pin::Podcast(id) => ("podcast", id.0),
+        _ => return None,
+    };
+    Some(CacheKey::other(&format!("name/{kind}/{id}")))
+}
+
+fn ask_name(pin: Pin, cx: &App) -> Answer<Arc<str>> {
+    let backend = services(cx).backend();
+    match pin {
+        Pin::Playlist(id) | Pin::Chart(id) => {
+            let playlist = backend.playlist(id);
+            async move { Ok(playlist.await?.summary.title) }.boxed()
+        }
+        Pin::Album(id) => {
+            let album = backend.album(id);
+            async move { Ok(album.await?.summary.title) }.boxed()
+        }
+        Pin::Artist(id) => {
+            let artist = backend.artist(id);
+            async move { Ok(artist.await?.summary.name) }.boxed()
+        }
+        Pin::Podcast(id) => {
+            let podcast = backend.podcast(id);
+            async move { Ok(podcast.await?.summary.title) }.boxed()
+        }
+        _ => unreachable!("places of the app have names of their own"),
+    }
+}
+
 /// The item of a menu that does it. `name` is what it is called there.
 pub fn pin_item(what: Pin, name: SharedString, cx: &App) -> MenuItem {
     let is_pinned = services(cx).arrangement.read(cx).is_pinned(what);
@@ -98,6 +191,9 @@ pub fn pin(pin: Pin, on: bool, name: SharedString, cx: &mut App) {
     let arrangement: Entity<Arrangement> = services(cx).arrangement.clone();
     let before = arrangement.read(cx).layout.pins.clone();
     arrangement.update(cx, |this, cx| {
+        if on {
+            this.set_name(pin, name.clone(), cx);
+        }
         this.change(
             |layout| {
                 layout.pins.retain(|&other| other != pin);

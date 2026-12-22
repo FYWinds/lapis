@@ -5,6 +5,7 @@ mod arrangement;
 mod artwork;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
+mod collection;
 mod comments;
 mod desktop;
 mod dialogs;

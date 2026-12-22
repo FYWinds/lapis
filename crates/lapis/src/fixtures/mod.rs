@@ -3,14 +3,20 @@
 //! can be told to misbehave, and an output nobody hears. Every name in it is
 //! invented; none comes from a real service.
 
+mod albums;
 mod backend;
 mod catalogue;
+mod history;
+mod home;
+mod people;
 mod pictures;
 mod playlists;
 mod podcasts;
+mod search;
 mod session;
 mod sound;
 mod talk;
+mod world;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;

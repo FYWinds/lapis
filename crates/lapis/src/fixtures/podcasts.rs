@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lapis_model::{
-    Artwork, Cursor, Episode, EpisodeId, EpisodeMark, EpisodeOrder, ErrorKind, HomeContent,
-    HomeSection, Page, Podcast, PodcastCategory, PodcastCategoryId, PodcastFee, PodcastId,
-    PodcastRef, PodcastSubcategory, PodcastSummary, Song, SongId, Thread, UserId, UserRef,
+    Artwork, Cursor, Episode, EpisodeId, EpisodeMark, EpisodeOrder, ErrorKind, Page, Podcast,
+    PodcastCategory, PodcastCategoryId, PodcastFee, PodcastId, PodcastRef, PodcastSubcategory,
+    PodcastSummary, Song, SongId, Thread, UserId, UserRef,
 };
 
+use super::albums::Kept;
 use super::catalogue::{self, mix, pick, picture};
 use super::talk;
 
@@ -34,7 +35,6 @@ struct Outline {
     pace: (i64, i64),
     minutes: u64,
     fee: PodcastFee,
-    subscribed: bool,
     finished: bool,
     text: &'static str,
     titles: &'static [&'static str],
@@ -50,11 +50,13 @@ const PLAIN: Outline = Outline {
     pace: (1, 7),
     minutes: 40,
     fee: PodcastFee::Free,
-    subscribed: false,
     finished: false,
     text: "",
     titles: &[""],
 };
+
+/// What the account subscribed to before the start, the latest first.
+pub const SUBSCRIBED: [u64; 8] = [1, 2, 3, 4, 5, 9, 10, 13];
 
 const BY_HAND: [Outline; 15] = [
     Outline {
@@ -63,7 +65,6 @@ const BY_HAND: [Outline; 15] = [
         part: "情感",
         count: 128,
         subscribers: 23_400,
-        subscribed: true,
         text: "两个下班很晚的人，在末班车上聊到终点站。\n每周四更新，偶尔迟到，从不缺席。欢迎把你在路上遇到的事写信告诉我们。",
         titles: &[
             "搬走的那天，邻居送来一盆薄荷",
@@ -85,7 +86,6 @@ const BY_HAND: [Outline; 15] = [
         subscribers: 9_120,
         pace: (1, 5),
         minutes: 52,
-        subscribed: true,
         text: "翻到唱片的另一面，听听没有被做成单曲的歌。",
         titles: &[
             "被剪掉的第四分钟",
@@ -105,7 +105,6 @@ const BY_HAND: [Outline; 15] = [
         subscribers: 186_000,
         pace: (1, 1),
         minutes: 24,
-        subscribed: true,
         text: "每天一张旧报纸，从广告栏里看从前的人怎么过日子。",
         titles: &[
             "寻狗启事背后的一桩案子",
@@ -124,7 +123,6 @@ const BY_HAND: [Outline; 15] = [
         part: "文学",
         count: 212,
         subscribers: 54_300,
-        subscribed: true,
         text: "一次只读一章，读不完也没关系。",
         titles: &[
             "第一章总是最难",
@@ -142,7 +140,6 @@ const BY_HAND: [Outline; 15] = [
         count: 47,
         subscribers: 3_870,
         pace: (1, 10),
-        subscribed: true,
         text: "贴着墙听一座城市的声音。",
         titles: &[
             "水泵房里的回声",
@@ -214,7 +211,6 @@ const BY_HAND: [Outline; 15] = [
         subscribers: 890_000,
         pace: (1, 1),
         minutes: 15,
-        subscribed: true,
         text: "不讲道理，只讲一点点故事。",
         titles: &[
             "一条很长很长的河",
@@ -235,7 +231,6 @@ const BY_HAND: [Outline; 15] = [
         pace: (2, 7),
         minutes: 12,
         fee: PodcastFee::Whole,
-        subscribed: true,
         text: "给三到八岁的小朋友，和陪他们睡觉的大朋友。",
         titles: &[
             "不肯刷牙的那一只",
@@ -286,7 +281,6 @@ const BY_HAND: [Outline; 15] = [
         count: 19,
         subscribers: 260,
         pace: (1, 11),
-        subscribed: true,
         text: "",
         titles: &[
             "给一只还没到家的猫起名字，结果全家人吵了整整一个星期，最后还是它自己选的",
@@ -392,23 +386,29 @@ const FILLER_TITLES: [&str; 6] = [
 
 /// What one asks about, and who asks.
 #[derive(Clone, Copy)]
-pub struct Asking {
+pub struct Asking<'a> {
     pub now: i64,
     pub is_member: bool,
     /// There is nothing of anything.
     pub is_empty: bool,
-    pub has_subscriptions: bool,
+    /// What the account subscribed to.
+    pub mine: &'a [PodcastId],
+    /// Something came out since one last looked.
+    pub news: bool,
 }
 
 type Answered<T> = Result<T, ErrorKind>;
 
-/// What was subscribed to and liked since the start.
+/// What was liked since the start.
 #[derive(Default)]
 pub struct Booth {
-    subscribed: HashMap<PodcastId, bool>,
     liked: HashMap<EpisodeId, bool>,
-    /// How often recommendations were asked for.
-    turns: usize,
+}
+
+impl Default for Kept<PodcastId> {
+    fn default() -> Self {
+        Self::new(SUBSCRIBED.into_iter().map(PodcastId))
+    }
 }
 
 fn by_hand(id: PodcastId) -> Option<&'static Outline> {
@@ -596,6 +596,48 @@ pub fn episode(id: EpisodeId, now: i64) -> Option<Episode> {
     Some(episode)
 }
 
+/// One of the podcasts made by hand.
+pub fn some_podcast(number: u64, now: i64) -> PodcastSummary {
+    let id = PodcastId(1 + number % BY_HAND.len() as u64);
+    summary(id, now).expect("it is one of them")
+}
+
+/// An episode of one of them.
+pub fn some_episode(number: u64, now: i64) -> Episode {
+    let dice = mix(number);
+    let podcast = PodcastId(1 + dice % 13);
+    let of_it = 1 + (dice >> 8) as u32 % count_of(podcast);
+    episode_at(podcast, of_it, now).expect("it is one of them")
+}
+
+/// Those nobody has subscribed to; other ones each turn, until there are no
+/// more.
+pub fn recommended(turn: u64, now: i64) -> Vec<PodcastSummary> {
+    const TURNS: [u64; 4] = [0, 1, 2, 2];
+    let turn = TURNS[turn as usize % TURNS.len()];
+    let mut ids: Vec<_> = everything()
+        .filter(|id| !SUBSCRIBED.contains(&id.0))
+        .collect();
+    ids.sort_by_key(|id| mix(id.0 + turn * 7_919));
+    let ids = ids.into_iter().take(12);
+    ids.filter_map(|id| summary(id, now)).collect()
+}
+
+/// Episodes with the songs heard in them.
+pub fn about_music(now: i64) -> Vec<Episode> {
+    let mut all: Vec<_> = [2, 12, 1]
+        .into_iter()
+        .flat_map(|id| listed(PodcastId(id), now).take(7))
+        .filter_map(|listed| episode(listed.id, now))
+        .filter(|episode| !episode.songs.is_empty())
+        .collect();
+    // Not every answer has the songs.
+    if let Some(last) = all.last_mut() {
+        last.songs.clear();
+    }
+    all
+}
+
 fn listed(podcast: PodcastId, now: i64) -> impl DoubleEndedIterator<Item = Episode> {
     (1..=count_of(podcast))
         .rev()
@@ -622,26 +664,33 @@ fn category_id(category: usize, part: Option<usize>) -> PodcastCategoryId {
     PodcastCategoryId(format!("{:04}", category * 100 + part).into())
 }
 
+/// As it is after something came out, if that is so.
+fn with_news(mut podcast: PodcastSummary, asking: Asking<'_>) -> PodcastSummary {
+    if asking.news && matches!(podcast.id.0, 1 | 3) {
+        podcast.episode_count += 2;
+        podcast.updated_at = podcast.updated_at.map(|at| at + 60_000);
+    }
+    podcast
+}
+
 impl Booth {
-    fn is_subscribed(&self, id: PodcastId, asking: Asking) -> bool {
-        let at_first = asking.has_subscriptions && by_hand(id).is_some_and(|it| it.subscribed);
-        self.subscribed.get(&id).copied().unwrap_or(at_first)
-    }
-
-    fn subscriptions(&self, asking: Asking) -> impl Iterator<Item = PodcastId> {
-        everything().filter(move |&id| !asking.is_empty && self.is_subscribed(id, asking))
-    }
-
-    fn summaries(ids: impl Iterator<Item = PodcastId>, asking: Asking) -> Vec<PodcastSummary> {
+    fn summaries(ids: impl Iterator<Item = PodcastId>, asking: Asking<'_>) -> Vec<PodcastSummary> {
         ids.filter_map(|id| summary(id, asking.now)).collect()
     }
 
-    pub fn mine(&self, asking: Asking) -> Answered<Vec<PodcastSummary>> {
-        Ok(Self::summaries(self.subscriptions(asking), asking))
+    fn subscriptions(asking: Asking<'_>) -> impl Iterator<Item = PodcastId> {
+        let mine = asking.mine.iter().copied();
+        mine.filter(move |_| !asking.is_empty)
     }
 
-    pub fn podcast(&self, id: PodcastId, asking: Asking) -> Answered<Podcast> {
-        let mut summary = summary(id, asking.now).ok_or(ErrorKind::NotFound)?;
+    pub fn mine(&self, asking: Asking<'_>) -> Answered<Vec<PodcastSummary>> {
+        let mine = Self::summaries(Self::subscriptions(asking), asking).into_iter();
+        Ok(mine.map(|podcast| with_news(podcast, asking)).collect())
+    }
+
+    pub fn podcast(&self, id: PodcastId, asking: Asking<'_>) -> Answered<Podcast> {
+        let summary = summary(id, asking.now).ok_or(ErrorKind::NotFound)?;
+        let mut summary = with_news(summary, asking);
         if asking.is_empty {
             summary.episode_count = 0;
             summary.updated_at = None;
@@ -649,7 +698,7 @@ impl Booth {
         Ok(Podcast {
             summary,
             host: Some(host(id)),
-            subscribed: self.is_subscribed(id, asking),
+            subscribed: asking.mine.contains(&id),
             bought: id.0 == 10,
             finished: by_hand(id).is_some_and(|outline| outline.finished),
             comment_count: Some(talk::count(Thread::Podcast(id)).0),
@@ -661,7 +710,7 @@ impl Booth {
         podcast: PodcastId,
         order: EpisodeOrder,
         from: Option<&Cursor>,
-        asking: Asking,
+        asking: Asking<'_>,
     ) -> Answered<Page<Episode>> {
         let all: Vec<_> = match order {
             _ if asking.is_empty => Vec::new(),
@@ -671,15 +720,9 @@ impl Booth {
         Ok(piece(all, from, PIECE))
     }
 
-    pub fn subscribe(&mut self, id: PodcastId, subscribed: bool) -> Answered<()> {
-        self.subscribed.insert(id, subscribed);
-        Ok(())
-    }
-
-    pub fn updates(&self, from: Option<&Cursor>, asking: Asking) -> Answered<Page<Episode>> {
+    pub fn updates(&self, from: Option<&Cursor>, asking: Asking<'_>) -> Answered<Page<Episode>> {
         const MOST: usize = 90;
-        let mut all: Vec<_> = self
-            .subscriptions(asking)
+        let mut all: Vec<_> = Self::subscriptions(asking)
             .flat_map(|id| listed(id, asking.now).take(MOST))
             .collect();
         all.sort_by_key(|episode| std::cmp::Reverse(episode.published_at));
@@ -687,14 +730,14 @@ impl Booth {
         Ok(piece(all, from, UPDATES))
     }
 
-    pub fn top_podcasts(&self, asking: Asking) -> Answered<Vec<PodcastSummary>> {
+    pub fn top_podcasts(&self, asking: Asking<'_>) -> Answered<Vec<PodcastSummary>> {
         let mut all = Self::summaries(everything().filter(|_| !asking.is_empty), asking);
         all.sort_by_key(|podcast| std::cmp::Reverse(podcast.subscriber_count));
         all.truncate(50);
         Ok(all)
     }
 
-    pub fn top_episodes(&self, asking: Asking) -> Answered<Vec<Episode>> {
+    pub fn top_episodes(&self, asking: Asking<'_>) -> Answered<Vec<Episode>> {
         let mut all: Vec<_> = (1..=BY_HAND.len() as u64)
             .filter(|_| !asking.is_empty)
             .flat_map(|id| listed(PodcastId(id), asking.now).take(6))
@@ -704,7 +747,12 @@ impl Booth {
         Ok(all)
     }
 
-    pub fn find(&self, podcast: PodcastId, words: &str, asking: Asking) -> Answered<Vec<Episode>> {
+    pub fn find(
+        &self,
+        podcast: PodcastId,
+        words: &str,
+        asking: Asking<'_>,
+    ) -> Answered<Vec<Episode>> {
         let words = words.to_lowercase();
         let has = |episode: &Episode| {
             let text = episode.description.as_deref().unwrap_or_default();
@@ -713,16 +761,16 @@ impl Booth {
         Ok(listed(podcast, asking.now).filter(has).take(50).collect())
     }
 
-    pub fn episode(&self, id: EpisodeId, asking: Asking) -> Answered<Episode> {
+    pub fn episode(&self, id: EpisodeId, asking: Asking<'_>) -> Answered<Episode> {
         episode(id, asking.now).ok_or(ErrorKind::NotFound)
     }
 
-    pub fn episodes(&self, ids: &[EpisodeId], asking: Asking) -> Answered<Vec<Episode>> {
+    pub fn episodes(&self, ids: &[EpisodeId], asking: Asking<'_>) -> Answered<Vec<Episode>> {
         let find = |id: &EpisodeId| episode(*id, asking.now);
         Ok(ids.iter().filter_map(find).collect())
     }
 
-    pub fn can_play(&self, id: EpisodeId, asking: Asking) -> Answered<bool> {
+    pub fn can_play(&self, id: EpisodeId, asking: Asking<'_>) -> Answered<bool> {
         let (podcast, number) = split(id);
         Ok(match mark(podcast, number) {
             Some(EpisodeMark::Paid) => false,
@@ -764,7 +812,7 @@ impl Booth {
         category: &PodcastCategoryId,
         part: Option<&PodcastCategoryId>,
         from: Option<&Cursor>,
-        asking: Asking,
+        asking: Asking<'_>,
     ) -> Answered<Page<PodcastSummary>> {
         let (index, name, parts) = (CATEGORIES.iter().enumerate())
             .map(|(index, (name, parts))| (index, *name, *parts))
@@ -779,40 +827,5 @@ impl Booth {
         };
         let all = Self::summaries(everything().filter(is_in), asking);
         Ok(piece(all, from, CARDS))
-    }
-
-    /// Other ones each time, until there are no more.
-    pub fn recommended(&mut self, asking: Asking) -> Option<HomeSection> {
-        const TURNS: [u64; 4] = [0, 1, 2, 2];
-        let turn = TURNS[self.turns % TURNS.len()];
-        self.turns += 1;
-        let mut ids: Vec<_> = everything()
-            .filter(|&id| !asking.is_empty && !self.is_subscribed(id, asking))
-            .collect();
-        ids.sort_by_key(|id| mix(id.0 + turn * 7_919));
-        ids.truncate(12);
-        (!ids.is_empty()).then(|| HomeSection {
-            title: "为你推荐".into(),
-            content: HomeContent::Podcasts(Self::summaries(ids.into_iter(), asking)),
-        })
-    }
-
-    pub fn about_music(&self, asking: Asking) -> Option<HomeSection> {
-        let ids = [2, 12, 1].map(PodcastId);
-        let mut all: Vec<_> = ids
-            .into_iter()
-            .filter(|_| !asking.is_empty)
-            .flat_map(|id| listed(id, asking.now).take(7))
-            .filter_map(|listed| episode(listed.id, asking.now))
-            .filter(|episode| !episode.songs.is_empty())
-            .collect();
-        // Not every answer has the songs.
-        if let Some(last) = all.last_mut() {
-            last.songs.clear();
-        }
-        (!all.is_empty()).then(|| HomeSection {
-            title: "聊音乐的节目".into(),
-            content: HomeContent::Episodes(all),
-        })
     }
 }

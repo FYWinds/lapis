@@ -71,6 +71,18 @@ impl Entry {
         }
     }
 
+    /// Something that is only known by its name.
+    fn named(pin: Pin, route: Route, icon: IconName, cx: &App) -> Option<Self> {
+        let name = services(cx).arrangement.read(cx).name(pin)?.clone();
+        Some(Self {
+            pin,
+            route,
+            icon,
+            name,
+            playlist: None,
+        })
+    }
+
     fn key(&self) -> ElementId {
         let (kind, number) = match self.pin {
             Pin::Home => ("home", 0),
@@ -135,10 +147,16 @@ fn entry(pin: Pin, cx: &App) -> Option<Entry> {
         Pin::Roam => Route::Roam,
         Pin::Charts => Route::Charts,
         Pin::Playlist(id) => {
-            let playlist = playlists(cx).iter().find(|playlist| playlist.id == id)?;
-            return Some(Entry::playlist(playlist));
+            let own = playlists(cx).iter().find(|playlist| playlist.id == id);
+            return match own {
+                Some(playlist) => Some(Entry::playlist(playlist)),
+                None => Entry::named(pin, Route::Playlist(id), IconName::ListMusic, cx),
+            };
         }
-        Pin::Chart(_) | Pin::Album(_) | Pin::Artist(_) | Pin::Podcast(_) => return None,
+        Pin::Chart(id) => return Entry::named(pin, Route::Playlist(id), IconName::Chart, cx),
+        Pin::Album(id) => return Entry::named(pin, Route::Album(id), IconName::Disc, cx),
+        Pin::Artist(id) => return Entry::named(pin, Route::Artist(id), IconName::MicVocal, cx),
+        Pin::Podcast(id) => return Entry::named(pin, Route::Podcast(id), IconName::Podcast, cx),
     };
     let (icon, name) = place(if pin == Pin::Liked {
         Route::Liked

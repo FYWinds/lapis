@@ -55,6 +55,8 @@ pub struct PageHeader {
     kind: LinkText,
     title: SharedString,
     owner: Option<Owner>,
+    /// Who else made it.
+    others: Option<LinkText>,
     made: Option<SharedString>,
     introduction: Option<SharedString>,
     facts: Vec<SharedString>,
@@ -82,6 +84,7 @@ impl PageHeader {
             kind: LinkText::new("kind"),
             title: title.into(),
             owner: None,
+            others: None,
             made: None,
             introduction: None,
             facts: Vec::new(),
@@ -136,6 +139,12 @@ impl PageHeader {
             avatar,
             open: Some(Box::new(open)),
         });
+        self
+    }
+
+    /// After the owner: whoever else made it, each with a link of their own.
+    pub fn others(mut self, others: LinkText) -> Self {
+        self.others = (!others.is_empty()).then_some(others);
         self
     }
 
@@ -416,6 +425,20 @@ impl RenderOnce for PageHeader {
                         })
                         .child(avatar)
                         .child(div().min_w_0().truncate().child(owner.name))
+                }))
+                .children(self.others.map(|others| {
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .gap(px(10.))
+                        .child(div().opacity(0.6).child("/"))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(theme.text_secondary)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(others),
+                        )
                 }))
                 .children(self.made.map(|made| div().flex_none().child(made)))
         });
