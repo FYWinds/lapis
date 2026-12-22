@@ -142,8 +142,10 @@ fn a_saved_queue_waits_paused_where_it_was() {
     let songs = [1, 2].map(|id| SongId(id).into());
     let _ = queue.play(songs, Some(1), source());
     let rig = Setup {
-        queue,
-        from: Duration::from_secs(1),
+        queue: Paused {
+            queue: queue.into(),
+            at: Duration::from_secs(1),
+        },
         ..Setup::default()
     }
     .start();
@@ -179,7 +181,7 @@ fn changing_what_comes_next_drops_what_was_loaded_for_it() {
     rig.until_next_is(3);
     rig.player.clear(Section::List);
     assert_eq!(rig.player.shared.core().next_in_engine(), None);
-    rig.player.play_last([SongId(4).into()], source());
+    rig.player.play_next([SongId(4).into()], source());
     rig.until_next_is(4);
     rig.desk.allow(Duration::from_secs(60));
     rig.until_state(PlayState::Paused);
@@ -230,6 +232,19 @@ fn a_blocked_song_is_passed_over_as_soon_as_that_is_known() {
     let refused = rig.player.play(list, Some(1), source());
     assert_eq!(refused, Err(Refused::Blocked(Block::NoCopyright)));
     assert_eq!(rig.song(), 1);
+}
+
+#[test]
+fn nobody_is_told_when_nothing_is_new() {
+    let rig = Rig::with_songs(1..=2);
+    rig.play(1..=2);
+    rig.until_next_is(2);
+    rig.player.learn([&details(1, 0), &details(2, 0)]);
+    let queue = rig.player.snapshot().queue;
+    let mut watch = rig.player.watch();
+    rig.player.learn([&details(1, 0), &details(3, 0)]);
+    assert!(Arc::ptr_eq(&queue, &rig.player.snapshot().queue));
+    assert_eq!(block_on(future::poll_once(watch.changed())), None);
 }
 
 #[test]
@@ -487,8 +502,7 @@ fn each_account_has_its_own_queue() {
     assert!(left.at >= Duration::from_millis(500), "{:?}", left.at);
     rig.play([3]);
     rig.until_playing();
-    let queue = Queue::clone(&left.queue);
-    let other = rig.player.switch_account(None, queue, left.at);
+    let other = rig.player.switch_account(None, left.clone());
     assert_eq!(number(other.queue.current().unwrap().track), 3);
     let snapshot = rig.player.snapshot();
     assert_eq!((snapshot.state, rig.song()), (PlayState::Paused, 1));

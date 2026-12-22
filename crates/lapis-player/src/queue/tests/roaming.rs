@@ -179,23 +179,24 @@ fn a_dislike_leads_on_and_can_be_undone() {
     let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=9), 0);
     assert_eq!(queue.dislike(1000, |_| false), play(2));
-    assert_eq!(queue.undo_dislike(), play(1));
-    assert_eq!(queue.undo_dislike(), Step::Stay);
+    assert_eq!(queue.undo_dislike(song(1)), play(1));
+    assert_eq!(queue.undo_dislike(song(1)), Step::Stay);
     assert_eq!(queue.next(2000), play(2));
 
     // Undone while more songs are on their way: they are not waited for.
     let mut queue = roaming();
     assert_eq!(queue.dislike(0, |_| false), restock(2));
-    assert_eq!(queue.undo_dislike(), play(1));
+    assert_eq!(queue.undo_dislike(song(1)), play(1));
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
     assert_eq!(now(&queue), 1);
 
     // Along with others by an artist one does not want to hear, but not with
     // what the user put in.
-    let _ = queue.play_last(candidates([7]), playlist(1));
+    let _ = queue.play_next(candidates([7]), playlist(1));
     let goes = |track| [song(1), song(2), song(4), song(5), song(7)].contains(&track);
-    assert_eq!(queue.dislike(1000, goes), play(3));
-    assert_eq!(queue.next(2000), restock(6));
+    assert_eq!(queue.dislike(1000, goes), play(7));
+    assert_eq!(queue.next(2000), restock(3));
+    assert_eq!(queue.next(3000), Step::Stay, "it waits");
 }
 
 #[test]
@@ -218,7 +219,7 @@ fn roaming_goes_on_where_it_was_left() {
 fn songs_like_others_take_the_place_of_what_would_have_come() {
     let like = |id| vec![SongId(id)];
     let mut queue = roaming();
-    let _ = queue.play_last(candidates([70]), playlist(1));
+    let _ = queue.play_next(candidates([70]), playlist(1));
     assert_eq!(queue.start_roam(vec![]), Step::Stay);
     // The current song plays on, and what the user put in stays.
     assert_eq!(queue.start_roam(like(90)), Step::Restock(None));
@@ -285,14 +286,4 @@ fn old_choices_of_the_service_expire() {
     queue.expire_roam(3 * HOUR);
     assert_eq!(queue.roam().current(), None);
     assert!(queue.roam().repeats() && !queue.roam().has_begun());
-}
-
-#[test]
-fn a_change_of_account_leaves_nothing_but_the_mode() {
-    let mut queue = roaming();
-    queue.set_mode(PlayMode::Shuffle);
-    queue.reset();
-    assert_eq!((queue.current(), queue.is_roaming()), (None, false));
-    assert_eq!(queue.roam().current(), None);
-    assert_eq!(queue.mode(), PlayMode::Shuffle);
 }

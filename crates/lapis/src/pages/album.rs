@@ -386,7 +386,7 @@ impl AlbumPage {
             return;
         };
         match self.saved {
-            Saved::All => navigator::go(Route::Local, cx),
+            Saved::All => navigator::go(Route::Downloads, cx),
             Saved::Part(_) => {}
             Saved::No if album.bought == Some(false) => {
                 let refused = Toast::new("买了这张专辑才能下载").icon(IconName::Lock);

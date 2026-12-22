@@ -218,22 +218,16 @@ impl Lineup {
         }
     }
 
-    /// Puts tracks right behind the current one, or at the end. Ones that are
-    /// already in the list move. The current track must not be among them.
-    pub fn add(&mut self, tracks: Vec<(Track, Note)>, next: bool, order: Order) {
+    /// Puts tracks right behind the current one. Ones that are already in the
+    /// list move. The current track must not be among them.
+    pub fn add(&mut self, tracks: Vec<(Track, Note)>, order: Order) {
         let moved: HashSet<_> = tracks.iter().map(|(track, _)| *track).collect();
         self.take_out(&moved);
         let new = tracks.iter().map(|(track, _)| *track);
-        let end = self.list.len();
-        let behind = self.next.unwrap_or(self.at + 1);
-        let at = if next { behind.min(end) } else { end };
+        let at = self.next.unwrap_or(self.at + 1).min(self.list.len());
         self.list.splice(at..at, new.clone());
         if order == Order::Shuffle {
-            if next {
-                new.rev().for_each(|track| self.rest.push_front(track));
-            } else {
-                self.rest.extend(new);
-            }
+            new.rev().for_each(|track| self.rest.push_front(track));
         }
         self.notes.extend(tracks);
     }

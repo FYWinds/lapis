@@ -37,8 +37,6 @@ pub struct Roam {
     asked_again: bool,
     #[serde(skip)]
     pressed_at: Option<i64>,
-    #[serde(skip)]
-    disliked: Option<Track>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +45,9 @@ pub(super) struct Stopover {
     pub alg: Option<Arc<str>>,
     /// Set on what the user put in between.
     pub source: Option<Arc<Source>>,
+    /// It does not come up again, not even after going back to one before it.
+    #[serde(skip)]
+    pub disliked: bool,
 }
 
 /// What happens when more songs arrive.
@@ -130,7 +131,8 @@ impl Roam {
     }
 
     fn next_at(&self, blocked: &Blocked) -> Option<usize> {
-        (self.at + 1..self.songs.len()).find(|at| !blocked.contains_key(&self.songs[*at].track))
+        let comes = |song: &Stopover| !song.disliked && !blocked.contains_key(&song.track);
+        (self.at + 1..self.songs.len()).find(|at| comes(&self.songs[*at]))
     }
 
     /// Whether a press counts, and if so the next one is measured from it.
@@ -243,27 +245,32 @@ impl Roam {
     pub(super) fn dislike(&mut self, goes: impl Fn(Track) -> bool) {
         // It stays in the list, behind: were it gone, it could be taken in
         // again with the next answer.
-        self.disliked = self.track();
+        if let Some(current) = self.songs.get_mut(self.at) {
+            current.disliked = true;
+        }
         let ahead = self.songs.split_off((self.at + 1).min(self.songs.len()));
         let stays = |song: &Stopover| song.source.is_some() || !goes(song.track);
         self.songs.extend(ahead.into_iter().filter(stays));
     }
 
-    /// Goes back to the song disliked last.
-    pub(super) fn undo_dislike(&mut self) -> Option<Track> {
-        let track = self.disliked.take()?;
-        let at = self.tracks().position(|other| other == track)?;
-        self.at = at;
-        self.waiting = None;
-        Some(track)
+    /// Lets a disliked song come up again. Tells where it is; `None` if it is
+    /// not there any more, or was not disliked.
+    pub(super) fn undo_dislike(&mut self, track: Track) -> Option<usize> {
+        let mut songs = self.songs.iter_mut();
+        songs.position(|song| song.track == track && mem::take(&mut song.disliked))
     }
 
-    /// The current track must not be among them.
-    pub(super) fn add(&mut self, songs: Vec<Stopover>, next: bool) {
+    /// Goes back to one of the songs that were kept, without waiting for more.
+    pub(super) fn go_back(&mut self, at: usize) {
+        self.at = at;
+        self.waiting = None;
+    }
+
+    /// Puts songs right behind the current one, which must not be among them.
+    pub(super) fn add(&mut self, songs: Vec<Stopover>) {
         let moved: HashSet<_> = songs.iter().map(|song| song.track).collect();
         self.take_out(&moved);
-        let end = self.songs.len();
-        let at = if next { (self.at + 1).min(end) } else { end };
+        let at = (self.at + 1).min(self.songs.len());
         self.songs.splice(at..at, songs);
     }
 

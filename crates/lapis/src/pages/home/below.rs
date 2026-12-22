@@ -525,7 +525,7 @@ impl Below {
             .collect();
         let latest = (!rows.is_empty()).then(|| {
             Section::new("downloads", "最近下载")
-                .more("查看全部", |_, cx| navigator::go(Route::Local, cx))
+                .more("查看全部", |_, cx| navigator::go(Route::Downloads, cx))
                 .child(songs_in(columns, rows))
                 .into_any_element()
         });
