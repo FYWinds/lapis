@@ -13,7 +13,8 @@ use gpui_base::transition;
 use crate::Spinner;
 use crate::press::{Manner, Under};
 use crate::rim::ProgressRim;
-use crate::seek_bar::{Dragged, Naming, Progress, SeekBar, SeekLine};
+use crate::scrub::{Dragged, Naming, SeekHandler};
+use crate::seek_bar::{Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
@@ -27,7 +28,6 @@ static VOLUME: ComponentMeta = component_meta!("VolumeButton");
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
-type SeekHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 type SwitchHandler = Rc<dyn Fn(&mut Window, &mut App) -> SharedString>;
 type MuteHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 

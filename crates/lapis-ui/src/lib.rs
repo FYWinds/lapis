@@ -67,6 +67,7 @@ mod room;
 mod rows;
 mod scrim;
 mod scroll;
+mod scrub;
 mod section;
 mod seek_bar;
 mod segmented;
