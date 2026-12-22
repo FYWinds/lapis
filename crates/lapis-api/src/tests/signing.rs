@@ -225,7 +225,9 @@ fn another_signer_takes_over_at_once() {
     let mut watch = bench.api.watch_signing();
     let signer = PretendSigner::start();
     let set = |config| block_on(bench.api.set_signer(config)).expect("a status");
-    set(signer.config());
+    let mut pasted = signer.config();
+    pasted.server.as_mut().expect("a server").token = "token\n".to_owned();
+    set(pasted);
     assert!(block_on(Box::pin(watch.changed())));
     let songs = || block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     let is_signed = || {

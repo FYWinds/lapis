@@ -331,12 +331,12 @@ impl Remote {
                 "a server on another machine has to be reached over https",
             ));
         }
+        // Pasted, it often comes with a line break.
+        let token = server.token.trim();
         let mut token =
-            HeaderValue::from_str(&format!("{TOKEN_SCHEME}{}", server.token)).map_err(|_| {
-                SignError {
-                    text: "the token has characters a header cannot carry".to_owned(),
-                    code: Some(ErrorCode::Unauthorized),
-                }
+            HeaderValue::from_str(&format!("{TOKEN_SCHEME}{token}")).map_err(|_| SignError {
+                text: "the token has characters a header cannot carry".to_owned(),
+                code: Some(ErrorCode::Unauthorized),
             })?;
         token.set_sensitive(true);
         let mut headers = HeaderMap::new();
