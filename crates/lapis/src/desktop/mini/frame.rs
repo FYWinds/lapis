@@ -6,6 +6,7 @@
 //! can grow without the window being touched.
 
 use lapis_store::settings::{MiniView, Remembered};
+use lapis_ui::motion::mix;
 use windows::Win32::Foundation::{POINT, RECT};
 
 use super::super::window::{Edges, kept_within, size_of_rect};
@@ -106,10 +107,6 @@ pub struct Frame {
     pub size: Size,
     pub radius: f32,
     pub cover: Square,
-}
-
-fn mix(from: f32, to: f32, part: f32) -> f32 {
-    from + (to - from) * part
 }
 
 impl Frame {

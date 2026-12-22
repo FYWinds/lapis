@@ -22,7 +22,7 @@ use lapis_model::{
     DislikeReason, Error, FileId, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
 };
 
-use self::core::Core;
+use self::core::{Core, Reporter};
 use crate::{
     CacheConfig, Listener, LocalFiles, Stream,
     cache::Cache,
@@ -44,6 +44,23 @@ pub struct Heard {
     pub listened: Duration,
     /// Of the whole track. Zero when unknown.
     pub duration: Duration,
+}
+
+/// How the window of the program is, for the reports of what was played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub focused: bool,
+    /// The small one has taken its place.
+    pub mini: bool,
+}
+
+impl Default for Window {
+    fn default() -> Self {
+        Self {
+            focused: true,
+            mini: false,
+        }
+    }
 }
 
 pub struct Config {
@@ -253,7 +270,7 @@ impl Shared {
         let (result, changed, heard) = {
             let mut core = self.core();
             let result = work(&mut core);
-            (result, core.settle(), core.take_heard())
+            (result, core.settle(), core.reporter.take_heard())
         };
         if let Some(on_heard) = &self.on_heard {
             heard.into_iter().for_each(on_heard);
@@ -327,7 +344,7 @@ impl Player {
                 config.listener,
                 config.queue,
                 config.settings,
-                (reports, unreported),
+                Reporter::new(clock.clone(), reports, unreported),
             )),
             on_heard: config.on_heard,
             signal: Signal::new(),
@@ -473,6 +490,12 @@ impl Player {
         self.shared.update(|core| core.learn(files));
     }
 
+    /// To be called when something was downloaded, or a download is gone: that
+    /// decides about songs the service does not give.
+    pub fn downloads_changed(&self) {
+        self.shared.update(Core::downloads_changed);
+    }
+
     /// Where a track starts from now on, for episodes that were not heard to
     /// their end; `None` for the beginning. Also counts when the queue comes to
     /// the track by itself, but moves nothing that plays already. It is up to
@@ -533,10 +556,9 @@ impl Player {
         self.shared.core().picked_song(song)
     }
 
-    /// How the window is, for the reports of what was played: whether it has
-    /// the focus, and whether the small one has taken its place.
-    pub fn set_window(&self, focused: bool, mini: bool) {
-        self.shared.update(|core| core.set_window(focused, mini));
+    /// To be called whenever that changes.
+    pub fn set_window(&self, window: Window) {
+        self.shared.update(|core| core.reporter.window = window);
     }
 
     /// Puts what plays aside for another account, or nobody, and gets out what

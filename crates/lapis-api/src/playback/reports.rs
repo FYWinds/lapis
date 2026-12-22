@@ -4,7 +4,6 @@
 //! as one file, together with the files that did not arrive before.
 
 use std::{
-    borrow::Cow,
     collections::BTreeMap,
     io::{self, Read},
     mem,
@@ -31,13 +30,13 @@ use tokio::{
 };
 
 use super::{
-    line::{Context, line, with_fee},
+    line::{Context, line},
     ncbl::{self, Secrets},
 };
 use crate::{
     client::{Client, Engine},
-    cookies,
-    known::Terms,
+    cookies, crypto,
+    known::{Known, Terms},
     params::Params,
     records::json::{Code, List, loose},
     refusal, store,
@@ -118,9 +117,27 @@ struct Report {
     /// Who listened, if anybody was signed in. It goes out as theirs or not at
     /// all.
     owner: Option<UserId>,
-    line: String,
-    /// Set when the line lacks what has to be paid for the song.
-    song: Option<SongId>,
+    play: PlayReport,
+    context: Context,
+    /// Missing for a song of which they are not known yet.
+    terms: Option<Terms>,
+}
+
+impl Report {
+    /// The song whose terms are missing.
+    fn unpriced(&self) -> Option<SongId> {
+        match (self.terms, self.play.track) {
+            (None, Track::Song(song)) => Some(song),
+            _ => None,
+        }
+    }
+
+    /// The latest word on the terms counts when there was none at the time.
+    fn line(&self, known: &Known) -> Result<String> {
+        let later = || known.songs.get(&self.unpriced()?)?.terms;
+        let terms = self.terms.or_else(later).unwrap_or_default();
+        line(&self.play, &self.context, terms)
+    }
 }
 
 /// Reports that go out together, the same ones each time.
@@ -159,18 +176,14 @@ impl Journal {
     }
 
     /// Puts what is new into files.
-    fn pack(
-        &mut self,
-        owner: Option<UserId>,
-        mut name: impl FnMut() -> Result<String>,
-    ) -> Result<()> {
+    fn pack(&mut self, owner: Option<UserId>, mut name: impl FnMut() -> String) {
         let (own, others) = mem::take(&mut self.fresh)
             .into_iter()
             .partition::<Vec<_>, _>(|report| report.owner == owner);
         self.fresh = others;
         for reports in own.chunks(REPORTS_PER_FILE) {
             self.files.push(File {
-                name: name()?,
+                name: name(),
                 first: self.next,
                 refusals: 0,
                 owner,
@@ -178,7 +191,6 @@ impl Journal {
             });
             self.next = self.next.wrapping_add(reports.len() as u32);
         }
-        Ok(())
     }
 
     fn settle(&mut self, sent: &[File], taken: &[String]) {
@@ -208,6 +220,11 @@ impl Reports {
             desk: Mutex::default(),
             news: Notify::new(),
         }
+    }
+
+    /// Somebody else is signed in, who may have left some.
+    pub fn look_again(&self) {
+        self.news.notify_one();
     }
 
     fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -305,50 +322,48 @@ impl Client {
     }
 
     /// Writes a report down. It goes out by itself.
-    pub fn report(self: &Arc<Self>, report: &PlayReport) -> Result<()> {
+    pub fn report(self: &Arc<Self>, play: PlayReport) -> Result<()> {
         let reports = &self.reports;
         if !reports.is_on() {
             return Ok(());
         }
-        let song = match report.track {
+        let song = match play.track {
             Track::Song(song) => Some(song),
             _ => None,
         };
-        let (owner, context) = {
+        let entry = {
             let state = self.state();
             let account = state.account();
             let known = song.and_then(|song| state.known.songs.get(&song));
-            let terms = match song {
-                Some(_) => known.and_then(|song| song.terms),
-                // Paying for the others works in another way.
-                None => Some(Terms::default()),
-            };
-            let context = Context {
-                at: cookies::now() / 1000,
-                membership: account.map_or(Membership::None, |account| account.membership),
-                liked: state.known.liked_list().flatten(),
-                terms,
-                quality: match known.and_then(|song| song.asked) {
-                    Some(asked) if report.quality == Quality::Lossless => asked,
-                    _ => report.quality,
+            let entry = Report {
+                owner: account.map(|account| account.user.id),
+                context: Context {
+                    at: cookies::now() / 1000,
+                    membership: account.map_or(Membership::None, |account| account.membership),
+                    liked: state.known.liked_list().flatten(),
+                    quality: match known.and_then(|song| song.asked) {
+                        Some(asked) if play.quality == Quality::Lossless => asked,
+                        _ => play.quality,
+                    },
                 },
+                terms: match song {
+                    Some(_) => known.and_then(|song| song.terms),
+                    // Paying for the others works in another way.
+                    None => Some(Terms::default()),
+                },
+                play,
             };
-            (account.map(|account| account.user.id), context)
+            if entry.line(&state.known)?.len() > REPORT_LENGTH {
+                return Err(unsent(ErrorKind::Protocol, "a report is too long"));
+            }
+            entry
         };
-        let line = line(report, &context)?;
-        if line.len() > REPORT_LENGTH {
-            return Err(unsent(ErrorKind::Protocol, "a report is too long"));
-        }
 
         let mut desk = reports.desk();
         if desk.sender.is_none() {
             return Ok(());
         }
-        desk.journal.fresh.push(Report {
-            owner,
-            line,
-            song: song.filter(|_| context.terms.is_none()),
-        });
+        desk.journal.fresh.push(entry);
         desk.journal.drop_oldest();
         reports.news.notify_one();
         reports.save(&desk.journal)
@@ -427,7 +442,7 @@ impl Client {
             journal.pack(owner, || {
                 *files += 1;
                 file_name(*files)
-            })?;
+            });
             // The numbers must not be given out again.
             reports.save(journal)?;
             let own = journal.files.iter().filter(|file| file.owner == owner);
@@ -474,16 +489,11 @@ impl Client {
     async fn learn_fees(self: &Arc<Self>, files: &[File]) {
         let wanted: Vec<SongId> = {
             let state = self.state();
-            let songs = files.iter().flat_map(|file| &file.reports);
-            songs
-                .filter_map(|report| report.song)
-                .filter(|song| {
-                    state
-                        .known
-                        .songs
-                        .get(song)
-                        .is_none_or(|song| song.terms.is_none())
-                })
+            let reports = files.iter().flat_map(|file| &file.reports);
+            let songs = &state.known.songs;
+            reports
+                .filter_map(Report::unpriced)
+                .filter(|song| songs.get(song).is_none_or(|known| known.terms.is_none()))
                 .collect()
         };
         if !wanted.is_empty()
@@ -497,16 +507,13 @@ impl Client {
         let cookies = jar.json();
         let mut body = Vec::new();
         for file in files {
-            let lines: Vec<Cow<'_, str>> = {
+            let lines: Vec<String> = {
                 let state = self.state();
-                let terms = |song| state.known.songs.get(&song).and_then(|song| song.terms);
-                file.reports
-                    .iter()
-                    .map(|report| with_fee(&report.line, report.song.and_then(terms)))
-                    .collect()
+                let lines = file.reports.iter().map(|report| report.line(&state.known));
+                lines.collect::<Result<_>>()?
             };
-            let sealed = ncbl::compress(lines.iter().map(|line| &**line))
-                .and_then(|blocks| ncbl::file(&Secrets::random()?, &cookies, file.first, blocks))
+            let sealed = ncbl::compress(lines.iter().map(String::as_str))
+                .and_then(|blocks| ncbl::file(&Secrets::random(), &cookies, file.first, blocks))
                 .map_err(|error| not_kept(&error))?;
             let head = format!(
                 "--{BOUNDARY}\r\nContent-Disposition: form-data;name=\"file\";filename=\"{}\"\r\n\r\n",
@@ -541,11 +548,9 @@ impl Client {
 
 /// The same every time only for one device and one process; the random number
 /// tells the others apart.
-fn file_name(count: u32) -> Result<String> {
-    let mut random = [0; 4];
-    getrandom::fill(&mut random).map_err(|error| not_kept(&io::Error::other(error)))?;
-    let random = u32::from_le_bytes(random);
-    Ok(format!("op_{}_{count}_{random}", process::id()))
+fn file_name(count: u32) -> String {
+    let random = u32::from_le_bytes(crypto::random());
+    format!("op_{}_{count}_{random}", process::id())
 }
 
 /// The cookies of a request, sorted. Files repeat those they are sent with.

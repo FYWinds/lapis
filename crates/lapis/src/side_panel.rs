@@ -21,7 +21,7 @@ use crate::episode_view::{self, EpisodeView};
 use crate::lyrics::{self, CurrentLyrics, FocusPoint, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
 use crate::playback::{Playback, Turned};
-use crate::player::{self, From};
+use crate::player::{self, Door};
 use crate::queue_pane::QueuePane;
 use crate::services::services;
 use crate::{artwork, track_menu};
@@ -286,7 +286,7 @@ impl SidePanel {
                     .icon_size(px(15.))
                     .tooltip("放大")
                     .act(|_, cx| {
-                        player::open(From::Panel, cx);
+                        player::open(Door::Panel, cx);
                         None
                     }),
             )

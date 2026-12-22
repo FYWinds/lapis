@@ -3,24 +3,24 @@ use super::*;
 /// Roaming at the first of 1, 2, 3.
 fn roaming() -> Queue {
     let mut queue = Queue::new(1);
-    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock);
     assert_eq!(queue.restock(picks(1..=3), 0), play(1));
     queue
 }
 
 fn restock(id: u64) -> Step {
-    Step::Restock(Some(song(id)))
+    Step::PlayAndRestock(song(id))
 }
 
 #[test]
 fn a_list_goes_on_until_the_first_songs_are_there() {
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
-    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock);
     assert_eq!((queue.is_roaming(), queue.next(0)), (false, play(2)));
     assert_eq!(queue.restock(None, 0), Step::Stay);
     assert_eq!((queue.is_roaming(), now(&queue)), (false, 2));
 
-    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock);
     assert_eq!(queue.restock(picks(11..=13), 0), play(11));
     assert!(queue.is_roaming());
     assert_eq!(queue.source(), None);
@@ -64,10 +64,10 @@ fn more_songs_are_asked_for_at_every_second_of_three() {
     let mut asked = Vec::new();
     for index in 1..=9 {
         match queue.next(index * 1000) {
-            Step::Restock(track) => {
+            Step::PlayAndRestock(track) => {
                 asked.push(index);
                 assert!(queue.roam().is_waiting());
-                assert_eq!(track, Some(song(index as u64 + 1)));
+                assert_eq!(track, song(index as u64 + 1));
                 let from = queue.roam.songs.last().unwrap().track;
                 let answer = picks(id(from) + 1..=id(from) + 3);
                 assert_eq!(queue.restock(answer, 0), Step::Stay);
@@ -103,7 +103,7 @@ fn songs_it_has_already_keep_their_place() {
 fn a_short_answer_is_followed_by_one_more_question() {
     let mut queue = Queue::new(1);
     let _ = queue.start_roam(vec![]);
-    assert_eq!(queue.restock(picks([1]), 0), Step::Restock(None));
+    assert_eq!(queue.restock(picks([1]), 0), Step::Restock);
     assert!(!queue.is_roaming());
     assert_eq!(queue.restock(picks([2]), 0), play(1));
 }
@@ -134,9 +134,9 @@ fn without_more_songs_the_ones_there_play_to_the_end() {
     assert_eq!(queue.finished(), restock(3));
     assert_eq!(queue.restock(None, 0), Step::Stay);
     // No song to show in its place yet.
-    assert_eq!((queue.finished(), now(&queue)), (Step::Restock(None), 3));
-    assert_eq!(queue.restock(None, 0), Step::Stop(Stop::End));
-    assert_eq!(queue.next(0), Step::Restock(None));
+    assert_eq!((queue.finished(), now(&queue)), (Step::RunDry, 3));
+    assert_eq!(queue.restock(None, 0), Step::Stop);
+    assert_eq!(queue.next(0), Step::RunDry);
     assert_eq!(queue.restock(picks(4..=6), 0), play(4));
 }
 
@@ -170,7 +170,7 @@ fn failures_in_a_row_end_roaming_too() {
     let mut queue = roaming();
     assert_eq!(queue.failed(), restock(2));
     assert_eq!(queue.failed(), restock(3));
-    assert_eq!(queue.failed(), Step::Stop(Stop::Failures));
+    assert_eq!(queue.failed(), Step::Stop);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn songs_like_others_take_the_place_of_what_would_have_come() {
     let _ = queue.play_next(candidates([70]), playlist(1));
     assert_eq!(queue.start_roam(vec![]), Step::Stay);
     // The current song plays on, and what the user put in stays.
-    assert_eq!(queue.start_roam(like(90)), Step::Restock(None));
+    assert_eq!(queue.start_roam(like(90)), Step::Restock);
     assert!(!queue.roam().is_exhausted());
     assert_eq!((now(&queue), queue.following()), (1, Some(song(70))));
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
@@ -235,7 +235,7 @@ fn songs_like_others_take_the_place_of_what_would_have_come() {
     assert_eq!(queue.start_roam(like(90)), play(1));
     let _ = queue.play(candidates([50]), None, playlist(1));
     assert!(queue.prepare_roam(vec![]));
-    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock);
     assert_eq!((queue.is_roaming(), now(&queue)), (false, 50));
     assert_eq!(queue.restock(picks(7..=9), 0), play(7));
 }
@@ -267,7 +267,7 @@ fn a_song_can_be_put_in_between() {
 fn dropping_what_comes_keeps_the_current_song() {
     let mut queue = roaming();
     queue.clear(Section::List);
-    assert_eq!((now(&queue), queue.next(0)), (1, Step::Restock(None)));
+    assert_eq!((now(&queue), queue.next(0)), (1, Step::RunDry));
     assert_eq!(queue.restock(picks(21..=23), 0), play(21));
 }
 

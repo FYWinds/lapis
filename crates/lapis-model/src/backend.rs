@@ -14,8 +14,13 @@ pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T>> + Send + 'static>>;
 /// This is the sum of its parts, so whatever implements them all is one. Who
 /// needs only a part asks for that: the player gets by with [`Playback`].
 ///
-/// Dropping an answer gives up on it, but a change that was already sent may
-/// still happen. A method grows here only together with the page that needs it.
+/// A method grows here only together with the page that needs it.
+///
+/// # Dropping an answer
+///
+/// gives up on what was asked. A change is not given up: once a method that
+/// changes something was called it is carried out, whether or not anybody
+/// waits for the answer.
 ///
 /// # Changing something
 ///
