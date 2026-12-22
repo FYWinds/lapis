@@ -109,6 +109,12 @@ fn unusual() -> Settings {
             user: Some("me".into()),
             password: Secret::new("a\"b\\c"),
         },
+        service: Service {
+            compress: false,
+            small_pictures: false,
+            keep_playlists: false,
+            trust_recent: false,
+        },
         privacy: Privacy {
             report_plays: false,
             random_device: true,

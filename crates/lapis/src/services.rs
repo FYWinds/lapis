@@ -201,6 +201,11 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
 
+/// Whether what was asked for a short time ago need not be asked for again.
+pub fn trusts_recent(cx: &App) -> bool {
+    services(cx).settings.read(cx).service.trust_recent
+}
+
 /// For closing it once the interface is gone. `None` if it never came to run.
 pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     let services = cx.try_global::<Services>()?;

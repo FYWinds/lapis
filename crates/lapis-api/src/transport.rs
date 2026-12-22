@@ -5,7 +5,10 @@ use std::{
     borrow::Cow,
     fmt::{Display, Write},
     io,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -211,13 +214,14 @@ pub struct Transport {
     /// Made up when a page of the service's own client opens; once per run here.
     visit: String,
     exit: Mutex<Exit>,
+    compress: AtomicBool,
     turns: Turns,
     #[cfg(feature = "probe")]
     pub care: crate::probe::Care,
 }
 
 impl Transport {
-    pub fn new(proxy: Proxy, tuning: &Tuning) -> io::Result<Self> {
+    pub fn new(proxy: Proxy, compress: bool, tuning: &Tuning) -> io::Result<Self> {
         let letters: String = crypto::random::<6>()
             .iter()
             .map(|byte| char::from(b'a' + byte % 26))
@@ -226,6 +230,7 @@ impl Transport {
             osver: lapis_device::os_version(),
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
             exit: Mutex::new(Exit::new(proxy, tuning)?),
+            compress: AtomicBool::new(compress),
             turns: Turns::default(),
             #[cfg(feature = "probe")]
             care: Default::default(),
@@ -566,7 +571,20 @@ impl Client {
                 );
             }
         }
+        if self.transport.compress.load(Ordering::Relaxed) {
+            // Compressed before it is encrypted. The usual header for this only
+            // compresses what is encrypted, which does little.
+            headers.insert(
+                HeaderName::from_static("x-aeapi"),
+                HeaderValue::from_static("true"),
+            );
+        }
         Ok(headers)
+    }
+
+    /// From the next request on.
+    pub fn set_compress(&self, compress: bool) {
+        self.transport.compress.store(compress, Ordering::Relaxed);
     }
 
     /// The cookies kept here, unless `epoch` is over or they are for another

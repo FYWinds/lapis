@@ -281,6 +281,7 @@ impl Engine {
                             tell(Notice::BadProxy);
                             settings::nowhere()
                         }),
+                        compress: settings.service.compress,
                         data_dir: dir.clone(),
                         signer: settings::signer(&settings.signing),
                         upkeep: Upkeep::default(),
@@ -292,6 +293,7 @@ impl Engine {
                 Pictures::new(kept_pictures, pictures_limit, &settings.proxy).map_err(failed)?
             }
         };
+        pictures.set_small(settings.service.small_pictures);
         let account = backend.account().await?;
         let profile = store.profile(account.as_ref().map(|account| account.user.id));
         if let Err(error) = backend.set_reporting(settings.privacy.report_plays).await {

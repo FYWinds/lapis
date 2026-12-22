@@ -75,6 +75,7 @@ settings! {
     shortcuts: Shortcuts,
     system: System,
     proxy: Proxy,
+    service: Service,
     privacy: Privacy,
     signing: Signing,
     remembered: Remembered,
@@ -485,6 +486,22 @@ choice! {
         /// Goes on in the notification area.
         Hide = "hide",
         Quit = "quit",
+    }
+}
+
+group! {
+    /// How the service is asked where its own client does it in another way.
+    /// Without any of these it is asked the same way.
+    Service {
+        /// Has answers come compressed.
+        compress: bool = true;
+        /// Has pictures come in a smaller format than the one they were
+        /// uploaded in.
+        small_pictures: bool = true;
+        /// Gets the playlists of the account before somebody opens them.
+        keep_playlists: bool = true;
+        /// Does not ask again for what was asked for a short time ago.
+        trust_recent: bool = true;
     }
 }
 

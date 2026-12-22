@@ -14,7 +14,7 @@ use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::app::network::Back;
-use crate::services::services;
+use crate::services::{services, trusts_recent};
 
 pub const HOUR: Duration = Duration::from_secs(60 * 60);
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -238,7 +238,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
             }
         })
         .detach();
-        if lasts.is_zero() {
+        if lasts.is_zero() || !trusts_recent(cx) {
             this.again(cx);
         } else {
             this.recall(lasts, cx);

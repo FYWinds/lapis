@@ -201,6 +201,8 @@ impl Engine {
                 log::error!("the proxy cannot be used: {error}");
             }
         }
+        self.connection.set_compress(now.service.compress);
+        self.pictures.set_small(now.service.small_pictures);
         if before.signing != now.signing {
             let answer = self.connection.set_signer(signer(&now.signing));
             work.push(Box::pin(async move { answer.await.map(drop) }) as Answer<()>);

@@ -10,7 +10,9 @@ use lapis_model::{
 use serde_json::json;
 
 use super::{Bench, LOG, SECRET, block_on, eventually, identity, server::Say, sound};
-use crate::{SignerConfig, Upkeep, params::Params, transport::Request, version::Version};
+use crate::{
+    Connection, SignerConfig, Upkeep, params::Params, transport::Request, version::Version,
+};
 
 #[test]
 fn a_change_is_sent_once_and_says_what_became_of_it() {
@@ -231,6 +233,22 @@ fn from_a_code_to_an_address() {
     let log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(log.contains("/api/user/playlist"));
     assert!(!log.contains(SECRET), "{log}");
+}
+
+#[test]
+fn answers_come_compressed_only_if_that_is_wanted() {
+    const MARK: &str = "x-aeapi";
+    let bench = Bench::signed_in();
+    let has_mark = || {
+        block_on(bench.api.my_playlists()).expect("playlists");
+        let last = bench.service.last("/api/user/playlist");
+        last.headers.iter().any(|(name, _)| name == MARK)
+    };
+    assert!(!has_mark());
+    bench.api.set_compress(true);
+    assert!(has_mark());
+    bench.api.set_compress(false);
+    assert!(!has_mark());
 }
 
 #[test]

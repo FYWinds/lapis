@@ -23,7 +23,7 @@ pub use self::{
 use crate::app::network::Back;
 use crate::data::days;
 use crate::playing::playback::Playback;
-use crate::services::services;
+use crate::services::{services, trusts_recent};
 
 /// Going back to a song just heard must not ask again.
 const KEPT: usize = 24;
@@ -312,13 +312,14 @@ impl CurrentLyrics {
         // Somebody else may be signed in when the answer is there.
         let profile = services(cx).engine.profile();
         let now = (self.clock)();
+        let trusts = trusts_recent(cx);
         self.asking = Some(cx.spawn(async move |this, cx| {
             let answer = match (beside(place, cx).await, place.online()) {
                 (Some(words), _) => Ok(words),
                 (None, None) => Ok(Words::Missing),
                 (None, Some(online)) => match online.kept(now, &profile).await {
-                    Some((words, true)) => Ok(words),
-                    Some((words, false)) => {
+                    Some((words, true)) if trusts => Ok(words),
+                    Some((words, _)) => {
                         let _ = this.update(cx, |this, cx| {
                             this.show(words, true);
                             cx.notify();

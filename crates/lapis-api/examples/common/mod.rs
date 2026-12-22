@@ -60,6 +60,7 @@ pub fn open(data: Option<PathBuf>, refresh: bool) -> Outcome<Api> {
     Ok(Api::new(Config {
         random_device: false,
         proxy: Proxy::System,
+        compress: false,
         data_dir: data,
         signer: SignerConfig {
             library: env::var_os("LAPIS_SIGN_LIBRARY").map(PathBuf::from),

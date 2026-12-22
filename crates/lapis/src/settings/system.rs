@@ -418,6 +418,39 @@ impl Content {
     }
 }
 
+/// What is done in another way than by the client of the service.
+fn differences() -> Group {
+    let compress = Item::switch("compress", "压缩服务器的回答", setting!(service.compress))
+        .hint("少下载八九成，网慢时差别很大。每个请求会多带一个官方没有的标记")
+        .words("流量 省流 弱网 gzip 压缩 请求头");
+    let pictures = Item::switch(
+        "small-pictures",
+        "图片用更小的格式",
+        setting!(service.small_pictures),
+    )
+    .hint("封面要 WebP，大的能小到十分之一")
+    .words("流量 省流 弱网 封面 WebP");
+    let playlists = Item::switch(
+        "keep-playlists",
+        "提前存好歌单",
+        setting!(service.keep_playlists),
+    )
+    .hint("启动后在后台存好喜欢的、自己建的和钉在侧栏的歌单，没有网络也能打开")
+    .words("缓存 离线 预取 后台");
+    let recent = Item::switch(
+        "trust-recent",
+        "刚取过的不再重取",
+        setting!(service.trust_recent),
+    )
+    .hint("首页一小时内、歌曲信息七天内先用存着的，手动刷新照样重取")
+    .words("缓存 刷新 首页");
+    Group::titled("和官方客户端不同的做法")
+        .item(compress)
+        .item(pictures)
+        .item(playlists)
+        .item(recent)
+}
+
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).system.clone();
@@ -470,6 +503,7 @@ impl Shows for Content {
                 .item(close_button),
             Group::titled("通知").item(songs).item(downloads),
             self.network(cx),
+            differences(),
             Group::new().item(onboarding).item(everything),
         ]
     }

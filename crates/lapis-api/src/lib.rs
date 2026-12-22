@@ -68,6 +68,9 @@ pub struct Config {
     /// signed in on the other device ends at the start.
     pub random_device: bool,
     pub proxy: Proxy,
+    /// Has the service compress its answers, which its own client does not. They
+    /// are a tenth as large.
+    pub compress: bool,
     /// Holds the session and the devices, readable only by this Windows user.
     pub data_dir: PathBuf,
     pub signer: SignerConfig,
@@ -101,6 +104,9 @@ pub trait Connection: Send + Sync {
     /// Another way out from the next request on. What is under way goes on as it
     /// began. Fails when the system has no TLS to give.
     fn set_proxy(&self, proxy: Proxy) -> io::Result<()>;
+
+    /// [`Config::compress`] from the next request on.
+    fn set_compress(&self, compress: bool);
 
     /// Whether the music service can be reached through a proxy, without using
     /// it for anything else. Says nothing about the user.
@@ -195,6 +201,10 @@ impl Connection for Api {
     fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
         let _runtime = self.runtime().enter();
         self.client.set_proxy(proxy)
+    }
+
+    fn set_compress(&self, compress: bool) {
+        self.client.set_compress(compress);
     }
 
     fn try_proxy(&self, proxy: Proxy) -> Answer<()> {

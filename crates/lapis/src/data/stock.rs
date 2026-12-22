@@ -11,7 +11,7 @@ use gpui::{App, AppContext as _, Context, EntityId, Task};
 use lapis_model::{Answer, Backend, Result};
 use lapis_store::{Cached, Profile, Reply};
 
-use crate::services::services;
+use crate::services::{services, trusts_recent};
 
 /// One of them.
 pub trait Item: Clone + Send + Sync + 'static {
@@ -265,7 +265,8 @@ impl<T: Item> Stock<T> {
         kept: Vec<Cached<T>>,
         cx: &mut Context<Self>,
     ) -> Vec<T::Id> {
-        let is_good = |item: &&Cached<T>| item.is_within(item.value.lasts());
+        let trusts = trusts_recent(cx);
+        let is_good = |item: &&Cached<T>| trusts && item.is_within(item.value.lasts());
         let good: HashSet<T::Id> = (kept.iter().filter(is_good))
             .map(|item| item.value.id())
             .collect();

@@ -634,6 +634,7 @@ fn open(options: &Options) -> io::Result<Api> {
         token: env::var("LAPIS_SIGN_TOKEN").unwrap_or_default(),
     });
     Api::new(ApiConfig {
+        compress: false,
         random_device: false,
         proxy: Proxy::System,
         data_dir: options.data.clone(),

@@ -8,7 +8,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::{Context, Poll},
     time::{Duration, Instant, SystemTime},
@@ -62,6 +62,8 @@ pub struct Pictures {
     fetch: Fetch,
     web: Option<Arc<Web>>,
     shelf: Arc<Shelf>,
+    /// Whether they are asked for in a smaller format than their own.
+    small: Arc<AtomicBool>,
 }
 
 impl Pictures {
@@ -85,6 +87,7 @@ impl Pictures {
             fetch,
             web: None,
             shelf: Arc::new(Shelf::new(dir, limit)),
+            small: Arc::new(AtomicBool::new(true)),
         }
     }
 
@@ -143,8 +146,14 @@ impl Pictures {
     fn load(&self, address: &str, side: u32) -> Answer<Bytes> {
         let (fetch, shelf) = (self.fetch.clone(), self.shelf.clone());
         let address = address.to_owned();
+        let small = self.small.load(Ordering::Relaxed);
         Box::pin(async move {
-            let exact = sized(&address, side);
+            let from = if small {
+                sized(&address, side)
+            } else {
+                plain(&address, side)
+            };
+            let path = shelf.path(&sized(&address, side));
             let kept = {
                 let shelf = shelf.clone();
                 unblock(move || shelf.find(&address, enough(&address, side))).await
@@ -152,8 +161,7 @@ impl Pictures {
             if let Some((kept, _)) = kept {
                 return Ok(kept);
             }
-            let path = shelf.path(&exact);
-            let file = fetch(exact.into()).await?;
+            let file = fetch(from.into()).await?;
             let keep = file.clone();
             // Nobody has to wait for the disk.
             unblock(move || shelf.put(&path, &keep)).detach();
@@ -192,6 +200,11 @@ impl Pictures {
             shelf.clear();
             shelf.fit()
         })
+    }
+
+    /// From the next picture on. The kept ones stay in the format they have.
+    pub fn set_small(&self, small: bool) {
+        self.small.store(small, Ordering::Relaxed);
     }
 
     /// From the next picture on.
@@ -233,14 +246,23 @@ fn enough(address: &str, side: u32) -> impl Iterator<Item = u32> {
 }
 
 /// The address of a picture in one of its sizes. The service makes them on
-/// demand. Asked for the size alone it keeps the format, and a cover that was
-/// uploaded without losses is ten times as large as it needs to be.
+/// demand. On the disk each goes by this one, whatever it was asked for as.
 fn sized(address: &str, side: u32) -> String {
     if side == WHOLE {
         return address.to_owned();
     }
     let join = if address.contains('?') { '&' } else { '?' };
     format!("{address}{join}imageView=1&thumbnail={side}y{side}&type=webp&quality=85")
+}
+
+/// The same in the format it was uploaded in. A cover without losses is ten
+/// times as large as it needs to be.
+fn plain(address: &str, side: u32) -> String {
+    if side == WHOLE {
+        return address.to_owned();
+    }
+    let join = if address.contains('?') { '&' } else { '?' };
+    format!("{address}{join}param={side}y{side}")
 }
 
 /// Files on the disk, the ones not used for longest going first. Everything
@@ -659,6 +681,22 @@ mod tests {
         );
         wait_for_disk(&pictures, &address, 200);
         assert_eq!(block_on(pictures.get(&address, 160))?, "picture");
+        Ok(())
+    }
+
+    #[test]
+    fn a_picture_is_kept_whatever_it_was_asked_for_as() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let (server, asked) = server(vec![PICTURE])?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
+        let address = format!("{server}/a.jpg");
+        pictures.set_small(false);
+        block_on(pictures.get(&address, 400))?;
+        assert_eq!(asked.recv()?, "/a.jpg?param=400y400");
+        wait_for_disk(&pictures, &address, 400);
+        // The server is gone by now.
+        pictures.set_small(true);
+        assert_eq!(block_on(pictures.get(&address, 400))?, "picture");
         Ok(())
     }
 

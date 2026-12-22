@@ -132,6 +132,9 @@ pub fn start(cx: &mut App) {
 /// The liked songs first, then what is pinned, then the others.
 fn wanted(cx: &App) -> Vec<Wanted> {
     let services = services(cx);
+    if !services.settings.read(cx).service.keep_playlists {
+        return Vec::new();
+    }
     let library = services.library.read(cx);
     // Until the service has told, it is not known what has changed.
     if *library.playlists().phase() != Phase::Ready {

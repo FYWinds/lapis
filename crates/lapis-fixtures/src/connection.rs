@@ -121,6 +121,8 @@ impl Connection for FakeBackend {
         Ok(())
     }
 
+    fn set_compress(&self, _: bool) {}
+
     fn try_proxy(&self, _: Proxy) -> Answer<()> {
         self.trials().try_proxy()
     }
