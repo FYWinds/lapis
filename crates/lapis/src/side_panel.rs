@@ -12,8 +12,8 @@ use lapis_model::{Reactions, Track};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
-    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta,
-    motion,
+    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, at_most,
+    component_meta, motion,
 };
 
 use crate::asked::Asked;
@@ -426,8 +426,7 @@ impl SidePanel {
         let title = div()
             .w_full()
             .when(bare, |title| title.text_center())
-            .line_clamp(if short && !bare { 1 } else { 2 })
-            .text_ellipsis()
+            .map(|title| at_most(if short && !bare { 1 } else { 2 }, title))
             .line_height(gpui::relative(1.3))
             .text_size(if bare {
                 px(18.)

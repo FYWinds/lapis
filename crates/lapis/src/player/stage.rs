@@ -16,8 +16,8 @@ use lapis_model::PlayState;
 use lapis_store::settings::PageStyle;
 use lapis_ui::{
     ActiveTheme, BarState, CoverArt, CoverSwap, DropdownMenu, FloatRegion, Glass, Icon, IconName,
-    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, format, line_width, motion, swap,
-    tipped,
+    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, at_most, format, line_width, motion,
+    swap, tipped,
 };
 
 use super::{
@@ -454,8 +454,7 @@ impl Stage {
             .text_size(px(font))
             .font_weight(FontWeight(650.))
             .line_height(relative(1.3))
-            .line_clamp(if is_alone { 1 } else { 2 })
-            .text_ellipsis()
+            .map(|name| at_most(if is_alone { 1 } else { 2 }, name))
             .child(words.value.title.clone());
         let title = place(slid(|column| column.title))
             .flex()

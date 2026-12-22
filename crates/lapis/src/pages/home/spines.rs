@@ -23,7 +23,7 @@ use lapis_model::{Playability, Song, Track};
 use lapis_ui::focus::STEERED;
 use lapis_ui::{
     ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, Icon, IconButton, IconName, Menu,
-    PlayButton, Skeleton, format, is_anything_open, metrics, motion, page_width, tipped,
+    PlayButton, Skeleton, at_most, format, is_anything_open, metrics, motion, page_width, tipped,
 };
 
 use super::spring::Spring;
@@ -370,8 +370,7 @@ impl Spines {
                 .text_size(theme.text_small)
                 .line_height(relative(1.4))
                 .text_color(theme.text_tertiary)
-                .line_clamp(if self.layout.high < 200. { 1 } else { 2 })
-                .text_ellipsis()
+                .map(|line| at_most(if self.layout.high < 200. { 1 } else { 2 }, line))
                 .child(why)
         });
         let marks = song_marks::marks(song, false).enumerate();

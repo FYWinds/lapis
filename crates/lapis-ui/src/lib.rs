@@ -132,7 +132,7 @@ pub use levels::Levels;
 pub use links::LinkText;
 pub use list_header::ListHeader;
 pub use lyric_text::{LyricFill, LyricHalo, LyricPlace, LyricStyle, LyricText, TimedWord};
-pub use measure::{line_width, text_width};
+pub use measure::{at_most, line_width, text_width};
 pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};

@@ -10,7 +10,7 @@ use gpui_base::transition;
 
 use crate::floating;
 use crate::focus::{PRESSED, focus_of, is_reached};
-use crate::measure::text_width;
+use crate::measure::{at_most, text_width};
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
     IconName, LinkText, Menu, PlayButton, Skeleton, component_meta, focus_ring, motion, tipped,
@@ -339,8 +339,7 @@ impl RenderOnce for Card {
             .w_full()
             .font_weight(FontWeight::MEDIUM)
             .line_height(px(TITLE_LINE))
-            .text_ellipsis()
-            .line_clamp(lines)
+            .map(|title| at_most(lines, title))
             .when(is_from, |title| title.text_color(theme.accent))
             .child(self.title.clone());
         // A line is not always broken where it is full.

@@ -3562,6 +3562,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-base",
+ "gpui_platform",
  "jiff",
  "kurbo",
  "lapis-experiments",

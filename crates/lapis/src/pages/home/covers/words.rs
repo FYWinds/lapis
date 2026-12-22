@@ -9,7 +9,7 @@ use gpui::{
 use lapis_model::Track;
 use lapis_ui::{
     ActiveTheme, Badge, Button, ButtonVariant, ContextMenu, DropdownMenu, Icon, IconButton,
-    IconName, Levels, Menu, Moved, Skeleton, metrics, motion, text_width, tipped,
+    IconName, Levels, Menu, Moved, Skeleton, at_most, metrics, motion, text_width, tipped,
 };
 
 use super::super::item::{End, Item, Line, Play, Slot};
@@ -124,8 +124,7 @@ impl Covers {
             .text_size(size)
             .line_height(px(line))
             .font_weight(FontWeight::BOLD)
-            .line_clamp(lines as usize)
-            .text_ellipsis()
+            .map(|title| at_most(lines as usize, title))
             .child(item.title.clone());
         let title = match lines as usize {
             2 if wide.as_f32() > sizes.text * 1.9 => {
