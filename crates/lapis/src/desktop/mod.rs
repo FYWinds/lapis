@@ -18,6 +18,7 @@ use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px
 use lapis_model::{Artwork, PlayState, SongId};
 use lapis_store::{CacheKey, settings::CloseButton};
 use lapis_ui::IconName;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
 use self::{
     icon::Icon,
@@ -51,6 +52,7 @@ struct Desktop {
     /// The taskbar and the media controls are extras: lapis runs without.
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
+    _icons: Option<[Icon; 2]>,
     /// From when the engine runs.
     running: Option<Running>,
 }
@@ -103,8 +105,8 @@ impl Track {
     }
 }
 
-/// The side of the pictures on the taskbar and in the notification area, which
-/// the system makes smaller where it needs to.
+/// The side of the pictures on the taskbar, which the system makes smaller
+/// where it needs to.
 const PICTURE: i32 = 32;
 /// The media controls move the position on by themselves and want to hear of
 /// it every few seconds.
@@ -123,12 +125,22 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     };
     let events = async_channel::unbounded();
     let buttons = buttons(&Shown::default(), cx);
+    let icons = [16., 32.].map(|side| (side * window.scale_factor()) as i32);
+    let icons = icons.map(Icon::of_lapis);
+    let icons = match icons {
+        [Ok(small), Ok(large)] => Some([small, large]),
+        _ => None,
+    };
+    if let Some([small, large]) = &icons {
+        handle.set_icon(small, large);
+    }
     let taskbar = Taskbar::new(handle.hwnd(), buttons, events.0.clone());
     cx.set_global(Desktop {
         main: window.window_handle(),
         handle,
         taskbar: taskbar.map_err(unavailable("the taskbar")).ok(),
         events,
+        _icons: icons,
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
@@ -163,7 +175,7 @@ pub fn start(cx: &mut App) {
     };
     let (sender, receiver) = desktop.events.clone();
     let system = SystemWindow::new(sender.clone()).and_then(|system| {
-        system.set_tray(tray_icon(cx)?, "lapis")?;
+        system.set_tray(tray_icon()?, "lapis")?;
         Ok(system)
     });
     let system = match system {
@@ -383,7 +395,7 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
             thumbs.update(cx, |thumbs, cx| thumbs.want(episode, cx));
         }
         let title = title.clone().unwrap_or_else(|| "lapis".to_owned());
-        let icon = tray_icon(cx);
+        let icon = tray_icon();
         let main = cx.global::<Desktop>().main;
         let _ = main.update(cx, |_, window, _| window.set_window_title(&title));
         let system = cx.global::<Desktop>().running.as_ref().map(|it| &it.system);
@@ -569,34 +581,6 @@ fn coverage(icon: IconName, side: i32, cx: &App) -> Option<Vec<u8>> {
     Some(pixels.iter().map(|pixel| pixel[3]).collect())
 }
 
-fn tray_icon(cx: &App) -> windows::core::Result<Icon> {
-    Icon::new(PICTURE, &mark(PICTURE, cx))
-}
-
-/// White on the colour of lapis, with round corners. In BGRA.
-fn mark(side: i32, cx: &App) -> Vec<[u8; 4]> {
-    const CORNER: f32 = 0.27;
-    const ACCENT: [u8; 3] = [0xf0, 0x55, 0x6a];
-    let mark = side * 5 / 8;
-    let edge = (side - mark) / 2;
-    let waves = coverage(IconName::AudioLines, mark, cx).unwrap_or_default();
-    let corner = CORNER * side as f32;
-    (0..side * side)
-        .map(|at| {
-            let (x, y) = (at % side, at / side);
-            let inside = (edge..edge + mark).contains(&x) && (edge..edge + mark).contains(&y);
-            let wave = (inside.then(|| (y - edge) * mark + x - edge))
-                .and_then(|at| waves.get(at as usize))
-                .map_or(0., |wave| f32::from(*wave) / 255.);
-            // How far into the nearest corner's circle the pixel is.
-            let deep = |at: i32| {
-                let at = at as f32 + 0.5;
-                (corner - at.min(side as f32 - at)).max(0.)
-            };
-            let solid = (corner - deep(x).hypot(deep(y)) + 0.5).clamp(0., 1.);
-            let [red, green, blue] =
-                ACCENT.map(|part| (f32::from(part) + (255. - f32::from(part)) * wave) as u8);
-            [blue, green, red, (solid * 255.) as u8]
-        })
-        .collect()
+fn tray_icon() -> windows::core::Result<Icon> {
+    Icon::of_lapis(unsafe { GetSystemMetrics(SM_CXSMICON) })
 }

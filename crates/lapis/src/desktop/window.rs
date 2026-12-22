@@ -21,11 +21,12 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
                 GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-                HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW,
-                SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-                SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-                SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, WINDOW_EX_STYLE, WM_MOUSEACTIVATE, WM_NCDESTROY, WNDCLASSW, WS_CAPTION,
+                HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, LWA_ALPHA,
+                MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
+                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+                SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
+                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+                WINDOW_EX_STYLE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETICON, WNDCLASSW, WS_CAPTION,
                 WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
                 WS_EX_TRANSPARENT, WS_POPUP,
             },
@@ -33,6 +34,8 @@ use windows::{
     },
     core::{Error, Result, w},
 };
+
+use super::icon::Icon;
 
 const SUBCLASS: usize = 0x6c70_0001;
 
@@ -56,6 +59,15 @@ impl Handle {
 
     pub fn hwnd(self) -> HWND {
         self.0
+    }
+
+    /// What stands for it on the taskbar and between windows. The icons have
+    /// to live as long as the window.
+    pub fn set_icon(self, small: &Icon, large: &Icon) {
+        for (which, icon) in [(ICON_SMALL, small), (ICON_BIG, large)] {
+            let icon = LPARAM(icon.handle().0 as isize);
+            unsafe { SendMessageW(self.0, WM_SETICON, Some(WPARAM(which as usize)), Some(icon)) };
+        }
     }
 
     pub fn hide(self) {

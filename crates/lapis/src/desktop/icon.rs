@@ -6,14 +6,36 @@ use windows::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
             DeleteObject,
         },
-        UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CreateIconIndirect, DestroyIcon, HICON, ICONINFO, IMAGE_ICON, LoadImageW,
+        },
     },
-    core::Result,
+    core::{PCWSTR, Result},
 };
 
+/// Of a square of pixels, for as long as it is kept.
 pub struct Icon(HICON);
 
 impl Icon {
+    /// The one of lapis, in the size that is nearest.
+    pub fn of_lapis(side: i32) -> Result<Self> {
+        /// As the build script has put it into the program.
+        const NUMBER: PCWSTR = PCWSTR(1 as _);
+        unsafe {
+            let program = GetModuleHandleW(None)?.into();
+            let icon = LoadImageW(
+                Some(program),
+                NUMBER,
+                IMAGE_ICON,
+                side,
+                side,
+                Default::default(),
+            )?;
+            Ok(Self(HICON(icon.0)))
+        }
+    }
+
     /// A square icon of BGRA pixels, row by row.
     pub fn new(size: i32, picture: &[[u8; 4]]) -> Result<Self> {
         let info = BITMAPINFO {
