@@ -28,7 +28,7 @@ use crate::{
     listened::Listened,
     looks,
     lyrics::CurrentLyrics,
-    network::Network,
+    network::{Back, Network},
     pages::files::download_folder,
     playback::Playback,
     roaming,
@@ -175,12 +175,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         looks::apply(cx);
     })
     .detach();
-    cx.observe(&network, |network, cx| {
-        if !network.read(cx).is_offline() {
-            reconnected(cx);
-        }
-    })
-    .detach();
+    cx.subscribe(&network, |_, _: &Back, cx| reconnected(cx))
+        .detach();
     session::follow(&engine, happened, cx);
     desktop::autostart::start(cx);
     updates::start(cx);

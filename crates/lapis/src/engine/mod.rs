@@ -48,6 +48,7 @@ use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 use lapis_fixtures::FakeBackend;
 
 pub use around::{Cached, is_proxy};
+pub use network::Reach;
 pub use pictures::Pictures;
 pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};

@@ -30,6 +30,7 @@ use super::transfers::{Transfers, UploadCarrier, uploads};
 use super::{Meter, PlaceButton, choose_paths, name_of};
 use crate::dialogs::{self, Question};
 use crate::navigator::{self, Headline, Page};
+use crate::network::Back;
 use crate::outside::Wanted;
 use crate::pages::common::{self, come};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
@@ -244,13 +245,16 @@ impl CloudPage {
             cx.notify();
         })
         .detach();
-        cx.observe(&network, |this, network, cx| {
+        cx.observe(&network, |this, _, cx| {
             this.transfers.update(cx, |it, cx| it.renew(cx));
-            let failed = this.files.error().map(|error| error.kind);
-            if !network.read(cx).is_offline() && failed == Some(ErrorKind::Offline) {
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&network, |this, _, _: &Back, cx| {
+            let error = this.files.error();
+            if error.is_some_and(|error| error.kind == ErrorKind::Offline) {
                 this.load(cx);
             }
-            cx.notify();
         })
         .detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("在云盘里找"));

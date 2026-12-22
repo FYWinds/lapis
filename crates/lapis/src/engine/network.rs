@@ -1,9 +1,6 @@
 //! Asking the service, and whether it can be reached at all.
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Backend, Error, ErrorKind};
@@ -11,16 +8,27 @@ use lapis_model::{Answer, Backend, Error, ErrorKind};
 use super::{Engine, lock};
 
 /// Whether there is a network, by how the last question was answered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub is_offline: bool,
+    /// How often it was lost. One that was back at once is only seen in this.
+    pub losses: u32,
+}
+
 #[derive(Default)]
 pub(super) struct Line {
-    offline: AtomicBool,
+    reach: Mutex<Reach>,
     changed: Signal,
 }
 
 impl Line {
     fn heard(&self, error: Option<&Error>) {
         let offline = error.is_some_and(|error| error.kind == ErrorKind::Offline);
-        if self.offline.swap(offline, Ordering::Relaxed) != offline {
+        let mut reach = lock(&self.reach);
+        if reach.is_offline != offline {
+            reach.is_offline = offline;
+            reach.losses += u32::from(offline);
+            drop(reach);
             self.changed.notify();
         }
     }
@@ -43,8 +51,8 @@ impl Engine {
         self.line.heard(Some(error));
     }
 
-    pub fn is_offline(&self) -> bool {
-        self.line.offline.load(Ordering::Relaxed)
+    pub fn reach(&self) -> Reach {
+        *lock(&self.line.reach)
     }
 
     /// Whoever is told calls [`Self::follow_network`].
@@ -55,7 +63,7 @@ impl Engine {
     /// What is loaded or sent waits for the network.
     pub fn follow_network(&self) {
         self.hold_transfers();
-        if !self.is_offline() {
+        if !self.reach().is_offline {
             self.pictures.reconnect();
         }
     }
@@ -63,7 +71,7 @@ impl Engine {
     /// Without a network there is nothing to load or send, and nobody else but
     /// an account may load.
     pub(super) fn hold_transfers(&self) {
-        let offline = self.is_offline();
+        let offline = self.reach().is_offline;
         self.downloads
             .hold(offline || lock(&self.account).is_none());
         if let Some(uploads) = &*lock(&self.uploads) {

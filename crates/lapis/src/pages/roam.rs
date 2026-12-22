@@ -18,6 +18,7 @@ use lapis_ui::{
 
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
+use crate::network::Back;
 use crate::pages::common;
 use crate::playback::Turned;
 use crate::roaming::{self, Way};
@@ -142,13 +143,9 @@ impl RoamPage {
             .detach();
         cx.observe(&songs, |this, _, cx| this.look(cx)).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&network, |_, network, cx| {
-            if !network.read(cx).is_offline() {
-                roaming::prepare(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&network, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&network, |_, _, _: &Back, cx| roaming::prepare(cx))
+            .detach();
         roaming::prepare(cx);
         let mut this = Self {
             song: None,
