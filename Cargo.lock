@@ -3339,6 +3339,7 @@ dependencies = [
  "bytes",
  "chacha20",
  "flate2",
+ "futures-lite",
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
