@@ -35,7 +35,7 @@ pub type MakeRenderer<'a> = Box<dyn FnOnce(u32) -> Renderer + 'a>;
 /// Lives on the engine's thread and is only called from there.
 pub trait Host {
     /// The outputs that can be played on right now.
-    fn devices(&mut self) -> Vec<Device>;
+    fn devices(&mut self) -> Result<Vec<Device>, OutputError>;
 
     /// `changed` is to be called, from any thread, whenever `devices` may give
     /// another answer.

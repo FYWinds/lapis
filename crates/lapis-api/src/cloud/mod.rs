@@ -22,7 +22,7 @@ use crate::{
     client::{Client, aside},
     params::Params,
     records::{
-        files::{container, encrypted, quality_of_rate},
+        files::{container, encrypted},
         json::{List, loose, text},
         pages,
         songs::SongRecord,
@@ -293,7 +293,7 @@ impl Client {
         Ok(Media {
             track: Track::Song(song),
             url: encrypted(url).into(),
-            quality: quality_of_rate(bitrate).unwrap_or(Quality::Standard),
+            quality: Quality::of_rate(bitrate).unwrap_or(Quality::Standard),
             container: [reply.name.trim(), name.trim()]
                 .into_iter()
                 .find_map(|name| name.rsplit_once('.'))

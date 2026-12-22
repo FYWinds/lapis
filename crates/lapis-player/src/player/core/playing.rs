@@ -194,7 +194,7 @@ impl Core {
         let number = self.number();
         let wish = self.wish(track);
         let scene = self.queue.scene(track);
-        let duration = self.detail(track).map(|detail| detail.duration);
+        let duration = self.knowledge.detail(track).map(|detail| detail.duration);
         let fetcher = self.fetcher.clone();
         let request = MediaRequest {
             track,
@@ -579,7 +579,11 @@ impl Core {
             .and_then(|found| found.length)
             .or_else(|| trial.and_then(|trial| trial.end.checked_sub(trial.start)))
             .or_else(|| sound?.duration)
-            .or_else(|| self.detail(load.wish.track).map(|detail| detail.duration))
+            .or_else(|| {
+                self.knowledge
+                    .detail(load.wish.track)
+                    .map(|detail| detail.duration)
+            })
             .or_else(|| sound.and_then(|sound| length(sound.size, sound.stream.bitrate)))
     }
 }

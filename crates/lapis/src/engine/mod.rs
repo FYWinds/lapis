@@ -429,9 +429,11 @@ impl Engine {
         &self.downloads
     }
 
-    /// Has the music library leave alone what the downloads are in now. To be
-    /// called when those tell about a change. Goes through all of them.
+    /// Has the player know what was downloaded, and the music library leave
+    /// alone what the downloads are in now. To be called when those tell about
+    /// a change. Goes through all of them.
     pub fn follow_downloads(&self) {
+        self.player.downloads_changed();
         let folders = self.downloads.state().folders();
         let mut excluded = lock(&self.excluded);
         if *excluded != folders {

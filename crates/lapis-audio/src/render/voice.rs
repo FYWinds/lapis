@@ -95,6 +95,11 @@ enum Flow {
 pub(super) struct Lengths {
     /// Of a fade that only has to prevent a click.
     pub edge: u32,
+    /// Of the way to another volume, short enough to follow the hand.
+    pub volume: u32,
+    /// Of the way to another loudness of a track, long enough not to be
+    /// noticed.
+    pub gain: u32,
     /// To gather before going on after running dry.
     pub refill: usize,
 }

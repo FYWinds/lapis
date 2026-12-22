@@ -87,7 +87,7 @@ impl Drop for Running {
 }
 
 impl Host for Silence {
-    fn devices(&mut self) -> Vec<Device> {
+    fn devices(&mut self) -> Result<Vec<Device>, OutputError> {
         let device = |id: &str, name: &str| Device {
             id: DeviceId(id.into()),
             name: name.into(),
@@ -101,7 +101,7 @@ impl Host for Silence {
         if self.outputs().is_unplugged {
             devices.retain(|device| &*device.id.0 != "headphones");
         }
-        devices
+        Ok(devices)
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
