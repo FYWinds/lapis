@@ -5,8 +5,7 @@ use gpui::{
     Window, div, prelude::*, px, with_effect,
 };
 
-use crate::inert::inert;
-use crate::modal::{Handler, hold_focus};
+use crate::modal::{Handler, hold_focus, parting};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, window_controls};
 
 static META: ComponentMeta = component_meta!("Takeover");
@@ -96,24 +95,29 @@ impl RenderOnce for Takeover {
             whole.into_any_element()
         };
         let escape = self.on_escape;
-        let modal = gpui_base::Dialog::new(cx)
-            .focus_handle(focus)
-            .accessibility_label(self.label.clone())
-            .on_open_change(move |open, _, window, cx| {
-                if let (false, Some(escape)) = (open, &escape) {
-                    escape(window, cx);
-                }
-            })
-            // Nothing in it is there for Enter to agree to.
-            .on_ok(|_, _, cx| {
-                cx.propagate();
-                false
-            })
-            .child(whole);
+        let modal = if open {
+            gpui_base::Dialog::new(cx)
+                .focus_handle(focus)
+                .accessibility_label(self.label.clone())
+                .on_open_change(move |open, _, window, cx| {
+                    if let (false, Some(escape)) = (open, &escape) {
+                        escape(window, cx);
+                    }
+                })
+                // Nothing in it is there for Enter to agree to.
+                .on_ok(|_, _, cx| {
+                    cx.propagate();
+                    false
+                })
+                .child(whole)
+                .into_any_element()
+        } else {
+            parting([whole.into_any_element()], window)
+        };
         let label = self.label;
         self.usage
             .props(|| format!("open={open}"))
             .text(|| label)
-            .tag(div().id(self.id).absolute().child(inert(modal, !open)))
+            .tag(div().id(self.id).absolute().child(modal))
     }
 }
