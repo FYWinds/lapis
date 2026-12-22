@@ -212,8 +212,9 @@ fn blocks(text: &str, length: Duration) -> Vec<Block> {
 pub fn play_from(episode: &Episode, at: Duration, cx: &mut App) {
     let track = Track::Episode(episode.id);
     let services = services(cx);
+    let playback = services.playback.clone();
     let player = services.engine.player();
-    if services.playback.read(cx).track() == Some(track) {
+    if playback.read(cx).track() == Some(track) {
         player.seek(at);
         return player.resume();
     }
@@ -229,8 +230,9 @@ pub fn play_from(episode: &Episode, at: Duration, cx: &mut App) {
         name: podcast.title.clone(),
         scene: Scene::Elsewhere,
     };
-    if let Err(why) = player.play([candidate], Some(0), source) {
-        toast(cx, Toast::new(words::refused(why)));
+    match player.play([candidate], Some(0), source) {
+        Ok(_) => playback.update(cx, |playback, _| playback.place(track)),
+        Err(why) => toast(cx, Toast::new(words::refused(why))),
     }
 }
 

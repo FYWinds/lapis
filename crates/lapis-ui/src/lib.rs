@@ -72,7 +72,7 @@ mod window_controls;
 
 pub use ambient::{PageTint, Wash};
 pub use avatar::Avatar;
-pub use bar_button::{BarButton, LikeButton, Liking, QualityMark};
+pub use bar_button::{BarButton, Leap, LeapIcon, LikeButton, Liking, QualityMark};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use capsule_button::CapsuleButton;
 pub use card::Card;
@@ -99,8 +99,8 @@ pub use initials::initial;
 pub use levels::Levels;
 pub use links::LinkText;
 pub use lyric_text::{LyricFill, LyricHalo, LyricPlace, LyricStyle, LyricText, TimedWord};
-pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use measure::text_width;
+pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};
 pub use nav_item::NavItem;

@@ -48,6 +48,7 @@ use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 use crate::fixtures::{self, FakeBackend};
 
 pub use pictures::Pictures;
+pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
 
 use local::Files;
@@ -340,6 +341,7 @@ impl Engine {
             *lock(&engine.account) = Some(account);
         }
         engine.hold_transfers();
+        engine.recall_episodes().await;
         Ok((engine, told))
     }
 
