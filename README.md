@@ -41,6 +41,7 @@ through `[patch.crates-io]` in `Cargo.toml`.
 | `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |
 | `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, downloads, and uploads to the cloud drive. `cargo run -p lapis-files --example download` tries a download |
 | `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
+| `lapis-text` | Makes functions of the texts in `locales/` when the client is built, see [Texts](#texts) |
 | `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
 | `lapis-licenses` | The licences of everything that is built into the program, collected at build time |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
@@ -91,6 +92,23 @@ Everything visible is defined in `crates/lapis-ui`:
 
 The interface font is Segoe UI Variable; Chinese text falls back to Noto Sans
 SC, then Microsoft YaHei UI.
+
+## Texts
+
+What the interface says is not in the code. It is in
+`crates/lapis/locales/zh-CN/*.ftl` (and in `crates/lapis-ui/locales` for what
+components say by themselves), in the format of
+[Fluent](https://projectfluent.org). The build makes a function of each
+message: `playlist-songs` in `playlist.ftl` is `text::playlist::songs(count)`.
+A wrong name or a missing value does not compile, and a message that nobody
+uses is a warning. `crates/lapis-text` has the details.
+
+A message is a whole sentence with places in it, never a piece of one. What
+several places say is in `common.ftl`.
+
+A new language is a new directory with the same files. What it lacks is said in
+Chinese, and the build lists it. The list of languages is not in the settings
+yet, as there is only one.
 
 ## Experiments
 
