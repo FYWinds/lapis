@@ -510,6 +510,9 @@ fn mark(podcast: PodcastId, number: u32) -> Option<EpisodeMark> {
         (10, _) => Some(EpisodeMark::Bought),
         (11, _) => Some(EpisodeMark::Members),
         (15, 2..) => Some(EpisodeMark::Paid),
+        (id, _) if by_hand(podcast).is_none() && mix(id).is_multiple_of(9) => {
+            Some(EpisodeMark::Paid)
+        }
         _ => None,
     }
 }
@@ -554,6 +557,20 @@ fn split(id: EpisodeId) -> (PodcastId, u32) {
     (PodcastId(id.0 / SPAN), (id.0 % SPAN) as u32)
 }
 
+/// Some have hardly more than a name.
+fn is_bare(podcast: PodcastId, number: u32) -> bool {
+    podcast.0 >= FILLERS && number.is_multiple_of(4)
+}
+
+/// Only the lists of one podcast, and what asks for episodes by their ids, tell
+/// which ones they are.
+fn unnumbered(episode: Episode) -> Episode {
+    Episode {
+        number: None,
+        ..episode
+    }
+}
+
 /// As a list has it: without the songs.
 fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
     if number == 0 || number > count_of(podcast) + news_of(podcast) {
@@ -570,10 +587,13 @@ fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
     } else {
         minutes * 45 + dice % (minutes * 30)
     };
+    let is_bare = is_bare(podcast, number);
     Some(Episode {
         id,
         title: pick(titles, u64::from(number) * 5 + dice % 2).into(),
-        artwork: if number.is_multiple_of(7) {
+        artwork: if is_bare {
+            Artwork::None
+        } else if number.is_multiple_of(7) {
             picture(2_300 + dice % 200)
         } else {
             of.artwork
@@ -582,13 +602,21 @@ fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
             id: podcast,
             title: of.title,
         },
-        host: Some(host(podcast)),
-        play_count: of.subscriber_count / 3 + dice % 9_000,
+        host: (!is_bare).then(|| host(podcast)),
+        play_count: if is_bare {
+            0
+        } else {
+            of.subscriber_count / 3 + dice % 9_000
+        },
         mark: mark(podcast, number),
         number: Some(number),
-        published_at: published_at(podcast, number, now),
+        published_at: if is_bare {
+            0
+        } else {
+            published_at(podcast, number, now)
+        },
         duration: Duration::from_secs(seconds),
-        description: description(podcast, number),
+        description: description(podcast, number).filter(|_| !is_bare),
         songs: Vec::new(),
     })
 }
@@ -618,17 +646,22 @@ pub fn some_episode(number: u64, now: i64) -> Episode {
     episode_at(podcast, of_it, now).expect("it is one of them")
 }
 
-/// Those nobody has subscribed to; other ones each turn, until there are no
-/// more.
-pub fn recommended(turn: u64, now: i64) -> Vec<PodcastSummary> {
+/// The latest of podcasts nobody has subscribed to; other ones each turn, until
+/// there are no more.
+pub fn recommended(turn: u64, now: i64) -> Vec<Episode> {
     const TURNS: [u64; 4] = [0, 1, 2, 2];
     let turn = TURNS[turn as usize % TURNS.len()];
     let mut ids: Vec<_> = everything()
         .filter(|id| !SUBSCRIBED.contains(&id.0))
         .collect();
     ids.sort_by_key(|id| mix(id.0 + turn * 7_919));
-    let ids = ids.into_iter().take(12);
-    ids.filter_map(|id| summary(id, now)).collect()
+    let latest = ids.into_iter().filter_map(|id| listed(id, now).next());
+    let mut all: Vec<_> = latest.take(12).map(unnumbered).collect();
+    // The page of the episode knows it.
+    if let Some(one) = all.get_mut(4) {
+        one.duration = Duration::ZERO;
+    }
+    all
 }
 
 /// Episodes with the songs heard in them.
@@ -638,6 +671,7 @@ pub fn about_music(now: i64) -> Vec<Episode> {
         .flat_map(|id| listed(PodcastId(id), now).take(7))
         .filter_map(|listed| episode(listed.id, now))
         .filter(|episode| !episode.songs.is_empty())
+        .map(unnumbered)
         .collect();
     // Not every answer has the songs.
     if let Some(last) = all.last_mut() {
@@ -744,6 +778,7 @@ impl Booth {
         const MOST: usize = 90;
         let mut all: Vec<_> = Self::subscriptions(asking)
             .flat_map(|id| listed_to(id, last(id, asking), asking.now).take(MOST))
+            .map(unnumbered)
             .collect();
         all.sort_by_key(|episode| std::cmp::Reverse(episode.published_at));
         all.truncate(MOST);
@@ -754,6 +789,12 @@ impl Booth {
         let mut all = Self::summaries(everything().filter(|_| !asking.is_empty), asking);
         all.sort_by_key(|podcast| std::cmp::Reverse(podcast.subscriber_count));
         all.truncate(50);
+        for podcast in &mut all {
+            (podcast.category, podcast.updated_at) = (None, None);
+            podcast
+                .description
+                .take_if(|_| podcast.id.0.is_multiple_of(4));
+        }
         Ok(all)
     }
 
@@ -764,6 +805,9 @@ impl Booth {
             .collect();
         all.sort_by_key(|episode| std::cmp::Reverse(episode.play_count));
         all.truncate(50);
+        for episode in &mut all {
+            episode.description = None;
+        }
         Ok(all)
     }
 
@@ -778,7 +822,8 @@ impl Booth {
             let text = episode.description.as_deref().unwrap_or_default();
             episode.title.to_lowercase().contains(&words) || text.to_lowercase().contains(&words)
         };
-        Ok(listed(podcast, asking.now).filter(has).take(50).collect())
+        let found = listed(podcast, asking.now).filter(has).map(unnumbered);
+        Ok(found.take(50).collect())
     }
 
     pub fn episode(&self, id: EpisodeId, asking: Asking<'_>) -> Answered<Episode> {
@@ -845,7 +890,10 @@ impl Booth {
             let there = place(*id).filter(|_| !asking.is_empty);
             there.is_some_and(|(of, part)| of == name && wanted.is_none_or(|it| it == part))
         };
-        let all = Self::summaries(everything().filter(is_in), asking);
+        let mut all = Self::summaries(everything().filter(is_in), asking);
+        for podcast in &mut all {
+            (podcast.category, podcast.subscriber_count) = (None, 0);
+        }
         Ok(piece(all, from, CARDS))
     }
 }

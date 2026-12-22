@@ -13,7 +13,9 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, length};
-use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast};
+use lapis_ui::{
+    Badge, Card, CardShape, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast,
+};
 
 use crate::listened::is_playing;
 use crate::route::Route;
@@ -62,12 +64,31 @@ pub fn stops(episode: &Episode, cx: &mut App) -> bool {
 
 /// The word about money next to an episode, as long as there is one to be said.
 pub fn badge(episode: &Episode) -> Option<Badge> {
-    Some(Badge::new(match episode.mark? {
+    price(episode).map(Badge::new)
+}
+
+fn price(episode: &Episode) -> Option<&'static str> {
+    Some(match episode.mark? {
         EpisodeMark::Paid => "付费",
         EpisodeMark::Bought => "已购买",
         EpisodeMark::LimitedFree => "限免",
         EpisodeMark::Members => "会员",
-    }))
+    })
+}
+
+/// When it came out, where the service tells.
+pub fn day(episode: &Episode, calendar: &Calendar) -> Option<String> {
+    (episode.published_at > 0).then(|| calendar.on_day(episode.published_at))
+}
+
+/// The same with the year, for a column of them.
+pub fn date(episode: &Episode, calendar: &Calendar) -> Option<String> {
+    (episode.published_at > 0).then(|| calendar.date(episode.published_at))
+}
+
+/// How long it is, where the service tells.
+pub fn time(episode: &Episode) -> Option<String> {
+    (!episode.duration.is_zero()).then(|| length(episode.duration))
 }
 
 /// As a row of a [song list](crate::song_list::SongList).
@@ -260,15 +281,22 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     let Some(episode) = one else {
         return menu;
     };
-    let (for_page, podcast) = (episode.clone(), episode.podcast.id);
-    menu.separator()
-        .item(
-            MenuItem::new("查看这一期")
-                .icon(IconName::Info)
-                .on_select(move |_, cx| open(&for_page, cx)),
-        )
-        .item(open_podcast(podcast))
-        .item(share(&episode))
+    let for_page = episode.clone();
+    let menu = menu.separator().item(
+        MenuItem::new("查看这一期")
+            .icon(IconName::Info)
+            .on_select(move |_, cx| open(&for_page, cx)),
+    );
+    let menu = match podcast_of(&episode) {
+        Some(podcast) => menu.item(open_podcast(podcast)),
+        None => menu,
+    };
+    menu.item(share(&episode))
+}
+
+/// The podcast it is of. A list may tell no more than what that is called.
+pub fn podcast_of(episode: &Episode) -> Option<PodcastId> {
+    Some(episode.podcast.id).filter(|id| id.0 != 0)
 }
 
 pub fn open_podcast(podcast: PodcastId) -> MenuItem {
@@ -343,11 +371,8 @@ impl Group {
         cx: &mut App,
     ) -> EpisodeRow {
         let episode = &self.episodes[at];
-        let line = podcast_link(episode).text(format!(
-            " · {} · {}",
-            calendar.on_day(episode.published_at),
-            length(episode.duration)
-        ));
+        let words = day(episode, calendar).into_iter().chain(time(episode));
+        let line = line(episode, words);
         self.bare_row(at, window, cx)
             .cover(art(&episode.artwork, EpisodeRow::cover_size(), window, cx))
             .line(line)
@@ -376,10 +401,56 @@ impl Group {
     }
 }
 
+/// One of a group by its picture, with its podcast under the name.
+pub fn card(group: &Group, at: usize, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
+    let episode = group.episodes[at].clone();
+    let id = episode.id;
+    // Where it was left, for when it is played.
+    let listened = services(cx).listened.clone();
+    listened.update(cx, |listened, cx| listened.want([id], cx));
+    let shape = CardShape::Square;
+    let cover = art(&episode.artwork, Card::cover_size(shape, width), window, cx);
+    let (play, for_menu, for_page) = (group.clone(), group.clone(), episode.clone());
+    let mut card = Card::new(("episode", id.0), shape, width, episode.title.clone())
+        .cover(cover)
+        .links(podcast_link(&episode))
+        .playing(is_playing(id, cx))
+        .on_open(move |_, _, cx| open(&for_page, cx))
+        .on_play(move |_, _, cx| play.play(at, cx));
+    if let Some(price) = price(&episode) {
+        card = card.badge(price);
+    }
+    if let Some(time) = time(&episode) {
+        card = card.corner(None, time);
+    }
+    card.menu(move |_, cx| {
+        let group = for_menu.clone();
+        let start: Start = Rc::new(move |cx| group.play(at, cx));
+        menu(vec![episode.clone()], for_menu.source.clone(), start, cx)
+    })
+}
+
 /// The name of its podcast, which leads there.
 pub fn podcast_link(episode: &Episode) -> LinkText {
-    let podcast = episode.podcast.id;
-    LinkText::new("podcast").link(episode.podcast.title.clone(), move |_, cx| {
-        navigator::go(Route::Podcast(podcast), cx);
-    })
+    let (link, title) = (LinkText::new("podcast"), episode.podcast.title.clone());
+    match podcast_of(episode) {
+        _ if title.is_empty() => link,
+        Some(podcast) => link.link(title, move |_, cx| {
+            navigator::go(Route::Podcast(podcast), cx);
+        }),
+        None => link.text(title),
+    }
+}
+
+/// The same with some words after it.
+pub fn line(episode: &Episode, words: impl IntoIterator<Item = String>) -> LinkText {
+    let link = podcast_link(episode);
+    let words = words.into_iter().collect::<Vec<_>>().join(" · ");
+    if words.is_empty() {
+        link
+    } else if link.is_empty() {
+        link.text(words)
+    } else {
+        link.text(format!(" · {words}"))
+    }
 }

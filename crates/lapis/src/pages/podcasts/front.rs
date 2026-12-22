@@ -63,7 +63,7 @@ pub struct FrontPage {
     /// What is drawn of all that. `None` where there is nothing.
     going: Option<Group>,
     news: Option<Group>,
-    suggested: Option<Rc<[PodcastSummary]>>,
+    suggested: Option<Group>,
     about_music: Option<Group>,
     best: Option<Rc<[PodcastSummary]>>,
     hottest: Option<Group>,
@@ -113,9 +113,9 @@ impl FrontPage {
         cx.observe(&picks, |this, picks, cx| {
             this.suggested = match picks.read(cx).value() {
                 Some(Some(HomeSection {
-                    content: HomeContent::Podcasts(podcasts),
+                    content: HomeContent::Episodes(episodes),
                     ..
-                })) if !podcasts.is_empty() => Some(podcasts.iter().take(PICKS).cloned().collect()),
+                })) => group("为你推荐", &episodes[..episodes.len().min(PICKS)]),
                 _ => None,
             };
             cx.notify();
@@ -429,11 +429,10 @@ impl FrontPage {
     }
 
     fn suggestions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
-        let body = self.suggested.clone().map(|podcasts| {
-            let count = podcasts.len();
+        let body = self.suggested.clone().map(|group| {
+            let count = group.episodes.len();
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
-                let card = parts::card(&podcasts[at], 0, width, window, cx);
-                card.into_any_element()
+                episodes::card(&group, at, width, window, cx).into_any_element()
             };
             // Another batch comes where the last one goes.
             let shown = f32::from(self.another.is_none());
@@ -562,11 +561,7 @@ impl FrontPage {
     fn charts(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
         let podcasts = self.best.clone().map(|best| {
             let rows = best.iter().zip(1..).map(|(podcast, place)| {
-                let about = match &podcast.category {
-                    Some(category) => format!("{category} · {} 期", podcast.episode_count),
-                    None => format!("{} 期", podcast.episode_count),
-                };
-                parts::chart_row(podcast, place, about, window, cx)
+                parts::chart_row(podcast, place, parts::facts(podcast), window, cx)
             });
             rows.collect::<Vec<_>>()
         });
