@@ -32,7 +32,7 @@ through `[patch.crates-io]` in `Cargo.toml`.
 
 | Crate | Purpose |
 |---|---|
-| `lapis` | The application: windows, pages, routing, what is in the taskbar and the tray. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet |
+| `lapis` | The application: windows, pages, routing, what is in the taskbar and the tray. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet. The rest is sorted by what it is about: `src/app` is what the program has once, `src/data` what is known, `src/playing` what plays, `src/things` what can be done with songs and lists, `src/shell` the frame around the pages |
 | `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
 | `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. Takes care of the proxy, of the sign backend and of which device the service sees. `cargo run -p lapis-api --example console` tries it on the terminal |
 | `lapis-disk` | What everything that keeps files needs: writing them safely, encrypting them for the Windows user, one process at a time, and telling others of changes |
