@@ -1009,7 +1009,8 @@ pub(crate) fn flash_tip(
     .detach();
 }
 
-pub(crate) fn hide_tip(window: &mut Window, cx: &mut App) {
+/// Takes a tooltip away whose control goes without the pointer leaving it.
+pub fn hide_tip(window: &mut Window, cx: &mut App) {
     let host = cx.default_global::<Host>();
     match host.tip.as_mut().map(|tip| &mut tip.state) {
         Some(TipState::Waiting(_)) => host.tip = None,

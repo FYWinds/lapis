@@ -7,10 +7,14 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{
-            CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, GetMonitorInfoW, HMONITOR,
-            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow, RGN_OR,
-            SetWindowRgn,
+        Graphics::{
+            Dwm::DwmFlush,
+            Gdi::{
+                CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, GetMonitorInfoW,
+                HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+                MonitorFromWindow, RDW_INVALIDATE, RDW_UPDATENOW, RGN_OR, RedrawWindow,
+                SetWindowRgn,
+            },
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -110,6 +114,17 @@ impl Handle {
     pub fn place(self, at: POINT, size: POINT) -> Result<()> {
         let flags = SWP_NOZORDER | SWP_NOACTIVATE;
         unsafe { SetWindowPos(self.0, None, at.x, at.y, size.x, size.y, flags) }
+    }
+
+    /// The same together with what the window is to show there: both are in the
+    /// next picture of the screen, if drawing takes less than one.
+    pub fn place_drawn(self, at: POINT, size: POINT) -> Result<()> {
+        unsafe {
+            // Without it there is less time, and that is all.
+            let _ = DwmFlush();
+            let _ = RedrawWindow(Some(self.0), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        self.place(at, size)
     }
 
     /// Keeps clicks from giving it the focus. The style alone does not: gpui

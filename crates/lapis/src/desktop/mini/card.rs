@@ -217,7 +217,8 @@ impl Mini {
             .rounded(px(radius))
             .shadow(shadow)
             .child(CoverSwap::new("mini-cover", art, px(small), px(radius)));
-        if !is_small {
+        // On its way it would slip from under a pointer that is still.
+        if !is_small || self.morph.is_some() {
             return cover.into_any_element();
         }
         let open = div()
@@ -525,10 +526,11 @@ impl Mini {
             &[mask_stop(from, 0.), mask_stop(from + 0.26, 1.)],
         );
         let radius = Shape::Cover.radius();
+        // Comes up with the fog, for the words that do.
         let dark = linear_gradient(
             180.,
-            linear_color_stop(black().opacity(0.), 0.3),
-            linear_color_stop(black().opacity(depth), 0.78),
+            linear_color_stop(black().opacity(0.), 0.75 * from - 0.135),
+            linear_color_stop(black().opacity(depth), 0.7 * from + 0.374),
         );
         let fog = ground.now().map(|paper| {
             let fog = div()
@@ -726,12 +728,14 @@ impl Mini {
             .child(self.like("tall-like", about, 32., 18., cx))
             .children(queue);
         let lack = services(cx).lyrics.read(cx).lack();
-        let tag = lack.filter(|_| is_large).map(|lack| {
+        // What can be tried again has that place first.
+        let tag = lack.filter(|_| is_large && about.trouble.is_none());
+        let tag = tag.map(|lack| {
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .top(px(below + 66.))
+                .top(px(below + 70.))
                 .flex()
                 .justify_center()
                 .child(lack_tag(lack, cx))

@@ -81,7 +81,8 @@ pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::{
-    FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, is_anything_open, open_menu,
+    FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, hide_tip, is_anything_open,
+    open_menu,
 };
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};

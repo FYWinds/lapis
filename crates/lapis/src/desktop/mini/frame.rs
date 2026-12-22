@@ -291,6 +291,13 @@ impl Slot {
     }
 }
 
+pub fn overlap(one: RECT, other: RECT) -> bool {
+    one.left < other.right
+        && other.left < one.right
+        && one.top < other.bottom
+        && other.top < one.bottom
+}
+
 /// The size that is wanted, as far as the screen has the room.
 pub fn fitted((width, height): Size, work: RECT, scale: f32) -> Size {
     let room = size_of_rect(work);

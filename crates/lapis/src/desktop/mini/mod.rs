@@ -18,8 +18,8 @@ use gpui_base::Root;
 use lapis_model::Track;
 use lapis_store::settings::{MiniView, Point as Place};
 use lapis_ui::{
-    ActiveTheme, FloatRegion, FloatRoom, IconName, TipAnchor, Toast, close_menu, is_anything_open,
-    motion, toast,
+    ActiveTheme, FloatRegion, FloatRoom, IconName, TipAnchor, Toast, close_menu, hide_tip,
+    is_anything_open, motion, toast,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -192,7 +192,10 @@ async fn place_first(cx: &mut gpui::AsyncApp) {
                 x: (main.left + main.right) / 2,
                 y: (main.top + main.bottom) / 2,
             }));
-            mini.frame = Frame::new(mini.layout, mini.wanted(work, scale, cx));
+            mini.frame = Frame::new(
+                mini.layout,
+                Mini::wanted(mini.layout.shape, work, scale, cx),
+            );
             let size = frame::physical_size(mini.frame.size, scale);
             let card = match place {
                 Some(POINT { x, y }) => RECT {
@@ -230,6 +233,16 @@ fn put(handle: Handle, at: RECT) {
         y: at.top,
     };
     if let Err(error) = handle.place(place, size_of_rect(at)) {
+        log::warn!("the mini player is in the wrong place: {error}");
+    }
+}
+
+fn put_drawn(handle: Handle, at: RECT) {
+    let place = POINT {
+        x: at.left,
+        y: at.top,
+    };
+    if let Err(error) = handle.place_drawn(place, size_of_rect(at)) {
         log::warn!("the mini player is in the wrong place: {error}");
     }
 }
@@ -279,6 +292,8 @@ pub struct Mini {
     handle: Handle,
     view: MiniView,
     layout: Layout,
+    /// What it changes to as soon as the window has moved.
+    next: Option<Layout>,
     /// Where it is, or is going.
     frame: Frame,
     slot: Slot,
@@ -386,6 +401,7 @@ impl Mini {
             handle,
             view,
             layout,
+            next: None,
             frame: Frame::new(layout, size),
             slot: Slot::default(),
             morph: None,
@@ -441,10 +457,10 @@ impl Mini {
         }
     }
 
-    /// The size the user gave this shape, as far as there is room.
-    fn wanted(&self, work: RECT, scale: f32, cx: &App) -> Size {
+    /// The size the user gave a shape, as far as there is room.
+    fn wanted(shape: Shape, work: RECT, scale: f32, cx: &App) -> Size {
         let remembered = &services(cx).settings.read(cx).remembered;
-        frame::fitted(self.layout.shape.size(remembered), work, scale)
+        frame::fitted(shape.size(remembered), work, scale)
     }
 
     /// Goes on to another view.
@@ -578,21 +594,24 @@ impl Mini {
     /// Gives the card the form it is to have now.
     fn lay_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let layout = Self::layout_of(self.view, cx);
-        if layout == self.layout {
+        // What a hand holds keeps its form until it is let go.
+        if layout == self.next.unwrap_or(self.layout) || self.grip.is_some() {
             return;
         }
-        let before = std::mem::replace(&mut self.layout, layout);
+        let before = self.layout;
+        hide_tip(window, cx);
         // Not shown yet: `place_first` does the rest.
         if self.came.is_none() {
+            self.layout = layout;
             return;
         }
         let scale = window.scale_factor();
         let card = self.on_desktop(window, cx);
         let work = self.work(card);
-        let size = self.wanted(work, scale, cx);
+        let size = Self::wanted(layout.shape, work, scale, cx);
         let to = frame::resized(card, size, work, scale);
         let slot = Slot::nearest(card, work);
-        let (from, _) = self.current(cx);
+        let (from, seen) = self.current(cx);
         let frame = Frame::new(layout, size);
         let stands = self.second.is_none()
             && slot.is_in_corner_of(self.slot)
@@ -604,12 +623,15 @@ impl Mini {
                 offset: slot.away(card, to, scale),
                 since: Instant::now(),
             });
+            self.layout = layout;
             self.frame = frame;
             self.placed(to, cx);
         } else {
             // It waits where it is until the window has moved.
             self.morph = None;
             self.frame = from;
+            self.slot = seen;
+            self.next = Some(layout);
             self.move_window(slot, Some(to), window, cx, move |this, offset, cx| {
                 this.morph = Some(Morph {
                     from,
@@ -617,6 +639,8 @@ impl Mini {
                     offset,
                     since: Instant::now(),
                 });
+                this.next = None;
+                this.layout = layout;
                 this.frame = frame;
                 this.placed(to, cx);
             });
@@ -638,9 +662,11 @@ impl Mini {
     }
 
     /// Has the card hang in another corner of the window, for a card that is
-    /// going to `to`, or stays. It does not move on screen, and no frame shows
-    /// it in the wrong place: it is drawn in both before the window goes from
-    /// one to the other. `then` is told how far the card is from `to`.
+    /// going to `to`, or stays. It does not move on screen. The window and its
+    /// picture do not change at the same time by themselves, so the card is
+    /// drawn in both places before the window goes from one to the other. A
+    /// large one would lie over itself: there the two have to come together.
+    /// `then` is told how far the card is from `to`.
     fn move_window(
         &mut self,
         slot: Slot,
@@ -650,32 +676,38 @@ impl Mini {
         then: impl FnOnce(&mut Self, Size, &mut Context<Self>) + 'static,
     ) {
         let scale = window.scale_factor();
-        let offset = match to {
-            Some(to) => slot.away(self.on_desktop(window, cx), to, scale),
-            None => (0., 0.),
-        };
+        let card = self.on_desktop(window, cx);
+        let to = to.unwrap_or(card);
+        let offset = slot.away(card, to, scale);
         let there = Slot { offset, ..slot };
-        self.second = Some(there);
+        let size = self.frame.size;
+        let (now, after) = (self.slot.part(size, scale), there.part(size, scale));
+        let lies_over = frame::overlap(now, after);
+        self.second = (!lies_over).then_some(there);
         cx.notify();
+        let (handle, at) = (self.handle, slot.window(to, scale));
+        let margin = (MARGIN * scale).round() as i32;
         self.moving = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(DRAWN).await;
-            let place = this.update_in(cx, |this, window, cx| {
-                let to = to.unwrap_or_else(|| this.on_desktop(window, cx));
-                let part = there.part(this.frame.size, scale);
-                let part = frame::around(part, (MARGIN * scale).round() as i32);
-                (this.handle, slot.window(to, scale), vec![part])
-            });
-            let Ok((handle, at, parts)) = place else {
-                return;
-            };
-            put(handle, at);
-            limit(handle, &parts);
-            let _ = this.update(cx, |this, cx| {
+            let arrive = |this: &mut Self, cx: &mut Context<Self>| {
                 this.slot = slot;
                 this.second = None;
-                this.parts = parts;
                 then(this, offset, cx);
                 cx.notify();
+            };
+            if lies_over {
+                limit(handle, &[frame::around(frame::union(now, after), margin)]);
+                if this.update(cx, arrive).is_ok() {
+                    put_drawn(handle, at);
+                }
+                return;
+            }
+            cx.background_executor().timer(DRAWN).await;
+            put(handle, at);
+            let parts = vec![frame::around(after, margin)];
+            limit(handle, &parts);
+            let _ = this.update(cx, |this, cx| {
+                this.parts = parts;
+                arrive(this, cx);
             });
         });
     }
@@ -714,8 +746,11 @@ impl Mini {
     // ------------------------------------------------------------ by hand
 
     fn grab(&mut self, at: Point<Pixels>, count: usize, window: &Window, cx: &mut Context<Self>) {
-        let at = self.handle.on_desktop(at, window.scale_factor());
         let is_quiet = std::mem::take(&mut self.is_quiet);
+        if self.next.is_some() {
+            return;
+        }
+        let at = self.handle.on_desktop(at, window.scale_factor());
         self.halt(cx);
         self.grip = Some(Grip::Moving {
             drag: Drag::begin(self.on_desktop(window, cx), at),
@@ -731,6 +766,9 @@ impl Mini {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if self.next.is_some() {
+            return;
+        }
         let at = self.handle.on_desktop(at, window.scale_factor());
         self.halt(cx);
         let slot = Slot::opposite(edges);
@@ -768,7 +806,8 @@ impl Mini {
         }
         // The button came up where nobody saw it.
         if event.pressed_button.is_none() {
-            return self.let_go(window, cx);
+            self.put_down(window, cx);
+            return;
         }
         let scale = window.scale_factor();
         let at = self.handle.on_desktop(event.position, scale);
@@ -815,17 +854,16 @@ impl Mini {
         if let Some(guide) = &self.guide {
             guide.hide();
         }
-        match self.grip.take() {
+        let grip = self.grip.take();
+        let is_done = match grip {
             Some(Grip::Moving { drag, is_second }) => {
                 cx.notify();
                 if drag.moves() {
                     self.settle(window, cx);
-                    return true;
-                }
-                if is_second {
+                } else if is_second {
                     self.go_to_main(window, cx);
                 }
-                false
+                drag.moves()
             }
             Some(Grip::Stretching { drag, .. }) => {
                 if drag.moves() {
@@ -837,12 +875,10 @@ impl Mini {
                 cx.notify();
                 true
             }
-            None => false,
-        }
-    }
-
-    fn let_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.put_down(window, cx);
+            None => return false,
+        };
+        self.lay_out(window, cx);
+        is_done
     }
 
     fn button_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
