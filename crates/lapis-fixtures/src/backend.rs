@@ -632,8 +632,11 @@ impl Library for FakeBackend {
         let liked = self.state().shelf.get(LIKED, scene.size(), now());
         let liked = liked.map(|liked| self.with_hearts(liked));
         after(200, move || {
-            if scene == Scene::SignedOut {
-                return Err(failed(ErrorKind::SignedOut));
+            match scene {
+                Scene::SignedOut => return Err(failed(ErrorKind::SignedOut)),
+                // An answer would count as a network that is back.
+                Scene::Offline => return Err(failed(ErrorKind::Offline)),
+                _ => {}
             }
             let liked = liked.ok_or_else(|| failed(ErrorKind::NotFound))?;
             Ok(liked.entries.iter().map(|entry| entry.song).collect())
