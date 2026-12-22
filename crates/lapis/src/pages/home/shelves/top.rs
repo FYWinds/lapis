@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Effect, ElementId, FontWeight, SharedString,
-    Window, div, prelude::*, px, radians, relative, with_effect,
+    AnyElement, App, Context, Div, Effect, ElementId, FontWeight, SharedString, Window, div,
+    prelude::*, px, radians, relative, with_effect,
 };
 use lapis_store::Pin;
 use lapis_ui::{

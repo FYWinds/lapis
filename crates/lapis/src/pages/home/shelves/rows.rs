@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, IntoElement, SharedString, Window, div,
-    prelude::*, px,
-};
+use gpui::{AnyElement, App, Context, Div, IntoElement, SharedString, Window, div, prelude::*, px};
 use lapis_model::{Chart, HomeContent, HomeKind};
 use lapis_store::HomeShelf;
 use lapis_ui::{

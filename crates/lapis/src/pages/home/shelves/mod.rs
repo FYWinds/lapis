@@ -30,7 +30,6 @@ use super::spines::Spines;
 use crate::account;
 use crate::navigator;
 use crate::pages::part::Stand;
-use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
 use crate::services::services;
@@ -139,8 +138,6 @@ impl Shelves {
                 services.arrangement.clone(),
             )
         };
-        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
-            .detach();
         cx.observe(&playback, |_, _, cx| {
             roaming::know(cx);
             cx.notify();

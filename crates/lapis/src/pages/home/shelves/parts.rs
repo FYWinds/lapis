@@ -3,8 +3,8 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Div, Entity, FontWeight, MouseButton, Pixels, SharedString,
-    Window, div, prelude::*, px, relative,
+    AnyElement, App, Div, Entity, FontWeight, MouseButton, Pixels, SharedString, Window, div,
+    prelude::*, px, relative,
 };
 use lapis_model::{Artwork, Chart, ChartEntry, Episode, PlaylistSummary, Song, Track};
 use lapis_ui::{

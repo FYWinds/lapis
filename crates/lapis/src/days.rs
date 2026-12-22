@@ -11,7 +11,7 @@ use crate::asked::Asked;
 /// The songs of a day come at this hour.
 const MORNING: i8 = 6;
 
-const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+pub const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 /// Now, or what a development build pretends it is.
 pub fn now() -> ZonedDateTime {
