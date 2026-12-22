@@ -7,7 +7,7 @@ use std::{
 };
 
 use lapis_model::Error;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Speed is that of these last seconds.
 const SPEED_OVER: Duration = Duration::from_secs(4);
@@ -51,6 +51,50 @@ impl<Kind> Failure<Kind> {
             notice: error.notice,
         }
     }
+}
+
+/// Where a download or an upload is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TransferState<Kind> {
+    /// For others that come first, or for what holds up all of them.
+    Waiting,
+    Running,
+    /// All of it has arrived and the service is busy with it. Only cancelling
+    /// ends this. Downloads are never here.
+    Processing,
+    /// By the user, or because the program was closed.
+    Paused,
+    Failed(Failure<Kind>),
+}
+
+impl<Kind> TransferState<Kind> {
+    /// Nothing has to be done for it to be done some time.
+    pub fn goes_on(&self) -> bool {
+        matches!(self, Self::Waiting | Self::Running)
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self, Self::Running | Self::Processing)
+    }
+}
+
+/// What a failure means for the others.
+pub(crate) trait Reason: Copy + PartialEq + Serialize + DeserializeOwned {
+    /// It could not be reached.
+    const NETWORK: Self;
+
+    /// Whether the same can end well another time.
+    fn can_retry(self) -> bool;
+
+    /// Whether every other one would fail the same way.
+    fn stops_all(self) -> bool;
+
+    /// Whether the one that found out waits like the others, and has not
+    /// failed.
+    fn keeps_waiting(self) -> bool;
+
+    /// Whether to go on after a while without being told to.
+    fn passes(self) -> bool;
 }
 
 /// Waiting times, shorter in tests.

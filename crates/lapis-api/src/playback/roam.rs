@@ -15,9 +15,6 @@ use crate::{
     transport::Request,
 };
 
-/// What the service calls this place.
-pub const PLACE: &str = "PRIVATE_FM";
-
 #[derive(Deserialize)]
 struct RoamReply {
     #[serde(default)]

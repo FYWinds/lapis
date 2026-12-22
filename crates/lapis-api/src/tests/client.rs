@@ -5,7 +5,7 @@ use std::{sync::PoisonError, thread, time::Duration};
 use lapis_device::Identity;
 use lapis_model::{
     Accounts, Artwork, Block, Catalog, Container, ErrorKind, Library, LoginStep, Membership,
-    Playability, Playback, PlaylistId, PlaylistKind, Quality, Scene, SongId, Tag,
+    Playability, PlaylistId, PlaylistKind, Quality, Scene, SongId, Sound, Tag,
 };
 use serde_json::json;
 

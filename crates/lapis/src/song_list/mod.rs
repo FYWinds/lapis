@@ -42,7 +42,7 @@ pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
-use crate::songs::Known;
+use crate::stock::Known;
 use crate::{artwork, navigator, words};
 
 /// From so many songs on it matters when one was added, also in a narrow list.
@@ -573,7 +573,7 @@ impl SongList {
                 _ => None,
             };
             let song = match (looked_up, &entry.song) {
-                (Some(Known::Song(song)), _) | (_, Some(song)) => song,
+                (Some(Known::Here(song)), _) | (_, Some(song)) => song,
                 (Some(Known::Gone), _) => {
                     known.blocked += 1;
                     continue;

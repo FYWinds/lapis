@@ -308,7 +308,7 @@ impl Engine {
         let display_scale = 1.0;
         let downloads = Arc::new(Downloads::open(DownloadsConfig {
             database: database.clone(),
-            playback: backend.clone(),
+            sound: backend.clone(),
             catalog: backend.clone(),
             cloud: backend.clone(),
             pictures: pictures.fetch(),
