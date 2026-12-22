@@ -1,0 +1,406 @@
+//! Things shown by their picture: a playlist, an album, an artist.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, Pixels,
+    RenderOnce, SharedString, Window, black, div, prelude::*, px, relative, white,
+};
+use gpui_base::transition;
+
+use crate::floating;
+use crate::focus::{PRESSED, focus_of};
+use crate::measure::text_width;
+use crate::{
+    ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
+    IconName, LinkText, Menu, PlayButton, Skeleton, component_meta, focus_ring, motion, tipped,
+};
+
+static META: ComponentMeta = component_meta!("Card");
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
+
+/// A line of a name, and the quiet one under it.
+pub(crate) const TITLE_LINE: f32 = 18.;
+pub(crate) const DETAILS_LINE: f32 = 17.;
+
+/// A picture with a name under it. It opens what it shows, and plays it from
+/// the button on the picture.
+#[derive(IntoElement)]
+pub struct Card {
+    id: ElementId,
+    shape: CardShape,
+    width: Pixels,
+    cover: CoverArt,
+    title: SharedString,
+    details: Option<LinkText>,
+    corner: Option<(Option<IconName>, SharedString)>,
+    badge: Option<SharedString>,
+    /// What plays is from it; `true` while that is not paused.
+    playing: Option<bool>,
+    loading: Option<usize>,
+    on_open: Option<ClickHandler>,
+    on_play: Option<ClickHandler>,
+    menu: Option<MenuBuilder>,
+    usage: ComponentUse,
+}
+
+impl Card {
+    #[track_caller]
+    pub fn new(
+        id: impl Into<ElementId>,
+        shape: CardShape,
+        width: Pixels,
+        title: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            shape,
+            width,
+            cover: CoverArt::default(),
+            title: title.into(),
+            details: None,
+            corner: None,
+            badge: None,
+            playing: None,
+            loading: None,
+            on_open: None,
+            on_play: None,
+            menu: None,
+            usage: ComponentUse::new(&META),
+        }
+    }
+
+    /// Of the same size, before it is known what it shows. `index` tells the
+    /// lengths of its bars.
+    #[track_caller]
+    pub fn loading(shape: CardShape, width: Pixels, index: usize) -> Self {
+        Self {
+            loading: Some(index),
+            ..Self::new(("loading", index), shape, width, "")
+        }
+    }
+
+    /// The side of the picture of a card so wide, for loading one of that size.
+    pub fn cover_size(shape: CardShape, width: Pixels) -> Pixels {
+        match shape {
+            CardShape::Row => px(60.),
+            _ => width,
+        }
+    }
+
+    pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
+        self.cover = art.into();
+        self
+    }
+
+    /// The quiet line under the name.
+    pub fn details(mut self, details: impl Into<SharedString>) -> Self {
+        let details = details.into();
+        if !details.is_empty() {
+            self.details = Some(LinkText::new("details").text(details));
+        }
+        self
+    }
+
+    /// The same with links in it.
+    pub fn links(mut self, links: LinkText) -> Self {
+        self.details = (!links.is_empty()).then_some(links);
+        self
+    }
+
+    /// A few words on the corner of the picture.
+    pub fn corner(mut self, icon: Option<IconName>, text: impl Into<SharedString>) -> Self {
+        self.corner = Some((icon, text.into()));
+        self
+    }
+
+    /// The same, but it is to be seen: `新`.
+    pub fn badge(mut self, text: impl Into<SharedString>) -> Self {
+        self.badge = Some(text.into());
+        self
+    }
+
+    /// What plays is from it; `moving` while that is not paused.
+    pub fn playing(mut self, playing: Option<bool>) -> Self {
+        self.playing = playing;
+        self
+    }
+
+    pub fn on_open(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_open = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_play(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_play = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn menu(mut self, menu: impl Fn(&mut Window, &mut App) -> Menu + 'static) -> Self {
+        self.menu = Some(Rc::new(menu));
+        self
+    }
+
+    fn skeleton(self, index: usize) -> AnyElement {
+        let side = Self::cover_size(self.shape, self.width);
+        let radius = match self.shape {
+            CardShape::Round => side / 2.,
+            CardShape::Row => px(8.),
+            _ => px(12.),
+        };
+        let bar = |part: f32, height: f32| {
+            Skeleton::new()
+                .w(relative(part))
+                .h(px(height))
+                .rounded_full()
+        };
+        let part = |offset: usize| 0.44 + 0.1 * ((index * 3 + offset) % 5) as f32;
+        let words = div()
+            .min_w_0()
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .when(self.shape == CardShape::Round, |words| words.items_center())
+            .child(bar(part(0), 10.))
+            .child(bar(part(2) * 0.7, 8.));
+        let picture = Skeleton::new().flex_none().size(side).rounded(radius);
+        let card = div().w(self.width);
+        let card = if self.shape == CardShape::Row {
+            card.p(px(6.)).flex().items_center().gap(px(12.))
+        } else {
+            // Bars are not as high as the lines they stand for.
+            card.flex().flex_col().gap(px(13.)).pb(px(9.))
+        };
+        self.usage
+            .tag(card.child(picture).child(words))
+            .into_any_element()
+    }
+}
+
+/// Whether the pointer is over something, and what keeps that up to date.
+pub(crate) fn hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> gpui::Entity<bool> {
+    window.use_keyed_state((id.clone(), "hovered"), cx, |_, _| false)
+}
+
+pub(crate) fn note_hover(
+    state: gpui::Entity<bool>,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    move |hovered, _, cx| {
+        state.update(cx, |state, cx| {
+            if *state != *hovered {
+                *state = *hovered;
+                cx.notify();
+            }
+        });
+    }
+}
+
+/// The dark veil over a picture under the pointer.
+pub(crate) fn veil(
+    id: &ElementId,
+    shown: bool,
+    radius: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<gpui::Div> {
+    let dark = transition(
+        (id.clone(), "veil"),
+        f32::from(shown),
+        motion::fade(),
+        window,
+        cx,
+    );
+    (dark > 0.).then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .bg(black().opacity(0.22 * dark))
+    })
+}
+
+fn is_reached(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
+impl RenderOnce for Card {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if let Some(index) = self.loading {
+            return self.skeleton(index);
+        }
+        let hover = hovered(&self.id, window, cx);
+        let focus = focus_of(&self.id, window, cx);
+        let menu_id = ElementId::from((self.id.clone(), "context"));
+        let held = floating::is_open(&menu_id, cx);
+        let is_hovered = *hover.read(cx) || held;
+        let is_reached = is_reached(&focus, window);
+        let side = Self::cover_size(self.shape, self.width);
+        let radius = match self.shape {
+            CardShape::Round => side / 2.,
+            CardShape::Row => cx.theme().radius_md,
+            _ => cx.theme().radius_lg,
+        };
+
+        let is_from = self.playing.is_some();
+        let shown = is_hovered || is_reached || (is_from && self.shape != CardShape::Round);
+        let play = self.on_play.clone().map(|on_play| {
+            let (size, inset) = match self.shape {
+                CardShape::Row => (32., 14.),
+                CardShape::Round => (38., (side.as_f32() - 38.) / 2.),
+                _ => (38., 8.),
+            };
+            let id = ElementId::from((self.id.clone(), "play"));
+            let button = PlayButton::new(id, size, move |event, window, cx| {
+                on_play(event, window, cx);
+            });
+            let button = button.shown(shown).playing(self.playing == Some(true));
+            let button = if self.shape == CardShape::Row {
+                button.still()
+            } else {
+                button
+            };
+            div()
+                .absolute()
+                .right(px(inset))
+                .top(side - px(inset + size))
+                .child(button)
+        });
+        let veil = veil(&self.id, is_hovered, radius, window, cx);
+        let ring = focus_ring(&focus, radius, window, cx);
+        let is_row = self.shape == CardShape::Row;
+
+        let theme = cx.theme();
+        let mark = || {
+            div()
+                .absolute()
+                .top(px(6.))
+                .h(px(18.))
+                .px(px(7.))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(9.))
+                .text_size(px(10.))
+                .whitespace_nowrap()
+        };
+        let corner = self.corner.filter(|_| !is_row).map(|(icon, text)| {
+            mark()
+                .right(px(6.))
+                .bg(black().opacity(0.5))
+                .text_color(white())
+                .font_weight(FontWeight::MEDIUM)
+                .children(icon.map(|icon| Icon::new(icon).size(px(9.)).color(white())))
+                .child(text)
+        });
+        let badge = self.badge.map(|text| {
+            mark()
+                .left(px(6.))
+                .bg(theme.accent)
+                .text_color(theme.on_accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(text)
+        });
+        let picture = Cover::new(self.cover, side)
+            .radius(radius)
+            .children(veil)
+            .children(corner)
+            .children(badge)
+            .children(play);
+
+        let lines = if is_row { 1 } else { 2 };
+        let room = if is_row {
+            self.width - px(6. + 60. + 12. + 6.)
+        } else {
+            self.width
+        };
+        let full = text_width(
+            self.title.clone(),
+            theme.text_body,
+            FontWeight::MEDIUM,
+            window,
+            cx,
+        );
+        let title = div()
+            .w_full()
+            .font_weight(FontWeight::MEDIUM)
+            .line_height(px(TITLE_LINE))
+            .text_ellipsis()
+            .line_clamp(lines)
+            .when(is_from, |title| title.text_color(theme.accent))
+            .child(self.title.clone());
+        // A line is not always broken where it is full.
+        let is_cut = full > room * (lines as f32 - 0.15);
+        let title = if is_cut {
+            div()
+                .w(room)
+                .child(tipped("title", self.title.clone(), title.w(room)))
+                .into_any_element()
+        } else {
+            title.into_any_element()
+        };
+        let details = self.details.map(|details| {
+            div()
+                .w_full()
+                .mt(px(2.))
+                .line_height(px(DETAILS_LINE))
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .when(self.shape == CardShape::Round, |line| {
+                    line.flex().justify_center()
+                })
+                .child(details)
+        });
+        let words = div()
+            .min_w_0()
+            .when(self.shape == CardShape::Round, |words| words.text_center())
+            .child(title)
+            .children(details);
+
+        let hovered_ground = theme.hover;
+        let card = div()
+            .id(self.id.clone())
+            .relative()
+            .w(self.width)
+            .track_focus(&focus)
+            .key_context(PRESSED)
+            .cursor_pointer()
+            .map(|card| {
+                if is_row {
+                    card.p(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .rounded(theme.radius_lg)
+                        .when(is_hovered, |card| card.bg(hovered_ground))
+                } else {
+                    card.flex().flex_col().gap(px(9.))
+                }
+            })
+            .on_hover(note_hover(hover))
+            .when_some(self.on_open, |card, on_open| {
+                card.on_click(move |event, window, cx| on_open(event, window, cx))
+            })
+            .child(div().relative().flex_none().child(picture).children(ring))
+            .child(words);
+        let card = match self.menu {
+            Some(menu) => ContextMenu::new(menu_id, card, move |window, cx| menu(window, cx))
+                .into_any_element(),
+            None => card.into_any_element(),
+        };
+        let (shape, title) = (self.shape, self.title);
+        self.usage
+            .props(|| format!("shape={shape:?}"))
+            .text(|| title)
+            .tag(card)
+            .into_any_element()
+    }
+}

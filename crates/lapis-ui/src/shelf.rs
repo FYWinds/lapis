@@ -1,4 +1,4 @@
-//! A row of pictures wider than the page, to be leafed through.
+//! A row of things wider than the page, to be leafed through.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -6,30 +6,52 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Effect, ElementId, IntoElement, LinearMask, MouseButton, Pixels, RenderOnce,
-    ScrollHandle, Window, div, mask_stop, point, prelude::*, px, with_effect,
+    ScrollHandle, Window, div, mask_stop, point, prelude::*, px, relative, with_effect,
 };
 
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, PageRoom, component_meta, metrics,
-    motion,
+    ActiveTheme, CardShape, ComponentMeta, ComponentUse, Icon, IconName, component_meta, metrics,
+    motion, page_width,
 };
 
 static META: ComponentMeta = component_meta!("Shelf");
 
-const GAP: f32 = 20.;
 /// How far in what goes on beyond an edge fades.
 const FADE: f32 = 44.;
 const GROUP: &str = "shelf";
 /// How long it takes to go to the next ones.
 const LEAF: Duration = Duration::from_millis(420);
+/// How much of what is in view one goes on by.
+const PAGE: f32 = 0.9;
 
 type Build = Box<dyn Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement>;
 
-/// It is as wide as the page and begins at its margin.
+/// How wide the things on it are, and where they stand.
+enum Widths {
+    /// Like cards of this shape in a grid.
+    Cards(CardShape),
+    Each {
+        width: Pixels,
+        gap: Pixels,
+    },
+    Own {
+        widths: Vec<Pixels>,
+        gap: Pixels,
+    },
+}
+
+/// It is as wide as the page and begins at its margin, unless it is told
+/// otherwise. Only what is in view exists.
 #[derive(IntoElement)]
 pub struct Shelf {
     id: ElementId,
     count: usize,
+    widths: Widths,
+    /// Of the whole shelf, if it does not take the page.
+    room: Option<Pixels>,
+    margins: (f32, f32),
+    /// How far above the middle its buttons are: at that of the pictures.
+    lift: f32,
     build: Build,
     usage: ComponentUse,
 }
@@ -39,18 +61,6 @@ struct Place {
     scroll: ScrollHandle,
     /// On its way from one place to another since then.
     leaf: Cell<Option<(f32, f32, Instant)>>,
-}
-
-/// How many stand side by side in a page so wide.
-fn columns(page: f32) -> usize {
-    match page {
-        ..480. => 2,
-        480. ..660. => 3,
-        660. ..860. => 4,
-        860. ..1080. => 5,
-        1080. ..1300. => 6,
-        _ => 7,
-    }
 }
 
 impl Shelf {
@@ -64,9 +74,44 @@ impl Shelf {
         Self {
             id: id.into(),
             count,
+            widths: Widths::Cards(CardShape::Square),
+            room: None,
+            margins: (metrics::GUTTER, metrics::GUTTER),
+            lift: 26.,
             build: Box::new(build),
             usage: ComponentUse::new(&META),
         }
+    }
+
+    pub fn shape(mut self, shape: CardShape) -> Self {
+        self.widths = Widths::Cards(shape);
+        self
+    }
+
+    /// All so wide.
+    pub fn each(mut self, width: Pixels, gap: Pixels) -> Self {
+        self.widths = Widths::Each { width, gap };
+        self
+    }
+
+    /// Every one of a width of its own.
+    pub fn widths(mut self, widths: Vec<Pixels>, gap: Pixels) -> Self {
+        self.count = widths.len();
+        self.widths = Widths::Own { widths, gap };
+        self
+    }
+
+    /// Beside something else, with so much room and these margins inside it.
+    pub fn within(mut self, room: Pixels, left: Pixels, right: Pixels) -> Self {
+        self.room = Some(room);
+        self.margins = (left.as_f32(), right.as_f32());
+        self
+    }
+
+    /// How far above its middle the buttons stand.
+    pub fn lift(mut self, lift: f32) -> Self {
+        self.lift = lift;
+        self
     }
 }
 
@@ -87,21 +132,49 @@ impl RenderOnce for Shelf {
                 place.leaf.set(None);
             }
         }
-        let width = window.viewport_size().width.as_f32()
-            - metrics::PAGE_LEFT
-            - PageRoom::get(cx).right.as_f32();
-        let fitting = columns(width);
-        let inner = width - 2. * metrics::GUTTER;
-        let each = ((inner - GAP * (fitting - 1) as f32) / fitting as f32).max(80.);
-        let all = each * self.count as f32
-            + GAP * self.count.saturating_sub(1) as f32
-            + 2. * metrics::GUTTER;
+        let width = self.room.unwrap_or_else(|| page_width(window, cx)).as_f32();
+        let (widths, gap): (Vec<f32>, f32) = match self.widths {
+            Widths::Cards(shape) => {
+                let columns = shape.columns(window, cx);
+                (
+                    vec![columns.each.as_f32(); self.count],
+                    columns.gap.as_f32(),
+                )
+            }
+            Widths::Each { width, gap } => (vec![width.as_f32(); self.count], gap.as_f32()),
+            Widths::Own { widths, gap } => {
+                (widths.iter().map(|it| it.as_f32()).collect(), gap.as_f32())
+            }
+        };
+        let (left, right) = self.margins;
+        let mut end = left;
+        let starts: Vec<f32> = widths
+            .iter()
+            .map(|width| {
+                let start = end;
+                end += width + gap;
+                start
+            })
+            .collect();
+        let all = end - if widths.is_empty() { 0. } else { gap } + right;
         let most = (all - width).max(0.);
         let at = (-place.scroll.offset().x.as_f32()).clamp(0., most);
         let (before, after) = (at > 1., at < most - 1.);
 
-        let items: Vec<_> = (0..self.count)
-            .map(|index| (self.build)(index, px(each), window, cx))
+        let first = (0..widths.len())
+            .position(|index| starts[index] + widths[index] > at)
+            .unwrap_or(0);
+        let count = (first..widths.len())
+            .take_while(|&index| starts[index] < at + width)
+            .count();
+        let items: Vec<_> = (first..first + count)
+            .map(|index| {
+                let width = px(widths[index]);
+                div()
+                    .flex_none()
+                    .w(width)
+                    .child((self.build)(index, width, window, cx))
+            })
             .collect();
         let row = div()
             .id(self.id.clone())
@@ -116,11 +189,11 @@ impl RenderOnce for Shelf {
             .child(
                 div()
                     .w(px(all))
-                    .px(px(metrics::GUTTER))
+                    .pl(px(starts.get(first).copied().unwrap_or(left)))
                     .pt(px(2.))
                     .pb(px(4.))
                     .flex()
-                    .gap(px(GAP))
+                    .gap(px(gap))
                     .children(items),
             );
         let edge = |fades: bool| if fades { FADE / width } else { 0. };
@@ -137,15 +210,25 @@ impl RenderOnce for Shelf {
         let row = with_effect(row, Effect::new().mask(mask));
 
         let theme = cx.theme();
-        let button = |id: &'static str, icon, there: bool, way: f32| {
+        // To a place where one of them begins.
+        let on_at = (starts.iter())
+            .map(|start| start - left)
+            .rfind(|start| *start <= at + width * PAGE && *start > at + 1.);
+        let back_at = (starts.iter())
+            .map(|start| start - left)
+            .find(|start| *start >= at - width * PAGE);
+        let on_at = on_at.unwrap_or(at + width * PAGE).clamp(0., most);
+        let back_at = back_at.unwrap_or(0.).clamp(0., most);
+        let lift = self.lift;
+        let button = |id: &'static str, icon, there: bool, to: f32| {
             let place = place.clone();
-            let page = (each + GAP) * fitting as f32;
             let hover = theme.pressed;
             there.then(|| {
                 div()
                     .id(id)
                     .absolute()
-                    .top(px(each / 2. - 16.))
+                    .top(relative(0.5))
+                    .mt(px(-lift))
                     .size(px(36.))
                     .flex()
                     .items_center()
@@ -170,20 +253,18 @@ impl RenderOnce for Shelf {
                     )
                     .child(Icon::new(icon).size(px(18.)).color(theme.text))
                     .on_click(move |_, window, _| {
-                        // To a place where one of them begins.
-                        let to = ((at + way * page) / (each + GAP)).round() * (each + GAP);
-                        let to = to.clamp(0., most);
                         place.leaf.set(Some((at, to, Instant::now())));
                         window.refresh();
                     })
             })
         };
-        let back = button("back", IconName::ChevronLeft, before, -1.).map(|it| it.left(px(10.)));
-        let on = button("on", IconName::ChevronRight, after, 1.).map(|it| it.right(px(10.)));
+        let back =
+            button("back", IconName::ChevronLeft, before, back_at).map(|it| it.left(px(10.)));
+        let on = button("on", IconName::ChevronRight, after, on_at).map(|it| it.right(px(10.)));
         let shelf = div()
             .group(GROUP)
             .relative()
-            .w_full()
+            .w(px(width))
             .child(row)
             .children(back)
             .children(on);
