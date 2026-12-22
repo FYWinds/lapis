@@ -685,6 +685,10 @@ impl Core {
         let track = match step {
             Step::Play(track) | Step::Restock(Some(track)) => track,
             Step::Restock(None) if self.queue.roam().is_exhausted() => {
+                // The song that was to be left goes on until there is another.
+                if by_hand && !self.paused && self.engine_state == State::Playing {
+                    return;
+                }
                 return self.wait_for_songs(by_hand);
             }
             Step::Restock(None) | Step::Stay => return,

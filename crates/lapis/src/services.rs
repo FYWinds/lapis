@@ -121,6 +121,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let library = services.library.clone();
     let collection = services.collection.clone();
     let settings = services.settings.clone();
+    let network = services.network.clone();
+    let artwork = services.artwork.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -130,6 +132,12 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         keys::bind(settings.read(cx).clone(), cx);
         apply_motion(cx);
         apply_looks(cx);
+    })
+    .detach();
+    cx.observe(&network, move |network, cx| {
+        if !network.read(cx).is_offline() {
+            artwork.update(cx, ArtworkCache::reconnected);
+        }
     })
     .detach();
     follow_account(&engine, happened, cx);

@@ -57,6 +57,12 @@ impl Message {
         self
     }
 
+    /// Stands right below what is above it.
+    pub fn block(mut self) -> Self {
+        self.room = Room::Block;
+        self
+    }
+
     /// Stands in the middle of the whole page.
     pub fn page(mut self) -> Self {
         self.room = Room::Page;

@@ -169,7 +169,7 @@ impl Spines {
             moving: Moving::default(),
             pointer: None,
             area: Rc::default(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
         }
     }
 

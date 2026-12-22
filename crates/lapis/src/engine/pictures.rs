@@ -91,6 +91,17 @@ impl Pictures {
         self.load(sized(address, pixels).into())
     }
 
+    /// The same if it is on the disk already.
+    pub fn kept_file(
+        &self,
+        address: &str,
+        pixels: u32,
+    ) -> impl Future<Output = Option<Bytes>> + Send + use<> {
+        let shelf = self.shelf.clone();
+        let path = shelf.path(&sized(address, pixels));
+        unblock(move || shelf.read(&path))
+    }
+
     /// The picture as it was uploaded, for one that is not shown as a square:
     /// the smaller sizes are.
     pub fn whole(&self, address: &str) -> Answer<Bytes> {

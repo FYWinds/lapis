@@ -19,6 +19,7 @@
 //! glide X Y X Y TIME       the same without a button
 //! wheel X Y LINES          downwards positive
 //! pad X Y PIXELS
+//! swipe X Y PIXELS       to the right on a touch pad
 //! key ctrl-a
 //! text WORDS
 //! compose LETTERS          what an input method has put together so far
@@ -245,18 +246,21 @@ async fn run(
             let event = PlatformInput::FileDrop(FileDropEvent::Exited);
             send(window, cx, [event]).await?;
         }
-        "wheel" | "pad" => {
+        "wheel" | "pad" | "swipe" => {
             let position = place(&mut words)?;
             let way = number(&mut words)?;
-            let delta = if command == "wheel" {
-                ScrollDelta::Lines(point(0., -way))
-            } else {
-                ScrollDelta::Pixels(point(px(0.), px(-way)))
+            let manner = Manner::of(words);
+            let delta = match command {
+                // As the system has it.
+                "wheel" if manner.modifiers.shift => ScrollDelta::Lines(point(-way, 0.)),
+                "wheel" => ScrollDelta::Lines(point(0., -way)),
+                "pad" => ScrollDelta::Pixels(point(px(0.), px(-way))),
+                _ => ScrollDelta::Pixels(point(px(-way), px(0.))),
             };
             let event = PlatformInput::Scroll(ScrollEvent {
                 position,
                 delta,
-                modifiers: Manner::of(words).modifiers,
+                modifiers: manner.modifiers,
                 ..ScrollEvent::default()
             });
             send(window, cx, [event]).await?;

@@ -133,7 +133,7 @@ fn pill(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui::Stateful<gpui::Div> {
-    let focus = focus_of(&id, window, cx);
+    let focus = focus_of(&id, window, cx).tab_stop(true);
     let ring = focus_ring(&focus, px(13.), window, cx);
     let theme = cx.theme();
     let (hover, text) = (theme.hover, theme.text);

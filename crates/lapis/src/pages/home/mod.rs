@@ -18,8 +18,8 @@ use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window, d
 use lapis_model::HomeKind;
 use lapis_store::settings::Home;
 use lapis_ui::{
-    Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, IconName, Message, PageFrame,
-    PageScroll, component_meta,
+    Button, ComponentMeta, ComponentUse, CoverArt, IconName, Message, PageFrame, PageScroll,
+    component_meta,
 };
 
 use self::covers::Covers;
@@ -145,7 +145,6 @@ impl HomePage {
                 .page()
                 .action(
                     Button::new("charts", "看看排行榜")
-                        .variant(ButtonVariant::Primary)
                         .on_click(|_, _, cx| navigator::go(Route::Charts, cx)),
                 ),
         })

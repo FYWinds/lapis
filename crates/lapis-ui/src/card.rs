@@ -248,7 +248,7 @@ impl RenderOnce for Card {
             return self.skeleton(index);
         }
         let hover = hovered(&self.id, window, cx);
-        let focus = focus_of(&self.id, window, cx);
+        let focus = focus_of(&self.id, window, cx).tab_stop(true);
         let menu_id = ElementId::from((self.id.clone(), "context"));
         let held = floating::is_open(&menu_id, cx);
         let is_hovered = *hover.read(cx) || held;
@@ -388,6 +388,7 @@ impl RenderOnce for Card {
         });
         let words = div()
             .min_w_0()
+            .when(is_row, |words| words.flex_1())
             .when(self.shape == CardShape::Round, |words| words.text_center())
             .child(title)
             .children(details);

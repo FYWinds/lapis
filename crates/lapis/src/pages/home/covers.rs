@@ -1080,6 +1080,7 @@ impl Covers {
             })
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 this.is_over = *over;
+                this.over_next &= *over;
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {

@@ -810,6 +810,8 @@ impl RenderOnce for PageFrame {
                     .id("page-scroll")
                     .size_full()
                     .overflow_y_scroll()
+                    // A swipe to the side belongs to a shelf, or to nobody.
+                    .restrict_scroll_to_axis()
                     .track_scroll(&scroll.0.handle)
                     .child(
                         div()
