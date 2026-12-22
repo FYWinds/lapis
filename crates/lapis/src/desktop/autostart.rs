@@ -6,6 +6,7 @@ use lapis_ui::{Toast, ToastTone, toast};
 use windows_registry::{CURRENT_USER, Key, Result};
 
 use crate::services::services;
+use crate::text::{app, desktop};
 
 const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// By the same names as in the list. An odd first byte means turned off.
@@ -136,7 +137,8 @@ fn follow(cx: &mut App) {
             if let Err(error) = written.await {
                 log::error!("the list of what is started cannot be changed: {error}");
                 cx.update(|cx| {
-                    let failed = Toast::new("没能改成").description("Windows 不让改启动项");
+                    let failed =
+                        Toast::new(app::not_changed()).description(desktop::autostart_refused());
                     toast(cx, failed.tone(ToastTone::Error));
                 });
                 learn(true, cx).await;

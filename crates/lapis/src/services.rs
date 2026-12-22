@@ -37,6 +37,7 @@ use crate::lyrics::CurrentLyrics;
 use crate::pages::files::download_folder;
 use crate::playing::{playback::Playback, roaming};
 use crate::search::History;
+use crate::text::app as text;
 use crate::things::episodes::Episodes;
 
 /// The engine, to be used at once. Whoever held on to it when the program ends
@@ -318,14 +319,16 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
 
 fn words(notice: Notice) -> Toast {
     let toast = match notice {
-        Notice::SettingsReplaced(old) => Toast::new("设置文件坏了，读不懂的部分换成了默认值")
-            .description(format!("原来的文件留在 {}", old.display())),
-        Notice::RecordsReplaced(old) => Toast::new("本机的记录坏了，换成了新的")
-            .description(format!("原来的文件留在 {}", old.display())),
-        Notice::RecordsUnusable => {
-            Toast::new("本机的记录用不了").description("这次听到哪儿、搜过什么，关掉以后不会留下")
+        Notice::SettingsReplaced(old) => {
+            Toast::new(text::settings_replaced()).description(text::old_file(old.display()))
         }
-        Notice::BadProxy => Toast::new("代理的地址或端口不对").description("改好之前不会连接网络"),
+        Notice::RecordsReplaced(old) => {
+            Toast::new(text::records_replaced()).description(text::old_file(old.display()))
+        }
+        Notice::RecordsUnusable => {
+            Toast::new(text::records_unusable()).description(text::records_unusable_text())
+        }
+        Notice::BadProxy => Toast::new(text::bad_proxy()).description(text::bad_proxy_text()),
     };
     toast.tone(ToastTone::Error)
 }

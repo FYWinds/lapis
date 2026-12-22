@@ -3,27 +3,33 @@
 
 use lapis_store::settings::{DesktopAlignment, LyricDirection, SecondLine};
 
-pub const SECOND_LINES: [(SecondLine, &str); 4] = [
-    (SecondLine::None, "不显示"),
-    (SecondLine::Next, "下一句"),
-    (SecondLine::Translation, "翻译"),
-    (SecondLine::Romanization, "音译"),
-];
+use crate::text::desktop_lyrics as text;
 
-pub const DIRECTIONS: [(LyricDirection, &str); 2] = [
-    (LyricDirection::Horizontal, "横排"),
-    (LyricDirection::Vertical, "竖排"),
-];
+pub fn second_lines() -> [(SecondLine, &'static str); 4] {
+    [
+        (SecondLine::None, text::second_none()),
+        (SecondLine::Next, text::second_next()),
+        (SecondLine::Translation, text::second_translation()),
+        (SecondLine::Romanization, text::second_romanization()),
+    ]
+}
+
+pub fn directions() -> [(LyricDirection, &'static str); 2] {
+    [
+        (LyricDirection::Horizontal, text::horizontal()),
+        (LyricDirection::Vertical, text::vertical()),
+    ]
+}
 
 /// The ends of a line are elsewhere when it goes down.
 pub fn alignments(direction: LyricDirection) -> [(DesktopAlignment, &'static str); 3] {
     let (start, end) = match direction {
-        LyricDirection::Horizontal => ("居左", "居右"),
-        LyricDirection::Vertical => ("靠上", "靠下"),
+        LyricDirection::Horizontal => (text::align_left(), text::align_right()),
+        LyricDirection::Vertical => (text::align_top(), text::align_bottom()),
     };
     [
         (DesktopAlignment::Start, start),
-        (DesktopAlignment::Center, "居中"),
+        (DesktopAlignment::Center, text::align_center()),
         (DesktopAlignment::End, end),
     ]
 }

@@ -5,16 +5,18 @@ use gpui::{Glow, Hsla, Pixels, black, point, px, rgb, white};
 use lapis_store::settings::LyricColor;
 use lapis_ui::{Appearance, LyricHalo, Palette, Rgb, Tone};
 
+use crate::text::desktop_lyrics as text;
+
 pub fn name(color: LyricColor) -> &'static str {
     match color {
-        LyricColor::White => "白",
-        LyricColor::Cover => "跟随封面",
-        LyricColor::Red => "红",
-        LyricColor::Amber => "琥珀",
-        LyricColor::Green => "绿",
-        LyricColor::Blue => "蓝",
-        LyricColor::Violet => "紫",
-        LyricColor::Ink => "墨",
+        LyricColor::White => text::color_white(),
+        LyricColor::Cover => text::color_cover(),
+        LyricColor::Red => text::color_red(),
+        LyricColor::Amber => text::color_amber(),
+        LyricColor::Green => text::color_green(),
+        LyricColor::Blue => text::color_blue(),
+        LyricColor::Violet => text::color_violet(),
+        LyricColor::Ink => text::color_ink(),
     }
 }
 

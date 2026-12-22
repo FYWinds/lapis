@@ -7,6 +7,7 @@ use gpui::{App, AppContext as _, PathPromptOptions, Task};
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::seams;
+use crate::text::app as text;
 
 /// Shows what is in a folder. One that was not needed so far is made.
 pub fn open_folder(folder: PathBuf, cx: &App) {
@@ -21,7 +22,7 @@ pub fn open_folder(folder: PathBuf, cx: &App) {
             Ok(()) => cx.open_with_system(&folder),
             Err(error) => {
                 log::warn!("a folder cannot be opened: {error}");
-                let failed = Toast::new("打不开这个文件夹")
+                let failed = Toast::new(text::folder_not_opened())
                     .description(folder.display().to_string())
                     .tone(ToastTone::Error);
                 toast(cx, failed);
@@ -72,7 +73,7 @@ pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf
             cx.update(|cx| {
                 toast(
                     cx,
-                    Toast::new("系统的选择窗口打不开").tone(ToastTone::Error),
+                    Toast::new(text::no_file_dialog()).tone(ToastTone::Error),
                 )
             });
             Vec::new()

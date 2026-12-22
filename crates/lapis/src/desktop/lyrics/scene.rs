@@ -10,6 +10,7 @@ use lapis_ui::TimedWord;
 use crate::lyrics::{GapKind, Lack, Moment, Sheet, timed};
 use crate::playing::now::{self, Now};
 use crate::services::services;
+use crate::text::{common, desktop, desktop_lyrics as text};
 
 /// How a line is lit.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,10 +82,10 @@ impl Scene {
         let playback = services(cx).playback.read(cx);
         let snapshot = playback.snapshot();
         let Some(track) = playback.track() else {
-            return Self::still(Row::new("没有在播放", Light::Dim), None);
+            return Self::still(Row::new(desktop::nothing_playing(), Light::Dim), None);
         };
         let Some(now) = Now::get(cx) else {
-            return Self::still(Row::new("正在加载", Light::Dim), None);
+            return Self::still(Row::new(common::loading(), Light::Dim), None);
         };
         // A title, with what there is to say about it below or behind it.
         let titled = |below: SharedString, behind: Option<SharedString>| {
@@ -103,7 +104,7 @@ impl Scene {
         match &snapshot.state {
             PlayState::Failed(error) => {
                 let why: SharedString = match (error.kind, &error.notice) {
-                    (ErrorKind::Offline, None) => "网络断开了，这首歌放不了".into(),
+                    (ErrorKind::Offline, None) => text::offline().into(),
                     _ => now::trouble(cx).map_or_else(Default::default, |it| it.text),
                 };
                 return if has_second {
@@ -114,7 +115,7 @@ impl Scene {
             }
             // While more of the file comes, the words stay.
             PlayState::Loading if playback.position(cx).at.is_zero() => {
-                return titled("正在加载".into(), None);
+                return titled(common::loading().into(), None);
             }
             _ => {}
         }
@@ -127,11 +128,11 @@ impl Scene {
             let by = now.by_text();
             let is_failure = matches!(lyrics.load().phase(), Phase::Failed(_));
             let why = match lyrics.lack() {
-                Some(Lack::Missing) => "暂无歌词",
-                Some(Lack::Instrumental) => "纯音乐",
-                None if is_failure => "歌词加载失败",
-                None if lyrics.sheet().is_some() => "歌词没有时间，不能跟着唱",
-                None => "正在加载歌词",
+                Some(Lack::Missing) => text::missing(),
+                Some(Lack::Instrumental) => text::instrumental(),
+                None if is_failure => text::failed(),
+                None if lyrics.sheet().is_some() => text::untimed(),
+                None => text::loading(),
             };
             let below = if by.is_empty() {
                 why.into()
@@ -164,7 +165,7 @@ impl Scene {
                 },
                 GapKind::Outro => {
                     let next = has_second.then(|| next_title(cx)).flatten();
-                    let next = next.map(|title| format!("接下来 {title}"));
+                    let next = next.map(text::up_next);
                     Self::still(Row::dots(), next.map(|text| Row::new(text, Light::Plain)))
                 }
             },

@@ -49,6 +49,7 @@ use crate::playing::{
 };
 use crate::seams;
 use crate::services::services;
+use crate::text::{common, desktop as text, desktop_lyrics};
 
 /// What the system reports, from wherever.
 #[derive(Debug, Clone, Copy)]
@@ -275,11 +276,7 @@ fn hide(cx: &mut App) {
         |it| &mut it.told_of_tray,
         cx,
         |cx| {
-            say(
-                "lapis 还在这里",
-                "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。",
-                cx,
-            );
+            say(text::still_here(), text::still_here_text(), cx);
         },
     );
 }
@@ -586,18 +583,18 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
             Does::Like => {
                 let liked = now.liked == Some(true);
                 let face = match (now.buttons.is_episode(), liked) {
-                    (true, true) => (IconName::ThumbsUp, "取消点赞"),
-                    (true, false) => (IconName::ThumbsUp, "点赞"),
-                    (false, true) => (IconName::HeartFilled, "取消喜欢"),
-                    (false, false) => (IconName::Heart, "喜欢"),
+                    (true, true) => (IconName::ThumbsUp, text::unthumb()),
+                    (true, false) => (IconName::ThumbsUp, text::thumb()),
+                    (false, true) => (IconName::HeartFilled, common::unlike()),
+                    (false, false) => (IconName::Heart, common::like()),
                 };
                 (face, now.liked.is_some())
             }
             Does::Back => (now.buttons.back_face(), now.buttons.is_there),
             Does::Play => (now.buttons.play_face(), now.buttons.is_there),
             Does::On => (now.buttons.on_face(), now.buttons.can_go_on()),
-            Does::Lyrics if now.lyrics => ((IconName::Captions, "关闭桌面歌词"), true),
-            Does::Lyrics => ((IconName::Captions, "打开桌面歌词"), true),
+            Does::Lyrics if now.lyrics => ((IconName::Captions, desktop_lyrics::hide()), true),
+            Does::Lyrics => ((IconName::Captions, desktop_lyrics::show()), true),
         };
         let strength = coverage(icon, PICTURE, cx)?;
         let picture: Vec<_> = strength

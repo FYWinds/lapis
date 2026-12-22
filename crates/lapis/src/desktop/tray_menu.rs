@@ -30,6 +30,7 @@ use crate::playing::{
 };
 use crate::seams;
 use crate::services::services;
+use crate::text::{common, desktop as text};
 
 const WIDTH: f32 = 296.;
 const EDGE: f32 = 6.;
@@ -254,7 +255,7 @@ impl TrayMenu {
         let theme = cx.theme();
         let (title, by) = match &now {
             Some(now) => (now.title.clone(), now.by_text()),
-            None => ("没有在播放".into(), "".into()),
+            None => (text::nothing_playing().into(), "".into()),
         };
         div()
             .h(px(HEAD))
@@ -461,16 +462,22 @@ impl TrayMenu {
     fn row(&self, item: Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let lyrics = &services(cx).settings.read(cx).desktop_lyrics;
         let (id, icon, label, switch) = match item {
-            Item::Lyrics => ("lyrics", IconName::Captions, "桌面歌词", Some(lyrics.shown)),
-            Item::Lock => ("lock", IconName::Lock, "锁定桌面歌词", Some(lyrics.locked)),
+            Item::Lyrics => {
+                let label = text::tray_lyrics();
+                ("lyrics", IconName::Captions, label, Some(lyrics.shown))
+            }
+            Item::Lock => {
+                let label = text::tray_lock_lyrics();
+                ("lock", IconName::Lock, label, Some(lyrics.locked))
+            }
             Item::Mini => {
                 let shown = mini::window(cx).is_some();
                 let icon = IconName::PictureInPicture;
-                ("mini", icon, "迷你播放器", Some(shown))
+                ("mini", icon, text::tray_mini(), Some(shown))
             }
-            Item::Open => ("open", IconName::AppWindow, "打开 lapis", None),
-            Item::Settings => ("settings", IconName::Settings, "设置", None),
-            Item::Quit => ("quit", IconName::Power, "退出", None),
+            Item::Open => ("open", IconName::AppWindow, text::tray_open(), None),
+            Item::Settings => ("settings", IconName::Settings, common::settings(), None),
+            Item::Quit => ("quit", IconName::Power, common::quit(), None),
         };
         let theme = cx.theme();
         let (hover, pressed) = (theme.hover, theme.pressed);

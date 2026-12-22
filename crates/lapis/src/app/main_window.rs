@@ -9,6 +9,7 @@ use lapis_ui::{ActiveTheme, Button, IconName, Message, WindowControls, metrics::
 
 use crate::engine::{Engine, Ground, Source};
 use crate::shell::{Shell, route::Route};
+use crate::text::{app as text, common};
 use crate::{desktop, services, words};
 
 /// Starting usually takes less than this; whoever waits longer is told.
@@ -97,14 +98,14 @@ impl MainWindow {
         let message = match &self.state {
             State::Opening | State::Open(_) => return None,
             State::TakesLong if self.ground.preferences().unread().is_some() => {
-                Message::new(IconName::CircleAlert, "设置文件暂时读不出来")
-                    .text("可能有别的程序正开着它，能读到以后会自己继续")
+                Message::new(IconName::CircleAlert, text::settings_unread())
+                    .text(text::settings_unread_text())
             }
-            State::TakesLong => Message::new(IconName::AudioLines, "正在启动"),
-            State::Failed(error) => Message::new(IconName::CircleAlert, "没能启动")
+            State::TakesLong => Message::new(IconName::AudioLines, text::starting()),
+            State::Failed(error) => Message::new(IconName::CircleAlert, text::not_started())
                 .text(format!("{}\n{}", words::trouble(error), error.detail))
                 .action(
-                    Button::new("retry", "重试")
+                    Button::new("retry", common::retry())
                         .icon(IconName::RotateCw)
                         .on_click(cx.listener(|this, _, window, cx| this.open(window, cx))),
                 ),

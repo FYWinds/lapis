@@ -16,7 +16,7 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, Slide, button, dots};
 use crate::desktop::lyrics::{
     ink::{self, Ink},
-    names::{DIRECTIONS, SECOND_LINES, alignments},
+    names::{alignments, directions, second_lines},
 };
 use crate::playing::now::Now;
 
@@ -307,7 +307,7 @@ impl Shows for Content {
             "desktop-second",
             "第二行",
             setting!(desktop_lyrics.second_line),
-            &SECOND_LINES,
+            &second_lines(),
         )
         .hint(match now.second_line {
             SecondLine::Translation | SecondLine::Romanization => "这首歌没有时，显示下一句",
@@ -337,7 +337,7 @@ impl Shows for Content {
             "desktop-direction",
             "方向",
             setting!(desktop_lyrics.direction),
-            &DIRECTIONS,
+            &directions(),
         )
         .words("竖着");
         let alignment = Item::segments(

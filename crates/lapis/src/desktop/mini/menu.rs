@@ -10,6 +10,7 @@ use crate::dialogs::{self, Kept};
 use crate::playing::transport;
 use crate::services::services;
 use crate::shell::{account::needs_account, navigator, route::Route, side_panel};
+use crate::text::{common, desktop_lyrics, desktop_mini as text};
 use crate::things::song_actions;
 use crate::{desktop, words};
 
@@ -31,10 +32,10 @@ pub fn sizes(this: &This, cx: &App) -> Menu {
         .read_with(cx, |this, cx| Mini::seen(this.view, cx))
         .ok();
     let views = [
-        (MiniView::Bar, "一条", IconName::Minus),
-        (MiniView::Cover, "封面", IconName::Image),
-        (MiniView::Lyrics, "封面和歌词", IconName::AlignStart),
-        (MiniView::Queue, "封面和播放队列", IconName::ListMusic),
+        (MiniView::Bar, text::size_bar(), IconName::Minus),
+        (MiniView::Cover, text::size_cover(), IconName::Image),
+        (MiniView::Lyrics, text::size_lyrics(), IconName::AlignStart),
+        (MiniView::Queue, text::size_queue(), IconName::ListMusic),
     ];
     views
         .into_iter()
@@ -63,7 +64,7 @@ fn page(name: &'static str, icon: IconName, route: Option<Route>) -> MenuItem {
 }
 
 fn comments() -> MenuItem {
-    MenuItem::new("评论")
+    MenuItem::new(common::comments())
         .icon(IconName::MessageCircle)
         .on_select(|_, cx| {
             desktop::show_main(cx);
@@ -74,9 +75,9 @@ fn comments() -> MenuItem {
 fn link(this: &This, kind: &'static str, id: u64) -> MenuItem {
     let copy = does(this, move |this, _, cx| {
         song_actions::put_link(kind, id, cx);
-        this.say(IconName::Link, "已复制链接", cx);
+        this.say(IconName::Link, text::link_copied(), cx);
     });
-    MenuItem::new("复制链接")
+    MenuItem::new(common::copy_link())
         .icon(IconName::Link)
         .disabled(id == 0)
         .on_select(copy)
@@ -92,18 +93,21 @@ fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
             let (this, title) = (this.clone(), title.clone());
             dialogs::keep(id, vec![song], cx, move |kept, cx| {
                 let (icon, said) = match kept {
-                    Kept::Yes => (IconName::Check, format!("已收藏到「{title}」")),
-                    Kept::Already => (IconName::Check, format!("已经在「{title}」里了")),
+                    Kept::Yes => (IconName::Check, text::saved(title)),
+                    Kept::Already => (IconName::Check, text::already_saved(title)),
                     Kept::No(error) => {
                         let why = words::trouble(&error);
-                        (IconName::CircleAlert, format!("没能收藏，{why}"))
+                        (IconName::CircleAlert, text::not_saved(why))
                     }
                 };
                 let _ = this.update(cx, |this, cx| this.say(icon, said, cx));
             });
         }))
     });
-    let item = needs_account(MenuItem::new("收藏到歌单").icon(IconName::ListPlus), cx);
+    let item = needs_account(
+        MenuItem::new(common::save_to_playlist()).icon(IconName::ListPlus),
+        cx,
+    );
     if crate::shell::account::is_signed_in(cx) {
         item.submenu(menu)
     } else {
@@ -114,15 +118,19 @@ fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
 /// About what plays.
 fn about(this: &This, menu: Menu, cx: &App) -> Menu {
     let playback = services(cx).playback.read(cx);
-    let view = MenuItem::new("在主窗口里看").icon(IconName::AppWindow);
+    let view = MenuItem::new(text::view_in_main()).icon(IconName::AppWindow);
     let menu = match (playback.track(), playback.song(), playback.episode()) {
         (Some(Track::Episode(id)), _, episode) => {
             let podcast = episode.map(|episode| Route::Podcast(episode.podcast.id));
             menu.item(link(this, "program", id.0)).item(
                 view.submenu(
                     Menu::new()
-                        .item(page("节目", IconName::AudioLines, Some(Route::Episode(id))))
-                        .item(page("播客", IconName::Podcast, podcast))
+                        .item(page(
+                            common::episode(),
+                            IconName::AudioLines,
+                            Some(Route::Episode(id)),
+                        ))
+                        .item(page(common::podcast(), IconName::Podcast, podcast))
                         .item(comments()),
                 ),
             )
@@ -137,11 +145,15 @@ fn about(this: &This, menu: Menu, cx: &App) -> Menu {
                 view.submenu(
                     Menu::new()
                         .item(page(
-                            "专辑",
+                            common::album(),
                             IconName::Album,
                             song.album.id.map(Route::Album),
                         ))
-                        .item(page("歌手", IconName::MicVocal, artist.map(Route::Artist)))
+                        .item(page(
+                            common::artist(),
+                            IconName::MicVocal,
+                            artist.map(Route::Artist),
+                        ))
                         .item(comments()),
                 ),
             )
@@ -156,20 +168,24 @@ pub fn all(this: &This, cx: &App) -> Menu {
     let settings = services(cx).settings.read(cx);
     let on_top = settings.mini_player.on_top;
     let lyrics = settings.desktop_lyrics.shown;
-    let pin = MenuItem::new("一直在最前")
+    let pin = MenuItem::new(text::on_top())
         .icon(if on_top {
             IconName::Pin
         } else {
             IconName::PinOff
         })
-        .hint(if on_top { "开" } else { "关" })
+        .hint(if on_top {
+            text::on_top_on()
+        } else {
+            text::on_top_off()
+        })
         .on_select(move |_, cx| {
             crate::settings::change(cx, |settings| settings.mini_player.on_top = !on_top);
         });
     let lyrics = MenuItem::new(if lyrics {
-        "关闭桌面歌词"
+        desktop_lyrics::hide()
     } else {
-        "打开桌面歌词"
+        desktop_lyrics::show()
     })
     .icon(IconName::Captions)
     .on_select(|_, cx| {
@@ -177,7 +193,7 @@ pub fn all(this: &This, cx: &App) -> Menu {
     });
     about(this, Menu::new(), cx)
         .item(
-            MenuItem::new("大小")
+            MenuItem::new(text::size())
                 .icon(IconName::PictureInPicture)
                 .submenu(sizes(this, cx)),
         )
@@ -185,12 +201,12 @@ pub fn all(this: &This, cx: &App) -> Menu {
         .item(lyrics)
         .separator()
         .item(
-            MenuItem::new("回主窗口")
+            MenuItem::new(text::to_main())
                 .icon(IconName::Maximize)
                 .on_select(does(this, Mini::go_to_main)),
         )
         .item(
-            MenuItem::new("关闭迷你播放器")
+            MenuItem::new(text::close())
                 .icon(IconName::X)
                 .on_select(does(this, Mini::close)),
         )

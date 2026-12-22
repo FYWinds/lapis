@@ -18,6 +18,7 @@ use crate::services::services;
 use crate::shell::installed;
 use crate::shell::navigator::{self, Navigator};
 use crate::shell::route::Route;
+use crate::text::{common, shell_sidebar as text};
 use crate::things::{self, Thing};
 use crate::{dialogs, login, settings};
 
@@ -109,8 +110,8 @@ impl Entry {
 
 fn title(section: SidebarSection) -> &'static str {
     match section {
-        SidebarSection::Own => "创建的歌单",
-        SidebarSection::Subscribed => "收藏的歌单",
+        SidebarSection::Own => text::own_playlists(),
+        SidebarSection::Subscribed => text::saved_playlists(),
     }
 }
 
@@ -397,11 +398,11 @@ impl Sidebar {
         let item = match (self.editing, is_pin) {
             // Without the way home one could get lost.
             (true, true) if pin != Pin::Home => {
-                item.tool(IconName::Minus, "从侧栏取消", move |_, cx| {
+                item.tool(IconName::Minus, text::unpin(), move |_, cx| {
                     arrangement::pin(pin, false, name.clone(), cx);
                 })
             }
-            (true, false) => item.tool(IconName::Plus, "钉到侧栏", move |_, cx| {
+            (true, false) => item.tool(IconName::Plus, text::pin(), move |_, cx| {
                 arrangement::pin(pin, true, name.clone(), cx);
             }),
             _ => item,
@@ -432,7 +433,7 @@ impl Sidebar {
             .low(low)
             .within(&self.scroll)
             .on_click(move |_, _, cx| navigator::go(route, cx))
-            .tool(IconName::Plus, "钉到侧栏", move |_, cx| {
+            .tool(IconName::Plus, text::pin(), move |_, cx| {
                 arrangement::pin(pin, true, name.clone(), cx);
             });
         let item = item.into_any_element();
@@ -524,7 +525,7 @@ impl Sidebar {
                     BarButton::new("new-playlist", IconName::Plus)
                         .size(px(24.))
                         .icon_size(px(14.))
-                        .tooltip("新建歌单")
+                        .tooltip(common::new_playlist())
                         .act(|_, cx| {
                             dialogs::new_playlist(cx);
                             None
@@ -566,9 +567,9 @@ impl Sidebar {
             .items_center()
             .text_size(theme.text_small)
             .font_weight(FontWeight::SEMIBOLD)
-            .child(div().flex_1().child("编辑侧栏"))
+            .child(div().flex_1().child(text::edit()))
             .child(
-                Button::new("done-editing", "完成")
+                Button::new("done-editing", text::edit_done())
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
             );
@@ -582,7 +583,7 @@ impl Sidebar {
         };
         let mut below = Vec::new();
         if !spare.is_empty() {
-            below.push(self.heading("可以钉上来", cx).into_any_element());
+            below.push(self.heading(text::can_be_pinned(), cx).into_any_element());
         }
         below.extend(
             spare
@@ -591,7 +592,7 @@ impl Sidebar {
         );
         let arrangement = self.arrangement.clone();
         let restore = is_changed.then(|| {
-            text_button("restore-pins", "恢复默认", cx, move |_, cx| {
+            text_button("restore-pins", common::reset(), cx, move |_, cx| {
                 arrangement.update(cx, |arrangement, cx| {
                     let usual = lapis_store::Layout::default().pins;
                     arrangement.change(|layout| layout.pins = usual, cx);
@@ -606,7 +607,7 @@ impl Sidebar {
             .text_size(theme.text_caption)
             .line_height(gpui::relative(1.5))
             .text_color(theme.text_tertiary)
-            .child("拖动调整顺序。歌单也能钉上来，专辑、歌手和播客在它们的菜单里钉。")
+            .child(text::edit_hint())
             .children(restore.map(|restore| div().flex().ml(px(-4.)).child(restore)));
         below.push(note.into_any_element());
         (head.into_any_element(), below)
@@ -631,9 +632,9 @@ impl Sidebar {
                 .text_size(theme.text_small)
                 .line_height(gpui::relative(1.5))
                 .text_color(theme.text_on_glass)
-                .child("登录后，你的歌单和收藏会出现在这里。")
+                .child(text::signed_out())
                 .child(
-                    Button::new("sidebar-login", "登录")
+                    Button::new("sidebar-login", common::sign_in())
                         .variant(ButtonVariant::Primary)
                         .small()
                         .on_click(|_, _, cx| login::open(cx)),
@@ -651,11 +652,16 @@ impl Sidebar {
                 .items_center()
                 .text_size(theme.text_small)
                 .text_color(theme.text_on_glass)
-                .child("没能取到歌单")
-                .child(text_button("ask-playlists", "重试", cx, |_, cx| {
-                    let library = services(cx).library.clone();
-                    library.update(cx, |library, cx| library.reload(cx));
-                }));
+                .child(text::not_loaded())
+                .child(text_button(
+                    "ask-playlists",
+                    common::retry(),
+                    cx,
+                    |_, cx| {
+                        let library = services(cx).library.clone();
+                        library.update(cx, |library, cx| library.reload(cx));
+                    },
+                ));
             return Some(note.into_any_element());
         }
         let rows = [112., 76., 96., 64., 104.].map(|width| {
@@ -727,7 +733,7 @@ fn menu(
     let mut menu = Menu::new();
     if let Some(playlist) = &entry.playlist {
         let thing = Thing::from(playlist);
-        let play = MenuItem::new("播放")
+        let play = MenuItem::new(common::play())
             .icon(IconName::Play)
             .disabled(playlist.song_count == Some(0))
             .on_select(move |_, cx| things::play_anew(&thing, false, cx));
@@ -747,12 +753,17 @@ fn menu(
                 })
         };
         menu = menu
-            .item(step("上移", IconName::ArrowUp, -1, at == 0))
-            .item(step("下移", IconName::ArrowDown, 1, at + 1 == count));
+            .item(step(text::move_up(), IconName::ArrowUp, -1, at == 0))
+            .item(step(
+                text::move_down(),
+                IconName::ArrowDown,
+                1,
+                at + 1 == count,
+            ));
     }
     let edited = this.clone();
     menu = menu.item(
-        MenuItem::new("编辑侧栏")
+        MenuItem::new(text::edit())
             .icon(IconName::Sliders)
             .on_select(move |_, cx| edited.update(cx, |this, cx| this.edit(true, cx))),
     );
@@ -761,11 +772,11 @@ fn menu(
     };
     let (id, title) = (playlist.id, playlist.title.clone());
     let last = match playlist.kind {
-        PlaylistKind::Own => MenuItem::new("删除歌单")
+        PlaylistKind::Own => MenuItem::new(text::delete_playlist())
             .icon(IconName::Trash)
             .danger()
             .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),
-        PlaylistKind::Subscribed => MenuItem::new("取消收藏")
+        PlaylistKind::Subscribed => MenuItem::new(text::unsave())
             .icon(IconName::HeartOff)
             .on_select(move |_, cx| dialogs::unsubscribe(id, cx)),
         PlaylistKind::Liked | PlaylistKind::Other => return menu,
@@ -827,7 +838,7 @@ impl Render for Sidebar {
                 div().occlude().child(
                     BarButton::new("open-settings", IconName::Settings)
                         .size(px(28.))
-                        .tooltip("设置")
+                        .tooltip(common::settings())
                         .act(|_, cx| {
                             settings::open(cx);
                             None
