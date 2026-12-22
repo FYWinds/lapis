@@ -23,6 +23,7 @@ use super::{Place, Tour, text, title};
 use crate::app::outside::{self, Wanted};
 use crate::data::artwork;
 use crate::services::services;
+use crate::text::{common, onboarding};
 use crate::words;
 
 const COLUMNS: usize = 4;
@@ -151,7 +152,7 @@ impl Folders {
 
 impl Tour {
     fn choose_folders(&self, cx: &mut Context<Self>) {
-        let folders = outside::choose(Wanted::Folders, "选几个文件夹", cx);
+        let folders = outside::choose(Wanted::Folders, onboarding::local_choose(), cx);
         cx.spawn(async move |this, cx| {
             let folders = folders.await;
             let _ = this.update(cx, |_, cx| Self::add_folders(folders, cx));
@@ -171,12 +172,12 @@ impl Tour {
                 };
                 let said = match error.kind {
                     ErrorKind::Duplicate => {
-                        Toast::new(format!("「{name}」已经加过了")).icon(IconName::Folder)
+                        Toast::new(onboarding::folder_known(name)).icon(IconName::Folder)
                     }
                     ErrorKind::Refused => {
-                        Toast::new(format!("「{name}」的歌在「下载」里")).icon(IconName::Folder)
+                        Toast::new(onboarding::folder_in_downloads(name)).icon(IconName::Folder)
                     }
-                    _ => words::failed(format!("没能加上「{name}」"), &error),
+                    _ => words::failed(onboarding::folder_failed(name), &error),
                 };
                 cx.update(|cx| toast(cx, said));
             })
@@ -195,7 +196,10 @@ impl Tour {
             let folders = folders.await;
             let _ = this.update(cx, |_, cx| {
                 if folders.is_empty() {
-                    toast(cx, Toast::new("只能放文件夹").icon(IconName::Folder));
+                    toast(
+                        cx,
+                        Toast::new(onboarding::folders_only()).icon(IconName::Folder),
+                    );
                 } else {
                     Self::add_folders(folders, cx);
                 }
@@ -240,15 +244,12 @@ impl Tour {
         } else {
             list.mt(px(16.)).mb(px(10.))
         };
-        let add = Button::new("add-folder", "添加文件夹")
+        let add = Button::new("add-folder", common::add_folder())
             .icon(IconName::FolderPlus)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose_folders(cx)));
         vec![
-            title("电脑里的音乐", cx),
-            text(
-                "选几个文件夹，里面的歌会出现在「本地与下载」。只读取，不移动，也不上传。",
-                cx,
-            ),
+            title(onboarding::local(), cx),
+            text(onboarding::local_text(), cx),
             list.into_any_element(),
             div().flex_none().flex().child(add).into_any_element(),
         ]
@@ -335,9 +336,9 @@ impl Tour {
         let cells: Vec<_> = cells.collect();
         let songs = self.folders.songs();
         let note: Option<SharedString> = if songs > 0 {
-            Some(format!("{} 首", format::thousands(songs as usize)).into())
+            Some(common::songs(format::thousands(songs as usize)).into())
         } else {
-            is_empty.then(|| "把文件夹拖到这里".into())
+            is_empty.then(|| onboarding::local_drop().into())
         };
         let theme = cx.theme();
         let note = note.map(|note| {
@@ -400,22 +401,22 @@ fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour
     } = &row.folder;
     let id: FolderId = *id;
     let status = if !here {
-        said("磁盘没有连接", cx)
+        said(onboarding::disk_missing(), cx)
     } else if scanned_at.is_none() {
         let part = scan.filter(|scan| scan.folder == id && scan.found > 0);
         let part = part.map_or(0., |scan| scan.read as f32 / scan.found as f32);
         progress(id, part, window, cx)
     } else if *songs == 0 {
-        said("没有找到音乐", cx)
+        said(onboarding::no_music(), cx)
     } else {
-        said(format!("{} 首", format::thousands(*songs as usize)), cx)
+        said(common::songs(format::thousands(*songs as usize)), cx)
     };
     let theme = cx.theme();
     let name: Arc<str> = path.display().to_string().into();
     let remove = IconButton::new(("remove-folder", id.0), IconName::X)
         .size(px(26.))
         .icon_size(px(14.))
-        .tooltip("移除")
+        .tooltip(common::remove())
         .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
             // The button goes, and nobody would take its words away.
             lapis_ui::hide_tip(window, cx);

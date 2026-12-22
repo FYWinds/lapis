@@ -20,6 +20,7 @@ use crate::app::outside::{self, Wanted};
 use crate::data::artwork;
 use crate::data::asked::{Answered, Asked, DAY};
 use crate::services::services;
+use crate::text::{common, dialogs, dialogs_edit};
 use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::words;
 
@@ -70,7 +71,7 @@ impl EditPlaylist {
         let text: SharedString = playlist.description.clone().unwrap_or_default().into();
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("什么时候听，为什么是这些歌")
+                .placeholder(dialogs_edit::description_hint())
                 .default_value(text)
         });
         let tags = cx.new(|_| TagPicker::new(playlist.tags.to_vec(), MOST_TAGS));
@@ -145,10 +146,12 @@ impl EditPlaylist {
         cx.notify();
         if self.is_changed(cx) {
             let this = cx.entity();
-            let kept = Toast::new("修改没有保存").icon(IconName::Pencil);
+            let kept = Toast::new(dialogs_edit::not_saved()).icon(IconName::Pencil);
             toast(
                 cx,
-                kept.action("继续编辑", move |_, cx| reopen(this.clone(), cx)),
+                kept.action(dialogs_edit::not_saved_go_on(), move |_, cx| {
+                    reopen(this.clone(), cx)
+                }),
             );
         }
     }
@@ -233,7 +236,10 @@ impl EditPlaylist {
         } = &self.refused;
         if words.is_none() && cover.is_none() && public.is_none() {
             self.is_open = false;
-            toast(cx, Toast::new("已保存").tone(ToastTone::Success));
+            toast(
+                cx,
+                Toast::new(dialogs_edit::saved()).tone(ToastTone::Success),
+            );
         }
     }
 
@@ -258,7 +264,7 @@ impl EditPlaylist {
                         this.cover = Some(cover);
                         this.refused.cover = None;
                     }
-                    None => this.refused.cover = Some("这张图片用不了".into()),
+                    None => this.refused.cover = Some(dialogs_edit::cover_unusable().into()),
                 }
                 cx.notify();
             });
@@ -267,7 +273,7 @@ impl EditPlaylist {
     }
 
     fn choose_file(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chosen = outside::choose(Wanted::File, "选一张图片", cx);
+        let chosen = outside::choose(Wanted::File, dialogs_edit::cover_choose(), cx);
         let scale = window.window_handle();
         cx.spawn(async move |this, cx| {
             let Some(path) = chosen.await.pop() else {
@@ -319,21 +325,21 @@ impl EditPlaylist {
                     .size(px(16.))
                     .color(gpui::white()),
             )
-            .child("换封面");
+            .child(dialogs_edit::cover());
         let first = self.first_song(cx);
         let this = cx.entity();
         let menu = move |_: &mut Window, _: &mut gpui::App| {
             let (choose, take, first) = (this.clone(), this.clone(), first.clone());
             Menu::new()
                 .item(
-                    MenuItem::new("从电脑里选一张")
+                    MenuItem::new(dialogs_edit::cover_from_computer())
                         .icon(IconName::ImagePlus)
                         .on_select(move |window, cx| {
                             choose.update(cx, |this, cx| this.choose_file(window, cx));
                         }),
                 )
                 .item(
-                    MenuItem::new("用第一首歌的封面")
+                    MenuItem::new(dialogs_edit::cover_from_song())
                         .icon(IconName::Music)
                         .disabled(first.is_none())
                         .on_select(move |window, cx| {
@@ -373,7 +379,7 @@ impl Render for EditPlaylist {
         let label = |text: &'static str| div().text_size(small).text_color(softer).child(text);
         let part = || div().flex().flex_col().gap(px(6.));
         let name_error = if self.is_nameless {
-            Some("歌单要有个名字".into())
+            Some(dialogs::name_needed().into())
         } else {
             self.refused.words.clone()
         };
@@ -390,7 +396,7 @@ impl Render for EditPlaylist {
         let tags = self.tags.clone();
         let add = Popover::new(
             "choose-tags",
-            Chip::new("add-tag", "选标签").icon(IconName::Plus),
+            Chip::new("add-tag", dialogs_edit::tags_add()).icon(IconName::Plus),
             move |_, _, _| tags.clone(),
         );
         let public = self.playlist.summary.private.then(|| {
@@ -398,7 +404,7 @@ impl Render for EditPlaylist {
             part()
                 .child(
                     Checkbox::new("public", self.is_public)
-                        .label("公开这个歌单")
+                        .label(dialogs_edit::publish())
                         .on_change(move |chosen, _, cx| {
                             this.update(cx, |this, cx| {
                                 // There is no way back, so it is asked first.
@@ -423,14 +429,14 @@ impl Render for EditPlaylist {
             .flex_col()
             .gap(px(14.))
             .child(
-                part().child(label("名字")).child(
+                part().child(label(common::name())).child(
                     TextField::new("name", &self.name)
                         .max(LONGEST_NAME)
                         .error(name_error),
                 ),
             )
             .child(
-                part().child(label("标签，最多 3 个")).child(
+                part().child(label(dialogs_edit::tags())).child(
                     div()
                         .flex()
                         .flex_wrap()
@@ -446,7 +452,7 @@ impl Render for EditPlaylist {
             .gap(px(18.))
             .child(div().flex().gap(px(22.)).child(cover).child(form))
             .child(
-                part().child(label("介绍")).child(
+                part().child(label(dialogs_edit::description())).child(
                     TextArea::new("description", &self.description)
                         .rows(4)
                         .max(LONGEST_DESCRIPTION),
@@ -457,21 +463,21 @@ impl Render for EditPlaylist {
         div()
             .child(
                 Dialog::new("edit-playlist", self.is_open)
-                    .title("编辑歌单")
+                    .title(dialogs_edit::title())
                     .width(px(560.))
                     .begin_with(&self.name, cx)
                     .child(body)
                     .button(
-                        Button::new("cancel", "取消")
+                        Button::new("cancel", common::cancel())
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .button(
                         Button::new(
                             "save",
                             if self.is_saving {
-                                "正在保存"
+                                dialogs_edit::saving()
                             } else {
-                                "保存"
+                                dialogs_edit::save()
                             },
                         )
                         .variant(ButtonVariant::Primary)
@@ -482,11 +488,9 @@ impl Render for EditPlaylist {
             )
             .child(
                 ConfirmDialog::new("publish", self.is_asking)
-                    .title("公开这个歌单？")
-                    .description(
-                        "保存后，所有人都能看到它。公开以后改不回来，不能再设成只有自己能看到。",
-                    )
-                    .confirm_label("公开")
+                    .title(dialogs_edit::publish_ask())
+                    .description(dialogs_edit::publish_text())
+                    .confirm_label(dialogs_edit::publish_yes())
                     .on_confirm(move |_, cx| {
                         asked.update(cx, |this, cx| {
                             (this.is_public, this.is_asking) = (true, false);

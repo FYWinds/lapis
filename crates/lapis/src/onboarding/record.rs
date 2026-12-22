@@ -10,16 +10,20 @@ use gpui::{
 use gpui_base::transition;
 use lapis_ui::{ActiveTheme, Icon, IconName, motion};
 
-use super::preview::SONG;
-use super::{Place, Tour, aside, card, change, choices, now, text, timed, title};
+use super::{Message, Place, Tour, aside, card, change, choices, now, text, timed, title};
+use crate::text::{onboarding, onboarding_preview as preview};
 
-/// What else is in the list. None of these exist.
-const OTHERS: [(&str, &str, &str); 5] = [
-    ("旧汽水", "南方旅馆", "昨天"),
-    ("屋檐下", "三月信号", "昨天"),
-    ("慢风铃", "白鹭剧场", "2 天前"),
-    ("折叠的地图", "海盐唱片室", "3 天前"),
-    ("灯塔来信", "北岛电台", "上周"),
+/// What else is in the list: its name, whose it is, and when it was heard.
+const OTHERS: [[Message; 3]; 5] = [
+    [preview::soda, preview::soda_artist, preview::soda_when],
+    [preview::eaves, preview::eaves_artist, preview::eaves_when],
+    [preview::chime, preview::chime_artist, preview::chime_when],
+    [preview::map, preview::map_artist, preview::map_when],
+    [
+        preview::lighthouse,
+        preview::lighthouse_artist,
+        preview::lighthouse_when,
+    ],
 ];
 const LIST_ROW: f32 = 48.;
 
@@ -37,8 +41,8 @@ impl Tour {
         };
         let yes = choices::line(
             "report",
-            "上报",
-            "在 lapis 里听的歌会进网易云的「最近播放」，手机上也看得到",
+            onboarding::report(),
+            onboarding::report_hint(),
             reports,
             set(true),
             window,
@@ -46,16 +50,16 @@ impl Tour {
         );
         let no = choices::line(
             "keep-quiet",
-            "不上报",
-            "在 lapis 里听的歌不会出现在网易云的「最近播放」里",
+            onboarding::keep_quiet(),
+            onboarding::keep_quiet_hint(),
             !reports,
             set(false),
             window,
             cx,
         );
         vec![
-            title("要上报播放记录吗", cx),
-            text("网易云靠它知道你听过什么。", cx),
+            title(onboarding::record_title(), cx),
+            text(onboarding::record_text(), cx),
             div()
                 .flex_none()
                 .mt(px(18.))
@@ -65,7 +69,7 @@ impl Tour {
                 .child(yes)
                 .child(no)
                 .into_any_element(),
-            aside("界面点击、性能和日志这些统计，两种选法都不发。", cx),
+            aside(onboarding::record_aside(), cx),
         ]
     }
 
@@ -101,7 +105,7 @@ impl Tour {
             .px(px(16.))
             .pb(px(16.))
             .child(head(IconName::Monitor, "lapis", cx))
-            .child(self.song(SONG.0, SONG.1, 0, "", 40., cx).h(px(58.)))
+            .child(self.playing("", 40., cx).h(px(58.)))
             .child(
                 div().h(px(4.)).rounded(px(2.)).bg(track).child(
                     div()
@@ -121,12 +125,12 @@ impl Tour {
                 .overflow_hidden()
                 .bg(hover)
                 .opacity(shown)
-                .child(self.song(SONG.0, SONG.1, 0, "刚刚", 34., cx))
+                .child(self.playing(preview::song_when(), 34., cx))
         });
-        let others = OTHERS
-            .iter()
-            .enumerate()
-            .map(|(at, (title, artist, when))| self.song(title, artist, at + 2, when, 34., cx));
+        let others = OTHERS.iter().enumerate().map(|(at, song)| {
+            let [title, artist, when] = song.map(|text| text());
+            self.song(title, artist, at + 2, when, 34., cx)
+        });
         let phone = card(cx)
             .w(px(232.))
             .h(px(356.))
@@ -136,7 +140,7 @@ impl Tour {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(head(IconName::Smartphone, "最近播放", cx).mb(px(8.)))
+            .child(head(IconName::Smartphone, preview::recent(), cx).mb(px(8.)))
             .children(new)
             .children(others);
         div()
@@ -149,6 +153,11 @@ impl Tour {
             .child(link(reports, window, cx))
             .child(phone)
             .into_any_element()
+    }
+
+    /// The song that lapis plays.
+    fn playing(&self, when: &'static str, side: f32, cx: &App) -> Div {
+        self.song(preview::song(), preview::song_artist(), 0, when, side, cx)
     }
 
     fn song(

@@ -10,13 +10,14 @@ use lapis_ui::{ActiveTheme, Segmented};
 
 use super::choices::Card;
 use super::preview::View;
-use super::{Place, Tour, change, choices, now, title};
+use super::{Message, Place, Tour, change, choices, now, title};
 use crate::settings::{home_name, style_name};
+use crate::text::{common, onboarding};
 
-const THEMES: [(Theme, &str); 3] = [
-    (Theme::System, "跟随系统"),
-    (Theme::Dark, "深色"),
-    (Theme::Light, "浅色"),
+const THEMES: [(Theme, Message); 3] = [
+    (Theme::System, common::follow_system),
+    (Theme::Dark, onboarding::dark),
+    (Theme::Light, onboarding::light),
 ];
 /// Between two cards.
 const GAP: f32 = 12.;
@@ -45,13 +46,13 @@ impl Tour {
                 .child(text)
         };
         let group = |name: &'static str| label(name).mt(px(16.)).mb(px(8.));
-        let (homes, styles) = (group("首页"), group("播放页"));
+        let (homes, styles) = (group(common::home()), group(onboarding::player()));
         // The whole window shows it anyway.
         let themes = if place.is_low() {
             let chosen = THEMES.iter().position(|it| it.0 == theme);
             let names = Segmented::new("theme", chosen.unwrap_or(0))
                 .snug()
-                .items(THEMES.map(|it| it.1))
+                .items(THEMES.map(|it| it.1()))
                 .on_change(|index, _, cx| set_theme(THEMES[index].0, cx));
             div()
                 .flex_none()
@@ -59,15 +60,15 @@ impl Tour {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(label("主题"))
+                .child(label(onboarding::theme()))
                 .child(names)
         } else {
-            let label = group("主题");
+            let label = group(onboarding::theme());
             let cards = THEMES.map(|(value, name)| {
                 choices::picture(
                     Card {
                         id: ("theme", value as usize),
-                        name,
+                        name: name(),
                         width,
                         is_chosen: value == theme,
                     },
@@ -122,7 +123,7 @@ impl Tour {
             })
             .collect();
         vec![
-            title("外观", cx),
+            title(onboarding::look(), cx),
             themes.into_any_element(),
             homes.into_any_element(),
             row(home_cards).into_any_element(),

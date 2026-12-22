@@ -18,6 +18,7 @@ pub use self::code::{CodeLogin, SignedIn, link};
 use crate::app::session;
 use crate::engine::Change;
 use crate::shell::installed;
+use crate::text::{common, login};
 
 static META: ComponentMeta = component_meta!("Login");
 
@@ -58,14 +59,12 @@ impl Ended {
         let name = who.map(|account| SharedString::from(account.user.name));
         let (name, text) = match (end.message, end.cause, name) {
             (Some(message), ..) => (None, message.into()),
-            (None, SessionEndCause::OtherDevice, _) => {
-                (None, "这台电脑的设备标识变了，要重新扫一次码".into())
-            }
-            (None, _, Some(name)) => (Some(name), "，重新扫一次码就能接着用".into()),
-            (None, _, None) => (None, "重新扫一次码就能接着用".into()),
+            (None, SessionEndCause::OtherDevice, _) => (None, login::ended_new_device().into()),
+            (None, _, Some(name)) => (Some(name), login::ended_after_name().into()),
+            (None, _, None) => (None, login::ended_again().into()),
         };
         Self {
-            title: end.title.map_or("登录失效了".into(), Into::into),
+            title: end.title.map_or(login::ended().into(), Into::into),
             name,
             text,
         }
@@ -115,7 +114,7 @@ impl LoginLayer {
         }
         self.code.update(cx, |code, _| code.stop());
         if self.code.read(cx).is_done() {
-            toast(cx, Toast::new("已登录").icon(IconName::Check));
+            toast(cx, Toast::new(login::signed_in()).icon(IconName::Check));
         }
         cx.notify();
     }
@@ -125,7 +124,7 @@ impl LoginLayer {
         let title = self
             .ended
             .as_ref()
-            .map_or("登录".into(), |ended| ended.title.clone());
+            .map_or(common::sign_in().into(), |ended| ended.title.clone());
         div()
             .flex_none()
             .pt(px(21.))
@@ -194,10 +193,9 @@ impl LoginLayer {
                     .line_height(px(18.))
                     .text_size(theme.text_small)
                     .text_color(theme.text_secondary)
-                    .child(line(IconName::Check, 14., "搜索、歌单、排行榜和本地音乐"))
+                    .child(line(IconName::Check, 14., login::without()))
                     .child(
-                        line(IconName::Lock, 13., "我的歌单、收藏和每日推荐要登录")
-                            .text_color(theme.text_tertiary),
+                        line(IconName::Lock, 13., login::needed()).text_color(theme.text_tertiary),
                     ),
             );
         // Its room stays, so that nothing else moves.
@@ -205,7 +203,7 @@ impl LoginLayer {
             return foot.invisible();
         }
         foot.child(
-            Button::new("login-later", "先不登录")
+            Button::new("login-later", login::later())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
         )
     }
@@ -213,9 +211,9 @@ impl LoginLayer {
     fn sign_out(&self, cx: &mut Context<Self>) -> ConfirmDialog {
         let this = cx.weak_entity();
         ConfirmDialog::new("sign-out", self.leaving)
-            .title("退出登录？")
-            .description("下载的歌和设置留在这台电脑上，歌单和收藏下次登录还在。")
-            .confirm_label("退出登录")
+            .title(login::leave())
+            .description(login::leave_text())
+            .confirm_label(common::sign_out())
             .on_confirm(|_, cx| session::change(Change::SignOut, cx))
             .on_close(move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -229,7 +227,7 @@ impl LoginLayer {
         let close = IconButton::new("login-close", IconName::X)
             .size(px(28.))
             .icon_size(px(16.))
-            .tooltip("关闭")
+            .tooltip(common::close())
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)));
         div()
             .size_full()
@@ -264,7 +262,7 @@ impl Render for LoginLayer {
         let label = self
             .ended
             .as_ref()
-            .map_or("登录".into(), |ended| ended.title.clone());
+            .map_or(common::sign_in().into(), |ended| ended.title.clone());
         let overlay = Overlay::new("login", self.open, label)
             .size(SIZE.0, SIZE.1)
             .on_close(move |_, cx| {
@@ -318,7 +316,7 @@ mod tests {
         };
         let usual = of(SessionEndCause::Unknown);
         assert_eq!(usual.name.as_deref(), Some("猫"));
-        assert_eq!(&*usual.title, "登录失效了");
+        assert_eq!(&*usual.title, login::ended());
         let moved = of(SessionEndCause::OtherDevice);
         assert_eq!(moved.name, None);
         assert_ne!(moved.text, usual.text);

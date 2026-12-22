@@ -19,7 +19,8 @@ use lapis_store::settings::{Home, PageStyle};
 use lapis_ui::{ActiveTheme, Icon, IconName, motion};
 
 use super::pictures::Pictures;
-use super::timed;
+use super::{Message, timed};
+use crate::text::{common, onboarding_preview};
 
 const MOVES: Duration = Duration::from_millis(560);
 /// The width over the height.
@@ -126,20 +127,23 @@ const TODAY: [[f32; 4]; PANELS] = [
 const SHELVES: [f32; 4] = [21., 14.5, 27., 22.4];
 
 /// Words large enough to read: where, how large, and what.
-fn words(home: Home) -> &'static [(f32, f32, f32, &'static str)] {
+fn words(home: Home) -> &'static [(f32, f32, f32, Message)] {
     match home {
-        Home::Cover => &[(21., 15., 5.2, "每日推荐"), (21., 71., 2.1, "推荐歌单")],
+        Home::Cover => &[
+            (21., 15., 5.2, common::daily),
+            (21., 71., 2.1, onboarding_preview::playlists),
+        ],
         Home::Today => &[
-            (21., 5.4, 2.5, "晚上好"),
-            (23., 17.5, 3., "回家路上"),
-            (23., 23.7, 3., "窗开一条缝"),
-            (72.4, 15.2, 1.7, "每日推荐"),
-            (22.6, 53.6, 1.7, "私人漫游"),
+            (21., 5.4, 2.5, onboarding_preview::greeting),
+            (23., 17.5, 3., onboarding_preview::mix),
+            (23., 23.7, 3., onboarding_preview::mix_second),
+            (72.4, 15.2, 1.7, common::daily),
+            (22.6, 53.6, 1.7, common::roaming),
         ],
         Home::Shelves => &[
-            (21., 5., 3.2, "每日推荐"),
-            (21., 40., 2.1, "继续听"),
-            (21., 75.2, 2.1, "推荐歌单"),
+            (21., 5., 3.2, common::daily),
+            (21., 40., 2.1, onboarding_preview::go_on),
+            (21., 75.2, 2.1, onboarding_preview::playlists),
         ],
     }
 }
@@ -209,17 +213,6 @@ fn play_button(home: Home) -> (f32, f32) {
         Home::Shelves => (36.5, 5.2),
     }
 }
-
-/// Of a song that does not exist.
-pub const SONG: (&str, &str) = ("站台第三节", "北岛电台");
-const LYRICS: [&str; 6] = [
-    "站台的灯一盏一盏熄灭",
-    "你的背影被夜色慢慢折叠",
-    "我把没说完的话放进口袋",
-    "像一张过期的车票",
-    "风从隧道那头吹过来",
-    "带着很久以前的味道",
-];
 
 /// Where everything on the page of the song is, in the order of the names in
 /// [`Player::draw`].
@@ -568,7 +561,7 @@ fn words_of(
             .text_size(frame.size(size))
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
-            .child(text)
+            .child(text())
     });
     let ink = theme.ink(0.2);
     let lines = lines(home)
@@ -792,14 +785,15 @@ fn page(
         };
         with_effect(pane, Effect::new().backdrop(material).opacity(glass))
     });
-    let lyrics = LYRICS.iter().enumerate().map(|(at, line)| {
+    let lyrics = onboarding_preview::lyrics().lines();
+    let lyrics = lyrics.enumerate().map(|(at, line)| {
         let strength = if at == 1 { 1. } else { 0.3 };
         let there = if at < 4 { 1. } else { lyrics_rest };
         div()
             .whitespace_nowrap()
             .mb(frame.size(lyrics_size * lyrics_gap))
             .text_color(text.opacity(strength * there))
-            .child(*line)
+            .child(line)
     });
     let lyrics = frame
         .at(lyrics_left, lyrics_top + rise)
@@ -819,13 +813,13 @@ fn page(
             div()
                 .text_size(frame.size(name_size))
                 .font_weight(FontWeight::BOLD)
-                .child(SONG.0),
+                .child(onboarding_preview::song()),
         )
         .child(
             div()
                 .text_size(frame.size(name_size * name_second))
                 .text_color(second)
-                .child(SONG.1),
+                .child(onboarding_preview::song_artist()),
         );
     let played = |color: Hsla, part: f32| {
         frame
