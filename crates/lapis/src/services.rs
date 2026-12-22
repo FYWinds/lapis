@@ -40,6 +40,7 @@ use crate::{
     search::History,
     settings,
     songs::Songs,
+    things,
     thumbs::Thumbs,
     updates,
 };
@@ -177,6 +178,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
     collection::watch(cx);
+    things::recall_charts(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);

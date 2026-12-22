@@ -352,17 +352,9 @@ impl Group {
         }
     }
 
+    /// Plays them from this one on, or pauses it.
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
-    }
-
-    /// The same, or pauses it.
-    pub fn toggle(&self, at: usize, cx: &mut App) {
-        if playing(self.episodes[at].id, cx).is_some() {
-            services(cx).playback.read(cx).toggle(cx);
-        } else {
-            self.play(at, cx);
-        }
     }
 
     pub fn menu(&self, at: usize, cx: &mut App) -> Menu {
