@@ -17,11 +17,11 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString,
     Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
-use lapis_model::{DislikeReason, HomeKind, SongId};
+use lapis_model::{HomeKind, SongId};
 use lapis_store::{HomeTile, Layout};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, ProgressLine,
-    Toast, metrics, motion, page_width, refresh_menu, toast,
+    Toast, metrics, motion, page_width, toast,
 };
 
 use self::choose::Choose;
@@ -30,7 +30,6 @@ use self::places::{Form, Places};
 use self::tiles::{Frame, Tile};
 use super::data::HomeData;
 use super::item;
-use crate::asked::Asked;
 use crate::now::Now;
 use crate::playback::Turned;
 use crate::services::services;
@@ -144,7 +143,7 @@ pub struct Today {
     before: Option<(HashMap<Piece, Point<Pixels>>, Instant)>,
     turns: HashMap<Turning, Turn>,
     area: Rc<Cell<Bounds<Pixels>>>,
-    reasons: Option<(SongId, Entity<Asked<Vec<DislikeReason>>>)>,
+    reasons: Option<(SongId, roaming::Reasons)>,
     _keys: Subscription,
 }
 
@@ -230,21 +229,13 @@ impl Today {
     }
 
     /// What can be wrong with the song it roams at.
-    fn reasons(
-        &mut self,
-        song: SongId,
-        cx: &mut Context<Self>,
-    ) -> Entity<Asked<Vec<DislikeReason>>> {
+    fn reasons(&mut self, song: SongId, cx: &mut Context<Self>) -> roaming::Reasons {
         if let Some((known, reasons)) = &self.reasons
             && *known == song
         {
             return reasons.clone();
         }
         let reasons = roaming::dislike_reasons(song, cx);
-        cx.observe(&reasons, |_, _, cx| {
-            cx.defer(|cx| navigator::in_window(cx, refresh_menu));
-        })
-        .detach();
         self.reasons = Some((song, reasons.clone()));
         reasons
     }
