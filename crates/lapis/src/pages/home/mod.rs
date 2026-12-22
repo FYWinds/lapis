@@ -2,7 +2,7 @@
 //! thing at a time as a large cover, tiles about today, or shelves. They are
 //! put together from the same answers.
 
-mod below;
+pub(super) mod below;
 mod covers;
 mod data;
 mod item;

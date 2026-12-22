@@ -14,14 +14,16 @@ use std::sync::Arc;
 
 use lapis_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, BestMatch, Correction, Cursor,
-    Episode, EpisodeId, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Page, Person, PlaylistKind,
+    Episode, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Page, Person, PlaylistKind,
     PlaylistSummary, PodcastSummary, SearchKind, SearchOverview, SearchQuery, Song, Suggestion,
     Suggestions, UserId, UserRef,
 };
 
 use super::albums::{self, Kept};
+use super::backend::now;
 use super::catalogue::{self, mix, picture};
-use super::{home, people, waves};
+use super::podcasts::{some_episode, some_podcast};
+use super::{home, people};
 
 const WRONG: &str = "北到电台";
 const RIGHT: &str = "北岛电台";
@@ -167,11 +169,11 @@ fn playlist(words: &str, place: u64) -> PlaylistSummary {
 }
 
 fn podcast(place: u64) -> PodcastSummary {
-    waves::podcast(1 + place)
+    some_podcast(place, now())
 }
 
 fn episode(seed: u64, place: u64) -> Episode {
-    waves::episode(EpisodeId(40 + (seed % 300) + place * 7))
+    some_episode(seed % 300 + place * 7, now())
 }
 
 fn lyric(words: &str, seed: u64, place: u64) -> LyricMatch {

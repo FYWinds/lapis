@@ -128,14 +128,34 @@ impl Calendar {
             _ if day.year() == self.day(self.now).year() => {
                 format!("{} 月 {} 日", day.month(), day.day())
             }
-            _ => format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day()),
+            _ => self.day_in_words(at),
         }
+    }
+
+    /// `2026 年 12 月 21 日`.
+    pub fn day_in_words(&self, at: i64) -> String {
+        let day = self.day(at);
+        format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day())
     }
 
     /// How many midnights ago something was.
     pub fn days_since(&self, at: i64) -> i32 {
         let days = self.day(self.now) - self.day(at);
         days.get_days()
+    }
+
+    /// The day alone, for what comes out once a day or less: `今天`, `昨天`,
+    /// `11 月 3 日`, `2024 年 11 月 3 日`.
+    pub fn on_day(&self, at: i64) -> String {
+        let day = self.day(at);
+        match self.days_since(at) {
+            ..=0 => "今天".to_owned(),
+            1 => "昨天".to_owned(),
+            _ if day.year() == self.day(self.now).year() => {
+                format!("{} 月 {} 日", day.month(), day.day())
+            }
+            _ => format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day()),
+        }
     }
 
     fn time(&self, at: i64) -> String {

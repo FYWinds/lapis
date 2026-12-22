@@ -7,7 +7,11 @@ use lapis_model::{Episode, Song, Track};
 use lapis_player::queue::Section;
 use lapis_ui::{IconName, Menu, MenuItem};
 
+use crate::controls::sleep_menu;
+use crate::navigator;
+use crate::now_bar::{player, queue};
 use crate::queue_pane::QueuePane;
+use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick};
 
@@ -23,25 +27,67 @@ fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
 /// one and known.
 fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> Menu {
     if let Some(episode) = episode {
-        return menu.item(MenuItem::new("复制链接").icon(IconName::Link).on_select(
-            move |_, cx| {
-                song_actions::copy_link("program", episode.id.0, &episode.title, cx);
-            },
-        ));
+        let (id, podcast) = (episode.id, episode.podcast.id);
+        return menu
+            .item(
+                MenuItem::new("复制链接")
+                    .icon(IconName::Link)
+                    .on_select(move |_, cx| {
+                        song_actions::copy_link("program", episode.id.0, &episode.title, cx);
+                    }),
+            )
+            .separator()
+            .item(
+                MenuItem::new("查看这一期")
+                    .icon(IconName::Info)
+                    .on_select(move |_, cx| navigator::go(Route::Episode(id), cx)),
+            )
+            .item(
+                MenuItem::new("查看播客")
+                    .icon(IconName::Podcast)
+                    .on_select(move |_, cx| navigator::go(Route::Podcast(podcast), cx)),
+            );
     }
     match song_of(track, cx) {
-        Some(song) => song_actions::about(menu, &[Pick { track, song }], cx),
+        Some(song) => {
+            let pick = Pick {
+                track,
+                song,
+                podcast: None,
+            };
+            song_actions::about(menu, &[pick], cx)
+        }
         None => menu,
     }
 }
 
-/// Of the track that plays, also behind the three dots.
+/// Of the track that plays, also behind the three dots. For an episode it has
+/// the ways to the ones beside it, whose places the leaps took.
 pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     let playback = services(cx).playback.read(cx);
-    match playback.track() {
-        Some(track) => about(Menu::new(), track, playback.episode().cloned(), cx),
-        None => Menu::new(),
+    let Some(track) = playback.track() else {
+        return Menu::new();
+    };
+    let episode = playback.episode().cloned();
+    if episode.is_none() {
+        let sleep = MenuItem::new("定时关闭").icon(IconName::Timer);
+        return about(Menu::new(), track, None, cx).item(sleep.submenu(sleep_menu(cx)));
     }
+    let menu = Menu::new()
+        .item(
+            MenuItem::new("上一期")
+                .icon(IconName::SkipBackFilled)
+                .disabled(queue(cx).preceding().is_none())
+                .on_select(|_, cx| player(cx).previous()),
+        )
+        .item(
+            MenuItem::new("下一期")
+                .icon(IconName::SkipForwardFilled)
+                .disabled(queue(cx).following().is_none())
+                .on_select(|_, cx| player(cx).next()),
+        )
+        .separator();
+    about(menu, track, episode, cx)
 }
 
 /// Of a track that is to come.

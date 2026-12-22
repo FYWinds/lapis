@@ -159,6 +159,8 @@ group! {
     /// The page of the current song.
     NowPlaying {
         style: PageStyle = PageStyle::Split;
+        /// Behind the page that is all lyrics.
+        backdrop: Backdrop = Backdrop::Clouds;
         /// How the button of the play mode goes from one icon to the next.
         mode_animation: ModeAnimation = ModeAnimation::Replace;
     }
@@ -171,6 +173,16 @@ choice! {
         Lyrics = "lyrics",
         /// The cover fills the window.
         Cover = "cover",
+    }
+}
+
+choice! {
+    /// How the colours of the cover flow.
+    Backdrop {
+        /// Clouds that noise stirs.
+        Clouds = "clouds",
+        /// A net of colours that is pulled about.
+        Mesh = "mesh",
     }
 }
 
@@ -532,6 +544,8 @@ group! {
         podcast_speed: f32 = 1.0, within 0.5..=3.0;
         main_window: Option<MainWindow> = None;
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
+        /// Of what is being downloaded or uploaded only the sum shows.
+        transfers_folded: bool = false;
         /// `None` for where it is before anybody moves it.
         horizontal_lyrics: Option<LyricsPlace> = None;
         vertical_lyrics: Option<LyricsPlace> = None;

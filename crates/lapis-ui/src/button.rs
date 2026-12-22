@@ -173,6 +173,7 @@ pub struct Button {
     selected: bool,
     small: bool,
     is_round: bool,
+    is_lit: bool,
     min_width: Option<Pixels>,
     manner: Manner,
     usage: ComponentUse,
@@ -189,6 +190,7 @@ impl Button {
             selected: false,
             small: false,
             is_round: false,
+            is_lit: false,
             min_width: None,
             manner: Manner::default(),
             usage: ComponentUse::new(&BUTTON),
@@ -223,6 +225,12 @@ impl Button {
         self
     }
 
+    /// What it stands for is on: it takes the accent colour.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.is_lit = lit;
+        self
+    }
+
     /// Whether it is what the view around it is for.
     pub(crate) fn is_main(&self) -> bool {
         matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Danger)
@@ -250,6 +258,11 @@ impl RenderOnce for Button {
         let (background, hover, pressed, ink) = palette(self.variant, cx);
         let theme = cx.theme();
         let (accent, on_accent, radius) = (theme.accent, theme.on_accent, theme.radius_md);
+        let background = if self.is_lit && self.variant == ButtonVariant::Secondary {
+            theme.accent_soft
+        } else {
+            background
+        };
         let (height, padding, text) = if self.small {
             (28., 12., theme.text_small)
         } else {
@@ -263,6 +276,13 @@ impl RenderOnce for Button {
 
         // Round ones stand among other quiet things.
         let quiet = self.is_round && self.variant == ButtonVariant::Ghost;
+        let ink = match self.variant {
+            _ if self.is_lit => accent,
+            ButtonVariant::Secondary | ButtonVariant::Ghost if self.is_round => {
+                theme.text_secondary
+            }
+            _ => ink,
+        };
         let button = gpui_base::Button::new(self.id.clone())
             .flex_none()
             .h(px(height))
@@ -276,7 +296,7 @@ impl RenderOnce for Button {
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(if quiet { theme.text_secondary } else { ink })
+            .text_color(ink)
             .bg(if self.manner.held {
                 pressed
             } else {

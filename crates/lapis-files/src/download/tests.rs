@@ -21,6 +21,7 @@ use crate::{
 const QUICK: Pace = Pace {
     retry: Duration::from_millis(1),
     outage: Duration::from_millis(100),
+    regret: Duration::from_millis(100),
 };
 
 const COVER: &[u8] = b"\xFF\xD8\xFFcover";
@@ -671,6 +672,23 @@ fn a_cancelled_download_leaves_nothing() {
     home.done(1);
     home.service
         .change(|shop| assert_eq!(shop.ranges(track(1))[1].start, 0));
+}
+
+#[test]
+fn a_cancelled_download_goes_on_where_it_was() {
+    let home = Home::new();
+    home.sell(1);
+    home.service.change(|shop| {
+        shop.stop_at.insert(track(1), 100_000);
+    });
+    let job = home.add([1])[0];
+    home.stopped_at(job, 100_000);
+    home.service.change(|shop| shop.stop_at.clear());
+    home.downloads().cancel(vec![job]);
+    home.downloads().restore_jobs(vec![job]);
+    home.done(1);
+    home.service
+        .change(|shop| assert_eq!(shop.ranges(track(1))[1].start, 100_000));
 }
 
 #[test]

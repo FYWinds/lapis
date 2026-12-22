@@ -138,6 +138,11 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// Whose it is, unless nobody is signed in.
+    pub fn user(&self) -> Option<UserId> {
+        (self.owner != 0).then_some(UserId(self.owner as u64))
+    }
+
     /// Forgets everything about this account. The settings are not part of it.
     pub fn erase(&self) -> Reply<()> {
         let owner = self.owner;

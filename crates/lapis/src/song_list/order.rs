@@ -12,7 +12,7 @@ use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::locale;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, DeviceKind, Episode, Song, SongId, Track, TrackEntry,
+    Access, AlbumId, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
 };
 use lapis_ui::format::Calendar;
 use lapis_ui::{Place, TrackColumn};
@@ -35,6 +35,8 @@ pub struct Entry {
     pub file: Option<File>,
     /// Which one it is, for a list in which that is not the row.
     pub number: Option<u32>,
+    /// Of an episode, without which nobody notes how far it is heard.
+    pub podcast: Option<PodcastId>,
     /// Rows of one group follow each other, and have a heading if the list
     /// [has them](super::ListSpec::headings).
     pub group: u32,
@@ -52,6 +54,8 @@ pub struct Entry {
 pub struct File {
     pub size: u64,
     pub format: SharedString,
+    /// Where that kind stands among others.
+    pub rank: u32,
 }
 
 impl Entry {
@@ -63,6 +67,7 @@ impl Entry {
             plays: None,
             file: None,
             number: None,
+            podcast: None,
             group: 0,
             device: None,
             line: None,
@@ -119,6 +124,7 @@ impl From<&Episode> for Entry {
             song: Some(Arc::new(song)),
             at: Some(episode.published_at),
             plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX)),
+            podcast: Some(episode.podcast.id),
             ..Self::new(Track::Episode(episode.id))
         }
     }
@@ -258,13 +264,9 @@ impl Question {
         if words.is_empty() {
             return true;
         }
-        let Some(song) = &self.songs[entry as usize] else {
-            return false;
-        };
-        let says = |text: &str| text.to_lowercase().contains(words);
-        says(&song.title)
-            || says(&song.album.name)
-            || song.artists.iter().any(|artist| says(&artist.name))
+        self.songs[entry as usize]
+            .as_ref()
+            .is_some_and(|song| says(song, words))
     }
 
     /// Rows that say nothing about what it goes by come last, and equal ones
@@ -307,9 +309,7 @@ impl Question {
                 sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.size));
             }
             TrackColumn::Format => {
-                sort_by_key(view, from_end, |it| {
-                    Some(given(it).file.as_ref()?.format.clone())
-                });
+                sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.rank));
             }
             TrackColumn::Move => {
                 sort_by_key(view, from_end, |it| {
@@ -322,6 +322,8 @@ impl Question {
             | TrackColumn::Like
             | TrackColumn::Guests
             | TrackColumn::Times
+            | TrackColumn::Heard
+            | TrackColumn::Published
             | TrackColumn::Device => {}
         }
     }
@@ -350,6 +352,22 @@ impl Question {
     }
 }
 
+/// Whether a song has these words in it, which are in lower case.
+fn says(song: &Song, words: &str) -> bool {
+    let says = |text: &str| text.to_lowercase().contains(words);
+    says(&song.title)
+        || says(&song.album.name)
+        || song.artists.iter().any(|artist| says(&artist.name))
+}
+
+/// How many of a list would be found, for one that is not on screen. Its
+/// entries have their songs.
+pub fn count_found(entries: &[Entry], words: &str) -> usize {
+    let words = words.trim().to_lowercase();
+    let songs = entries.iter().filter_map(|entry| entry.song.as_ref());
+    songs.filter(|song| says(song, &words)).count()
+}
+
 fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) -> Option<K>) {
     let mut keyed: Vec<_> = view.iter().map(|&entry| (key(entry), entry)).collect();
     keyed.sort_by(|(one, _), (other, _)| match (one, other) {
@@ -359,6 +377,12 @@ fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) ->
     });
     view.clear();
     view.extend(keyed.into_iter().map(|(_, entry)| entry));
+}
+
+/// Puts anything in the order of its name.
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    let names = Names::new();
+    items.sort_by_cached_key(|item| names.key(name(item)));
 }
 
 /// Names in the order a Chinese dictionary has them: Chinese by pinyin before

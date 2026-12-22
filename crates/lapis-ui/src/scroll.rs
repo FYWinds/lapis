@@ -352,6 +352,14 @@ impl PageScroll {
         self.0.stuck.set(stuck);
     }
 
+    /// Back up to a place, if the page is scrolled past it.
+    pub fn rest_at(&self, offset: Pixels) {
+        if self.offset() > offset {
+            self.0.glide.set(None);
+            self.set(offset.as_f32().max(0.));
+        }
+    }
+
     /// Goes to the top, gliding if it is not far.
     pub fn to_top(&self) {
         self.lead(0.);

@@ -8,16 +8,23 @@ mod asked;
 mod cards;
 mod collection;
 mod comments;
+mod controls;
 mod days;
 mod desktop;
 mod dialogs;
 mod engine;
+mod episode_view;
+mod episodes;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod introduction;
 mod keys;
 mod library;
+mod listened;
 mod login;
 mod logs;
+mod lyrics;
 mod main_window;
 mod navigator;
 mod network;
@@ -243,10 +250,17 @@ fn offer_choices(source: &Source, cx: &mut App) {
     );
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
+        offer_verses(backend.clone(), cx);
+        offer_places(cx);
         offer_sessions(backend, cx);
+        offer_listened(cx);
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
+    lapis_devtools::set_open(cx, |page, cx| {
+        let route = Route::from_id(page);
+        route.map(|route| navigator::go(route, cx)).is_some()
+    });
     lapis_devtools::offer(
         cx,
         Choice {
@@ -400,8 +414,8 @@ fn offer_tracks(cx: &mut App) {
                 };
                 match index {
                     1 => {
-                        let podcast = PodcastId(3);
-                        let episodes = (120..132).map(|id| Candidate {
+                        let podcast = PodcastId(1);
+                        let episodes = (10_117..=10_128).rev().map(|id| Candidate {
                             track: Track::Episode(EpisodeId(id)),
                             play: None,
                             podcast: Some(podcast),
@@ -409,7 +423,7 @@ fn offer_tracks(cx: &mut App) {
                         let _ = player.play(
                             episodes.collect::<Vec<_>>(),
                             Some(2),
-                            source(Origin::Podcast(podcast), "晚安电波"),
+                            source(Origin::Podcast(podcast), "末班车不等人"),
                         );
                     }
                     2 => player.start_roam(services.library.read(cx).liked().collect()),
@@ -431,6 +445,95 @@ fn offer_tracks(cx: &mut App) {
                     }
                     _ => {}
                 }
+            }),
+        },
+    );
+}
+
+/// How far the made-up episodes were heard.
+#[cfg(feature = "devtools")]
+fn offer_listened(cx: &mut App) {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use lapis_model::EpisodeId;
+    use lapis_store::EpisodeProgress;
+
+    /// Percent that was heard, the latest first.
+    const SAMPLES: [(u64, u32); 10] = [
+        (10_127, 42),
+        (30_296, 61),
+        (20_062, 18),
+        (91_261, 83),
+        (70_002, 50),
+        (10_123, 35),
+        (10_126, 100),
+        (10_125, 100),
+        (30_300, 100),
+        (20_063, 100),
+    ];
+    /// The podcasts the account subscribed to, and their latest episodes.
+    const LATEST: [(u64, u64); 8] = [
+        (1, 128),
+        (2, 64),
+        (3, 301),
+        (4, 212),
+        (5, 47),
+        (9, 1_265),
+        (10, 140),
+        (13, 19),
+    ];
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "heard",
+            title: "听过的播客",
+            note: "写进假数据的记录，点一下就写",
+            options: vec![
+                ("as-is", "照旧"),
+                ("some", "听到一半的几期"),
+                ("one", "只有一期听到一半"),
+                ("nothing", "都没听过"),
+                ("everything", "都听完了"),
+            ],
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                if index == 0 || !services::are_installed(cx) {
+                    return;
+                }
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| since.as_millis() as i64);
+                let recent = LATEST.iter().flat_map(|&(podcast, last)| {
+                    let first = last.saturating_sub(40).max(1);
+                    (first..=last).map(move |number| (podcast * 10_000 + number, 0))
+                });
+                let recent = recent.filter(|(id, _)| SAMPLES.iter().all(|(it, _)| it != id));
+                let episode = |id| fixtures::episode(EpisodeId(id), now);
+                let states = SAMPLES.into_iter().chain(recent).zip(1..);
+                let states = states.filter_map(|((id, percent), hours)| {
+                    let percent = match index {
+                        1 => percent,
+                        2 if hours == 1 => percent,
+                        4 => 100,
+                        _ => 0,
+                    };
+                    let episode = episode(id)?;
+                    let progress = (percent > 0).then(|| EpisodeProgress {
+                        episode: episode.id,
+                        podcast: episode.podcast.id,
+                        position: episode.duration * percent / 100,
+                        duration: episode.duration,
+                        finished: percent == 100,
+                        at: now - Duration::from_secs(hours * 3_600).as_millis() as i64,
+                    });
+                    Some((episode.id, progress))
+                });
+                let states = states.collect();
+                let services = services::services(cx);
+                let kept = SAMPLES.iter().filter_map(|(id, _)| episode(*id));
+                drop(services.engine.profile().cache_episodes(kept.collect()));
+                let listened = services.listened.clone();
+                listened.update(cx, |listened, cx| listened.restore(states, cx));
             }),
         },
     );
@@ -467,6 +570,72 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                     Some(account) => services::change_account(Change::SignedIn(account), cx),
                     None => services::change_account(Change::Ended(Default::default()), cx),
                 }
+            }),
+        },
+    );
+}
+
+/// What there is to sing along with.
+#[cfg(feature = "devtools")]
+fn offer_verses(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use fixtures::Verses;
+
+    let now = backend.clone();
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "verses",
+            title: "歌词",
+            note: "现在这首歌的歌词会重新去取",
+            options: Verses::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let verses = now.verses();
+                Verses::ALL
+                    .iter()
+                    .position(|it| it.0 == verses)
+                    .unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                backend.set_verses(Verses::ALL[index].0);
+                if services::are_installed(cx) {
+                    let lyrics = services::services(cx).lyrics.clone();
+                    lyrics.update(cx, lyrics::CurrentLyrics::forget);
+                }
+            }),
+        },
+    );
+}
+
+/// Some things only happen at some places of a song.
+#[cfg(feature = "devtools")]
+fn offer_places(cx: &mut App) {
+    const PLACES: [(&str, &str, u64); 8] = [
+        ("start", "开头", 0),
+        ("10", "0:10", 10),
+        ("30", "0:30", 30),
+        ("45", "0:45", 45),
+        ("60", "1:00", 60),
+        ("90", "1:30", 90),
+        ("120", "2:00", 120),
+        ("end", "离结尾 12 秒", u64::MAX),
+    ];
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "place",
+            title: "放到哪里",
+            note: "",
+            options: PLACES.map(|(id, name, _)| (id, name)).to_vec(),
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                if !services::are_installed(cx) {
+                    return;
+                }
+                let player = services::services(cx).engine.player();
+                let length = player.position().length.unwrap_or_default();
+                let place = std::time::Duration::from_secs(PLACES[index].2);
+                let last = length.saturating_sub(std::time::Duration::from_secs(12));
+                player.seek(place.min(last));
             }),
         },
     );

@@ -153,6 +153,11 @@ pub fn installed(cx: &App) -> Option<Entity<Navigator>> {
         .map(|Installed(navigator)| navigator.clone())
 }
 
+/// Whether this is the page one sees.
+pub fn is_at(route: Route, cx: &App) -> bool {
+    installed(cx).is_some_and(|it| it.read(cx).current.route == route)
+}
+
 /// Does something in the main window, once that is free.
 pub fn in_window(cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
     with_window(cx, move |_, window, cx| {

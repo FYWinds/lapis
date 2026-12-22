@@ -37,7 +37,7 @@ use self::drag::Drag;
 pub use self::keys::is_elsewhere;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Group, Headed, Sorting};
+pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -76,6 +76,7 @@ type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
 type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
 type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
+type NearEnd = Rc<dyn Fn(&mut App)>;
 type Dress = Rc<dyn Fn(TrackRow, Track, &mut App) -> TrackRow>;
 type Also = Rc<dyn Fn(&[Pick], &mut App) -> Option<MenuItem>>;
 type Wording = fn(&Calendar, i64) -> String;
@@ -128,6 +129,9 @@ pub struct ListSpec {
     /// How often the most played one was, for the bars of
     /// [that column](TrackColumn::Times).
     pub most_plays: Option<u32>,
+    /// Called when the last rows are about to be seen, for a list that comes
+    /// in pieces.
+    pub near_end: Option<NearEnd>,
 }
 
 impl ListSpec {
@@ -167,6 +171,7 @@ impl ListSpec {
             also: None,
             play_from: None,
             most_plays: None,
+            near_end: None,
         }
     }
 }
@@ -268,6 +273,8 @@ pub struct SongList {
     scroll: PageScroll,
 
     known: Knowledge,
+    /// How many there will be, while the list itself is still coming.
+    awaited: Option<usize>,
     /// Asking for the songs that are not on screen.
     filling: Vec<Task<()>>,
     /// Songs came that may belong elsewhere.
@@ -344,6 +351,7 @@ impl SongList {
             spec,
             scroll,
             known: Knowledge::default(),
+            awaited: None,
             filling: Vec::new(),
             is_stale: false,
             arranging: None,
@@ -449,7 +457,9 @@ impl SongList {
         cx: &mut Context<Self>,
     ) {
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
-        let picked = self.picked.iter().filter_map(moved).collect();
+        let picked: HashSet<u32> = self.picked.iter().filter_map(moved).collect();
+        // What the boxes were for was done.
+        self.is_picking &= self.picked.is_empty() || !picked.is_empty();
         let anchor = self.anchor.as_ref().and_then(moved);
         let cursor = self.cursor.as_ref().and_then(moved);
         let first = self
@@ -481,11 +491,24 @@ impl SongList {
         self.arrange(sliding, false, cx);
     }
 
+    /// More of the list itself is to come, up to so many. `None` once it is all
+    /// there.
+    pub fn await_more(&mut self, awaited: Option<usize>, cx: &mut Context<Self>) {
+        self.awaited = awaited;
+        self.refresh_status();
+        cx.notify();
+    }
+
     // What is in it.
 
     /// How many songs there are, found or not.
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// Whether these are what it was given, in that order.
+    pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
+        self.entries.iter().map(|entry| entry.track).eq(tracks)
     }
 
     /// Whether nothing is left to show, also no row on its way out.
@@ -630,6 +653,9 @@ impl SongList {
     fn refresh_status(&mut self) {
         let status = if !self.needs_songs() {
             None
+        } else if let Some(all) = self.awaited {
+            let known = self.order.len();
+            Some(Status::Fetching { known, all })
         } else if self.known.missing > 0 {
             let all = self.order.len();
             let known = all - self.known.missing - self.known.failed;
@@ -930,14 +956,18 @@ impl SongList {
     }
 
     fn candidate(&self, entry: u32, cx: &App) -> Candidate {
-        let track = self.entries[entry as usize].track;
-        match (track, self.song(entry, cx)) {
+        let Entry { track, podcast, .. } = self.entries[entry as usize];
+        let candidate = match (track, self.song(entry, cx)) {
             (Track::Song(id), None) => services(cx).songs.read(cx).candidate(id),
             (_, Some(song)) => Candidate {
                 track,
                 ..Candidate::from(&**song)
             },
             _ => track.into(),
+        };
+        Candidate {
+            podcast,
+            ..candidate
         }
     }
 
@@ -1120,9 +1150,11 @@ impl SongList {
         (self.view.iter())
             .filter(|entry| entries.contains(entry))
             .filter_map(|&entry| {
+                let given = &self.entries[entry as usize];
                 Some(Pick {
-                    track: self.entries[entry as usize].track,
+                    track: given.track,
                     song: self.song(entry, cx)?.clone(),
+                    podcast: given.podcast,
                 })
             })
             .collect()
@@ -1183,6 +1215,11 @@ impl SongList {
                 artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
             }
         }
+        if range.end + AHEAD >= count
+            && let Some(near_end) = self.spec.near_end.clone()
+        {
+            cx.defer(move |cx| near_end(cx));
+        }
     }
 
     fn status_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1228,7 +1265,8 @@ impl SongList {
     }
 
     fn nothing_found(&self) -> Message {
-        let is_looking = !self.words.is_empty() && self.known.missing > 0;
+        let is_partly = self.known.missing > 0 || self.awaited.is_some();
+        let is_looking = !self.words.is_empty() && is_partly;
         if is_looking {
             Message::new(IconName::Search, "还在找").text("有些歌的信息还没取到")
         } else {

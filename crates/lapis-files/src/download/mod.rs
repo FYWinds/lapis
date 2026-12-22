@@ -281,7 +281,8 @@ impl Downloads {
         self.worker.tell(move |hub| hub.first(job));
     }
 
-    /// Takes them off the list, with what has come so far.
+    /// Takes them off the list. What has come so far is thrown away a little
+    /// later, or when this is closed.
     pub fn cancel(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.cancel(Some(jobs)));
     }
@@ -290,8 +291,8 @@ impl Downloads {
         self.worker.tell(|hub| hub.cancel(None));
     }
 
-    /// Takes back a cancellation; those begin again. Works until the next
-    /// start.
+    /// Takes back a cancellation. Those go on where they were, unless that was
+    /// thrown away by now. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.restore_jobs(jobs));
     }

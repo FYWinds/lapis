@@ -28,10 +28,12 @@ use super::{
     catalogue::{self, Size},
     history, home, people,
     playlists::{self, Shelf},
+    podcasts::{self, Asking, Booth},
     search,
     session::{Ends, Look, Phone},
     sound,
     talk::Talk,
+    verses::Verses,
     world::World,
 };
 
@@ -73,9 +75,11 @@ pub enum Scene {
     ChangedElsewhere,
     /// Of what a playlist says about itself only the words are taken.
     HalfSaved,
+    /// The account has not subscribed to any podcast.
+    NoPodcasts,
     /// Artists, podcasts and playlists have something new.
     News,
-    /// Some sections of the home page fail.
+    /// Some sections of a page fail that has several.
     HalfHome,
     /// And some the service does not have.
     ThinHome,
@@ -84,7 +88,7 @@ pub enum Scene {
 impl Scene {
     /// Identifier and name of each, for the development panel.
     #[cfg(feature = "devtools")]
-    pub const ALL: [(Self, &str, &str); 20] = [
+    pub const ALL: [(Self, &str, &str); 21] = [
         (Self::Usual, "usual", "平常"),
         (Self::Long, "long", "一万首"),
         (Self::Loading, "loading", "加载中"),
@@ -106,8 +110,9 @@ impl Scene {
             "歌单在别处改过",
         ),
         (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
+        (Self::NoPodcasts, "no-podcasts", "没订阅播客"),
         (Self::News, "news", "有更新"),
-        (Self::HalfHome, "half-home", "首页一部分取不到"),
+        (Self::HalfHome, "half-home", "页面一部分取不到"),
         (Self::ThinHome, "thin-home", "首页少给了几样"),
     ];
 
@@ -139,6 +144,7 @@ impl Scene {
             | Self::HalfSongs
             | Self::ChangedElsewhere
             | Self::HalfSaved
+            | Self::NoPodcasts
             | Self::News
             | Self::HalfHome
             | Self::ThinHome => None,
@@ -167,7 +173,9 @@ struct State {
     ends: Ends,
     shelf: Shelf,
     talk: Talk,
+    booth: Booth,
     world: World,
+    verses: Verses,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -182,10 +190,17 @@ fn nothing_yet<T: Send + 'static>() -> Answer<T> {
     ))))
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
+}
+
+fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
+    match verses.lyrics(song) {
+        Some(lyrics) => after(400, || lyrics.map_err(failed)),
+        None => Box::pin(future::pending()),
+    }
 }
 
 /// Answers after so many milliseconds.
@@ -230,6 +245,17 @@ impl FakeBackend {
     }
 
     #[cfg(feature = "devtools")]
+    pub fn verses(&self) -> Verses {
+        self.state().verses
+    }
+
+    /// What the songs are given to be sung from now on.
+    #[cfg(feature = "devtools")]
+    pub fn set_verses(&self, verses: Verses) {
+        self.state().verses = verses;
+    }
+
+    #[cfg(feature = "devtools")]
     pub fn session_stays(&self) -> bool {
         self.state().session_stays
     }
@@ -258,6 +284,37 @@ impl FakeBackend {
             user,
             membership: self.state().membership.unwrap_or(Membership::Vip),
         })
+    }
+
+    /// What there is to say about podcasts. Most of it is for anybody;
+    /// `is_private` is what is not.
+    fn about_podcasts<T: Send + 'static>(
+        &self,
+        is_private: bool,
+        say: impl FnOnce(&mut Booth, Asking) -> std::result::Result<T, ErrorKind>,
+    ) -> Answer<T> {
+        let mut state = self.state();
+        let scene = state.scene;
+        if scene == Scene::Loading {
+            return Box::pin(future::pending());
+        }
+        let mut mine = state.world.podcasts.all();
+        if scene == Scene::NoPodcasts {
+            mine.retain(|id| !podcasts::SUBSCRIBED.contains(&id.0));
+        }
+        let asking = Asking {
+            now: now(),
+            is_member: !matches!(state.membership, Some(Membership::None)),
+            is_empty: scene == Scene::Empty,
+            mine: &mine,
+            news: scene == Scene::News,
+        };
+        let answer = match scene.failure() {
+            Some(ErrorKind::SignedOut) if !is_private => say(&mut state.booth, asking),
+            Some(kind) => Err(kind),
+            None => say(&mut state.booth, asking),
+        };
+        after(300, move || answer.map_err(failed))
     }
 
     fn with_hearts(&self, mut playlist: Playlist) -> Playlist {
@@ -325,6 +382,14 @@ impl FakeBackend {
             Some(kind) if !(is_public && kind == ErrorKind::SignedOut) => Err(failed(kind)),
             _ => make(&world, scene == Scene::Empty).ok_or_else(|| failed(ErrorKind::NotFound)),
         })
+    }
+
+    /// A section of a page that is there without it.
+    fn part<T: Send + 'static>(&self, make: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+        if self.scene() == Scene::HalfHome {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
+        self.show(true, |_, _| Some(make()))
     }
 
     /// A list of the account's own, which can be empty.
@@ -673,7 +738,7 @@ impl Catalog for FakeBackend {
     }
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
-        after(200, move || Ok(catalogue::lyrics(song)))
+        verses(self.state().verses, song)
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {
@@ -691,9 +756,7 @@ impl Catalog for FakeBackend {
     }
 
     fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
-        self.show(true, move |_, _| {
-            Some(albums::artist_albums(id, from.as_ref()))
-        })
+        self.part(move || albums::artist_albums(id, from.as_ref()))
     }
 
     fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
@@ -716,11 +779,15 @@ impl Discovery for FakeBackend {
     fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>> {
         self.suggest(true, move |scene| match (scene, kind) {
             (Scene::Empty, _)
-            | (Scene::ThinHome, HomeKind::NewReleases | HomeKind::StyleSongs)
+            | (
+                Scene::ThinHome,
+                HomeKind::NewReleases | HomeKind::StyleSongs | HomeKind::MusicEpisodes,
+            )
             | (Scene::SignedOut, HomeKind::Today | HomeKind::SimilarSongs) => Ok(None),
-            (Scene::HalfHome, HomeKind::Playlists | HomeKind::SimilarSongs) => {
-                Err(failed(ErrorKind::Server))
-            }
+            (
+                Scene::HalfHome,
+                HomeKind::Playlists | HomeKind::SimilarSongs | HomeKind::MusicEpisodes,
+            ) => Err(failed(ErrorKind::Server)),
             _ => Ok(Some(home::section(kind))),
         })
     }
@@ -738,7 +805,7 @@ impl Discovery for FakeBackend {
     }
 
     fn similar_artists(&self, id: ArtistId) -> Answer<Vec<ArtistSummary>> {
-        self.show(true, move |_, _| Some(albums::similar_artists(id)))
+        self.part(move || albums::similar_artists(id))
     }
 
     fn daily_dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
@@ -846,7 +913,11 @@ impl Playback for FakeBackend {
                     }
                     (song.duration, song.access.best)
                 }
-                Track::Episode(id) => (catalogue::episode(id).duration, None),
+                Track::Episode(id) => {
+                    let episode = podcasts::episode(id, now());
+                    let episode = episode.ok_or_else(|| failed(ErrorKind::NotFound))?;
+                    (episode.duration, None)
+                }
                 Track::File(_) => return Err(failed(ErrorKind::NotFound)),
             };
             let best = best.unwrap_or(Quality::Standard);
@@ -985,7 +1056,14 @@ impl Social for FakeBackend {
     }
 
     fn reactions(&self, track: Track) -> Answer<Reactions> {
-        after(250, move || Ok(catalogue::reactions(track)))
+        let mut reactions = catalogue::reactions(track);
+        if let Track::Episode(id) = track
+            && self.state().booth.likes(id)
+        {
+            reactions.liked = true;
+            reactions.like_count += 1;
+        }
+        after(250, move || Ok(reactions))
     }
 
     fn user(&self, id: UserId) -> Answer<UserProfile> {
@@ -1019,20 +1097,22 @@ impl Social for FakeBackend {
 
 impl Podcasts for FakeBackend {
     fn my_podcasts(&self) -> Answer<Vec<PodcastSummary>> {
-        self.list(World::my_podcasts)
+        self.about_podcasts(true, |booth, it| booth.mine(it))
     }
 
-    fn podcast(&self, _: PodcastId) -> Answer<Podcast> {
-        nothing_yet()
+    fn podcast(&self, id: PodcastId) -> Answer<Podcast> {
+        self.about_podcasts(false, |booth, it| booth.podcast(id, it))
     }
 
     fn podcast_episodes(
         &self,
-        _: PodcastId,
-        _: EpisodeOrder,
-        _: Option<Cursor>,
+        podcast: PodcastId,
+        order: EpisodeOrder,
+        from: Option<Cursor>,
     ) -> Answer<Page<Episode>> {
-        nothing_yet()
+        self.about_podcasts(false, |booth, it| {
+            booth.episodes_of(podcast, order, from.as_ref(), it)
+        })
     }
 
     fn set_podcast_subscribed(&self, id: PodcastId, subscribed: bool) -> Answer<()> {
@@ -1042,51 +1122,51 @@ impl Podcasts for FakeBackend {
         self.change()
     }
 
-    fn podcast_updates(&self, _: Option<Cursor>) -> Answer<Page<Episode>> {
-        self.show(false, |world, _| Some(world.podcast_updates()))
+    fn podcast_updates(&self, from: Option<Cursor>) -> Answer<Page<Episode>> {
+        self.about_podcasts(true, |booth, it| booth.updates(from.as_ref(), it))
     }
 
     fn top_podcasts(&self) -> Answer<Vec<PodcastSummary>> {
-        nothing_yet()
+        self.about_podcasts(false, |booth, it| booth.top_podcasts(it))
     }
 
     fn top_episodes(&self) -> Answer<Vec<Episode>> {
-        nothing_yet()
+        self.about_podcasts(false, |booth, it| booth.top_episodes(it))
     }
 
-    fn find_episodes(&self, _: PodcastId, _: Arc<str>) -> Answer<Vec<Episode>> {
-        nothing_yet()
+    fn find_episodes(&self, podcast: PodcastId, words: Arc<str>) -> Answer<Vec<Episode>> {
+        self.about_podcasts(false, |booth, it| booth.find(podcast, &words, it))
     }
 
     fn episode(&self, id: EpisodeId) -> Answer<Episode> {
-        after(200, move || Ok(catalogue::episode(id)))
+        self.about_podcasts(false, |booth, it| booth.episode(id, it))
     }
 
-    fn can_play_episode(&self, _: EpisodeId) -> Answer<bool> {
-        nothing_yet()
+    fn can_play_episode(&self, id: EpisodeId) -> Answer<bool> {
+        self.about_podcasts(false, |booth, it| booth.can_play(id, it))
     }
 
-    fn set_episode_liked(&self, _: EpisodeId, _: bool) -> Answer<()> {
-        self.change()
+    fn set_episode_liked(&self, id: EpisodeId, liked: bool) -> Answer<()> {
+        self.about_podcasts(true, |booth, _| booth.like(id, liked))
     }
 
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {
-        after(200, move || {
-            Ok(ids.into_iter().map(catalogue::episode).collect())
-        })
+        self.about_podcasts(false, |booth, it| booth.episodes(&ids, it))
     }
 
     fn podcast_categories(&self) -> Answer<Vec<PodcastCategory>> {
-        nothing_yet()
+        self.about_podcasts(false, |booth, _| booth.categories())
     }
 
     fn podcasts_in(
         &self,
-        _: PodcastCategoryId,
-        _: Option<PodcastCategoryId>,
-        _: Option<Cursor>,
+        category: PodcastCategoryId,
+        part: Option<PodcastCategoryId>,
+        from: Option<Cursor>,
     ) -> Answer<Page<PodcastSummary>> {
-        nothing_yet()
+        self.about_podcasts(false, |booth, it| {
+            booth.of_category(&category, part.as_ref(), from.as_ref(), it)
+        })
     }
 }
 
@@ -1107,7 +1187,7 @@ impl Cloud for FakeBackend {
         nothing_yet()
     }
 
-    fn cloud_lyrics(&self, _: SongId) -> Answer<Lyrics> {
-        nothing_yet()
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        verses(self.state().verses, song)
     }
 }

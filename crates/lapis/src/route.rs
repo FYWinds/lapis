@@ -1,4 +1,4 @@
-use lapis_model::{AlbumId, ArtistId, EpisodeId, PlaylistId, PodcastId, UserId};
+use lapis_model::{AlbumId, ArtistId, EpisodeId, PlaylistId, PodcastCategoryId, PodcastId, UserId};
 
 /// A page of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -27,11 +27,34 @@ pub enum Route {
     Album(AlbumId),
     Artist(ArtistId),
     Podcast(PodcastId),
+    /// The same page with only what costs nothing, from the first one on.
+    FreeEpisodes(PodcastId),
     Episode(EpisodeId),
+    /// What is new in the podcasts the account subscribed to.
+    PodcastUpdates,
+    PodcastCategory(CategoryNumber),
+    PodcastChart,
+    /// The other half of the page with the charts.
+    EpisodeChart,
     Person(UserId),
     /// Every component in its states. Development builds only.
     #[cfg(feature = "devtools")]
     Gallery,
+}
+
+/// The digits a category goes by, with a one before them: that keeps the
+/// zeros some of them begin with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CategoryNumber(u64);
+
+impl CategoryNumber {
+    pub fn of(id: &PodcastCategoryId) -> Option<Self> {
+        format!("1{id}").parse().ok().map(Self)
+    }
+
+    pub fn id(self) -> PodcastCategoryId {
+        PodcastCategoryId(self.0.to_string()[1..].into())
+    }
 }
 
 impl Route {
@@ -39,8 +62,14 @@ impl Route {
     /// have this one.
     pub fn parent(self) -> Option<Self> {
         match self {
-            Self::Daily | Self::Roam | Self::Charts | Self::Chart(_) => Some(Self::Home),
-            Self::Podcast(_) | Self::Episode(_) => Some(Self::Podcasts),
+            Self::Daily | Self::Roam | Self::Charts => Some(Self::Home),
+            Self::Podcast(_)
+            | Self::FreeEpisodes(_)
+            | Self::Episode(_)
+            | Self::PodcastUpdates
+            | Self::PodcastCategory(_)
+            | Self::PodcastChart
+            | Self::EpisodeChart => Some(Self::Podcasts),
             _ => None,
         }
     }
@@ -48,7 +77,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 14] = [
+    const PLACES: [(Self, &str); 17] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -62,6 +91,9 @@ impl Route {
         (Self::Settings, "settings"),
         (Self::Search, "search"),
         (Self::NowPlaying, "now-playing"),
+        (Self::PodcastUpdates, "podcast-updates"),
+        (Self::PodcastChart, "podcast-chart"),
+        (Self::EpisodeChart, "episode-chart"),
         (Self::Gallery, "gallery"),
     ];
 
@@ -73,6 +105,8 @@ impl Route {
             Self::Album(id) => format!("album/{id}"),
             Self::Artist(id) => format!("artist/{id}"),
             Self::Podcast(id) => format!("podcast/{id}"),
+            Self::FreeEpisodes(id) => format!("free-episodes/{id}"),
+            Self::PodcastCategory(number) => format!("podcast-category/{}", number.0),
             Self::Episode(id) => format!("episode/{id}"),
             Self::Person(id) => format!("person/{id}"),
             place => {
@@ -94,6 +128,8 @@ impl Route {
             "album" => Self::Album(AlbumId(number)),
             "artist" => Self::Artist(ArtistId(number)),
             "podcast" => Self::Podcast(PodcastId(number)),
+            "free-episodes" => Self::FreeEpisodes(PodcastId(number)),
+            "podcast-category" if number > 0 => Self::PodcastCategory(CategoryNumber(number)),
             "episode" => Self::Episode(EpisodeId(number)),
             "person" => Self::Person(UserId(number)),
             _ => return None,

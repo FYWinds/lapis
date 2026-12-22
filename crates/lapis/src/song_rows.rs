@@ -26,6 +26,7 @@ impl Group {
         let picks = songs.into_iter().map(|song| Pick {
             track: Track::Song(song.id),
             song,
+            podcast: None,
         });
         Self {
             picks: picks.collect(),
@@ -38,6 +39,7 @@ impl Group {
         let picks = files.iter().map(|file| Pick {
             track: Track::File(file.id),
             song: Arc::new(file.song()),
+            podcast: None,
         });
         Self {
             picks: picks.collect(),
@@ -77,7 +79,7 @@ impl Group {
     /// What a click on one of them does: it plays with the others after it, or
     /// pauses if it is the one playing.
     pub fn press(&self, at: usize, cx: &mut App) {
-        let Pick { track, song } = &self.picks[at];
+        let Pick { track, song, .. } = &self.picks[at];
         let playback = services(cx).playback.read(cx);
         if playback.track() == Some(*track) {
             return playback.toggle(cx);
@@ -101,7 +103,7 @@ impl Group {
 
     /// One of its rows.
     pub fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> SongRow {
-        let Pick { track, song } = &self.picks[at];
+        let Pick { track, song, .. } = &self.picks[at];
         let id = ElementId::NamedInteger("song".into(), song.id.0);
         let size = SongRow::cover_size();
         let cover = artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);

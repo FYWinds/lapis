@@ -3,12 +3,10 @@
 use std::collections::HashSet;
 
 use lapis_model::{
-    AlbumId, AlbumSummary, ArtistId, ArtistSummary, Cursor, Episode, Page, PodcastId,
-    PodcastSummary, UserId,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, Cursor, Page, PodcastId, UserId,
 };
 
 use super::albums::{self, Kept};
-use super::waves;
 
 #[derive(Clone, Default)]
 pub struct World {
@@ -46,24 +44,5 @@ impl World {
             artist
         });
         albums::paged(all.collect(), from, 6)
-    }
-
-    pub fn my_podcasts(&self) -> Vec<PodcastSummary> {
-        let mut all = self.podcasts.all();
-        // The latest ones subscribed to come first.
-        all.sort_by_key(|id| id.0 * 7 % 11);
-        let news = |id: PodcastId| {
-            let mut podcast = waves::podcast(id.0);
-            if self.news && matches!(id.0, 1 | 3) {
-                podcast.episode_count += 2;
-                podcast.updated_at = podcast.updated_at.map(|at| at + 60_000);
-            }
-            podcast
-        };
-        all.into_iter().map(news).collect()
-    }
-
-    pub fn podcast_updates(&self) -> Page<Episode> {
-        albums::paged(waves::updates(&self.podcasts), None, 20)
     }
 }

@@ -22,6 +22,7 @@ fn unusual() -> Settings {
         },
         now_playing: NowPlaying {
             style: PageStyle::Cover,
+            backdrop: Backdrop::Mesh,
             mode_animation: ModeAnimation::Draw,
         },
         lyrics: Lyrics {
@@ -118,6 +119,7 @@ fn unusual() -> Settings {
             volume: 0,
             muted: true,
             podcast_speed: 1.05,
+            transfers_folded: true,
             main_window: Some(MainWindow {
                 x: -1919.5,
                 y: 0.0,
