@@ -12,6 +12,8 @@ use crate::{
 
 static META: ComponentMeta = component_meta!("Section");
 
+const GROUP: &str = "section";
+
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Under a heading, one of several parts of a page. It is as wide as the page;
@@ -23,6 +25,9 @@ pub struct Section {
     before: Option<AnyElement>,
     note: Option<SharedString>,
     tools: Vec<AnyElement>,
+    beside: Vec<AnyElement>,
+    quiet: Vec<AnyElement>,
+    is_reached: bool,
     act: Option<(IconName, SharedString, Handler)>,
     more: Option<(SharedString, Handler)>,
     left: f32,
@@ -39,6 +44,9 @@ impl Section {
             before: None,
             note: None,
             tools: Vec::new(),
+            beside: Vec::new(),
+            quiet: Vec::new(),
+            is_reached: false,
             act: None,
             more: None,
             left: metrics::GUTTER,
@@ -62,6 +70,24 @@ impl Section {
     /// At the right end of the heading, before the way on.
     pub fn tool(mut self, tool: impl IntoElement) -> Self {
         self.tools.push(tool.into_any_element());
+        self
+    }
+
+    /// Right after the heading: what it is about, to be chosen.
+    pub fn beside_heading(mut self, tool: impl IntoElement) -> Self {
+        self.beside.push(tool.into_any_element());
+        self
+    }
+
+    /// A small button that only shows under the pointer.
+    pub fn quiet_tool(mut self, tool: impl IntoElement) -> Self {
+        self.quiet.push(tool.into_any_element());
+        self
+    }
+
+    /// Shows those anyway, for as long as one of them has a menu open.
+    pub fn reached(mut self, is_reached: bool) -> Self {
+        self.is_reached = is_reached;
         self
     }
 
@@ -178,6 +204,18 @@ impl RenderOnce for Section {
                 .text_color(theme.text_tertiary)
                 .child(note)
         });
+        let is_reached = self.is_reached;
+        let quiet = (!self.quiet.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .flex()
+                .when(!is_reached, |quiet| {
+                    quiet
+                        .invisible()
+                        .group_hover(GROUP, |style| style.visible())
+                })
+                .children(self.quiet)
+        });
         let head = div()
             .w_full()
             .min_h(px(28.))
@@ -190,12 +228,15 @@ impl RenderOnce for Section {
             .children(self.before)
             .child(heading)
             .children(note)
+            .children(self.beside)
             .child(div().flex_1())
             .children(self.tools)
+            .children(quiet)
             .children(act)
             .children(more);
         let section = div()
             .id(self.id)
+            .group(GROUP)
             .w_full()
             .pb(px(metrics::SECTION_GAP))
             .child(head)

@@ -138,6 +138,7 @@ impl Pile {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
 fn of_playlist(
     id: PlaylistId,
     title: Arc<str>,

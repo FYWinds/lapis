@@ -224,6 +224,12 @@ struct Host {
 
 impl Global for Host {}
 
+/// Whether any menu is open, or a panel like one.
+pub fn is_any_open(cx: &App) -> bool {
+    cx.try_global::<Host>()
+        .is_some_and(|host| host.open.is_some())
+}
+
 /// Whether `owner` is what the open menu or panel belongs to.
 pub fn is_open(owner: &ElementId, cx: &App) -> bool {
     cx.try_global::<Host>()

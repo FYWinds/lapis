@@ -126,7 +126,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         self.load.begin();
         cx.notify();
         let services = services(cx);
-        let answer = (self.ask)(&*services.backend());
+        let answer = (self.ask)(services.backend());
         let kept = (self.shelf.as_ref()).filter(|_| self.load.value().is_none());
         let kept = kept.map(|shelf| (shelf.read)(services.engine.profile()));
         let fresh_since = self.fresh_since;

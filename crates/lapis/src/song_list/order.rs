@@ -551,6 +551,7 @@ mod tests {
             order: (0..entries.len() as u32).collect(),
             entries,
             songs,
+            apart: 0,
             sorting,
             words: SharedString::default(),
             within: Vec::new(),

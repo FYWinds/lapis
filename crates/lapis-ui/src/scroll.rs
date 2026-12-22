@@ -360,6 +360,12 @@ impl PageScroll {
         }
     }
 
+    /// Moves the page along with something in it that changed its place.
+    pub fn scroll_by(&self, by: Pixels) {
+        self.0.glide.set(None);
+        self.set((self.offset() + by).as_f32().max(0.));
+    }
+
     /// Goes to the top, gliding if it is not far.
     pub fn to_top(&self) {
         self.lead(0.);

@@ -51,6 +51,7 @@ pub struct Cover {
     art: CoverArt,
     size: Pixels,
     radius: Option<Pixels>,
+    strip: Option<(Pixels, bool)>,
     children: Vec<AnyElement>,
 }
 
@@ -60,12 +61,20 @@ impl Cover {
             art: art.into(),
             size,
             radius: None,
+            strip: None,
             children: Vec::new(),
         }
     }
 
     pub fn radius(mut self, radius: Pixels) -> Self {
         self.radius = Some(radius);
+        self
+    }
+
+    /// Only so much of it, from its middle. With `joined` something else goes
+    /// on at its right, where its corners are not round.
+    pub fn strip(mut self, width: Pixels, joined: bool) -> Self {
+        self.strip = Some((width, joined));
         self
     }
 }
@@ -80,11 +89,15 @@ impl RenderOnce for Cover {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let radius = self.radius.unwrap_or(theme.radius_sm);
+        let (width, joined) = self.strip.unwrap_or((self.size, false));
+        let end = if joined { px(0.) } else { radius };
         let cover = div()
             .relative()
             .flex_none()
-            .size(self.size)
-            .rounded(radius)
+            .h(self.size)
+            .w(width)
+            .rounded_l(radius)
+            .rounded_r(end)
             .flex()
             .items_center()
             .justify_center();
@@ -113,7 +126,8 @@ impl RenderOnce for Cover {
                 .child(
                     img(ImageSource::Render(picture))
                         .size_full()
-                        .rounded(radius)
+                        .rounded_l(radius)
+                        .rounded_r(end)
                         .object_fit(ObjectFit::Cover),
                 )
                 // Keeps a white cover from dissolving into a light page.
@@ -121,7 +135,8 @@ impl RenderOnce for Cover {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(radius)
+                        .rounded_l(radius)
+                        .rounded_r(end)
                         .border_1()
                         .border_color(theme.border),
                 ),
