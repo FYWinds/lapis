@@ -151,3 +151,21 @@ pub fn since(
     window.request_animation_frame();
     easing.sample(elapsed.as_secs_f32() / length.as_secs_f32())
 }
+
+/// The size of something that jumped at `start`, such as a heart that was given:
+/// smaller, larger, and back to `1`.
+pub fn pop(start: Instant, window: &mut Window, cx: &App) -> f32 {
+    let done = since(
+        start,
+        Duration::from_millis(320),
+        Easing::Linear,
+        window,
+        cx,
+    );
+    let part = |from: f32, to: f32, at: f32| from + (to - from) * Easing::EaseOut.sample(at);
+    if done < 0.5 {
+        part(0.82, 1.16, done * 2.)
+    } else {
+        part(1.16, 1., done * 2. - 1.)
+    }
+}

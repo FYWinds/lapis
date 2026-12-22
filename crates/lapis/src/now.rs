@@ -12,8 +12,8 @@ use lapis_model::{
 };
 use lapis_player::queue::Queue;
 use lapis_ui::{
-    ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
-    Palette, Progress, QualityMark, Trouble, format,
+    ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Link, Menu, MenuItem, Palette,
+    Progress, QualityMark, Trouble, format,
 };
 
 use crate::playback::{QUALITIES, no_heartbeat};
@@ -165,17 +165,11 @@ impl Now {
 
     pub fn like_button(&self, id: &'static str, cx: &App) -> Option<LikeButton> {
         let song = self.song?;
-        let library = services(cx).library.read(cx);
-        let liking = if library.user().is_none() {
-            Liking::Nobody
-        } else if library.is_liked(song) {
-            Liking::Yes
-        } else {
-            Liking::No
-        };
-        Some(LikeButton::new(id, song.0, liking, move |_, cx| {
+        let is_liked = services(cx).library.read(cx).is_liked(song);
+        let button = LikeButton::new(id, song.0, is_liked, move |_, cx| {
             Some(give(song, cx).into())
-        }))
+        });
+        Some(button.locked(account::locked(account::Act::Like, cx)))
     }
 
     /// What stands for the heart with an episode of a podcast.
@@ -184,15 +178,14 @@ impl Now {
             return None;
         };
         let button = BarButton::new(id, IconName::ThumbsUp);
-        if let Some(why) = account::locked(account::Act::Thumb, cx) {
-            return Some(button.disabled(true).tooltip(why));
-        }
+        let locked = account::locked(account::Act::Thumb, cx);
         let liked = self.is_liked(cx);
         let is_on = liked == Some(true);
         Some(
             button
                 .on(is_on)
-                .disabled(liked.is_none())
+                .disabled(liked.is_none() && locked.is_none())
+                .locked(locked)
                 .tooltip(if is_on { "取消点赞" } else { "点赞" })
                 .act(move |_, cx| like_episode(episode, cx)),
         )

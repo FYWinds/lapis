@@ -3,13 +3,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, Pixels,
-    RenderOnce, SharedString, Window, black, div, prelude::*, px, relative, white,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
+    SharedString, Window, black, div, prelude::*, px, relative, white,
 };
 use gpui_base::transition;
 
 use crate::floating;
-use crate::focus::{PRESSED, focus_of};
+use crate::focus::{PRESSED, focus_of, is_reached};
 use crate::measure::text_width;
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
@@ -236,10 +236,6 @@ pub(crate) fn veil(
             .rounded(radius)
             .bg(black().opacity(0.22 * dark))
     })
-}
-
-fn is_reached(focus: &FocusHandle, window: &Window) -> bool {
-    focus.is_focused(window) && window.last_input_was_keyboard()
 }
 
 impl RenderOnce for Card {

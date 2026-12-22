@@ -4,15 +4,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, Pixels,
-    RenderOnce, SharedString, Window, black, div, prelude::*, px, relative, white,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
+    SharedString, Window, div, prelude::*, px,
 };
 
 use crate::floating;
-use crate::song_row::place;
+use crate::play_cover::PlayCover;
+use crate::song_row::{place, waiting};
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, HeardMark, Icon,
-    IconName, Levels, LinkText, Menu, Skeleton, component_meta, tipped,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, HeardMark, Icon,
+    IconName, LinkText, Menu, component_meta,
 };
 
 static META: ComponentMeta = component_meta!("EpisodeRow");
@@ -179,81 +180,10 @@ impl EpisodeRow {
         self.on_play = Some(Rc::new(handler));
         self
     }
-
-    fn skeleton(row: gpui::Div, index: usize) -> gpui::Div {
-        let part = |offset: usize| 0.36 + 0.09 * ((index * 2 + offset) % 5) as f32;
-        let bar = |part: f32, height: f32| {
-            Skeleton::new()
-                .w(relative(part))
-                .h(px(height))
-                .rounded_full()
-        };
-        let words = div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(bar(part(0), 9.))
-            .child(bar(part(3) * 0.7, 8.));
-        row.child(Skeleton::new().flex_none().size(px(COVER)).rounded(px(6.)))
-            .child(words)
-    }
-
-    /// With the play button and the moving bars over it.
-    fn picture(&self, art: CoverArt, cx: &App) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let over = || {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius_sm)
-                .bg(black().opacity(0.45))
-        };
-        let (icon, tip) = match (&self.blocked, self.playing) {
-            (Some(why), _) => (IconName::Ban, why.clone()),
-            (None, Some(true)) => (IconName::PauseFilled, "暂停".into()),
-            _ => (IconName::PlayFilled, "播放".into()),
-        };
-        let play = self.on_play.clone().map(|on_play| {
-            let button = over()
-                .id("play")
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_play(event, window, cx);
-                })
-                .child(Icon::new(icon).size(px(16.)).color(white()));
-            div()
-                .absolute()
-                .inset_0()
-                .invisible()
-                .group_hover(GROUP, |style| style.visible())
-                .child(tipped("play-tip", tip, div().size(px(COVER)).child(button)))
-        });
-        let levels = self.playing.map(|moving| {
-            over()
-                .group_hover(GROUP, |style| style.invisible())
-                .child(Levels::new(px(14.), white(), moving))
-        });
-        div()
-            .relative()
-            .flex_none()
-            .child(
-                div()
-                    .when(self.blocked.is_some(), |cover| cover.opacity(0.4))
-                    .child(Cover::new(art, px(COVER))),
-            )
-            .children(levels)
-            .children(play)
-    }
 }
 
 impl RenderOnce for EpisodeRow {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = div()
             .relative()
             .w_full()
@@ -263,14 +193,20 @@ impl RenderOnce for EpisodeRow {
             .items_center()
             .gap(px(12.));
         if let Some(index) = self.loading {
-            let row = Self::skeleton(row, index);
+            let row = waiting(row, px(COVER), index);
             return self.usage.tag(row.into_any_element());
         }
         let menu_id = ElementId::from((self.id.clone(), "context"));
         let held = floating::is_open(&menu_id, window, cx);
         let rank = self.rank.map(|rank| place(rank, cx));
-        let cover = self.cover.take().map(|art| self.picture(art, cx));
         let theme = cx.theme();
+        let cover = self.cover.map(|art| {
+            let blocked = self.blocked.as_ref();
+            let radius = theme.radius_sm;
+            PlayCover::new(art, px(COVER), radius, GROUP, blocked, self.playing)
+                .signs(16., 14.)
+                .on_play(self.on_play)
+        });
         let ink = match self.playing {
             _ if self.blocked.is_some() => theme.text_tertiary,
             Some(_) => theme.accent,

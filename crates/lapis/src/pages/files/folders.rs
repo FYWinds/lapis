@@ -11,8 +11,8 @@ use lapis_files::{Folder, LibraryState};
 use lapis_model::{Artwork, FolderId, LocalPart};
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
-    ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, IconButton, IconName, ListHeader,
-    Menu, MenuItem, metrics, tipped,
+    ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, IconButton, IconName, Menu, MenuItem,
+    metrics, page_width, tipped,
 };
 
 use super::groups;
@@ -250,7 +250,7 @@ fn card(
 pub fn view(library: &Shelf, covers: &Covers, window: &mut Window, cx: &mut App) -> AnyElement {
     let state: Arc<LibraryState> = library.local().clone();
     let downloads = library.downloads().folder.clone();
-    let room = f32::from(ListHeader::width(window, cx)) - 2. * metrics::GUTTER;
+    let room = f32::from(page_width(window, cx)) - 2. * metrics::GUTTER;
     let columns = (((room + GAP) / (NARROWEST + GAP)) as usize).max(1);
     let width = px((room - GAP * (columns - 1) as f32) / columns as f32);
     let mut cards: Vec<AnyElement> = Vec::new();

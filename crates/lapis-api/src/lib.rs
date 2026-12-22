@@ -8,6 +8,7 @@
 //! tokens or what identifies the device.
 
 mod accounts;
+mod batches;
 mod catalog;
 mod client;
 mod cloud;
