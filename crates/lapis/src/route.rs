@@ -1,4 +1,14 @@
+use lapis_files::FolderId;
 use lapis_model::{AlbumId, ArtistId, EpisodeId, PlaylistId, PodcastCategoryId, PodcastId, UserId};
+
+/// Something of the music on this machine that has a page of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LocalPart {
+    /// By a number made of their keys.
+    Album(u64),
+    Artist(u64),
+    Folder(FolderId),
+}
 
 /// A page of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -12,6 +22,9 @@ pub enum Route {
     Recent,
     Collection,
     Local,
+    /// The other half of the page of [`Local`](Self::Local).
+    Downloads,
+    LocalPart(LocalPart),
     Cloud,
     Daily,
     Roam,
@@ -70,6 +83,7 @@ impl Route {
             | Self::PodcastCategory(_)
             | Self::PodcastChart
             | Self::EpisodeChart => Some(Self::Podcasts),
+            Self::Downloads | Self::LocalPart(_) => Some(Self::Local),
             _ => None,
         }
     }
@@ -77,13 +91,14 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 17] = [
+    const PLACES: [(Self, &str); 18] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
         (Self::Recent, "recent"),
         (Self::Collection, "collection"),
         (Self::Local, "local"),
+        (Self::Downloads, "downloads"),
         (Self::Cloud, "cloud"),
         (Self::Daily, "daily"),
         (Self::Roam, "roam"),
@@ -109,6 +124,9 @@ impl Route {
             Self::PodcastCategory(number) => format!("podcast-category/{}", number.0),
             Self::Episode(id) => format!("episode/{id}"),
             Self::Person(id) => format!("person/{id}"),
+            Self::LocalPart(LocalPart::Album(key)) => format!("local-album/{key}"),
+            Self::LocalPart(LocalPart::Artist(key)) => format!("local-artist/{key}"),
+            Self::LocalPart(LocalPart::Folder(id)) => format!("local-folder/{}", id.0),
             place => {
                 let named = Self::PLACES.iter().find(|(route, _)| *route == place);
                 named.map_or("home", |(_, name)| name).to_owned()
@@ -132,6 +150,9 @@ impl Route {
             "podcast-category" if number > 0 => Self::PodcastCategory(CategoryNumber(number)),
             "episode" => Self::Episode(EpisodeId(number)),
             "person" => Self::Person(UserId(number)),
+            "local-album" => Self::LocalPart(LocalPart::Album(number)),
+            "local-artist" => Self::LocalPart(LocalPart::Artist(number)),
+            "local-folder" => Self::LocalPart(LocalPart::Folder(FolderId(number))),
             _ => return None,
         })
     }

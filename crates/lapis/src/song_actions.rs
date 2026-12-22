@@ -43,7 +43,7 @@ impl Pick {
         }
     }
 
-    fn is_playable(&self) -> bool {
+    pub fn is_playable(&self) -> bool {
         self.song.access.play == Playability::Playable
     }
 }
@@ -165,11 +165,17 @@ fn downloading(
         }
         (Ok(added), None) if added.jobs.is_empty() => Toast::new(format!("{all}都已经下载过了")),
         (Ok(_), Some(title)) => Toast::new(format!("开始下载《{title}》")),
-        (Ok(added), None) => Toast::new(format!("{} {unit}开始下载", added.jobs.len())),
+        (Ok(added), None) => {
+            let toast = Toast::new(format!("正在下载 {} {unit}", added.jobs.len()));
+            match added.already {
+                0 => toast,
+                already => toast.description(format!("{already} {unit}已经下载过")),
+            }
+        }
     };
     toast
         .icon(IconName::Download)
-        .action("查看", |_, cx| navigator::go(Route::Local, cx))
+        .action("查看", |_, cx| navigator::go(Route::Downloads, cx))
 }
 
 /// Puts the address of something on the web into the clipboard.
@@ -180,41 +186,25 @@ pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
     toast(cx, copied.icon(IconName::Link));
 }
 
-/// Keeping and downloading songs, and where one of them leads to.
-pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
+/// Puts what is in the catalogue of these into a playlist. `why_not` says what
+/// is wrong if none is.
+pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
     let ids: Vec<SongId> = picks.iter().filter_map(Pick::id).collect();
-    let songs: Vec<_> = (picks.iter())
-        .filter(|pick| pick.is_playable() && matches!(pick.track, Track::Song(_)))
-        .map(|pick| pick.song.clone())
-        .collect();
     let keep = MenuItem::new("收藏到歌单").icon(IconName::ListPlus);
-    let keep = if ids.is_empty() {
-        keep.disabled(true)
-    } else {
-        needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
-    };
-    let menu = menu.item(keep).item(
-        MenuItem::new("下载")
-            .icon(IconName::Download)
-            .disabled(songs.is_empty())
-            .on_select(move |_, cx| download(songs.clone(), cx)),
-    );
-    let [Pick { track, song, .. }] = picks else {
-        return menu;
-    };
-    let menu = match *track {
-        Track::Song(id) => {
-            let title = song.title.clone();
-            menu.item(
-                MenuItem::new("复制链接")
-                    .icon(IconName::Link)
-                    .on_select(move |_, cx| copy_link("song", id.0, &title, cx)),
-            )
-        }
-        _ => menu,
-    };
+    if ids.is_empty() {
+        let keep = keep.disabled(true);
+        return match why_not {
+            Some(why) => keep.hint(why),
+            None => keep,
+        };
+    }
+    needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
+}
+
+/// The ways from a song to its album and to who made it.
+pub fn leads(menu: Menu, song: &Song) -> Menu {
     let album = song.album.id;
-    let menu = menu.separator().item(
+    let menu = menu.item(
         MenuItem::new("查看专辑")
             .icon(IconName::Album)
             .disabled(album.0 == 0)
@@ -238,6 +228,35 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
             )
         })),
     })
+}
+
+/// Keeping and downloading songs, and where one of them leads to.
+pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
+    let songs: Vec<_> = (picks.iter())
+        .filter(|pick| pick.is_playable() && matches!(pick.track, Track::Song(_)))
+        .map(|pick| pick.song.clone())
+        .collect();
+    let menu = menu.item(keep_item(picks, None, cx)).item(
+        MenuItem::new("下载")
+            .icon(IconName::Download)
+            .disabled(songs.is_empty())
+            .on_select(move |_, cx| download(songs.clone(), cx)),
+    );
+    let [Pick { track, song, .. }] = picks else {
+        return menu;
+    };
+    let menu = match *track {
+        Track::Song(id) => {
+            let title = song.title.clone();
+            menu.item(
+                MenuItem::new("复制链接")
+                    .icon(IconName::Link)
+                    .on_select(move |_, cx| copy_link("song", id.0, &title, cx)),
+            )
+        }
+        _ => menu,
+    };
+    leads(menu.separator(), song)
 }
 
 /// The menu of one song or of several. `play` starts them.

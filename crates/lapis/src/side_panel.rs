@@ -19,6 +19,7 @@ use crate::comments::{self, Comments, CommentsPane};
 use crate::episode_view::{self, EpisodeView};
 use crate::lyrics::{self, CurrentLyrics, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
+use crate::pages::files;
 use crate::playback::{Playback, Turned};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
@@ -242,7 +243,6 @@ impl SidePanel {
 
     fn header(&self, short: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let queue = self.playback.read(cx).snapshot().queue.clone();
-        let theme = cx.theme();
         let from = queue
             .current()
             .and_then(|entry| entry.source)
@@ -255,8 +255,9 @@ impl SidePanel {
                     _ => "",
                 };
                 let name = SharedString::from(source.name.clone());
-                (kind, name, now_route(source.origin, cx))
+                (kind, name, now_route(source, cx))
             });
+        let theme = cx.theme();
         let from = if queue.is_roaming() {
             Some(("", "私人漫游".into(), Some(Route::Roam)))
         } else {
@@ -626,9 +627,11 @@ impl SidePanel {
 }
 
 /// The page of what something was played from.
-fn now_route(origin: lapis_model::Origin, cx: &App) -> Option<Route> {
+fn now_route(source: &lapis_player::queue::Source, cx: &mut App) -> Option<Route> {
     use lapis_model::Origin;
-    match origin {
+    match source.origin {
+        Origin::Local => Some(files::route_of(source, cx)),
+        Origin::Cloud => Some(Route::Cloud),
         Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),

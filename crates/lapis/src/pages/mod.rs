@@ -4,6 +4,7 @@ mod artist;
 mod charts;
 mod common;
 mod daily;
+pub mod files;
 #[cfg(feature = "devtools")]
 mod gallery;
 mod home;
@@ -92,6 +93,23 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Artist(id) => {
             let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Local | Route::Downloads => {
+            let half = if route == Route::Local {
+                files::Half::Local
+            } else {
+                files::Half::Downloads
+            };
+            let page = cx.new(|cx| files::HalvesPage::new(half, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::LocalPart(part) => {
+            let page = cx.new(|cx| files::PartPage::new(part, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Cloud => {
+            let page = cx.new(|cx| files::CloudPage::new(window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

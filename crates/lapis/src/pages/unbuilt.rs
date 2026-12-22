@@ -19,7 +19,9 @@ pub fn place(route: Route) -> (IconName, &'static str) {
         Route::Liked => (IconName::Heart, "我喜欢的音乐"),
         Route::Recent => (IconName::History, "最近播放"),
         Route::Collection => (IconName::Star, "收藏"),
-        Route::Local => (IconName::HardDrive, "本地与下载"),
+        Route::Local | Route::Downloads | Route::LocalPart(_) => {
+            (IconName::HardDrive, "本地与下载")
+        }
         Route::Cloud => (IconName::Cloud, "云盘"),
         Route::Daily => (IconName::CalendarDays, "每日推荐"),
         Route::Roam => (IconName::Radio, "私人漫游"),

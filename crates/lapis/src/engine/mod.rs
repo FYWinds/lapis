@@ -424,6 +424,11 @@ impl Engine {
         lock(&self.uploads).as_ref().map(use_them)
     }
 
+    /// Tells of changes to them, as long as nobody else signs in.
+    pub fn watch_uploads(&self) -> Option<Watch> {
+        self.uploads(Uploads::watch)
+    }
+
     /// The music library of this machine.
     pub fn local(&self) -> &Library {
         &self.local

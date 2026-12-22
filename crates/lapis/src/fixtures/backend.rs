@@ -20,12 +20,13 @@ use lapis_model::{
     PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, Quality, RankedSong,
     RankingSpan, Reactions, Result, Roamed, Search, SearchOverview, SearchQuery, SessionEnd,
     Social, Song, SongId, SongTagGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry,
-    Upload, Uploading, UserId, UserProfile,
+    Upload, UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
     albums,
     catalogue::{self, Size},
+    files::{self, Drive, Traffic},
     history, home, people,
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
@@ -154,7 +155,7 @@ impl Scene {
 
 /// Answers like the service would, after about as long, from nothing.
 #[derive(Default)]
-pub struct FakeBackend(Mutex<State>);
+pub struct FakeBackend(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
@@ -176,6 +177,8 @@ struct State {
     booth: Booth,
     world: World,
     verses: Verses,
+    traffic: Traffic,
+    drive: Drive,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -231,6 +234,16 @@ impl FakeBackend {
     #[cfg(feature = "devtools")]
     pub fn phone(&self) -> Phone {
         self.state().phone
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn traffic(&self) -> Traffic {
+        self.state().traffic
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_traffic(&self, traffic: Traffic) {
+        self.state().traffic = traffic;
     }
 
     /// Goes for the next code.
@@ -763,8 +776,8 @@ impl Catalog for FakeBackend {
         nothing_yet()
     }
 
-    fn identify(&self, _: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
-        nothing_yet()
+    fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
+        self.suggest(true, move |_| Ok(files::identified(&files)))
     }
 }
 
@@ -940,6 +953,27 @@ impl Playback for FakeBackend {
 
     fn audio(&self, request: AudioRequest) -> Answer<AudioStream> {
         let size = request.media.size;
+        let is_kept = *request.media.url == *files::KEPT;
+        let breaks = *request.media.url == *files::BROKEN;
+        if is_kept || breaks {
+            let pieces = stream::unfold(request.range, move |rest| async move {
+                const PIECE: u64 = 32 << 10;
+                if rest.is_empty() {
+                    return None;
+                }
+                let end = rest.end.min(rest.start + PIECE);
+                let piece = after(25, move || {
+                    if breaks && end > size / 2 {
+                        return Err(failed(ErrorKind::Offline));
+                    }
+                    Ok(files::silence(rest.start..end))
+                });
+                let piece = piece.await;
+                let end = if piece.is_err() { rest.end } else { end };
+                Some((piece, end..rest.end))
+            });
+            return after(40, move || Ok(Box::pin(pieces) as AudioStream));
+        }
         let pieces = stream::unfold(request.range, move |rest| async move {
             const PIECE: u64 = 64 << 10;
             if rest.is_empty() {
@@ -993,8 +1027,17 @@ impl Playback for FakeBackend {
         after(1, || Ok(()))
     }
 
-    fn download(&self, _: Track, _: Quality) -> Answer<Download> {
-        nothing_yet()
+    fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
+        let traffic = self.state().traffic;
+        self.suggest(false, move |_| {
+            let length = match track {
+                Track::Song(id) => catalogue::song(id).map(|song| song.duration),
+                Track::Episode(id) => podcasts::episode(id, now()).map(|it| it.duration),
+                Track::File(_) => None,
+            };
+            let length = length.ok_or_else(|| failed(ErrorKind::NotFound))?;
+            files::download(traffic, track, quality, (length, 0)).map_err(failed)
+        })
     }
 
     fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
@@ -1171,20 +1214,65 @@ impl Podcasts for FakeBackend {
 }
 
 impl Cloud for FakeBackend {
-    fn upload(&self, _: Upload) -> Uploading {
-        Box::pin(stream::once(Err(failed(ErrorKind::Refused))))
+    fn upload(&self, upload: Upload) -> Uploading {
+        let size = std::fs::metadata(&upload.path).map_or(0, |file| file.len());
+        let traffic = self.state().traffic;
+        if !self.state().drive.has_room(size) {
+            return Box::pin(stream::once(Err(failed(ErrorKind::Limit))));
+        }
+        let state = self.0.clone();
+        // The bytes that have arrived; then the service is busy; then it is done.
+        let steps = stream::unfold(Some(0_u64), move |at| {
+            let (state, upload) = (state.clone(), upload.clone());
+            async move {
+                let at = at?;
+                let piece = (size / 40).max(1);
+                if at > size {
+                    let done = after(3_000, move || {
+                        let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                        Ok(UploadStep::Done(state.drive.take(&upload, size, now())))
+                    });
+                    return Some((done.await, None));
+                }
+                if at == size {
+                    return Some((Ok(UploadStep::Processing), Some(size + 1)));
+                }
+                let next = (at + piece).min(size);
+                let step = after(200, move || match traffic {
+                    Traffic::Breaks if next > size / 2 => Err(failed(ErrorKind::Offline)),
+                    _ => Ok(UploadStep::Sent(next)),
+                });
+                let step = step.await;
+                let next = step.is_ok().then_some(next);
+                Some((step, next))
+            }
+        });
+        Box::pin(steps)
     }
 
-    fn cloud_files(&self, _: Option<Cursor>) -> Answer<CloudFiles> {
-        nothing_yet()
+    fn cloud_files(&self, from: Option<Cursor>) -> Answer<CloudFiles> {
+        let files = {
+            let state = &mut *self.state();
+            state.drive.list(state.traffic, from.as_ref(), now())
+        };
+        self.show(false, move |_, _| Some(files))
     }
 
-    fn delete_cloud_files(&self, _: Vec<SongId>) -> Answer<Vec<SongId>> {
-        nothing_yet()
+    fn delete_cloud_files(&self, songs: Vec<SongId>) -> Answer<Vec<SongId>> {
+        if let Some(kind) = self.scene().failure() {
+            return after(300, move || Err(failed(kind)));
+        }
+        let state = &mut *self.state();
+        let stay = state.drive.delete(state.traffic, &songs);
+        after(400, move || Ok(stay))
     }
 
-    fn cloud_download(&self, _: &CloudFile) -> Answer<Download> {
-        nothing_yet()
+    fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
+        let traffic = self.state().traffic;
+        let (track, about) = (Track::Song(file.song.id), (file.song.duration, file.size));
+        self.suggest(false, move |_| {
+            files::download(traffic, track, Quality::Lossless, about).map_err(failed)
+        })
     }
 
     fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {

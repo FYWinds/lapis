@@ -1552,7 +1552,7 @@ impl TrackRow {
                 .child(note)
         });
         let artists = |cell: gpui::Div| {
-            cell.child(
+            let artists = (!self.artists.is_empty()).then(|| {
                 div()
                     .min_w_0()
                     .flex_shrink(100.)
@@ -1562,9 +1562,9 @@ impl TrackRow {
                     } else {
                         theme.text_secondary
                     })
-                    .child(self.artists.clone()),
-            )
-            .children(note)
+                    .child(self.artists.clone())
+            });
+            cell.children(artists).children(note)
         };
         let line = || div().min_w_0().flex().items_center();
         let first = line().gap(px(6.)).child(title).children(alias);
