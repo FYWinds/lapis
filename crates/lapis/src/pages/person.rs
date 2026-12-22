@@ -289,7 +289,7 @@ impl PersonPage {
                 header = header.mark(badge);
             }
         } else if profile.is_member {
-            header = header.mark(Badge::new("会员").tone(BadgeTone::Accent));
+            header = header.mark(account::member());
         }
         if let Some(words) = &profile.verified_as {
             let badge = Badge::new(words.clone()).tone(BadgeTone::Gold).gives_way();
