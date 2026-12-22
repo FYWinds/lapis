@@ -137,6 +137,18 @@ impl DownloadsState {
         let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
         elsewhere.map(|file| file.id).collect()
     }
+
+    /// Every folder with files of these: the one of today, and those used
+    /// before that still have some.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![self.folder.clone()];
+        for file in self.files().iter().filter(|file| !file.missing) {
+            if !folders.iter().any(|folder| folder == file.root()) {
+                folders.push(file.root().to_path_buf());
+            }
+        }
+        folders
+    }
 }
 
 /// What became of a list to download.

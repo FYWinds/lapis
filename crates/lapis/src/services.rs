@@ -184,6 +184,17 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
         }
     })
     .detach();
+    let mut downloads = engine.downloads().watch();
+    let for_downloads = Arc::downgrade(engine);
+    cx.background_spawn(async move {
+        while downloads.changed().await {
+            let Some(engine) = for_downloads.upgrade() else {
+                return;
+            };
+            engine.follow_downloads();
+        }
+    })
+    .detach();
     let executor = cx.background_executor().clone();
     cx.background_spawn(async move {
         // The first time for what has changed since the engine was opened.
