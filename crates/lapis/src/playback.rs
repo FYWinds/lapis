@@ -534,10 +534,10 @@ impl Playback {
         (source.origin == origin).then(|| self.is_playing())
     }
 
-    /// The same for a list. Some places have several, like the albums in the
-    /// music library of this machine; only their names tell them apart.
+    /// The same for a list. What was searched for, for example, is only
+    /// told apart by its name.
     pub fn plays_list(&self, list: &Source) -> Option<bool> {
-        let is_told_apart = matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
+        let is_told_apart = matches!(list.origin, Origin::Search | Origin::Other);
         let source = self.snapshot.queue.source()?;
         self.plays_from(list.origin)
             .filter(|_| !is_told_apart || source.name == list.name)

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Task};
-use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PlayState, PodcastId, Track};
+use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
 

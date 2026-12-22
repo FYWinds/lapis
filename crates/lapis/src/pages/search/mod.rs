@@ -1176,7 +1176,7 @@ fn episode_card(
         episode.podcast.title,
         length(episode.duration)
     ))
-    .playing(episodes::playing(id, cx))
+    .playing(podcast_episodes::playing(id, cx))
     .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
     .on_play(move |_, _, cx| play.play(at, cx))
     .menu(move |_, cx| {

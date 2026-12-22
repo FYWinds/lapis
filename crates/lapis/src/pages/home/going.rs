@@ -10,7 +10,6 @@ use lapis_store::{ListProgress, UnfinishedEpisode};
 use lapis_ui::format::length;
 
 use super::data::HomeData;
-use crate::listened;
 use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{episodes, route::Route};

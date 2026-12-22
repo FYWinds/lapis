@@ -34,8 +34,7 @@ use crate::services::services;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{
-    account, artwork, days, episodes, listened, login, navigator, roaming, song_actions,
-    song_marks, words,
+    account, artwork, days, episodes, login, navigator, roaming, song_actions, song_marks, words,
 };
 
 /// Shows what only shows under the pointer.

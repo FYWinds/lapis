@@ -1,7 +1,7 @@
 //! What was searched for before. Whoever shows or changes it asks here, so all
 //! of them have the same.
 
-use gpui::{App, Context, Task};
+use gpui::{Context, Task};
 use lapis_store::{PastSearch, Reply};
 use lapis_ui::{IconName, Toast, toast};
 
@@ -61,7 +61,7 @@ impl History {
         &mut self,
         done: Reply<()>,
         cx: &mut Context<Self>,
-        then: impl FnOnce(Result<(), Error>, &mut Context<Self>) + 'static,
+        then: impl FnOnce(lapis_model::Result<()>, &mut Context<Self>) + 'static,
     ) {
         self.reading = Task::ready(());
         cx.notify();
@@ -101,7 +101,7 @@ impl History {
         gone: Vec<PastSearch>,
         cx: &mut Context<Self>,
     ) {
-        self.once(done, cx, move |done, cx| {
+        self.once(done, cx, move |done, cx: &mut Context<Self>| {
             if let Err(error) = done {
                 return toast(cx, words::failed(failed, &error));
             }
@@ -126,7 +126,7 @@ impl History {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
-    use gpui::{Entity, TestAppContext};
+    use gpui::{App, Entity, TestAppContext};
 
     use super::*;
     use crate::made_up;
