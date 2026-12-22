@@ -154,9 +154,12 @@ impl DownloadsState {
 /// What became of a list to download.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
+    /// The new ones, and those of the list that go on again.
     pub jobs: Vec<JobId>,
-    /// How many are downloaded or on their way already.
+    /// How many are here already.
     pub already: usize,
+    /// How many are on their way already.
+    pub coming: usize,
 }
 
 /// In bytes.
@@ -247,7 +250,7 @@ impl Downloads {
     // What is on its way.
 
     /// Puts songs at the end of the queue. What is here already or on its way
-    /// is left out.
+    /// is left out; what was paused or has failed goes on where it stands.
     pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
         self.worker.ask(move |hub| hub.add(items, quality))
     }
