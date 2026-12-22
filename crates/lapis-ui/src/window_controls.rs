@@ -1,15 +1,18 @@
 use gpui::{
     App, Global, Hsla, IntoElement, Pixels, RenderOnce, Window, WindowControlArea, WindowId, div,
-    prelude::*, px, rgb, svg, white,
+    prelude::*, px,
 };
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, IconName, component_meta};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
 
 static META: ComponentMeta = component_meta!("WindowControls");
 
 /// The minimise, maximise and close buttons of a window that draws its own
 /// title bar. The system performs the actions: each button only declares
 /// which one it is, which also gives the maximise button its snap layouts.
+///
+/// Each takes the full height of the bar, up to the edge of the window, but
+/// only its icon answers to the pointer: a fill that tall is too heavy.
 #[derive(IntoElement)]
 pub struct WindowControls {
     height: Pixels,
@@ -31,13 +34,11 @@ struct Caption {
     name: &'static str,
     area: WindowControlArea,
     icon: IconName,
-    hover: Hsla,
-    hover_ink: Hsla,
+    hovered: Hsla,
 }
 
 impl Caption {
     fn render(self, height: Pixels, ink: Hsla) -> impl IntoElement {
-        let (hover, hover_ink) = (self.hover, self.hover_ink);
         // No click handler: consuming the press would cancel the system's action.
         div()
             .id(self.name)
@@ -48,17 +49,14 @@ impl Caption {
             .flex()
             .items_center()
             .justify_center()
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(hover.opacity(0.8)))
             // Hides the drag area underneath from the pointer.
             .occlude()
             .window_control_area(self.area)
             .child(
-                svg()
-                    .path(self.icon.path())
+                Icon::new(self.icon)
                     .size(px(14.))
-                    .text_color(ink)
-                    .group_hover(self.name, move |style| style.text_color(hover_ink)),
+                    .color(ink)
+                    .hovered(self.name, self.hovered),
             )
     }
 }
@@ -66,38 +64,42 @@ impl Caption {
 impl RenderOnce for WindowControls {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let (ink, hover, text) = (theme.text_secondary, theme.hover, theme.text);
-        let caption = |name, area, icon| Caption {
-            name,
-            area,
-            icon,
-            hover,
-            hover_ink: text,
+        let (ink, text, danger) = (theme.text_secondary, theme.text, theme.danger);
+        let caption = |name, area, icon, hovered| {
+            Caption {
+                name,
+                area,
+                icon,
+                hovered,
+            }
+            .render(self.height, ink)
         };
         let maximize = if window.is_maximized() {
-            IconName::Copy
+            IconName::WindowRestore
         } else {
-            IconName::Square
+            IconName::WindowMaximize
         };
         let controls = div()
             .flex_none()
             .flex()
-            .child(
-                caption("window-minimize", WindowControlArea::Min, IconName::Minus)
-                    .render(self.height, ink),
-            )
-            .child(
-                caption("window-maximize", WindowControlArea::Max, maximize)
-                    .render(self.height, ink),
-            )
-            .child(
-                Caption {
-                    hover: rgb(0xe81123).into(),
-                    hover_ink: white(),
-                    ..caption("window-close", WindowControlArea::Close, IconName::X)
-                }
-                .render(self.height, ink),
-            );
+            .child(caption(
+                "window-minimize",
+                WindowControlArea::Min,
+                IconName::WindowMinimize,
+                text,
+            ))
+            .child(caption(
+                "window-maximize",
+                WindowControlArea::Max,
+                maximize,
+                text,
+            ))
+            .child(caption(
+                "window-close",
+                WindowControlArea::Close,
+                IconName::WindowClose,
+                danger,
+            ));
         self.usage.tag(controls)
     }
 }

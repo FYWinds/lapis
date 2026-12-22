@@ -1,5 +1,6 @@
 //! Icons. The drawings are from Lucide (ISC licence, `assets/LICENSE-lucide`);
-//! the `*-filled` ones are the Lucide outlines with the fill turned on.
+//! the `*-filled` ones are the Lucide outlines with the fill turned on. The
+//! `window-*` ones are our own, with heavier lines.
 
 use std::borrow::Cow;
 
@@ -169,7 +170,6 @@ icons! {
     Smile => "smile",
     Sparkles => "sparkles",
     Spinner => "spinner",
-    Square => "square",
     SquarePen => "square-pen",
     Star => "star",
     Sun => "sun",
@@ -197,6 +197,10 @@ icons! {
     VolumeX => "volume-x",
     Wand => "wand-sparkles",
     WifiOff => "wifi-off",
+    WindowClose => "window-close",
+    WindowMaximize => "window-maximize",
+    WindowMinimize => "window-minimize",
+    WindowRestore => "window-restore",
     X => "x",
 }
 
