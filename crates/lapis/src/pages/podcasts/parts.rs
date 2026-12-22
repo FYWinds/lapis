@@ -67,7 +67,8 @@ pub fn is_subscribed(podcast: &PodcastSummary, told: bool, cx: &App) -> bool {
 pub type Play = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
-    let subscribed = is_subscribed(podcast, told, cx);
+    let locked = account::locked(Act::Subscribe, cx);
+    let subscribed = locked.is_none() && is_subscribed(podcast, told, cx);
     let (label, icon) = if subscribed {
         ("已订阅", IconName::Check)
     } else {
@@ -76,7 +77,7 @@ pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     let podcast = podcast.clone();
     Button::new("subscribe", label)
         .icon(icon)
-        .locked(account::locked(Act::Subscribe, cx))
+        .locked(locked)
         .on_click(move |_, _, cx| collection::keep(podcast.clone(), !subscribed, cx))
 }
 

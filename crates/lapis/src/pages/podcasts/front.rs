@@ -305,7 +305,6 @@ impl FrontPage {
             .on_click(move |_, _, cx| play.play(0, cx));
         let done = IconButton::new("finish", IconName::Check)
             .tooltip("标成听完")
-            .locked((playing.is_some()).then(|| "正在放的这一期，听完就会标上".into()))
             .on_click(move |_, _, cx| episodes::finish(&finished, cx));
         let theme = cx.theme();
         let hover = theme.ink(0.07);

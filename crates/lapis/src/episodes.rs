@@ -203,14 +203,15 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         .filter(|episode| !listened.is_current(episode.id))
         .cloned()
         .collect();
-    let all = !others.is_empty() && others.iter().all(|it| listened.is_finished(it.id, cx));
+    let all = !others.is_empty() && episodes.iter().all(|it| listened.is_finished(it.id, cx));
+    let marked = if all { others } else { episodes.to_vec() };
     let item = if all {
         MenuItem::new("标成没听过").icon(IconName::Undo)
     } else {
         MenuItem::new("标成听完").icon(IconName::Check)
     };
-    item.disabled(others.is_empty())
-        .on_select(move |_, cx| mark(&others, !all, cx))
+    item.disabled(marked.is_empty())
+        .on_select(move |_, cx| mark(&marked, !all, cx))
 }
 
 /// What a list knew of the episode whose page is about to open.
