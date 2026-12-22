@@ -1121,9 +1121,6 @@ impl Render for SettingsLayer {
                     .id("settings-content")
                     .size_full()
                     .flex()
-                    .capture_key_down(cx.listener(|this, event, window, cx| {
-                        this.key(event, window, cx);
-                    }))
                     .child(self.side(window, cx))
                     .child(
                         div()
@@ -1142,6 +1139,11 @@ impl Render for SettingsLayer {
             None => None,
         };
         let root = div()
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                if this.is_open {
+                    this.key(event, window, cx);
+                }
+            }))
             .child(overlay)
             .children(over)
             .children(self.question(cx));

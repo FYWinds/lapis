@@ -56,7 +56,12 @@ impl Content {
                         .iter()
                         .copied()
                         .filter(|font| {
-                            family(*font).is_none_or(|name| names.iter().any(|it| it == name))
+                            // The system lists them by their names in its language,
+                            // which are those they have here.
+                            let is = |name: &String| {
+                                Some(name.as_str()) == family(*font) || name == font_name(*font)
+                            };
+                            *font == LyricFont::Interface || names.iter().any(is)
                         })
                         .collect();
                     cx.notify();
@@ -126,7 +131,6 @@ fn preview(lyrics: &Lyrics, cx: &App) -> impl IntoElement + use<> {
         LyricSize::Medium => 1.,
         LyricSize::Large => 1.16,
     } * 21.;
-    let faint = theme.ink(0.4);
     let lines = LINES.iter().enumerate().map(|(index, line)| {
         let is_sung = index == 0;
         let small = |text: &'static str| {
@@ -138,24 +142,13 @@ fn preview(lyrics: &Lyrics, cx: &App) -> impl IntoElement + use<> {
                 .child(text)
         };
         let words = if is_sung && lyrics.word_by_word {
-            let (sung, rest) = line.text.split_at(line.sung);
             // One text, so that it is aligned as one.
-            let styled = gpui::StyledText::new(line.text).with_highlights([
-                (
-                    0..sung.len(),
-                    gpui::HighlightStyle {
-                        color: Some(theme.text),
-                        ..Default::default()
-                    },
-                ),
-                (
-                    sung.len()..sung.len() + rest.len(),
-                    gpui::HighlightStyle {
-                        color: Some(faint),
-                        ..Default::default()
-                    },
-                ),
-            ]);
+            let rest = gpui::HighlightStyle {
+                fade_out: Some(0.6),
+                ..Default::default()
+            };
+            let styled = gpui::StyledText::new(line.text)
+                .with_highlights([(line.sung..line.text.len(), rest)]);
             styled.into_any_element()
         } else {
             SharedString::new_static(line.text).into_any_element()
