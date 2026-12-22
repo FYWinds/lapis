@@ -88,7 +88,9 @@ pub fn open(cx: &mut App) {
     }
     let running = cx.global::<Desktop>().running.as_ref();
     let Some(Ok(icon)) = running.map(|running| {
-        running.system.allow_menu();
+        if !seams::is_in_background() {
+            running.system.allow_menu();
+        }
         running.system.tray_rect()
     }) else {
         return;
@@ -100,6 +102,7 @@ pub fn open(cx: &mut App) {
     };
     let menu = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);
+        seams::name_window("tray", window, cx);
         let menu = cx.new(|cx| TrayMenu::new(window, cx));
         cx.new(|cx| Root::new(menu, window, cx))
     });

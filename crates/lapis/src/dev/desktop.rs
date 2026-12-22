@@ -11,7 +11,7 @@ use super::{
     machine::{Pretend, pretend},
     setting,
 };
-use crate::desktop::mini;
+use crate::desktop::{mini, tray_menu};
 
 pub fn offer(cx: &mut App) {
     deeds(
@@ -28,6 +28,18 @@ pub fn offer(cx: &mut App) {
         |view, cx| {
             if let Some(view) = view {
                 mini::open(view, cx);
+            }
+        },
+        cx,
+    );
+    deeds(
+        "tray",
+        "托盘菜单",
+        "和右键托盘图标一样",
+        &[(false, "none", "照旧"), (true, "open", "打开")],
+        |opens, cx| {
+            if opens {
+                tray_menu::open(cx);
             }
         },
         cx,

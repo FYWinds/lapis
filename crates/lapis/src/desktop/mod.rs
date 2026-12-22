@@ -14,7 +14,7 @@ mod notices;
 mod system;
 mod taskbar;
 mod toast;
-mod tray_menu;
+pub mod tray_menu;
 mod window;
 
 use std::time::Duration;
