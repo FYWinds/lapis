@@ -1,9 +1,11 @@
+use std::time::{Duration, Instant};
+
 use gpui::{
-    App, BoxShadow, Font, FontFallbacks, Global, Hsla, Pixels, WindowAppearance, black, font, hsla,
-    point, px, rgb, white,
+    App, BoxShadow, Font, FontFallbacks, Global, Hsla, Pixels, Rgba, Task, Window,
+    WindowAppearance, black, font, hsla, point, px, rgb, white,
 };
 
-use crate::GlassTheme;
+use crate::{GlassTheme, motion};
 
 /// The accent colour of a theme. Everything else follows from the base palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,36 +20,60 @@ pub struct ColorScheme {
 impl ColorScheme {
     pub const CORAL: Self = Self {
         id: "coral",
-        name: "珊瑚",
+        name: "珊瑚红",
         accent: 0xf0556a,
     };
-    pub const AZURE: Self = Self {
-        id: "azure",
-        name: "湖蓝",
-        accent: 0x4f8cff,
-    };
-    pub const VIOLET: Self = Self {
-        id: "violet",
-        name: "堇紫",
-        accent: 0x9b7bff,
-    };
-    pub const MINT: Self = Self {
-        id: "mint",
-        name: "薄荷",
-        accent: 0x2fbf8f,
+    pub const ORANGE: Self = Self {
+        id: "orange",
+        name: "橘",
+        accent: 0xe8713a,
     };
     pub const AMBER: Self = Self {
         id: "amber",
         name: "琥珀",
-        accent: 0xf0a23b,
+        accent: 0xc98a14,
+    };
+    pub const GREEN: Self = Self {
+        id: "green",
+        name: "松绿",
+        accent: 0x2c9f6b,
+    };
+    pub const TEAL: Self = Self {
+        id: "teal",
+        name: "湖青",
+        accent: 0x1b97a6,
+    };
+    pub const BLUE: Self = Self {
+        id: "blue",
+        name: "海蓝",
+        accent: 0x3d82ee,
+    };
+    pub const VIOLET: Self = Self {
+        id: "violet",
+        name: "藤紫",
+        accent: 0x8a6bf0,
+    };
+    pub const PINK: Self = Self {
+        id: "pink",
+        name: "蔷薇",
+        accent: 0xdc5a9d,
+    };
+    pub const GRAPHITE: Self = Self {
+        id: "graphite",
+        name: "石墨",
+        accent: 0x777b89,
     };
 
     pub const ALL: &[Self] = &[
         Self::CORAL,
-        Self::AZURE,
-        Self::VIOLET,
-        Self::MINT,
+        Self::ORANGE,
         Self::AMBER,
+        Self::GREEN,
+        Self::TEAL,
+        Self::BLUE,
+        Self::VIOLET,
+        Self::PINK,
+        Self::GRAPHITE,
     ];
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -114,11 +140,31 @@ impl AppearanceMode {
     }
 }
 
+/// What the user chooses about the looks of everything.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Looks {
+    pub mode: AppearanceMode,
+    pub scheme: ColorScheme,
+    /// How many times as large as usual words are.
+    pub text_scale: f32,
+}
+
+impl Default for Looks {
+    fn default() -> Self {
+        Self {
+            mode: AppearanceMode::default(),
+            scheme: ColorScheme::default(),
+            text_scale: 1.,
+        }
+    }
+}
+
 /// The design tokens components read. One instance is the active theme.
 ///
 /// Surfaces are opaque. Hover, pressed, border and track colours are
 /// translucent ink (white on dark, black on light), so they work on every
 /// surface and a component need not know which one it sits on.
+#[derive(Clone)]
 pub struct Theme {
     pub mode: AppearanceMode,
     pub appearance: Appearance,
@@ -128,6 +174,7 @@ pub struct Theme {
     /// White on dark, black on light. Laid over anything at low opacity for a
     /// quiet block, see [`Theme::ink`].
     ink: Hsla,
+    text_scale: f32,
     font_family: &'static str,
     font_fallbacks: &'static [&'static str],
 
@@ -195,7 +242,13 @@ pub struct Theme {
 impl Global for Theme {}
 
 impl Theme {
-    fn new(mode: AppearanceMode, appearance: Appearance, scheme: ColorScheme) -> Self {
+    fn new(looks: Looks, appearance: Appearance) -> Self {
+        let Looks {
+            mode,
+            scheme,
+            text_scale,
+        } = looks;
+        let text = |size: f32| px(size * text_scale);
         let accent: Hsla = rgb(scheme.accent).into();
         // Mixes the accent with white or black; neither has a hue of its own.
         let mixed = |other: f32, amount: f32| Hsla {
@@ -216,6 +269,7 @@ impl Theme {
             scheme,
             glass: GlassTheme::new(appearance, window),
             ink,
+            text_scale,
             font_family: "Segoe UI Variable Text",
             // Noto Sans SC before YaHei: YaHei has no weight between regular
             // and bold, so medium and semibold text would come out bold.
@@ -262,13 +316,13 @@ impl Theme {
             radius_xl: px(18.),
             radius_bar: px(20.),
 
-            text_caption: px(11.),
-            text_small: px(12.),
-            text_body: px(13.),
-            text_emphasis: px(15.),
-            text_section: px(17.),
-            text_title: px(20.),
-            text_display: px(28.),
+            text_caption: text(11.),
+            text_small: text(12.),
+            text_body: text(13.),
+            text_emphasis: text(15.),
+            text_section: text(17.),
+            text_title: text(20.),
+            text_display: text(28.),
         }
     }
 
@@ -283,6 +337,42 @@ impl Theme {
             )),
             ..font(self.font_family)
         }
+    }
+
+    /// The size of words that no other size is for.
+    pub fn text_of(&self, size: f32) -> Pixels {
+        px(size * self.text_scale)
+    }
+
+    /// How many times as large as usual words are.
+    pub fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
+    fn looks(&self) -> Looks {
+        Looks {
+            mode: self.mode,
+            scheme: self.scheme,
+            text_scale: self.text_scale,
+        }
+    }
+
+    /// On the way from the colours of one theme to those of another.
+    fn mix(from: &Self, to: &Self, amount: f32) -> Self {
+        let mut mixed = to.clone();
+        macro_rules! colors {
+            ($($name:ident)*) => {
+                $(mixed.$name = mix(from.$name, to.$name, amount);)*
+            };
+        }
+        colors! {
+            ink window sidebar raised floating hover pressed border border_strong divider track
+            thumb marker scrim text text_secondary text_tertiary text_on_glass accent accent_hover
+            accent_pressed accent_soft on_accent danger success gold
+        }
+        mixed.glass = GlassTheme::mix(&from.glass, &to.glass, amount);
+        mixed.glass.window = mixed.window;
+        mixed
     }
 
     /// The ink at an opacity: 0.04 to 0.07 for blocks inside a page, which
@@ -368,6 +458,21 @@ impl Theme {
         }]
     }
 
+    /// Shadow under the marker of a chosen option that stands still. On dark
+    /// surfaces its colour is enough.
+    pub fn shadow_marker(&self) -> Vec<BoxShadow> {
+        if self.is_dark() {
+            return Vec::new();
+        }
+        vec![BoxShadow {
+            color: black().opacity(0.12),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        }]
+    }
+
     /// Glow of an accent-coloured line or dot.
     pub fn glow(&self) -> Vec<BoxShadow> {
         vec![BoxShadow {
@@ -390,33 +495,114 @@ impl ActiveTheme for App {
     }
 }
 
+/// How long everything takes to get its new colours.
+const FADE: Duration = Duration::from_millis(200);
+
+/// The way there. Without a window that is drawn it would not get anywhere, so
+/// the task arrives in any case.
+struct Fading {
+    from: Theme,
+    to: Theme,
+    since: Instant,
+    _arrives: Task<()>,
+}
+
+impl Global for Fading {}
+
 /// Switches the colour scheme and redraws every window.
 pub fn set_color_scheme(cx: &mut App, scheme: ColorScheme) {
-    let mode = cx.theme().mode;
-    install(cx, mode, scheme);
-    cx.refresh_windows();
+    let looks = cx.theme().looks();
+    set_looks(cx, Looks { scheme, ..looks });
 }
 
 /// Switches between light, dark and following the system, and redraws every
 /// window.
 pub fn set_appearance_mode(cx: &mut App, mode: AppearanceMode) {
-    let scheme = cx.theme().scheme;
-    install(cx, mode, scheme);
+    let looks = cx.theme().looks();
+    set_looks(cx, Looks { mode, ..looks });
+}
+
+/// Takes over what the user has chosen, and redraws every window.
+pub fn set_looks(cx: &mut App, looks: Looks) {
+    if cx.has_global::<Fading>() {
+        cx.remove_global::<Fading>();
+    }
+    install(cx, looks);
     cx.refresh_windows();
+}
+
+/// The same, but the colours go over to the new ones.
+pub fn fade_to_looks(cx: &mut App, looks: Looks) {
+    let from = cx.theme().clone();
+    set_looks(cx, looks);
+    let to = cx.theme().clone();
+    let window = cx.windows().into_iter().next();
+    let (Some(window), false) = (window, cx.reduce_motion()) else {
+        return;
+    };
+    let arrives = cx.spawn(async move |cx| {
+        let length = motion::paced(FADE) + FADE;
+        cx.background_executor().timer(length).await;
+        cx.update(|cx| {
+            if let Some(fading) = cx.try_global::<Fading>() {
+                let to = fading.to.clone();
+                cx.remove_global::<Fading>();
+                cx.set_global(to);
+                cx.refresh_windows();
+            }
+        });
+    });
+    cx.set_global(from.clone());
+    cx.set_global(Fading {
+        from,
+        to,
+        since: Instant::now(),
+        _arrives: arrives,
+    });
+    let _ = window.update(cx, |_, window, cx| go_on_fading(window, cx));
+}
+
+fn go_on_fading(window: &mut Window, cx: &mut App) {
+    let Some(fading) = cx.try_global::<Fading>() else {
+        return;
+    };
+    let gone = fading.since.elapsed().as_secs_f32() / motion::paced(FADE).as_secs_f32();
+    let theme = if gone < 1. {
+        Theme::mix(&fading.from, &fading.to, gone * gone * (3. - 2. * gone))
+    } else {
+        fading.to.clone()
+    };
+    if gone < 1. {
+        window.on_next_frame(go_on_fading);
+    } else {
+        cx.remove_global::<Fading>();
+    }
+    cx.set_global(theme);
+    cx.refresh_windows();
+}
+
+fn mix(from: Hsla, to: Hsla, amount: f32) -> Hsla {
+    let (from, to) = (Rgba::from(from), Rgba::from(to));
+    let mix = |from: f32, to: f32| from + (to - from) * amount;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+    .into()
 }
 
 /// Call when the system switched between light and dark.
 pub fn system_appearance_changed(cx: &mut App) {
-    let theme = cx.theme();
-    let (mode, scheme, current) = (theme.mode, theme.scheme, theme.appearance);
-    if mode.resolve(cx) != current {
-        install(cx, mode, scheme);
-        cx.refresh_windows();
+    let looks = cx.theme().looks();
+    if looks.mode.resolve(cx) != cx.theme().appearance {
+        set_looks(cx, looks);
     }
 }
 
-pub(crate) fn install(cx: &mut App, mode: AppearanceMode, scheme: ColorScheme) {
-    let theme = Theme::new(mode, mode.resolve(cx), scheme);
+pub(crate) fn install(cx: &mut App, looks: Looks) {
+    let theme = Theme::new(looks, looks.mode.resolve(cx));
     // gpui-base falls back to its own palette for what a component leaves
     // unstyled: the ink, caret and selection of text inputs, and scrollbars.
     let base = gpui_base::Theme::global_mut(cx);

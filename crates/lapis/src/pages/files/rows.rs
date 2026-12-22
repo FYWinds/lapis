@@ -14,10 +14,11 @@ use lapis_ui::{Badge, BadgeTone, IconName, Menu, MenuItem, Toast, ToastTone, Tra
 
 use super::dialogs::{self, Facts, Question, Removal};
 use super::shelf::{format_name, shelf};
-use super::{Choose, choose_paths, complain, matching, name_of, reveal, shown};
+use super::{choose_paths, complain, matching, name_of, shown};
 use crate::account;
 use crate::episodes;
 use crate::now::{self, quality_name};
+use crate::outside::{Wanted, reveal};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
 use crate::song_list::{Drawn, Kind, Start};
@@ -93,7 +94,7 @@ pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
 
 /// Has the user show where a file is now that is not where it was.
 pub fn find_again(song: Arc<LocalSong>, cx: &mut App) {
-    choose_paths(Choose::File, "就是它", cx, move |paths, cx| {
+    choose_paths(Wanted::File, "就是它", cx, move |paths, cx| {
         let Some(path) = paths.into_iter().next() else {
             return;
         };

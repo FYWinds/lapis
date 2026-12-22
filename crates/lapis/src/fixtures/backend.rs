@@ -26,14 +26,17 @@ use lapis_model::{
 use super::{
     albums,
     catalogue::{self, Size},
+    connection::Signing,
+    devices::SignedIn,
     files::{self, Drive, Traffic},
     history, home, people,
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
     search,
     session::{Ends, Look, Phone},
-    sound,
+    sound::{self, Silence},
     talk::Talk,
+    trials::Trials,
     verses::Verses,
     world::World,
 };
@@ -159,6 +162,10 @@ pub struct FakeBackend(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
+    signing: Arc<Signing>,
+    silence: Silence,
+    trials: Arc<Trials>,
+    devices: SignedIn,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -207,7 +214,7 @@ fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
 }
 
 /// Answers after so many milliseconds.
-fn after<T: Send + 'static>(
+pub(super) fn after<T: Send + 'static>(
     delay: u64,
     answer: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Answer<T> {
@@ -284,6 +291,30 @@ impl FakeBackend {
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
+    }
+
+    /// What there is to play on.
+    pub fn silence(&self) -> Silence {
+        self.state().silence.clone()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn listing(&self) -> super::devices::Listing {
+        self.state().devices.how
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_listing(&self, how: super::devices::Listing) {
+        self.state().devices.how = how;
+    }
+
+    /// Who signs what is asked for.
+    pub fn signer(&self) -> Arc<Signing> {
+        self.state().signing.clone()
+    }
+
+    pub fn trials(&self) -> Arc<Trials> {
+        self.state().trials.clone()
     }
 
     /// Who is signed in.
@@ -464,7 +495,13 @@ impl Accounts for FakeBackend {
 
     fn refresh_account(&self) -> Answer<Account> {
         let me = self.me();
-        after(300, || me.ok_or_else(|| failed(ErrorKind::SignedOut)))
+        let is_offline = self.scene() == Scene::Offline;
+        after(300, move || {
+            if is_offline {
+                return Err(failed(ErrorKind::Offline));
+            }
+            me.ok_or_else(|| failed(ErrorKind::SignedOut))
+        })
     }
 
     fn login_code(&self) -> Answer<LoginCode> {
@@ -537,11 +574,14 @@ impl Accounts for FakeBackend {
     }
 
     fn devices(&self) -> Answer<Devices> {
-        nothing_yet()
+        match self.me() {
+            Some(me) => self.state().devices.list(me.membership),
+            None => after(10, || Err(failed(ErrorKind::SignedOut))),
+        }
     }
 
-    fn remove_device(&self, _: &DeviceKey) -> Answer<()> {
-        nothing_yet()
+    fn remove_device(&self, device: &DeviceKey) -> Answer<()> {
+        self.state().devices.remove(device)
     }
 }
 
@@ -772,8 +812,8 @@ impl Catalog for FakeBackend {
         self.part(move || albums::artist_albums(id, from.as_ref()))
     }
 
-    fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
-        nothing_yet()
+    fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {
+        files::lyric_text(song)
     }
 
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {

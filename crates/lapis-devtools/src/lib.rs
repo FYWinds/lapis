@@ -25,9 +25,7 @@ use gpui::{
 };
 use gpui_base::Root;
 use lapis_experiments::{Experiments, registry};
-use lapis_ui::{
-    ActiveExperiments, ActiveTheme, AppearanceMode, ColorScheme, ComponentFrame, IconName, NavItem,
-};
+use lapis_ui::{ActiveExperiments, ActiveTheme, ComponentFrame, IconName, NavItem};
 
 pub use remote::Report;
 pub use state::DevState;
@@ -134,19 +132,6 @@ pub fn init(cx: &mut App, info: AppInfo) {
     cx.on_action(|_: &TogglePicker, cx| toggle_picker(cx));
     cx.on_action(|_: &ToggleDevPanel, cx| toggle_panel(cx));
     picker::init(cx);
-
-    let state = &cx.global::<DevTools>().state;
-    let scheme = state.scheme.as_deref().and_then(ColorScheme::from_id);
-    let mode = state
-        .appearance
-        .as_deref()
-        .and_then(AppearanceMode::from_id);
-    if let Some(scheme) = scheme {
-        lapis_ui::set_color_scheme(cx, scheme);
-    }
-    if let Some(mode) = mode {
-        lapis_ui::set_appearance_mode(cx, mode);
-    }
 }
 
 fn load_experiments(path: &std::path::Path) -> Experiments {
@@ -175,23 +160,6 @@ fn load_experiments(path: &std::path::Path) -> Experiments {
             )
         }
     }
-}
-
-/// Switches the colour scheme and remembers it for the next run.
-pub fn set_color_scheme(cx: &mut App, scheme: ColorScheme) {
-    lapis_ui::set_color_scheme(cx, scheme);
-    let dev = cx.global_mut::<DevTools>();
-    dev.state.scheme = Some(scheme.id.to_owned());
-    dev.save_state();
-}
-
-/// Switches between light, dark and following the system, and remembers it
-/// for the next run.
-pub fn set_appearance_mode(cx: &mut App, mode: AppearanceMode) {
-    lapis_ui::set_appearance_mode(cx, mode);
-    let dev = cx.global_mut::<DevTools>();
-    dev.state.appearance = Some(mode.id().to_owned());
-    dev.save_state();
 }
 
 /// Adds a choice to the development panel, and makes it as it was made in the

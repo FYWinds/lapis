@@ -23,11 +23,13 @@ use super::local::{Half, file_columns, found_elsewhere, pending};
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
-use super::{Meter, PlaceButton, coming, disk_of, name_of, open_folder, shown};
+use super::{Meter, PlaceButton, coming, disk_of, name_of, shown};
 use crate::navigator;
+use crate::outside::open_folder;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, Section};
 use crate::song_actions::Pick;
 use crate::song_list::{
     BatchAct, ListSpec, SongList, Sorting, TakingOut, TakingOutRun, count_found,
@@ -307,7 +309,7 @@ impl Downloads {
             .item(
                 MenuItem::new("在资源管理器里打开")
                     .icon(IconName::FolderOpen)
-                    .on_select(move |_, cx| open_folder(&folder, cx)),
+                    .on_select(move |_, cx| open_folder(folder.clone(), cx)),
             )
             .item(
                 MenuItem::new("换个下载文件夹…")
@@ -323,7 +325,7 @@ impl Downloads {
             .item(
                 MenuItem::new("下载设置")
                     .icon(IconName::Settings)
-                    .on_select(|_, cx| navigator::go(Route::Settings, cx)),
+                    .on_select(|_, cx| settings::open_at(Section::Storage, "", cx)),
             )
     }
 

@@ -9,12 +9,14 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artwork, CloudFile, CloudFiles, CloudSpace, Container, Cursor,
-    Download, EpisodeLabel, ErrorKind, FileTags, Label, Media, Page, Quality, Song, SongId, Track,
-    Upload,
+    Access, AlbumId, AlbumRef, Answer, Artwork, CloudFile, CloudFiles, CloudSpace, Container,
+    Cursor, Download, EpisodeLabel, ErrorKind, FileTags, Label, Lyrics, Media, Page, Quality, Song,
+    SongId, Track, Upload,
 };
 
+use super::backend::after;
 use super::catalogue::{self, mix};
+use super::verses::Verses;
 
 /// What comes of the next download or upload, and what is in the drive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -326,4 +328,17 @@ impl Drive {
         self.files.insert(0, file.clone());
         file
     }
+}
+
+pub fn lyric_text(song: SongId) -> Answer<Option<Arc<str>>> {
+    after(100, move || {
+        let Some(Ok(Lyrics::Written(sheet))) = Verses::default().lyrics(song) else {
+            return Ok(None);
+        };
+        let lines = sheet.lines.iter().map(|line| {
+            let at = line.start.as_secs();
+            format!("[{:02}:{:02}.00]{}\n", at / 60, at % 60, line.text)
+        });
+        Ok(Some(lines.collect::<String>().into()))
+    })
 }

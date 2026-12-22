@@ -584,7 +584,7 @@ impl EpisodePage {
         let unfold = is_long.then(|| {
             div().flex().pt(px(8.)).px(px(metrics::GUTTER)).child(
                 Button::new("unfold", label)
-                    .after(icon)
+                    .icon_after(icon)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
             )

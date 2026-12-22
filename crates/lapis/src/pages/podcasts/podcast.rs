@@ -822,7 +822,7 @@ impl PodcastPage {
         let jump = jumps.then(|| {
             let this = cx.entity();
             let button = Button::new("jump-button", "跳到")
-                .after(IconName::ChevronDown)
+                .icon_after(IconName::ChevronDown)
                 .variant(ButtonVariant::Ghost)
                 .small()
                 .round();

@@ -39,6 +39,7 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
 | `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, downloads, and uploads to the cloud drive. `cargo run -p lapis-files --example download` tries a download |
 | `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
 | `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
+| `lapis-licenses` | The licences of everything that is built into the program, collected at build time |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
 | `lapis-devtools` | Development mode. Linked only with the `devtools` feature |
 | `lapis-dev-bridge` | Client of the development feedback bridge, see `docs/dev-bridge.md` |

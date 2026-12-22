@@ -168,10 +168,12 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
-    after: Option<IconName>,
+    icon_after: Option<IconName>,
     variant: ButtonVariant,
     selected: bool,
     small: bool,
+    large: bool,
+    muted: bool,
     is_round: bool,
     is_lit: bool,
     min_width: Option<Pixels>,
@@ -186,10 +188,12 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
-            after: None,
+            icon_after: None,
             variant: ButtonVariant::default(),
             selected: false,
             small: false,
+            large: false,
+            muted: false,
             is_round: false,
             is_lit: false,
             min_width: None,
@@ -203,9 +207,9 @@ impl Button {
         self
     }
 
-    /// An icon behind the label: that something opens there.
-    pub fn after(mut self, icon: IconName) -> Self {
-        self.after = Some(icon);
+    /// An icon behind the words, for one that leads on.
+    pub fn icon_after(mut self, icon: IconName) -> Self {
+        self.icon_after = Some(icon);
         self
     }
 
@@ -223,6 +227,18 @@ impl Button {
     /// Lower, with smaller words.
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+
+    /// Higher, with larger words, for a page that has nothing else on it.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    /// Its words are as quiet as those around it.
+    pub fn muted(mut self) -> Self {
+        self.muted = true;
         self
     }
 
@@ -272,11 +288,15 @@ impl RenderOnce for Button {
         };
         let (height, padding, text) = if self.small {
             (28., 12., theme.text_small)
+        } else if self.large {
+            (40., 20., theme.text_of(14.))
         } else {
             (32., 14., theme.text_body)
         };
         let radius = if self.is_round {
             px(height / 2.)
+        } else if self.large {
+            px(10.)
         } else {
             radius
         };
@@ -294,9 +314,9 @@ impl RenderOnce for Button {
             .flex_none()
             .h(px(height))
             .px(px(padding))
-            .gap(px(if self.after.is_some() { 4. } else { 7. }))
+            .gap(px(if self.icon_after.is_some() { 4. } else { 7. }))
             // As wide as a quiet select, which stands beside it.
-            .when(quiet && self.after.is_some(), |button| {
+            .when(quiet && self.icon_after.is_some(), |button| {
                 button.pl(px(10.)).pr(px(6.))
             })
             .when_some(self.min_width, |button, width| button.min_w(width))
@@ -307,7 +327,11 @@ impl RenderOnce for Button {
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(ink)
+            .text_color(if quiet || self.muted {
+                theme.text_secondary
+            } else {
+                ink
+            })
             .bg(if self.manner.held {
                 pressed
             } else {
@@ -321,7 +345,10 @@ impl RenderOnce for Button {
             })
             .children(self.icon.map(|icon| Icon::new(icon).size(px(15.))))
             .child(self.label.clone())
-            .children(self.after.map(|icon| Icon::new(icon).size(px(13.))));
+            .children(
+                self.icon_after
+                    .map(|icon| Icon::new(icon).size(px(if quiet { 13. } else { 16. }))),
+            );
         let (disabled, locked) = (self.manner.disabled, self.manner.locked.is_some());
         let button = self
             .manner

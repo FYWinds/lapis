@@ -13,6 +13,7 @@ type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
 pub struct Toggle {
     id: ElementId,
     checked: bool,
+    disabled: bool,
     on_change: Option<ChangeHandler>,
     usage: ComponentUse,
 }
@@ -23,9 +24,16 @@ impl Toggle {
         Self {
             id: id.into(),
             checked,
+            disabled: false,
             on_change: None,
             usage: ComponentUse::new(&META),
         }
+    }
+
+    /// Shows the value but does not let it be changed.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Called with the value the switch should take next.
@@ -81,7 +89,9 @@ impl RenderOnce for Toggle {
             .track_focus(&focus)
             .key_context(PRESSED)
             .flex_none()
-            .cursor_pointer()
+            .disabled(self.disabled)
+            .when(self.disabled, |switch| switch.opacity(0.4))
+            .when(!self.disabled, |switch| switch.cursor_pointer())
             .checked(checked)
             .child(track);
         if let Some(on_change) = self.on_change {

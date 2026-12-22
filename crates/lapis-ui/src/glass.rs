@@ -82,6 +82,25 @@ impl GlassTheme {
     }
 }
 
+impl GlassTheme {
+    /// On the way from one to the other.
+    pub(crate) fn mix(from: &Self, to: &Self, amount: f32) -> Self {
+        let mix = |from: f32, to: f32| from + (to - from) * amount;
+        let body = |from: &GlassBody, to: &GlassBody| GlassBody {
+            black: mix(from.black, to.black),
+            white: mix(from.white, to.white),
+            ..*to
+        };
+        Self {
+            small: body(&from.small, &to.small),
+            large: body(&from.large, &to.large),
+            rim: mix(from.rim, to.rim),
+            glint: mix(from.glint, to.glint),
+            ..*to
+        }
+    }
+}
+
 /// A piece of glass: which body, how round, and how much of the window's
 /// colour it carries.
 ///

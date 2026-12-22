@@ -80,16 +80,16 @@ impl Pictures {
     /// The picture at an address, at least so many pixels wide if there is one
     /// as large.
     pub fn get(&self, address: &str, pixels: u32) -> Answer<Bytes> {
-        self.kept(sized(address, pixels).into())
+        self.load(sized(address, pixels).into())
     }
 
     /// The picture as it was uploaded, for one that is not shown as a square:
     /// the smaller sizes are.
     pub fn whole(&self, address: &str) -> Answer<Bytes> {
-        self.kept(address.into())
+        self.load(address.into())
     }
 
-    fn kept(&self, address: Arc<str>) -> Answer<Bytes> {
+    fn load(&self, address: Arc<str>) -> Answer<Bytes> {
         let (fetch, shelf) = (self.fetch.clone(), self.shelf.clone());
         Box::pin(async move {
             let path = shelf.path(&address);
@@ -112,6 +112,21 @@ impl Pictures {
     pub fn forget(&self, address: &str, pixels: u32) {
         let path = self.shelf.path(&sized(address, pixels));
         unblock(move || fs::remove_file(path)).detach();
+    }
+
+    /// How many bytes the kept ones have.
+    pub fn kept(&self) -> impl Future<Output = u64> + Send + use<> {
+        let shelf = self.shelf.clone();
+        unblock(move || shelf.size())
+    }
+
+    /// Removes the kept ones. Gives the bytes that are left.
+    pub fn clear(&self) -> impl Future<Output = u64> + Send + use<> {
+        let shelf = self.shelf.clone();
+        unblock(move || {
+            shelf.clear();
+            shelf.size()
+        })
     }
 
     /// From the next picture on.
@@ -193,6 +208,21 @@ impl Shelf {
             now
         });
         Ok(())
+    }
+
+    fn size(&self) -> u64 {
+        // There is no directory before there is a picture.
+        let files = self.files().unwrap_or_default();
+        files.iter().map(|file| file.size).sum()
+    }
+
+    fn clear(&self) {
+        let mut used = lock(&self.used);
+        for file in self.files().unwrap_or_default() {
+            // One that is being read stays.
+            let _ = fs::remove_file(file.path);
+        }
+        *used = None;
     }
 
     fn files(&self) -> io::Result<Vec<Kept>> {

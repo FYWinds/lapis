@@ -30,6 +30,8 @@ mod navigator;
 mod network;
 mod now;
 mod now_bar;
+mod onboarding;
+mod outside;
 mod pages;
 mod playback;
 mod qr_code;
@@ -38,6 +40,7 @@ mod roaming;
 mod route;
 mod search;
 mod services;
+mod settings;
 mod shell;
 mod side_panel;
 mod sidebar;
@@ -54,6 +57,7 @@ mod things;
 mod thumbs;
 mod top_bar;
 mod track_menu;
+mod updates;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -63,8 +67,6 @@ use gpui::{
     App, AppContext as _, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size,
 };
 use gpui_base::Root;
-use lapis_store::settings::Theme;
-use lapis_ui::AppearanceMode;
 
 use engine::{Engine, Ground, Source, Taken, instance};
 use main_window::MainWindow;
@@ -120,15 +122,12 @@ fn main() {
 }
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
-    let theme = ground.preferences().get().appearance.theme;
-    let mode = match theme {
-        Theme::System => AppearanceMode::System,
-        Theme::Light => AppearanceMode::Light,
-        Theme::Dark => AppearanceMode::Dark,
-    };
-    lapis_ui::init(cx, mode, lapis_ui::ColorScheme::default());
+    let settings = ground.preferences().get();
+    let looks = services::looks(&settings.appearance);
+    let is_hidden = desktop::starts_hidden(&settings);
+    lapis_ui::init(cx, looks);
     install_experiments(cx);
-    keys::bind(&ground.preferences().get().shortcuts, cx);
+    keys::bind(settings, cx);
     #[cfg(feature = "devtools")]
     offer_choices(&source, cx);
 
@@ -144,6 +143,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     let options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(960.), px(600.))),
+        show: !is_hidden,
         // The shell draws the title bar.
         titlebar: Some(TitlebarOptions {
             title: Some("lapis".into()),
@@ -230,7 +230,6 @@ fn install_experiments(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_devtools::Choice;
-    use lapis_store::settings::{ModeAnimation, PlayNext};
 
     offer_paces(cx);
     let is_made_up = matches!(source, Source::MadeUp { .. });
@@ -254,83 +253,18 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_places(cx);
         offer_sessions(backend, cx);
         offer_listened(cx);
+        offer_outputs(backend, cx);
+        offer_trials(backend, cx);
+        offer_first_start(cx);
+        fixtures::offer_made_up(backend, cx);
     }
     offer_tracks(cx);
+    fixtures::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
     lapis_devtools::set_open(cx, |page, cx| {
         let route = Route::from_id(page);
         route.map(|route| navigator::go(route, cx)).is_some()
     });
-    lapis_devtools::offer(
-        cx,
-        Choice {
-            id: "mode-animation",
-            title: "播放模式的切换动画",
-            note: "改的是设置里的那一项，设置页还没做",
-            options: vec![("replace", "替换"), ("blur", "模糊"), ("draw", "描边")],
-            current: Box::new(|cx| {
-                if !services::are_installed(cx) {
-                    return 0;
-                }
-                let settings = services::services(cx).settings.read(cx);
-                ModeAnimation::ALL
-                    .iter()
-                    .position(|it| *it == settings.now_playing.mode_animation)
-                    .unwrap_or(0)
-            }),
-            choose: Rc::new(|index, cx| {
-                if services::are_installed(cx) {
-                    let preferences = services::services(cx).engine.preferences();
-                    preferences.update(|settings| {
-                        settings.now_playing.mode_animation = ModeAnimation::ALL[index];
-                    });
-                }
-            }),
-        },
-    );
-    lapis_devtools::offer(
-        cx,
-        Choice {
-            id: "notify-song",
-            title: "换歌通知",
-            note: "改的是设置里的那一项，主窗口不在前面时才弹",
-            options: vec![("off", "关"), ("on", "开")],
-            current: Box::new(|cx| {
-                let is_on = services::are_installed(cx)
-                    && services::services(cx).settings.read(cx).system.notify_song;
-                is_on.into()
-            }),
-            choose: Rc::new(|index, cx| {
-                if services::are_installed(cx) {
-                    let preferences = services::services(cx).engine.preferences();
-                    preferences.update(|settings| settings.system.notify_song = index == 1);
-                }
-            }),
-        },
-    );
-    lapis_devtools::offer(
-        cx,
-        Choice {
-            id: "play-next",
-            title: "下一首播放",
-            note: "改的是设置里的那一项，设置页还没做",
-            options: vec![("next", "紧接着放"), ("line", "排队放")],
-            current: Box::new(|cx| {
-                let is_line = services::are_installed(cx)
-                    && services::services(cx).settings.read(cx).playback.play_next
-                        == PlayNext::Line;
-                is_line.into()
-            }),
-            choose: Rc::new(|index, cx| {
-                if services::are_installed(cx) {
-                    let preferences = services::services(cx).engine.preferences();
-                    preferences.update(|settings| {
-                        settings.playback.play_next = [PlayNext::Next, PlayNext::Line][index];
-                    });
-                }
-            }),
-        },
-    );
 }
 
 /// What a script that works the window wants to know about it.
@@ -356,9 +290,11 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     };
     let position = services.engine.player().position();
     let settings = services.settings.read(cx);
+    let downloads = services.engine.downloads().state();
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n\
+         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -377,6 +313,15 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        downloads.files().len(),
+        downloads
+            .jobs
+            .iter()
+            .map(|job| &job.state)
+            .collect::<Vec<_>>(),
+        downloads.held,
+        snapshot.settings,
+        snapshot.output.as_ref().map(|output| &output.name),
         song_list::report(cx),
     )
 }
@@ -575,6 +520,26 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
     );
 }
 
+/// What is only seen once, or from the settings.
+#[cfg(feature = "devtools")]
+fn offer_first_start(cx: &mut App) {
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "first-start",
+            title: "首次启动",
+            note: "和设置里的是同一个",
+            options: vec![("none", "照旧"), ("again", "重新走一遍")],
+            current: Box::new(|cx| onboarding::is_open(cx).into()),
+            choose: Rc::new(|index, cx| {
+                if index == 1 && services::are_installed(cx) {
+                    onboarding::open_again(cx);
+                }
+            }),
+        },
+    );
+}
+
 /// What there is to sing along with.
 #[cfg(feature = "devtools")]
 fn offer_verses(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
@@ -667,11 +632,28 @@ fn offer_paces(cx: &mut App) {
     );
 }
 
+/// Whether the headphones are there.
+#[cfg(feature = "devtools")]
+fn offer_outputs(backend: &fixtures::FakeBackend, cx: &mut App) {
+    let (now, then) = (backend.silence(), backend.silence());
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "headphones",
+            title: "假的耳机",
+            note: "",
+            options: vec![("plugged", "接着"), ("unplugged", "拔掉")],
+            current: Box::new(move |_| now.is_unplugged().into()),
+            choose: Rc::new(move |index, _| then.set_unplugged(index == 1)),
+        },
+    );
+}
+
 /// Who scans the code to sign in, and how it ends.
 #[cfg(feature = "devtools")]
 fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
     use engine::Change;
-    use fixtures::{Phone, Traffic, ways_to_end};
+    use fixtures::{Phone, Signer, Traffic, ways_to_end};
     use lapis_devtools::Choice;
     use lapis_model::Membership;
     use lapis_store::settings::Motion;
@@ -761,6 +743,24 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
             choose: Rc::new(move |index, _| then.set_session_stays(index == 1)),
         },
     );
+    let (now, then) = (backend.signer(), backend.signer());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "signer",
+            title: "签名服务",
+            note: "从下一次连接开始",
+            options: Signer::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let signer = now.signer();
+                Signer::ALL
+                    .iter()
+                    .position(|it| it.0 == signer)
+                    .unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_signer(Signer::ALL[index].0)),
+        },
+    );
     const MOTIONS: [Motion; 3] = [Motion::System, Motion::Full, Motion::Reduced];
     lapis_devtools::offer(
         cx,
@@ -786,6 +786,41 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
                     preferences.update(|settings| settings.appearance.motion = MOTIONS[index]);
                 }
             }),
+        },
+    );
+}
+
+/// What becomes of what the settings try.
+#[cfg(feature = "devtools")]
+fn offer_trials(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use fixtures::Way;
+    use lapis_devtools::Choice;
+
+    let (now, then) = (backend.trials(), backend.trials());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "proxy",
+            title: "试代理时",
+            note: "",
+            options: Way::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let way = now.way();
+                Way::ALL.iter().position(|it| it.0 == way).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_way(Way::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.trials(), backend.trials());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "device",
+            title: "换设备标识时",
+            note: "",
+            options: vec![("switches", "换得成"), ("stays", "写不下来")],
+            current: Box::new(move |_| now.keeps_device().into()),
+            choose: Rc::new(move |index, _| then.set_keeps_device(index == 1)),
         },
     );
 }

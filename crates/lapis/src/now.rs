@@ -284,7 +284,7 @@ pub fn quality_name(quality: Quality) -> &'static str {
 }
 
 /// Who may listen in it.
-fn needs(quality: Quality) -> Membership {
+pub fn needs(quality: Quality) -> Membership {
     match quality {
         Quality::Standard | Quality::Higher | Quality::ExHigh => Membership::None,
         Quality::Lossless | Quality::HiRes | Quality::JyEffect => Membership::Vip,
@@ -294,21 +294,24 @@ fn needs(quality: Quality) -> Membership {
 
 /// What the account lacks to have songs in it, if it lacks something.
 pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
-    let account = services(cx).library.read(cx).user();
-    let has = account.map_or(Membership::None, |account| account.membership);
     let needs = needs(quality);
     match needs {
-        _ if needs <= has => None,
+        _ if needs <= membership(cx) => None,
         Membership::None => None,
         Membership::Vip => Some("VIP"),
         Membership::Svip => Some("SVIP"),
     }
 }
 
+/// What the account has. Nobody has none.
+pub fn membership(cx: &App) -> Membership {
+    let account = services(cx).library.read(cx).user();
+    account.map_or(Membership::None, |account| account.membership)
+}
+
 fn quality_menu(cx: &App) -> Menu {
     let chosen = services(cx).settings.read(cx).sound.quality;
-    let account = services(cx).library.read(cx).user();
-    let has = account.map_or(Membership::None, |account| account.membership);
+    let has = membership(cx);
     let menu = Menu::new().label("音质");
     QUALITIES.into_iter().fold(menu, |menu, quality| {
         let needs = needs(quality);
