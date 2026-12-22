@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
-    EpisodeOrder, Error, Feature, HomeContent, HomeKind, HomeSection, Page, Playlist, PlaylistCard,
-    PlaylistId, PlaylistSummary, PodcastId, PodcastSummary, Song, SongId, TagGroup, Track,
+    Album, AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Chart, ChartEntry,
+    ChartGroup, DailySong, Episode, EpisodeOrder, Error, Feature, HomeContent, HomeKind,
+    HomeSection, LastRank, Page, Playlist, PlaylistCard, PlaylistId, PlaylistSummary, PodcastId,
+    PodcastSummary, Result, Song, SongId, TagGroup, Track,
 };
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
@@ -22,6 +23,9 @@ type Section = Entity<Asked<Option<HomeSection>>>;
 
 /// How many days are looked back at, two weeks to be compared.
 pub const DAYS: usize = 14;
+
+/// How many songs of a list are asked for with it. No place shows more.
+const FIRST: usize = 30;
 
 /// What was heard on this machine.
 #[derive(Default)]
@@ -53,6 +57,41 @@ pub struct HomeData {
     tags: Option<Entity<Asked<Vec<Arc<str>>>>>,
     /// Waits for another batch.
     another: HashMap<HomeKind, Subscription>,
+}
+
+/// The service sends lists of others without a single song.
+async fn with_first_songs(backend: Arc<dyn Backend>, id: PlaylistId) -> Result<Playlist> {
+    let mut playlist = backend.playlist(id).await?;
+    if playlist.songs.is_empty() && !playlist.entries.is_empty() {
+        let first = playlist.entries.iter().take(FIRST);
+        let ids = first.map(|entry| entry.song).collect();
+        playlist.songs = backend.songs(ids).await?;
+    }
+    Ok(playlist)
+}
+
+/// The songs that are known, each with its place and the one before. What the
+/// service no longer has is left out, and leaves its place empty.
+pub fn ranked(playlist: &Playlist) -> impl Iterator<Item = (u32, LastRank, &Song)> {
+    let mut songs = playlist.songs.iter().peekable();
+    (1..)
+        .zip(&*playlist.entries)
+        .filter_map(move |(rank, entry)| {
+            let song = songs.next_if(|song| song.id == entry.song)?;
+            Some((rank, entry.last_rank, song))
+        })
+}
+
+pub fn chart_entry(rank: u32, last_rank: LastRank, song: &Song) -> ChartEntry {
+    let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
+    ChartEntry {
+        song: song.id,
+        title: song.title.clone(),
+        artists: names.join("/").into(),
+        artwork: song.album.artwork.clone(),
+        rank,
+        last_rank,
+    }
 }
 
 impl HomeData {
@@ -152,13 +191,36 @@ impl HomeData {
         album.clone()
     }
 
+    /// A playlist, or a chart, with the first of its songs.
     pub fn playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Entity<Asked<Playlist>> {
         let playlist = self.playlists.entry(id).or_insert_with(|| {
-            let playlist = cx.new(|cx| Asked::fleeting(move |service| service.playlist(id), cx));
+            let backend = services(cx).engine.backend().clone();
+            let ask = move |_: &dyn Backend| -> Answer<Playlist> {
+                Box::pin(with_first_songs(backend.clone(), id))
+            };
+            let playlist = cx.new(|cx| Asked::fleeting(ask, cx));
             cx.observe(&playlist, |_, _, cx| cx.notify()).detach();
             playlist
         });
         playlist.clone()
+    }
+
+    /// The first places of a chart, and whether they are still to come. The list
+    /// of charts tells them of some only.
+    pub fn first_places(
+        &mut self,
+        chart: &Chart,
+        cx: &mut Context<Self>,
+    ) -> (Vec<ChartEntry>, bool) {
+        if !chart.top.is_empty() {
+            return (chart.top.clone(), false);
+        }
+        let whole = self.playlist(chart.id, cx);
+        let load = whole.read(cx).load();
+        let entries = load.value().into_iter().flat_map(ranked);
+        let entries = entries.map(|(rank, last_rank, song)| chart_entry(rank, last_rank, song));
+        let is_coming = load.value().is_none() && load.error().is_none();
+        (entries.collect(), is_coming)
     }
 
     pub fn episodes(
@@ -303,6 +365,15 @@ impl HomeData {
         let charts = self.charts.as_ref();
         let groups = charts.and_then(|charts| charts.read(cx).value().cloned());
         groups.unwrap_or_default()
+    }
+
+    /// All charts. The ones the service tells the first places of are its main
+    /// ones, and come first.
+    pub fn ordered_charts(&self, cx: &App) -> Vec<Chart> {
+        let groups = self.groups(cx);
+        let mut charts: Vec<_> = groups.into_iter().flat_map(|group| group.charts).collect();
+        charts.sort_by_key(|chart| chart.top.is_empty());
+        charts
     }
 
     /// How asking for some of it went so far.

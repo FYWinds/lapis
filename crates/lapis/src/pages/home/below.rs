@@ -407,11 +407,16 @@ impl Below {
             (charts.load().clone(), charts.came)
         };
         let state = match (load.value(), load.error()) {
-            (Some(groups), _) => {
-                let main = groups.iter().flat_map(|group| &group.charts);
-                let main = main.filter(|chart| !chart.top.is_empty()).take(4);
-                let cards: Vec<_> = main
-                    .map(|chart| cards::chart_with_songs(chart, window, cx))
+            (Some(_), _) => {
+                let charts = self.data.read(cx).ordered_charts(cx).into_iter().take(4);
+                let cards: Vec<_> = charts
+                    .map(|chart| {
+                        let first = self
+                            .data
+                            .update(cx, |data, cx| data.first_places(&chart, cx));
+                        let (top, waits) = first;
+                        cards::chart_with_songs(&chart, &top, window, cx).waiting(waits)
+                    })
                     .collect();
                 if cards.is_empty() {
                     State::None

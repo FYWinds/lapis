@@ -14,8 +14,8 @@ use gpui::{
     radians, relative, with_effect,
 };
 use lapis_model::{
-    ArtistRef, Artwork, Chart, Episode, HomeContent, HomeKind, HomeSection, LastRank, Origin,
-    PlaylistSummary, PodcastSummary, Scene, Song, SongId, Track,
+    ArtistRef, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
+    PlaylistSummary, PodcastSummary, Scene, Song, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::HomeShelf;
@@ -29,7 +29,7 @@ use lapis_ui::{
 
 use super::arrange::Arrange;
 use super::below::{State, part, set_source};
-use super::data::HomeData;
+use super::data::{HomeData, chart_entry, ranked};
 use super::going::{self, Left};
 use super::item;
 use super::spines::Spines;
@@ -604,9 +604,14 @@ impl Shelves {
             )
         });
         self.data.update(cx, |data, cx| data.charts(cx));
-        let groups = self.data.read(cx).groups(cx);
-        let chart = groups.iter().flat_map(|group| &group.charts).next();
-        let top = chart.map(|chart| chart.top.as_slice()).unwrap_or_default();
+        let chart = self.data.read(cx).ordered_charts(cx).into_iter().next();
+        let (top, waits) = match &chart {
+            Some(chart) => self
+                .data
+                .update(cx, |data, cx| data.first_places(chart, cx)),
+            None => (Vec::new(), true),
+        };
+        let chart = chart.as_ref();
         let note = chart
             .zip(top.first())
             .map(|(chart, first)| format!("{}第一名《{}》", chart.title, first.title));
@@ -614,7 +619,11 @@ impl Shelves {
         let covers: Vec<_> = (0..shown)
             .map(|at| match top.get(at) {
                 Some(entry) => artwork::cover(&entry.artwork, entry.song.0, side, window, cx),
-                None => CoverArt::Loading,
+                None if waits => CoverArt::Loading,
+                None => match chart {
+                    Some(chart) => artwork::cover(&chart.artwork, chart.id.0, side, window, cx),
+                    None => CoverArt::Loading,
+                },
             })
             .collect();
         // Each a little smaller behind the one before.
@@ -1586,6 +1595,12 @@ fn chart_loading(at: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The name of a song that is still to come.
+fn line_bar(at: usize) -> Skeleton {
+    let part = 0.42 + 0.11 * (at * 2 % 4) as f32;
+    Skeleton::new().w(relative(part)).h(px(9.)).rounded_full()
+}
+
 /// A chart with its first places, each of which plays.
 fn chart_column(
     chart: &Chart,
@@ -1600,23 +1615,16 @@ fn chart_column(
     let playing = kind.playing(cx);
     // The list of charts has the first three at most.
     let whole = data.update(cx, |data, cx| data.playlist(chart.id, cx));
-    let whole = whole.read(cx).value().cloned();
-    let lines: Vec<(SongId, Arc<str>, String, LastRank)> = match &whole {
-        Some(whole) => {
-            let ranks = whole.entries.iter().map(|entry| entry.last_rank);
-            let songs = whole.songs.iter().take(PLACES).zip(ranks);
-            let songs = songs.map(|(song, last)| {
-                let names: Vec<&str> = song.artists.iter().map(|it| &*it.name).collect();
-                (song.id, song.title.clone(), names.join("/"), last)
-            });
-            songs.collect()
-        }
-        None => (chart.top.iter())
-            .map(|it| {
-                let by = it.artists.to_string();
-                (it.song, it.title.clone(), by, it.last_rank)
-            })
+    let (whole, waits) = {
+        let load = whole.read(cx).load();
+        let waits = load.value().is_none() && load.error().is_none();
+        (load.value().cloned(), waits)
+    };
+    let lines: Vec<ChartEntry> = match &whole {
+        Some(whole) => (ranked(whole).take(PLACES))
+            .map(|(rank, last, song)| chart_entry(rank, last, song))
             .collect(),
+        None => chart.top.clone(),
     };
     let current = services(cx).playback.read(cx).track();
     let theme = cx.theme();
@@ -1650,9 +1658,10 @@ fn chart_column(
         things::menu(&menu, cx)
     });
     let count = lines.len();
-    let rows = lines.into_iter().zip(1_u32..);
-    let rows: Vec<_> = rows
-        .map(|((id, title, by, last), rank)| {
+    let rows: Vec<_> = lines
+        .into_iter()
+        .map(|entry| {
+            let (id, rank) = (entry.song, entry.rank);
             let lit = current == Some(Track::Song(id));
             let (from, of) = (thing.clone(), thing.clone());
             let row = div()
@@ -1696,7 +1705,7 @@ fn chart_column(
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(lit, |it| it.text_color(theme.accent))
-                                .child(SharedString::from(title)),
+                                .child(SharedString::from(entry.title)),
                         )
                         .child(
                             div()
@@ -1706,21 +1715,28 @@ fn chart_column(
                                 .truncate()
                                 .text_size(theme.text_small)
                                 .text_color(theme.text_tertiary)
-                                .child(by),
+                                .child(SharedString::from(entry.artists)),
                         ),
                 )
-                .children(moved(rank, last).map(Moved));
+                .children(moved(rank, entry.last_rank).map(Moved));
             ContextMenu::new(("chart-song", id.0), row, move |_, cx| {
                 things::song_menu(&of, id, cx)
             })
         })
         .collect();
     // It is as high before all of them are there.
-    let missing = (PLACES.saturating_sub(count)) as f32 * 34.;
+    let missing = (count..PLACES).map(|at| {
+        div()
+            .h(px(34.))
+            .pl(px(6.))
+            .flex()
+            .items_center()
+            .when(waits, |row| row.child(line_bar(at)))
+    });
     chart_frame(cx)
         .child(head)
         .children(rows)
-        .child(div().h(px(missing)))
+        .children(missing)
         .into_any_element()
 }
 
@@ -1732,6 +1748,10 @@ fn preview(
     cx: &mut App,
 ) -> AnyElement {
     let whole = data.update(cx, |data, cx| data.playlist(playlist.id, cx));
+    let waits = {
+        let load = whole.read(cx).load();
+        load.value().is_none() && load.error().is_none()
+    };
     let whole = whole.read(cx).value().cloned();
     let songs = whole.iter().flat_map(|whole| whole.songs.iter().take(3));
     let songs: Vec<(Arc<str>, Arc<str>)> = songs
@@ -1745,7 +1765,9 @@ fn preview(
         (None, count) => count.map(|count| count as usize),
     };
     let note = count.map_or_else(String::new, |count| format!("{} 首", thousands(count)));
-    cards::with_songs(Thing::from(playlist), note, songs, window, cx).into_any_element()
+    cards::with_songs(Thing::from(playlist), note, songs, window, cx)
+        .waiting(waits)
+        .into_any_element()
 }
 
 fn talk_frame(cx: &App) -> Div {

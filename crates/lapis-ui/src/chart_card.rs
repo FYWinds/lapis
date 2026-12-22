@@ -28,6 +28,7 @@ pub struct ChartCard {
     title: SharedString,
     note: SharedString,
     songs: Vec<(SharedString, SharedString)>,
+    waits: bool,
     playing: Option<bool>,
     on_open: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
@@ -48,6 +49,7 @@ impl ChartCard {
             title: title.into(),
             note: SharedString::default(),
             songs: Vec::new(),
+            waits: false,
             playing: None,
             on_open: None,
             on_play: None,
@@ -80,6 +82,12 @@ impl ChartCard {
         if self.songs.len() < Self::SONGS {
             self.songs.push((title.into(), by.into()));
         }
+        self
+    }
+
+    /// The songs are still to come. Only their places show.
+    pub fn waiting(mut self, waits: bool) -> Self {
+        self.waits = waits;
         self
     }
 
@@ -166,6 +174,13 @@ impl RenderOnce for ChartCard {
         let veil = veil(&self.id, is_hovered, px(12.), window, cx);
         let ring = focus_ring(&focus, px(12.), window, cx);
         let theme = cx.theme();
+        let missing = self.songs.len()..if self.waits { Self::SONGS } else { 0 };
+        let missing = missing.map(|at| {
+            let part = [0.8, 0.62, 0.7][at];
+            // As high as a line of text.
+            let line = div().h(theme.text_small * 1.4).flex().items_center();
+            line.child(Skeleton::new().w(relative(part)).h(px(9.)).rounded_full())
+        });
         let songs = self.songs.into_iter().enumerate();
         let songs = songs.map(|(index, (title, by))| {
             div()
@@ -222,7 +237,8 @@ impl RenderOnce for ChartCard {
                     .flex_col()
                     .gap(px(4.))
                     .text_size(theme.text_small)
-                    .children(songs),
+                    .children(songs)
+                    .children(missing),
             );
         let card = frame(theme.ink(if is_hovered { 0.07 } else { 0.04 }))
             .id(self.id)

@@ -25,6 +25,7 @@ use super::places::Size;
 use super::{Period, Today};
 use crate::asked::Asked;
 use crate::pages::home::data::{DAYS, HomeData};
+use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
 use crate::pages::home::item::{self, Play};
 use crate::route::Route;
@@ -1536,16 +1537,8 @@ fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Dr
         .as_ref()
         .and_then(|whole| whole.songs.first().cloned());
     let Some(top) = top.or_else(|| {
-        let song = first.clone()?;
-        let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
-        Some(ChartEntry {
-            song: song.id,
-            title: song.title.clone(),
-            artists: names.join("/").into(),
-            artwork: song.album.artwork.clone(),
-            rank: 1,
-            last_rank: whole.as_ref()?.entries.first()?.last_rank,
-        })
+        let (rank, last, song) = ranked(whole.as_ref()?).next()?;
+        Some(chart_entry(rank, last, song))
     }) else {
         let head = Head::new(title, to);
         let text = "这张榜还没有歌";
@@ -1555,11 +1548,10 @@ fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Dr
     let body = match frame.size {
         Size::Large => {
             let whole = whole.expect("nothing is drawn without it");
-            let ranks: Vec<LastRank> = whole.entries.iter().map(|it| it.last_rank).collect();
+            let ranks: Vec<_> = ranked(&whole).map(|(rank, last, _)| (rank, last)).collect();
             let group = songs_of(&thing, whole.songs);
             let edit = |at: usize, row: SongRow| {
-                let rank = at as u32 + 1;
-                let last = ranks.get(at).copied().unwrap_or_default();
+                let (rank, last) = ranks[at];
                 let row = plays_from(&thing, group.picks[at].song.id, row);
                 row.rank(rank).moved(moved(rank, last)).end("")
             };

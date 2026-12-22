@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{App, ElementId, Pixels, SharedString, Window};
 use lapis_model::{
-    AlbumSummary, ArtistSummary, Artwork, Chart, Person, PlaylistCard, PlaylistKind,
+    AlbumSummary, ArtistSummary, Artwork, Chart, ChartEntry, Person, PlaylistCard, PlaylistKind,
     PlaylistSummary, PodcastSummary,
 };
 use lapis_ui::format::{count, thousands};
@@ -151,9 +151,14 @@ pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App)
     }
 }
 
-/// A chart with its first three songs.
-pub fn chart_with_songs(chart: &Chart, window: &mut Window, cx: &mut App) -> ChartCard {
-    let songs = chart.top.iter();
+/// A chart with its first songs.
+pub fn chart_with_songs(
+    chart: &Chart,
+    top: &[ChartEntry],
+    window: &mut Window,
+    cx: &mut App,
+) -> ChartCard {
+    let songs = top.iter();
     let songs = songs.map(|entry| (entry.title.clone(), entry.artists.clone()));
     with_songs(
         Thing::from(chart),
