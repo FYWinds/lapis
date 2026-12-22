@@ -1,7 +1,7 @@
 //! Colours, sizes, motion, and which of the home pages.
 
 use gpui::{Context, Window};
-use lapis_store::settings::{Accent, Appearance, Home, Motion, TextSize, Theme};
+use lapis_store::settings::{Accent, Appearance, Home, Motion, SongRows, TextSize, Theme};
 use lapis_ui::IconName;
 
 use super::item::{Group, Item, setting};
@@ -76,6 +76,15 @@ impl Shows for Content {
         )
         .words("字号 放大");
 
+        let rows = Item::segments(
+            "song-rows",
+            "歌曲行",
+            setting!(appearance.song_rows),
+            &[(SongRows::Comfortable, "宽松"), (SongRows::Compact, "紧凑")],
+        )
+        .hint("紧凑时一屏能多看几首，封面小一些")
+        .words("密度 行高 列表 间距 歌单");
+
         let motion = Item::segments(
             "motion",
             "动画",
@@ -118,6 +127,7 @@ impl Shows for Content {
             Group::new()
                 .item(accents)
                 .item(size)
+                .item(rows)
                 .item(motion)
                 .item(sidebar),
             Group::titled("首页").tools(look).item(homes),

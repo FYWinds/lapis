@@ -1415,7 +1415,7 @@ impl Render for SongList {
             if left <= 0. {
                 self.slide = None;
             } else {
-                let height = TrackRow::height(self.spec.dense);
+                let height = TrackRow::height(self.spec.dense, cx);
                 let from = slide.from.clone();
                 table = table.drifting(height * FARTHEST, move |row| {
                     height * from.get(row).copied().unwrap_or(0.) * left

@@ -7,15 +7,14 @@ use gpui::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Pixels,
     RenderOnce, SharedString, Window, div, prelude::*, px,
 };
-use lapis_experiments::registry::TrackRowDensity;
 
 use super::columns::{GAP, PADDING, TrackColumn, TrackColumns};
 use super::row::TrackRow;
 use crate::press::Manner;
 use crate::rows::{Rows, StickyHead};
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, ExperimentsExt, Glass, Headings, Icon, IconName,
-    PageScroll, component_meta, metrics,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Headings, Icon, IconName, PageScroll,
+    component_meta, metrics,
 };
 
 static META: ComponentMeta = component_meta!("TrackTable");
@@ -193,7 +192,7 @@ impl TrackTable {
 impl RenderOnce for TrackTable {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dense = is_dense(self.dense, cx);
-        let height = TrackRow::height(dense);
+        let height = TrackRow::height(self.dense, cx);
         let count = self.count;
         let head_room = if self.headless { 0. } else { HEAD };
         let (row, on_range) = (self.row, self.on_range);
@@ -288,7 +287,7 @@ impl RenderOnce for TrackTable {
 }
 
 pub(super) fn is_dense(asked: bool, cx: &App) -> bool {
-    asked || cx.experiment::<TrackRowDensity>() == TrackRowDensity::Compact
+    asked || cx.theme().dense_rows
 }
 
 /// The names of the columns. Stuck under the top bar it is a strip of glass.

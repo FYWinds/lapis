@@ -95,6 +95,7 @@ group! {
         theme: Theme = Theme::System;
         accent: Accent = Accent::Coral;
         text_size: TextSize = TextSize::Standard;
+        song_rows: SongRows = SongRows::Comfortable;
         motion: Motion = Motion::System;
         home: Home = Home::Cover;
     }
@@ -128,6 +129,13 @@ choice! {
         Standard = "standard",
         Large = "large",
         ExtraLarge = "extra_large",
+    }
+}
+
+choice! {
+    SongRows {
+        Comfortable = "comfortable",
+        Compact = "compact",
     }
 }
 

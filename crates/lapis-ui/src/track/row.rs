@@ -243,12 +243,16 @@ impl TrackRow {
         }
     }
 
-    pub fn height(dense: bool) -> Pixels {
+    /// How high a row is. `dense` as the table was asked to be.
+    pub fn height(dense: bool, cx: &App) -> Pixels {
+        Self::height_of(is_dense(dense, cx))
+    }
+
+    fn height_of(dense: bool) -> Pixels {
         px(if dense { 40. } else { 56. })
     }
 
-    /// The side of the picture in a row, for loading one of that size. `dense`
-    /// as the table was asked to be.
+    /// The side of the picture in a row, for loading one of that size.
     pub fn cover_size(dense: bool, cx: &App) -> Pixels {
         Self::cover_side(is_dense(dense, cx))
     }
@@ -961,7 +965,7 @@ impl RenderOnce for TrackRow {
             .id(self.id.clone())
             .group(GROUP)
             .relative()
-            .h(Self::height(columns.dense))
+            .h(Self::height_of(columns.dense))
             .w_full()
             .px(px(PADDING))
             .flex()

@@ -2,7 +2,7 @@
 
 use gpui::{App, Global};
 use gpui_base::ReduceMotionPreference;
-use lapis_store::settings::{Accent, Appearance, Motion, TextSize, Theme};
+use lapis_store::settings::{Accent, Appearance, Motion, SongRows, TextSize, Theme};
 use lapis_ui::{AppearanceMode, ColorScheme, Looks};
 
 use crate::services::services;
@@ -19,7 +19,7 @@ pub fn apply_motion(cx: &mut App) {
     gpui_base::set_reduce_motion_preference(preference, cx);
 }
 
-/// The colours and the size of words the user has chosen.
+/// The colours and sizes the user has chosen.
 pub fn of(settings: &Appearance) -> Looks {
     let mode = match settings.theme {
         Theme::System => AppearanceMode::System,
@@ -47,6 +47,7 @@ pub fn of(settings: &Appearance) -> Looks {
         mode,
         scheme,
         text_scale,
+        dense_rows: settings.song_rows == SongRows::Compact,
     }
 }
 

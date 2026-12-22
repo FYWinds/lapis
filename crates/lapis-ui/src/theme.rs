@@ -26,12 +26,12 @@ impl ColorScheme {
     pub const ORANGE: Self = Self {
         id: "orange",
         name: "橘",
-        accent: 0xe8713a,
+        accent: 0xe05a1f,
     };
     pub const AMBER: Self = Self {
         id: "amber",
         name: "琥珀",
-        accent: 0xc98a14,
+        accent: 0xb27a12,
     };
     pub const GREEN: Self = Self {
         id: "green",
@@ -147,6 +147,8 @@ pub struct Looks {
     pub scheme: ColorScheme,
     /// How many times as large as usual words are.
     pub text_scale: f32,
+    /// Whether lists of songs have lower rows, with small covers.
+    pub dense_rows: bool,
 }
 
 impl Default for Looks {
@@ -155,6 +157,7 @@ impl Default for Looks {
             mode: AppearanceMode::default(),
             scheme: ColorScheme::default(),
             text_scale: 1.,
+            dense_rows: false,
         }
     }
 }
@@ -175,6 +178,7 @@ pub struct Theme {
     /// quiet block, see [`Theme::ink`].
     ink: Hsla,
     text_scale: f32,
+    pub(crate) dense_rows: bool,
     font_family: &'static str,
     font_fallbacks: &'static [&'static str],
 
@@ -247,6 +251,7 @@ impl Theme {
             mode,
             scheme,
             text_scale,
+            dense_rows,
         } = looks;
         let text = |size: f32| px(size * text_scale);
         let accent: Hsla = rgb(scheme.accent).into();
@@ -270,6 +275,7 @@ impl Theme {
             glass: GlassTheme::new(appearance, window),
             ink,
             text_scale,
+            dense_rows,
             font_family: "Segoe UI Variable Text",
             // Noto Sans SC before YaHei: YaHei has no weight between regular
             // and bold, so medium and semibold text would come out bold.
@@ -342,12 +348,7 @@ impl Theme {
 
     /// For what stands on a cover itself: white, whatever the interface is.
     pub fn on_picture(&self) -> Self {
-        let looks = Looks {
-            mode: self.mode,
-            scheme: self.scheme,
-            text_scale: self.text_scale,
-        };
-        let dark = Self::new(looks, Appearance::Dark);
+        let dark = Self::new(self.looks(), Appearance::Dark);
         Self {
             hover: dark.ink(0.16),
             pressed: dark.ink(0.24),
@@ -391,6 +392,7 @@ impl Theme {
             mode: self.mode,
             scheme: self.scheme,
             text_scale: self.text_scale,
+            dense_rows: self.dense_rows,
         }
     }
 

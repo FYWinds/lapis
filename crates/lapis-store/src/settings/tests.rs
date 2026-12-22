@@ -17,6 +17,7 @@ fn unusual() -> Settings {
             theme: Theme::Dark,
             accent: Accent::Graphite,
             text_size: TextSize::ExtraLarge,
+            song_rows: SongRows::Compact,
             motion: Motion::Reduced,
             home: Home::Shelves,
         },

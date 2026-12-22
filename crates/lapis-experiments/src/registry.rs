@@ -4,25 +4,9 @@
 //! it to [`ALL`]. To end one: delete the declaration, its entry in [`ALL`], and
 //! the code of the treatments that lost.
 
-use crate::{Experiment, Treatment, experiment};
+use crate::Experiment;
 
-experiment! {
-    /// Height of a track row in track lists.
-    pub enum TrackRowDensity {
-        id: "track-row-density",
-        title: "歌曲行密度",
-        description: "歌曲列表每一行的高度",
-        created: "2026-12-18",
-        review_by: "2027-03-01",
-        remove_when: "歌单页定稿、行高确定之后",
-        treatments: {
-            Comfortable = "comfortable" => "宽松：56 px，带封面",
-            Compact = "compact" => "紧凑：40 px，小封面",
-        },
-    }
-}
-
-pub static ALL: &[&Experiment] = &[TrackRowDensity::EXPERIMENT];
+pub static ALL: &[&Experiment] = &[];
 
 #[cfg(test)]
 mod tests {
