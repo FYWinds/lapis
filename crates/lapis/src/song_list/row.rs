@@ -52,7 +52,6 @@ pub(super) fn draw(
     let ticked = this.is_picking.then_some(selected);
     let at_cursor = this.cursor.map_or(at == 0, |cursor| cursor == entry);
     let focused = at_cursor && this.focus.is_focused(window) && window.last_input_was_keyboard();
-    let popped = (this.popped).and_then(|(popped, when)| (popped == entry).then_some(when));
     let exchange = (this.exchange.as_ref())
         .filter(|exchange| exchange.entry == entry)
         .map(|exchange| (exchange.since, exchange.is_new));
@@ -61,7 +60,7 @@ pub(super) fn draw(
         .map(|leaving| leaving.since);
 
     let row = match &song {
-        Some(song) => of_song(list, entry, at, song, window, cx).popped(popped),
+        Some(song) => of_song(list, entry, at, song, window, cx),
         None => {
             let known = match given.track {
                 Track::Song(id) => services(cx).songs.read(cx).get(id),
@@ -176,7 +175,7 @@ fn of_song(
         }
     }
     if let Playability::Blocked(why) = song.access.play {
-        row = row.greyed(true).blocked(words::blocked(why));
+        row = row.blocked(words::blocked(why));
     }
 
     if let Some(dress) = list.read(cx).spec.dress.clone() {

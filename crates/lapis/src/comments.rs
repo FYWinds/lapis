@@ -13,7 +13,7 @@ use gpui::{
     KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
     TextRun, Window, div, point, prelude::*, px, relative,
 };
-use gpui_base::Easing;
+
 use gpui_base::input::Input;
 use lapis_model::{
     Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread, UserId,
@@ -513,15 +513,7 @@ impl Comments {
             .map(|(_, at)| motion::since(at, ENTER, motion::EMPHASIZED_OUT, window, cx));
         let scale = (self.popped)
             .filter(|(popped, _)| *popped == id)
-            .map_or(1., |(_, at)| {
-                let done = motion::since(at, POP, Easing::Linear, window, cx);
-                let ease = |part: f32| Easing::EaseOut.sample(part);
-                if done < 0.5 {
-                    0.82 + 0.34 * ease(done * 2.)
-                } else {
-                    1.16 - 0.16 * ease(done * 2. - 1.)
-                }
-            });
+            .map_or(1., |(_, at)| motion::pop(at, window, cx));
         let theme = cx.theme();
         let person = author.id;
         let go = move |_: &mut Window, cx: &mut App| {
@@ -861,7 +853,6 @@ enum Body {
     List(Div),
 }
 
-const POP: std::time::Duration = std::time::Duration::from_millis(320);
 const ENTER: std::time::Duration = std::time::Duration::from_millis(360);
 
 #[derive(Clone)]

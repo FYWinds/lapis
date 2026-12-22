@@ -2,12 +2,13 @@
 //! of it, and what one can do with all of that.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
-    SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString,
+    Window, div, prelude::*, px, relative,
 };
 
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, PageRoom, PageScroll, component_meta, metrics, tipped,
+    ActiveTheme, ComponentMeta, ComponentUse, PageScroll, component_meta, metrics, page_width,
+    tipped,
 };
 
 static META: ComponentMeta = component_meta!("ListHeader");
@@ -61,12 +62,7 @@ impl ListHeader {
 
     /// Whether there is no room for something beside the title.
     pub fn is_narrow(window: &Window, cx: &App) -> bool {
-        Self::width(window, cx) <= px(NARROW)
-    }
-
-    /// Of the page, with what is left and right of its content.
-    pub fn width(window: &Window, cx: &App) -> Pixels {
-        window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
+        page_width(window, cx) <= px(NARROW)
     }
 
     /// The title of the other half of the page, `before` this one or after it,

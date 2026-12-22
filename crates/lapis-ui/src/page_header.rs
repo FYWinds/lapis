@@ -12,7 +12,7 @@ use gpui_base::{Transition, transition};
 
 use crate::{
     ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
-    LinkText, PageRoom, PageScroll, Skeleton, component_meta, metrics, motion,
+    LinkText, PageScroll, Skeleton, component_meta, metrics, motion, page_width,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -80,7 +80,7 @@ pub struct PageHeader {
 }
 
 fn is_narrow(window: &Window, cx: &App) -> bool {
-    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+    let page = page_width(window, cx);
     page <= px(NARROW)
 }
 
@@ -336,7 +336,7 @@ impl PageHeader {
 
 /// Puts something at the right end of a header, or below it.
 fn beside(header: gpui::Div, aside: Option<AnyElement>, window: &Window, cx: &App) -> gpui::Div {
-    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+    let page = page_width(window, cx);
     match aside {
         Some(aside) if page < px(NO_ASIDE) => div().child(header.pb(px(10.))).child(
             div()

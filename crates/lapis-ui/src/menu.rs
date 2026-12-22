@@ -16,8 +16,8 @@ use crate::floating::{
     self, ClickHandler, FloatRegion, Handler, OpenSubmenu, Opens, Side, update_menu,
 };
 use crate::{
-    ActiveTheme, Button, ComponentMeta, ComponentUse, Glass, GlassButton, Icon, IconButton,
-    IconName, LargeButton, Theme, component_meta, initials, motion,
+    ActiveTheme, BarButton, Button, Chip, ComponentMeta, ComponentUse, Glass, GlassButton, Icon,
+    IconButton, IconName, LargeButton, Theme, component_meta, initials, motion,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -948,45 +948,31 @@ pub trait MenuTrigger: IntoElement + 'static {
     fn showing(self, showing: bool) -> Self;
 }
 
-impl MenuTrigger for Button {
-    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        Button::on_click(self, handler)
-    }
+macro_rules! triggers {
+    ($($button:ty),+) => {
+        $(impl MenuTrigger for $button {
+            fn on_click(
+                self,
+                handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+            ) -> Self {
+                <$button>::on_click(self, handler)
+            }
 
-    fn showing(self, showing: bool) -> Self {
-        self.held(showing)
-    }
+            fn showing(self, showing: bool) -> Self {
+                self.held(showing)
+            }
+        })+
+    };
 }
 
-impl MenuTrigger for IconButton {
-    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        IconButton::on_click(self, handler)
-    }
-
-    fn showing(self, showing: bool) -> Self {
-        self.held(showing)
-    }
-}
-
-impl MenuTrigger for LargeButton {
-    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        LargeButton::on_click(self, handler)
-    }
-
-    fn showing(self, showing: bool) -> Self {
-        self.held(showing)
-    }
-}
-
-impl MenuTrigger for GlassButton {
-    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        GlassButton::on_click(self, handler)
-    }
-
-    fn showing(self, showing: bool) -> Self {
-        self.held(showing)
-    }
-}
+triggers!(
+    BarButton,
+    Button,
+    Chip,
+    GlassButton,
+    IconButton,
+    LargeButton
+);
 
 /// A button that opens a menu, centred on it, and closes it again. The button
 /// looks pressed while its menu is open.

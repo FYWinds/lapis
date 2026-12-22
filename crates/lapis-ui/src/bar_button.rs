@@ -5,40 +5,21 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
+    App, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
     Transformation, Window, div, prelude::*, px, size, svg,
 };
-use gpui_base::Easing;
 
+use crate::press::{Manner, Under, manner};
 use crate::{
     ActiveTheme, Badge, BadgeTone, ComponentMeta, ComponentUse, DropdownMenu, FloatRegion,
-    IconName, Menu, MenuTrigger, TipAnchor, component_meta, floating, focus, motion,
+    IconName, Menu, MenuTrigger, component_meta, motion,
 };
 
 static BUTTON: ComponentMeta = component_meta!("BarButton");
 static LIKE: ComponentMeta = component_meta!("LikeButton");
 static QUALITY: ComponentMeta = component_meta!("QualityMark");
 
-/// Does it, and says what it did.
-type Act = Rc<dyn Fn(&mut Window, &mut App) -> Option<SharedString>>;
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
-
-/// Shows `text` while the pointer rests on `target`.
-pub(crate) fn tipped<E: StatefulInteractiveElement + IntoElement + FluentBuilder>(
-    id: ElementId,
-    target: E,
-    text: Option<SharedString>,
-) -> (impl IntoElement + use<E>, Rc<Cell<Bounds<Pixels>>>) {
-    let bounds = Rc::new(Cell::new(Bounds::default()));
-    let at = bounds.clone();
-    let target = target.when_some(text, |target, text| {
-        target.on_hover(move |hovered, window, cx| {
-            floating::hover_tip(&id, at.get(), &text, *hovered, window, cx);
-        })
-    });
-    (floating::measured(target, bounds.clone()), bounds)
-}
 
 enum Face {
     Icon(IconName, Pixels),
@@ -54,17 +35,17 @@ const SECONDS: f32 = 8.;
 
 /// When a button that leaps was last pressed.
 #[derive(Clone)]
-pub struct Leap(Rc<Cell<Option<Instant>>>);
+struct Leap(Rc<Cell<Option<Instant>>>);
 
 impl Leap {
     /// That of the button with this id. Only while drawing.
-    pub fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
+    fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
         let pressed = window.use_keyed_state((id.clone(), "leap"), cx, |_, _| Self(Rc::default()));
         pressed.read(cx).clone()
     }
 
     /// The arrow turns now.
-    pub fn press(&self, window: &mut Window) {
+    fn press(&self, window: &mut Window) {
         self.0.set(Some(Instant::now()));
         window.refresh();
     }
@@ -73,7 +54,7 @@ impl Leap {
 /// Fifteen seconds back, or on: an arrow around the number, which turns a
 /// little when its button is pressed.
 #[derive(IntoElement)]
-pub struct LeapIcon {
+struct LeapIcon {
     back: bool,
     leap: Leap,
     size: Pixels,
@@ -146,6 +127,9 @@ impl RenderOnce for LeapIcon {
     }
 }
 
+/// What the icon of a round button goes by to know the pointer is there.
+const GROUP: &str = "lapis-bar-button";
+
 /// A round button on the player bar. Its icon becomes clearer under the
 /// pointer, and takes the accent colour while what it stands for is on.
 #[derive(IntoElement)]
@@ -154,12 +138,8 @@ pub struct BarButton {
     face: Face,
     size: Pixels,
     color: Option<Hsla>,
-    tooltip: Option<SharedString>,
     on: bool,
-    held: bool,
-    disabled: bool,
-    act: Option<Act>,
-    on_click: Option<ClickHandler>,
+    manner: Manner,
     usage: ComponentUse,
 }
 
@@ -189,20 +169,10 @@ impl BarButton {
             face,
             size: px(32.),
             color: None,
-            tooltip: None,
             on: false,
-            held: false,
-            disabled: false,
-            act: None,
-            on_click: None,
+            manner: Manner::default(),
             usage: ComponentUse::new(&BUTTON),
         }
-    }
-
-    /// One that changes the track: larger and as clear as text.
-    #[track_caller]
-    pub fn skip(id: impl Into<ElementId>, icon: IconName, cx: &App) -> Self {
-        Self::with_face(id, Face::Icon(icon, px(17.))).color(cx.theme().text)
     }
 
     pub fn size(mut self, size: Pixels) -> Self {
@@ -222,19 +192,9 @@ impl BarButton {
         self
     }
 
-    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
-        self.tooltip = Some(text.into());
-        self
-    }
-
     /// What it stands for is on.
     pub fn on(mut self, on: bool) -> Self {
         self.on = on;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
         self
     }
 
@@ -243,41 +203,23 @@ impl BarButton {
         mut self,
         act: impl Fn(&mut Window, &mut App) -> Option<SharedString> + 'static,
     ) -> Self {
-        self.act = Some(Rc::new(act));
-        self
-    }
-}
-
-impl MenuTrigger for BarButton {
-    fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
+        self.manner.act = Some(Rc::new(act));
         self
     }
 
-    fn showing(mut self, showing: bool) -> Self {
-        self.held = showing;
-        self
-    }
+    manner!();
 }
 
 impl RenderOnce for BarButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let leap = match self.face {
-            Face::Leap(..) => Some(Leap::of(&self.id, window, cx)),
-            _ => None,
-        };
-        let focus = focus::focus_of(&self.id, window, cx);
-        let ring = focus::focus_ring(&focus, self.size / 2., window, cx);
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let live = self.manner.is_live();
         let theme = cx.theme();
-        let (hover, pressed, clear) = (theme.hover, theme.pressed, theme.text);
-        let color = if self.on {
-            theme.accent
+        let (hover, pressed, small) = (theme.hover, theme.pressed, theme.text_small);
+        let (color, clear) = if self.on {
+            (theme.accent, theme.accent_hover)
         } else {
-            self.color.unwrap_or(theme.text_on_glass)
+            (self.color.unwrap_or(theme.text_on_glass), theme.text)
         };
-        let clear = if self.on { theme.accent_hover } else { clear };
-        let group: SharedString = format!("{:?}", self.id).into();
-        let live = !self.disabled;
         let face = match self.face {
             Face::Icon(icon, size) => svg()
                 .path(icon.path())
@@ -285,97 +227,49 @@ impl RenderOnce for BarButton {
                 .size(size)
                 .text_color(color)
                 .when(live, |icon| {
-                    icon.group_hover(group.clone(), move |style| style.text_color(clear))
+                    icon.group_hover(GROUP, move |style| style.text_color(clear))
                 })
                 .into_any_element(),
             Face::Leap(back, size) => {
                 let leap = Leap::of(&self.id, window, cx);
                 let icon = LeapIcon::new(back, &leap, size, color);
+                let on_click = self.manner.on_click.take();
+                self.manner.on_click = Some(Rc::new(move |event, window, cx| {
+                    leap.press(window);
+                    if let Some(on_click) = &on_click {
+                        on_click(event, window, cx);
+                    }
+                }));
                 if live {
-                    icon.hovered(group.clone(), clear)
+                    icon.hovered(GROUP.into(), clear)
                 } else {
                     icon
                 }
                 .into_any_element()
             }
             Face::Text(text) => div()
-                .text_size(theme.text_small)
+                .text_size(small)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(text)
                 .into_any_element(),
         };
+        let tooltip = self.manner.tooltip.clone();
         let button = gpui_base::Button::new(self.id.clone())
-            .group(group)
-            .relative()
-            .track_focus(&focus)
-            .key_context(focus::PRESSED)
-            .children(ring)
-            .disabled(self.disabled)
+            .group(GROUP)
             .flex_none()
             .size(self.size)
             .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(self.held, |button| button.bg(pressed))
-            .when(self.disabled, |button| button.opacity(0.35))
-            .when(live, |button| {
-                button
-                    .hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
-            })
+            .when(self.manner.held, |button| button.bg(pressed))
+            .styles(|styles| styles.disabled(|style| style.opacity(0.35)))
+            .when_some(tooltip.clone(), gpui_base::Button::accessibility_label)
             .child(face);
-        let text = self.tooltip.clone().filter(|_| !self.held && live);
-        let id = self.id;
-        let (act, on_click) = (self.act, self.on_click);
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        let (tip_id, tip_at) = (id.clone(), bounds.clone());
-        let button = button
-            .when_some(text, |button, text| {
-                button.on_hover(move |hovered, window, cx| {
-                    floating::hover_tip(&tip_id, tip_at.get(), &text, *hovered, window, cx);
-                })
-            })
-            .when(live && (act.is_some() || on_click.is_some()), |button| {
-                let at = bounds.clone();
-                button.on_click(move |event, window, cx| {
-                    if let Some(leap) = &leap {
-                        leap.press(window);
-                    }
-                    if let Some(on_click) = &on_click {
-                        on_click(event, window, cx);
-                    }
-                    if let Some(said) = act.as_ref().and_then(|act| act(window, cx)) {
-                        floating::flash_tip(&id, at.get(), said, window, cx);
-                    }
-                })
-            });
-        self.usage
-            .text(|| self.tooltip.unwrap_or_default())
-            .tag(floating::measured(button, bounds))
+        let (under, radius) = (Under::new(hover, pressed), self.size / 2.);
+        let button = self
+            .manner
+            .apply(&self.id, button, Some(under), radius, window, cx);
+        self.usage.text(|| tooltip.unwrap_or_default()).tag(button)
     }
-}
-
-const POP: Duration = Duration::from_millis(320);
-
-/// How large the heart is this far into its little jump.
-fn pop(done: f32) -> f32 {
-    let part = |from: f32, to: f32, at: f32| from + (to - from) * Easing::EaseOut.sample(at);
-    if done < 0.5 {
-        part(0.82, 1.16, done * 2.)
-    } else {
-        part(1.16, 1., done * 2. - 1.)
-    }
-}
-
-/// Whether the user likes something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Liking {
-    /// Nobody is signed in: it can only say so.
-    Nobody,
-    No,
-    Yes,
 }
 
 /// The heart. It jumps when it is given.
@@ -384,34 +278,35 @@ pub struct LikeButton {
     id: ElementId,
     /// What it is about. Another one's heart does not jump.
     about: u64,
-    liking: Liking,
+    liked: bool,
     size: Pixels,
     icon_size: Pixels,
     color: Option<Hsla>,
-    anchor: Option<TipAnchor>,
-    act: Act,
+    manner: Manner,
     usage: ComponentUse,
 }
 
 impl LikeButton {
-    /// What `act` returns shows above the button for a moment. Without an
-    /// account it is not called.
+    /// What `act` returns shows above the button for a moment.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
         about: u64,
-        liking: Liking,
+        liked: bool,
         act: impl Fn(&mut Window, &mut App) -> Option<SharedString> + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             about,
-            liking,
+            liked,
             size: px(26.),
             icon_size: px(15.),
             color: None,
-            anchor: None,
-            act: Rc::new(act),
+            manner: Manner {
+                tooltip: Some(if liked { "取消喜欢" } else { "喜欢" }.into()),
+                act: Some(Rc::new(act)),
+                ..Manner::default()
+            },
             usage: ComponentUse::new(&LIKE),
         }
     }
@@ -431,109 +326,57 @@ impl LikeButton {
         self.color = Some(color);
         self
     }
-}
 
-/// Why the heart cannot be given.
-const NOBODY: &str = "登录后才能喜欢";
-
-impl LikeButton {
-    /// Where it is, for whoever says something about it from elsewhere.
-    pub fn anchor(mut self, anchor: &TipAnchor) -> Self {
-        self.anchor = Some(anchor.clone());
-        self
-    }
+    manner!();
 }
 
 impl RenderOnce for LikeButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (about, liked) = (self.about, self.liked);
         let seen = window.use_keyed_state((self.id.clone(), "seen"), cx, |_, _| {
-            (self.about, self.liking, None::<Instant>)
+            (about, liked, None::<Instant>)
         });
         let since = seen.update(cx, |seen, _| {
-            if (seen.0, seen.1) != (self.about, self.liking) {
-                let given = seen.0 == self.about && self.liking == Liking::Yes;
-                *seen = (self.about, self.liking, given.then(Instant::now));
+            if (seen.0, seen.1) != (about, liked) {
+                let given = seen.0 == about && liked;
+                *seen = (about, liked, given.then(Instant::now));
             }
             seen.2
         });
-        let done = since.map_or(1., |since| {
-            motion::since(since, POP, Easing::Linear, window, cx)
-        });
-        let focus = focus::focus_of(&self.id, window, cx);
-        let ring = focus::focus_ring(&focus, self.size / 2., window, cx);
+        let scale = since.map_or(1., |since| motion::pop(since, window, cx));
         let theme = cx.theme();
-        let liked = self.liking == Liking::Yes;
-        let (color, hover) = if liked {
-            (theme.accent, theme.accent_hover)
+        let (icon, color, clear) = if liked {
+            (IconName::HeartFilled, theme.accent, theme.accent_hover)
         } else {
-            (self.color.unwrap_or(theme.text_on_glass), theme.text)
+            let color = self.color.unwrap_or(theme.text_on_glass);
+            (IconName::Heart, color, theme.text)
         };
-        let icon = if liked {
-            IconName::HeartFilled
-        } else {
-            IconName::Heart
-        };
-        let nobody = self.liking == Liking::Nobody;
-        let group: SharedString = format!("{:?}", self.id).into();
         let heart = svg()
             .path(icon.path())
             .flex_none()
             .size(self.icon_size)
             .text_color(color)
-            .when(nobody, |heart| heart.opacity(0.4))
-            .when(!nobody, |heart| {
-                heart.group_hover(group.clone(), move |style| style.text_color(hover))
+            .when(self.manner.is_live(), |heart| {
+                heart.group_hover(GROUP, move |style| style.text_color(clear))
             })
-            .when(done < 1., |heart| {
-                let scale = pop(done);
+            .when(scale != 1., |heart| {
                 heart.with_transformation(Transformation::scale(size(scale, scale)))
             });
-        let (hovered, pressed) = (theme.hover, theme.pressed);
-        let act = self.act;
-        let id = self.id.clone();
         let button = gpui_base::Button::new(self.id.clone())
-            .group(group)
-            .relative()
-            .track_focus(&focus)
-            .key_context(focus::PRESSED)
-            .children(ring)
+            .group(GROUP)
             .flex_none()
             .size(self.size)
             .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(!nobody, |button| {
-                button
-                    .hover(move |style| style.bg(hovered))
-                    .active(move |style| style.bg(pressed))
-            })
+            .when_some(
+                self.manner.tooltip.clone(),
+                gpui_base::Button::accessibility_label,
+            )
             .child(heart);
-        let anchor = self.anchor.unwrap_or_default();
-        let (tip_id, tip_at, at) = (id.clone(), anchor.clone(), anchor.clone());
-        let text: SharedString = match self.liking {
-            Liking::Nobody => NOBODY,
-            Liking::No => "喜欢",
-            Liking::Yes => "取消喜欢",
-        }
-        .into();
-        let button = button
-            .on_hover(move |hovered, window, cx| {
-                floating::hover_tip(&tip_id, tip_at.bounds(), &text, *hovered, window, cx);
-            })
-            .on_click(move |_, window, cx| {
-                let said = if nobody {
-                    Some(NOBODY.into())
-                } else {
-                    act(window, cx)
-                };
-                if let Some(said) = said {
-                    floating::flash_tip(&id, at.bounds(), said, window, cx);
-                }
-            });
-        self.usage
-            .props(|| format!("liked={liked}"))
-            .tag(floating::measured(button, anchor.cell()))
+        let (under, radius) = (Under::new(theme.hover, theme.pressed), self.size / 2.);
+        let button = self
+            .manner
+            .apply(&self.id, button, Some(under), radius, window, cx);
+        self.usage.props(|| format!("liked={liked}")).tag(button)
     }
 }
 
@@ -574,44 +417,38 @@ impl QualityMark {
 struct QualityButton {
     label: SharedString,
     golden: bool,
-    held: bool,
-    on_click: Option<ClickHandler>,
+    manner: Manner,
 }
 
 impl MenuTrigger for QualityButton {
     fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_click = Some(Rc::new(handler));
+        self.manner.on_click = Some(Rc::new(handler));
         self
     }
 
     fn showing(mut self, showing: bool) -> Self {
-        self.held = showing;
+        self.manner.held = showing;
         self
     }
 }
 
 impl RenderOnce for QualityButton {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (tone, ink) = if self.golden {
             (BadgeTone::Gold, theme.gold)
         } else {
             (BadgeTone::Neutral, theme.text_secondary)
         };
-        let hover = ink.opacity(0.1);
-        let mark = div()
-            .id("quality")
+        let (hover, radius) = (ink.opacity(0.1), theme.radius_xs);
+        let mark = gpui_base::Button::new("quality")
             .flex_none()
-            .rounded(theme.radius_xs)
-            .cursor_pointer()
-            .when(self.held, |mark| mark.bg(hover))
-            .hover(move |style| style.bg(hover))
-            .when_some(self.on_click, |mark, on_click| {
-                mark.on_click(move |event, window, cx| on_click(event, window, cx))
-            })
+            .rounded(radius)
+            .when(self.manner.held, |mark| mark.bg(hover))
             .child(Badge::new(self.label).tone(tone));
-        let text = (!self.held).then(|| "音质".into());
-        tipped("quality-tip".into(), mark, text).0
+        let under = Under::new(hover, hover).pointing();
+        self.manner
+            .apply(&"quality".into(), mark, Some(under), radius, window, cx)
     }
 }
 
@@ -622,8 +459,10 @@ impl RenderOnce for QualityMark {
         let trigger = QualityButton {
             label: self.label,
             golden: self.golden,
-            held: false,
-            on_click: None,
+            manner: Manner {
+                tooltip: Some("音质".into()),
+                ..Manner::default()
+            },
         };
         let opened = DropdownMenu::new("quality-menu", trigger, move |window, cx| menu(window, cx));
         let opened = match &self.region {
