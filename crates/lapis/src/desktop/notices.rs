@@ -10,7 +10,7 @@ use std::{
 
 use async_channel::Sender;
 use gpui::{App, AsyncApp, Task};
-use lapis_files::{DownloadId, DownloadsState, Item, JobState};
+use lapis_files::{DownloadId, DownloadsState, Item};
 use lapis_model::Track;
 
 use super::{
@@ -270,8 +270,7 @@ impl Done {
         self.last = Some(DownloadId(newest.map_or(last, |newest| newest.0.max(last))));
         let goes_on = state.stopped.is_none()
             && !state.held
-            && (state.jobs.iter())
-                .any(|job| matches!(job.state, JobState::Waiting | JobState::Running));
+            && (state.jobs.iter()).any(|job| job.state.goes_on());
         (!goes_on && !self.fresh.is_empty()).then(|| std::mem::take(&mut self.fresh))
     }
 }

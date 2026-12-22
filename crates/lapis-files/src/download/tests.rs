@@ -700,6 +700,53 @@ fn a_cancelled_download_goes_on_where_it_was() {
 }
 
 #[test]
+fn what_was_asked_for_again_is_not_taken_back_as_well() {
+    let home = Home::new();
+    home.sell(1);
+    home.service.change(|shop| {
+        shop.stop_at.insert(track(1), 100_000);
+    });
+    let taken_back = |job: JobId| {
+        home.downloads().restore_jobs(vec![job]);
+        // After this it is known what came of it.
+        home.add([]);
+        home.downloads().state().jobs.len()
+    };
+    let first = home.add([1])[0];
+    home.stopped_at(first, 100_000);
+    home.downloads().cancel(vec![first]);
+    home.until("the end", |state| state.jobs.is_empty());
+    let second = home.add([1])[0];
+    assert_eq!(taken_back(first), 1);
+    home.stopped_at(second, 100_000);
+    home.service.change(|shop| shop.stop_at.clear());
+    home.downloads().pause_all();
+    home.downloads().resume_all();
+    home.done(1);
+    assert_eq!(taken_back(first), 0);
+}
+
+#[test]
+fn records_have_the_same_form_as_ever() {
+    use super::hub::Wanted;
+    use crate::queue::Row;
+    let record = serde_json::json!({
+        "item": Item::Song(song(1, "x")),
+        "quality": Quality::ExHigh,
+        "state": "Paused",
+        "place": 3,
+        "size": 100,
+        "md5": null,
+        "part": "part",
+        "done": 50,
+        "last_step": null,
+        "replaces": 7,
+    });
+    let row: Row<Wanted> = serde_json::from_value(record.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&row).unwrap(), record);
+}
+
+#[test]
 fn asking_for_what_stands_goes_on_with_it() {
     let home = Home::new();
     home.sell(1);

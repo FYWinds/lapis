@@ -186,12 +186,12 @@ pub(super) fn prepare(folder: &Path) -> Outcome<PathBuf> {
 async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
     let (old, done) = {
         let mut lists = hub.lists();
-        let row = &mut lists.entry(id).ok_or_else(gone)?.row;
-        match row.part.replace(part.into()).filter(|old| old != part) {
+        let row = &mut lists.queue.entry(id).ok_or_else(gone)?.row;
+        match row.what.part.replace(part.into()).filter(|old| old != part) {
             // Nothing is there before all of it is: this can be stopped, and
             // the copy goes on for a while.
-            Some(old) => (Some(old), std::mem::take(&mut row.done)),
-            None => (None, row.done),
+            Some(old) => (Some(old), std::mem::take(&mut row.what.done)),
+            None => (None, row.what.done),
         }
     };
     if let Some(old) = old {
@@ -209,12 +209,12 @@ async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
             moved
         });
         if moved.await.is_ok()
-            && let Some(entry) = hub.lists().entry(id)
+            && let Some(entry) = hub.lists().queue.entry(id)
         {
-            entry.row.done = done;
+            entry.row.what.done = done;
         }
     }
-    hub.save(id);
+    hub.save(&[id]);
     Ok(())
 }
 
@@ -256,28 +256,28 @@ fn gone() -> Failure {
 }
 
 fn start_over(hub: &Rc<Hub>, id: JobId) {
-    if let Some(entry) = hub.lists().entry(id) {
-        entry.row.done = 0;
+    if let Some(entry) = hub.lists().queue.entry(id) {
+        entry.row.what.done = 0;
     }
-    hub.save(id);
+    hub.save(&[id]);
 }
 
 fn forget_address(hub: &Rc<Hub>, id: JobId) {
-    if let Some(entry) = hub.lists().entry(id) {
-        entry.address = None;
+    if let Some(entry) = hub.lists().queue.entry(id) {
+        entry.now.address = None;
     }
 }
 
 async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
     let (item, quality) = {
         let mut lists = hub.lists();
-        let entry = lists.entry(id).ok_or_else(gone)?;
-        if let Some((download, since)) = &entry.address
+        let entry = lists.queue.entry(id).ok_or_else(gone)?;
+        if let Some((download, since)) = &entry.now.address
             && since.elapsed() + MARGIN < download.media.valid_for
         {
             return Ok(download.clone());
         }
-        (entry.row.item.clone(), entry.row.quality)
+        (entry.row.what.item.clone(), entry.row.what.quality)
     };
     let services = &hub.config;
     let download = match &*item {
@@ -292,8 +292,8 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
         let detail = format!("a file of {} bytes", download.media.size);
         return Err(Failure::new(FailureKind::Service, detail));
     }
-    if let Some(entry) = hub.lists().entry(id) {
-        entry.address = Some((download.clone(), Instant::now()));
+    if let Some(entry) = hub.lists().queue.entry(id) {
+        entry.now.address = Some((download.clone(), Instant::now()));
     }
     Ok(download)
 }
@@ -303,15 +303,15 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
 fn describe(hub: &Rc<Hub>, id: JobId, media: &Media) -> Outcome<u64> {
     let done = {
         let mut lists = hub.lists();
-        let row = &mut lists.entry(id).ok_or_else(gone)?.row;
-        if row.size != media.size || row.md5 != media.md5 {
-            row.done = 0;
+        let row = &mut lists.queue.entry(id).ok_or_else(gone)?.row;
+        if row.size != media.size || row.what.md5 != media.md5 {
+            row.what.done = 0;
         }
         row.size = media.size;
-        row.md5 = media.md5.clone();
-        row.done
+        row.what.md5 = media.md5.clone();
+        row.what.done
     };
-    hub.save(id);
+    hub.save(&[id]);
     hub.show();
     Ok(done)
 }
@@ -332,8 +332,8 @@ impl<T: Into<Failure>> From<T> for Trouble {
 async fn load(hub: &Rc<Hub>, id: JobId, media: &Media, part: &Path) -> Result<(), Trouble> {
     let (mut done, duration) = {
         let mut lists = hub.lists();
-        let row = &lists.entry(id).ok_or_else(gone)?.row;
-        (row.done, row.item.duration())
+        let row = &lists.queue.entry(id).ok_or_else(gone)?.row;
+        (row.what.done, row.what.item.duration())
     };
     let path = part.to_path_buf();
     let opened = unblock(move || {
@@ -388,7 +388,7 @@ async fn load(hub: &Rc<Hub>, id: JobId, media: &Media, part: &Path) -> Result<()
             done += bytes.len() as u64;
             if hub.advance(id, bytes.len() as u64) {
                 file.sync_data()?;
-                hub.save(id);
+                hub.save(&[id]);
             }
             if done == media.size {
                 break Failure::new(FailureKind::Service, "none");
@@ -408,7 +408,7 @@ async fn load(hub: &Rc<Hub>, id: JobId, media: &Media, part: &Path) -> Result<()
         Timer::after(hub.pace.retry * failures).await;
     }
     unblock(move || file.sync_all()).await?;
-    hub.save(id);
+    hub.save(&[id]);
     Ok(())
 }
 
@@ -445,9 +445,9 @@ async fn finish(
     let settings = hub.settings();
     let (item, replaces) = {
         let mut lists = hub.lists();
-        let entry = lists.entry(id).ok_or_else(gone)?;
-        entry.finishing = true;
-        (entry.row.item.clone(), entry.row.replaces)
+        let entry = lists.queue.entry(id).ok_or_else(gone)?;
+        entry.now.finishing = true;
+        (entry.row.what.item.clone(), entry.row.what.replaces)
     };
     let extras = extras(hub, &item).await;
     let lyrics = extras.lyrics.clone();
@@ -460,7 +460,12 @@ async fn finish(
         let (part, ready) = (part.clone(), ready.clone());
         unblock(move || dress(&item, &download, &extras, &part, &ready)).await?
     };
-    let cancelled = |hub: &Rc<Hub>| hub.lists().entry(id).is_none_or(|entry| entry.cancelled);
+    let cancelled = |hub: &Rc<Hub>| {
+        hub.lists()
+            .queue
+            .entry(id)
+            .is_none_or(|entry| entry.now.cancelled)
+    };
     if cancelled(hub) {
         return Err(gone());
     }
@@ -578,10 +583,10 @@ async fn settle(
         // The program may be stopped right after the move. Then this tells that
         // all was done.
         file.path = to.clone().into();
-        if let Some(entry) = hub.lists().entry(id) {
-            entry.row.last_step = Some(file.clone());
+        if let Some(entry) = hub.lists().queue.entry(id) {
+            entry.row.what.last_step = Some(file.clone());
         }
-        hub.save(id);
+        hub.save(&[id]);
         let _ = hub.config.database.flush().await;
         let from = from.to_path_buf();
         match unblock(move || paths::move_new(&from, &to)).await {

@@ -13,8 +13,8 @@ use gpui::{
     SharedString, Task, Window, canvas, div, prelude::*, px,
 };
 use lapis_files::{
-    DownloadsState, Failure, FailureKind, Item, JobId, JobState, Progress, UploadFailureKind,
-    UploadId, UploadState, UploadsState,
+    DownloadsState, Failure, FailureKind, Item, JobId, JobState, Progress, TransferState,
+    UploadFailureKind, UploadId, UploadsState,
 };
 use lapis_model::{Artwork, Song};
 use lapis_ui::format::{self, size, thousands};
@@ -76,6 +76,16 @@ pub enum LineState {
 }
 
 impl LineState {
+    fn of<Kind>(state: &TransferState<Kind>, failed: impl FnOnce(&Failure<Kind>) -> Self) -> Self {
+        match state {
+            TransferState::Waiting => Self::Waiting,
+            TransferState::Running => Self::Running,
+            TransferState::Processing => Self::Processing,
+            TransferState::Paused => Self::Paused,
+            TransferState::Failed(failure) => failed(failure),
+        }
+    }
+
     /// What wants to be seen stands before the rest.
     fn rank(&self) -> u8 {
         match self {
@@ -900,8 +910,7 @@ fn is_about_folder(kind: FailureKind) -> bool {
 
 /// Why no download goes on, and what helps.
 fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
-    let waits =
-        |job: &Arc<lapis_files::Job>| matches!(job.state, JobState::Waiting | JobState::Running);
+    let waits = |job: &Arc<lapis_files::Job>| job.state.goes_on();
     let has_failed = |kind: FailureKind| {
         let failed = |job: &Arc<lapis_files::Job>| matches!(&job.state, JobState::Failed(it) if it.kind == kind);
         state.jobs.iter().any(failed)
@@ -1004,18 +1013,13 @@ impl Carrier for DownloadCarrier {
                 about: about.into(),
                 picture: Some(picture),
                 size,
-                state: match &job.state {
-                    JobState::Waiting => LineState::Waiting,
-                    JobState::Running => LineState::Running,
-                    JobState::Paused => LineState::Paused,
-                    JobState::Failed(failure) => LineState::Failed {
-                        why: download_trouble(failure, &job.item, &state.folder),
-                        can_retry: failure.kind.can_retry(),
-                        // The heading has the same button.
-                        fix: (is_about_folder(failure.kind) && !is_stuck)
-                            .then(|| Fix::new("换个文件夹", choose_folder)),
-                    },
-                },
+                state: LineState::of(&job.state, |failure| LineState::Failed {
+                    why: download_trouble(failure, &job.item, &state.folder),
+                    can_retry: failure.kind.can_retry(),
+                    // The heading has the same button.
+                    fix: (is_about_folder(failure.kind) && !is_stuck)
+                        .then(|| Fix::new("换个文件夹", choose_folder)),
+                }),
             }
         };
         state.jobs.iter().map(line).collect()
@@ -1121,29 +1125,21 @@ impl Carrier for UploadCarrier {
             about: SharedString::default(),
             picture: None,
             size: job.size,
-            state: match &job.state {
-                UploadState::Waiting => LineState::Waiting,
-                UploadState::Running => LineState::Running,
-                UploadState::Processing => LineState::Processing,
-                UploadState::Paused => LineState::Paused,
-                UploadState::Failed(failure) => LineState::Failed {
-                    why: upload_trouble(failure, &job.path),
-                    can_retry: failure.kind.can_retry(),
-                    fix: (failure.kind == UploadFailureKind::DriveFull).then(|| Fix {
-                        label: "腾出空间",
-                        run: self.make_room.clone(),
-                    }),
-                },
-            },
+            state: LineState::of(&job.state, |failure| LineState::Failed {
+                why: upload_trouble(failure, &job.path),
+                can_retry: failure.kind.can_retry(),
+                fix: (failure.kind == UploadFailureKind::DriveFull).then(|| Fix {
+                    label: "腾出空间",
+                    run: self.make_room.clone(),
+                }),
+            }),
         };
         state.jobs.iter().map(line).collect()
     }
 
     fn stuck(&self, cx: &App) -> Option<Stuck> {
         let state = uploads(cx)?;
-        let waits = |job: &Arc<lapis_files::UploadJob>| {
-            matches!(job.state, UploadState::Waiting | UploadState::Running)
-        };
+        let waits = |job: &Arc<lapis_files::UploadJob>| job.state.goes_on();
         if !state.jobs.iter().any(waits) {
             return None;
         }
