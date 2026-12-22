@@ -407,7 +407,8 @@ impl Mini {
             }),
             cx.observe_window_activation(window, |_, window, cx| {
                 super::tell_player(cx);
-                if !window.is_window_active() {
+                // Not what is open in another window, which may be why.
+                if !window.is_window_active() && is_anything_open(window, cx) {
                     close_menu(window, cx);
                 }
             }),
@@ -1033,7 +1034,9 @@ impl Mini {
         if self.went.is_some() {
             return;
         }
-        close_menu(window, cx);
+        if is_anything_open(window, cx) {
+            close_menu(window, cx);
+        }
         self.went = Some(Instant::now());
         super::set_mini_place(None, cx);
         self.going = cx.spawn_in(window, async move |_, cx| {
