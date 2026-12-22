@@ -9,9 +9,9 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{ACCOUNT, AccountReply, membership};
+use super::{ACCOUNT, AccountReply, membership, session::REFRESH_INTERVAL};
 use crate::{
-    client::{Client, REFRESH_INTERVAL},
+    client::Client,
     closed,
     cookies::{self, Jar, VISITOR},
     params::Params,

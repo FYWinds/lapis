@@ -5,7 +5,6 @@ use gpui::{
     App, Context, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window, canvas,
     div, prelude::*, px, relative,
 };
-use lapis_store::Settings;
 use lapis_store::settings::{
     Backdrop, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation, PageStyle, PlayNext,
 };
@@ -15,7 +14,7 @@ use lapis_ui::{
 };
 
 use super::item::{Group, Item, setting};
-use super::parts::{self, Framing, Picture, pick, pictures, quiet_button, segments, switch};
+use super::parts::{self, Framing, Picture, pictures, quiet_button, segments};
 use super::{Shows, art, close};
 use crate::controls;
 use crate::lyrics::family;
@@ -246,19 +245,11 @@ impl Shows for Content {
                 .iter()
                 .map(|&style| Picture::new(style, style_name(style), art::page(style, cx)));
             let choices: Vec<_> = choices.collect();
-            let set = |settings: &mut Settings, style| settings.now_playing.style = style;
-            pictures(
-                "page-style",
-                Framing::Framed,
-                choices,
-                style,
-                set,
-                window,
-                cx,
-            )
+            let field = setting!(now_playing.style);
+            pictures("page-style", Framing::Framed, choices, field, window, cx)
         })
         .words("全屏 背景 封面 分栏")
-        .of([setting!(now_playing.style)]);
+        .of(setting!(now_playing.style));
         let look = quiet_button("see-page", "打开看看", IconName::Maximize, |_, cx| {
             if services(cx).playback.read(cx).track().is_some() {
                 close(cx);
@@ -267,19 +258,15 @@ impl Shows for Content {
         })
         .disabled(services(cx).playback.read(cx).track().is_none());
 
-        let backdrop = now.backdrop;
-        let backdrops = Item::row("page-backdrop", "流动背景", move |_, _| {
-            segments(
-                "page-backdrop",
-                &[(Backdrop::Clouds, "云雾"), (Backdrop::Mesh, "网格")],
-                backdrop,
-                |settings, backdrop| settings.now_playing.backdrop = backdrop,
-            )
-        })
+        let backdrops = Item::segments(
+            "page-backdrop",
+            "流动背景",
+            setting!(now_playing.backdrop),
+            &[(Backdrop::Clouds, "云雾"), (Backdrop::Mesh, "网格")],
+        )
         .hint("只有“歌词为主”后面有")
         .dim(style != PageStyle::Lyrics)
-        .words("全屏 背景 动画")
-        .of([setting!(now_playing.backdrop)]);
+        .words("全屏 背景 动画");
 
         let shown = lyrics.clone();
         let previewed = Item::block("lyrics-preview", "", move |window, cx| {
@@ -287,91 +274,65 @@ impl Shows for Content {
         })
         .flush()
         .silent();
-        let sizes = Item::row("lyric-size", "歌词字号", move |_, _| {
-            segments(
-                "lyric-size",
-                &[
-                    (LyricSize::Small, "小"),
-                    (LyricSize::Medium, "中"),
-                    (LyricSize::Large, "大"),
-                ],
-                lyrics.size,
-                |settings, size| settings.lyrics.size = size,
-            )
-        })
-        .words("大小 字体")
-        .of([setting!(lyrics.size)]);
+        let sizes = Item::segments(
+            "lyric-size",
+            "歌词字号",
+            setting!(lyrics.size),
+            &[
+                (LyricSize::Small, "小"),
+                (LyricSize::Medium, "中"),
+                (LyricSize::Large, "大"),
+            ],
+        )
+        .words("大小 字体");
         let fonts = self.fonts.clone();
-        let fonts = Item::row("lyric-font", "歌词字体", move |_, _| {
-            pick(
-                "lyric-font",
-                140.,
-                fonts
-                    .into_iter()
-                    .map(|font| (font, SelectOption::new(font_name(font)))),
-                &lyrics.font,
-                |settings, font| settings.lyrics.font = font,
-            )
-        })
-        .words("宋体 楷体")
-        .of([setting!(lyrics.font)]);
-        let alignment = Item::row("lyric-alignment", "歌词对齐", move |_, _| {
-            segments(
-                "lyric-alignment",
-                &[
-                    (LyricAlignment::Left, "居左"),
-                    (LyricAlignment::Center, "居中"),
-                    (LyricAlignment::Right, "居右"),
-                ],
-                lyrics.alignment,
-                |settings, alignment| settings.lyrics.alignment = alignment,
-            )
-            .icons([
+        let fonts = fonts
+            .into_iter()
+            .map(|font| (font, SelectOption::new(font_name(font))));
+        let fonts = Item::pick("lyric-font", "歌词字体", setting!(lyrics.font), 140., fonts)
+            .words("宋体 楷体");
+        let alignment = Item::row("lyric-alignment", "歌词对齐", |_, cx| {
+            let choices = [
+                (LyricAlignment::Left, "居左"),
+                (LyricAlignment::Center, "居中"),
+                (LyricAlignment::Right, "居右"),
+            ];
+            segments("lyric-alignment", &choices, setting!(lyrics.alignment), cx).icons([
                 IconName::AlignStart,
                 IconName::AlignCenter,
                 IconName::AlignEnd,
             ])
         })
         .words("居中 左 右")
-        .of([setting!(lyrics.alignment)]);
-        let words = Item::row("lyric-words", "逐字跟唱", move |_, _| {
-            switch("lyric-words", lyrics.word_by_word, |settings, on| {
-                settings.lyrics.word_by_word = on;
-            })
-        })
-        .hint("有逐字歌词时，唱到哪个字亮到哪个字")
-        .words("逐行 卡拉OK")
-        .of([setting!(lyrics.word_by_word)]);
-        let translation = Item::row("lyric-translation", "显示翻译", move |_, _| {
-            switch("lyric-translation", lyrics.translation, |settings, on| {
-                settings.lyrics.translation = on;
-            })
-        })
-        .words("译文 中文")
-        .of([setting!(lyrics.translation)]);
-        let romanization = Item::row("lyric-romanization", "显示音译", move |_, _| {
-            switch("lyric-romanization", lyrics.romanization, |settings, on| {
-                settings.lyrics.romanization = on;
-            })
-        })
-        .words("罗马音 拼音 注音")
-        .of([setting!(lyrics.romanization)]);
+        .of(setting!(lyrics.alignment));
+        let words = Item::switch("lyric-words", "逐字跟唱", setting!(lyrics.word_by_word))
+            .hint("有逐字歌词时，唱到哪个字亮到哪个字")
+            .words("逐行 卡拉OK");
+        let translation = Item::switch(
+            "lyric-translation",
+            "显示翻译",
+            setting!(lyrics.translation),
+        )
+        .words("译文 中文");
+        let romanization = Item::switch(
+            "lyric-romanization",
+            "显示音译",
+            setting!(lyrics.romanization),
+        )
+        .words("罗马音 拼音 注音");
 
         let play_next = settings.playback.play_next;
-        let queue = Item::row("play-next", "下一首播放", move |_, _| {
-            segments(
-                "play-next",
-                &[(PlayNext::Next, "紧接着放"), (PlayNext::Line, "排队放")],
-                play_next,
-                |settings, play_next| settings.playback.play_next = play_next,
-            )
-        })
+        let queue = Item::segments(
+            "play-next",
+            "下一首播放",
+            setting!(playback.play_next),
+            &[(PlayNext::Next, "紧接着放"), (PlayNext::Line, "排队放")],
+        )
         .hint(match play_next {
             PlayNext::Next => "插到正在放的后面，后加的先放",
             PlayNext::Line => "先加的先放，放完再回到原来的列表",
         })
-        .words("队列 插队 排队 加到队列 接下来")
-        .of([setting!(playback.play_next)]);
+        .words("队列 插队 排队 加到队列 接下来");
 
         let (animation, turns, this) = (now.mode_animation, self.turns, cx.weak_entity());
         let animations = Item::block(
@@ -422,7 +383,7 @@ impl Shows for Content {
             },
         )
         .words("图标 动效 随机 循环")
-        .of([setting!(now_playing.mode_animation)]);
+        .of(setting!(now_playing.mode_animation));
 
         vec![
             Group::titled("样式")

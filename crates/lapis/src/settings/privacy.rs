@@ -4,7 +4,7 @@ use gpui::{App, Context, IntoElement, Window, div, prelude::*, px};
 use lapis_ui::{ActiveTheme, Icon, IconName, Toggle};
 
 use super::item::{Group, Item, setting};
-use super::parts::{self, button, switch, value};
+use super::parts::{self, button, value};
 use super::{Question, Shows, ask};
 use crate::engine::Change;
 use crate::search::History;
@@ -70,18 +70,17 @@ fn never(cx: &App) -> impl IntoElement + use<> {
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).privacy.clone();
-        let reports = Item::row("report-plays", "上报播放记录", move |_, _| {
-            switch("report-plays", now.report_plays, |settings, on| {
-                settings.privacy.report_plays = on;
-            })
-        })
+        let reports = Item::switch(
+            "report-plays",
+            "上报播放记录",
+            setting!(privacy.report_plays),
+        )
         .hint(if now.report_plays {
             "你在这里听的歌会记进账号的最近播放"
         } else {
             "在这里听的歌不会进账号的最近播放"
         })
-        .words("历史 听歌 隐私 上传")
-        .of([setting!(privacy.report_plays)]);
+        .words("历史 听歌 隐私 上传");
         let telemetry = Item::row("telemetry", "使用数据和日志", |_, cx| never(cx))
             .hint("lapis 没有做这类上报，所以打不开")
             .words("遥测 统计 埋点 上传 崩溃");
@@ -91,7 +90,7 @@ impl Shows for Content {
         })
         .hint("登录时不用这台电脑的硬件信息。切换会退出登录，要重新扫码")
         .words("设备 ID 指纹 硬件")
-        .of([setting!(privacy.random_device)])
+        .of(setting!(privacy.random_device))
         .undo(|_, cx| switch_device(false, cx));
 
         let history = services(cx).searches.clone();

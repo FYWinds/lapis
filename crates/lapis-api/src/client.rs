@@ -1,26 +1,24 @@
-//! What all requests share: who is signed in, what requests are made up with, and
-//! what happens when the service no longer accepts who is signed in.
+//! What all requests share: who is signed in, and what requests are made up with.
 
 use std::{
     io,
     path::PathBuf,
     ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, SystemTime},
 };
 
 use lapis_device::Identity;
 use lapis_model::{Account, Error, ErrorKind, Membership, Result, SessionEnd, SessionEndCause};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::de::DeserializeOwned;
 use tokio::{
     sync::Mutex as AsyncMutex,
     task::{AbortHandle, block_in_place},
-    time::sleep,
 };
 
 use crate::{
     Config, Upkeep,
-    accounts::Attempt,
+    accounts::{Attempt, SignInWatch},
     cloud::Unfinished,
     cookies::{self, Jar, USER, VISITOR},
     crypto,
@@ -36,19 +34,6 @@ use crate::{
     transport::{Device, Reply, Request, Transport},
     version::Version,
 };
-
-pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
-const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
-
-/// Failed checks in a row that end a sign-in.
-const CHECK_LIMIT: u32 = 3;
-/// How long a sign-in counts as valid after the service said so.
-const CHECK_VALID: Duration = Duration::from_secs(5);
-
-/// Visitor sign-ins the service turned down shortly after each other, before
-/// this process stops asking for new ones.
-const VISITOR_LIMIT: u32 = 4;
-const VISITOR_WINDOW: Duration = Duration::from_secs(60);
 
 /// Times and places that only tests change.
 pub struct Tuning {
@@ -120,12 +105,12 @@ pub struct Client {
     pub uploads: Unfinished,
     pub board: Board,
     pub data_dir: PathBuf,
-    upkeep: Upkeep,
-    pub store: Store,
+    pub upkeep: Upkeep,
+    store: Store,
     state: Mutex<State>,
     /// Held while the sign-in is checked or refreshed: the answer to one would
     /// be about a token the other has just replaced.
-    watch: AsyncMutex<Watch>,
+    pub watch: AsyncMutex<SignInWatch>,
     /// Held while the account's playlists are asked for: many things want to know
     /// them first.
     pub listing: AsyncMutex<()>,
@@ -192,12 +177,25 @@ impl State {
         }
     }
 
+    /// Makes room for another registration of the device.
+    pub fn end_visit(&mut self) {
+        self.saved.cookies.remove(VISITOR);
+        self.epoch.0 += 1;
+    }
+
+    /// Takes the task that refreshes the sign-in, in place of an older one.
+    pub fn refresh_with(&mut self, refresher: AbortHandle) {
+        if let Some(old) = self.refresher.replace(refresher) {
+            old.abort();
+        }
+    }
+
     pub fn is_current(&self, engine: &Engine) -> bool {
         let current = self.engine.as_deref();
         current.is_some_and(|current| ptr::eq(current, engine))
     }
 
-    fn token(&self) -> Option<&str> {
+    pub fn token(&self) -> Option<&str> {
         self.saved.cookies.value(USER, cookies::now())
     }
 
@@ -222,35 +220,11 @@ impl Engine {
     }
 }
 
-#[derive(Deserialize)]
-struct SignInCheck {
-    data: Option<SignInVerdict>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SignInVerdict {
-    action: Option<i64>,
-    title: Option<Arc<str>>,
-    message: Option<Arc<str>>,
-    /// One: the queue is to be emptied as well.
-    follow_action: Option<i64>,
-}
-
 /// For what an answer is worth having without.
 pub fn aside<T>(answer: Result<T>) -> Option<T> {
     answer
         .inspect_err(|error| log::warn!("going on without: {error}"))
         .ok()
-}
-
-/// How often the service said that a sign-in is over.
-#[derive(Default)]
-struct Watch {
-    failures: u32,
-    valid_until: Option<Instant>,
-    visitor_refused: Option<Instant>,
-    visitor_streak: u32,
 }
 
 /// Signs the device in without an account.
@@ -472,151 +446,5 @@ impl Client {
             let _ = self.save();
         }
         Ok(reply)
-    }
-
-    /// The service said that the sign-in of a request is over. `token` is what
-    /// proved it.
-    async fn refused(self: Arc<Self>, epoch: Epoch, token: Option<String>) {
-        let Ok(mut watch) = self.watch.try_lock() else {
-            // Somebody is finding out already; their finding holds for this one.
-            drop(self.watch.lock().await);
-            return;
-        };
-        let (current, signed_in) = {
-            let state = self.state();
-            let current = state.epoch == epoch && state.token() == token.as_deref();
-            (current, state.account().is_some())
-        };
-        if !current {
-            return;
-        }
-        if signed_in {
-            self.check_sign_in(&mut watch, epoch).await;
-        } else {
-            self.replace_visitor(&mut watch).await;
-        }
-    }
-
-    async fn check_sign_in(self: &Arc<Self>, watch: &mut Watch, epoch: Epoch) {
-        if watch
-            .valid_until
-            .is_some_and(|until| Instant::now() < until)
-        {
-            return;
-        }
-        let request = Request::new("/api/middle/account/token/refresh", Params::default());
-        let Ok(reply) = self.send(&self.start().await, &request).await else {
-            return;
-        };
-        if self.state().epoch != epoch {
-            // Somebody else is signed in by now.
-            return;
-        }
-        let verdict = reply
-            .read::<SignInCheck>()
-            .ok()
-            .and_then(|check| check.data)
-            .unwrap_or_default();
-        match verdict.action.filter(|_| reply.code == refusal::OK) {
-            Some(action) => {
-                watch.failures = 0;
-                match action {
-                    1 => watch.valid_until = Some(Instant::now() + CHECK_VALID),
-                    2 => self.end_sign_in(SessionEndCause::Removed, verdict),
-                    _ => {}
-                }
-            }
-            None => {
-                watch.failures += 1;
-                if watch.failures == CHECK_LIMIT {
-                    watch.failures = 0;
-                    self.end_sign_in(SessionEndCause::Unknown, verdict);
-                }
-            }
-        }
-    }
-
-    fn end_sign_in(&self, cause: SessionEndCause, verdict: SignInVerdict) {
-        log::warn!("the service ended the session");
-        // `forget` logs failures; the service has forgotten the session anyway.
-        let _ = self.forget();
-        self.ending.announce(SessionEnd {
-            cause,
-            title: verdict.title,
-            message: verdict.message,
-            clear_queue: verdict.follow_action == Some(1),
-        });
-    }
-
-    async fn replace_visitor(self: &Arc<Self>, watch: &mut Watch) {
-        if watch.visitor_streak >= VISITOR_LIMIT {
-            return;
-        }
-        let soon = watch
-            .visitor_refused
-            .replace(Instant::now())
-            .is_some_and(|last| last.elapsed() < VISITOR_WINDOW);
-        watch.visitor_streak = if soon { watch.visitor_streak + 1 } else { 1 };
-        if watch.visitor_streak >= VISITOR_LIMIT {
-            return;
-        }
-        {
-            let mut state = self.state();
-            state.saved.cookies.remove(VISITOR);
-            state.epoch.0 += 1;
-        }
-        if let Err(error) = self.prepare().await {
-            log::warn!("the device was not registered again: {error}");
-        }
-    }
-
-    /// Ends the sign-in on this side.
-    pub fn forget(&self) -> io::Result<()> {
-        {
-            let mut state = self.state();
-            if state.saved.account.is_none() && state.token().is_none() {
-                state.attempt = None;
-                return Ok(());
-            }
-            state.end_sign_in();
-        }
-        self.save()
-    }
-
-    /// Exchanges the sign-in for a new one every now and then.
-    pub fn keep_signed_in(self: &Arc<Self>, first: Duration) {
-        if !self.upkeep.refresh {
-            return;
-        }
-        let client = self.clone();
-        let task = tokio::spawn(async move {
-            let mut wait = first;
-            loop {
-                sleep(wait + client.tuning.refresh_delay).await;
-                if client.state().account().is_none() {
-                    return;
-                }
-                wait = match client.refresh_sign_in().await {
-                    Ok(()) => REFRESH_INTERVAL,
-                    Err(error) => {
-                        log::error!("the sign-in was not refreshed: {error}");
-                        REFRESH_RETRY
-                    }
-                };
-            }
-        });
-        let old = self.state().refresher.replace(task.abort_handle());
-        if let Some(old) = old {
-            old.abort();
-        }
-    }
-
-    async fn refresh_sign_in(self: &Arc<Self>) -> Result<()> {
-        let _watch = self.watch.lock().await;
-        // Once only: whether the old token is still good after an answer that
-        // was lost, nobody knows.
-        let request = Request::new("/api/login/token/refresh", Params::default()).once();
-        let reply = self.send(&self.start().await, &request).await?;
-        reply.accept().map(drop)
     }
 }

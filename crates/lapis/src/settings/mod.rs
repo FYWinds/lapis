@@ -1037,7 +1037,7 @@ impl SettingsLayer {
             None => parts::change(cx, |now| {
                 let usual = Settings::default();
                 for setting in &settings {
-                    (setting.copy)(&usual, now);
+                    setting.copy(&usual, now);
                 }
             }),
         });
@@ -1175,14 +1175,14 @@ impl SettingsLayer {
 /// Settings that were put back to the beginning, and what they were.
 struct PutBack {
     before: Arc<Settings>,
-    settings: Vec<item::Setting>,
+    settings: Vec<Rc<dyn item::Setting>>,
 }
 
 impl PutBack {
     fn take_from(&self, from: &Settings, cx: &App) {
         parts::change(cx, |settings| {
             for setting in &self.settings {
-                (setting.copy)(from, settings);
+                setting.copy(from, settings);
             }
         });
     }

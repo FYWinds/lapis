@@ -15,7 +15,7 @@ use lapis_ui::format::size;
 use lapis_ui::{ActiveTheme, Button, Icon, IconName, SelectOption, Toast, toast};
 
 use super::item::{Group, Item, setting};
-use super::parts::{self, busy, button, pick, switch, value};
+use super::parts::{self, busy, button, value};
 use super::{Question, Shows, ask, is_open};
 use crate::engine::Cached;
 use crate::outside;
@@ -190,7 +190,7 @@ impl Content {
         .hint(shown)
         .bad(self.refused.clone())
         .words("位置 路径 文件夹 目录")
-        .of([setting!(downloads.folder)])
+        .of(setting!(downloads.folder))
     }
 
     /// The files that are not in the folder: on their way there, or left where
@@ -510,76 +510,48 @@ impl Shows for Content {
         })
         .words("磁盘 空间 大小");
 
-        let names = Item::row("file-name", "文件名", move |_, _| {
-            let choices = [
-                (FileName::ArtistTitle, "歌手 - 歌名"),
-                (FileName::TitleArtist, "歌名 - 歌手"),
-                (FileName::Title, "歌名"),
-                (FileName::NumberTitle, "序号 歌名"),
-            ];
-            pick(
-                "file-name",
-                150.,
-                choices.map(|(name, label)| (name, SelectOption::new(label))),
-                &now.file_name,
-                |settings, name| settings.downloads.file_name = name,
-            )
-        })
-        .hint(example(&now))
-        .words("命名 重命名 歌手 序号")
-        .of([setting!(downloads.file_name)]);
-        let subfolders = Item::row("subfolders", "分文件夹", move |_, _| {
-            let choices = [
-                (Subfolders::None, "放在一起"),
-                (Subfolders::Artist, "按歌手"),
-                (Subfolders::ArtistAlbum, "按歌手和专辑"),
-            ];
-            pick(
-                "subfolders",
-                150.,
-                choices.map(|(way, label)| (way, SelectOption::new(label))),
-                &now.subfolders,
-                |settings, way| settings.downloads.subfolders = way,
-            )
-        })
-        .hint("文件名和文件夹只管以后下载的")
-        .words("目录 整理 专辑")
-        .of([setting!(downloads.subfolders)]);
-        let at_once = Item::row("at-once", "同时下载", move |_, _| {
-            pick(
-                "at-once",
-                100.,
-                [1, 2, 3, 5].map(|count| (count, SelectOption::new(format!("{count} 首")))),
-                &now.at_once,
-                |settings, count| settings.downloads.at_once = count,
-            )
-        })
-        .words("数量 并行")
-        .of([setting!(downloads.at_once)]);
-        let lyrics = Item::row("download-lyrics", "一起保存歌词", move |_, _| {
-            switch("download-lyrics", now.lyrics, |settings, on| {
-                settings.downloads.lyrics = on;
-            })
-        })
-        .words("lrc 歌词文件")
-        .of([setting!(downloads.lyrics)]);
+        let choices = [
+            (FileName::ArtistTitle, "歌手 - 歌名"),
+            (FileName::TitleArtist, "歌名 - 歌手"),
+            (FileName::Title, "歌名"),
+            (FileName::NumberTitle, "序号 歌名"),
+        ];
+        let choices = choices.map(|(name, label)| (name, SelectOption::new(label)));
+        let field = setting!(downloads.file_name);
+        let names = Item::pick("file-name", "文件名", field, 150., choices)
+            .hint(example(&now))
+            .words("命名 重命名 歌手 序号");
+        let choices = [
+            (Subfolders::None, "放在一起"),
+            (Subfolders::Artist, "按歌手"),
+            (Subfolders::ArtistAlbum, "按歌手和专辑"),
+        ];
+        let choices = choices.map(|(way, label)| (way, SelectOption::new(label)));
+        let field = setting!(downloads.subfolders);
+        let subfolders = Item::pick("subfolders", "分文件夹", field, 150., choices)
+            .hint("文件名和文件夹只管以后下载的")
+            .words("目录 整理 专辑");
+        let choices = [1, 2, 3, 5].map(|count| (count, SelectOption::new(format!("{count} 首"))));
+        let field = setting!(downloads.at_once);
+        let at_once = Item::pick("at-once", "同时下载", field, 100., choices).words("数量 并行");
+        let lyrics = Item::switch(
+            "download-lyrics",
+            "一起保存歌词",
+            setting!(downloads.lyrics),
+        )
+        .words("lrc 歌词文件");
 
-        let limit = settings.cache.limit_gb;
-        let most = Item::row("cache-limit", "最多占用", move |_, _| {
-            let choices = [1, 2, 5, 10, 0].map(|limit| {
-                let label = match limit {
-                    0 => "不限".to_owned(),
-                    limit => format!("{limit} GB"),
-                };
-                (limit, SelectOption::new(label))
-            });
-            pick("cache-limit", 100., choices, &limit, |settings, limit| {
-                settings.cache.limit_gb = limit;
-            })
-        })
-        .hint("满了先删最久没听的")
-        .words("缓存 上限 大小")
-        .of([setting!(cache.limit_gb)]);
+        let choices = [1, 2, 5, 10, 0].map(|limit| {
+            let label = match limit {
+                0 => "不限".to_owned(),
+                limit => format!("{limit} GB"),
+            };
+            (limit, SelectOption::new(label))
+        });
+        let field = setting!(cache.limit_gb);
+        let most = Item::pick("cache-limit", "最多占用", field, 100., choices)
+            .hint("满了先删最久没听的")
+            .words("缓存 上限 大小");
         let (is_clearing, stayed) = (self.is_clearing, self.stayed);
         let this = cx.weak_entity();
         let clean = Item::row("clear-cache", "清理缓存", move |_, cx| {
