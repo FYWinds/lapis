@@ -1768,10 +1768,6 @@ fn some_episodes(
     window: &mut Window,
     cx: &mut App,
 ) -> Drawn {
-    let picture = |episode: &Episode| match &episode.artwork {
-        Artwork::None => episode.podcast.artwork.clone(),
-        artwork => artwork.clone(),
-    };
     let playing = (group.episodes.iter()).find_map(|it| listened::is_playing(it.id, cx));
     if frame.size == Size::Small {
         let first = &group.episodes[0];
@@ -1786,7 +1782,7 @@ fn some_episodes(
             cx,
         );
         let small = Small {
-            artwork: (picture(first), first.podcast.id.0),
+            artwork: (episodes::picture(first).clone(), first.podcast.id.0),
             open: Some(Route::Episode(first.id)),
             name: first.title.clone().into(),
             to: Some(Route::Episode(first.id)),
@@ -1802,7 +1798,7 @@ fn some_episodes(
             let episode = &group.episodes[at];
             let pressed = group.clone();
             let go = Go {
-                cover: episodes::art(&picture(episode), go_cover(frame), window, cx),
+                cover: episodes::art(episodes::picture(episode), go_cover(frame), window, cx),
                 title: episode.title.clone().into(),
                 note: episodes::of_podcast(episode).into(),
                 part: 0.,
