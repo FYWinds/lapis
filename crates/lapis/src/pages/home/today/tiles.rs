@@ -34,8 +34,7 @@ use crate::services::services;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{
-    account, artwork, days, episodes, listened, login, navigator, roaming, song_actions,
-    song_marks, words,
+    account, artwork, days, episodes, login, navigator, roaming, song_actions, song_marks, words,
 };
 
 /// Shows what only shows under the pointer.
@@ -1782,7 +1781,7 @@ fn some_episodes(
     window: &mut Window,
     cx: &mut App,
 ) -> Drawn {
-    let playing = (group.episodes.iter()).find_map(|it| listened::is_playing(it.id, cx));
+    let playing = (group.episodes.iter()).find_map(|it| episodes::playing(it.id, cx));
     if frame.size == Size::Small {
         let first = &group.episodes[0];
         let pressed = group.clone();
@@ -1790,7 +1789,7 @@ fn some_episodes(
             0,
             0.,
             32.,
-            listened::is_playing(first.id, cx),
+            episodes::playing(first.id, cx),
             "播放",
             move |cx| pressed.toggle(0, cx),
             cx,
@@ -1816,7 +1815,7 @@ fn some_episodes(
                 title: episode.title.clone().into(),
                 note: episodes::of_podcast(episode).into(),
                 part: 0.,
-                playing: listened::is_playing(episode.id, cx),
+                playing: episodes::playing(episode.id, cx),
                 tip: "播放",
                 is_away: false,
                 act: Rc::new(move |cx| pressed.toggle(at, cx)),

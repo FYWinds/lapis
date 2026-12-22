@@ -96,9 +96,7 @@ fn is_moving(state: &PlayState) -> bool {
 
 /// Roaming came to the last song there was, and to no other.
 fn no_next(error: &Error, again: fn(&Player)) -> Toast {
-    Toast::new("下一首没能加载出来")
-        .description(words::trouble(error))
-        .tone(ToastTone::Error)
+    words::failed("下一首没能加载出来", error)
         .action("重试", move |_, cx| again(services(cx).engine.player()))
 }
 
@@ -525,20 +523,24 @@ impl Playback {
         is_moving(&self.snapshot.state)
     }
 
-    /// Whether the queue was started from this list.
-    pub fn is_from(&self, origin: Origin) -> bool {
-        let source = self.snapshot.queue.source();
-        source.is_some_and(|source| source.origin == origin)
+    /// Whether this is what plays, and `true` while it is not paused.
+    pub fn plays(&self, track: Track) -> Option<bool> {
+        (self.track() == Some(track)).then(|| self.is_playing())
     }
 
-    /// The same for one of several that are from the same place, like what was
-    /// found for some words.
-    pub fn is_from_list(&self, list: &Source) -> bool {
-        let source = self.snapshot.queue.source();
-        source.is_some_and(|source| {
-            let is_told_apart = matches!(list.origin, Origin::Search | Origin::Other);
-            source.origin == list.origin && (!is_told_apart || source.name == list.name)
-        })
+    /// The same for anything that comes from there.
+    pub fn plays_from(&self, origin: Origin) -> Option<bool> {
+        let source = self.snapshot.queue.source()?;
+        (source.origin == origin).then(|| self.is_playing())
+    }
+
+    /// The same for a list. What was searched for, for example, is only
+    /// told apart by its name.
+    pub fn plays_list(&self, list: &Source) -> Option<bool> {
+        let is_told_apart = matches!(list.origin, Origin::Search | Origin::Other);
+        let source = self.snapshot.queue.source()?;
+        self.plays_from(list.origin)
+            .filter(|_| !is_told_apart || source.name == list.name)
     }
 
     /// At this moment.

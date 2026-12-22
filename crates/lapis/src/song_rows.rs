@@ -50,10 +50,7 @@ impl Group {
     /// Whether what plays was started from it, and `true` while that is not
     /// paused.
     pub fn playing(&self, cx: &App) -> Option<bool> {
-        let playback = services(cx).playback.read(cx);
-        let source = playback.snapshot().queue.source()?;
-        (source.origin == self.source.origin && source.name == self.source.name)
-            .then(|| playback.is_playing())
+        services(cx).playback.read(cx).plays_list(&self.source)
     }
 
     /// Plays it from its beginning, or pauses what plays from it.
@@ -113,9 +110,7 @@ impl Group {
             window,
             cx,
         );
-        let playback = services(cx).playback.read(cx);
-        let is_current = playback.track() == Some(*track);
-        let playing = is_current.then(|| playback.is_playing());
+        let playing = services(cx).playback.read(cx).plays(*track);
         let blocked = match song.access.play {
             Playability::Blocked(why) => Some(words::blocked(why).into()),
             Playability::Playable => None,

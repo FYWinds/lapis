@@ -139,7 +139,11 @@ impl PartPage {
     }
 
     fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(Origin::LocalPart(self.part), cx) == Some(true)
+        services(cx)
+            .playback
+            .read(cx)
+            .plays_from(Origin::LocalPart(self.part))
+            == Some(true)
     }
 
     fn play_all(&self, cx: &mut Context<Self>) {

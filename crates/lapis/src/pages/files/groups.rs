@@ -91,16 +91,10 @@ fn candidates(songs: &[Arc<LocalSong>], cx: &mut App) -> Vec<Candidate> {
     entries.iter().filter_map(candidate).collect()
 }
 
-/// Whether what plays is from this list, and `true` while it is not paused.
-pub fn playing(list: Origin, cx: &App) -> Option<bool> {
-    let playback = services(cx).playback.read(cx);
-    playback.is_from(list).then(|| playback.is_playing())
-}
-
 /// Plays them, or pauses and goes on if they are what plays.
 pub fn toggle(songs: &[Arc<LocalSong>], source: Source, cx: &mut App) {
     let playback = services(cx).playback.clone();
-    if playback.read(cx).is_from(source.origin) {
+    if playback.read(cx).plays_from(source.origin).is_some() {
         return playback.read(cx).toggle(cx);
     }
     play_anew(songs, source, false, cx);
@@ -207,7 +201,7 @@ pub fn card(
     Card::new(("group", key_of(&group.key)), shape, width, title)
         .cover(cover)
         .details(details)
-        .playing(playing(source.origin, cx))
+        .playing(services(cx).playback.read(cx).plays_from(source.origin))
         .on_open(move |_, _, cx| navigator::go(Route::LocalPart(part), cx))
         .on_play(move |_, _, cx| toggle(&songs, source.clone(), cx))
         .menu(move |_, cx| menu(kind, &group, cx))
@@ -275,7 +269,12 @@ mod tests {
                 playback.play_list(list, None, part_source(one, &"Best of".into()), cx);
             });
         });
-        let playing = |part, cx: &App| playing(Origin::LocalPart(part), cx);
+        let playing = |part, cx: &App| {
+            services(cx)
+                .playback
+                .read(cx)
+                .plays_from(Origin::LocalPart(part))
+        };
         made_up::until(cx, "the song", |cx| playing(one, cx) == Some(true));
         assert_eq!(cx.read(|cx| playing(other, cx)), None);
     }

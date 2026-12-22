@@ -1035,13 +1035,13 @@ impl SongList {
     /// Whether what plays is from it, and is not paused.
     pub fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
-        playback.is_from_list(&self.spec.source) && playback.is_playing()
+        playback.plays_list(&self.spec.source) == Some(true)
     }
 
     /// Plays the list as a whole, or goes on with it.
     pub fn play_all(&self, cx: &mut App) {
         let playback = services(cx).playback.read(cx);
-        if playback.is_from_list(&self.spec.source) && playback.track().is_some() {
+        if playback.plays_list(&self.spec.source).is_some() && playback.track().is_some() {
             playback.toggle(cx);
         } else {
             self.start(self.playable(), None, cx);
