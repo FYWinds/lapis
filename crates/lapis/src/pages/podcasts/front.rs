@@ -33,6 +33,7 @@ use crate::shell::navigator::{Headline, Page};
 use crate::shell::route::{CategoryNumber, Route};
 use crate::shell::{account, navigator};
 use crate::song_list::Start;
+use crate::text::{common, podcasts};
 use crate::things::cards;
 use crate::things::episodes::{self, Group};
 
@@ -105,7 +106,7 @@ impl FrontPage {
             });
             cx.observe(&updates, |this, updates, cx| {
                 let news = updates.read(cx).value();
-                this.news = news.and_then(|news| group("订阅的更新", &news.items));
+                this.news = news.and_then(|news| group(podcasts::updates(), &news.items));
                 cx.notify();
             })
             .detach();
@@ -117,7 +118,10 @@ impl FrontPage {
                 Some(Some(HomeSection {
                     content: HomeContent::Episodes(episodes),
                     ..
-                })) => group("为你推荐", &episodes[..episodes.len().min(PICKS)]),
+                })) => {
+                    let most = episodes.len().min(PICKS);
+                    group(podcasts::suggested(), &episodes[..most])
+                }
                 _ => None,
             };
             cx.notify();
@@ -129,7 +133,7 @@ impl FrontPage {
                 Some(Some(HomeSection {
                     content: HomeContent::Episodes(episodes),
                     ..
-                })) => group("聊音乐的节目", episodes),
+                })) => group(podcasts::about_music(), episodes),
                 _ => None,
             };
             cx.notify();
@@ -147,7 +151,7 @@ impl FrontPage {
         let top_episodes = cx.new(parts::top_episodes);
         cx.observe(&top_episodes, |this, all, cx| {
             let all = all.read(cx).value();
-            this.hottest = all.and_then(|all| group("今日最热", all));
+            this.hottest = all.and_then(|all| group(podcasts::hottest(), all));
             cx.notify();
         })
         .detach();
@@ -197,7 +201,10 @@ impl FrontPage {
         let Heard::Further { episode, .. } = heard else {
             let going = services(cx).listened.read(cx).unfinished(cx);
             let going = going.filter(|going| !going.is_empty());
-            self.going = going.map(|going| Group::new(going, episodes::mixed("接着听")));
+            self.going = going.map(|going| {
+                let source = episodes::mixed(podcasts::unfinished());
+                Group::new(going, source)
+            });
             return cx.notify();
         };
         let shows = |group: &Option<Group>, most: usize| {
@@ -238,7 +245,7 @@ impl FrontPage {
             this.another = None;
             let picks = picks.read(cx);
             if picks.load().error().is_none() && picks.value() == before.as_ref() {
-                toast(cx, Toast::new("没有更多了"));
+                toast(cx, Toast::new(common::no_more()));
             }
         });
         self.another = Some(waiting);
@@ -290,9 +297,9 @@ impl FrontPage {
         let playing = episodes::playing(id, cx);
         let heard = services(cx).listened.read(cx).mark(id, cx);
         let (icon, label) = if playing == Some(true) {
-            (IconName::PauseFilled, "暂停")
+            (IconName::PauseFilled, common::pause())
         } else {
-            (IconName::PlayFilled, "接着听")
+            (IconName::PlayFilled, podcasts::resume())
         };
         let (play, for_menu) = (group.clone(), group.clone());
         let (finished, for_page) = (episode.clone(), episode.clone());
@@ -302,7 +309,7 @@ impl FrontPage {
             .min_width(px(89.))
             .on_click(move |_, _, cx| play.play(0, cx));
         let done = IconButton::new("finish", IconName::Check)
-            .tooltip("标成听完")
+            .tooltip(podcasts::mark_heard())
             .on_click(move |_, _, cx| episodes::finish(&finished, cx));
         let theme = cx.theme();
         let hover = theme.ink(0.07);
@@ -372,18 +379,19 @@ impl FrontPage {
             Some(line.into_any_element())
         };
         let Some(updates) = self.updates.clone() else {
+            let sign_in = Button::new("login", common::sign_in());
             return line(
-                Message::new(IconName::Podcast, "登录后，订阅的更新会出现在这里")
-                    .action(Button::new("login", "登录").on_click(|_, _, cx| login::open(cx))),
+                Message::new(IconName::Podcast, podcasts::sign_in_hint())
+                    .action(sign_in.on_click(|_, _, cx| login::open(cx))),
             );
         };
         if self.subscribed.as_ref().is_some_and(Vec::is_empty) {
-            let nothing = Message::new(IconName::Podcast, "还没有订阅播客");
-            return line(nothing.text("订阅以后，新的一期会出现在这里"));
+            let nothing = Message::new(IconName::Podcast, podcasts::none_subscribed());
+            return line(nothing.text(podcasts::none_subscribed_hint()));
         }
         if self.news.is_none() && updates.read(cx).value().is_some() {
-            let nothing = Message::new(IconName::Podcast, "订阅的播客最近没有更新");
-            return line(nothing.text("有新的一期时会出现在这里"));
+            let nothing = Message::new(IconName::Podcast, podcasts::no_updates());
+            return line(nothing.text(podcasts::new_come_here()));
         }
         let columns = if page_width(window, cx) > px(NARROW) {
             2
@@ -410,11 +418,11 @@ impl FrontPage {
             let rows = (0..NEWS).map(|at| EpisodeRow::loading(at).into_any_element());
             grid(rows.collect())
         };
-        let title = "订阅的更新";
+        let title = podcasts::updates();
         let section =
             Self::stand(&updates, body, cx).draw("updates", title, title, loading, window, cx)?;
         let section = if has_more {
-            section.more("查看全部", |_, cx| {
+            section.more(common::see_all(), |_, cx| {
                 navigator::go(Route::PodcastUpdates, cx)
             })
         } else {
@@ -448,16 +456,24 @@ impl FrontPage {
             };
             Shelf::new("suggested", 7, build).into_any_element()
         };
-        let (id, title) = ("suggestions", "为你推荐");
+        let (id, title, name) = (
+            "suggestions",
+            podcasts::suggested(),
+            podcasts::suggested_what(),
+        );
         let section =
-            Self::stand(&self.picks, body, cx).draw(id, title, "推荐", loading, window, cx)?;
+            Self::stand(&self.picks, body, cx).draw(id, title, name, loading, window, cx)?;
         if !has_more {
             return Some(section);
         }
         let page = cx.entity();
-        Some(section.act(IconName::RefreshCw, "换一批", move |_, cx| {
-            page.update(cx, |page, cx| page.another_batch(cx));
-        }))
+        Some(section.act(
+            IconName::RefreshCw,
+            common::another_batch(),
+            move |_, cx| {
+                page.update(cx, |page, cx| page.another_batch(cx));
+            },
+        ))
     }
 
     fn music(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
@@ -497,7 +513,7 @@ impl FrontPage {
         });
         let loading =
             |_: &mut Window, _: &mut App| shelf(4 * STACK, |at, _, _| EpisodeRow::loading(at));
-        let title = "聊音乐的节目";
+        let title = podcasts::about_music();
         Self::stand(&self.music, body, cx).draw("music", title, title, loading, window, cx)
     }
 
@@ -532,7 +548,7 @@ impl FrontPage {
             };
             grid((0..16).map(tile).collect())
         };
-        let title = "分类";
+        let title = podcasts::categories();
         Self::stand(&self.categories, body, cx).draw(
             "categories",
             title,
@@ -569,14 +585,14 @@ impl FrontPage {
         });
         let halves = [
             self.half(
-                "高分必听",
+                podcasts::best(),
                 Route::PodcastChart,
                 &self.top_podcasts,
                 podcasts,
                 cx,
             ),
             self.half(
-                "今日最热",
+                podcasts::hottest(),
                 Route::EpisodeChart,
                 &self.top_episodes,
                 hottest,
@@ -597,7 +613,7 @@ impl FrontPage {
             .grid_cols(columns)
             .gap(px(20.))
             .children(halves.into_iter().flatten());
-        let charts = Section::new("charts", "榜单").more("查看全部", |_, cx| {
+        let charts = Section::new("charts", podcasts::charts()).more(common::see_all(), |_, cx| {
             navigator::go(Route::PodcastChart, cx)
         });
         Some(charts.child(halves))
@@ -683,11 +699,11 @@ impl FrontPage {
             || self.categories.read(cx).value().is_none()
             || self.top_podcasts.read(cx).value().is_none();
         missing.then(|| {
-            let message = Message::new(IconName::WifiOff, "没有网络")
-                .text("推荐和榜单要连上网才有，下载好的节目照常能听")
+            let message = Message::new(IconName::WifiOff, common::no_network())
+                .text(podcasts::offline_hint())
                 .line()
                 .action(
-                    Button::new("again", "重试")
+                    Button::new("again", common::retry())
                         .icon(IconName::RotateCw)
                         .on_click(cx.listener(|this, _, _, cx| this.again(cx))),
                 );
@@ -719,16 +735,14 @@ impl FrontPage {
 
 /// The songs heard in it, in a few words.
 fn songs_in(episode: &Episode) -> Option<String> {
-    let songs = &episode.songs;
-    let names: Vec<_> = (songs.iter().take(2))
-        .map(|song| format!("《{}》", song.title))
-        .collect();
-    let names = names.join("、");
-    match songs.len() {
-        0 => None,
-        1 | 2 => Some(names),
-        count => Some(format!("{names}等 {count} 首歌")),
-    }
+    Some(match &episode.songs[..] {
+        [] => return None,
+        [song] => podcasts::one_song(&song.title),
+        [first, second] => podcasts::two_songs(&first.title, &second.title),
+        [first, second, ..] => {
+            podcasts::many_songs(&first.title, &second.title, episode.songs.len())
+        }
+    })
 }
 
 fn main_card(height: Pixels, cx: &App) -> gpui::Div {
@@ -841,7 +855,7 @@ fn tile(category: &PodcastCategory, window: &mut Window, cx: &mut App) -> Option
                 .truncate()
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
-                .child(parts.join("、")),
+                .child(parts.join(podcasts::between_parts())),
         );
     let tile = div()
         .id(id)
@@ -876,7 +890,7 @@ impl Page for FrontPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: "播客".into(),
+            title: podcasts::title().into(),
             cover: CoverArt::Sign(IconName::Podcast),
             playing: false,
             play: None,
@@ -887,7 +901,7 @@ impl Page for FrontPage {
 impl Render for FrontPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = PageFrame::new("podcasts", &self.scroll)
-            .child(ListHeader::new("header", &self.scroll, "播客"))
+            .child(ListHeader::new("header", &self.scroll, podcasts::title()))
             .children(self.resume(window, cx))
             .children(self.news(window, cx))
             .children(self.offline(cx))

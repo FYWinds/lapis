@@ -32,12 +32,12 @@ use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, Group, Headed, ListSpec};
+use crate::text;
 use crate::things::Thing;
 use crate::things::{cards, episodes, song_marks};
 
 static META: ComponentMeta = component_meta!("RecentPage");
 
-const TITLE: &str = "最近播放";
 const PENDING: usize = 14;
 /// So many days with today are the last week.
 const WEEK: i32 = 7;
@@ -50,12 +50,14 @@ enum Tab {
     Podcasts,
 }
 
-const TABS: [(Tab, &str); 4] = [
-    (Tab::Songs, "歌曲"),
-    (Tab::Playlists, "歌单"),
-    (Tab::Albums, "专辑"),
-    (Tab::Podcasts, "播客"),
-];
+fn tabs() -> [(Tab, &'static str); 4] {
+    [
+        (Tab::Songs, text::recent::songs()),
+        (Tab::Playlists, text::recent::playlists()),
+        (Tab::Albums, text::recent::albums()),
+        (Tab::Podcasts, text::recent::podcasts()),
+    ]
+}
 
 /// How far back one looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,13 +67,24 @@ enum Range {
     Week,
 }
 
-const RANGES: [(Range, &str); 3] = [
-    (Range::All, "全部时间"),
-    (Range::Today, "今天"),
-    (Range::Week, "最近一周"),
-];
+const RANGES: [Range; 3] = [Range::All, Range::Today, Range::Week];
 
-const DAYS: [&str; 4] = ["今天", "昨天", "最近一周", "更早"];
+impl Range {
+    fn name(self) -> &'static str {
+        match self {
+            Self::All => text::recent::all_time(),
+            Self::Today => text::recent::today(),
+            Self::Week => text::recent::last_week(),
+        }
+    }
+}
+
+const DAYS: [fn() -> &'static str; 4] = [
+    text::recent::today,
+    text::recent::yesterday,
+    text::recent::last_week,
+    text::recent::earlier,
+];
 
 /// Which of these days something was on.
 fn day(at: i64, calendar: &Calendar) -> u32 {
@@ -103,7 +116,7 @@ pub struct RecentPage {
 fn source() -> Source {
     Source {
         origin: Origin::Recent,
-        name: TITLE.into(),
+        name: text::recent::title().into(),
         scene: Scene::Elsewhere,
     }
 }
@@ -111,7 +124,7 @@ fn source() -> Source {
 /// What stands before the rows of a day.
 fn heading(group: Group, _: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
-    let name = DAYS.get(group.group as usize).copied().unwrap_or_default();
+    let name = DAYS.get(group.group as usize).map_or("", |name| name());
     div()
         .size_full()
         .pb(px(8.))
@@ -138,7 +151,7 @@ fn spec() -> ListSpec {
 
 /// Where the user can have what is played here be noted.
 fn to_reporting() -> Button {
-    Button::new("report-setting", "去设置里打开")
+    Button::new("report-setting", text::recent::to_setting())
         .on_click(|_, _, cx| settings::open_at(settings::Section::Privacy, "report-plays", cx))
 }
 
@@ -208,7 +221,7 @@ impl RecentPage {
                 Self::list_episodes,
                 cx,
             ),
-            song_list: Listing::new(&scroll).searched("在记录里找", window, cx),
+            song_list: Listing::new(&scroll).searched(text::recent::find(), window, cx),
             episode_list,
             episode_kind: Episodes::new(source()),
             scroll,
@@ -277,7 +290,7 @@ impl RecentPage {
                 use TrackColumn::*;
                 vec![Cover, Title, Played, Duration]
             });
-            spec.labels = vec![(TrackColumn::Title, "节目".into())];
+            spec.labels = vec![(TrackColumn::Title, text::common::episode().into())];
             spec.noun = ("节目", "期");
             spec.kind = Some(Rc::new(kind));
             spec
@@ -311,7 +324,7 @@ impl RecentPage {
     // Drawing.
 
     fn header(&self, cx: &mut Context<Self>) -> ListHeader {
-        let header = ListHeader::new("header", &self.scroll, TITLE);
+        let header = ListHeader::new("header", &self.scroll, text::recent::title());
         if self.tab != Tab::Songs || !self.has_songs(cx) {
             return header;
         }
@@ -329,7 +342,7 @@ impl RecentPage {
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .divider(true)
             .on_change(move |tab, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(tab, cx));
@@ -340,19 +353,19 @@ impl RecentPage {
             self.albums.read(cx).value().map(Vec::len),
             self.podcasts.read(cx).value().map(Vec::len),
         ];
-        for ((tab, _), count) in TABS.into_iter().zip(counts) {
+        for ((tab, _), count) in tabs().into_iter().zip(counts) {
             if let Some(count) = count.filter(|count| *count > 0) {
                 row = row.count(tab, thousands(count));
             }
         }
         if self.tab == Tab::Songs && self.has_songs(cx) {
-            let range = RANGES.iter().position(|(range, _)| *range == self.range);
+            let range = RANGES.iter().position(|range| *range == self.range);
             let this = cx.entity();
             let range = Select::new("range", range.unwrap_or(0))
                 .quiet()
-                .options(RANGES.map(|(_, name)| SelectOption::new(name)))
+                .options(RANGES.map(|range| SelectOption::new(range.name())))
                 .on_change(move |index, _, cx| {
-                    this.update(cx, |this, cx| this.look_back(RANGES[index].0, cx));
+                    this.update(cx, |this, cx| this.look_back(RANGES[index], cx));
                 });
             let tools = div()
                 .flex()
@@ -381,7 +394,7 @@ impl RecentPage {
                 let retry = move |_: &mut Window, cx: &mut App| {
                     records.update(cx, |records, cx| records.again(cx));
                 };
-                let gone = Message::new(IconName::History, "没能加载出来");
+                let gone = Message::new(IconName::History, text::common::not_loaded());
                 let trouble = common::trouble(error, gone, retry).below(px(130.));
                 Some(trouble.into_any_element())
             }
@@ -391,24 +404,24 @@ impl RecentPage {
 
     fn nothing(&self, cx: &App) -> Message {
         if !is_reported(cx) {
-            return Message::new(IconName::History, "这里还没有记录")
-                .text("播放记录的上报关着，在这台电脑上听的歌不会出现在这里")
+            return Message::new(IconName::History, text::recent::no_records())
+                .text(text::recent::no_records_hint())
                 .action(to_reporting());
         }
         let to = |label: &'static str, route: Route| {
             Button::new("elsewhere", label).on_click(move |_, _, cx| navigator::go(route, cx))
         };
         match self.tab {
-            Tab::Songs => Message::new(IconName::History, "还没有听过歌")
-                .text("听过的歌会按时间排在这里，手机上听的也在")
-                .action(to("去首页看看", Route::Home)),
-            Tab::Playlists => Message::new(IconName::ListMusic, "还没有听过歌单")
-                .text("从歌单里播放过歌，歌单就会出现在这里"),
-            Tab::Albums => Message::new(IconName::Disc, "还没有听过专辑")
-                .text("从专辑里播放过歌，专辑就会出现在这里")
-                .action(to("看看收藏的专辑", Route::Collection)),
-            Tab::Podcasts => Message::new(IconName::Podcast, "还没有听过播客")
-                .action(to("去看看播客", Route::Podcasts)),
+            Tab::Songs => Message::new(IconName::History, text::recent::no_songs())
+                .text(text::recent::no_songs_hint())
+                .action(to(text::common::to_home(), Route::Home)),
+            Tab::Playlists => Message::new(IconName::ListMusic, text::recent::no_playlists())
+                .text(text::recent::no_playlists_hint()),
+            Tab::Albums => Message::new(IconName::Disc, text::recent::no_albums())
+                .text(text::recent::no_albums_hint())
+                .action(to(text::recent::no_albums_to_saved(), Route::Collection)),
+            Tab::Podcasts => Message::new(IconName::Podcast, text::recent::no_podcasts())
+                .action(to(text::recent::no_podcasts_to_podcasts(), Route::Podcasts)),
         }
     }
 
@@ -430,8 +443,9 @@ impl RecentPage {
                     return div().children(self.song_list.songs().cloned());
                 }
                 let all = cx.listener(|this, _, _, cx| this.look_back(Range::All, cx));
-                let none = Message::new(IconName::History, "这段时间里没有听过歌")
-                    .action(Button::new("all-time", "看全部时间").on_click(all));
+                let see_all = Button::new("all-time", text::recent::none_in_time_see_all());
+                let none = Message::new(IconName::History, text::recent::none_in_time())
+                    .action(see_all.on_click(all));
                 div().child(none)
             }
             Tab::Playlists => {
@@ -493,12 +507,13 @@ impl RecentPage {
                     cards::podcast(item, line, 0, CardShape::Square, width, window, cx)
                         .into_any_element()
                 });
-                let heard = Section::new("episodes", "听过的节目");
+                let heard = Section::new("episodes", text::recent::episodes());
                 let heard = if self.episodes.read(cx).load().error().is_some()
                     && self.episode_list.songs().is_none()
                 {
                     let records = self.episodes.clone();
-                    let failed = part::failed("节目", "episodes-failed", move |cx| {
+                    let name = text::common::episode();
+                    let failed = part::failed(name, "episodes-failed", move |cx| {
                         records.update(cx, |records, cx| records.again(cx));
                     });
                     Some(heard.child(div().px(px(metrics::GUTTER)).child(failed)))
@@ -545,7 +560,8 @@ impl Page for RecentPage {
         let this = this.read(cx);
         let songs = this.song_list.songs().filter(|_| this.has_songs(cx));
         let cover = CoverArt::Sign(IconName::History);
-        Some(listing::headline(TITLE, cover, songs.cloned(), cx))
+        let title = text::recent::title();
+        Some(listing::headline(title, cover, songs.cloned(), cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -565,8 +581,8 @@ impl Render for RecentPage {
             return ComponentUse::new(&META).tag(page);
         }
         let notice = (!is_reported(cx) && self.has_songs(cx)).then(|| {
-            let notice = Message::new(IconName::EyeOff, "在这台电脑上听的没有记进来")
-                .text("播放记录的上报关着。这里只有关掉之前的，和别的设备上听的。")
+            let notice = Message::new(IconName::EyeOff, text::recent::unreported())
+                .text(text::recent::unreported_hint())
                 .line()
                 .action(to_reporting());
             div().px(px(metrics::GUTTER)).pb(px(8.)).child(notice)

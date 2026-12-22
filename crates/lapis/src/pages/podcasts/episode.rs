@@ -36,14 +36,13 @@ use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::shell::route::Route;
+use crate::text::{common, podcasts, podcasts_episode as text};
 use crate::things::episodes::{self, Group};
 use crate::things::song_actions::next_words;
 use crate::things::{self, Thing};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
-/// Whether it is the one with the comments.
-const TABS: [(bool, &str); 2] = [(false, "介绍"), (true, "评论")];
 /// A longer introduction folds, to this; one that is only a little longer than
 /// that does not.
 const LONG: f32 = 520.;
@@ -61,6 +60,11 @@ const NEAR: usize = 5;
 const BEFORE: usize = 2;
 /// An episode further away than this many is not looked for in its podcast.
 const FAR: usize = 1_000;
+
+/// Whether it is the one with the comments.
+fn tabs() -> [(bool, &'static str); 2] {
+    [(false, text::introduction()), (true, common::comments())]
+}
 
 pub struct EpisodePage {
     id: EpisodeId,
@@ -359,8 +363,8 @@ impl EpisodePage {
         let mut header = PageHeader::new("header", &self.scroll, episode.title.clone())
             .cover(episodes::art(episodes::picture(episode), size, window, cx))
             .kind(match episode.number {
-                Some(number) => format!("第 {number} 期"),
-                None => "节目".to_owned(),
+                Some(number) => common::episode_number(number),
+                None => common::episode().to_owned(),
             });
         if let Some(podcast) = episodes::podcast_of(episode)
             && !episode.podcast.title.is_empty()
@@ -373,7 +377,7 @@ impl EpisodePage {
         let facts = [
             episodes::date(episode, &calendar),
             episodes::time(episode),
-            (plays > 0).then(|| format!("播放 {} 次", count(plays))),
+            (plays > 0).then(|| common::plays(count(plays))),
         ];
         for fact in facts.into_iter().flatten() {
             header = header.fact(fact);
@@ -409,10 +413,10 @@ impl EpisodePage {
             )
         };
         let (icon, label) = match episodes::playing(self.id, cx) {
-            Some(true) => (IconName::PauseFilled, "暂停"),
-            _ if is_begun => (IconName::PlayFilled, "接着听"),
-            _ if is_finished => (IconName::PlayFilled, "再听一遍"),
-            _ => (IconName::PlayFilled, "播放"),
+            Some(true) => (IconName::PauseFilled, common::pause()),
+            _ if is_begun => (IconName::PlayFilled, podcasts::resume()),
+            _ if is_finished => (IconName::PlayFilled, text::play_again()),
+            _ => (IconName::PlayFilled, common::play()),
         };
         let play = Button::new("play", label)
             .icon(icon)
@@ -430,7 +434,11 @@ impl EpisodePage {
             .variant(ButtonVariant::Ghost)
             .round()
             .lit(is_liked)
-            .tooltip(if is_liked { "取消点赞" } else { "点赞" })
+            .tooltip(if is_liked {
+                text::thumb_undo()
+            } else {
+                text::thumb_up()
+            })
             .locked(account::locked(Act::Thumb, cx))
             .on_click(move |_, _, cx| {
                 let thumbs = services(cx).thumbs.clone();
@@ -439,12 +447,12 @@ impl EpisodePage {
 
         let to_load = episode.clone();
         let load = IconButton::new("download", IconName::Download)
-            .tooltip("下载")
+            .tooltip(common::download())
             .on_click(move |_, _, cx| episodes::download(std::slice::from_ref(&to_load), cx));
         let for_menu = episode.clone();
         let more = DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(common::more()),
             move |_, cx| more(&for_menu, cx),
         );
         vec![
@@ -463,9 +471,9 @@ impl EpisodePage {
     /// Fifteen seconds back or on, while it is what plays.
     fn leap(&self, back: bool, cx: &App) -> BarButton {
         let (id, tip) = if back {
-            ("back", "快退 15 秒")
+            ("back", text::back())
         } else {
-            ("on", "快进 15 秒")
+            ("on", text::forward())
         };
         BarButton::leap(id, back)
             .size(px(34.))
@@ -485,7 +493,7 @@ impl EpisodePage {
             .round()
             .min_width(px(52.))
             .lit((speed - 1.).abs() > 0.001)
-            .tooltip("播放速度");
+            .tooltip(text::speed());
         self.controls.read(cx).speed_popover("speed", button)
     }
 
@@ -531,7 +539,7 @@ impl EpisodePage {
     fn tab_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         let row = Tabs::new("tabs", self.shows_comments)
-            .items(TABS)
+            .items(tabs())
             .on_change(move |comments, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(comments, cx));
             });
@@ -597,9 +605,9 @@ impl EpisodePage {
                 .child(text)
         };
         let (label, icon) = if self.is_open {
-            ("收起", IconName::ChevronUp)
+            (common::collapse(), IconName::ChevronUp)
         } else {
-            ("展开全部", IconName::ChevronDown)
+            (text::expand(), IconName::ChevronDown)
         };
         let unfold = is_long.then(|| {
             div().flex().pt(px(8.)).px(px(metrics::GUTTER)).child(
@@ -632,7 +640,7 @@ impl EpisodePage {
             let rows: Vec<_> = (from..count.min(from + NEAR))
                 .map(|row| {
                     let episode = &group.episodes[row];
-                    let number = episode.number.map(|number| format!("第 {number} 期"));
+                    let number = episode.number.map(common::episode_number);
                     let words = [
                         number,
                         episodes::day(episode, &calendar),
@@ -657,7 +665,7 @@ impl EpisodePage {
                         .pb(px(8.))
                         .when(!is_below, |title| title.px(px(10.)))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("前后几期"),
+                        .child(text::nearby()),
                 )
                 .child(
                     div()
@@ -720,15 +728,14 @@ impl EpisodePage {
     }
 
     fn gone(&self) -> Message {
-        let message =
-            Message::new(IconName::Podcast, "这一期已经不在了").text("可能是主播把它撤下了");
+        let message = Message::new(IconName::Podcast, text::gone()).text(text::gone_hint());
         match self.podcast_id {
             Some(podcast) => message.action(
-                Button::new("others", "看看这个播客的其他节目")
+                Button::new("others", text::gone_same_podcast())
                     .on_click(move |_, _, cx| navigator::go(Route::Podcast(podcast), cx)),
             ),
             None => message.action(
-                Button::new("others", "看看别的播客")
+                Button::new("others", text::gone_other_podcasts())
                     .on_click(|_, _, cx| navigator::go(Route::Podcasts, cx)),
             ),
         }
@@ -738,11 +745,11 @@ impl EpisodePage {
 fn sleep(cx: &App) -> DropdownMenu {
     let rest = sleep_text(cx);
     let is_set = rest.is_some();
-    let button = Button::new("sleep-button", rest.unwrap_or_else(|| "定时".to_owned()))
+    let button = Button::new("sleep-button", rest.unwrap_or_else(|| text::timer().into()))
         .icon(IconName::Timer)
         .round()
         .lit(is_set)
-        .tooltip("定时关闭");
+        .tooltip(text::timer_tooltip());
     DropdownMenu::new("sleep", button, |_, cx| sleep_menu(cx))
 }
 
@@ -772,19 +779,19 @@ fn unpaid(episode: &Episode, why: &'static str, cx: &App) -> Message {
     let message = if is_for_members {
         Message::new(IconName::Lock, why)
     } else {
-        Message::new(IconName::Lock, "这一期要付费")
-            .text("lapis 里不能购买；在别处买过的，登录后就能听")
+        Message::new(IconName::Lock, text::unpaid()).text(text::unpaid_hint())
     };
     let message = if account::is_signed_in(cx) {
         message
     } else {
-        message.action(Button::new("login", "登录").on_click(|_, _, cx| login::open(cx)))
+        let sign_in = Button::new("login", common::sign_in());
+        message.action(sign_in.on_click(|_, _, cx| login::open(cx)))
     };
     if is_for_members {
         return message;
     }
     message.action(
-        Button::new("free", "听免费的几期")
+        Button::new("free", text::unpaid_free())
             .on_click(move |_, _, cx| navigator::go(Route::FreeEpisodes(podcast), cx)),
     )
 }
@@ -815,9 +822,9 @@ fn card(podcast: &Podcast, window: &mut Window, cx: &mut App) -> impl IntoElemen
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .child(format!(
-                    "{} 期 · {} 订阅",
-                    summary.episode_count,
-                    count(summary.subscriber_count)
+                    "{} · {}",
+                    common::episodes(summary.episode_count),
+                    podcasts::subscribers(count(summary.subscriber_count))
                 )),
         );
     let card = div()
@@ -874,7 +881,7 @@ fn pending() -> impl IntoElement {
     let line = Skeleton::new().w_full().h(px(4.)).mt(px(8.));
     div()
         .child(div().h(px(52.)).px(px(metrics::GUTTER)).child(line))
-        .child(section().child(Tabs::new("tabs", false).divider(true).items(TABS)))
+        .child(section().child(Tabs::new("tabs", false).divider(true).items(tabs())))
         .child(
             div()
                 .max_w(px(680.))
