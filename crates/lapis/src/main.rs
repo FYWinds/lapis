@@ -391,6 +391,7 @@ fn offer_tracks(cx: &mut App) {
                 ("roam", "私人漫游"),
                 ("line", "手动加三首"),
                 ("bare", "没有封面的歌"),
+                ("long", "名字很长的歌"),
             ],
             current: Box::new(|_| 0),
             choose: Rc::new(|index, cx| {
@@ -434,6 +435,12 @@ fn offer_tracks(cx: &mut App) {
                         songs.retain(|song| song.album.artwork == lapis_model::Artwork::None);
                         let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
                         let _ = player.play(songs, None, source(Origin::Other, "没有封面"));
+                    }
+                    5 => {
+                        let mut songs = fixtures::picks(lapis_model::SongId(100_321), 400).songs;
+                        songs.retain(|song| song.title.chars().count() > 20);
+                        let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
+                        let _ = player.play(songs, None, source(Origin::Other, "名字很长"));
                     }
                     _ => {}
                 }

@@ -583,7 +583,7 @@ impl Render for PictureGround {
             Tone::Scrim.apply(palette.main[0], appearance),
             0.38 * paused,
         )
-        .top(px(132.), shade(0.3, 0.5, 0.66))
+        .top(px(132.), shade(0.5, 0.7, 1.))
         .bottom([(px(height * 0.64), below), (px(height * 0.34), below)])
         .grain(0.05);
         if self.title.width > 0. {
