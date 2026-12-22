@@ -29,8 +29,9 @@ use lapis_model::{ArtistId, PlayMode, Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, Headings, IconName, ListGuide, MenuItem, Message, PageRoom, PageScroll,
-    Picked, Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
+    ActiveTheme, Button, Headings, IconName, InputState, ListGuide, MenuItem, Message, PageRoom,
+    PageScroll, Picked, Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion,
+    toast,
 };
 
 use self::drag::Drag;
@@ -705,6 +706,15 @@ impl SongList {
         }
     }
 
+    /// The same for what stands in a field, now and whenever that changes.
+    pub fn follow(&mut self, find: &Entity<InputState>, cx: &mut Context<Self>) {
+        cx.observe(find, |this, find, cx| {
+            this.look_for(find.read(cx).value(), cx);
+        })
+        .detach();
+        self.look_for(find.read(cx).value(), cx);
+    }
+
     /// Only songs that are in every one of these.
     pub fn keep_within(&mut self, within: Vec<Arc<HashSet<SongId>>>, cx: &mut Context<Self>) {
         self.within = within;
@@ -1024,6 +1034,12 @@ impl SongList {
         }
     }
 
+    /// Whether what plays is from it, and is not paused.
+    pub fn is_playing(&self, cx: &App) -> bool {
+        let playback = services(cx).playback.read(cx);
+        playback.is_from_list(&self.spec.source) && playback.is_playing()
+    }
+
     /// Plays the list as a whole, or goes on with it.
     pub fn play_all(&self, cx: &mut App) {
         let playback = services(cx).playback.read(cx);
@@ -1085,6 +1101,14 @@ impl SongList {
     pub fn start_picking(&mut self, cx: &mut Context<Self>) {
         self.is_picking = true;
         self.picks_changed(cx);
+    }
+
+    pub fn toggle_picking(&mut self, cx: &mut Context<Self>) {
+        if self.is_picking {
+            self.drop_picks(cx);
+        } else {
+            self.start_picking(cx);
+        }
     }
 
     pub fn drop_picks(&mut self, cx: &mut Context<Self>) {
