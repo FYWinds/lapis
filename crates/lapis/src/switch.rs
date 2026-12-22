@@ -8,8 +8,6 @@ use std::hash::Hash;
 use gpui::{App, Context, Task};
 use lapis_model::{Answer, Error};
 
-use crate::network;
-
 /// One of them.
 pub trait Switch: Clone + 'static {
     /// Who knows how it is.
@@ -80,7 +78,6 @@ fn tell<S: Switch>(what: S, on: bool, owner: &mut S::Owner, cx: &mut Context<S::
     let task = cx.spawn(async move |owner, cx| {
         let answer = answer.await;
         let _ = owner.update(cx, |owner, cx| {
-            network::heard(&answer, cx);
             let Some(told) = S::telling(owner).0.remove(&key) else {
                 return;
             };

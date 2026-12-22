@@ -10,7 +10,7 @@ use lapis_model::{
 };
 
 use super::{Library, LibraryEvent};
-use crate::{network, services::services};
+use crate::services::services;
 
 /// What is done to the songs of a playlist.
 #[derive(Debug, Clone)]
@@ -96,7 +96,6 @@ impl Library {
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 if services(cx).era() == era {
                     then(this, &answer, cx);
                 }
@@ -116,11 +115,13 @@ impl Library {
         let more = change.more();
         self.count(id, more, cx);
         let turn = self.turns.entry(id).or_default().clone();
-        let backend = services(cx).engine.backend().clone();
-        let answer = async move {
-            let _turn = turn.lock().await;
-            change.make(id, &*backend).await
-        };
+        let answer = services(cx).ask(|it| {
+            let backend = it.clone();
+            Box::pin(async move {
+                let _turn = turn.lock().await;
+                change.make(id, &*backend).await
+            })
+        });
         let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
             if answer.is_err() {
                 this.count(id, -more, cx);
@@ -145,9 +146,7 @@ impl Library {
         private: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<PlaylistSummary>> {
-        let answer = services(cx)
-            .backend()
-            .create_playlist(NewPlaylist { title, private });
+        let answer = services(cx).ask(|it| it.create_playlist(NewPlaylist { title, private }));
         let then = |this: &mut Self, answer: &Result<PlaylistSummary>, cx: &mut Context<Self>| {
             let (Ok(made), Some(playlists)) = (answer, this.playlists.value_mut()) else {
                 return;
@@ -161,7 +160,7 @@ impl Library {
     }
 
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let answer = services(cx).backend().delete_playlist(id);
+        let answer = services(cx).ask(|it| it.delete_playlist(id));
         let gone = self.take(id, cx);
         self.put_back_unless(answer, gone, cx)
     }
@@ -174,9 +173,7 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let id = playlist.id;
-        let answer = services(cx)
-            .backend()
-            .set_playlist_subscribed(id, subscribed);
+        let answer = services(cx).ask(|it| it.set_playlist_subscribed(id, subscribed));
         if !subscribed {
             let gone = self.take(id, cx);
             return self.put_back_unless(answer, gone, cx);
@@ -230,7 +227,7 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let title = edit.title.clone();
-        let answer = services(cx).backend().edit_playlist(id, edit);
+        let answer = services(cx).ask(|it| it.edit_playlist(id, edit));
         let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
             if let (Ok(()), Some(title)) = (answer, title) {
                 this.alter(id, |playlist| playlist.title = title, cx);
@@ -245,7 +242,7 @@ impl Library {
         picture: bytes::Bytes,
         cx: &mut Context<Self>,
     ) -> Task<Result<Artwork>> {
-        let answer = services(cx).backend().set_playlist_cover(id, picture);
+        let answer = services(cx).ask(|it| it.set_playlist_cover(id, picture));
         let then = move |this: &mut Self, answer: &Result<Artwork>, cx: &mut Context<Self>| {
             if let Ok(artwork) = answer {
                 this.alter(id, |playlist| playlist.artwork = artwork.clone(), cx);
@@ -255,7 +252,7 @@ impl Library {
     }
 
     pub fn publish(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let answer = services(cx).backend().publish_playlist(id);
+        let answer = services(cx).ask(|it| it.publish_playlist(id));
         let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
             if answer.is_ok() {
                 this.alter(id, |playlist| playlist.private = false, cx);

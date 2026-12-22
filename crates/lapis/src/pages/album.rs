@@ -35,7 +35,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, network, song_actions, song_marks};
+use crate::{artwork, cards, collection, navigator, song_actions, song_marks};
 
 static META: ComponentMeta = component_meta!("AlbumPage");
 
@@ -176,7 +176,7 @@ impl AlbumPage {
         let services = services(cx);
         let profile = services.engine.profile();
         let kept = (self.album.value().is_none()).then(|| profile.cached(CacheKey::album(self.id)));
-        let answer = services.backend().album(self.id);
+        let answer = services.ask(|it| it.album(self.id));
         let id = self.id;
         self.asking = cx.spawn(async move |this, cx| {
             let answer = common::ask(kept, answer, |album| {
@@ -190,7 +190,6 @@ impl AlbumPage {
                 drop(profile.cache(CacheKey::album(id), album.clone()));
             }
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 match answer {
                     Ok(album) => this.show(album, cx),
                     Err(error) => {
@@ -239,8 +238,8 @@ impl AlbumPage {
         if self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
             return;
         }
-        let backend = services(cx).backend();
-        let (artist, albums) = (backend.artist(id), backend.artist_albums(id, None));
+        let artist = services(cx).ask(|it| it.artist(id));
+        let albums = services(cx).ask(|it| it.artist_albums(id, None));
         let portrait = cx.spawn(async move |this, cx| {
             if let Ok(artist) = artist.await {
                 let _ = this.update(cx, |this, cx| {

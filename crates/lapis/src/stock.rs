@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Context, EntityId, Task};
 use lapis_model::{Answer, Backend, Result};
 
-use crate::{network, services::services};
+use crate::services::services;
 
 /// One of them.
 pub trait Item: Sized + 'static {
@@ -199,7 +199,7 @@ impl<T: Item> Stock<T> {
 
     fn request(&mut self, ids: Vec<T::Id>, on_screen: bool, cx: &mut Context<Self>) -> Task<()> {
         self.asked.extend(&ids);
-        let answer = T::ask(services(cx).backend(), ids.clone());
+        let answer = services(cx).ask(|it| T::ask(&**it, ids.clone()));
         let era = services(cx).era();
         let (done, finished) = async_channel::bounded::<()>(1);
         cx.spawn(async move |this, cx| {
@@ -211,7 +211,6 @@ impl<T: Item> Stock<T> {
                 if services(cx).era() != era {
                     return;
                 }
-                network::heard(&answer, cx);
                 let answer = answer.map(shared);
                 if let Ok(items) = &answer {
                     T::tell(items, cx);
@@ -276,12 +275,11 @@ impl<T: Item> Stock<T> {
         if let Some(item) = self.item(id) {
             return Task::ready(Some(item.clone()));
         }
-        let answer = T::ask(services(cx).backend(), vec![id]);
+        let answer = services(cx).ask(|it| T::ask(&**it, vec![id]));
         let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 if services(cx).era() != era {
                     return None;
                 }
