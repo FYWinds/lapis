@@ -13,7 +13,7 @@ use lapis_player::{
     queue::{Candidate, Refused, Source},
 };
 use lapis_store::EpisodeProgress;
-use lapis_ui::{IconName, Toast, ToastTone, format, toast};
+use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast};
 
 use crate::{
     engine::{Engine, EpisodeSpot},
@@ -65,6 +65,8 @@ pub struct Playback {
     /// Where the current episode was last seen, and from where it went on.
     spot: Option<EpisodeSpot>,
     resumed: Option<Duration>,
+    /// The message about that.
+    said: Option<ShownToast>,
     /// The user has said where this one is to begin.
     placed: Option<Track>,
     lost: bool,
@@ -142,6 +144,7 @@ impl Playback {
             is_new: false,
             spot: None,
             resumed: None,
+            said: None,
             placed: None,
             lost: false,
             chosen: None,
@@ -204,6 +207,9 @@ impl Playback {
             self.tick(cx);
         }
         if is_other {
+            if let Some(said) = self.said.take() {
+                said.withdraw(cx);
+            }
             if let Some(spot) = self.spot.take() {
                 let engine = &services(cx).engine;
                 engine.leave_episode(&spot, self.resumed);
@@ -256,10 +262,10 @@ impl Playback {
                 services.engine.player().seek(Duration::ZERO);
             }
         };
-        toast(
+        self.said = Some(show_toast(
             cx,
             resumed.icon(IconName::History).action("从头播放", again),
-        );
+        ));
     }
 
     /// The next track to begin is one the user has chosen a place in.
