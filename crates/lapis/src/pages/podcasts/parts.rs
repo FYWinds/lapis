@@ -1,5 +1,7 @@
 //! What the pages about podcasts have in common.
 
+use std::rc::Rc;
+
 use gpui::{App, AppContext as _, Context, Entity, Pixels, Window, div, prelude::*, px};
 use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary, Thread};
 use lapis_store::CacheKey;
@@ -60,6 +62,9 @@ pub fn is_subscribed(podcast: &PodcastSummary, told: bool, cx: &App) -> bool {
     let changed = collection.shelf::<PodcastSummary>().changed(podcast.id.0);
     changed.unwrap_or(told)
 }
+
+/// What the button of the headline does.
+pub type Play = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     let subscribed = is_subscribed(podcast, told, cx);

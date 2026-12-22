@@ -424,7 +424,7 @@ impl EpisodePage {
         let to_load = episode.clone();
         let load = IconButton::new("download", IconName::Download)
             .tooltip("下载")
-            .on_click(move |_, _, cx| episodes::download(&[to_load.clone()], cx));
+            .on_click(move |_, _, cx| episodes::download(std::slice::from_ref(&to_load), cx));
         let for_menu = episode.clone();
         let more = DropdownMenu::new(
             "more",
@@ -737,7 +737,7 @@ fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
                 .icon(icon)
                 .disabled(is_playing(episode.id, cx).is_some())
                 .on_select(move |_, cx| {
-                    episodes::play_next(&[next.clone()], source.clone(), cx);
+                    episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
                 }),
         )
         .separator()
@@ -834,7 +834,7 @@ impl Page for EpisodePage {
             cover,
             playing: is_playing(episode.id, cx) == Some(true),
             play: can_play.then(|| {
-                let play: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));

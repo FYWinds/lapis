@@ -1109,7 +1109,7 @@ impl Kind for Episodes {
         let source = episodes::source(episode.podcast.id, &episode.podcast.title);
         let (next, load) = (episode.clone(), episode);
         row.act("next", icon, label, None, move |_, _, cx| {
-            episodes::play_next(&[next.clone()], source.clone(), cx);
+            episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
         })
         .act(
             "download",
@@ -1117,7 +1117,7 @@ impl Kind for Episodes {
             "下载",
             None,
             move |_, _, cx| {
-                episodes::download(&[load.clone()], cx);
+                episodes::download(std::slice::from_ref(&load), cx);
             },
         )
     }
@@ -1153,7 +1153,7 @@ impl Page for PodcastPage {
                 .as_ref()
                 .is_some_and(|it| is_playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
-                let play: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));
