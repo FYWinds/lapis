@@ -15,7 +15,7 @@ pub trait Playback: Send + Sync + 'static {
 
     /// Where to get the file to keep it. Not everything that plays may be kept,
     /// and there can be a limit per month; the error's notice says what it is.
-    fn download(&self, track: Track, quality: Quality) -> Answer<Media>;
+    fn download(&self, track: Track, quality: Quality) -> Answer<Download>;
 
     /// The bytes of a file, from the start of the range on. Answers once the
     /// server agreed to send them; the stream may end early with an error, and
@@ -144,6 +144,31 @@ pub struct Media {
     /// the service does not tell.
     pub duration: Option<Duration>,
     pub trial: Option<Trial>,
+}
+
+/// A file to keep.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Download {
+    pub media: Media,
+    pub label: Label,
+}
+
+/// What the service's own client writes into a file it keeps and that no page
+/// shows. Other programs, and that client, recognise the song by it, so a file
+/// of ours must not have less.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Label {
+    /// That client would keep the file only in its own container.
+    pub sealed: bool,
+    pub aliases: Arc<[Arc<str>]>,
+    pub translations: Arc<[Arc<str>]>,
+    /// The picture's number; its address is with the song.
+    pub artwork: u64,
+    /// Zero without a video.
+    pub video: u64,
+    /// As the service sends them.
+    pub fee: i32,
+    pub flag: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
