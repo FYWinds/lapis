@@ -30,7 +30,6 @@ use super::arrange::Arrange;
 use super::below::set_source;
 use super::data::{HomeData, chart_entry, ranked, section};
 use super::going::{self, Left};
-use super::item;
 use super::spines::Spines;
 use crate::account;
 use crate::navigator;
@@ -320,13 +319,13 @@ impl Shelves {
 
     fn lead(&self, cx: &mut App) -> Lead {
         if services(cx).network.read(cx).is_offline() {
-            let songs = item::downloaded(cx);
-            let note = format!("{} 首", thousands(songs.len()));
+            let group = self.data.read(cx).downloads();
+            let note = format!("{} 首", thousands(group.picks.len()));
             return Lead::There {
                 title: "下载好的歌".into(),
                 note: note.into(),
                 route: Route::Downloads,
-                group: Group::new(songs, item::downloads_source()),
+                group,
                 why: Vec::new(),
             };
         }
@@ -1149,7 +1148,8 @@ impl Shelves {
             .child(message)
             .into_any_element();
         let mut albums: Vec<(Thing, String)> = Vec::new();
-        for song in item::downloaded(cx) {
+        for pick in &*self.data.read(cx).downloads().picks {
+            let song = &pick.song;
             let Some(kind) = song.album.id.map(Kind::Album) else {
                 continue;
             };

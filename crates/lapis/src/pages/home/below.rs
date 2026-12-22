@@ -345,13 +345,10 @@ impl Below {
             .pb(px(metrics::SECTION_GAP))
             .child(message);
         let columns = song_columns(page_width(window, cx).as_f32());
-        let songs = item::downloaded(cx).into_iter().take(SONGS);
-        let source = Source {
-            origin: Origin::Local,
-            name: "下载".into(),
-            scene: Scene::Elsewhere,
-        };
-        let rows = Group::new(songs, source).rows(window, cx);
+        let group = self.data.read(cx).downloads();
+        let rows: Vec<_> = (0..group.picks.len().min(SONGS))
+            .map(|at| group.row(at, window, cx))
+            .collect();
         let latest = (!rows.is_empty()).then(|| {
             Section::new("downloads", "最近下载")
                 .more("查看全部", |_, cx| navigator::go(Route::Downloads, cx))

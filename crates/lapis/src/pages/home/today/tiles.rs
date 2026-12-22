@@ -26,7 +26,7 @@ use super::{Period, Today};
 use crate::pages::home::data::{DAYS, HomeData};
 use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
-use crate::pages::home::item::{self, Play};
+use crate::pages::home::item::Play;
 use crate::pages::part::{Retry, Stand};
 use crate::route::Route;
 use crate::services::services;
@@ -1968,9 +1968,8 @@ fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
 }
 
 fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
-    let state = services(cx).engine.local().state();
-    let files = state.songs.all();
-    if files.is_empty() {
+    let group = frame.data.read(cx).files();
+    if group.picks.is_empty() {
         let head = Head::new("本地音乐", Some(Route::Local));
         let text = "还没有添加文件夹";
         return drawn(
@@ -1978,24 +1977,19 @@ fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             None,
         );
     }
-    let source = Source {
-        origin: Origin::Local,
-        name: "本地音乐".into(),
-        scene: Scene::Elsewhere,
-    };
     Set {
         title: "本地音乐",
         route: Route::Local,
-        count: format!("{} 首", thousands(files.len())),
-        group: Group::of_files(files, source),
+        count: format!("{} 首", thousands(group.picks.len())),
+        group,
         foot: None,
     }
     .draw(frame, window, cx)
 }
 
 fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
-    let songs = item::downloaded(cx);
-    if songs.is_empty() {
+    let group = frame.data.read(cx).downloads();
+    if group.picks.is_empty() {
         let head = Head::new("下载好的歌", Some(Route::Downloads));
         let text = "还没有下载好的歌";
         return drawn(quiet(head, IconName::Download, text, None, frame, cx), None);
@@ -2003,15 +1997,16 @@ fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     Set {
         title: "下载好的歌",
         route: Route::Downloads,
-        count: format!("{} 首", thousands(songs.len())),
-        group: Group::new(songs, item::downloads_source()),
+        count: format!("{} 首", thousands(group.picks.len())),
+        group,
         foot: None,
     }
     .draw(frame, window, cx)
 }
 
 fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
-    let songs = item::downloaded(cx).into_iter();
+    let all = frame.data.read(cx).downloads().picks;
+    let songs = all.iter().map(|pick| pick.song.clone());
     let songs: Vec<_> = songs.filter(|song| song.album.id == Some(id)).collect();
     let Some(first) = songs.first() else {
         return downloads(frame, window, cx);

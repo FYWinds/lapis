@@ -19,11 +19,10 @@ use lapis_ui::{
 
 use super::{Today, Turning};
 use crate::pages::home::data::HomeData;
-use crate::pages::home::item::{self, Play};
+use crate::pages::home::item::Play;
 use crate::pages::part::{Stand, again};
 use crate::route::Route;
 use crate::services::services;
-use crate::song_rows::Group;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, days, navigator};
 
@@ -206,7 +205,8 @@ fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) 
 /// Without a network it is what was downloaded, if there is any.
 fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Choice>> {
     if services(cx).network.read(cx).is_offline() {
-        let songs = item::downloaded(cx);
+        let group = data.read(cx).downloads();
+        let songs: Vec<_> = group.picks.iter().map(|pick| pick.song.clone()).collect();
         if songs.is_empty() {
             return Stand::There(Vec::new(), None);
         }
@@ -217,7 +217,7 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
             why: "这些歌都在这台电脑上".into(),
             from: "下载好的歌".into(),
             route: Route::Downloads,
-            play: Play::Group(Group::new(songs.clone(), item::downloads_source())),
+            play: Play::Group(group),
             songs,
             waits: false,
             facts: facts.into(),

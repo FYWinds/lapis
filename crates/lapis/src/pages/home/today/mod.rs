@@ -29,7 +29,6 @@ use self::hero::Pile;
 use self::places::{Form, Places};
 use self::tiles::{Frame, Tile};
 use super::data::HomeData;
-use super::item;
 use crate::now::Now;
 use crate::playback::Turned;
 use crate::services::services;
@@ -324,8 +323,8 @@ impl Today {
         }
         // What needs the network lends its place to what is here.
         let mut albums: Vec<_> = Vec::new();
-        for song in item::downloaded(cx) {
-            if let Some(id) = song.album.id
+        for pick in &*self.data.read(cx).downloads().picks {
+            if let Some(id) = pick.song.album.id
                 && !albums.contains(&id)
             {
                 albums.push(id);

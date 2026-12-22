@@ -5,10 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, SharedString};
-use lapis_model::{
-    Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song, Track,
-};
-use lapis_player::queue::Source;
+use lapis_model::{Artwork, FeatureTarget, HomeKind, PlaylistId, PodcastSummary, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
 use lapis_ui::{LinkText, Move};
 
@@ -168,8 +165,8 @@ pub fn item(
         Slot::Playlist => playlist(near, data, cx),
         Slot::Chart => chart(near, data, cx),
         Slot::Podcast => podcast(near, data, cx),
-        Slot::Downloads => downloads(cx),
-        Slot::Local => local(cx),
+        Slot::Downloads => downloads(data),
+        Slot::Local => local(data, cx),
     }
 }
 
@@ -503,86 +500,59 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     })
 }
 
-/// Songs that are on this machine, the latest downloads first.
-pub fn downloaded(cx: &App) -> Vec<Arc<Song>> {
-    let state = services(cx).engine.downloads().state();
-    let songs = state.files().iter().filter_map(|file| match &*file.item {
-        lapis_files::Item::Song(song) => Some(Arc::new(song.clone())),
-        _ => None,
-    });
-    songs.collect()
-}
-
-pub fn downloads_source() -> Source {
-    Source {
-        origin: Origin::Local,
-        name: "下载".into(),
-        scene: Scene::Elsewhere,
-    }
-}
-
-fn downloads(cx: &App) -> Option<Item> {
-    let songs = downloaded(cx);
-    let first = songs
-        .iter()
-        .find(|song| song.album.artwork != Artwork::None);
-    let first = first.or(songs.first())?;
-    let source = downloads_source();
+fn downloads(data: &HomeData) -> Option<Item> {
+    let group = data.downloads();
+    let songs = || group.picks.iter().map(|pick| &*pick.song);
+    let first = songs().find(|song| song.album.artwork != Artwork::None);
+    let first = first.or_else(|| songs().next())?;
     Some(Item {
         slot: Slot::Downloads,
         kind: "不用联网".into(),
         title: "下载好的歌".into(),
         about: facts([
-            format!("{} 首", thousands(songs.len())),
-            total(songs.iter().map(|song| &**song)),
+            format!("{} 首", thousands(group.picks.len())),
+            total(songs()),
         ]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
-        lines: songs.iter().take(12).map(|song| song_line(song)).collect(),
+        lines: songs().take(12).map(song_line).collect(),
         now: None,
         label: "播放",
         more: "查看下载".into(),
         route: Route::Downloads,
-        play: Play::Group(Group::new(songs, source)),
+        play: Play::Group(group.clone()),
         thing: None,
         is_coming: false,
         waits: false,
     })
 }
 
-fn local(cx: &App) -> Option<Item> {
-    let state = services(cx).engine.local().state();
-    let files = state.songs.all();
-    let first = files.first()?;
-    let source = Source {
-        origin: Origin::Local,
-        name: "本地音乐".into(),
-        scene: Scene::Elsewhere,
+fn local(data: &HomeData, cx: &App) -> Option<Item> {
+    let group = data.files();
+    let Track::File(first) = group.picks.first()?.track else {
+        return None;
     };
-    let group = Group::of_files(files, source);
+    let folders = services(cx).engine.local().state().folders.len();
+    let lines = group.picks.iter().take(12).map(|pick| Line {
+        track: pick.track,
+        ..song_line(&pick.song)
+    });
     Some(Item {
         slot: Slot::Local,
         kind: "不用联网".into(),
         title: "本地音乐".into(),
         about: facts([
-            format!("{} 首", thousands(files.len())),
-            format!("{} 个文件夹", state.folders.len()),
+            format!("{} 首", thousands(group.picks.len())),
+            format!("{folders} 个文件夹"),
         ]),
-        artwork: Artwork::File(first.id),
-        seed: first.id.0,
-        lines: files
-            .iter()
-            .take(12)
-            .map(|file| Line {
-                track: Track::File(file.id),
-                ..song_line(&file.song())
-            })
-            .collect(),
+        artwork: Artwork::File(first),
+        seed: first.0,
+        lines: lines.collect(),
         now: None,
         label: "播放",
         more: "查看本地音乐".into(),
         route: Route::Local,
-        play: Play::Group(group),
+        play: Play::Group(group.clone()),
         thing: None,
         is_coming: false,
         waits: false,
