@@ -58,7 +58,7 @@ impl Core {
 
     /// A failure is shown and the next track about to start.
     pub fn is_skipping(&self) -> bool {
-        self.skip.is_some()
+        self.jobs.contains_key(&Errand::Skip)
     }
 
     pub fn engine_is_silent(&self) -> bool {

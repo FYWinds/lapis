@@ -317,6 +317,29 @@ fn a_fade_when_skipping_lets_the_old_song_go_on_until_the_new_one_is_there() {
 }
 
 #[test]
+fn a_song_still_fades_in_when_another_quality_is_wanted_on_the_way() {
+    let rig = Rig::with_songs(1..=2);
+    rig.player.set_fade(Fade {
+        duration: Duration::from_millis(500),
+        on_skip: true,
+        ..Fade::default()
+    });
+    rig.backend.change(|shop| shop.held.insert(2));
+    rig.play(1..=2);
+    rig.hear(0.1);
+    rig.until_playing();
+    rig.player.next();
+    rig.player.set_quality(Quality::Lossless);
+    rig.backend.change(|shop| shop.held.clear());
+    rig.until_playing();
+    rig.hear(1.0);
+    let heard = rig.desk.heard();
+    let of_one = |sample: &&f32| is_level(**sample, 1) || is_level(**sample, 2);
+    let mixed = heard.len() - heard.iter().filter(of_one).count();
+    assert!(mixed > RATE as usize / 4, "{mixed}");
+}
+
+#[test]
 fn another_quality_goes_on_at_the_same_place() {
     let rig = Setup::default().start();
     rig.sell(1..=2, 5.0);
