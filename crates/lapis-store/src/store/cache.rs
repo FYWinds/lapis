@@ -4,9 +4,13 @@
 //! It is kept per account, because what may be played depends on that. Content
 //! in a form this version does not know counts as not there.
 
-use std::sync::Arc;
+use std::{marker::PhantomData, sync::Arc};
 
-use lapis_model::{Playlist, PlaylistId, Song, SongId};
+use lapis_model::{
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
+    EpisodeId, HomeKind, HomeSection, Lyrics, Page, Playlist, PlaylistId, PlaylistSummary, Podcast,
+    PodcastId, PodcastSummary, Song, SongId,
+};
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -23,22 +27,132 @@ pub struct Cached<T> {
     pub saved_at: i64,
 }
 
-impl Profile {
-    /// Keeps anything else than songs and playlists, under a name of the
-    /// caller's choice.
-    pub fn cache<T: Serialize + Send + 'static>(&self, key: &str, value: T) -> Reply<()> {
-        let key = format!("other/{key}");
-        self.write_cache(move |cache| cache.put(&key, &value))
+/// Names something in the cache and says what it is. Songs, episodes and
+/// playlists have no keys but methods of their own.
+pub struct CacheKey<T> {
+    name: String,
+    of: PhantomData<fn() -> T>,
+}
+
+impl<T> CacheKey<T> {
+    fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            of: PhantomData,
+        }
     }
 
-    pub fn cached<T>(&self, key: &str) -> Reply<Option<Cached<T>>>
+    /// For what is not listed here.
+    pub fn other(name: &str) -> Self {
+        Self::new(format!("other/{name}"))
+    }
+}
+
+impl CacheKey<Option<HomeSection>> {
+    /// Exactly what was answered, also that there is no such section.
+    pub fn home(kind: HomeKind) -> Self {
+        // These names are in files.
+        let kind = match kind {
+            HomeKind::Today => "today",
+            HomeKind::Playlists => "playlists",
+            HomeKind::SimilarSongs => "similar_songs",
+            HomeKind::StyleSongs => "style_songs",
+            HomeKind::MemberSongs => "member_songs",
+            HomeKind::NewReleases => "new_releases",
+            HomeKind::MusicEpisodes => "music_episodes",
+            HomeKind::Podcasts => "podcasts",
+        };
+        Self::new(format!("home/{kind}"))
+    }
+}
+
+impl CacheKey<Vec<DailySong>> {
+    pub fn daily_songs() -> Self {
+        Self::new("daily_songs")
+    }
+}
+
+impl CacheKey<Vec<ChartGroup>> {
+    pub fn charts() -> Self {
+        Self::new("charts")
+    }
+}
+
+impl CacheKey<Album> {
+    pub fn album(id: AlbumId) -> Self {
+        Self::new(album_key(id))
+    }
+}
+
+impl CacheKey<Artist> {
+    pub fn artist(id: ArtistId) -> Self {
+        Self::new(format!("artist/{id}"))
+    }
+}
+
+impl CacheKey<Podcast> {
+    pub fn podcast(id: PodcastId) -> Self {
+        Self::new(podcast_key(id))
+    }
+}
+
+impl CacheKey<Page<Episode>> {
+    /// The first page, the latest episode first.
+    pub fn podcast_episodes(id: PodcastId) -> Self {
+        Self::new(format!("podcast_episodes/{id}"))
+    }
+}
+
+impl CacheKey<Lyrics> {
+    pub fn lyrics(song: SongId) -> Self {
+        Self::new(format!("lyrics/{song}"))
+    }
+}
+
+impl CacheKey<Vec<PlaylistSummary>> {
+    pub fn my_playlists() -> Self {
+        Self::new("my_playlists")
+    }
+}
+
+impl CacheKey<Vec<SongId>> {
+    pub fn liked_songs() -> Self {
+        Self::new("liked_songs")
+    }
+}
+
+impl CacheKey<Vec<AlbumSummary>> {
+    pub fn saved_albums() -> Self {
+        Self::new("saved_albums")
+    }
+}
+
+impl CacheKey<Vec<ArtistSummary>> {
+    pub fn followed_artists() -> Self {
+        Self::new("followed_artists")
+    }
+}
+
+impl CacheKey<Vec<PodcastSummary>> {
+    pub fn my_podcasts() -> Self {
+        Self::new("my_podcasts")
+    }
+}
+
+impl Profile {
+    pub fn cache<T: Serialize + Send + 'static>(&self, key: CacheKey<T>, value: T) -> Reply<()> {
+        self.write_cache(move |cache| cache.put(&key.name, &value))
+    }
+
+    /// However old it is.
+    pub fn cached<T>(&self, key: CacheKey<T>) -> Reply<Option<Cached<T>>>
     where
         T: DeserializeOwned + Send + 'static,
     {
-        let key = format!("other/{key}");
-        self.read_cache(move |cache| cache.get(&key))
+        self.read_cache(move |cache| cache.get(&key.name))
     }
 
+    /// Without the ones that only a file on this machine has.
     pub fn cache_songs(&self, songs: Vec<Song>) -> Reply<()> {
         self.write_cache(move |cache| cache.put_songs(&songs))
     }
@@ -46,7 +160,22 @@ impl Profile {
     /// Like [`Catalog::songs`](lapis_model::Catalog::songs): in the order asked
     /// for, without the ones that are not there.
     pub fn cached_songs(&self, ids: Vec<SongId>) -> Reply<Vec<Song>> {
-        self.read_cache(move |cache| cache.get_songs(ids))
+        self.read_cache(move |cache| cache.get_all(ids.into_iter().map(song_key)))
+    }
+
+    /// Of episodes that are played, at least: [`Self::unfinished_episodes`]
+    /// finds them here.
+    pub fn cache_episodes(&self, episodes: Vec<Episode>) -> Reply<()> {
+        self.write_cache(move |cache| {
+            episodes
+                .iter()
+                .try_for_each(|episode| cache.put(&episode_key(episode.id), episode))
+        })
+    }
+
+    /// Like [`Self::cached_songs`].
+    pub fn cached_episodes(&self, ids: Vec<EpisodeId>) -> Reply<Vec<Episode>> {
+        self.read_cache(move |cache| cache.get_all(ids.into_iter().map(episode_key)))
     }
 
     /// Keeps a playlist and the songs that came with it.
@@ -66,7 +195,8 @@ impl Profile {
                 return Ok(None);
             };
             let entries = Arc::clone(&playlist.value.entries);
-            playlist.value.songs = cache.get_songs(entries.iter().map(|entry| entry.song))?;
+            playlist.value.songs =
+                cache.get_all(entries.iter().map(|entry| song_key(entry.song)))?;
             Ok(Some(playlist))
         })
     }
@@ -98,7 +228,7 @@ impl Profile {
         })
     }
 
-    fn read_cache<T: Send + 'static>(
+    pub(super) fn read_cache<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Reader<'_>) -> rusqlite::Result<T> + Send + 'static,
     ) -> Reply<T> {
@@ -107,6 +237,7 @@ impl Profile {
             let change = file.transaction()?;
             let (found, used) = {
                 let mut reader = Reader {
+                    file: &change,
                     get: change.prepare_cached(
                         "SELECT id, data, saved_at, used_at FROM cache WHERE owner = ? AND key = ?",
                     )?,
@@ -131,7 +262,19 @@ fn song_key(id: SongId) -> String {
     format!("song/{id}")
 }
 
-fn playlist_key(id: PlaylistId) -> String {
+pub(super) fn episode_key(id: EpisodeId) -> String {
+    format!("episode/{id}")
+}
+
+pub(super) fn album_key(id: AlbumId) -> String {
+    format!("album/{id}")
+}
+
+pub(super) fn podcast_key(id: PodcastId) -> String {
+    format!("podcast/{id}")
+}
+
+pub(super) fn playlist_key(id: PlaylistId) -> String {
     format!("playlist/{id}")
 }
 
@@ -156,20 +299,23 @@ impl Writer<'_> {
     fn put_songs(&mut self, songs: &[Song]) -> rusqlite::Result<()> {
         songs
             .iter()
+            // They all have the same number.
+            .filter(|song| song.id != SongId(0))
             .try_for_each(|song| self.put(&song_key(song.id), song))
     }
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
+    pub file: &'a Connection,
     get: CachedStatement<'a>,
-    owner: i64,
+    pub owner: i64,
     now: i64,
     /// The rows whose use has to be noted.
     used: Vec<i64>,
 }
 
 impl Reader<'_> {
-    fn get<T: DeserializeOwned>(&mut self, key: &str) -> rusqlite::Result<Option<Cached<T>>> {
+    pub fn get<T: DeserializeOwned>(&mut self, key: &str) -> rusqlite::Result<Option<Cached<T>>> {
         let (now, used) = (self.now, &mut self.used);
         let row = self.get.query_row(params![self.owner, key], |row| {
             let Ok(value) = serde_json::from_slice(row.get_ref(1)?.as_blob()?) else {
@@ -187,12 +333,15 @@ impl Reader<'_> {
         Ok(row.optional()?.flatten())
     }
 
-    fn get_songs(&mut self, ids: impl IntoIterator<Item = SongId>) -> rusqlite::Result<Vec<Song>> {
-        let mut songs = Vec::new();
-        for id in ids {
-            songs.extend(self.get(&song_key(id))?.map(|song| song.value));
+    fn get_all<T: DeserializeOwned>(
+        &mut self,
+        keys: impl Iterator<Item = String>,
+    ) -> rusqlite::Result<Vec<T>> {
+        let mut found = Vec::new();
+        for key in keys {
+            found.extend(self.get(&key)?.map(|cached| cached.value));
         }
-        Ok(songs)
+        Ok(found)
     }
 }
 

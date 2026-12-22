@@ -30,8 +30,8 @@ impl Collected {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CollectedState {
     pub item: Collected,
-    /// Of its songs, albums or episodes.
-    pub count: u32,
+    /// Of its songs, albums or episodes, if that is known.
+    pub count: Option<u32>,
     pub changed_at: Option<i64>,
 }
 
@@ -49,7 +49,7 @@ impl From<&ArtistSummary> for CollectedState {
     fn from(artist: &ArtistSummary) -> Self {
         Self {
             item: Collected::Artist(artist.id),
-            count: artist.album_count,
+            count: told(artist.album_count),
             changed_at: None,
         }
     }
@@ -59,18 +59,23 @@ impl From<&PodcastSummary> for CollectedState {
     fn from(podcast: &PodcastSummary) -> Self {
         Self {
             item: Collected::Podcast(podcast.id),
-            count: podcast.episode_count,
+            count: told(podcast.episode_count),
             changed_at: podcast.updated_at,
         }
     }
+}
+
+/// Lists that do not tell have zero there.
+fn told(count: u32) -> Option<u32> {
+    (count > 0).then_some(count)
 }
 
 /// It is not as the user last saw it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Update {
     pub item: Collected,
-    /// How much more there is. Zero when things were only exchanged, or fewer
-    /// came than went.
+    /// How much more there is. Zero when things were only exchanged, when
+    /// fewer came than went, and when it is not known.
     pub added: u32,
     /// When what the user saw had last changed: what is later is new to them.
     pub since: Option<i64>,
@@ -78,7 +83,8 @@ pub struct Update {
 
 impl Profile {
     /// Which of these have changed since the user saw them. One that is new here
-    /// counts as seen: nobody wants a mark on everything after signing in.
+    /// counts as seen: nobody wants a mark on everything after signing in. What
+    /// is not known, now or then, is not compared.
     pub fn updates(&self, items: Vec<CollectedState>) -> Reply<Vec<Update>> {
         self.run(move |file, owner| {
             let change = file.transaction()?;
@@ -91,7 +97,7 @@ impl Profile {
                          WHERE owner = ? AND kind = ? AND id = ?",
                     )?
                     .query_row([owner, kind, id], |row| {
-                        Ok((row.get::<_, u32>(0)?, row.get::<_, Option<i64>>(1)?))
+                        Ok((row.get::<_, Option<u32>>(0)?, row.get::<_, Option<i64>>(1)?))
                     })
                     .optional()?;
                 let Some((count, changed_at)) = seen else {
@@ -101,12 +107,23 @@ impl Profile {
                 let later = changed_at
                     .zip(now.changed_at)
                     .is_some_and(|(seen, now)| now > seen);
-                if later || now.count > count {
+                let added = count
+                    .zip(now.count)
+                    .map_or(0, |(seen, now)| now.saturating_sub(seen));
+                if later || added > 0 {
                     updates.push(Update {
                         item: now.item,
-                        added: now.count.saturating_sub(count),
+                        added,
                         since: changed_at,
                     });
+                } else if count.is_none() || changed_at.is_none() {
+                    // Now there may be something to compare with next time.
+                    let known = CollectedState {
+                        item: now.item,
+                        count: count.or(now.count),
+                        changed_at: changed_at.or(now.changed_at),
+                    };
+                    see(&change, owner, known)?;
                 }
             }
             change.commit()?;

@@ -112,6 +112,13 @@ fn unusual() -> Settings {
             volume: 0,
             muted: true,
             podcast_speed: 1.05,
+            main_window: Some(MainWindow {
+                x: -1919.5,
+                y: 0.0,
+                width: 1180.0,
+                height: 760.0,
+                maximized: true,
+            }),
             sidebar_width: 250.5,
             horizontal_lyrics: Some(LyricsPlace {
                 x: -1920.0,

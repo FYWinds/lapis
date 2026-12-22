@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use futures_lite::future::block_on;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artwork, EpisodeId, Origin, Playlist, PlaylistId, PlaylistKind,
-    PlaylistSummary, PodcastId, Song, SongId, Track, TrackEntry,
+    Access, AlbumId, AlbumRef, Artwork, Episode, EpisodeId, FileId, HomeContent, HomeKind,
+    HomeSection, Origin, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId,
+    PodcastRef, Song, SongId, Track, TrackEntry,
 };
 use tempfile::TempDir;
 
@@ -76,6 +77,7 @@ fn playlist(id: u64, songs: impl IntoIterator<Item = u64>) -> Playlist {
         .map(|song| TrackEntry {
             song: SongId(song),
             added_at: None,
+            last_rank: Default::default(),
         })
         .collect();
     Playlist {
@@ -86,7 +88,7 @@ fn playlist(id: u64, songs: impl IntoIterator<Item = u64>) -> Playlist {
             owner: None,
             kind: PlaylistKind::Own,
             private: false,
-            song_count: entries.len() as u32,
+            song_count: Some(entries.len() as u32),
             songs_changed_at: None,
             play_count: 0,
         },
@@ -114,7 +116,7 @@ fn fill(profile: &Profile) {
         pins: vec![Pin::Playlist(PlaylistId(1))],
         ..Layout::default()
     }));
-    get(profile.cache("page", 7));
+    get(profile.cache(CacheKey::other("page"), 7));
 }
 
 /// How many rows each owner has in each table that has owners.
@@ -154,7 +156,7 @@ fn accounts_do_not_see_each_other_and_can_be_erased() {
         assert!(get(profile.most_played(0..i64::MAX, 9)).is_empty());
         assert_eq!(get(profile.queue()), None);
         assert_eq!(get(profile.layout()), Layout::default());
-        assert_eq!(get(profile.cached::<i32>("page")), None);
+        assert_eq!(get(profile.cached(CacheKey::<i32>::other("page"))), None);
         // Would be an update if what the other one saw counted.
         assert!(get(profile.updates(vec![state(1, 99, None)])).is_empty());
     }
@@ -213,7 +215,7 @@ fn an_episode_goes_on_where_it_was_left() {
 
     let unfinished = || -> Vec<u64> {
         let episodes = get(profile.unfinished_episodes(9));
-        episodes.iter().map(|progress| progress.episode.0).collect()
+        episodes.iter().map(|one| one.progress.episode.0).collect()
     };
     assert_eq!(unfinished(), [2, 1]);
     save(1, 586);
@@ -274,7 +276,9 @@ fn listening_adds_up() {
     play(second, 30, 200);
     play(second, 40, 200);
     play(short, 10, 20);
-    play(Track::Episode(EpisodeId(1)), 1000, 3000);
+    play(Track::Episode(EpisodeId(1)), 900, 3000);
+    play(Track::File(FileId(1)), 60, 200);
+    play(Track::Song(SongId(0)), 40, 200);
 
     let day = |number: i64| start + number * 24 * HOUR;
     let days = get(profile.listening_time(vec![day(0), day(1), day(2), day(3)]));
@@ -312,7 +316,7 @@ fn the_queue_comes_back_with_its_position() {
 fn state(id: u64, songs: u32, changed_at: Option<i64>) -> CollectedState {
     CollectedState {
         item: Collected::Playlist(PlaylistId(id)),
-        count: songs,
+        count: Some(songs),
         changed_at,
     }
 }
@@ -348,12 +352,29 @@ fn a_collection_has_updates_until_they_are_seen() {
     // Something else with the same number.
     let podcast = |count, changed_at| CollectedState {
         item: Collected::Podcast(PodcastId(1)),
-        count,
+        count: Some(count),
         changed_at: Some(changed_at),
     };
     assert_eq!(updates(&[podcast(3, 50)]), []);
     let update = get(profile.updates(vec![podcast(4, 60)]));
     assert_eq!((update[0].added, update[0].since), (1, Some(50)));
+
+    // Nobody knows whether it grew when a number is missing.
+    let vague = |count| CollectedState {
+        item: Collected::Playlist(PlaylistId(4)),
+        count,
+        changed_at: None,
+    };
+    for (count, expected) in [
+        (None, None),
+        (Some(30), None),
+        (None, None),
+        (Some(30), None),
+        (Some(32), Some(2)),
+    ] {
+        let update = get(profile.updates(vec![vague(count)]));
+        assert_eq!(update.first().map(|update| update.added), expected);
+    }
 }
 
 #[test]
@@ -412,12 +433,15 @@ fn a_playlist_is_there_before_the_service_answers() {
     let ids = [8, 5, 3].map(SongId).to_vec();
     assert_eq!(get(profile.cached_songs(ids)), [song(8), song(3)]);
 
-    get(profile.cache("page", "text"));
-    let page = get(profile.cached::<String>("page")).unwrap();
+    get(profile.cache(CacheKey::other("page"), "text"));
+    let page = get(profile.cached(CacheKey::<String>::other("page"))).unwrap();
     assert_eq!(page.value, "text");
     assert!(page.saved_at > cached.saved_at);
     // From a version that kept something else there.
-    assert_eq!(get(profile.cached::<Vec<u8>>("page")), None);
+    assert_eq!(
+        get(profile.cached(CacheKey::<Vec<u8>>::other("page"))),
+        None
+    );
 }
 
 #[test]
@@ -427,7 +451,7 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     let [me, other] = [ME, None].map(|account| store.profile(account));
     let page = |profile: &Profile, key: &str| {
         setup.pass(2 * HOUR);
-        get(profile.cache(key, "x".repeat(2000)));
+        get(profile.cache(CacheKey::other(key), "x".repeat(2000)));
     };
     page(&other, "1");
     page(&me, "2");
@@ -435,7 +459,9 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     page(&me, "4");
     get(me.add_search("not part of the cache"));
     setup.pass(2 * HOUR);
-    let has = |profile: &Profile, key: &str| get(profile.cached::<String>(key)).is_some();
+    let has = |profile: &Profile, key: &str| {
+        get(profile.cached(CacheKey::<String>::other(key))).is_some()
+    };
     assert!(has(&other, "1"));
     page(&me, "5");
     assert!(get(store.cache_size()) <= 10_000);
@@ -472,4 +498,69 @@ fn everything_is_there_after_a_restart() {
     let profile = store.profile(ME);
     assert_eq!(get(profile.queue()).unwrap().data.len(), 100_000);
     assert_eq!(words(&profile).len(), 1);
+}
+
+fn an_episode(id: u64) -> Episode {
+    Episode {
+        id: EpisodeId(id),
+        title: format!("Episode {id}").into(),
+        artwork: Artwork::Remote("cover".into()),
+        podcast: PodcastRef {
+            id: PodcastId(7),
+            title: "Podcast".into(),
+        },
+        host: None,
+        play_count: 1,
+        mark: None,
+        number: Some(3),
+        published_at: 5,
+        duration: secs(600),
+        description: None,
+        songs: vec![song(1)],
+    }
+}
+
+#[test]
+fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path());
+    let profile = store.profile(ME);
+    let section = HomeSection {
+        title: "Made up".into(),
+        content: HomeContent::Songs(vec![song(1)]),
+    };
+    let home = |kind| CacheKey::home(kind);
+    drop(profile.cache(home(HomeKind::SimilarSongs), Some(section.clone())));
+    drop(profile.cache(home(HomeKind::Today), None));
+    drop(profile.cache_episodes(vec![an_episode(1)]));
+    drop(profile.cache_playlist(playlist(1, [1, 2])));
+    for episode in [1, 2] {
+        drop(profile.save_episode(EpisodeId(episode), PodcastId(7), secs(60), secs(600)));
+    }
+    let origins = [Origin::Playlist(PlaylistId(1)), Origin::Album(AlbumId(1))];
+    for origin in origins {
+        drop(profile.save_list(origin, spot(1)));
+    }
+    drop((store, profile));
+
+    let store = Store::open(dir.path());
+    let profile = store.profile(ME);
+    let cached = |kind| get(profile.cached(home(kind))).map(|cached| cached.value);
+    assert_eq!(cached(HomeKind::SimilarSongs), Some(Some(section)));
+    assert_eq!(cached(HomeKind::Today), Some(None));
+    assert_eq!(cached(HomeKind::Podcasts), None);
+
+    let mut episodes = get(profile.unfinished_episodes(9));
+    episodes.sort_by_key(|one| one.progress.episode);
+    let found: Vec<_> = episodes.into_iter().map(|one| one.episode).collect();
+    assert_eq!(found, [Some(an_episode(1)), None]);
+    let titles = get(profile.lists(9)).into_iter().map(|list| {
+        let title = list.face.map(|face| face.title.to_string());
+        (list.origin, title)
+    });
+    let titles: std::collections::HashMap<_, _> = titles.collect();
+    assert_eq!(titles[&origins[0]].as_deref(), Some("Playlist"));
+    assert_eq!(titles[&origins[1]], None);
+    let others = store.profile(None).cached_episodes(vec![EpisodeId(1)]);
+    assert!(get(others).is_empty());
 }

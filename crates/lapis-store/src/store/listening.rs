@@ -20,7 +20,9 @@ pub struct SongPlays {
 
 impl Profile {
     /// Notes that something was played until now: `listened` is the time with
-    /// sound, `duration` the length of the whole track.
+    /// sound, `duration` the length of the whole track. A file that is known to
+    /// be a song of the service should be given as that: a [`Track::File`] adds
+    /// to the time, but is not among the [`Self::most_played`].
     pub fn add_play(&self, track: Track, listened: Duration, duration: Duration) -> Reply<()> {
         let at = self.now();
         self.run(move |file, owner| {
@@ -28,8 +30,8 @@ impl Profile {
                 return Ok(());
             }
             let song = match track {
-                Track::Song(id) => Some(id.0 as i64),
-                Track::Episode(_) => None,
+                Track::Song(id) if id.0 != 0 => Some(id.0 as i64),
+                Track::Song(_) | Track::Episode(_) | Track::File(_) => None,
             };
             let counts = listened >= COUNTS.min(duration / 2);
             file.execute(
@@ -40,7 +42,7 @@ impl Profile {
         })
     }
 
-    /// How long something was heard, podcasts too, between each of the times
+    /// How long something was heard, podcasts and files too, between each of the times
     /// and the next one. For days, give the midnights around them: only the
     /// caller knows where on earth it is.
     pub fn listening_time(&self, times: Vec<i64>) -> Reply<Vec<Duration>> {

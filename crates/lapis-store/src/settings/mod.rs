@@ -493,6 +493,7 @@ group! {
         muted: bool = false;
         /// Podcasts only.
         podcast_speed: f32 = 1.0, within 0.5..=3.0;
+        main_window: Option<MainWindow> = None;
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
         /// `None` for where it is before anybody moves it.
         horizontal_lyrics: Option<LyricsPlace> = None;
@@ -504,6 +505,19 @@ group! {
         /// With lyrics or the queue.
         mini_tall_width: f32 = 320.0, within 280.0..=460.0;
         mini_tall_height: f32 = 520.0, within 420.0..=760.0;
+    }
+}
+
+record! {
+    /// In the units of the window system. The screen it was on may be gone, or
+    /// smaller now: whoever opens the window has to see to that.
+    MainWindow {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        /// The numbers are what it goes back to then.
+        maximized: bool,
     }
 }
 

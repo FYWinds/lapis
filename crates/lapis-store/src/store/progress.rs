@@ -1,11 +1,16 @@
 //! Where things were left.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use lapis_model::{EpisodeId, Origin, PodcastId, Track};
+use lapis_model::{Artwork, Episode, EpisodeId, Origin, PodcastId, Track};
 use rusqlite::{OptionalExtension, Row, params};
+use serde::Deserialize;
 
-use super::{Profile, duration, millis};
+use super::{
+    Profile,
+    cache::{Reader, album_key, episode_key, playlist_key, podcast_key},
+    duration, millis,
+};
 use crate::Reply;
 
 /// Less than this at the beginning is not listening yet.
@@ -38,6 +43,14 @@ impl EpisodeProgress {
     }
 }
 
+/// An episode to go on with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedEpisode {
+    pub progress: EpisodeProgress,
+    /// From the cache.
+    pub episode: Option<Episode>,
+}
+
 /// Where a list is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListSpot {
@@ -49,12 +62,21 @@ pub struct ListSpot {
     pub position: Duration,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListProgress {
     pub origin: Origin,
+    /// From the cache, for playlists, albums and podcasts.
+    pub face: Option<ListFace>,
     pub spot: ListSpot,
     /// When it was last listened to.
     pub at: i64,
+}
+
+/// What a list looks like among others.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListFace {
+    pub title: Arc<str>,
+    pub artwork: Artwork,
 }
 
 impl Profile {
@@ -150,13 +172,22 @@ impl Profile {
     }
 
     /// What can be gone on with, the latest first.
-    pub fn unfinished_episodes(&self, limit: u32) -> Reply<Vec<EpisodeProgress>> {
-        self.run(move |file, owner| {
-            let mut query = file.prepare_cached(
+    pub fn unfinished_episodes(&self, limit: u32) -> Reply<Vec<UnfinishedEpisode>> {
+        self.read_cache(move |cache| {
+            let mut query = cache.file.prepare_cached(
                 "SELECT * FROM episodes WHERE owner = ? AND finished = 0
                  ORDER BY at DESC LIMIT ?",
             )?;
-            query.query_map([owner, limit.into()], episode)?.collect()
+            let rows = query.query_map([cache.owner, limit.into()], episode)?;
+            rows.map(|progress| {
+                let progress = progress?;
+                let cached = cache.get(&episode_key(progress.episode))?;
+                Ok(UnfinishedEpisode {
+                    progress,
+                    episode: cached.map(|cached| cached.value),
+                })
+            })
+            .collect()
         })
     }
 
@@ -206,14 +237,15 @@ impl Profile {
 
     /// The latest first.
     pub fn lists(&self, limit: u32) -> Reply<Vec<ListProgress>> {
-        self.run(move |file, owner| {
-            let mut query = file.prepare_cached(
+        self.read_cache(move |cache| {
+            let mut query = cache.file.prepare_cached(
                 "SELECT origin, track, number, count, position, at FROM lists
                  WHERE owner = ? ORDER BY at DESC LIMIT ?",
             )?;
-            let rows = query.query_map([owner, limit.into()], |row| {
+            let rows = query.query_map([cache.owner, limit.into()], |row| {
                 Ok(ListProgress {
                     origin: from_json(row, 0)?,
+                    face: None,
                     spot: ListSpot {
                         track: from_json(row, 1)?,
                         index: row.get(2)?,
@@ -223,9 +255,32 @@ impl Profile {
                     at: row.get(5)?,
                 })
             })?;
-            rows.collect()
+            rows.map(|list| {
+                let list = list?;
+                Ok(ListProgress {
+                    face: face(cache, list.origin)?,
+                    ..list
+                })
+            })
+            .collect()
         })
     }
+}
+
+fn face(cache: &mut Reader<'_>, origin: Origin) -> rusqlite::Result<Option<ListFace>> {
+    // All of them begin with this, and nothing else of them is needed.
+    #[derive(Deserialize)]
+    struct Content {
+        summary: ListFace,
+    }
+    let key = match origin {
+        Origin::Playlist(id) => playlist_key(id),
+        Origin::Album(id) => album_key(id),
+        Origin::Podcast(id) => podcast_key(id),
+        _ => return Ok(None),
+    };
+    let content = cache.get::<Content>(&key)?;
+    Ok(content.map(|content| content.value.summary))
 }
 
 fn episode(row: &Row<'_>) -> rusqlite::Result<EpisodeProgress> {

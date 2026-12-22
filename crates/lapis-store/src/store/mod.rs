@@ -15,10 +15,10 @@ use std::{path::Path, sync::Arc, time::Duration};
 use lapis_model::UserId;
 use rusqlite::Connection;
 
-pub use cache::Cached;
+pub use cache::{CacheKey, Cached};
 pub use layout::{HomeShelf, HomeTile, Layout, Pin, ShelfPlace, SidebarSection};
 pub use listening::SongPlays;
-pub use progress::{EpisodeProgress, ListProgress, ListSpot};
+pub use progress::{EpisodeProgress, ListFace, ListProgress, ListSpot, UnfinishedEpisode};
 pub use queue::SavedQueue;
 pub use searches::PastSearch;
 pub use seen::{Collected, CollectedState, Update};

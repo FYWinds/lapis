@@ -31,7 +31,8 @@ CREATE TABLE lists (
     PRIMARY KEY (owner, origin)
 ) WITHOUT ROWID;
 
--- One row each time something was listened to. `song` is null for an episode.
+-- One row each time something was listened to. `song` is null for
+-- episodes and for files that are no song of the service.
 CREATE TABLE plays (
     owner INTEGER NOT NULL,
     at INTEGER NOT NULL,
@@ -57,7 +58,7 @@ CREATE TABLE seen (
     owner INTEGER NOT NULL,
     kind INTEGER NOT NULL,
     id INTEGER NOT NULL,
-    count INTEGER NOT NULL,
+    count INTEGER,
     changed_at INTEGER,
     PRIMARY KEY (owner, kind, id)
 ) WITHOUT ROWID;
