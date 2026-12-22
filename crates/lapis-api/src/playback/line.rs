@@ -195,7 +195,7 @@ fn source(
         // The service has names for these, too, but they are not known.
         (
             Scene::Heartbeat | Scene::Elsewhere,
-            Origin::Recent | Origin::Cloud | Origin::Local | Origin::Other,
+            Origin::Ranking(_) | Origin::Recent | Origin::Cloud | Origin::Local | Origin::Other,
         ) => ("", none(), "track"),
     }
 }
