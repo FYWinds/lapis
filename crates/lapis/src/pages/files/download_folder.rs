@@ -155,7 +155,7 @@ mod tests {
 
     #[gpui::test]
     fn files_go_along_and_back_to_where_they_usually_are(cx: &mut TestAppContext) {
-        let dir = made_up::start(cx);
+        let _world = made_up::start(cx);
         let songs = fixtures::picks(SongId(100_321), 1).songs;
         let items = songs.into_iter().map(Item::Song).collect();
         let usual = cx.update(|cx| {
@@ -174,7 +174,7 @@ mod tests {
             let is_quiet = state.moving.is_none() && state.elsewhere().is_empty();
             is_quiet && state.folder == *folder
         };
-        let other = dir.path().join("other");
+        let other = cx.read(|cx| services(cx).engine.dir().join("other"));
         std::fs::create_dir(&other).expect("there is a place for files");
         cx.update(|cx| take(other.clone(), cx));
         cx.run_until_parked();
