@@ -44,6 +44,7 @@ use self::{
 use crate::{
     artwork,
     now::{self, Now},
+    seams,
     services::services,
     transport::{self, Back, Buttons},
 };
@@ -155,10 +156,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
-        #[cfg(feature = "devtools")]
-        lapis_devtools::keep_frame(window, cx);
-        #[cfg(not(feature = "devtools"))]
-        let _ = window;
+        seams::keep_frame(window, cx);
         let hides = hides_on_close(cx);
         if hides {
             hide(cx);
@@ -315,15 +313,11 @@ pub fn is_main(window: &Window, cx: &App) -> bool {
 
 /// Brings the main window up, wherever it is.
 pub fn show_main(cx: &App) {
-    #[cfg(feature = "devtools")]
-    let to_front = !lapis_devtools::is_in_background();
-    #[cfg(not(feature = "devtools"))]
-    let to_front = true;
+    let to_front = !seams::is_in_background();
     if let Some(desktop) = cx.try_global::<Desktop>() {
         let handle = desktop.handle;
         cx.spawn(async move |cx| {
             handle.show(to_front);
-            #[cfg(feature = "devtools")]
             if !to_front {
                 handle.raise();
             }

@@ -3,8 +3,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use lapis_model::{
-    AlbumSummary, DeviceKind, Episode, Played, PlaylistId, PlaylistSummary, PodcastSummary, Result,
-    Song, SongId,
+    AlbumSummary, DeviceKind, Episode, Played, PlaylistSummary, PodcastSummary, Result, Song,
+    SongId,
 };
 use serde::{
     Deserialize,
@@ -93,7 +93,7 @@ impl Client {
         path: &'static str,
         params: Params,
     ) -> Result<Vec<PlayedRecord<T>>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(path, params);
         let reply: RecentReply<T> = self.ask(&request).await?;
         reply.data.list.usable(request.label())
@@ -121,12 +121,15 @@ impl Client {
         let records = self
             .recent::<PlaylistRecord>("/api/play-record/playlist/list", params)
             .await?;
-        let mut lists = Vec::with_capacity(records.len());
-        for (played, list) in records.into_iter().map(PlayedRecord::split) {
-            let kind = self.kind_of(PlaylistId(list.id)).await?;
-            lists.push(with(played, list.into_summary(kind)));
-        }
-        Ok(lists)
+        self.lists().await?;
+        let (played, records): (Vec<_>, Vec<_>) =
+            records.into_iter().map(PlayedRecord::split).unzip();
+        let lists = self.playlists_from(records);
+        Ok(played
+            .into_iter()
+            .zip(lists)
+            .map(|(played, list)| with(played, list))
+            .collect())
     }
 
     pub(super) async fn recent_albums(self: Arc<Self>) -> Result<Vec<Played<AlbumSummary>>> {
@@ -146,7 +149,7 @@ impl Client {
     }
 
     pub(super) async fn recent_episodes(self: Arc<Self>) -> Result<Vec<Played<Episode>>> {
-        let user = self.state().signed_in()?.user.id;
+        let user = self.signed_in()?.0.user.id;
         // That is all it wants to be told.
         let params = Params::default().with(user.to_string(), "");
         let records = self

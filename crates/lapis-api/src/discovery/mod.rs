@@ -190,7 +190,7 @@ struct TaggedReply {
 
 impl Client {
     async fn daily_songs(self: Arc<Self>) -> Result<Vec<DailySong>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(
             "/api/v3/discovery/recommend/songs",
             Params::default().with("limit", 30),

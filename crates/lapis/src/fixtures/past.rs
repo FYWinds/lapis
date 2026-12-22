@@ -2,7 +2,6 @@
 //! has nothing yet.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use lapis_model::{AlbumId, Artwork, Origin, PlaylistId, SongId, Track};
@@ -14,13 +13,6 @@ use super::backend::now;
 use super::home::{DAY, SUGGESTED, playlist, songs};
 use super::{albums, podcasts};
 
-static HAS_PAST: AtomicBool = AtomicBool::new(false);
-
-/// Whether something was heard before this run.
-pub fn set_past(has: bool) {
-    HAS_PAST.store(has, Ordering::Relaxed);
-}
-
 /// What was left in the middle, how long was heard on each day, the songs heard
 /// most, and episodes left in the middle.
 type Past = (
@@ -31,10 +23,7 @@ type Past = (
 );
 
 /// Two weeks somebody listened to music on this machine.
-pub fn past() -> Option<Past> {
-    if !HAS_PAST.load(Ordering::Relaxed) {
-        return None;
-    }
+pub fn past() -> Past {
     let now = now();
     let list =
         |origin, face: (Arc<str>, Artwork), song: SongId, index, count, hours: i64| ListProgress {
@@ -103,5 +92,5 @@ pub fn past() -> Option<Past> {
             },
             episode: Some(episode),
         });
-    Some((lists, days, top, unfinished.collect()))
+    (lists, days, top, unfinished.collect())
 }

@@ -96,7 +96,7 @@ impl FrontPage {
         let updates = account::is_signed_in(cx).then(|| {
             let updates = cx.new(|cx| {
                 Asked::new(
-                    || CacheKey::other("podcast_updates"),
+                    CacheKey::podcast_updates,
                     |service| service.podcast_updates(None),
                     cx,
                 )

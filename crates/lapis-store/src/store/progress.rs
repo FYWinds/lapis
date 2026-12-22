@@ -8,7 +8,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
     Profile,
-    cache::{album_key, episode_key, playlist_key, podcast_key},
+    cache::{CacheKey, episode_key, playlist_key},
     duration, millis,
 };
 use crate::Reply;
@@ -174,7 +174,7 @@ impl Profile {
         let profile = self.clone();
         Reply::several(async move {
             let unfinished = unfinished.await?;
-            let keys = unfinished.iter().map(|one| episode_key(one.episode));
+            let keys = unfinished.iter().map(|one| Some(episode_key(one.episode)));
             let episodes = profile.look_up(keys.collect()).await;
             let pairs = unfinished.into_iter().zip(episodes);
             Ok(pairs
@@ -184,14 +184,17 @@ impl Profile {
     }
 
     /// Something from the cache for each of the keys, as far as it is there.
-    async fn look_up<T>(&self, keys: Vec<String>) -> Vec<Option<T>>
+    async fn look_up<T>(&self, keys: Vec<Option<String>>) -> Vec<Option<T>>
     where
         T: DeserializeOwned + Send + 'static,
     {
         let count = keys.len();
         let found = self.read_cache(move |cache| {
             keys.iter()
-                .map(|key| Ok(cache.get(key)?.map(|cached| cached.value)))
+                .map(|key| match key {
+                    Some(key) => Ok(cache.get(key)?.map(|cached| cached.value)),
+                    None => Ok(None),
+                })
                 .collect()
         });
         // It goes without, too.
@@ -284,11 +287,10 @@ impl Profile {
         Reply::several(async move {
             let mut lists = lists.await?;
             let keys = lists.iter().map(|list| match list.origin {
-                Origin::Playlist(id) => playlist_key(id),
-                Origin::Album(id) => album_key(id),
-                Origin::Podcast(id) => podcast_key(id),
-                // Nothing has this one.
-                _ => String::new(),
+                Origin::Playlist(id) => Some(playlist_key(id)),
+                Origin::Album(id) => Some(CacheKey::album(id).name),
+                Origin::Podcast(id) => Some(CacheKey::podcast(id).name),
+                _ => None,
             });
             let found = profile.look_up::<Content>(keys.collect()).await;
             for (list, content) in lists.iter_mut().zip(found) {

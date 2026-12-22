@@ -20,6 +20,7 @@ use super::{Question, Shows, ask, is_open};
 use crate::engine::Cached;
 use crate::outside;
 use crate::pages::files::{disk, download_folder};
+use crate::seams;
 use crate::services::services;
 
 /// A disk with less than this is about to be full.
@@ -102,16 +103,7 @@ impl Content {
             });
             let cached = cached.await;
             let _ = this.update(cx, |this, cx| {
-                #[cfg(feature = "devtools")]
-                let space = space.map(|space| Space {
-                    free: if crate::fixtures::pretend(cx).disk_is_full {
-                        800 << 20
-                    } else {
-                        space.free
-                    },
-                    ..space
-                });
-                this.space = Some(space);
+                this.space = Some(space.map(|space| seams::space(space, cx)));
                 this.cached = Some(cached);
                 cx.notify();
             });

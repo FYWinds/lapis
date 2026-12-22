@@ -40,6 +40,7 @@ use windows::{
 };
 
 use super::icon::Icon;
+use crate::seams;
 
 const SUBCLASS: usize = 0x6c70_0001;
 
@@ -102,7 +103,6 @@ impl Handle {
 
     /// Above the other windows, without the focus. Windows does not let a
     /// program in the background go there by the straight way.
-    #[cfg(feature = "devtools")]
     pub fn raise(self) {
         for on_top in [true, false] {
             _ = self.set_on_top(on_top);
@@ -316,8 +316,7 @@ unsafe fn monitor_info(monitor: HMONITOR) -> MONITORINFO {
 
 /// Where the pointer is on the desktop.
 pub fn cursor() -> POINT {
-    #[cfg(feature = "devtools")]
-    if let Some((x, y)) = lapis_devtools::cursor() {
+    if let Some((x, y)) = seams::cursor() {
         return POINT { x, y };
     }
     let mut at = POINT::default();

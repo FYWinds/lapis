@@ -7,8 +7,8 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ConfirmDialog, Cover, Dialog, IconName, Message, Skeleton,
-    Toast, ToastTone, Toggle, TrackRow, toast,
+    ActiveTheme, Button, ButtonVariant, ConfirmDialog, Cover, Dialog, IconName, LinkText, Message,
+    Skeleton, Toast, ToastTone, Toggle, TrackColumn, TrackRow, toast,
 };
 
 use super::{card, row};
@@ -325,9 +325,9 @@ impl FeedbackDemo {
                     TrackRow::new(("feedback-track", index), index)
                         .cover(index as u64 + 11)
                         .title(title)
-                        .artists(artists)
-                        .album(album)
-                        .duration(duration)
+                        .artists(LinkText::new("artists").text(artists))
+                        .cell(TrackColumn::Album, album)
+                        .cell(TrackColumn::Duration, duration)
                         .into_any_element()
                 }
             })
