@@ -128,6 +128,7 @@ fn an_episode_has_a_note_too() {
         podcast: PodcastRef {
             id: PodcastId(6),
             title: "播客".into(),
+            artwork: Artwork::None,
         },
         host: Some(UserRef {
             id: UserId(7),

@@ -69,6 +69,8 @@ pub enum EpisodeOrder {
 pub struct PodcastRef {
     pub id: PodcastId,
     pub title: Arc<str>,
+    #[serde(default)]
+    pub artwork: Artwork,
 }
 
 /// A podcast as lists of podcasts show it.

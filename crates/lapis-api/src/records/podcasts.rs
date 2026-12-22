@@ -1,8 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
-    Episode, EpisodeId, EpisodeLabel, EpisodeMark, Podcast, PodcastFee, PodcastId, PodcastRef,
-    PodcastSummary, Song, SongId, UserId, UserRef,
+    Artwork, Episode, EpisodeId, EpisodeLabel, EpisodeMark, Podcast, PodcastFee, PodcastId,
+    PodcastRef, PodcastSummary, Song, SongId, UserId, UserRef,
 };
 use serde::Deserialize;
 
@@ -168,7 +168,15 @@ impl PodcastRecord {
         }
     }
 
-    pub fn into_summary(self) -> PodcastSummary {
+    fn artwork(&mut self) -> Artwork {
+        picture(
+            text(self.pic_url.take())
+                .or(text(self.cover_url.take()))
+                .or(self.cover_img_url.take()),
+        )
+    }
+
+    pub fn into_summary(mut self) -> PodcastSummary {
         let latest = self
             .last_program
             .as_ref()
@@ -176,12 +184,8 @@ impl PodcastRecord {
         PodcastSummary {
             id: PodcastId(self.id),
             fee: self.fee(),
+            artwork: self.artwork(),
             title: self.name.unwrap_or_default(),
-            artwork: picture(
-                text(self.pic_url)
-                    .or(text(self.cover_url))
-                    .or(self.cover_img_url),
-            ),
             description: text(self.desc).or(text(self.recommend_reason)),
             category: text(self.category),
             episode_count: self.program_count,
@@ -251,19 +255,17 @@ impl EpisodeRecord {
     /// Without its number, which not every endpoint tells. `songs` are its `songs`, taken out before.
     pub fn into_episode(self, songs: Vec<Song>) -> Episode {
         let mark = self.mark();
-        let (podcast_id, podcast_name, podcast_host) = match self.radio {
-            Some(radio) => (radio.id, radio.name, radio.dj),
-            None => (0, None, None),
-        };
+        let mut radio = self.radio.unwrap_or_default();
         let of_song = self.main_song.map_or(0, |song| song.duration);
-        let host = self.dj.or(podcast_host).and_then(UserRecord::into_ref);
+        let host = self.dj.or(radio.dj.take()).and_then(UserRecord::into_ref);
         Episode {
             id: EpisodeId(self.id),
             title: self.name.unwrap_or_default(),
             artwork: picture(self.cover_url),
             podcast: PodcastRef {
-                id: PodcastId(podcast_id),
-                title: text(podcast_name).or(self.radio_name).unwrap_or_default(),
+                id: PodcastId(radio.id),
+                artwork: radio.artwork(),
+                title: text(radio.name).or(self.radio_name).unwrap_or_default(),
             },
             host: host.or_else(|| {
                 let anchor = self.anchor?;
@@ -305,8 +307,6 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::Artwork;
-
     use super::*;
 
     fn podcast(text: &str) -> PodcastRecord {
@@ -403,7 +403,7 @@ mod tests {
         let read = episode(
             r#"{"id":2,"name":"n","coverUrl":"c","mainTrackId":3,"mainSong":{"id":3,"duration":9000},
                 "dj":{"userId":7,"nickname":"h","brand":"b"},"createTime":1700000000000,
-                "radio":{"id":1,"name":"p","dj":null,"desc":"d","category":"k","categoryId":8,
+                "radio":{"id":1,"name":"p","picUrl":"r","dj":null,"desc":"d","category":"k","categoryId":8,
                          "radioFeeType":1,"feeScope":0},
                 "serialNum":1700000000123,"listenerCount":5,"icon":{"type":"FEE"},
                 "description":"","songs":null}"#,
@@ -418,6 +418,8 @@ mod tests {
         assert_eq!((read.number, read.mark), (None, Some(EpisodeMark::Paid)));
         assert_eq!((read.play_count, read.duration.as_secs()), (5, 9));
         assert_eq!((read.podcast.id, &*read.podcast.title), (PodcastId(1), "p"));
+        assert_eq!(read.artwork, Artwork::Remote("c".into()));
+        assert_eq!(read.podcast.artwork, Artwork::Remote("r".into()));
         assert!(read.host.is_some() && read.description.is_none());
     }
 }

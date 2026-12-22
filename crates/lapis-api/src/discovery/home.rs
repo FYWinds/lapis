@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lapis_model::{
     AlbumId, AlbumSummary, Error, ErrorKind, Feature, FeatureTarget, HomeContent, HomeKind,
-    HomeSection, PlaylistCard, PlaylistId, PodcastSummary, Result, Song,
+    HomeSection, PlaylistCard, PlaylistId, Result, Song,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -22,14 +22,14 @@ use crate::{
         artists::{ArtistRecord, artist_refs},
         json::{List, loose, optional_number, text},
         pictures::picture,
-        podcasts::{EpisodeRecord, PodcastRecord},
+        podcasts::EpisodeRecord,
         songs::EitherSong,
     },
     transport::Request,
 };
 
 const BLOCKS: &str = "/api/homepage/block/page";
-const PODCASTS: usize = 12;
+const PICKS: usize = 12;
 
 /// Sections asked for at about the same time, to be had with one request.
 #[derive(Default)]
@@ -188,16 +188,22 @@ impl TodayItem {
 }
 
 #[derive(Deserialize)]
-struct PodcastsReply {
-    data: PodcastsData,
+struct PicksReply {
+    data: PicksData,
 }
 
 #[derive(Deserialize)]
-struct PodcastsData {
+struct PicksData {
     #[serde(default, deserialize_with = "loose")]
     title: Arc<str>,
     #[serde(default, rename = "recommendVoiceVOS")]
-    podcasts: List<PodcastRecord>,
+    picks: List<Pick>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pick {
+    dj_program: EpisodeRecord,
 }
 
 /// Takes the resources of some types out. Those that lack what `read` needs count
@@ -241,7 +247,7 @@ impl Client {
     pub async fn home_section(self: Arc<Self>, kind: HomeKind) -> Result<Option<HomeSection>> {
         let section = match kind {
             HomeKind::Today => self.today().await?,
-            HomeKind::Podcasts => self.podcasts_for_home().await?,
+            HomeKind::EpisodePicks => self.episode_picks().await?,
             HomeKind::Playlists => self.block(kind, "HOMEPAGE_BLOCK_PLAYLIST_RCMD").await?,
             HomeKind::SimilarSongs => self.block(kind, "HOMEPAGE_BLOCK_RED_SIMILAR_SONG").await?,
             HomeKind::StyleSongs => self.block(kind, "HOMEPAGE_BLOCK_STYLE_RCMD").await?,
@@ -438,22 +444,18 @@ impl Client {
         })
     }
 
-    async fn podcasts_for_home(self: &Arc<Self>) -> Result<Option<HomeSection>> {
+    async fn episode_picks(self: &Arc<Self>) -> Result<Option<HomeSection>> {
         let request = Request::new(
+            // Named after podcasts, and yet it has episodes.
             "/api/pc/voicelist/rcmd/list",
-            Params::default().with("limit", PODCASTS),
+            Params::default().with("limit", PICKS),
         );
-        let data = self.ask::<PodcastsReply>(&request).await?.data;
-        let podcasts: Vec<PodcastSummary> = data
-            .podcasts
-            .usable(request.label())?
-            .into_iter()
-            .map(PodcastRecord::into_summary)
-            .filter(|podcast| !podcast.title.is_empty())
-            .collect();
+        let data = self.ask::<PicksReply>(&request).await?.data;
+        let picks = data.picks.usable(request.label())?.into_iter();
+        let episodes = self.episodes_from(picks.map(|pick| pick.dj_program).collect());
         Ok(Some(HomeSection {
             title: data.title,
-            content: HomeContent::Podcasts(podcasts),
+            content: HomeContent::Episodes(episodes),
         }))
     }
 }
@@ -465,7 +467,6 @@ fn is_empty(content: &HomeContent) -> bool {
         HomeContent::Songs(items) => items.is_empty(),
         HomeContent::Releases { songs, albums } => songs.is_empty() && albums.is_empty(),
         HomeContent::Episodes(items) => items.is_empty(),
-        HomeContent::Podcasts(items) => items.is_empty(),
     }
 }
 
