@@ -16,7 +16,7 @@ use crate::player::{self, From};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::SidePanel;
-use crate::{artwork, navigator};
+use crate::{artwork, navigator, track_menu};
 
 /// How far the buttons beside the large one jump in a podcast.
 pub const LEAP: Duration = Duration::from_secs(15);
@@ -119,6 +119,7 @@ impl NowBar {
             state,
             marks,
             open: Rc::new(|_, cx| player::open(From::Bar, cx)),
+            menu: Rc::new(track_menu::current),
             place: self.cover.clone(),
             is_away: self.is_away,
         }
