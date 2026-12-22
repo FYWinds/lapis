@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     client::{Client, Engine},
-    cookies,
+    cookies, crypto,
     known::Terms,
     params::Params,
     records::json::{Code, List, loose},
@@ -159,18 +159,14 @@ impl Journal {
     }
 
     /// Puts what is new into files.
-    fn pack(
-        &mut self,
-        owner: Option<UserId>,
-        mut name: impl FnMut() -> Result<String>,
-    ) -> Result<()> {
+    fn pack(&mut self, owner: Option<UserId>, mut name: impl FnMut() -> String) {
         let (own, others) = mem::take(&mut self.fresh)
             .into_iter()
             .partition::<Vec<_>, _>(|report| report.owner == owner);
         self.fresh = others;
         for reports in own.chunks(REPORTS_PER_FILE) {
             self.files.push(File {
-                name: name()?,
+                name: name(),
                 first: self.next,
                 refusals: 0,
                 owner,
@@ -178,7 +174,6 @@ impl Journal {
             });
             self.next = self.next.wrapping_add(reports.len() as u32);
         }
-        Ok(())
     }
 
     fn settle(&mut self, sent: &[File], taken: &[String]) {
@@ -427,7 +422,7 @@ impl Client {
             journal.pack(owner, || {
                 *files += 1;
                 file_name(*files)
-            })?;
+            });
             // The numbers must not be given out again.
             reports.save(journal)?;
             let own = journal.files.iter().filter(|file| file.owner == owner);
@@ -506,7 +501,7 @@ impl Client {
                     .collect()
             };
             let sealed = ncbl::compress(lines.iter().map(|line| &**line))
-                .and_then(|blocks| ncbl::file(&Secrets::random()?, &cookies, file.first, blocks))
+                .and_then(|blocks| ncbl::file(&Secrets::random(), &cookies, file.first, blocks))
                 .map_err(|error| not_kept(&error))?;
             let head = format!(
                 "--{BOUNDARY}\r\nContent-Disposition: form-data;name=\"file\";filename=\"{}\"\r\n\r\n",
@@ -541,11 +536,9 @@ impl Client {
 
 /// The same every time only for one device and one process; the random number
 /// tells the others apart.
-fn file_name(count: u32) -> Result<String> {
-    let mut random = [0; 4];
-    getrandom::fill(&mut random).map_err(|error| not_kept(&io::Error::other(error)))?;
-    let random = u32::from_le_bytes(random);
-    Ok(format!("op_{}_{count}_{random}", process::id()))
+fn file_name(count: u32) -> String {
+    let random = u32::from_le_bytes(crypto::random());
+    format!("op_{}_{count}_{random}", process::id())
 }
 
 /// The cookies of a request, sorted. Files repeat those they are sent with.

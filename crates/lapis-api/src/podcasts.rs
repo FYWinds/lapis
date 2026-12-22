@@ -47,7 +47,7 @@ impl Podcasts for Api {
     }
 
     fn set_podcast_subscribed(&self, id: PodcastId, subscribed: bool) -> Answer<()> {
-        self.run(move |client| client.set_podcast_subscribed(id, subscribed))
+        self.carry_out(move |client| client.set_podcast_subscribed(id, subscribed))
     }
 
     fn podcast_updates(&self, from: Option<Cursor>) -> Answer<Page<Episode>> {
@@ -75,7 +75,7 @@ impl Podcasts for Api {
     }
 
     fn set_episode_liked(&self, id: EpisodeId, liked: bool) -> Answer<()> {
-        self.run(move |client| client.set_episode_liked(id, liked))
+        self.carry_out(move |client| client.set_episode_liked(id, liked))
     }
 
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {

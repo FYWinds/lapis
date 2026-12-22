@@ -2,6 +2,7 @@
 //! bar or out of the panel beside the page, and goes back there.
 
 mod bake;
+mod flight;
 mod geometry;
 mod grounds;
 mod hold;
@@ -11,17 +12,21 @@ mod travel;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Corners, Effect, Entity, Global,
+    AnyElement, AnyView, App, AppContext as _, Context, Corners, Div, Effect, Entity, Global,
     IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, WindowControlArea, div,
     point, prelude::*, px, with_effect,
 };
 use lapis_model::{Phase, PlayState};
 use lapis_store::settings::PageStyle;
-use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, inert, motion};
+use lapis_ui::{
+    ActiveTheme, BarButton, Cover, CoverArt, IconName, inert,
+    motion::{self, mix, smoothstep},
+};
 
 use self::{
+    flight::{Flight, Flyer, Rest},
     geometry::{Geometry, Rect, STRIP},
-    grounds::{Drive, Grounds},
+    grounds::Grounds,
     hold::Hold,
     stage::{Plan, Stage},
     travel::Travel,
@@ -31,8 +36,8 @@ use crate::{
     comments::{self, CommentsPane},
     controls::Controls,
     episode_view::{self, EpisodeView},
-    lyrics::{CurrentLyrics, FocusPoint, Island, LyricsView},
-    navigator,
+    lyrics::{CurrentLyrics, FocusPoint, Island, Lack, LyricsView},
+    navigator::Navigator,
     now::{self, Now},
     now_bar::NowBar,
     playback::Playback,
@@ -55,7 +60,7 @@ const STYLES: [PageStyle; 3] = [PageStyle::Split, PageStyle::Lyrics, PageStyle::
 
 /// Where the page comes from and goes back to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum From {
+pub enum Door {
     Bar,
     Panel,
 }
@@ -76,12 +81,36 @@ struct Switch {
     eye: FocusPoint,
 }
 
+/// How far everything on the page has come, for one picture of it.
+struct Moment {
+    window: Rect,
+    geometry: Geometry,
+    /// Why there are no lyrics, if there are none.
+    lack: Option<Lack>,
+    /// How much of the way from the shell is behind it.
+    done: f32,
+    is_travelling: bool,
+    /// How much of the glass with the lyrics is there.
+    open: f32,
+    /// How it goes from one style to another, and how far that is.
+    switch: Option<(Switch, f32)>,
+    /// The next picture is another one.
+    is_moving: bool,
+}
+
+impl Moment {
+    /// How much of the page is seen over the shell.
+    fn seen(&self) -> f32 {
+        (self.done / SHOWN).min(1.)
+    }
+}
+
 pub struct PlayerPage {
     bar: Entity<NowBar>,
     panel: Entity<SidePanel>,
     playback: Entity<Playback>,
     words: Entity<CurrentLyrics>,
-    from: From,
+    door: Door,
     way: Travel,
     /// Whether the shell knows that the cover is away.
     flying: bool,
@@ -104,6 +133,7 @@ pub struct PlayerPage {
     comments: Option<Entity<CommentsPane>>,
     /// The size of the window the lyrics were laid out in.
     laid_out: Option<(Geometry, PageStyle)>,
+    navigator: Entity<Navigator>,
     /// How many pages the shell had turned when this one opened.
     turns: usize,
     hold: Hold,
@@ -115,8 +145,8 @@ struct Installed(WeakEntity<PlayerPage>);
 impl Global for Installed {}
 
 /// Opens the page, if something plays.
-pub fn open(from: From, cx: &mut App) {
-    with(cx, move |page, cx| page.open(from, cx));
+pub fn open(door: Door, cx: &mut App) {
+    with(cx, move |page, cx| page.open(door, cx));
 }
 
 /// Opens it or closes it, for the key that does both.
@@ -125,7 +155,7 @@ pub fn toggle(cx: &mut App) {
         if page.is_open() {
             page.close(cx);
         } else {
-            page.open(From::Bar, cx);
+            page.open(Door::Bar, cx);
         }
     });
 }
@@ -134,7 +164,7 @@ pub fn toggle(cx: &mut App) {
 pub fn leave(cx: &mut App) {
     with(cx, |page, cx| {
         if page.is_open() {
-            page.from = From::Bar;
+            page.door = Door::Bar;
             page.close(cx);
         }
     });
@@ -160,17 +190,9 @@ fn index(style: PageStyle) -> usize {
     STYLES.iter().position(|it| *it == style).unwrap_or(0)
 }
 
-fn smooth(from: f32, to: f32, at: f32) -> f32 {
-    let part = ((at - from) / (to - from)).clamp(0., 1.);
-    part * part * (3. - 2. * part)
-}
-
-fn mix(from: f32, to: f32, part: f32) -> f32 {
-    from + (to - from) * part
-}
-
 impl PlayerPage {
     pub fn new(
+        navigator: Entity<Navigator>,
         bar: Entity<NowBar>,
         panel: Entity<SidePanel>,
         controls: Entity<Controls>,
@@ -202,7 +224,7 @@ impl PlayerPage {
         });
         let close = this.clone();
         cx.set_global(Installed(this));
-        let mut watching = vec![
+        let watching = [
             cx.observe(&playback, |this, playback, cx| {
                 if playback.read(cx).track().is_none() && this.is_open() {
                     this.close(cx);
@@ -213,17 +235,15 @@ impl PlayerPage {
                 let style = settings.read(cx).now_playing.style;
                 this.set_style(style, cx);
             }),
-        ];
-        if let Some(navigator) = navigator::installed(cx) {
-            watching.push(cx.observe(&navigator, |this, navigator, cx| {
+            cx.observe(&navigator, |this, navigator, cx| {
                 let turns = navigator.read(cx).turns();
                 if std::mem::replace(&mut this.turns, turns) != turns && this.is_open() {
                     // Somebody wants to see something else.
-                    this.from = From::Bar;
+                    this.door = Door::Bar;
                     this.close(cx);
                 }
-            }));
-        }
+            }),
+        ];
         Self {
             lyrics: cx.new(|cx| LyricsView::new(geometry.lyrics(style).metrics, cx)),
             island: cx.new(|cx| Island::new(false, cx)),
@@ -236,7 +256,7 @@ impl PlayerPage {
             panel,
             playback,
             words,
-            from: From::Bar,
+            door: Door::Bar,
             way: Travel::at(0., OPEN),
             flying: false,
             style,
@@ -253,16 +273,15 @@ impl PlayerPage {
             }),
             comments: None,
             laid_out: None,
-            turns: navigator::installed(cx).map_or(0, |it| it.read(cx).turns()),
+            turns: navigator.read(cx).turns(),
+            navigator,
             hold: Hold::new(cx),
-            _watching: watching
-                .try_into()
-                .unwrap_or_else(|_| unreachable!("the page is made after the navigator")),
+            _watching: watching,
         }
     }
 
     pub fn is_open(&self) -> bool {
-        self.way.target() == 1.
+        self.way.comes()
     }
 
     /// Whether the shell is on screen, and how far it has gone back.
@@ -271,16 +290,16 @@ impl PlayerPage {
         (done < 1.).then_some(done)
     }
 
-    pub fn open(&mut self, from: From, cx: &mut Context<Self>) {
+    pub fn open(&mut self, door: Door, cx: &mut Context<Self>) {
         if self.is_open() || self.playback.read(cx).track().is_none() {
             return;
         }
         if !self.way.is_moving() {
-            self.from = from;
+            self.door = door;
             self.laid_out = None;
         }
-        self.way.go(1.);
-        self.turns = navigator::installed(cx).map_or(0, |it| it.read(cx).turns());
+        self.way.go(true);
+        self.turns = self.navigator.read(cx).turns();
         self.set_flying(true, cx);
         cx.notify();
     }
@@ -289,7 +308,7 @@ impl PlayerPage {
         if !self.is_open() {
             return;
         }
-        self.way.go(0.);
+        self.way.go(false);
         self.finish_switch(cx);
         self.set_flying(true, cx);
         cx.notify();
@@ -301,7 +320,7 @@ impl PlayerPage {
         if !self.is_open() {
             return false;
         }
-        if self.sheet.target() == 1. {
+        if self.sheet.comes() {
             self.close_sheet(cx);
         } else {
             self.close(cx);
@@ -310,20 +329,20 @@ impl PlayerPage {
     }
 
     fn close_sheet(&mut self, cx: &mut Context<Self>) {
-        self.sheet.go(0.);
+        self.sheet.go(false);
         cx.notify();
     }
 
     pub fn toggle_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
-        let is_open = self.sheet.target() == 1.;
+        let is_open = self.sheet.comes();
         if is_open && self.in_sheet == sheet {
-            self.sheet.go(0.);
+            self.sheet.go(false);
         } else {
             if self.in_sheet != sheet {
                 self.left_sheet = is_open.then_some((self.in_sheet, Instant::now()));
                 self.in_sheet = sheet;
             }
-            self.sheet.go(1.);
+            self.sheet.go(true);
         }
         cx.notify();
     }
@@ -331,11 +350,11 @@ impl PlayerPage {
     /// The covers of the shell are not drawn while one of them is on its way.
     fn set_flying(&mut self, flying: bool, cx: &mut Context<Self>) {
         self.flying = flying;
-        let from = flying.then_some(self.from);
+        let from = flying.then_some(self.door);
         self.bar
-            .update(cx, |bar, cx| bar.set_away(from == Some(From::Bar), cx));
+            .update(cx, |bar, cx| bar.set_away(from == Some(Door::Bar), cx));
         self.panel.update(cx, |panel, cx| {
-            panel.set_away(from == Some(From::Panel), cx);
+            panel.set_away(from == Some(Door::Panel), cx);
             panel.set_verses_seen(1.);
         });
     }
@@ -358,7 +377,7 @@ impl PlayerPage {
             let before = std::mem::replace(&mut self.style, style);
             let done = switch.way.value();
             let mut way = Travel::at(1. - done, SWITCH);
-            way.go(1.);
+            way.go(true);
             *switch = Switch {
                 from: before,
                 way,
@@ -366,7 +385,7 @@ impl PlayerPage {
             };
         } else {
             let mut way = Travel::at(0., SWITCH);
-            way.go(1.);
+            way.go(true);
             self.switch = Some(Switch {
                 from: self.style,
                 way,
@@ -383,38 +402,10 @@ impl PlayerPage {
         }
     }
 
-    /// Where the cover is in a style.
-    fn cover_place(&self, style: PageStyle, geometry: &Geometry, bare: bool, cx: &App) -> Rect {
-        let sounds = self.playback.read(cx).snapshot().state == PlayState::Playing;
-        let scale = if sounds { 1. } else { 0.9 };
-        match style {
-            PageStyle::Split if bare => geometry.split.alone.cover.scaled(scale),
-            PageStyle::Split => geometry.split.beside.cover.scaled(scale),
-            PageStyle::Lyrics if bare => geometry.hero().scaled(scale),
-            PageStyle::Lyrics => geometry.verses.small_cover.scaled(scale),
-            PageStyle::Cover => self.grounds.picture.read(cx).place(),
-        }
-    }
-
-    fn radius(&self, style: PageStyle, bare: bool, cx: &App) -> f32 {
-        let theme = cx.theme();
-        match style {
-            PageStyle::Lyrics if !bare => theme.radius_md.as_f32(),
-            PageStyle::Cover => 0.,
-            _ => theme.radius_lg.as_f32(),
-        }
-    }
-
     /// The cover on its way.
-    fn flyer(
-        &self,
-        at: Rect,
-        radius: f32,
-        full: f32,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<AnyElement> {
+    fn flyer(&self, flyer: Flyer, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let now = Now::get(cx)?;
+        let Flyer { at, radius, full } = flyer;
         // The one in the size it is going to have, or a small one until that
         // is there, or where that is nearer.
         let large = artwork::cover(&now.artwork, now.seed, px(full.round()), window, cx);
@@ -558,7 +549,7 @@ impl PlayerPage {
                     .children(old)
                     .child(new),
             );
-        let is_leaving = self.sheet.target() == 0.;
+        let is_leaving = !self.sheet.comes();
         Some(inert(sheet, is_leaving).into_any_element())
     }
 }
@@ -574,20 +565,14 @@ fn part(view: AnyView, rests: bool) -> AnyElement {
 }
 
 /// What is clipped to a place in the window while it grows to all of it.
-fn window_on(
-    content: AnyElement,
-    at: Rect,
-    radius: f32,
-    opacity: f32,
-    whole: (f32, f32),
-) -> AnyElement {
+fn window_on(content: AnyElement, at: Rect, radius: f32, opacity: f32, whole: Rect) -> AnyElement {
     let bounds = at.bounds();
     let content = div()
         .absolute()
         .left(-bounds.left())
         .top(-bounds.top())
-        .w(px(whole.0))
-        .h(px(whole.1))
+        .w(px(whole.width))
+        .h(px(whole.height))
         .child(content);
     let clipped = div()
         .absolute()
@@ -603,8 +588,10 @@ fn window_on(
     with_effect(clipped, effect).into_any_element()
 }
 
-impl Render for PlayerPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl PlayerPage {
+    /// Has everything go on to this moment, and those on the page and in the
+    /// shell know. `None` while there is nothing of the page.
+    fn advance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Moment> {
         self.hold.follow(self.is_open(), window, cx);
         let done = self.way.value();
         let is_travelling = self.way.is_moving();
@@ -622,126 +609,135 @@ impl Render for PlayerPage {
         }
         if done <= 0. && !is_travelling {
             self.sheet = Travel::at(0., SHEET);
-            return div();
+            return None;
         }
-        self.grounds
-            .bakery
-            .update(cx, |bakery, cx| bakery.follow(cx));
+        (self.grounds.bakery).update(cx, |bakery, cx| bakery.follow(cx));
 
         let size = window.viewport_size();
-        let whole = (size.width.as_f32(), size.height.as_f32());
-        let geometry = Geometry::new(whole.0, whole.1);
-        let style = self.style;
+        let (width, height) = (size.width.as_f32(), size.height.as_f32());
         let lack = self.words.read(cx).lack();
-        let bare = lack.is_some();
-        let has_glass = f32::from(!bare);
         if self.laid_out.is_none() {
-            self.glass = Travel::at(has_glass, PANEL);
+            self.glass = Travel::at(f32::from(lack.is_none()), PANEL);
         }
-        self.glass.go(has_glass);
-        let open = self.glass.value();
-
-        // Everything about the way from one style to another, and about the way
-        // from the shell.
-        let switch = self.switch;
-        if switch
-            .as_ref()
-            .is_some_and(|switch| !switch.way.is_moving())
-        {
-            self.switch = None;
-        }
-        let switched = switch.as_ref().map_or(1., |switch| switch.way.value());
-        let switch = switch.filter(|_| switched < 1.);
-        let is_moving = is_travelling
-            || switch.is_some()
-            || self.glass.is_moving()
-            || self.sheet.is_moving()
-            || self
-                .left_sheet
-                .is_some_and(|(_, since)| since.elapsed() < motion::paced(SHEET / 2));
-        if is_moving {
+        self.glass.go(lack.is_none());
+        let switch = self.switch.map(|switch| (switch, switch.way.value()));
+        self.switch.take_if(|switch| !switch.way.is_moving());
+        let moment = Moment {
+            window: Rect::new(0., 0., width, height),
+            geometry: Geometry::new(width, height),
+            lack,
+            done,
+            is_travelling,
+            open: self.glass.value(),
+            switch: switch.filter(|(_, part)| *part < 1.),
+            is_moving: is_travelling
+                || switch.is_some_and(|(_, part)| part < 1.)
+                || self.glass.is_moving()
+                || self.sheet.is_moving()
+                || self
+                    .left_sheet
+                    .is_some_and(|(_, since)| since.elapsed() < motion::paced(SHEET / 2)),
+        };
+        if moment.is_moving {
             window.request_animation_frame();
         }
+        if done < 1. && self.door == Door::Panel {
+            (self.panel).update(cx, |panel, _| panel.set_verses_seen(1. - moment.seen()));
+        }
+        Some(moment)
+    }
 
-        let rise = match self.from {
-            From::Bar => RISE * (1. - done),
-            From::Panel => 0.,
-        };
-        let stand = geometry.lyrics(style);
-        let slid = if style == PageStyle::Cover {
+    /// How far the contents are below their places.
+    fn rise(&self, moment: &Moment) -> f32 {
+        match self.door {
+            Door::Bar => RISE * (1. - moment.done),
+            Door::Panel => 0.,
+        }
+    }
+
+    /// Where the lyrics are now. They are laid out anew for another window.
+    fn lay_out(&mut self, moment: &Moment, window: &mut Window, cx: &mut Context<Self>) -> Rect {
+        let Moment { geometry, open, .. } = *moment;
+        let stand = geometry.lyrics(self.style);
+        let slid = if self.style == PageStyle::Cover {
             (1. - open) * (stand.area.width + geometry.picture.edge + 36.)
         } else {
             0.
         };
         let area = Rect {
             x: stand.area.x + slid,
-            y: stand.area.y + rise,
+            y: stand.area.y + self.rise(moment),
             ..stand.area
         };
-        if self.laid_out != Some((geometry, style)) {
+        if self.laid_out != Some((geometry, self.style)) {
             self.lyrics.update(cx, |lyrics, cx| {
                 lyrics.set_metrics(stand.metrics);
                 lyrics.prepare(area.bounds(), window, cx);
             });
             (self.about).update(cx, |about, cx| about.set_metrics(stand.metrics, cx));
-            self.laid_out = Some((geometry, style));
+            self.laid_out = Some((geometry, self.style));
         }
+        area
+    }
 
-        // The cover on its way: from the shell, or from the style before.
-        let to = self.cover_place(style, &geometry, bare, cx);
-        let radius = self.radius(style, bare, cx);
-        let mut drive = None;
-        let mut flyer = None;
-        let mut is_away = false;
-        let mut before_away = false;
-        if is_travelling || done < 1. {
-            let (from, from_radius) = match self.from {
-                From::Bar => (self.bar.read(cx).cover_place(), 12.),
-                From::Panel => (self.panel.read(cx).cover_place(), 8.),
+    /// Where the cover is in a style.
+    fn rest(&self, style: PageStyle, moment: &Moment, cx: &App) -> Rest {
+        let Moment { geometry, .. } = moment;
+        let sounds = self.playback.read(cx).snapshot().state == PlayState::Playing;
+        let scale = if sounds { 1. } else { 0.9 };
+        let theme = cx.theme();
+        let (large, small) = (theme.radius_lg.as_f32(), theme.radius_md.as_f32());
+        let (place, radius) = match (style, moment.lack.is_some()) {
+            (PageStyle::Split, true) => (geometry.split.alone.cover.scaled(scale), large),
+            (PageStyle::Split, false) => (geometry.split.beside.cover.scaled(scale), large),
+            (PageStyle::Lyrics, true) => (geometry.hero().scaled(scale), large),
+            (PageStyle::Lyrics, false) => (geometry.verses.small_cover.scaled(scale), small),
+            (PageStyle::Cover, _) => (self.grounds.picture.read(cx).place(), 0.),
+        };
+        Rest {
+            style: Some(style),
+            place,
+            radius,
+        }
+    }
+
+    /// How the cover comes from the shell, or from the style before.
+    fn flight(&self, moment: &Moment, cx: &App) -> Flight {
+        let to = self.rest(self.style, moment, cx);
+        if moment.is_travelling || moment.done < 1. {
+            let (place, radius) = match self.door {
+                Door::Bar => (self.bar.read(cx).cover_place(), 12.),
+                Door::Panel => (self.panel.read(cx).cover_place(), 8.),
             };
-            let at = Rect::of(from).toward(to, done);
-            is_away = true;
-            if style == PageStyle::Cover {
-                drive = Some(Drive {
-                    place: at,
-                    picture: 1.,
-                    over: 1.,
-                    feather: 0.24 * (1. - done),
-                });
-            } else {
-                let radius = mix(from_radius, radius, done);
-                flyer = self.flyer(at, radius, to.width, window, cx);
-            }
-        } else if let Some(switch) = &switch {
-            let from = self.cover_place(switch.from, &geometry, bare, cx);
-            let at = from.toward(to, switched);
-            if style == PageStyle::Cover {
-                let seen = (switched / 0.2).min(1.);
-                before_away = seen >= 1.;
-                drive = Some(Drive {
-                    place: at,
-                    picture: seen,
-                    over: switched,
-                    feather: 0.24 * (1. - switched),
-                });
-            } else if switch.from == PageStyle::Cover {
-                is_away = switched < 0.75;
-                drive = Some(Drive {
-                    place: at,
-                    picture: 1.,
-                    over: 1. - switched,
-                    feather: 0.24 * switched,
-                });
-            } else {
-                (is_away, before_away) = (true, true);
-                let radius = mix(self.radius(switch.from, bare, cx), radius, switched);
-                flyer = self.flyer(at, radius, to.width.max(from.width), window, cx);
-            }
+            let from = Rest {
+                style: None,
+                place: Rect::of(place),
+                radius,
+            };
+            Flight::new(from, to, moment.done)
+        } else if let Some((switch, part)) = &moment.switch {
+            Flight::new(self.rest(switch.from, moment, cx), to, *part)
+        } else {
+            Flight::default()
         }
+    }
 
-        // What the parts are told.
+    /// Tells the styles how things are. Says for which that is news.
+    fn tell(
+        &self,
+        moment: &Moment,
+        flight: &Flight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [bool; 3] {
+        let Moment {
+            geometry,
+            lack,
+            open,
+            ..
+        } = *moment;
         let comments = self.panel.read(cx).comment_count(cx);
-        let sheet = (self.sheet.target() == 1.).then_some(self.in_sheet);
+        let sheet = self.sheet.comes().then_some(self.in_sheet);
         let mut changed = [false; 3];
         for (at, stage) in self.stages.iter().enumerate() {
             let plan = Plan {
@@ -749,31 +745,38 @@ impl Render for PlayerPage {
                 lack,
                 open,
                 sheet,
-                is_away: if STYLES[at] == style {
-                    is_away
+                is_away: if STYLES[at] == self.style {
+                    flight.is_away
                 } else {
-                    before_away
+                    flight.was_away
                 },
             };
-            changed[at] = stage.update(cx, |stage, _| stage.follow(plan, comments, done >= 1.));
+            let is_seen = moment.done >= 1.;
+            changed[at] = stage.update(cx, |stage, _| stage.follow(plan, comments, is_seen));
         }
+        let picture = index(PageStyle::Cover);
         let title = Now::get(cx).map_or(Rect::default(), |now| {
-            let stage = self.stages[index(PageStyle::Cover)].read(cx);
+            let stage = self.stages[picture].read(cx);
             let (mut title, _) = stage.picture_words(&now, window, cx);
-            if bare {
+            if lack.is_some() {
                 title.y -= 46.;
                 title.height += 46.;
             }
             title
         });
-        (self.grounds.split).update(cx, |ground, _| ground.set_size(whole.0, whole.1));
+        let Rect { width, height, .. } = moment.window;
+        (self.grounds.split).update(cx, |ground, _| ground.set_size(width, height));
         (self.grounds.verses).update(cx, |ground, _| ground.set_bar(geometry.verses.bar));
-        let picture_changed =
-            (self.grounds.picture).update(cx, |ground, _| ground.set(geometry, open, title, drive));
+        changed[picture] |= (self.grounds.picture).update(cx, |ground, _| {
+            ground.set(geometry, open, title, flight.drive)
+        });
+        changed
+    }
 
-        let rests = |style: PageStyle| {
-            !is_moving && !changed[index(style)] && !(style == PageStyle::Cover && picture_changed)
-        };
+    /// The style there is, over the one there was: what is behind, then what
+    /// stands on it.
+    fn styles(&self, moment: &Moment, changed: [bool; 3]) -> Vec<Div> {
+        let rests = |style: PageStyle| !moment.is_moving && !changed[index(style)];
         let ground = |style: PageStyle, opacity: f32| {
             div()
                 .absolute()
@@ -781,6 +784,7 @@ impl Render for PlayerPage {
                 .opacity(opacity)
                 .child(part(self.grounds.view(style), rests(style)))
         };
+        let rise = self.rise(moment);
         let stage = |style: PageStyle, opacity: f32| {
             div()
                 .absolute()
@@ -790,93 +794,114 @@ impl Render for PlayerPage {
                 .opacity(opacity)
                 .child(part(self.stages[index(style)].clone().into(), rests(style)))
         };
-        let (old_ground, new_ground, old_stage, new_stage) = match &switch {
-            None => (None, ground(style, 1.), None, stage(style, 1.)),
-            Some(switch) => {
-                let before = switch.from;
-                // The picture stays above the other one while it travels.
-                let (under, over) = if before == PageStyle::Cover {
-                    let seen = 1. - smooth(0.75, 1., switched);
-                    (ground(style, 1.), ground(before, seen))
-                } else if style == PageStyle::Cover {
-                    (ground(before, 1.), ground(style, 1.))
-                } else {
-                    (ground(before, 1.), ground(style, switched))
-                };
-                (
-                    Some(under),
-                    over,
-                    Some(stage(before, 1. - smooth(0., 0.55, switched))),
-                    stage(style, smooth(0.35, 1., switched)),
-                )
-            }
+        let style = self.style;
+        let Some((switch, part)) = moment.switch else {
+            return vec![ground(style, 1.), stage(style, 1.)];
         };
+        let before = switch.from;
+        // The picture stays above the other one while it travels.
+        let (under, over) = if before == PageStyle::Cover {
+            let seen = 1. - smoothstep(0.75, 1., part);
+            (ground(style, 1.), ground(before, seen))
+        } else if style == PageStyle::Cover {
+            (ground(before, 1.), ground(style, 1.))
+        } else {
+            (ground(before, 1.), ground(style, part))
+        };
+        vec![
+            under,
+            over,
+            stage(before, 1. - smoothstep(0., 0.55, part)),
+            stage(style, smoothstep(0.35, 1., part)),
+        ]
+    }
 
-        // The lyrics keep the current line under the eye.
+    /// The lyrics, or what an episode is about. On their way they keep the
+    /// current line under the eye.
+    fn verses(
+        &self,
+        moment: &Moment,
+        area: Rect,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Div> {
         let is_pending = matches!(self.words.read(cx).load().phase(), Phase::Failed(_));
-        let has_words = !bare || is_pending;
-        let words_seen = gpui_base::transition(
+        let has_words = moment.lack.is_none() || is_pending;
+        let seen = gpui_base::transition(
             "page-lyrics",
             f32::from(has_words),
             motion::enter(),
             window,
             cx,
         );
-        let words_seen = if style == PageStyle::Cover {
-            (open * 1.5 - 0.3).clamp(0., 1.)
+        let seen = if self.style == PageStyle::Cover {
+            (moment.open * 1.5 - 0.3).clamp(0., 1.)
         } else {
-            words_seen
+            seen
         };
-        let lyrics = (words_seen > 0.).then(|| {
-            let bounds = area.bounds();
-            let is_episode = Now::get(cx).is_some_and(|now| now.is_episode());
-            let view = div().size_full().child(if is_episode {
+        if seen <= 0. {
+            return None;
+        }
+        let bounds = area.bounds();
+        let view = div()
+            .size_full()
+            .child(if self.playback.read(cx).is_episode() {
                 AnyView::from(self.about.clone())
             } else {
                 self.lyrics.clone().into()
             });
-            let to = self.lyrics.read(cx).focus_point();
-            let eye = to.at - bounds.origin;
-            let effect = Effect::new().origin(eye.x, eye.y);
-            let effect = if let Some(switch) = &switch {
-                let from = switch.eye;
-                let back = 1. - switched;
-                Some(
-                    effect
-                        .scale(mix(from.size / to.size, 1., switched))
-                        .translate((from.at - to.at) * back),
-                )
-            } else if done < 1. {
-                let back = 1. - done;
-                let from = match self.from {
-                    From::Panel => self.panel.read(cx).focus_point(cx),
-                    From::Bar => None,
-                };
-                Some(match from {
-                    Some(from) => effect
-                        .scale(mix(from.size / to.size, 1., done))
-                        .translate((from.at - to.at) * back),
-                    None => effect
-                        .scale(mix(0.9, 1., done))
-                        .translate(point(px(0.), px(28. * back)))
-                        .opacity(((done - 0.25) / 0.6).clamp(0., 1.)),
-                })
-            } else {
-                None
-            };
+        let to = self.lyrics.read(cx).focus_point();
+        let eye = to.at - bounds.origin;
+        let about_eye = Effect::new().origin(eye.x, eye.y);
+        let from = |from: FocusPoint, part: f32| {
+            about_eye
+                .scale(mix(from.size / to.size, 1., part))
+                .translate((from.at - to.at) * (1. - part))
+        };
+        let done = moment.done;
+        let effect = if let Some((switch, part)) = &moment.switch {
+            Some(from(switch.eye, *part))
+        } else if done >= 1. {
+            None
+        } else {
+            let beside = (self.door == Door::Panel)
+                .then(|| self.panel.read(cx).focus_point(cx))
+                .flatten();
+            Some(match beside {
+                Some(eye) => from(eye, done),
+                None => about_eye
+                    .scale(mix(0.9, 1., done))
+                    .translate(point(px(0.), px(28. * (1. - done))))
+                    .opacity(((done - 0.25) / 0.6).clamp(0., 1.)),
+            })
+        };
+        Some(
             div()
                 .absolute()
                 .left(bounds.left())
                 .top(bounds.top())
                 .w(bounds.size.width)
                 .h(bounds.size.height)
-                .opacity(words_seen)
+                .opacity(seen)
                 .child(match effect {
                     Some(effect) => with_effect(view, effect).into_any_element(),
                     None => view.into_any_element(),
-                })
-        });
-        let (right, bottom) = geometry.island(style, bare);
+                }),
+        )
+    }
+}
+
+impl Render for PlayerPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(moment) = self.advance(window, cx) else {
+            return div();
+        };
+        let area = self.lay_out(&moment, window, cx);
+        let flight = self.flight(&moment, cx);
+        let changed = self.tell(&moment, &flight, window, cx);
+
+        let rise = self.rise(&moment);
+        let (right, bottom) = (moment.geometry).island(self.style, moment.lack.is_some());
         let island = div()
             .absolute()
             .right(px(right))
@@ -895,41 +920,40 @@ impl Render for PlayerPage {
                     .window_control_area(WindowControlArea::Drag),
             )
             .child(self.strip(cx));
-        let sheet = self.sheet(&geometry, window, cx);
-
         let content = div()
             .size_full()
             .relative()
             .bg(cx.theme().window)
             .text_color(cx.theme().text)
-            .children(old_ground)
-            .child(new_ground)
-            .children(old_stage)
-            .child(new_stage)
-            .children(lyrics)
+            .children(self.styles(&moment, changed))
+            .children(self.verses(&moment, area, window, cx))
             .child(island)
             .child(strip)
-            .children(sheet)
+            .children(self.sheet(&moment.geometry, window, cx))
             .into_any_element();
+        let flyer = flight.flyer.and_then(|flyer| self.flyer(flyer, window, cx));
         let page = div()
             .absolute()
             .inset_0()
             .occlude()
             .track_focus(self.hold.focus());
+        let done = moment.done;
         if done >= 1. {
             return page.child(content).children(flyer);
         }
-        let (shape, corner) = match self.from {
-            From::Bar => (self.bar.read(cx).place(), 20.),
-            From::Panel => (self.panel.read(cx).place(), 18.),
+        let (shape, corner) = match self.door {
+            Door::Bar => (self.bar.read(cx).place(), 20.),
+            Door::Panel => (self.panel.read(cx).place(), 18.),
         };
-        let shape = Rect::of(shape).toward(Rect::new(0., 0., whole.0, whole.1), done);
-        let seen = (done / SHOWN).min(1.);
-        if self.from == From::Panel {
-            self.panel
-                .update(cx, |panel, _| panel.set_verses_seen(1. - seen));
-        }
-        page.child(window_on(content, shape, corner * (1. - done), seen, whole))
-            .children(flyer)
+        let shape = Rect::of(shape).toward(moment.window, done);
+        let radius = corner * (1. - done);
+        page.child(window_on(
+            content,
+            shape,
+            radius,
+            moment.seen(),
+            moment.window,
+        ))
+        .children(flyer)
     }
 }
