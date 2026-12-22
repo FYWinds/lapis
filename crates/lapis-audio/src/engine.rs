@@ -1178,7 +1178,11 @@ impl Control {
     }
 
     fn list_devices(&mut self) {
-        let devices = self.host.devices();
+        let devices = match self.host.devices() {
+            Ok(devices) => devices,
+            // Most likely they are what they were.
+            Err(error) => return log::warn!("cannot list the outputs: {error}"),
+        };
         if devices != self.devices {
             lock(&self.status).devices.clone_from(&devices);
             self.devices = devices;

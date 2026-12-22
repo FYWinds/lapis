@@ -200,12 +200,12 @@ impl Drop for Running {
 }
 
 impl Host for Nowhere {
-    fn devices(&mut self) -> Vec<Device> {
-        vec![Device {
+    fn devices(&mut self) -> std::result::Result<Vec<Device>, OutputError> {
+        Ok(vec![Device {
             id: DeviceId("nowhere".into()),
             name: "nowhere".into(),
             is_default: true,
-        }]
+        }])
     }
 
     fn watch(&mut self, _: Box<dyn Fn() + Send + Sync>) {}
