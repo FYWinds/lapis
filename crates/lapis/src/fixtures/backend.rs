@@ -79,7 +79,7 @@ pub enum Scene {
     NoPodcasts,
     /// Artists, podcasts and playlists have something new.
     News,
-    /// Some sections of the home page fail.
+    /// Some sections of a page fail that has several.
     HalfHome,
     /// And some the service does not have.
     ThinHome,
@@ -112,7 +112,7 @@ impl Scene {
         (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
         (Self::NoPodcasts, "no-podcasts", "没订阅播客"),
         (Self::News, "news", "有更新"),
-        (Self::HalfHome, "half-home", "首页一部分取不到"),
+        (Self::HalfHome, "half-home", "页面一部分取不到"),
         (Self::ThinHome, "thin-home", "首页少给了几样"),
     ];
 
@@ -382,6 +382,14 @@ impl FakeBackend {
             Some(kind) if !(is_public && kind == ErrorKind::SignedOut) => Err(failed(kind)),
             _ => make(&world, scene == Scene::Empty).ok_or_else(|| failed(ErrorKind::NotFound)),
         })
+    }
+
+    /// A section of a page that is there without it.
+    fn part<T: Send + 'static>(&self, make: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+        if self.scene() == Scene::HalfHome {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
+        self.show(true, |_, _| Some(make()))
     }
 
     /// A list of the account's own, which can be empty.
@@ -748,9 +756,7 @@ impl Catalog for FakeBackend {
     }
 
     fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
-        self.show(true, move |_, _| {
-            Some(albums::artist_albums(id, from.as_ref()))
-        })
+        self.part(move || albums::artist_albums(id, from.as_ref()))
     }
 
     fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
@@ -799,7 +805,7 @@ impl Discovery for FakeBackend {
     }
 
     fn similar_artists(&self, id: ArtistId) -> Answer<Vec<ArtistSummary>> {
-        self.show(true, move |_, _| Some(albums::similar_artists(id)))
+        self.part(move || albums::similar_artists(id))
     }
 
     fn daily_dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {

@@ -60,6 +60,8 @@ pub(crate) struct Pace {
     pub retry: Duration,
     /// Before the service is tried again after it could not be reached.
     pub outage: Duration,
+    /// Before what came of a cancelled transfer is thrown away.
+    pub regret: Duration,
 }
 
 impl Default for Pace {
@@ -67,6 +69,7 @@ impl Default for Pace {
         Self {
             retry: Duration::from_millis(500),
             outage: Duration::from_secs(30),
+            regret: Duration::from_secs(30),
         }
     }
 }

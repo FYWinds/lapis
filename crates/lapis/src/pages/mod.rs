@@ -1,6 +1,10 @@
+mod album;
+mod artist;
+mod common;
 #[cfg(feature = "devtools")]
 mod gallery;
 mod liked;
+mod pieces;
 mod playlist;
 mod podcasts;
 mod unbuilt;
@@ -38,6 +42,14 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Episode(id) => {
             let page = cx.new(|cx| podcasts::EpisodePage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Album(id) => {
+            let page = cx.new(|cx| album::AlbumPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Artist(id) => {
+            let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

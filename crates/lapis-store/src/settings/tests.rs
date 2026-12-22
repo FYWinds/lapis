@@ -119,6 +119,7 @@ fn unusual() -> Settings {
             volume: 0,
             muted: true,
             podcast_speed: 1.05,
+            transfers_folded: true,
             main_window: Some(MainWindow {
                 x: -1919.5,
                 y: 0.0,
