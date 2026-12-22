@@ -42,7 +42,7 @@ impl ArtistRecord {
     /// `None` without a name.
     pub fn into_ref(self) -> Option<ArtistRef> {
         Some(ArtistRef {
-            id: ArtistId(self.id),
+            id: ArtistId::nonzero(self.id),
             name: text(self.name)?,
         })
     }

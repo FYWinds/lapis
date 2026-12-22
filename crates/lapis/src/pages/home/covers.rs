@@ -30,7 +30,7 @@ use crate::roaming;
 use crate::services::services;
 use crate::song_list::is_elsewhere;
 use crate::things;
-use crate::{arrangement, artwork, navigator};
+use crate::{arrangement, artwork, navigator, song_marks};
 
 /// Of the spring that turns the covers: critically damped, so that it does not
 /// swing, and there after some four tenths of a second.
@@ -213,11 +213,9 @@ pub struct Covers {
     changed: Option<Instant>,
     deck: Rc<Cell<Bounds<Pixels>>>,
     stage: Rc<Cell<Bounds<Pixels>>>,
-    reasons: Option<(lapis_model::SongId, Reasons)>,
+    reasons: Option<(lapis_model::SongId, roaming::Reasons)>,
     _watching: Vec<Subscription>,
 }
-
-type Reasons = Entity<crate::asked::Asked<Vec<lapis_model::DislikeReason>>>;
 
 impl Covers {
     pub fn new(data: Entity<HomeData>, scroll: PageScroll, cx: &mut Context<Self>) -> Self {
@@ -851,11 +849,8 @@ impl Covers {
         let come = (self.swapped.as_ref()).map_or(1., |swapped| {
             motion::since(swapped.since, SWAP, motion::EMPHASIZED_OUT, window, cx)
         });
-        let album = song.album.id;
-        let by = crate::song_marks::artists(&song.artists);
-        let by = by.text(" · ").link(song.album.name.clone(), move |_, cx| {
-            navigator::go(crate::route::Route::Album(album), cx);
-        });
+        let by = song_marks::artists(&song.artists).text(" · ");
+        let by = song_marks::album(by, &song.album);
         let is_on = item.playing(cx).is_some();
         let buttons = self.reasons.as_ref().filter(|_| is_on).map(|(_, reasons)| {
             let (reasons, now) = (reasons.clone(), services(cx).playback.read(cx));
@@ -1447,6 +1442,11 @@ fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
         (Play::Group(group), _) => {
             let group = group.clone();
             ContextMenu::new(("line-menu", at), line, move |_, cx| group.menu(at, cx))
+                .into_any_element()
+        }
+        (Play::Episodes(group), _) => {
+            let group = group.clone();
+            ContextMenu::new(("line-menu", at), line, move |_, cx| group.menu(at + 1, cx))
                 .into_any_element()
         }
         (Play::Thing(thing), Track::Song(id)) => {

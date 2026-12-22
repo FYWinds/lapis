@@ -38,7 +38,7 @@ pub struct AlbumRecord {
 impl AlbumRecord {
     pub fn into_ref(self) -> AlbumRef {
         AlbumRef {
-            id: AlbumId(self.id),
+            id: AlbumId::nonzero(self.id),
             name: self.name.unwrap_or_default(),
             artwork: picture(self.pic_url),
         }

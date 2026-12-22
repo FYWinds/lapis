@@ -10,11 +10,11 @@ use lapis_ui::{IconName, Menu, MenuItem};
 use crate::controls::sleep_menu;
 use crate::desktop::mini;
 use crate::navigator;
-use crate::now_bar::{player, queue};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick};
+use crate::transport::{player, queue};
 
 fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
     match track {

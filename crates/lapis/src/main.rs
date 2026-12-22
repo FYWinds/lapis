@@ -62,6 +62,7 @@ mod things;
 mod thumbs;
 mod top_bar;
 mod track_menu;
+mod transport;
 mod updates;
 mod words;
 

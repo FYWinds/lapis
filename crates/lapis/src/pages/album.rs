@@ -254,10 +254,10 @@ impl AlbumPage {
     /// The picture beside the name of the first artist, and what else they
     /// made. The page does without either.
     fn ask_about_artist(&mut self, artists: &[ArtistRef], cx: &mut Context<Self>) {
-        let Some(id) = artists.first().map(|artist| artist.id) else {
+        let Some(id) = artists.first().and_then(|artist| artist.id) else {
             return;
         };
-        if id.0 == 0 || self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
+        if self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
             return;
         }
         let backend = services(cx).backend();
@@ -292,8 +292,8 @@ impl AlbumPage {
             name: summary.title.clone(),
             scene: Scene::Elsewhere,
         });
-        let hosts: Rc<[ArtistId]> = summary.artists.iter().map(|artist| artist.id).collect();
-        let is_host = |artist: &ArtistRef| hosts.contains(&artist.id);
+        let hosts: Rc<[ArtistId]> = summary.artists.iter().filter_map(|it| it.id).collect();
+        let is_host = |artist: &ArtistRef| artist.id.is_some_and(|id| hosts.contains(&id));
         let songs = &album.songs;
         // On a compilation everybody has to be named; elsewhere only who does
         // not go without saying.
@@ -386,7 +386,7 @@ impl AlbumPage {
             return;
         };
         match self.saved {
-            Saved::All => navigator::go(Route::Local, cx),
+            Saved::All => navigator::go(Route::Downloads, cx),
             Saved::Part(_) => {}
             Saved::No if album.bought == Some(false) => {
                 let refused = Toast::new("买了这张专辑才能下载").icon(IconName::Lock);
@@ -490,14 +490,14 @@ impl AlbumPage {
         if let [first, others @ ..] = &*summary.artists {
             let id = first.id;
             let portrait = self.portrait.as_ref().and_then(|portrait| {
-                match artwork::cover(portrait, id.0, px(20.), window, cx) {
+                match artwork::cover(portrait, 0, px(20.), window, cx) {
                     CoverArt::Picture(picture) => Some(picture.into()),
                     _ => None,
                 }
             });
             header = header
                 .owner(first.name.clone(), portrait, move |_, _, cx| {
-                    if id.0 != 0 {
+                    if let Some(id) = id {
                         navigator::go(Route::Artist(id), cx);
                     }
                 })
@@ -700,7 +700,7 @@ impl AlbumPage {
         if self.others.is_empty() {
             return None;
         }
-        let (id, others) = (artist.id, self.others.clone());
+        let (id, others) = (artist.id?, self.others.clone());
         let shelf = Shelf::new("others", others.len(), move |index, width, window, cx| {
             let album = &others[index];
             cards::album(album, CardShape::Square, width, window, cx)

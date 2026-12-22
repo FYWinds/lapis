@@ -512,7 +512,8 @@ impl ChartPage {
                     return PlaceCard::loading(rank, size);
                 };
                 let cover = &song.album.artwork;
-                let cover = artwork::cover(cover, song.album.id.0, size.cover(), window, cx);
+                let cover =
+                    artwork::cover(cover, artwork::seed(&song.album), size.cover(), window, cx);
                 let playback = services(cx).playback.read(cx);
                 let track = Track::Song(id);
                 let playing = (playback.track() == Some(track)).then(|| playback.is_playing());

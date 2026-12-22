@@ -537,15 +537,16 @@ impl Queue {
         source: Source,
     ) -> Step {
         if !self.line.waiting.is_empty() {
-            let current = self.track();
             let source = Arc::new(source);
-            for (at, track) in self.admit(tracks, current).into_iter().enumerate() {
+            let tracks = self.admit(tracks, self.track().into_iter().collect());
+            self.line.take_out(&tracks.iter().copied().collect());
+            for track in tracks.into_iter().rev() {
                 let added = Added::new(track, source.clone());
-                self.line.insert(added, at, &self.blocked);
+                self.line.waiting.push_front(added);
             }
             return Step::Stay;
         }
-        let tracks = self.admit(tracks, self.stands_at());
+        let tracks = self.admit(tracks, self.stands_at().into_iter().collect());
         let Some(first) = tracks.first().copied() else {
             return Step::Stay;
         };
@@ -555,6 +556,7 @@ impl Queue {
                 track,
                 alg: None,
                 source: Some(source.clone()),
+                disliked: false,
             });
             self.roam.add(songs.collect());
             return Step::Stay;
@@ -585,10 +587,10 @@ impl Queue {
     /// first one plays.
     pub fn line_up(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) -> Step {
         let source = Arc::new(source);
-        let mut tracks = self.admit(tracks, None);
-        tracks.retain(|track| self.line.find(*track).is_none());
-        let new = tracks.iter();
-        let new = new.map(|track| Added::new(*track, source.clone()));
+        let waiting = self.line.waiting.iter().map(|added| added.track);
+        let tracks = self.admit(tracks, waiting.collect());
+        let new = tracks.into_iter();
+        let new = new.map(|track| Added::new(track, source.clone()));
         self.line.waiting.extend(new);
         let is_idle = self.track().is_none() || self.roaming && self.roam.is_exhausted();
         match self.next_in_line() {
@@ -916,6 +918,7 @@ impl Queue {
                         track,
                         alg: pick.alg,
                         source: None,
+                        disliked: false,
                     });
                 }
             }
@@ -955,11 +958,13 @@ impl Queue {
         self.advance(false).unwrap_or(Step::Stay)
     }
 
-    /// Goes back to the song disliked last, if it is not too long ago.
-    pub fn undo_dislike(&mut self) -> Step {
-        match self.roam.undo_dislike() {
-            Some(track) if self.roaming => {
+    /// Lets a disliked song come up again, and goes back to it if roaming still
+    /// plays and has it.
+    pub fn undo_dislike(&mut self, track: Track) -> Step {
+        match self.roam.undo_dislike(track) {
+            Some(at) if self.roaming => {
                 self.line.current = None;
+                self.roam.go_back(at);
                 Step::Play(track)
             }
             _ => Step::Stay,
@@ -1069,13 +1074,13 @@ impl Queue {
         block
     }
 
-    /// Those of the tracks that may be put in, each once.
+    /// Those of the tracks that may be put in and were not `seen` yet, each
+    /// once.
     fn admit(
         &mut self,
         tracks: impl IntoIterator<Item = Candidate>,
-        but: Option<Track>,
+        mut seen: HashSet<Track>,
     ) -> Vec<Track> {
-        let mut seen: HashSet<_> = but.into_iter().collect();
         let tracks = tracks.into_iter();
         let good = tracks
             .filter(|candidate| self.judge(*candidate).is_none() && seen.insert(candidate.track));

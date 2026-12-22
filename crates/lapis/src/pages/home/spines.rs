@@ -486,7 +486,7 @@ impl Spines {
         };
         let side = px(layout.high);
         let artwork = &song.album.artwork;
-        let cover = artwork::cover(artwork, song.album.id.0, side, window, cx);
+        let cover = artwork::cover(artwork, artwork::seed(&song.album), side, window, cx);
         let part = ((wide - layout.thin) / (layout.wide - layout.thin).max(1.)).clamp(0., 1.);
         let radius = px(4. + 8. * part);
         let shown = wide.min(layout.high);

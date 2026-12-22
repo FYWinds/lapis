@@ -8,7 +8,7 @@ mod shortcuts;
 mod tests;
 mod value;
 
-use std::{mem, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use lapis_model::Quality;
 use toml_edit::{Array, DocumentMut, TableLike};
@@ -87,22 +87,6 @@ impl Settings {
         onto.write(&Self::default(), file.as_table_mut());
         self.write(base, file.as_table_mut());
         Self::read(file.as_table())
-    }
-
-    /// Everything as it was in the beginning, but for what nobody could guess
-    /// back or did not choose on a settings page: the signing service, the
-    /// user's own equalizer presets and folders, and [`Remembered`].
-    pub fn reset(&mut self) {
-        *self = Self {
-            signing: mem::take(&mut self.signing),
-            remembered: mem::take(&mut self.remembered),
-            library: mem::take(&mut self.library),
-            equalizer: Equalizer {
-                presets: mem::take(&mut self.equalizer.presets),
-                ..Equalizer::default()
-            },
-            ..Self::default()
-        };
     }
 }
 
@@ -555,6 +539,10 @@ group! {
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
         /// Of what is being downloaded or uploaded only the sum shows.
         transfers_folded: bool = false;
+        /// What closing the window, or the mini player, leaves behind was
+        /// explained once.
+        told_of_tray: bool = false;
+        told_of_mini: bool = false;
         /// `None` for where it is before anybody moves it.
         horizontal_lyrics: Option<LyricsPlace> = None;
         vertical_lyrics: Option<LyricsPlace> = None;

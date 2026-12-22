@@ -8,22 +8,20 @@ use gpui::{
     AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, SharedString,
     Window, black, div, point, prelude::*, px, radians, relative, with_effect,
 };
-use lapis_model::{Artwork, DislikeReason, PlayState, Song, SongId, Track};
+use lapis_model::{Artwork, PlayState, Song, SongId, Track};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt,
     DropdownMenu, IconButton, IconName, LargeButton, ListHeader, Menu, Message, PageFrame,
     PageScroll, PlayButton, Select, SelectOption, Skeleton, Toast, component_meta, metrics, motion,
-    page_width, refresh_menu, tipped, toast,
+    page_width, tipped, toast,
 };
 
 use crate::account::{self, Act};
-use crate::asked::Asked;
 use crate::navigator::{Headline, Page};
 use crate::roaming::{self, Way};
-use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick};
-use crate::{artwork, dialogs, login, navigator, pages, side_panel, song_marks};
+use crate::{artwork, dialogs, login, pages, side_panel, song_marks};
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
@@ -117,15 +115,13 @@ struct Leaving {
     since: Instant,
 }
 
-type Reasons = Entity<Asked<Vec<DislikeReason>>>;
-
 pub struct RoamPage {
     song: Option<Arc<Song>>,
     leaving: Vec<Leaving>,
     /// When the song on screen came, and how.
     came: Option<(Instant, Way)>,
     popped: Option<Instant>,
-    reasons: Option<(SongId, Reasons)>,
+    reasons: Option<(SongId, roaming::Reasons)>,
     is_over: bool,
     scroll: PageScroll,
 }
@@ -181,7 +177,7 @@ impl RoamPage {
                 let way = roaming::way(before.id, cx);
                 self.leaving.push(Leaving {
                     artwork: before.album.artwork.clone(),
-                    seed: before.album.id.0,
+                    seed: artwork::seed(&before.album),
                     way,
                     since: Instant::now(),
                 });
@@ -194,14 +190,7 @@ impl RoamPage {
         }
         let song = now.filter(|_| Self::is_on(cx));
         if self.reasons.as_ref().map(|(song, _)| *song) != song {
-            self.reasons = song.map(|song| {
-                let reasons = roaming::dislike_reasons(song, cx);
-                cx.observe(&reasons, |_, _, cx| {
-                    cx.defer(|cx| navigator::in_window(cx, refresh_menu));
-                })
-                .detach();
-                (song, reasons)
-            });
+            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, cx)));
         }
         cx.notify();
     }
@@ -269,7 +258,13 @@ impl RoamPage {
             None => (1., Way::On),
         };
         let size = px(side);
-        let art = artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
+        let art = artwork::cover(
+            &song.album.artwork,
+            artwork::seed(&song.album),
+            size,
+            window,
+            cx,
+        );
         self.leaving
             .retain(|card| motion::passed(card.since) < DEAL.as_secs_f32() && !cx.reduce_motion());
         let leaving: Vec<_> = (self.leaving.iter())
@@ -405,15 +400,12 @@ impl RoamPage {
             motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
         });
         let theme = cx.theme();
-        let album = song.album.id;
         let marks = song_marks::marks(song, false).enumerate();
         let marks = marks.map(|(at, (mark, tip))| match tip {
             Some(tip) => tipped(("mark", at), tip, mark).into_any_element(),
             None => mark.into_any_element(),
         });
-        let from = lapis_ui::LinkText::new("album").link(song.album.name.clone(), move |_, cx| {
-            navigator::go(Route::Album(album), cx);
-        });
+        let from = song_marks::album(lapis_ui::LinkText::new("album"), &song.album);
         div()
             .relative()
             .top(px(6. * (1. - come)))

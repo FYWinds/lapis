@@ -24,34 +24,34 @@ use lapis_disk::Watch;
 use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result, SongId};
 use lapis_store::{Database, Opened, Preferences, Schema};
 
-pub use song::{
-    CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong, SongOrder, find_songs,
-    sort_songs,
-};
-pub use state::{Folder, Group, GroupOrder, LibraryState, Scan, Songs, find_groups, sort_groups};
+pub use song::{CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong};
+pub use state::{Folder, Group, LibraryState, Scan, Songs, find_groups};
 
 use self::{
     core::{Core, Message},
     scan::Stamp,
 };
-use crate::{ncm::AudioFile, paths, signal::Shown, tags};
+use crate::{ncm::AudioFile, paths, records, signal::Shown, tags};
 
 /// The tables of [`Library`].
 pub const SCHEMA: Schema = Schema {
     name: "library",
-    steps: &[|file| {
-        file.execute_batch(
-            "CREATE TABLE library_folders (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );
-            CREATE TABLE library_files (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );
-            CREATE TABLE library_ids (id INTEGER NOT NULL);",
-        )
-    }],
+    steps: &[
+        |file| {
+            file.execute_batch(
+                "CREATE TABLE library_folders (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );
+                CREATE TABLE library_files (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );
+                CREATE TABLE library_ids (id INTEGER NOT NULL);",
+            )
+        },
+        |file| records::without_zeros(file, "library_files"),
+    ],
 };
 
 /// How long a file has to be left alone before it is read: whoever writes it

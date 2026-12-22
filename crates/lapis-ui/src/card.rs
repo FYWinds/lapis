@@ -250,7 +250,7 @@ impl RenderOnce for Card {
         let hover = hovered(&self.id, window, cx);
         let focus = focus_of(&self.id, window, cx).tab_stop(true);
         let menu_id = ElementId::from((self.id.clone(), "context"));
-        let held = floating::is_open(&menu_id, cx);
+        let held = floating::is_open(&menu_id, window, cx);
         let is_hovered = *hover.read(cx) || held;
         let is_reached = is_reached(&focus, window);
         let side = Self::cover_size(self.shape, self.width);

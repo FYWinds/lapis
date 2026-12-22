@@ -26,14 +26,11 @@ use super::{
 use crate::{
     artwork,
     controls::{self, Fit},
-    keys::{
-        self, DesktopLyrics, LeapBack, LeapOn, Like, Next, PlayPause, Previous, ToggleQueue,
-        VolumeDown, VolumeUp,
-    },
+    keys::{self, Like, ToggleQueue},
     lyrics::{Metrics, lack_tag},
     now::{self, Now},
-    now_bar::{self, player},
     services::services,
+    transport,
 };
 
 /// What was on the card goes sooner than the new comes.
@@ -351,10 +348,8 @@ impl Mini {
 
     fn like(&self, id: &'static str, about: &About, size: f32, icon: f32, cx: &App) -> Div {
         let now = about.now.as_ref();
-        let heart = now.and_then(|now| now.like_button(id, cx)).map(|heart| {
-            let heart = heart.size(px(size)).icon_size(px(icon));
-            heart.anchor(&self.heart)
-        });
+        let heart = now.and_then(|now| now.like_button(id, cx));
+        let heart = heart.map(|heart| heart.size(px(size)).icon_size(px(icon)));
         let thumb = now.and_then(|now| now.thumb_button(id, cx));
         let thumb = thumb.map(|thumb| thumb.size(px(size)).icon_size(px(icon)));
         kept(div().size(px(size)).children(heart).children(thumb))
@@ -382,7 +377,7 @@ impl Mini {
     }
 
     fn seek_bar(&self, id: &'static str, now: &Now, cx: &App) -> SeekBar {
-        let bar = SeekBar::new(id, now.progress(cx), |to, _, cx| now_bar::seek(to, cx));
+        let bar = SeekBar::new(id, now.progress(cx), |to, _, cx| transport::seek(to, cx));
         bar.ink(cx.theme().text)
     }
 
@@ -1158,9 +1153,18 @@ impl Mini {
         }
     }
 
-    fn give_heart(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(said) = Now::get(cx).and_then(|now| now::like(&now, cx)) {
-            self.heart.flash(said, window, cx);
+    /// The card says it itself: the button may not be on it now.
+    fn give_heart(&mut self, cx: &mut Context<Self>) {
+        let Some(now) = Now::get(cx) else {
+            return;
+        };
+        if let Some(said) = now::like(&now, cx) {
+            let icon = if now.is_episode() {
+                IconName::ThumbsUp
+            } else {
+                IconName::Heart
+            };
+            self.say(icon, said, cx);
         }
     }
 }
@@ -1221,7 +1225,7 @@ impl Render for Mini {
             whole.into_any_element()
         };
         let theme = cx.theme();
-        div()
+        transport::on_keys(div())
             .id("mini")
             .relative()
             .w(px(ROOM.0))
@@ -1231,15 +1235,7 @@ impl Render for Mini {
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
-            .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
-            .on_action(|_: &Previous, _, cx| player(cx).previous())
-            .on_action(|_: &Next, _, cx| player(cx).next())
-            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(5, cx))
-            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-5, cx))
-            .on_action(cx.listener(|this, _: &Like, window, cx| this.give_heart(window, cx)))
-            .on_action(|_: &DesktopLyrics, _, cx| {
-                now_bar::toggle_desktop_lyrics(cx);
-            })
+            .on_action(cx.listener(|this, _: &Like, _, cx| this.give_heart(cx)))
             .on_action(cx.listener(|this, _: &ToggleQueue, window, cx| {
                 let next = match this.view {
                     MiniView::Queue => MiniView::Lyrics,
@@ -1247,20 +1243,9 @@ impl Render for Mini {
                 };
                 this.choose(next, window, cx);
             }))
-            .on_action(|_: &LeapBack, _, cx| now_bar::leap(leap(cx), true, cx))
-            .on_action(|_: &LeapOn, _, cx| now_bar::leap(leap(cx), false, cx))
             .children(second)
             .child(whole)
             .child(FloatLayer::new().within(&self.room))
             .child(self.watch(cx))
-    }
-}
-
-/// How far the arrows jump.
-fn leap(cx: &App) -> Duration {
-    if services(cx).playback.read(cx).episode().is_some() {
-        now_bar::LEAP
-    } else {
-        keys::STEP
     }
 }

@@ -21,8 +21,7 @@ use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
     IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageRoom, PageScroll, Skeleton,
-    Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics,
-    refresh_menu, toast,
+    Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, toast,
 };
 
 use self::date::Number;
@@ -44,15 +43,13 @@ const PENDING: usize = 10;
 /// A page narrower than this has a smaller day.
 const NARROW: f32 = 620.;
 
-type Reasons = Entity<Asked<Vec<DislikeReason>>>;
-
 pub struct DailyPage {
     day: Date,
     daily: Entity<Asked<Vec<DailySong>>>,
     /// As they are on screen: what is exchanged is in here first.
     songs: Vec<DailySong>,
     list: Option<Entity<SongList>>,
-    reasons: HashMap<SongId, Reasons>,
+    reasons: HashMap<SongId, roaming::Reasons>,
     drawing: Task<()>,
     /// What the day was last drawn for.
     drawn: Option<(Number, f32)>,
@@ -200,13 +197,7 @@ impl DailyPage {
     /// service says, once it is asked.
     fn choose_reason(&mut self, song: SongId, cx: &mut Context<Self>) -> Menu {
         let reasons = self.reasons.entry(song).or_insert_with(|| {
-            let ask = move |service: &dyn lapis_model::Backend| service.daily_dislike_reasons(song);
-            let reasons = cx.new(|cx| Asked::fleeting(ask, cx));
-            cx.observe(&reasons, |_, _, cx| {
-                cx.defer(|cx| navigator::in_window(cx, refresh_menu));
-            })
-            .detach();
-            reasons
+            roaming::reasons(move |service| service.daily_dislike_reasons(song), cx)
         });
         let page = cx.entity().downgrade();
         let choose = move |reason, cx: &mut App| {

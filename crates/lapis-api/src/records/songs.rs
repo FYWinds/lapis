@@ -168,20 +168,17 @@ impl AnySong for SongRecord {
             .into_iter()
             .filter_map(|artist| {
                 Some(ArtistRef {
-                    id: ArtistId(artist.id),
+                    id: ArtistId::nonzero(artist.id),
                     name: text(artist.name)?,
                 })
             })
             .collect();
         if artists.is_empty() {
-            artists.extend(file_artist.map(|name| ArtistRef {
-                id: ArtistId(0),
-                name,
-            }));
+            artists.extend(file_artist.map(|name| ArtistRef { id: None, name }));
         }
         let (album_id, album_name, album_picture) = match self.al {
-            Some(album) => (album.id, text(album.name), album.pic_url),
-            None => (0, None, None),
+            Some(album) => (AlbumId::nonzero(album.id), text(album.name), album.pic_url),
+            None => (None, None, None),
         };
         Song {
             id: SongId(self.id),
@@ -189,7 +186,7 @@ impl AnySong for SongRecord {
             subtitle: first(self.tns).or_else(|| first(self.alia)),
             artists: artists.into(),
             album: AlbumRef {
-                id: AlbumId(album_id),
+                id: album_id,
                 name: album_name.or(file_album).unwrap_or_default(),
                 artwork: picture(album_picture),
             },
@@ -407,7 +404,7 @@ mod tests {
         .expect("a record");
         assert!(record.privilege.is_none());
         let song = record.into_song(Access::FREE, false);
-        assert_eq!((&*song.title, song.album.id.0), ("n", 0));
+        assert_eq!((&*song.title, song.album.id), ("n", None));
         assert!(song.artists.is_empty() && !song.in_cloud);
         // Without its number it would be another song.
         assert!(serde_json::from_str::<SongRecord>(r#"{"id":null,"name":"n"}"#).is_err());
