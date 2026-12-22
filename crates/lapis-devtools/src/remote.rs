@@ -308,7 +308,7 @@ async fn run(
         "theme" => {
             let mode = words.next().and_then(AppearanceMode::from_id);
             let mode = mode.ok_or("no such theme")?;
-            cx.update(|cx| crate::set_appearance_mode(cx, mode));
+            cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
         }
         "say" => {
             let report = window.update(cx, |_, window, cx| {

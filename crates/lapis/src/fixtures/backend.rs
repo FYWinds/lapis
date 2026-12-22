@@ -25,6 +25,7 @@ use lapis_model::{
 
 use super::{
     catalogue::{self, Size},
+    connection::Signing,
     playlists::{self, Shelf},
     session::{Ends, Look, Phone},
     sound,
@@ -136,6 +137,7 @@ pub struct FakeBackend(Mutex<State>);
 
 #[derive(Default)]
 struct State {
+    signing: Arc<Signing>,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -228,6 +230,11 @@ impl FakeBackend {
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
+    }
+
+    /// Who signs what is asked for.
+    pub fn signer(&self) -> Arc<Signing> {
+        self.state().signing.clone()
     }
 
     /// Who is signed in.

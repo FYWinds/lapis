@@ -24,6 +24,7 @@ use crate::now_bar::{self, NowBar, player};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, SettingsLayer};
 use crate::side_panel::{self, SidePanel};
 use crate::sidebar::Sidebar;
 use crate::top_bar::TopBar;
@@ -45,6 +46,7 @@ pub struct Shell {
     top_bar: Entity<TopBar>,
     now_bar: Entity<NowBar>,
     panel: Entity<SidePanel>,
+    settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
     /// The page on screen, by the count of page changes, and what was there
     /// before it until that has faded.
@@ -102,6 +104,7 @@ impl Shell {
                 }),
             ],
             panel,
+            settings: cx.new(|cx| SettingsLayer::new(window, cx)),
             login: cx.new(LoginLayer::new),
             navigator,
             focus,
@@ -301,7 +304,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
             }))
-            .on_action(|_: &OpenSettings, _, cx| navigator::go(Route::Settings, cx))
+            .on_action(|_: &OpenSettings, _, cx| settings::open(cx))
             .on_action(cx.listener(|this, _: &LeapBack, _, cx| this.leap(true, cx)))
             .on_action(cx.listener(|this, _: &LeapOn, _, cx| this.leap(false, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -337,6 +340,7 @@ impl Render for Shell {
                     .h(px(PLAYER_BAR))
                     .child(kept(self.now_bar.clone(), cx)),
             )
+            .child(self.settings.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())
             .child(ToastLayer::new())

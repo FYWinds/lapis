@@ -78,7 +78,9 @@ pub use experiments::{ActiveExperiments, ExperimentsExt};
 pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
-pub use floating::{FloatLayer, FloatRegion, TipAnchor, close as close_menu, open_menu};
+pub use floating::{
+    FloatLayer, FloatRegion, TipAnchor, close as close_menu, hide_tip, open_menu, point_tip,
+};
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use icon::{Assets, Icon, IconName};
@@ -110,8 +112,8 @@ pub use spinner::Spinner;
 pub use swap::CoverSwap;
 pub use tabs::Tabs;
 pub use theme::{
-    ActiveTheme, Appearance, AppearanceMode, ColorScheme, Theme, set_appearance_mode,
-    set_color_scheme, system_appearance_changed,
+    ActiveTheme, Appearance, AppearanceMode, ColorScheme, Looks, Theme, fade_to_looks,
+    set_appearance_mode, set_color_scheme, set_looks, system_appearance_changed,
 };
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
@@ -125,9 +127,9 @@ pub use gpui_base::input::{InputState, TextareaState};
 pub use gpui_base::slider::{SliderEvent, SliderState};
 
 /// Call once before opening a window.
-pub fn init(cx: &mut gpui::App, mode: AppearanceMode, scheme: ColorScheme) {
+pub fn init(cx: &mut gpui::App, looks: Looks) {
     gpui_base::init(cx);
-    theme::install(cx, mode, scheme);
+    theme::install(cx, looks);
     focus::init(cx);
 }
 

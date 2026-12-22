@@ -12,8 +12,11 @@ use gpui::{App, AppContext as _, Context, Entity, Global};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
 use lapis_model::{Account, Backend, SessionEnd, Track};
-use lapis_store::{Settings, settings::Motion};
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_store::{
+    Settings,
+    settings::{Accent, Appearance, Motion, TextSize, Theme},
+};
+use lapis_ui::{AppearanceMode, ColorScheme, Looks, Toast, ToastTone, toast};
 
 use crate::{
     arrangement::Arrangement,
@@ -23,6 +26,7 @@ use crate::{
     login, navigator,
     network::Network,
     playback::Playback,
+    settings,
     songs::Songs,
 };
 
@@ -98,7 +102,11 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
 
     keep_records(&engine, cx);
     apply_motion(cx);
-    cx.observe(&settings, |_, cx| apply_motion(cx)).detach();
+    cx.observe(&settings, |_, cx| {
+        apply_motion(cx);
+        apply_looks(cx);
+    })
+    .detach();
     follow_account(&engine, happened, cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
@@ -138,6 +146,57 @@ pub fn apply_motion(cx: &mut App) {
         Motion::Reduced => ReduceMotionPreference::Reduce,
     };
     gpui_base::set_reduce_motion_preference(preference, cx);
+}
+
+/// The colours and the size of words the user has chosen.
+pub fn looks(settings: &Appearance) -> Looks {
+    let mode = match settings.theme {
+        Theme::System => AppearanceMode::System,
+        Theme::Light => AppearanceMode::Light,
+        Theme::Dark => AppearanceMode::Dark,
+    };
+    let scheme = match settings.accent {
+        Accent::Coral => ColorScheme::CORAL,
+        Accent::Orange => ColorScheme::ORANGE,
+        Accent::Amber => ColorScheme::AMBER,
+        Accent::Green => ColorScheme::GREEN,
+        Accent::Teal => ColorScheme::TEAL,
+        Accent::Blue => ColorScheme::BLUE,
+        Accent::Violet => ColorScheme::VIOLET,
+        Accent::Pink => ColorScheme::PINK,
+        Accent::Graphite => ColorScheme::GRAPHITE,
+    };
+    let text_scale = match settings.text_size {
+        TextSize::Small => 0.93,
+        TextSize::Standard => 1.,
+        TextSize::Large => 1.09,
+        TextSize::ExtraLarge => 1.18,
+    };
+    Looks {
+        mode,
+        scheme,
+        text_scale,
+    }
+}
+
+struct Applied(Looks);
+
+impl Global for Applied {}
+
+/// Has everything look as the user has chosen.
+pub fn apply_looks(cx: &mut App) {
+    let looks = looks(&services(cx).engine.preferences().get().appearance);
+    // Most changes of the settings are none of the looks.
+    if cx.try_global::<Applied>().is_some_and(|it| it.0 == looks) {
+        return;
+    }
+    let is_first = !cx.has_global::<Applied>();
+    cx.set_global(Applied(looks));
+    if settings::is_open(cx) && !is_first {
+        lapis_ui::fade_to_looks(cx, looks);
+    } else {
+        lapis_ui::set_looks(cx, looks);
+    }
 }
 
 /// Forgets everything that was loaded, and asks for what is always there

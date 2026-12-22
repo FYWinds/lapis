@@ -19,10 +19,9 @@ use super::{
     window::{Handle, later, work_area},
 };
 use crate::{
-    artwork, navigator,
+    artwork,
     now::{self, Now},
     now_bar,
-    route::Route,
     services::services,
     side_panel,
 };
@@ -223,7 +222,7 @@ impl TrayMenu {
             Item::Open => super::show_main(cx),
             Item::Settings => {
                 super::show_main(cx);
-                navigator::go(Route::Settings, cx);
+                crate::settings::open(cx);
             }
             Item::Quit => cx.quit(),
         }

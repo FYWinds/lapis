@@ -22,10 +22,6 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(liked::LikedPage::new);
             OpenPage::new(route, page, cx)
         }
-        Route::Settings | Route::Person(_) => {
-            let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
-            OpenPage::new(route, page, cx)
-        }
         Route::Playlist(id) => {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, window, cx));
             OpenPage::new(route, page, cx)

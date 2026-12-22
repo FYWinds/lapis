@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use crate::now::{self, Now};
 use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, Section};
 use crate::side_panel::SidePanel;
 use crate::{artwork, navigator};
 
@@ -72,7 +73,7 @@ pub fn leap(by: Duration, back: bool, cx: &App) {
     player.seek(to);
 }
 
-fn morph(animation: ModeAnimation) -> MorphStyle {
+pub fn morph(animation: ModeAnimation) -> MorphStyle {
     match animation {
         ModeAnimation::Replace => MorphStyle::Replace,
         ModeAnimation::Blur => MorphStyle::Blur,
@@ -176,10 +177,12 @@ fn sound_menu(cx: &App) -> Menu {
         .item(
             MenuItem::new("均衡器")
                 .hint(equalizer)
-                .on_select(|_, cx| navigator::go(Route::Settings, cx)),
+                .on_select(|_, cx| settings::open_at(Section::Equalizer, "", cx)),
         )
         .separator()
-        .item(MenuItem::new("声音设置").on_select(|_, cx| navigator::go(Route::Settings, cx)))
+        .item(
+            MenuItem::new("声音设置").on_select(|_, cx| settings::open_at(Section::Sound, "", cx)),
+        )
 }
 
 /// How long songs fade into each other when that is turned on, in seconds.

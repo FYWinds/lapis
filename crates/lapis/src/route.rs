@@ -16,7 +16,6 @@ pub enum Route {
     Daily,
     Roam,
     Charts,
-    Settings,
     /// What was typed into the search field is in there.
     Search,
     /// What plays, over the whole window.
@@ -46,7 +45,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 14] = [
+    const PLACES: [(Self, &str); 13] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -57,7 +56,6 @@ impl Route {
         (Self::Daily, "daily"),
         (Self::Roam, "roam"),
         (Self::Charts, "charts"),
-        (Self::Settings, "settings"),
         (Self::Search, "search"),
         (Self::NowPlaying, "now-playing"),
         (Self::Gallery, "gallery"),

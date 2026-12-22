@@ -519,7 +519,7 @@ impl LoginLayer {
                 div()
                     .max_w_full()
                     .truncate()
-                    .text_size(px(17.))
+                    .text_size(theme.text_section)
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),

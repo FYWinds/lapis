@@ -25,6 +25,7 @@ mod queue_pane;
 mod route;
 mod search;
 mod services;
+mod settings;
 mod shell;
 mod side_panel;
 mod sidebar;
@@ -43,8 +44,6 @@ use gpui::{
     App, AppContext as _, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size,
 };
 use gpui_base::Root;
-use lapis_store::settings::Theme;
-use lapis_ui::AppearanceMode;
 
 use engine::{Engine, Ground, Source, Taken, instance};
 use main_window::MainWindow;
@@ -100,13 +99,8 @@ fn main() {
 }
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
-    let theme = ground.preferences().get().appearance.theme;
-    let mode = match theme {
-        Theme::System => AppearanceMode::System,
-        Theme::Light => AppearanceMode::Light,
-        Theme::Dark => AppearanceMode::Dark,
-    };
-    lapis_ui::init(cx, mode, lapis_ui::ColorScheme::default());
+    let looks = services::looks(&ground.preferences().get().appearance);
+    lapis_ui::init(cx, looks);
     install_experiments(cx);
     keys::bind(&ground.preferences().get().shortcuts, cx);
     #[cfg(feature = "devtools")]
@@ -209,7 +203,6 @@ fn install_experiments(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_devtools::Choice;
-    use lapis_store::settings::{ModeAnimation, PlayNext};
 
     offer_paces(cx);
     let is_made_up = matches!(source, Source::MadeUp { .. });
@@ -233,56 +226,6 @@ fn offer_choices(source: &Source, cx: &mut App) {
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
-    lapis_devtools::offer(
-        cx,
-        Choice {
-            id: "mode-animation",
-            title: "播放模式的切换动画",
-            note: "改的是设置里的那一项，设置页还没做",
-            options: vec![("replace", "替换"), ("blur", "模糊"), ("draw", "描边")],
-            current: Box::new(|cx| {
-                if !services::are_installed(cx) {
-                    return 0;
-                }
-                let settings = services::services(cx).settings.read(cx);
-                ModeAnimation::ALL
-                    .iter()
-                    .position(|it| *it == settings.now_playing.mode_animation)
-                    .unwrap_or(0)
-            }),
-            choose: Rc::new(|index, cx| {
-                if services::are_installed(cx) {
-                    let preferences = services::services(cx).engine.preferences();
-                    preferences.update(|settings| {
-                        settings.now_playing.mode_animation = ModeAnimation::ALL[index];
-                    });
-                }
-            }),
-        },
-    );
-    lapis_devtools::offer(
-        cx,
-        Choice {
-            id: "play-next",
-            title: "下一首播放",
-            note: "改的是设置里的那一项，设置页还没做",
-            options: vec![("next", "紧接着放"), ("line", "排队放")],
-            current: Box::new(|cx| {
-                let is_line = services::are_installed(cx)
-                    && services::services(cx).settings.read(cx).playback.play_next
-                        == PlayNext::Line;
-                is_line.into()
-            }),
-            choose: Rc::new(|index, cx| {
-                if services::are_installed(cx) {
-                    let preferences = services::services(cx).engine.preferences();
-                    preferences.update(|settings| {
-                        settings.playback.play_next = [PlayNext::Next, PlayNext::Line][index];
-                    });
-                }
-            }),
-        },
-    );
 }
 
 /// What a script that works the window wants to know about it.
@@ -468,7 +411,7 @@ fn offer_paces(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
     use engine::Change;
-    use fixtures::{Phone, ways_to_end};
+    use fixtures::{Phone, Signer, ways_to_end};
     use lapis_devtools::Choice;
     use lapis_model::Membership;
     use lapis_store::settings::Motion;
@@ -540,6 +483,24 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
             options: vec![("clean", "清掉保存的登录"), ("stays", "清不掉")],
             current: Box::new(move |_| now.session_stays().into()),
             choose: Rc::new(move |index, _| then.set_session_stays(index == 1)),
+        },
+    );
+    let (now, then) = (backend.signer(), backend.signer());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "signer",
+            title: "签名服务",
+            note: "从下一次连接开始",
+            options: Signer::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let signer = now.signer();
+                Signer::ALL
+                    .iter()
+                    .position(|it| it.0 == signer)
+                    .unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_signer(Signer::ALL[index].0)),
         },
     );
     const MOTIONS: [Motion; 3] = [Motion::System, Motion::Full, Motion::Reduced];

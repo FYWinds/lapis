@@ -167,7 +167,7 @@ impl RenderOnce for Dialog {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(16.))
+                        .text_size(cx.theme().text_of(16.))
                         .line_height(px(28.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.title.clone()),
