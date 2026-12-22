@@ -2,7 +2,8 @@
 
 use gpui::Context;
 use jiff::{ToSpan as _, ZonedDateTime, civil::Date};
-use lapis_model::DailySong;
+use lapis_model::{DailySong, Origin, Scene};
+use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 
 use crate::asked::Asked;
@@ -83,4 +84,13 @@ pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
         |service| service.daily_songs(),
         cx,
     )
+}
+
+/// What the player is told they are from.
+pub fn source() -> Source {
+    Source {
+        origin: Origin::Daily,
+        name: "每日推荐".into(),
+        scene: Scene::Daily,
+    }
 }

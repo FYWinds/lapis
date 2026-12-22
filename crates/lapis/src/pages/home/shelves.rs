@@ -14,11 +14,10 @@ use gpui::{
     radians, relative, with_effect,
 };
 use lapis_model::{
-    ArtistId, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
-    PlaylistSummary, Scene, Song, Track,
+    ArtistId, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, PlaylistSummary, Song,
+    Track,
 };
-use lapis_player::queue::Source;
-use lapis_store::HomeShelf;
+use lapis_store::{HomeShelf, Pin};
 use lapis_ui::format::{Calendar, length, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Card, CardShape, Chip, ContextMenu, Cover, CoverArt,
@@ -28,14 +27,14 @@ use lapis_ui::{
 };
 
 use super::arrange::Arrange;
-use super::below::{State, part, set_source};
-use super::data::{HomeData, chart_entry, ranked};
+use super::below::set_source;
+use super::data::{HomeData, chart_entry, ranked, section};
 use super::going::{self, Left};
 use super::item;
 use super::spines::Spines;
 use crate::account;
-use crate::asked::Asked;
 use crate::navigator;
+use crate::pages::part::Stand;
 use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
@@ -44,7 +43,7 @@ use crate::song_list::Start;
 use crate::song_marks;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Thing};
-use crate::{artwork, cards, days, dialogs, episodes, login};
+use crate::{arrangement, artwork, cards, days, dialogs, episodes, login};
 
 /// How many of today's songs stand on top.
 const LEAD: usize = 30;
@@ -125,7 +124,6 @@ fn shown(cx: &App) -> Vec<HomeShelf> {
         .collect()
 }
 
-type Build = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 type Places = Rc<RefCell<HashMap<HomeShelf, Pixels>>>;
 
 pub struct Shelves {
@@ -334,9 +332,9 @@ impl Shelves {
         }
         if account::is_signed_in(cx) {
             let daily = self.data.update(cx, |data, cx| data.daily(cx));
-            let load = daily.read(cx).load();
-            match (load.value(), load.error()) {
-                (Some(songs), _) if !songs.is_empty() => {
+            match Stand::of(&daily, cx) {
+                Stand::There(songs, _) if songs.is_empty() => {}
+                Stand::There(songs, _) => {
                     let day = days::day();
                     let note = format!(
                         "{} {} · {} 首",
@@ -344,30 +342,24 @@ impl Shelves {
                         days::weekday(day).replacen("星期", "周", 1),
                         songs.len()
                     );
-                    let source = Source {
-                        origin: Origin::Daily,
-                        name: "每日推荐".into(),
-                        scene: Scene::Daily,
-                    };
                     let why = songs.iter().map(|it| it.reason.clone().map(Into::into));
                     let why = why.collect();
-                    let songs = songs.iter().map(|it| Arc::new(it.song.clone()));
+                    let songs = songs.into_iter().map(|it| Arc::new(it.song));
                     return Lead::There {
                         title: "每日推荐".into(),
                         note: note.into(),
                         route: Route::Daily,
-                        group: Group::new(songs, source),
+                        group: Group::new(songs, days::source()),
                         why,
                     };
                 }
-                (None, Some(_)) => return Lead::Failed("今天的歌没能加载出来", Route::Daily),
-                (None, None) => {
+                Stand::Failed(_) => return Lead::Failed("今天的歌没能加载出来", Route::Daily),
+                Stand::Coming => {
                     return Lead::Coming {
                         title: "每日推荐",
                         route: Route::Daily,
                     };
                 }
-                _ => {}
             }
         }
         // Without an account, or before there is a taste to go by, what
@@ -378,35 +370,32 @@ impl Shelves {
             route: Route::Charts,
         };
         let failed = Lead::Failed("热歌榜没能加载出来", Route::Charts);
-        if charts.read(cx).value().is_none() {
-            return match charts.read(cx).load().error() {
-                Some(_) => failed,
-                None => coming,
-            };
+        match Stand::of(&charts, cx) {
+            Stand::There(..) => {}
+            Stand::Coming => return coming,
+            Stand::Failed(_) => return failed,
         }
-        let groups = self.data.read(cx).groups(cx);
-        let mut all = groups.iter().flat_map(|group| &group.charts);
-        let hot = all.clone().find(|chart| chart.title.contains("热歌"));
-        let Some(chart) = hot.or_else(|| all.next()) else {
+        let data = self.data.read(cx);
+        let hot = (data.all_charts(cx)).find(|chart| chart.title.contains("热歌"));
+        let Some(chart) = hot.or_else(|| data.all_charts(cx).next()).cloned() else {
             return failed;
         };
         let whole = self.data.update(cx, |data, cx| data.playlist(chart.id, cx));
-        let load = whole.read(cx).load();
-        match (load.value(), load.error()) {
-            (Some(whole), _) => {
-                let songs: Vec<_> = whole.songs.iter().take(LEAD).cloned().collect();
-                let why = (1..=songs.len()).map(|rank| Some(format!("第 {rank} 名").into()));
+        match Stand::of(&whole, cx) {
+            Stand::There(whole, _) => {
                 let note = format!("{} · {} 首", chart.schedule, whole.entries.len());
+                let songs: Vec<_> = whole.songs.into_iter().take(LEAD).map(Arc::new).collect();
+                let why = (1..=songs.len()).map(|rank| Some(format!("第 {rank} 名").into()));
                 Lead::There {
                     title: chart.title.clone().into(),
                     note: note.into(),
                     route: Route::Chart(chart.id),
                     why: why.collect(),
-                    group: Group::new(songs.into_iter().map(Arc::new), Thing::from(chart).source()),
+                    group: Group::new(songs, Thing::from(&chart).source()),
                 }
             }
-            (None, Some(_)) => failed,
-            (None, None) => coming,
+            Stand::Failed(_) => failed,
+            Stand::Coming => coming,
         }
     }
 
@@ -594,19 +583,21 @@ impl Shelves {
                 .plain()
                 .playing(playing);
             let play = (!narrow).then(|| play.into_any_element());
-            way(
-                "way-roam",
-                "私人漫游",
+            let way = Way {
+                id: "way-roam",
+                title: "私人漫游",
                 note,
                 art,
-                play,
-                is_on,
-                Route::Roam,
-                cx,
-            )
+                end: play,
+                lit: is_on,
+                route: Route::Roam,
+                pin: Pin::Roam,
+            };
+            way.draw(cx)
         });
         self.data.update(cx, |data, cx| data.charts(cx));
-        let chart = self.data.read(cx).ordered_charts(cx).into_iter().next();
+        let chart = self.data.read(cx).ordered_charts(cx).first().copied();
+        let chart = chart.cloned();
         let (top, waits) = match &chart {
             Some(chart) => self
                 .data
@@ -652,17 +643,17 @@ impl Shelves {
                 .color(cx.theme().text_tertiary)
                 .into_any_element()
         });
-        let art = covers.into_any_element();
-        let charts = way(
-            "way-charts",
-            "排行榜",
+        let charts = Way {
+            id: "way-charts",
+            title: "排行榜",
             note,
-            art,
-            arrow,
-            false,
-            Route::Charts,
-            cx,
-        );
+            art: covers.into_any_element(),
+            end: arrow,
+            lit: false,
+            route: Route::Charts,
+            pin: Pin::Charts,
+        };
+        let charts = charts.draw(cx);
         let join = (!signed_in).then(|| {
             let theme = cx.theme();
             div()
@@ -777,90 +768,68 @@ impl Shelves {
         cx: &mut Context<Self>,
     ) -> Option<Section> {
         let row = match shelf {
-            HomeShelf::Resume => self.resume(window, cx),
-            HomeShelf::Playlists => self.playlists(window, cx),
+            HomeShelf::Resume => self.resume(cx),
+            HomeShelf::Playlists => self.playlists(cx),
             HomeShelf::SimilarSongs => self.similar_songs(window, cx),
-            HomeShelf::Charts => self.charts(window, cx),
-            HomeShelf::NewReleases => self.releases(window, cx),
+            HomeShelf::Charts => self.charts(cx),
+            HomeShelf::NewReleases => self.releases(cx),
             HomeShelf::SimilarArtists => self.similar_artists(window, cx),
             HomeShelf::Categories => self.categories(window, cx),
-            HomeShelf::Podcasts => self.podcasts(window, cx),
+            HomeShelf::Podcasts => self.podcasts(cx),
         };
-        let Row {
-            title,
-            before,
-            chips,
-            state,
-            retry,
-            loading,
-            more,
-        } = row;
-        let is_there = matches!(state, State::Ready { .. });
-        let section = part(
-            id(shelf),
-            name(shelf),
-            title.unwrap_or_else(|| name(shelf).into()),
-            state,
-            retry,
-            |_, _| loading,
-            window,
-            cx,
-        )?;
-        let section = match before.filter(|_| is_there) {
+        let is_there = matches!(row.stand, Stand::There(..));
+        let (id, name) = (id(shelf), name(shelf));
+        let title = row.title.unwrap_or_else(|| name.into());
+        let section = row.stand.draw(id, title, name, row.loading, window, cx)?;
+        let section = match row.before.filter(|_| is_there) {
             Some(before) => section.before(before),
             None => section,
         };
-        let section = chips
-            .into_iter()
-            .fold(section, |section, chip| section.beside_heading(chip));
+        let section = row.chips.into_iter().fold(section, Section::beside_heading);
         let section = self.tools(section, shelf, is_there, window, cx);
-        Some(match more {
+        Some(match row.more {
             Some(route) => section.more("查看全部", move |_, cx| navigator::go(route, cx)),
             None => section,
         })
     }
 
-    fn resume(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let row = Row::new(cards_loading(CardShape::Row, 2, window, cx)).more(Route::Recent);
-        let Some(mut all) = going::all(self.data.read(cx), cx) else {
-            return row;
+    fn resume(&self, cx: &mut Context<Self>) -> Row {
+        let loading = |_: &mut Window, _: &mut App| cards_loading(CardShape::Row, 2);
+        let stand = match going::all(self.data.read(cx), cx) {
+            None => Stand::Coming,
+            Some(all) if all.is_empty() => Stand::There(None, None),
+            Some(mut all) => {
+                all.truncate(12);
+                let calendar = Calendar::now();
+                let rows = if all.len() > 2 { 2 } else { 1 };
+                let count = all.len().div_ceil(rows);
+                let shelf = Shelf::new("resume", count, move |at, width, window, cx| {
+                    let lefts = all.iter().skip(at * rows).take(rows);
+                    let cards: Vec<_> = lefts
+                        .map(|left| resume_card(left, &calendar, width, window, cx))
+                        .collect();
+                    column(cards, 8.)
+                });
+                let shelf = shelf.shape(CardShape::Row).lift(18.);
+                Stand::There(Some(shelf.into_any_element()), None)
+            }
         };
-        if all.is_empty() {
-            return row.none();
-        }
-        all.truncate(12);
-        let calendar = Calendar::now();
-        let two = all.len() > 2;
-        let rows = if two { 2 } else { 1 };
-        let count = all.len().div_ceil(rows);
-        let shelf = Shelf::new("resume", count, move |at, width, window, cx| {
-            let lefts = all.iter().skip(at * rows).take(rows);
-            let cards: Vec<_> = lefts
-                .map(|left| resume_card(left, &calendar, width, window, cx))
-                .collect();
-            column(cards, 8.)
-        });
-        row.ready(shelf.shape(CardShape::Row).lift(18.), None)
+        Row::new(stand, loading).more(Route::Recent)
     }
 
-    fn playlists(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let row = Row::new(cards_loading(CardShape::Square, 1, window, cx));
-        let kind = HomeKind::Playlists;
-        let (section, row, came) = self.section(kind, row, cx);
-        match section {
-            Some(HomeSection {
-                content: HomeContent::Playlists(cards),
-                ..
-            }) if !cards.is_empty() => {
-                let shelf = Shelf::new("playlists", cards.len(), move |at, width, window, cx| {
-                    let shape = CardShape::Square;
-                    cards::suggestion(&cards[at], shape, width, window, cx).into_any_element()
-                });
-                row.ready(shelf, came)
-            }
-            Some(_) => row.none(),
-            None => row,
-        }
+    fn playlists(&self, cx: &mut Context<Self>) -> Row {
+        let stand = section(&self.data, HomeKind::Playlists, cx).map(|section| {
+            let HomeContent::Playlists(cards) = section?.content else {
+                return None;
+            };
+            let count = cards.len();
+            let shelf = Shelf::new("playlists", count, move |at, width, window, cx| {
+                let shape = CardShape::Square;
+                cards::suggestion(&cards[at], shape, width, window, cx).into_any_element()
+            });
+            (count > 0).then(|| shelf.into_any_element())
+        });
+        Row::new(stand, |_, _| cards_loading(CardShape::Square, 1))
     }
 
     /// One song, and beside it what is like it.
@@ -875,13 +844,13 @@ impl Shelves {
         let inner = room - 14. - 18.;
         let each = ((inner - 8. * (columns - 1) as f32) / columns as f32).floor();
         let each = if columns == 1 { each.min(360.) } else { each };
-        let beside = |songs: Shelf| {
+        let beside = move |songs: Shelf| {
             songs
                 .each(px(each), px(8.))
                 .within(px(room), px(14.), px(18.))
                 .lift(18.)
         };
-        let loading = {
+        let loading = move |_: &mut Window, cx: &mut App| {
             let songs = Shelf::new("songs-pending", 3, |at, _, _, _| {
                 column((0..3).map(|row| SongRow::loading(at * 3 + row)), 0.)
             });
@@ -891,109 +860,84 @@ impl Shelves {
                 .rounded(cx.theme().radius_lg);
             seeded(cover.into_any_element(), beside(songs)).into_any_element()
         };
-        let row = Row::new(loading);
         let seeds = self.seeds(cx);
         if seeds.is_empty() {
             if self.data.read(cx).past.is_none() {
-                return row;
+                return Row::new(Stand::Coming, loading);
             }
             // Nothing was played here yet: the service has a song in mind.
-            let (section, row, came) = self.section(HomeKind::SimilarSongs, row, cx);
-            return match section {
-                Some(HomeSection {
-                    title,
-                    content: HomeContent::Songs(songs),
-                }) if !songs.is_empty() => {
-                    let group = Group::new(songs.into_iter().map(Arc::new), set_source(&title));
-                    let count = group.picks.len().div_ceil(3);
-                    let shelf = Shelf::new("songs", count, move |at, _, window, cx| {
-                        let last = (at * 3 + 3).min(group.picks.len());
-                        column((at * 3..last).map(|at| group.row(at, window, cx)), 0.)
-                    });
-                    let inner = page - 2. * metrics::GUTTER;
-                    let each = (inner - 8. * columns as f32) / (columns + 1) as f32;
-                    let shelf = shelf.each(px(each.floor()), px(8.)).lift(18.);
-                    row.title(title).ready(shelf, came)
+            let mut title = None;
+            let stand = section(&self.data, HomeKind::SimilarSongs, cx).map(|section| {
+                let section = section?;
+                let HomeContent::Songs(songs) = section.content else {
+                    return None;
+                };
+                if songs.is_empty() {
+                    return None;
                 }
-                Some(_) => row.none(),
-                None => row,
+                let source = set_source(&section.title);
+                title = Some(section.title.into());
+                let inner = page - 2. * metrics::GUTTER;
+                let each = (inner - 8. * columns as f32) / (columns + 1) as f32;
+                let shelf = in_threes(Group::new(songs.into_iter().map(Arc::new), source));
+                let shelf = shelf.each(px(each.floor()), px(8.)).lift(18.);
+                Some(shelf.into_any_element())
+            });
+            return Row {
+                title,
+                ..Row::new(stand, loading)
             };
         }
         let seed = seeds[self.turn(HomeShelf::SimilarSongs) % seeds.len()].clone();
-        let row = row.title(format!("因为你常听《{}》", seed.title));
         let asked = (self.data).update(cx, |data, cx| data.similar_songs(seed.id, cx));
-        let (songs, row, came) = answered(&asked, row, cx);
-        let Some(songs) = songs else { return row };
-        if songs.is_empty() {
-            return row.none();
-        }
-        let source = set_source(&format!("和《{}》相似", seed.title));
-        let group = Group::new(songs.into_iter().map(Arc::new), source);
-        let count = group.picks.len().div_ceil(3);
-        let shelf = Shelf::new("songs", count, move |at, _, window, cx| {
-            let last = (at * 3 + 3).min(group.picks.len());
-            column((at * 3..last).map(|at| group.row(at, window, cx)), 0.)
+        let stand = Stand::of(&asked, cx).map(|songs| {
+            if songs.is_empty() {
+                return None;
+            }
+            let source = set_source(&format!("和《{}》相似", seed.title));
+            let songs = in_threes(Group::new(songs.into_iter().map(Arc::new), source));
+            let cover = seed_card(&seed, window, cx);
+            Some(seeded(cover, beside(songs)).into_any_element())
         });
-        let cover = seed_card(&seed, window, cx);
-        row.ready(seeded(cover, beside(shelf)), came)
+        Row::new(stand, loading).title(format!("因为你常听《{}》", seed.title))
     }
 
-    fn charts(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let pending = Shelf::new("charts-pending", 4, |at, _, _, cx| chart_loading(at, cx));
-        let pending = pending.shape(CardShape::Row).lift(18.);
-        let _ = window;
-        let row = Row::new(pending.into_any_element()).more(Route::Charts);
+    fn charts(&self, cx: &mut Context<Self>) -> Row {
         let charts = self.data.update(cx, |data, cx| data.charts(cx));
-        let (groups, row, came) = answered(&charts, row, cx);
-        let Some(groups) = groups else { return row };
-        let charts = groups.into_iter().flat_map(|group| group.charts);
-        let charts: Vec<Chart> = charts.take(5).collect();
-        if charts.is_empty() {
-            return row.none();
-        }
         let data = self.data.clone();
-        let shelf = Shelf::new("charts", charts.len(), move |at, _, window, cx| {
-            chart_column(&charts[at], &data, window, cx)
+        let stand = Stand::of(&charts, cx).map(|groups| {
+            let charts = groups.into_iter().flat_map(|group| group.charts);
+            let charts: Vec<Chart> = charts.take(5).collect();
+            let count = charts.len();
+            let shelf = Shelf::new("charts", count, move |at, _, window, cx| {
+                chart_column(&charts[at], &data, window, cx)
+            });
+            let shelf = shelf.shape(CardShape::Row).lift(18.);
+            (count > 0).then(|| shelf.into_any_element())
         });
-        row.ready(shelf.shape(CardShape::Row).lift(18.), came)
+        let loading = |_: &mut Window, _: &mut App| {
+            let pending = Shelf::new("charts-pending", 4, |at, _, _, cx| chart_loading(at, cx));
+            pending.shape(CardShape::Row).lift(18.).into_any_element()
+        };
+        Row::new(stand, loading).more(Route::Charts)
     }
 
     /// An album, then three songs one above the other, and so on.
-    fn releases(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let _ = window;
-        let mixed = |id: &'static str, albums: usize, songs: usize| {
-            let count = albums.max(songs.div_ceil(3)) * 2;
-            let widths = (0..count).map(|at| px(if at % 2 == 0 { 132. } else { 292. }));
-            move |build: Build| {
-                Shelf::new(id, count, move |at, _, window, cx| build(at, window, cx))
-                    .widths(widths.collect(), px(14.))
-                    .lift(20.)
+    fn releases(&self, cx: &mut Context<Self>) -> Row {
+        let stand = section(&self.data, HomeKind::NewReleases, cx).map(|section| {
+            let HomeContent::Releases { songs, albums } = section?.content else {
+                return None;
+            };
+            if songs.is_empty() && albums.is_empty() {
+                return None;
             }
-        };
-        let pending = mixed("new-pending", 4, 12)(Box::new(|at, _, _| {
-            if at % 2 == 0 {
-                Card::loading(CardShape::Square, px(132.), at).into_any_element()
-            } else {
-                column((0..3).map(|row| SongRow::loading(at + row)), 3.)
-            }
-        }));
-        let row = Row::new(pending.into_any_element());
-        let (section, row, came) = self.section(HomeKind::NewReleases, row, cx);
-        let (songs, albums) = match section {
-            Some(HomeSection {
-                content: HomeContent::Releases { songs, albums },
-                ..
-            }) if !songs.is_empty() || !albums.is_empty() => (songs, albums),
-            Some(_) => return row.none(),
-            None => return row,
-        };
-        let dates: Vec<Option<String>> = (songs.iter())
-            .map(|song| song.released_at.map(|at| days::date(days::of(at))))
-            .collect();
-        let group = Group::new(songs.into_iter().map(Arc::new), set_source("新歌"));
-        let albums: Vec<_> = albums.into_iter().take(6).collect();
-        let shelf = mixed("new", albums.len(), group.picks.len().min(18))(Box::new(
-            move |at, window, cx| {
+            let dates: Vec<Option<String>> = (songs.iter())
+                .map(|song| song.released_at.map(|at| days::date(days::of(at))))
+                .collect();
+            let group = Group::new(songs.into_iter().map(Arc::new), set_source("新歌"));
+            let albums: Vec<_> = albums.into_iter().take(6).collect();
+            let (count, songs) = (albums.len(), group.picks.len().min(18));
+            let shelf = mixed("new", count, songs, move |at, window, cx| {
                 let pair = at / 2;
                 if at % 2 == 0 {
                     let Some(album) = albums.get(pair) else {
@@ -1011,9 +955,20 @@ impl Shelves {
                     }
                 });
                 column(rows, 3.)
-            },
-        ));
-        row.ready(shelf, came)
+            });
+            Some(shelf.into_any_element())
+        });
+        let loading = |_: &mut Window, _: &mut App| {
+            let pending = mixed("new-pending", 4, 12, |at, _, _| {
+                if at % 2 == 0 {
+                    Card::loading(CardShape::Square, px(132.), at).into_any_element()
+                } else {
+                    column((0..3).map(|row| SongRow::loading(at + row)), 3.)
+                }
+            });
+            pending.into_any_element()
+        };
+        Row::new(stand, loading)
     }
 
     fn similar_artists(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
@@ -1026,141 +981,112 @@ impl Shelves {
         };
         let each = (page - 2. * metrics::GUTTER - 22. * (columns - 1.)) / columns;
         let each = px(each.floor());
-        let pending = Shelf::new("artists-pending", 10, |at, width, _, _| {
-            Card::loading(CardShape::Round, width, at).into_any_element()
-        });
-        let row = Row::new(pending.each(each, px(22.)).into_any_element());
+        let loading = move |_: &mut Window, _: &mut App| {
+            let pending = Shelf::new("artists-pending", 10, |at, width, _, _| {
+                Card::loading(CardShape::Round, width, at).into_any_element()
+            });
+            pending.each(each, px(22.)).into_any_element()
+        };
         let seeds = self.artists(cx);
         if seeds.is_empty() {
-            return if self.data.read(cx).past.is_none() {
-                row
-            } else {
-                row.none()
+            let stand = match &self.data.read(cx).past {
+                None => Stand::Coming,
+                Some(_) => Stand::There(None, None),
             };
+            return Row::new(stand, loading);
         }
         let (id, name) = &seeds[self.turn(HomeShelf::SimilarArtists) % seeds.len()];
         let id = *id;
-        let row = row.title(format!("喜欢{}的人也在听", spaced(name)));
         let asked = (self.data).update(cx, |data, cx| data.similar_artists(id, cx));
-        let (artists, row, came) = answered(&asked, row, cx);
-        let Some(artists) = artists else { return row };
-        if artists.is_empty() {
-            return row.none();
-        }
-        let shelf = Shelf::new("artists", artists.len(), move |at, width, window, cx| {
-            cards::of(
-                Thing::from(&artists[at]),
-                CardShape::Round,
-                width,
-                window,
-                cx,
-            )
-            .into_any_element()
+        let stand = Stand::of(&asked, cx).map(|artists| {
+            let count = artists.len();
+            let shelf = Shelf::new("artists", count, move |at, width, window, cx| {
+                let artist = Thing::from(&artists[at]);
+                cards::of(artist, CardShape::Round, width, window, cx).into_any_element()
+            });
+            let shelf = shelf.each(each, px(22.)).lift(30.);
+            (count > 0).then(|| shelf.into_any_element())
         });
+        let row = Row::new(stand, loading).title(format!("喜欢{}的人也在听", spaced(name)));
         // The picture of the one it begins with is not known, its songs' is.
         let songs = self.seeds(cx);
         let song = songs
             .iter()
             .find(|song| song.artists.iter().any(|it| it.id == Some(id)));
-        let row = match song {
-            Some(song) => {
-                let artwork = &song.album.artwork;
-                let cover = artwork::cover(artwork, id.0, px(28.), window, cx);
-                let picture = div()
-                    .id("seed-artist")
-                    .flex_none()
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| navigator::go(Route::Artist(id), cx))
-                    .child(Cover::new(cover, px(28.)).radius(px(14.)));
-                row.before(picture)
-            }
-            None => row,
-        };
-        row.ready(shelf.each(each, px(22.)).lift(30.), came)
+        let Some(song) = song else { return row };
+        let cover = artwork::cover(&song.album.artwork, id.0, px(28.), window, cx);
+        let picture = div()
+            .id("seed-artist")
+            .flex_none()
+            .cursor_pointer()
+            .on_click(move |_, _, cx| navigator::go(Route::Artist(id), cx))
+            .child(Cover::new(cover, px(28.)).radius(px(14.)));
+        row.before(picture)
     }
 
     fn categories(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let _ = window;
-        let pending = Shelf::new("category-pending", 4, |at, _, _, _| {
-            column(
-                (0..2).map(|row| lapis_ui::ChartCard::loading(at * 2 + row)),
-                12.,
-            )
-        });
-        let pending = pending.shape(CardShape::Row).lift(18.);
-        let row = Row::new(pending.into_any_element());
+        let loading = |_: &mut Window, _: &mut App| {
+            let pending = Shelf::new("category-pending", 4, |at, _, _, _| {
+                let cards = (0..2).map(|row| lapis_ui::ChartCard::loading(at * 2 + row));
+                column(cards, 12.)
+            });
+            pending.shape(CardShape::Row).lift(18.).into_any_element()
+        };
         let tags = self.data.update(cx, |data, cx| data.tags(cx));
-        let (tags, mut row, _) = answered(&tags, row, cx);
-        let Some(tags) = tags else { return row };
-        if tags.is_empty() {
-            return row.none();
-        }
+        let tags = match Stand::of(&tags, cx) {
+            Stand::There(tags, _) if !tags.is_empty() => tags,
+            stand => return Row::new(stand.map(|_| None), loading),
+        };
         let page = page_width(window, cx).as_f32();
         let shown = ((page - 260.) / 62.).clamp(3., 8.) as usize;
         let chosen = self.tag.clone().unwrap_or_else(|| tags[0].clone());
-        for tag in tags.iter().take(shown) {
+        let chips = tags.iter().take(shown).map(|tag| {
             let (name, tag) = (SharedString::from(tag.clone()), tag.clone());
-            let chip = Chip::new(name.clone(), name)
-                .chosen(tag == chosen)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.tag = Some(tag.clone());
-                    cx.notify();
-                }));
-            row.chips.push(chip.into_any_element());
-        }
+            let chip = Chip::new(name.clone(), name).chosen(tag == chosen);
+            let chip = chip.on_click(cx.listener(move |this, _, _, cx| {
+                this.tag = Some(tag.clone());
+                cx.notify();
+            }));
+            chip.into_any_element()
+        });
+        let chips = chips.collect();
         let asked = (self.data).update(cx, |data, cx| data.tagged(chosen, cx));
-        let (lists, row, came) = answered(&asked, row, cx);
-        let Some(mut lists) = lists else { return row };
-        if lists.is_empty() {
-            return row.none();
-        }
-        lists.truncate(8);
         let data = self.data.clone();
-        let count = lists.len().div_ceil(2);
-        let shelf = Shelf::new("category", count, move |at, _, window, cx| {
-            let lists = lists.iter().skip(at * 2).take(2);
-            let cards: Vec<_> = lists.map(|it| preview(it, &data, window, cx)).collect();
-            column(cards, 12.)
+        let stand = Stand::of(&asked, cx).map(|mut lists| {
+            lists.truncate(8);
+            let count = lists.len().div_ceil(2);
+            let shelf = Shelf::new("category", count, move |at, _, window, cx| {
+                let lists = lists.iter().skip(at * 2).take(2);
+                let cards: Vec<_> = lists.map(|it| preview(it, &data, window, cx)).collect();
+                column(cards, 12.)
+            });
+            let shelf = shelf.shape(CardShape::Row).lift(18.);
+            (count > 0).then(|| shelf.into_any_element())
         });
-        row.ready(shelf.shape(CardShape::Row).lift(18.), came)
-    }
-
-    fn podcasts(&self, window: &mut Window, cx: &mut Context<Self>) -> Row {
-        let _ = window;
-        let pending = Shelf::new("podcasts-pending", 4, |_, _, _, cx| talk_loading(cx));
-        let pending = pending.shape(CardShape::Row).lift(18.);
-        let row = Row::new(pending.into_any_element()).more(Route::Podcasts);
-        let (section, row, came) = self.section(HomeKind::EpisodePicks, row, cx);
-        let episodes = match section {
-            Some(HomeSection {
-                content: HomeContent::Episodes(episodes),
-                ..
-            }) if !episodes.is_empty() => episodes,
-            Some(_) => return row.none(),
-            None => return row,
-        };
-        let episodes: Vec<_> = episodes.into_iter().map(Arc::new).collect();
-        let calendar = Calendar::now();
-        let shelf = Shelf::new("podcasts", episodes.len(), move |at, _, window, cx| {
-            talk(&episodes[at], &calendar, window, cx)
-        });
-        row.ready(shelf.shape(CardShape::Row).lift(18.), came)
-    }
-
-    /// A section of the service, as far as it is there.
-    fn section(
-        &self,
-        kind: HomeKind,
-        row: Row,
-        cx: &mut Context<Self>,
-    ) -> (Option<HomeSection>, Row, Option<Instant>) {
-        let asked = self.data.update(cx, |data, cx| data.section(kind, cx));
-        let (section, row, came) = answered(&asked, row, cx);
-        match section {
-            Some(Some(section)) => (Some(section), row, came),
-            Some(None) => (None, row.none(), None),
-            None => (None, row, None),
+        Row {
+            chips,
+            ..Row::new(stand, loading)
         }
+    }
+
+    fn podcasts(&self, cx: &mut Context<Self>) -> Row {
+        let stand = section(&self.data, HomeKind::EpisodePicks, cx).map(|section| {
+            let HomeContent::Episodes(episodes) = section?.content else {
+                return None;
+            };
+            let episodes: Vec<_> = episodes.into_iter().map(Arc::new).collect();
+            let (count, calendar) = (episodes.len(), Calendar::now());
+            let shelf = Shelf::new("podcasts", count, move |at, _, window, cx| {
+                talk(&episodes[at], &calendar, window, cx)
+            });
+            let shelf = shelf.shape(CardShape::Row).lift(18.);
+            (count > 0).then(|| shelf.into_any_element())
+        });
+        let loading = |_: &mut Window, _: &mut App| {
+            let pending = Shelf::new("podcasts-pending", 4, |_, _, _, cx| talk_loading(cx));
+            pending.shape(CardShape::Row).lift(18.).into_any_element()
+        };
+        Row::new(stand, loading).more(Route::Podcasts)
     }
 
     // The end.
@@ -1203,9 +1129,8 @@ impl Shelves {
             )
     }
 
-    fn offline(&self, window: &mut Window, cx: &mut App) -> (AnyElement, Option<Section>) {
+    fn offline(&self, cx: &mut App) -> (AnyElement, Option<Section>) {
         let data = self.data.clone();
-        let _ = window;
         let message = Message::new(IconName::WifiOff, "没有网络")
             .text("先听下载好的和本地的，连上以后货架会回来")
             .line()
@@ -1261,26 +1186,29 @@ impl Shelves {
 /// The side of the cover a row of songs begins with.
 const SEED: f32 = 176.;
 
+type Loading = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
 /// What a row needs to be drawn.
 struct Row {
     title: Option<SharedString>,
     before: Option<AnyElement>,
     chips: Vec<AnyElement>,
-    state: State<'static>,
-    retry: Box<dyn Fn(&mut App)>,
-    loading: AnyElement,
+    stand: Stand<Option<AnyElement>>,
+    loading: Loading,
     more: Option<Route>,
 }
 
 impl Row {
-    fn new(loading: AnyElement) -> Self {
+    fn new(
+        stand: Stand<Option<AnyElement>>,
+        loading: impl FnOnce(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
         Self {
             title: None,
             before: None,
             chips: Vec::new(),
-            state: State::Loading,
-            retry: Box::new(|_| {}),
-            loading,
+            stand,
+            loading: Box::new(loading),
             more: None,
         }
     }
@@ -1299,45 +1227,29 @@ impl Row {
         self.more = Some(route);
         self
     }
-
-    fn none(mut self) -> Self {
-        self.state = State::None;
-        self
-    }
-
-    fn failed(mut self, retry: impl Fn(&mut App) + 'static) -> Self {
-        self.state = State::Failed;
-        self.retry = Box::new(retry);
-        self
-    }
-
-    fn ready(mut self, body: impl IntoElement, came: Option<Instant>) -> Self {
-        self.state = State::Ready {
-            body: body.into_any_element(),
-            came,
-            tools: Box::new(|section| section),
-        };
-        self
-    }
 }
 
-/// What was asked for, or the row that says how that went.
-fn answered<T: Clone + Send + 'static>(
-    asked: &Entity<Asked<T>>,
-    row: Row,
-    cx: &App,
-) -> (Option<T>, Row, Option<Instant>) {
-    let now = asked.read(cx);
-    let (load, came) = (now.load(), now.came);
-    match (load.value(), load.error()) {
-        (Some(value), _) => (Some(value.clone()), row, came),
-        (None, Some(_)) => {
-            let asked = asked.clone();
-            let again = move |cx: &mut App| asked.update(cx, |asked, cx| asked.again(cx));
-            (None, row.failed(again), None)
-        }
-        (None, None) => (None, row, None),
-    }
+/// Three songs one above the other, and three more beside them.
+fn in_threes(group: Group) -> Shelf {
+    let count = group.picks.len().div_ceil(3);
+    Shelf::new("songs", count, move |at, _, window, cx| {
+        let last = (at * 3 + 3).min(group.picks.len());
+        column((at * 3..last).map(|at| group.row(at, window, cx)), 0.)
+    })
+}
+
+/// Places for albums and for three songs each in turn.
+fn mixed(
+    id: &'static str,
+    albums: usize,
+    songs: usize,
+    build: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+) -> Shelf {
+    let count = albums.max(songs.div_ceil(3)) * 2;
+    let widths = (0..count).map(|at| px(if at % 2 == 0 { 132. } else { 292. }));
+    Shelf::new(id, count, move |at, _, window, cx| build(at, window, cx))
+        .widths(widths.collect(), px(14.))
+        .lift(20.)
 }
 
 fn column(items: impl IntoIterator<Item = impl IntoElement>, gap: f32) -> AnyElement {
@@ -1349,7 +1261,7 @@ fn column(items: impl IntoIterator<Item = impl IntoElement>, gap: f32) -> AnyEle
         .into_any_element()
 }
 
-fn cards_loading(shape: CardShape, rows: usize, _: &Window, _: &App) -> AnyElement {
+fn cards_loading(shape: CardShape, rows: usize) -> AnyElement {
     Shelf::new(("pending", rows), 7, move |at, width, _, _| {
         let cards = (0..rows).map(|row| Card::loading(shape, width, at * rows + row));
         column(cards, 8.)
@@ -1489,60 +1401,68 @@ fn two(title: impl Into<SharedString>, note: SharedString, lit: bool, cx: &App) 
         )
 }
 
-#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
-fn way(
+/// One of the ways in below the top.
+struct Way {
     id: &'static str,
     title: &'static str,
+    /// `None` while that is on its way.
     note: Option<String>,
     art: AnyElement,
     end: Option<AnyElement>,
     lit: bool,
     route: Route,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let (ground, over) = (theme.ink(0.05), theme.ink(0.08));
-    let words = match note {
-        Some(note) => two(title, note.into(), lit, cx),
-        None => two(title, "".into(), lit, cx).child(
-            Skeleton::new()
-                .mt(px(4.))
-                .w(relative(0.6))
-                .h(px(8.))
-                .rounded_full(),
-        ),
-    };
-    let pin = match route {
-        Route::Roam => lapis_store::Pin::Roam,
-        _ => lapis_store::Pin::Charts,
-    };
-    let way = div()
-        .id(id)
-        .w_full()
-        .h(px(76.))
-        .pl(px(10.))
-        .pr(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .rounded(theme.radius_lg)
-        .bg(ground)
-        .cursor_pointer()
-        .hover(move |style| style.bg(over))
-        .on_click(move |_, _, cx| navigator::go(route, cx))
-        .child(art)
-        .child(words)
-        .children(end);
-    let menu = ContextMenu::new((ElementId::from(id), "menu"), way, move |_, cx| {
-        Menu::new()
-            .item(
-                MenuItem::new("打开")
-                    .icon(IconName::ArrowRight)
-                    .on_select(move |_, cx| navigator::go(route, cx)),
-            )
-            .item(crate::arrangement::pin_item(pin, title.into(), cx))
-    });
-    div().flex_1().min_w_0().child(menu).into_any_element()
+    pin: Pin,
+}
+
+impl Way {
+    fn draw(self, cx: &App) -> AnyElement {
+        let Self {
+            id,
+            title,
+            route,
+            pin,
+            ..
+        } = self;
+        let theme = cx.theme();
+        let (ground, over) = (theme.ink(0.05), theme.ink(0.08));
+        let words = match self.note {
+            Some(note) => two(title, note.into(), self.lit, cx),
+            None => two(title, "".into(), self.lit, cx).child(
+                Skeleton::new()
+                    .mt(px(4.))
+                    .w(relative(0.6))
+                    .h(px(8.))
+                    .rounded_full(),
+            ),
+        };
+        let way = div()
+            .id(id)
+            .w_full()
+            .h(px(76.))
+            .pl(px(10.))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .rounded(theme.radius_lg)
+            .bg(ground)
+            .cursor_pointer()
+            .hover(move |style| style.bg(over))
+            .on_click(move |_, _, cx| navigator::go(route, cx))
+            .child(self.art)
+            .child(words)
+            .children(self.end);
+        let menu = ContextMenu::new((ElementId::from(id), "menu"), way, move |_, cx| {
+            Menu::new()
+                .item(
+                    MenuItem::new("打开")
+                        .icon(IconName::ArrowRight)
+                        .on_select(move |_, cx| navigator::go(route, cx)),
+                )
+                .item(arrangement::pin_item(pin, title.into(), cx))
+        });
+        div().flex_1().min_w_0().child(menu).into_any_element()
+    }
 }
 
 fn chart_frame(cx: &App) -> Div {
@@ -1887,7 +1807,7 @@ impl Render for Shelves {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = div().w_full();
         if services(cx).network.read(cx).is_offline() {
-            let (message, albums) = self.offline(window, cx);
+            let (message, albums) = self.offline(cx);
             return page
                 .child(message)
                 .child(self.top(window, cx))

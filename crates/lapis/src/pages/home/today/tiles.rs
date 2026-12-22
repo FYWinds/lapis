@@ -23,11 +23,11 @@ use lapis_ui::{
 
 use super::places::Size;
 use super::{Period, Today};
-use crate::asked::Asked;
 use crate::pages::home::data::{DAYS, HomeData};
 use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
 use crate::pages::home::item::{self, Play};
+use crate::pages::part::{Retry, Stand};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::{Group, moved};
@@ -139,13 +139,10 @@ fn playlist_title(id: PlaylistId, data: &HomeData, cx: &App) -> Option<Arc<str>>
     if let Some(playlist) = library.playlist(id) {
         return Some(playlist.title.clone());
     }
-    let groups = data.groups(cx);
-    let mut charts = groups.iter().flat_map(|group| &group.charts);
-    if let Some(chart) = charts.find(|chart| chart.id == id) {
+    if let Some(chart) = data.all_charts(cx).find(|chart| chart.id == id) {
         return Some(chart.title.clone());
     }
-    let cards = data.cards(cx);
-    let card = cards.iter().find(|card| card.id == id);
+    let card = data.cards(cx).iter().find(|card| card.id == id);
     card.map(|card| card.title.clone())
         .or_else(|| Some(data.playlist_now(id, cx)?.summary.title.clone()))
 }
@@ -174,9 +171,7 @@ pub fn leads(tile: Tile, data: &HomeData, cx: &App) -> (Option<Route>, Option<la
 }
 
 fn top_chart(data: &HomeData, cx: &App) -> Option<PlaylistId> {
-    let groups = data.groups(cx);
-    let chart = groups.iter().flat_map(|group| &group.charts).next()?;
-    Some(chart.id)
+    data.all_charts(cx).next().map(|chart| chart.id)
 }
 
 /// The place a tile is drawn in.
@@ -203,28 +198,6 @@ fn drawn(inside: impl IntoElement, playing: Option<bool>) -> Drawn {
         inside: inside.into_any_element(),
         playing,
     }
-}
-
-/// How asking for something went.
-enum Case<T> {
-    There(T),
-    Coming,
-    Failed,
-}
-
-fn case<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &App) -> Case<T> {
-    let load = asked.read(cx).load();
-    match (load.value(), load.error()) {
-        (Some(value), _) => Case::There(value.clone()),
-        (None, Some(_)) => Case::Failed,
-        (None, None) => Case::Coming,
-    }
-}
-
-type Retry = Rc<dyn Fn(&mut App)>;
-
-fn again<T: Clone + Send + 'static>(asked: Entity<Asked<T>>) -> Retry {
-    Rc::new(move |cx| asked.update(cx, |asked, cx| asked.again(cx)))
 }
 
 // Pieces.
@@ -959,10 +932,10 @@ pub fn draw(tile: Tile, period: Period, frame: &Frame, window: &mut Window, cx: 
         Tile::Own(HomeTile::TopChart) => {
             let charts = frame.data.update(cx, |data, cx| data.charts(cx));
             let head = Head::new("榜单第一名", Some(Route::Charts));
-            match case(&charts, cx) {
-                Case::Coming => pending(Shape::Songs, frame),
-                Case::Failed => failed(head, again(charts), frame, cx),
-                Case::There(_) => match top_chart(frame.data.read(cx), cx) {
+            match Stand::of(&charts, cx) {
+                Stand::Coming => pending(Shape::Songs, frame),
+                Stand::Failed(retry) => failed(head, retry, frame, cx),
+                Stand::There(..) => match top_chart(frame.data.read(cx), cx) {
                     Some(id) => chart(id, frame, window, cx),
                     None => {
                         let text = "现在没有榜单";
@@ -1055,19 +1028,14 @@ impl Set {
 fn daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let asked = frame.data.update(cx, |data, cx| data.daily(cx));
     let head = Head::new("每日推荐", Some(Route::Daily));
-    let songs = match case(&asked, cx) {
-        Case::Coming => return pending(Shape::Songs, frame),
-        Case::Failed => return failed(head, again(asked), frame, cx),
-        Case::There(songs) if songs.is_empty() => {
+    let songs = match Stand::of(&asked, cx) {
+        Stand::Coming => return pending(Shape::Songs, frame),
+        Stand::Failed(retry) => return failed(head, retry, frame, cx),
+        Stand::There(songs, _) if songs.is_empty() => {
             let (icon, text) = (IconName::CalendarDays, "听几天歌，这里就有推荐了");
             return drawn(quiet(head, icon, text, None, frame, cx), None);
         }
-        Case::There(songs) => songs,
-    };
-    let source = Source {
-        origin: Origin::Daily,
-        name: "每日推荐".into(),
-        scene: Scene::Daily,
+        Stand::There(songs, _) => songs,
     };
     let foot = songs[0].reason.clone().map(Into::into);
     let all = songs.iter().map(|daily| Arc::new(daily.song.clone()));
@@ -1075,7 +1043,7 @@ fn daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         title: "每日推荐",
         route: Route::Daily,
         count: format!("{} 首", songs.len()),
-        group: Group::new(all, source),
+        group: Group::new(all, days::source()),
         foot: foot.or(Some("".into())),
     }
     .draw(frame, window, cx)
@@ -1328,19 +1296,19 @@ fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let kind = HomeKind::NewReleases;
     let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));
     let head = |title: &'static str| Head::new(title, None);
-    match case(&asked, cx) {
-        Case::Coming => return pending(Shape::Songs, frame),
-        Case::Failed => return failed(head("新专辑"), again(asked), frame, cx),
-        Case::There(_) => {}
+    match Stand::of(&asked, cx) {
+        Stand::Coming => return pending(Shape::Songs, frame),
+        Stand::Failed(retry) => return failed(head("新专辑"), retry, frame, cx),
+        Stand::There(..) => {}
     }
-    let albums = frame.data.read(cx).releases(cx).1;
+    let albums = frame.data.read(cx).new_albums(cx);
     if albums.is_empty() {
         let (icon, text) = (IconName::Disc, "最近没有新专辑");
         return drawn(quiet(head("新专辑"), icon, text, None, frame, cx), None);
     }
     let count = albums.len();
     let at = frame.release % count;
-    let summary = &albums[at];
+    let summary = &albums[at].clone();
     let whole = frame.data.update(cx, |data, cx| data.album(summary.id, cx));
     let whole = whole.read(cx).value().cloned();
     let day = whole.as_ref().and_then(|album| album.summary.released_at);
@@ -1520,9 +1488,7 @@ fn plays_from(thing: &Thing, id: SongId, row: SongRow) -> SongRow {
 fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let data = frame.data.read(cx);
     let title = playlist_title(id, data, cx).unwrap_or_else(|| "榜单".into());
-    let groups = data.groups(cx);
-    let mut charts = groups.iter().flat_map(|group| &group.charts);
-    let known = charts.find(|chart| chart.id == id).cloned();
+    let known = data.all_charts(cx).find(|chart| chart.id == id).cloned();
     let to = Some(Route::Chart(id));
     let thing = Thing {
         kind: Kind::Chart(id),
@@ -1536,12 +1502,12 @@ fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Dr
     // The list of charts tells of the first places of some of them only.
     let needs_all = frame.size == Size::Large || top.is_none();
     let asked = frame.data.update(cx, |data, cx| data.playlist(id, cx));
-    let whole = match case(&asked, cx) {
-        Case::There(whole) => Some(whole),
-        Case::Failed if needs_all => {
-            return failed(Head::new(title, to), again(asked), frame, cx);
+    let whole = match Stand::of(&asked, cx) {
+        Stand::There(whole, _) => Some(whole),
+        Stand::Failed(retry) if needs_all => {
+            return failed(Head::new(title, to), retry, frame, cx);
         }
-        Case::Coming if needs_all => return pending(Shape::Songs, frame),
+        Stand::Coming if needs_all => return pending(Shape::Songs, frame),
         _ => None,
     };
     let play = Play::Thing(thing.clone());
@@ -1646,10 +1612,10 @@ fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) ->
         let title = title.unwrap_or_else(|| "歌单".into());
         Head::new(title, to)
     };
-    let whole = match case(&asked, cx) {
-        Case::There(whole) => whole,
-        Case::Failed => return failed(head(title), again(asked), frame, cx),
-        Case::Coming => return pending(Shape::Songs, frame),
+    let whole = match Stand::of(&asked, cx) {
+        Stand::There(whole, _) => whole,
+        Stand::Failed(retry) => return failed(head(title), retry, frame, cx),
+        Stand::Coming => return pending(Shape::Songs, frame),
     };
     let summary = &whole.summary;
     let thing = Thing {
@@ -1736,11 +1702,11 @@ fn podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         return suggested_podcasts(frame, window, cx);
     }
     let updates = frame.data.update(cx, |data, cx| data.updates(cx));
-    let news: Vec<Arc<Episode>> = match case(&updates, cx) {
-        Case::There(page) => page.items.into_iter().map(Arc::new).collect(),
-        Case::Coming => return pending(Shape::Rows, frame),
-        Case::Failed => {
-            return failed(Head::new("播客更新", to), again(updates), frame, cx);
+    let news: Vec<Arc<Episode>> = match Stand::of(&updates, cx) {
+        Stand::There(page, _) => page.items.into_iter().map(Arc::new).collect(),
+        Stand::Coming => return pending(Shape::Rows, frame),
+        Stand::Failed(retry) => {
+            return failed(Head::new("播客更新", to), retry, frame, cx);
         }
     };
     if news.is_empty() {
@@ -1755,10 +1721,10 @@ fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn
     let to = Some(Route::Podcasts);
     let kind = HomeKind::EpisodePicks;
     let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));
-    match case(&asked, cx) {
-        Case::Coming => return pending(Shape::Rows, frame),
-        Case::Failed => return failed(Head::new("播客", to), again(asked), frame, cx),
-        Case::There(_) => {}
+    match Stand::of(&asked, cx) {
+        Stand::Coming => return pending(Shape::Rows, frame),
+        Stand::Failed(retry) => return failed(Head::new("播客", to), retry, frame, cx),
+        Stand::There(..) => {}
     }
     let picks = frame.data.read(cx).picks(cx);
     if picks.is_empty() {
@@ -1766,7 +1732,7 @@ fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn
         let text = "订阅的播客有了新一期，会在这里";
         return drawn(quiet(head, IconName::Podcast, text, None, frame, cx), None);
     }
-    let picks = picks.into_iter().map(Arc::new);
+    let picks = picks.iter().cloned().map(Arc::new);
     let group = episodes::Group::new(picks, episodes::mixed("推荐的播客"));
     let first = group.episodes[0].podcast.title.to_string();
     some_episodes("播客", first, &group, frame, window, cx)

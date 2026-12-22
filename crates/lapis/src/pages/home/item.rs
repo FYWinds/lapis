@@ -14,6 +14,7 @@ use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
 use crate::asked::Asked;
+use crate::pages::part::Stand;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
@@ -131,9 +132,15 @@ fn song_line(song: &Song) -> Line {
     }
 }
 
-fn is_coming<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &App) -> bool {
-    let load = asked.read(cx).load();
-    load.value().is_none() && load.error().is_none()
+/// What was asked for, and whether it is on its way. Nothing is where nobody
+/// asked.
+fn looked_at<T: Clone + Send + 'static>(
+    asked: Option<Entity<Asked<T>>>,
+    cx: &App,
+) -> (Option<T>, bool) {
+    let stand = asked.map(|asked| Stand::of(&asked, cx));
+    let waits = stand.as_ref().is_some_and(Stand::is_coming);
+    (stand.and_then(Stand::there), waits)
 }
 
 fn total<'a>(songs: impl IntoIterator<Item = &'a Song>) -> String {
@@ -178,11 +185,6 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         artwork::seed(&first.song.album),
     );
     let day = days::day();
-    let source = Source {
-        origin: Origin::Daily,
-        name: "每日推荐".into(),
-        scene: Scene::Daily,
-    };
     let count = songs.len();
     let about = facts([
         format!("{count} 首"),
@@ -202,7 +204,7 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         label: "播放",
         more: format!("全部 {count} 首").into(),
         route: Route::Daily,
-        play: Play::Group(Group::new(songs, source)),
+        play: Play::Group(Group::new(songs, days::source())),
         thing: Some(Thing {
             kind: Kind::Daily,
             title: "每日推荐".into(),
@@ -257,10 +259,9 @@ fn roam(cx: &App) -> Item {
 
 fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.section(HomeKind::NewReleases, cx);
-    let album = data.releases(cx).1.into_iter().next()?;
+    let album = data.new_albums(cx).first()?.clone();
     let whole = near.then(|| data.album(album.id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut kind = "新专辑".to_owned();
     let mut about = song_marks::credits(LinkText::new("about"), &album.artists);
     let mut lines = Vec::new();
@@ -334,8 +335,7 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         return None;
     };
     let whole = near.then(|| data.playlist(id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
@@ -372,11 +372,10 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
 
 fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.charts(cx);
-    let chart = data.ordered_charts(cx).into_iter().next()?;
+    let chart = (*data.ordered_charts(cx).first()?).clone();
     let thing = Thing::from(&chart);
     let whole = near.then(|| data.playlist(chart.id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
@@ -424,14 +423,13 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     });
     let (episode, heard) = match left {
         Some((episode, part)) => (episode, Some(part)),
-        None => (data.picks(cx).into_iter().next()?, None),
+        None => (data.picks(cx).first()?.clone(), None),
     };
     let of = episode.podcast.clone();
     let id = of.id;
     let all = near.then(|| data.episodes(id, cx));
-    let waits = all.as_ref().is_some_and(|all| is_coming(all, cx));
-    let all = all.and_then(|all| Some(all.read(cx).value()?.items.clone()));
-    let mut rest = all.unwrap_or_default();
+    let (all, waits) = looked_at(all, cx);
+    let mut rest = all.map(|page| page.items).unwrap_or_default();
     if let Some(at) = rest.iter().position(|other| other.id == episode.id) {
         rest.drain(..=at);
     }

@@ -18,9 +18,9 @@ use lapis_ui::{
 };
 
 use super::{Today, Turning};
-use crate::asked::Asked;
 use crate::pages::home::data::HomeData;
 use crate::pages::home::item::{self, Play};
+use crate::pages::part::{Stand, again};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
@@ -47,12 +47,6 @@ pub struct Choice {
     /// They are still to come.
     waits: bool,
     facts: SharedString,
-}
-
-pub enum Choices {
-    There(Vec<Choice>),
-    Coming,
-    Failed,
 }
 
 /// A cover on the pile. Where it is goes from 0, in front, to the back.
@@ -140,24 +134,30 @@ impl Pile {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
-fn of_playlist(
+/// A list the service puts in front.
+struct Offer {
     id: PlaylistId,
     title: Arc<str>,
     why: Option<Arc<str>>,
+    /// What the list is called, where that is not the title.
     from: Option<Arc<str>>,
     artwork: Artwork,
-    near: bool,
-    data: &Entity<HomeData>,
-    cx: &mut App,
-) -> Choice {
+}
+
+/// `near` is whether it is the one that is shown, of which all is asked for.
+fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) -> Choice {
+    let Offer {
+        id,
+        title,
+        why,
+        from,
+        artwork,
+    } = offer;
     let is_chart = matches!(things::playlist_route(id, cx), Route::Chart(_));
     let whole = near.then(|| data.update(cx, |data, cx| data.playlist(id, cx)));
-    let waits = whole.as_ref().is_some_and(|whole| {
-        let load = whole.read(cx).load();
-        load.value().is_none() && load.error().is_none()
-    });
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let whole = whole.map(|whole| Stand::of(&whole, cx));
+    let waits = whole.as_ref().is_some_and(Stand::is_coming);
+    let whole = whole.and_then(Stand::there);
     let kind = if is_chart {
         Kind::Chart(id)
     } else {
@@ -203,15 +203,16 @@ fn of_playlist(
 }
 
 /// What it offers now. Of the one that `shown` counts to all is asked for.
-pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
+/// Without a network it is what was downloaded, if there is any.
+fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Choice>> {
     if services(cx).network.read(cx).is_offline() {
         let songs = item::downloaded(cx);
         if songs.is_empty() {
-            return Choices::Failed;
+            return Stand::There(Vec::new(), None);
         }
         let sum = songs.iter().map(|song| song.duration).sum();
         let facts = format!("{} 首 · {}", thousands(songs.len()), length(sum));
-        return Choices::There(vec![Choice {
+        let all = vec![Choice {
             title: "没有网络，听下载好的".into(),
             why: "这些歌都在这台电脑上".into(),
             from: "下载好的歌".into(),
@@ -220,73 +221,59 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
             songs,
             waits: false,
             facts: facts.into(),
-        }]);
+        }];
+        return Stand::There(all, None);
     }
     let today = data.update(cx, |data, cx| data.section(HomeKind::Today, cx));
-    let (is_there, has_failed) = {
-        let load = today.read(cx).load();
-        (load.value().is_some(), load.error().is_some())
-    };
-    if !is_there {
-        return if has_failed {
-            Choices::Failed
-        } else {
-            Choices::Coming
-        };
+    match Stand::of(&today, cx) {
+        Stand::There(..) => {}
+        stand => return stand.map(|_| Vec::new()),
     }
-    let features = data.read(cx).features(cx);
+    let features = data.read(cx).features(cx).iter();
     // The other two have tiles of their own.
-    let lists = features.into_iter().filter_map(|it| match it.target {
-        FeatureTarget::Playlist(id) => Some((id, it)),
+    let lists = features.filter_map(|it| match it.target {
+        FeatureTarget::Playlist(id) => Some(Offer {
+            id,
+            title: it.title.clone(),
+            why: it.reason.clone(),
+            from: it.subtitle.clone(),
+            artwork: it.artwork.clone(),
+        }),
         _ => None,
     });
-    let lists: Vec<_> = lists.collect();
-    if !lists.is_empty() {
-        let near = shown % lists.len();
-        let all = lists.into_iter().enumerate().map(|(at, (id, it))| {
-            let (title, why, artwork) = (it.title, it.reason, it.artwork);
-            of_playlist(id, title, why, it.subtitle, artwork, at == near, data, cx)
-        });
-        return Choices::There(all.collect());
+    let mut lists: Vec<_> = lists.collect();
+    if lists.is_empty() {
+        data.update(cx, |data, cx| data.section(HomeKind::Playlists, cx));
+        let cards = data.read(cx).cards(cx).iter().take(3);
+        lists.extend(cards.map(|card| Offer {
+            id: card.id,
+            title: card.title.clone(),
+            why: Some("按你平常听的挑的".into()),
+            from: None,
+            artwork: card.artwork.clone(),
+        }));
     }
-    let charts = data.update(cx, |data, cx| {
-        data.section(HomeKind::Playlists, cx);
-        data.charts(cx)
-    });
-    let cards = data.read(cx).cards(cx);
-    if !cards.is_empty() {
-        let count = cards.len().min(3);
-        let near = shown % count;
-        let all = cards.into_iter().take(count).enumerate();
-        let all = all.map(|(at, card)| {
-            let why = Some("按你平常听的挑的".into());
-            of_playlist(
-                card.id,
-                card.title,
-                why,
-                None,
-                card.artwork,
-                at == near,
-                data,
-                cx,
-            )
-        });
-        return Choices::There(all.collect());
-    }
-    let Some(chart) = data.read(cx).ordered_charts(cx).into_iter().next() else {
-        let load = charts.read(cx).load();
-        return if load.value().is_some() || load.error().is_some() {
-            Choices::Failed
-        } else {
-            Choices::Coming
+    if lists.is_empty() {
+        let charts = data.update(cx, |data, cx| data.charts(cx));
+        let Some(chart) = data.read(cx).ordered_charts(cx).first().copied().cloned() else {
+            return match Stand::of(&charts, cx) {
+                Stand::There(..) => Stand::Failed(again(today)),
+                stand => stand.map(|_| Vec::new()),
+            };
         };
-    };
-    things::know_chart(chart.id, cx);
-    let title = "先听听大家在听什么".into();
-    let why = Some("多听几首、点几颗红心，之后这里会按你的口味换".into());
-    let (from, artwork) = (Some(chart.title.clone()), chart.artwork.clone());
-    let chart = of_playlist(chart.id, title, why, from, artwork, true, data, cx);
-    Choices::There(vec![chart])
+        things::know_chart(chart.id, cx);
+        lists.push(Offer {
+            id: chart.id,
+            title: "先听听大家在听什么".into(),
+            why: Some("多听几首、点几颗红心，之后这里会按你的口味换".into()),
+            from: Some(chart.title),
+            artwork: chart.artwork,
+        });
+    }
+    let near = shown % lists.len();
+    let all = lists.into_iter().enumerate();
+    let all = all.map(|(at, offer)| of_playlist(offer, at == near, data, cx));
+    Stand::There(all.collect(), None)
 }
 
 /// When playing stops by itself, as a time of the day.
@@ -419,28 +406,34 @@ impl Today {
                 }
             });
         let choices = choices(self.shown, &self.data, cx);
-        let all = match choices {
-            Choices::There(all) => all,
-            Choices::Coming => return (pending(body, &sizes, cx), None),
-            Choices::Failed => {
-                let today = self
-                    .data
-                    .update(cx, |data, cx| data.section(HomeKind::Today, cx));
-                let message = if services(cx).network.read(cx).is_offline() {
-                    Message::new(IconName::WifiOff, "没有网络").text("下载过的歌会在这里")
-                } else {
-                    Message::new(IconName::CircleAlert, "推荐没能加载出来")
-                        .text("其他格子还能用")
-                        .action(
-                            Button::new("retry-today", "重试")
-                                .icon(IconName::RotateCw)
-                                .on_click(move |_, _, cx| again(&today, cx)),
-                        )
-                };
-                let body = body.items_center().justify_center().child(message);
-                return (body.into_any_element(), None);
+        let message = match choices {
+            Stand::There(all, _) if !all.is_empty() => {
+                return self.offered(all, body, &sizes, window, cx);
             }
+            Stand::Coming => return (pending(body, &sizes, cx), None),
+            Stand::There(..) => {
+                Message::new(IconName::WifiOff, "没有网络").text("下载过的歌会在这里")
+            }
+            Stand::Failed(retry) => Message::new(IconName::CircleAlert, "推荐没能加载出来")
+                .text("其他格子还能用")
+                .action(
+                    Button::new("retry-today", "重试")
+                        .icon(IconName::RotateCw)
+                        .on_click(move |_, _, cx| retry(cx)),
+                ),
         };
+        let body = body.items_center().justify_center().child(message);
+        (body.into_any_element(), None)
+    }
+
+    fn offered(
+        &mut self,
+        all: Vec<Choice>,
+        body: Div,
+        sizes: &Sizes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<bool>) {
         // What plays is what it shows.
         let from = all
             .iter()
@@ -457,8 +450,8 @@ impl Today {
         if !coming.is_empty() {
             self.pile.set(&coming);
         }
-        let pile = self.pile(&choice, &sizes, window, cx);
-        let words = self.words(&choice, all.len(), playing, &sizes, window, cx);
+        let pile = self.pile(&choice, sizes, window, cx);
+        let words = self.words(&choice, all.len(), playing, sizes, window, cx);
         (body.child(words).child(pile).into_any_element(), playing)
     }
 
@@ -786,10 +779,6 @@ fn start_at(choice: &Choice, id: SongId, cx: &mut App) {
         }
         _ => {}
     }
-}
-
-fn again<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &mut App) {
-    asked.update(cx, |asked, cx| asked.again(cx));
 }
 
 fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {

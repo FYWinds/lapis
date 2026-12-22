@@ -117,9 +117,9 @@ impl Choose {
                 rows.collect()
             }
             Step::Charts => {
-                let groups = self.data.read(cx).groups(cx);
-                let charts = groups.into_iter().flat_map(|group| group.charts);
-                let rows = charts.enumerate().map(|(at, chart)| Row {
+                let charts = self.data.read(cx).all_charts(cx).cloned();
+                let charts: Vec<_> = charts.collect();
+                let rows = charts.into_iter().enumerate().map(|(at, chart)| Row {
                     picture: cover(&chart.artwork, chart.id.0, cx),
                     title: chart.title.clone().into(),
                     hint: chart.schedule.clone().into(),

@@ -3,7 +3,6 @@
 //! of its own and can fail alone.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Window, div, prelude::*,
@@ -17,18 +16,15 @@ use lapis_ui::{
     SongRow, metrics, motion, page_width,
 };
 
-use super::data::HomeData;
+use super::data::{HomeData, section};
 use super::item;
+use crate::pages::part::{Stand, failed, rise};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
 use crate::{account, cards, login, navigator};
 
-/// How long an answer somebody waited for takes to come up, and from how far
-/// below.
-const COME: Duration = Duration::from_millis(360);
-const BELOW: f32 = 6.;
 /// Rows of cards on a page that has more to say.
 const ROWS: usize = 2;
 const SONGS: usize = 12;
@@ -46,62 +42,6 @@ impl Below {
         cx.observe(&network, |_, _, cx| cx.notify()).detach();
         Self { data }
     }
-}
-
-/// What a part of a page shows: what is in it, what stands there while it
-/// loads, or that it could not be had. Nothing where the service has none.
-#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
-pub fn part(
-    id: &'static str,
-    name: &'static str,
-    title: impl Into<SharedString>,
-    state: State<'_>,
-    retry: impl Fn(&mut App) + 'static,
-    loading: impl FnOnce(&mut Window, &mut App) -> AnyElement,
-    window: &mut Window,
-    cx: &mut App,
-) -> Option<Section> {
-    let section = Section::new(id, title);
-    Some(match state {
-        State::Ready { body, came, tools } => {
-            let come = came.map_or(1., |came| {
-                motion::since(came, COME, motion::EMPHASIZED_OUT, window, cx)
-            });
-            let body = div()
-                .relative()
-                .top(px(BELOW * (1. - come)))
-                .opacity(come)
-                .child(body);
-            tools(section).child(body)
-        }
-        State::Loading => section.child(loading(window, cx)),
-        State::Failed => {
-            section.child(div().px(px(metrics::GUTTER)).child(failed(name, id, retry)))
-        }
-        State::None => return None,
-    })
-}
-
-/// One line in place of what could not be had.
-pub fn failed(name: &str, id: &'static str, retry: impl Fn(&mut App) + 'static) -> Message {
-    Message::new(IconName::CircleAlert, format!("{name}没能加载出来"))
-        .line()
-        .action(
-            Button::new((id, 0_usize), "重试")
-                .icon(IconName::RotateCw)
-                .on_click(move |_, _, cx| retry(cx)),
-        )
-}
-
-pub enum State<'a> {
-    Ready {
-        body: AnyElement,
-        came: Option<std::time::Instant>,
-        tools: Box<dyn FnOnce(Section) -> Section + 'a>,
-    },
-    Loading,
-    Failed,
-    None,
 }
 
 /// How many songs stand side by side.
@@ -146,65 +86,25 @@ pub fn play_all(id: &'static str, group: &Group, cx: &App) -> Button {
 }
 
 impl Below {
-    /// How a section of the service is.
-    fn section(
-        &self,
-        kind: HomeKind,
-        cx: &mut App,
-    ) -> (
-        Option<HomeSection>,
-        State<'static>,
-        Option<std::time::Instant>,
-    ) {
-        let section = self.data.update(cx, |data, cx| data.section(kind, cx));
-        let section = section.read(cx);
-        let load = section.load();
-        match (load.value(), load.error()) {
-            (Some(Some(content)), _) => (Some(content.clone()), State::None, section.came),
-            (Some(None), _) => (None, State::None, None),
-            (None, Some(_)) => (None, State::Failed, None),
-            (None, None) => (None, State::Loading, None),
-        }
-    }
-
-    fn again(&self, kind: HomeKind) -> impl Fn(&mut App) + 'static {
-        let data = self.data.clone();
-        move |cx| {
-            let section = data.update(cx, |data, cx| data.section(kind, cx));
-            section.update(cx, |section, cx| section.again(cx));
-        }
-    }
-
     fn playlists(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
-        let (content, state, came) = self.section(HomeKind::Playlists, cx);
-        let state = match content {
-            Some(HomeSection {
-                content: HomeContent::Playlists(mut playlists),
-                ..
-            }) => {
-                let data = self.data.read(cx);
-                playlists.retain(|playlist| !item::is_in_front(playlist.id, data, cx));
-                let columns = CardShape::Square.columns(window, cx).count;
-                if playlists.len() < columns {
-                    return None;
-                }
-                let grid = CardGrid::new(
-                    CardShape::Square,
-                    playlists.len(),
-                    move |at, width, window, cx| {
-                        cards::suggestion(&playlists[at], CardShape::Square, width, window, cx)
-                            .into_any_element()
-                    },
-                );
-                State::Ready {
-                    body: grid.whole_rows(ROWS).into_any_element(),
-                    came,
-                    tools: Box::new(|section| section),
-                }
+        let columns = CardShape::Square.columns(window, cx).count;
+        let stand = section(&self.data, HomeKind::Playlists, cx);
+        let data = self.data.read(cx);
+        let stand = stand.map(|section| {
+            let HomeContent::Playlists(mut playlists) = section?.content else {
+                return None;
+            };
+            playlists.retain(|playlist| !item::is_in_front(playlist.id, data, cx));
+            if playlists.len() < columns {
+                return None;
             }
-            Some(_) => State::None,
-            None => state,
-        };
+            let count = playlists.len();
+            let grid = CardGrid::new(CardShape::Square, count, move |at, width, window, cx| {
+                cards::suggestion(&playlists[at], CardShape::Square, width, window, cx)
+                    .into_any_element()
+            });
+            Some(grid.whole_rows(ROWS).into_any_element())
+        });
         let loading = |_: &mut Window, _: &mut App| {
             CardGrid::new(CardShape::Square, 14, |at, width, _, _| {
                 Card::loading(CardShape::Square, width, at).into_any_element()
@@ -212,17 +112,8 @@ impl Below {
             .whole_rows(ROWS)
             .into_any_element()
         };
-        let again = self.again(HomeKind::Playlists);
-        part(
-            "playlists",
-            "推荐歌单",
-            "再翻翻歌单",
-            state,
-            again,
-            loading,
-            window,
-            cx,
-        )
+        let title = "再翻翻歌单";
+        stand.draw("playlists", title, "推荐歌单", loading, window, cx)
     }
 
     /// A few songs that are played together.
@@ -233,45 +124,36 @@ impl Below {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Section> {
-        let (content, state, came) = self.section(kind, cx);
         let columns = song_columns(page_width(window, cx).as_f32());
         let mut title: SharedString = name.into();
-        let state = match content {
-            Some(HomeSection {
+        let mut play = None;
+        let stand = section(&self.data, kind, cx).map(|section| {
+            let HomeSection {
                 title: words,
                 content: HomeContent::Songs(songs),
-            }) if !songs.is_empty() => {
-                if kind != HomeKind::MemberSongs && !words.is_empty() {
-                    title = words.into();
-                }
-                let songs = songs.into_iter().take(SONGS).map(Arc::new);
-                let group = Group::new(songs, set_source(&title));
-                let rows: Vec<_> = (0..group.picks.len())
-                    .map(|at| group.row(at, window, cx))
-                    .collect();
-                let play = play_all(id, &group, cx);
-                State::Ready {
-                    body: songs_in(columns, rows).into_any_element(),
-                    came,
-                    tools: Box::new(move |section| section.tool(play)),
-                }
+            } = section?
+            else {
+                return None;
+            };
+            if songs.is_empty() {
+                return None;
             }
-            Some(_) => State::None,
-            None => state,
-        };
+            if kind != HomeKind::MemberSongs && !words.is_empty() {
+                title = words.into();
+            }
+            let songs = songs.into_iter().take(SONGS).map(Arc::new);
+            let group = Group::new(songs, set_source(&title));
+            play = Some(play_all(id, &group, cx));
+            Some(songs_in(columns, group.rows(window, cx)).into_any_element())
+        });
         let loading = move |_: &mut Window, _: &mut App| {
             songs_in(columns, (0..SONGS).map(SongRow::loading)).into_any_element()
         };
-        part(
-            id,
-            name,
-            title,
-            state,
-            self.again(kind),
-            loading,
-            window,
-            cx,
-        )
+        let section = stand.draw(id, title, name, loading, window, cx)?;
+        Some(match play {
+            Some(play) => section.tool(play),
+            None => section,
+        })
     }
 
     /// New songs and new albums, side by side where there is room.
@@ -321,72 +203,52 @@ impl Below {
                 .children(albums)
                 .into_any_element()
         };
-        let (content, state, came) = self.section(HomeKind::NewReleases, cx);
-        if let Some(HomeSection {
-            content: HomeContent::Releases { songs, albums },
-            ..
-        }) = content
-        {
-            let songs = songs.into_iter().take(6).map(Arc::new);
-            let group = Group::new(songs, set_source("新歌"));
-            let rows: Vec<_> = (0..group.picks.len())
-                .map(|at| group.row(at, window, cx))
-                .collect();
-            let data = self.data.read(cx);
-            // The chart of new songs has more of them.
-            let groups = data.groups(cx);
-            let chart = groups.iter().flat_map(|group| &group.charts);
-            let chart = chart.into_iter().find(|chart| chart.title.contains("新歌"));
-            let more = chart.map(|chart| Route::Chart(chart.id));
-            let come = came.map_or(1., |came| {
-                motion::since(came, COME, motion::EMPHASIZED_OUT, window, cx)
-            });
-            // The first one is in front already.
-            let albums = albums.iter().skip(1).take(most);
-            let albums: Vec<_> = albums
-                .map(|album| {
-                    cards::album(album, CardShape::Row, px(each), window, cx).into_any_element()
-                })
-                .collect();
-            let songs = (!rows.is_empty()).then(|| {
-                let section = Section::new("new-songs", "新歌").child(songs_in(1, rows));
-                match more {
-                    Some(route) => {
-                        section.more("查看全部", move |_, cx| navigator::go(route, cx))
-                    }
-                    None => section,
-                }
-            });
-            let albums = (!albums.is_empty())
-                .then(|| Section::new("new-albums", "新专辑").child(albums_in(albums)));
-            return Some(
-                div()
-                    .relative()
-                    .top(px(BELOW * (1. - come)))
-                    .opacity(come)
-                    .child(halves(songs, albums))
-                    .into_any_element(),
-            );
-        }
-        Some(match state {
-            State::Loading => {
+        let (releases, came) = match section(&self.data, HomeKind::NewReleases, cx) {
+            Stand::There(section, came) => (section?.content, came),
+            Stand::Coming => {
                 let songs = songs_in(1, (0..6).map(SongRow::loading));
                 let cards = (0..most)
                     .map(|at| Card::loading(CardShape::Row, px(each), at).into_any_element());
-                halves(
+                return Some(halves(
                     Some(Section::new("new-songs", "新歌").child(songs)),
                     Some(Section::new("new-albums", "新专辑").child(albums_in(cards.collect()))),
-                )
+                ));
             }
-            State::Failed => {
-                let again = self.again(HomeKind::NewReleases);
-                let failed = failed("新歌和新专辑", "new-songs", again);
-                Section::new("new-songs", "新歌和新专辑")
-                    .child(div().px(px(gutter)).child(failed))
-                    .into_any_element()
+            Stand::Failed(retry) => {
+                let failed = failed("新歌和新专辑", "new-songs", move |cx| retry(cx));
+                let section = Section::new("new-songs", "新歌和新专辑")
+                    .child(div().px(px(gutter)).child(failed));
+                return Some(section.into_any_element());
             }
-            _ => return None,
-        })
+        };
+        let HomeContent::Releases { songs, albums } = releases else {
+            return None;
+        };
+        let songs = songs.into_iter().take(6).map(Arc::new);
+        let rows = Group::new(songs, set_source("新歌")).rows(window, cx);
+        // The first one is in front already.
+        let albums = albums.iter().skip(1).take(most);
+        let albums: Vec<_> = albums
+            .map(|album| {
+                cards::album(album, CardShape::Row, px(each), window, cx).into_any_element()
+            })
+            .collect();
+        let songs = (!rows.is_empty()).then(|| {
+            let section = Section::new("new-songs", "新歌").child(songs_in(1, rows));
+            // The chart of new songs has more of them.
+            let mut charts = self.data.read(cx).all_charts(cx);
+            match charts.find(|chart| chart.title.contains("新歌")) {
+                Some(chart) => {
+                    let route = Route::Chart(chart.id);
+                    section.more("查看全部", move |_, cx| navigator::go(route, cx))
+                }
+                None => section,
+            }
+        });
+        let albums = (!albums.is_empty())
+            .then(|| Section::new("new-albums", "新专辑").child(albums_in(albums)));
+        let halves = div().child(halves(songs, albums));
+        Some(rise(halves, came, window, cx).into_any_element())
     }
 
     fn charts(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
@@ -402,98 +264,68 @@ impl Below {
                 .into_any_element()
         };
         let charts = self.data.update(cx, |data, cx| data.charts(cx));
-        let (load, came) = {
-            let charts = charts.read(cx);
-            (charts.load().clone(), charts.came)
-        };
-        let state = match (load.value(), load.error()) {
-            (Some(_), _) => {
-                let charts = self.data.read(cx).ordered_charts(cx).into_iter().take(4);
-                let cards: Vec<_> = charts
-                    .map(|chart| {
-                        let first = self
-                            .data
-                            .update(cx, |data, cx| data.first_places(&chart, cx));
-                        let (top, waits) = first;
-                        cards::chart_with_songs(&chart, &top, window, cx).waiting(waits)
-                    })
-                    .collect();
-                if cards.is_empty() {
-                    State::None
-                } else {
-                    State::Ready {
-                        body: grid(cards),
-                        came,
-                        tools: Box::new(|section| {
-                            section.more("查看全部", |_, cx| navigator::go(Route::Charts, cx))
-                        }),
-                    }
-                }
-            }
-            (None, Some(_)) => State::Failed,
-            (None, None) => State::Loading,
-        };
-        part(
-            "charts",
-            "排行榜",
-            "排行榜",
-            state,
-            move |cx| charts.update(cx, |charts, cx| charts.again(cx)),
-            move |_, _| grid((0..4).map(ChartCard::loading).collect()),
-            window,
-            cx,
-        )
+        let stand = Stand::of(&charts, cx).map(|_| {
+            let charts = self.data.read(cx).ordered_charts(cx).into_iter().take(4);
+            let charts: Vec<_> = charts.cloned().collect();
+            let cards: Vec<_> = (charts.iter())
+                .map(|chart| {
+                    let first = (self.data).update(cx, |data, cx| data.first_places(chart, cx));
+                    let (top, waits) = first;
+                    cards::chart_with_songs(chart, &top, window, cx).waiting(waits)
+                })
+                .collect();
+            (!cards.is_empty()).then(|| grid(cards))
+        });
+        let has_more = matches!(stand, Stand::There(..));
+        let loading = |_: &mut Window, _: &mut App| grid((0..4).map(ChartCard::loading).collect());
+        let section = stand.draw("charts", "排行榜", "排行榜", loading, window, cx)?;
+        Some(if has_more {
+            section.more("查看全部", |_, cx| navigator::go(Route::Charts, cx))
+        } else {
+            section
+        })
     }
 
     fn podcasts(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
-        let (content, state, came) = self.section(HomeKind::EpisodePicks, cx);
-        let state = match content {
-            Some(HomeSection {
-                content: HomeContent::Episodes(episodes),
-                ..
-            }) if !episodes.is_empty() => {
-                let episodes = episodes.into_iter().take(6).map(Arc::new);
-                let group = crate::episodes::Group::new(episodes, crate::episodes::mixed("播客"));
-                let count = group.episodes.len();
-                let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
-                    cards::episode(&group, at, CardShape::Row, width, window, cx).into_any_element()
-                });
-                let data = self.data.clone();
-                let again = move |_: &mut Window, cx: &mut App| {
-                    data.update(cx, |data, cx| data.another(HomeKind::EpisodePicks, cx));
-                };
-                // Another batch comes where the last one goes.
-                let is_leaving = self.data.read(cx).awaits_another(HomeKind::EpisodePicks);
-                let shown = f32::from(!is_leaving);
-                let shown = transition("podcasts-batch", shown, motion::fade(), window, cx);
-                State::Ready {
-                    body: div().opacity(shown).child(grid).into_any_element(),
-                    came,
-                    tools: Box::new(move |section| {
-                        section
-                            .act(IconName::RefreshCw, "换一批", again)
-                            .more("查看全部", |_, cx| navigator::go(Route::Podcasts, cx))
-                    }),
-                }
+        let kind = HomeKind::EpisodePicks;
+        // Another batch comes where the last one goes.
+        let is_leaving = self.data.read(cx).awaits_another(kind);
+        let stand = section(&self.data, kind, cx).map(|section| {
+            let HomeContent::Episodes(episodes) = section?.content else {
+                return None;
+            };
+            if episodes.is_empty() {
+                return None;
             }
-            Some(_) => State::None,
-            None => state,
-        };
+            let episodes = episodes.into_iter().take(6).map(Arc::new);
+            let group = crate::episodes::Group::new(episodes, crate::episodes::mixed("播客"));
+            let count = group.episodes.len();
+            let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
+                cards::episode(&group, at, CardShape::Row, width, window, cx).into_any_element()
+            });
+            let shown = f32::from(!is_leaving);
+            let shown = transition("podcasts-batch", shown, motion::fade(), window, cx);
+            Some(div().opacity(shown).child(grid).into_any_element())
+        });
+        let has_more = matches!(stand, Stand::There(..));
         let loading = |_: &mut Window, _: &mut App| {
             CardGrid::new(CardShape::Row, 6, |at, width, _, _| {
                 Card::loading(CardShape::Row, width, at).into_any_element()
             })
             .into_any_element()
         };
-        part(
-            "podcasts",
-            "播客",
-            "播客",
-            state,
-            self.again(HomeKind::EpisodePicks),
-            loading,
-            window,
-            cx,
+        let section = stand.draw("podcasts", "播客", "播客", loading, window, cx)?;
+        if !has_more {
+            return Some(section);
+        }
+        let data = self.data.clone();
+        let again = move |_: &mut Window, cx: &mut App| {
+            data.update(cx, |data, cx| data.another(kind, cx));
+        };
+        Some(
+            section
+                .act(IconName::RefreshCw, "换一批", again)
+                .more("查看全部", |_, cx| navigator::go(Route::Podcasts, cx)),
         )
     }
 
@@ -519,10 +351,7 @@ impl Below {
             name: "下载".into(),
             scene: Scene::Elsewhere,
         };
-        let group = Group::new(songs, source);
-        let rows: Vec<_> = (0..group.picks.len())
-            .map(|at| group.row(at, window, cx))
-            .collect();
+        let rows = Group::new(songs, source).rows(window, cx);
         let latest = (!rows.is_empty()).then(|| {
             Section::new("downloads", "最近下载")
                 .more("查看全部", |_, cx| navigator::go(Route::Downloads, cx))

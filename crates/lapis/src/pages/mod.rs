@@ -11,6 +11,7 @@ mod gallery;
 mod home;
 mod liked;
 mod listing;
+mod part;
 mod person;
 mod pieces;
 mod playlist;
