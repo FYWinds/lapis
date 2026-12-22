@@ -864,7 +864,7 @@ fn offer_outputs(backend: &fixtures::FakeBackend, cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
     use engine::Change;
-    use fixtures::{Phone, Signer, Traffic, ways_to_end};
+    use fixtures::{Phone, PictureLine, Signer, Traffic, ways_to_end};
     use lapis_devtools::Choice;
     use lapis_model::Membership;
     use lapis_store::settings::Motion;
@@ -898,6 +898,22 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
                 all.position(|it| it.0 == traffic).unwrap_or(0)
             }),
             choose: Rc::new(move |index, _| then.set_traffic(Traffic::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "pictures",
+            title: "图片从网上来",
+            note: "从下一张开始。磁盘里已有的照样有，要先在设置里清缓存",
+            options: PictureLine::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let line = now.picture_line();
+                let mut all = PictureLine::ALL.iter();
+                all.position(|it| it.0 == line).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_picture_line(PictureLine::ALL[index].0)),
         },
     );
     let (now, then) = (backend.clone(), backend.clone());

@@ -35,7 +35,8 @@ pub use connection::Signer;
 pub use files::Traffic;
 #[cfg(feature = "devtools")]
 pub use past::{past, set_past};
-pub use pictures::load as load_picture;
+#[cfg(feature = "devtools")]
+pub use pictures::PictureLine;
 #[cfg(feature = "devtools")]
 pub use podcasts::episode;
 #[cfg(feature = "devtools")]
