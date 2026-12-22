@@ -886,15 +886,19 @@ impl Core {
         }
     }
 
-    fn start_scan(&mut self, id: FolderId, what: What) {
+    fn start_scan(&mut self, id: FolderId, mut what: What) {
         let Some(folder) = self.folders.get(&id).filter(|folder| !folder.row.removed) else {
             return;
         };
+        let again = match &mut what {
+            What::All => HashSet::new(),
+            What::Paths(paths) => self.add_sheets(id, paths),
+        };
         let known = |(id, entry): (&FileId, &Entry)| {
-            let all = self.by_path.get(&entry.key)?;
+            let is_first = self.by_path.get(&entry.key)?.first() == Some(id);
             // The audio of a sheet may have come after it.
-            let useless = entry.row.content == Content::Sheet && all.len() == 1;
-            (all.first() == Some(id) && !useless).then(|| (entry.key.clone(), entry.row.stamp()))
+            let is_known = is_first && !self.is_bare_sheet(entry) && !again.contains(&entry.key);
+            is_known.then(|| (entry.key.clone(), entry.row.stamp()))
         };
         let others = self
             .folders
@@ -925,6 +929,40 @@ impl Core {
         }
     }
 
+    /// No songs were found in it.
+    fn is_bare_sheet(&self, entry: &Entry) -> bool {
+        entry.row.content == Content::Sheet
+            && self
+                .by_path
+                .get(&entry.key)
+                .is_some_and(|all| all.len() == 1)
+    }
+
+    /// Adds the sheets to some changed files that may say something else now:
+    /// those that cut one of them, and those whose audio may have come. Returns
+    /// the keys of the sheets.
+    fn add_sheets(&self, folder: FolderId, paths: &mut Vec<(PathBuf, bool)>) -> HashSet<String> {
+        let changed: HashSet<String> = paths.iter().map(|(path, _)| paths::key(path)).collect();
+        let is_near = |sheet: &Path| {
+            let dir = paths::key(sheet.parent().unwrap_or(sheet));
+            changed.iter().any(|key| paths::is_within(key, &dir))
+        };
+        let mut sheets = HashSet::new();
+        for entry in self.entries.values().filter(|e| e.row.folder == folder) {
+            let is_cut = entry
+                .audio
+                .as_ref()
+                .is_some_and(|key| changed.contains(key));
+            if (is_cut || self.is_bare_sheet(entry) && is_near(&entry.row.path))
+                && sheets.insert(entry.key.clone())
+                && !changed.contains(&entry.key)
+            {
+                paths.push((entry.row.path.to_path_buf(), false));
+            }
+        }
+        sheets
+    }
+
     /// Something in the folders changed and has been quiet since.
     fn read_changed(&mut self) {
         self.due = None;
@@ -951,10 +989,16 @@ impl Core {
 
     /// Puts what a file says in the place of what it said before.
     fn take_in(&mut self, folder: FolderId, found: Found) {
-        let Some(contents) = found.contents else {
-            return;
-        };
         let key = paths::key(&found.path);
+        let contents = match found.contents {
+            Some(contents) => contents,
+            // It is read again along with its audio, once somebody is done with
+            // that.
+            None if scan::is_sheet(&found.path) && !self.by_path.contains_key(&key) => {
+                vec![Content::Sheet]
+            }
+            None => return,
+        };
         let mut old: Vec<FileId> = self.by_path.get(&key).cloned().unwrap_or_default();
         let path: Arc<Path> = found.path.into();
         for (part, content) in contents.into_iter().enumerate() {

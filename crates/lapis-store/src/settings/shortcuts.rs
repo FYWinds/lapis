@@ -303,6 +303,8 @@ impl Default for Shortcuts {
 }
 
 impl Group for Shortcuts {
+    const FIELDS: &[(&str, bool)] = &[];
+
     fn read(name: &str, table: &dyn TableLike) -> Self {
         let mut group = Self::default();
         if let Some(value) = read_value(name, "global_enabled", table) {
