@@ -415,10 +415,12 @@ async fn run(
 }
 
 fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome {
+    let down = key.clone();
+    window.update(cx, |_, window, cx| window.dispatch_keystroke(down, cx))?;
+    // A button is only pressed when the key comes up. That is an event of its
+    // own: what the first one put off has happened by then.
     window.update(cx, |_, window, cx| {
-        window.dispatch_keystroke(key.clone(), cx);
-        // A button is only pressed when the key comes up.
-        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
+        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx)
     })?;
     Ok(())
 }
@@ -506,9 +508,14 @@ fn capture(window: AnyWindowHandle, region: Region, file: PathBuf, cx: &mut Asyn
             i32::from(picture.size().height) as u32,
         );
         let mut pixels = picture.as_bytes().to_vec();
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            pixel[3] = 0xff;
+        for [blue, green, red, alpha] in pixels.as_chunks_mut::<4>().0 {
+            std::mem::swap(blue, red);
+            // On black, where nothing or little is drawn: as it is, what fades
+            // away in a window without a ground would look all there.
+            for part in [blue, green, red] {
+                *part = (u16::from(*part) * u16::from(*alpha) / 0xff) as u8;
+            }
+            *alpha = 0xff;
         }
         let Some(mut image) = image::RgbaImage::from_raw(width, height, pixels) else {
             return;
