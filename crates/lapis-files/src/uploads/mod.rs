@@ -17,7 +17,12 @@ use lapis_store::{Database, Opened, Schema};
 use serde::{Deserialize, Serialize};
 
 use self::hub::{Hub, ProgressMap};
-use crate::{Failure, Progress, signal::Shown, transfers::Pace, worker::Worker};
+use crate::{
+    Failure, Progress, TransferState,
+    signal::Shown,
+    transfers::{Pace, Reason},
+    worker::Worker,
+};
 
 /// The tables of [`Uploads`].
 pub const SCHEMA: Schema = Schema {
@@ -79,18 +84,7 @@ pub struct UploadJob {
     pub state: UploadState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum UploadState {
-    /// For others that come first, or for what holds up all of them.
-    Waiting,
-    Running,
-    /// All of it has arrived and the service is busy with it. Only
-    /// [`Uploads::cancel`] ends this.
-    Processing,
-    /// By the user, or because the program was closed.
-    Paused,
-    Failed(Failure<UploadFailureKind>),
-}
+pub type UploadState = TransferState<UploadFailureKind>;
 
 /// A file that is in the drive now.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,13 +124,23 @@ impl UploadFailureKind {
     pub fn can_retry(self) -> bool {
         !matches!(self, Self::NotSupported | Self::TooLarge | Self::Refused)
     }
+}
 
-    /// Whether every other upload would fail the same way.
+impl Reason for UploadFailureKind {
+    const NETWORK: Self = Self::Network;
+
+    fn can_retry(self) -> bool {
+        self.can_retry()
+    }
+
     fn stops_all(self) -> bool {
         matches!(self, Self::SignedOut | Self::Verification | Self::DriveFull)
     }
 
-    /// Whether to try again without being told to.
+    fn keeps_waiting(self) -> bool {
+        self.stops_all()
+    }
+
     fn passes(self) -> bool {
         matches!(self, Self::Network | Self::Service)
     }
@@ -287,7 +291,7 @@ impl Uploads {
 
     /// Takes back a cancellation. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<UploadId>) {
-        self.worker.tell(move |hub| hub.restore_jobs(jobs));
+        self.worker.tell(move |hub| hub.restore_jobs(&jobs));
     }
 }
 

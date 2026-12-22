@@ -4,17 +4,23 @@ mod devices;
 mod login;
 mod membership;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
     Account, Accounts, Answer, DeviceKey, Devices, Error, ErrorKind, LoginCode, LoginStep,
     Membership, Result, SessionEnd,
 };
 use serde::Deserialize;
+use tokio::time::timeout;
 
 pub use self::login::Attempt;
 use crate::{
-    Api, client::Client, params::Params, records::json::lax, records::users::UserRecord,
+    Api,
+    client::{Client, Engine},
+    cookies::Jar,
+    params::Params,
+    records::json::lax,
+    records::users::UserRecord,
     transport::Request,
 };
 
@@ -47,8 +53,11 @@ impl Accounts for Api {
     }
 
     fn sign_out(&self) -> Answer<()> {
-        self.run(|client| async move {
-            client.forget().map_err(|error| {
+        self.carry_out(async |client: Arc<Client>| {
+            let session = client.state().session();
+            let forgotten = client.forget();
+            client.say_goodbye(session);
+            forgotten.map_err(|error| {
                 let detail = format!("signed out, but only until the next start: {error}");
                 Error::new(ErrorKind::Storage, detail)
             })
@@ -67,12 +76,15 @@ impl Accounts for Api {
 
     fn remove_device(&self, device: &DeviceKey) -> Answer<()> {
         let device = device.clone();
-        self.run(|client| client.remove_device(device))
+        self.carry_out(|client| client.remove_device(device))
     }
 }
 
 /// Asks who the cookies belong to.
 const ACCOUNT: &str = "/api/w/nuser/account/get";
+
+/// For telling the service that somebody signed out.
+const GOODBYE: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 struct AccountReply {
@@ -106,6 +118,24 @@ impl AccountReply {
 }
 
 impl Client {
+    /// Tells the service that a session is over. Nobody waits for it: without
+    /// the cookies, which are forgotten here, the session is lost either way.
+    pub fn say_goodbye(self: &Arc<Self>, session: Option<(Arc<Engine>, Jar)>) {
+        let Some((engine, jar)) = session else {
+            return;
+        };
+        let client = self.clone();
+        tokio::spawn(async move {
+            let request = Request::new("/api/logout", Params::default()).once();
+            let told = client.exchange(&engine, &request, Some(&jar));
+            match timeout(GOODBYE, told).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => log::warn!("the service does not know of the end: {error}"),
+                Err(_) => log::warn!("the service does not know of the end: no answer in time"),
+            }
+        });
+    }
+
     async fn refresh_account(self: Arc<Self>) -> Result<Account> {
         let (known, epoch) = {
             let state = self.state();

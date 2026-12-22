@@ -50,7 +50,7 @@ use lapis_disk::Watch;
 use lapis_model::{Answer, Backend, Error, ErrorKind, Result};
 use tokio::{
     runtime::{Builder, Runtime},
-    task::{JoinHandle, block_in_place},
+    task::{JoinError, JoinHandle, block_in_place},
 };
 
 use crate::client::{Client, Tuning};
@@ -146,7 +146,7 @@ impl Api {
     /// Everything happens in the right order here, and the setting is to be
     /// kept once this has answered. When it fails nothing has changed.
     pub fn set_random_device(&self, random: bool) -> Answer<()> {
-        self.run(async move |client: Arc<Client>| {
+        self.carry_out(async move |client: Arc<Client>| {
             block_in_place(|| client.set_random_device(random))
                 .map_err(|error| Error::new(ErrorKind::Storage, format!("the device: {error}")))
         })
@@ -165,9 +165,8 @@ impl Api {
     /// what came of it, which can still be
     /// [`Connecting`](SigningStatus::Connecting).
     pub fn retry_signing(&self) -> Answer<SigningStatus> {
-        self.run(async |client: Arc<Client>| {
-            // A task of its own: it goes on when nobody waits for it.
-            let _ = tokio::spawn(client.clone().reconnect()).await;
+        self.carry_out(async |client: Arc<Client>| {
+            client.clone().reconnect().await;
             Ok(client.signing_status())
         })
     }
@@ -187,13 +186,25 @@ impl Api {
         self.runtime.as_ref().expect("taken only by the drop")
     }
 
-    /// Has the runtime do the work. Its answer is how every method answers.
+    /// Has the runtime find something out. It stops when the answer is dropped.
     pub(crate) fn run<T, F>(&self, work: impl FnOnce(Arc<Client>) -> F) -> Answer<T>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
     {
-        Box::pin(Task(self.runtime().spawn(work(self.client.clone()))))
+        Box::pin(Question(self.runtime().spawn(work(self.client.clone()))))
+    }
+
+    /// Has the runtime change something. It goes on to its end even when nobody
+    /// waits for the answer: a change is not to stop halfway, or before it
+    /// began.
+    pub(crate) fn carry_out<T, F>(&self, work: impl FnOnce(Arc<Client>) -> F) -> Answer<T>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T>> + Send + 'static,
+    {
+        let work = self.runtime().spawn(work(self.client.clone()));
+        Box::pin(async { settled(work.await) })
     }
 }
 
@@ -216,25 +227,33 @@ const _: () = {
 };
 
 /// Work on the runtime that is given up together with its answer.
-struct Task<T>(JoinHandle<Result<T>>);
+struct Question<T>(JoinHandle<Result<T>>);
 
-impl<T> Future for Task<T> {
+impl<T> Future for Question<T> {
     type Output = Result<T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        Pin::new(&mut self.0).poll(cx).map(|result| {
-            result.unwrap_or_else(|_| {
-                Err(Error::new(
-                    ErrorKind::Server,
-                    "the request was given up before its answer",
-                ))
-            })
-        })
+        Pin::new(&mut self.0).poll(cx).map(settled)
     }
 }
 
-impl<T> Drop for Task<T> {
+impl<T> Drop for Question<T> {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+fn settled<T>(end: Result<Result<T>, JoinError>) -> Result<T> {
+    end.unwrap_or_else(|end| {
+        if end.is_panic() {
+            // The rest of the program can do without this answer.
+            log::error!("a request broke off: {end}");
+            return Err(Error::new(ErrorKind::Protocol, end.to_string()));
+        }
+        Err(closed())
+    })
+}
+
+fn closed() -> Error {
+    Error::new(ErrorKind::Closed, "the client was closed")
 }

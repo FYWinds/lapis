@@ -48,6 +48,8 @@ pub enum ErrorKind {
     Storage,
     /// There is nothing to play sound on.
     NoOutput,
+    /// The program is about to end, and the answer does not come any more.
+    Closed,
 }
 
 impl Error {

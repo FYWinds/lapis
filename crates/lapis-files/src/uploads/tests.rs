@@ -194,7 +194,7 @@ fn only_so_many_are_sent_at_once() {
     let jobs = home.add(&paths).jobs;
     home.sent_up_to(jobs[0], 50);
     home.sent_up_to(jobs[1], 50);
-    use UploadState::{Paused, Processing, Running, Waiting};
+    use TransferState::{Paused, Processing, Running, Waiting};
     let state = home.uploads().state();
     assert_eq!(states(&state), [Running, Running, Waiting, Waiting]);
     // The service's work does not hold up the others.
@@ -349,6 +349,21 @@ fn a_cancelled_upload_can_be_taken_back() {
     assert!(file.exists());
     home.uploads().restore_jobs(jobs);
     home.done(1);
+}
+
+#[test]
+fn what_was_asked_for_again_is_not_taken_back_as_well() {
+    let home = Home::new();
+    let file = home.put("a.mp3", 100);
+    home.stop_at("a.mp3", 50);
+    let first = home.add(&[&file]).jobs;
+    home.sent_up_to(first[0], 50);
+    home.uploads().cancel(first.clone());
+    home.add(&[&file]);
+    home.uploads().restore_jobs(first);
+    // After this it is known what came of it.
+    home.add(&[]);
+    assert_eq!(home.uploads().state().jobs.len(), 1);
 }
 
 #[test]

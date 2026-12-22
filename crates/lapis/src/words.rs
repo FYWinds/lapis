@@ -56,6 +56,7 @@ pub fn trouble(error: &Error) -> SharedString {
         ErrorKind::Protocol => "看不懂服务器的回答，可能要更新 lapis",
         ErrorKind::Storage => "这台电脑上的文件读写不了",
         ErrorKind::NoOutput => "没有可以播放声音的设备",
+        ErrorKind::Closed => "lapis 正在退出",
     }
     .into()
 }
