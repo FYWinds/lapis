@@ -162,7 +162,7 @@ impl Matching {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let album = &song.album;
-        let cover = artwork::cover(&album.artwork, album.id.0, px(40.), window, cx);
+        let cover = artwork::cover(&album.artwork, artwork::seed(album), px(40.), window, cx);
         let theme = cx.theme();
         let is_chosen = at == self.chosen;
         let (hover, quiet) = (theme.hover, theme.text_tertiary);

@@ -1227,7 +1227,13 @@ impl SongList {
         let before = range.start.saturating_sub(AHEAD)..range.start;
         for row in ahead.chain(before) {
             if let Some(song) = self.song(self.view[row], cx).cloned() {
-                artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
+                artwork::cover(
+                    &song.album.artwork,
+                    artwork::seed(&song.album),
+                    size,
+                    window,
+                    cx,
+                );
             }
         }
         if range.end + AHEAD >= count

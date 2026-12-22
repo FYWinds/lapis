@@ -63,7 +63,7 @@ fn name(artist: u64) -> (&'static str, &'static str) {
 
 fn credit(artist: u64) -> ArtistRef {
     ArtistRef {
-        id: ArtistId(artist),
+        id: Some(ArtistId(artist)),
         name: name(artist).0.into(),
     }
 }
@@ -129,7 +129,7 @@ fn reference(album: u64) -> AlbumRef {
         Some(own) => {
             let dice = mix(own);
             AlbumRef {
-                id: AlbumId(album),
+                id: Some(AlbumId(album)),
                 name: catalogue::title(dice).into(),
                 artwork: picture(400 + own % 977),
             }
@@ -165,7 +165,7 @@ fn album_artists(album: u64) -> Arc<[ArtistRef]> {
     let artist = artist_of(album);
     match album {
         COMPILATION => [ArtistRef {
-            id: ArtistId(0),
+            id: None,
             name: "群星".into(),
         }]
         .into(),

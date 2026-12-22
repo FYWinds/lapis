@@ -7,7 +7,7 @@ use gpui::{
     App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, SharedString, StyledText,
     Window,
 };
-use lapis_model::{ArtistId, Playability, Song, Track};
+use lapis_model::{ArtistId, ArtistRef, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
 use lapis_ui::{ActiveTheme, IconName, Menu, MenuItem, TrackRow, motion};
 
@@ -145,7 +145,7 @@ fn of_song(
     let id = id(this, entry);
     let cover = artwork::cover(
         &song.album.artwork,
-        song.album.id.0,
+        artwork::seed(&song.album),
         TrackRow::cover_size(this.spec.dense, cx),
         window,
         cx,
@@ -161,13 +161,10 @@ fn of_song(
             clock(song.duration)
         })
         .in_cloud(song.in_cloud);
-    let album = song.album.id;
-    row = if album.0 == 0 {
-        row.album(song.album.name.clone())
-    } else {
-        row.album_link(song.album.name.clone(), move |_, cx| {
-            navigator::go(Route::Album(album), cx);
-        })
+    let album = song.album.name.clone();
+    row = match song.album.id {
+        Some(id) => row.album_link(album, move |_, cx| navigator::go(Route::Album(id), cx)),
+        None => row.album(album),
     };
     if kind.is_none() {
         row = match hosts {
@@ -229,25 +226,25 @@ fn matched(line: SharedString, hits: Vec<Range<usize>>, cx: &App) -> StyledText 
 }
 
 fn guests(row: TrackRow, song: &Song, hosts: &[ArtistId]) -> TrackRow {
-    let guests = song.artists.iter().filter(|it| !hosts.contains(&it.id));
+    let is_host = |artist: &&ArtistRef| artist.id.is_some_and(|id| hosts.contains(&id));
+    let guests = song.artists.iter().filter(|artist| !is_host(artist));
     guests.fold(row, |row, artist| {
         let id = artist.id;
         row.guest(artist.name.clone(), move |_, cx| {
-            if id.0 != 0 {
+            if let Some(id) = id {
                 navigator::go(Route::Artist(id), cx);
             }
         })
     })
 }
 
+/// Names of files on this machine lead nowhere.
 pub(super) fn artists(row: TrackRow, song: &Song) -> TrackRow {
     song.artists.iter().fold(row, |row, artist| {
-        let (id, name) = (artist.id, artist.name.clone());
-        // Names of files on this machine lead nowhere.
-        if id.0 == 0 {
-            row.artist_text(name)
-        } else {
-            row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx))
+        let name = artist.name.clone();
+        match artist.id {
+            Some(id) => row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx)),
+            None => row.artist_text(name),
         }
     })
 }

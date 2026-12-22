@@ -31,24 +31,27 @@ use self::{
     core::{Core, Message},
     scan::Stamp,
 };
-use crate::{ncm::AudioFile, paths, signal::Shown, tags};
+use crate::{ncm::AudioFile, paths, records, signal::Shown, tags};
 
 /// The tables of [`Library`].
 pub const SCHEMA: Schema = Schema {
     name: "library",
-    steps: &[|file| {
-        file.execute_batch(
-            "CREATE TABLE library_folders (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );
-            CREATE TABLE library_files (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );
-            CREATE TABLE library_ids (id INTEGER NOT NULL);",
-        )
-    }],
+    steps: &[
+        |file| {
+            file.execute_batch(
+                "CREATE TABLE library_folders (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );
+                CREATE TABLE library_files (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );
+                CREATE TABLE library_ids (id INTEGER NOT NULL);",
+            )
+        },
+        |file| records::without_zeros(file, "library_files"),
+    ],
 };
 
 /// How long a file has to be left alone before it is read: whoever writes it

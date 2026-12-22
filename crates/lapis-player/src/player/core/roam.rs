@@ -125,10 +125,7 @@ impl Core {
             DislikeAbout::Artist => picked.get(&song.song),
             DislikeAbout::Song => None,
         };
-        // Zero is nobody in particular.
-        let by = |artist: ArtistId, song: &Song| {
-            artist.0 != 0 && song.artists.iter().any(|other| other.id == artist)
-        };
+        let by = |id: ArtistId, song: &Song| song.artists.iter().any(|it| it.id == Some(id));
         let goes = |track| {
             let Track::Song(other) = track else {
                 return false;
@@ -136,7 +133,8 @@ impl Core {
             let (Some(disliked), Some(other)) = (disliked, picked.get(&other)) else {
                 return false;
             };
-            disliked.artists.iter().any(|artist| by(artist.id, other))
+            let mut named = disliked.artists.iter().filter_map(|artist| artist.id);
+            named.any(|id| by(id, other))
         };
         let step = Arc::make_mut(&mut self.queue).dislike(now, goes);
         if step == Step::Stay {

@@ -1192,9 +1192,9 @@ impl Core {
         match (self.detail(one), self.detail(other)) {
             (Some(one), Some(other)) => {
                 let (one, other) = (&one.album, &other.album);
-                // Zero is no album of the catalogue. Then only the name tells.
+                // Without an album of the catalogue only the name tells.
                 one.id == other.id
-                    && (one.id.0 != 0 || one.name == other.name && !one.name.is_empty())
+                    && (one.id.is_some() || one.name == other.name && !one.name.is_empty())
             }
             _ => {
                 // Then the list tells, for what is of the list.
