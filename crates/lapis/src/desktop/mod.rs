@@ -21,7 +21,10 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px, size};
 use lapis_model::{Artwork, PlayState, SongId};
-use lapis_store::{CacheKey, Settings, settings::CloseButton};
+use lapis_store::{
+    Settings,
+    settings::{CloseButton, Remembered},
+};
 use lapis_ui::IconName;
 use windows::Win32::{
     Foundation::RECT,
@@ -62,6 +65,7 @@ struct Desktop {
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
     _icons: Option<[Icon; 2]>,
+    light_taskbar: bool,
     /// From when the engine runs.
     running: Option<Running>,
 }
@@ -77,7 +81,6 @@ struct Running {
     notices: Notices,
     /// The cover for the media controls is on its way.
     cover: Task<()>,
-    _ticking: Task<()>,
 }
 
 /// Everything that is told to the system, to tell it only what is new.
@@ -120,8 +123,9 @@ impl Track {
 const PICTURE: i32 = 32;
 /// The media controls move the position on by themselves and want to hear of
 /// it every few seconds.
-const TOLD_EVERY: u32 = 5;
-const TICK: Duration = Duration::from_secs(1);
+const TOLD_EVERY: u64 = 5;
+/// When the user signs in, lapis may be there long before the taskbar.
+const ICON_TAKES: Duration = Duration::from_secs(20);
 
 /// Call before there is any window.
 pub fn identify(cx: &App) {
@@ -151,6 +155,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
         taskbar: taskbar.map_err(unavailable("the taskbar")).ok(),
         events,
         _icons: icons,
+        light_taskbar: is_taskbar_light(),
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
@@ -179,8 +184,11 @@ fn unavailable(what: &'static str) -> impl FnOnce(windows::core::Error) {
 
 /// Whether there is an icon to come back with, and the user wants it so.
 fn hides_on_close(cx: &App) -> bool {
-    let is_running = (cx.try_global::<Desktop>()).is_some_and(|desktop| desktop.running.is_some());
-    is_running && services(cx).settings.read(cx).system.close_button == CloseButton::Hide
+    let running = cx
+        .try_global::<Desktop>()
+        .and_then(|it| it.running.as_ref());
+    running.is_some_and(|running| running.system.has_icon())
+        && services(cx).settings.read(cx).system.close_button == CloseButton::Hide
 }
 
 /// Call once, when there are services.
@@ -190,44 +198,31 @@ pub fn start(cx: &mut App) {
         return;
     };
     let (sender, receiver) = desktop.events.clone();
-    let system = SystemWindow::new(sender.clone()).and_then(|system| {
-        system.set_tray(tray_icon()?, "lapis")?;
-        Ok(system)
-    });
-    let system = match system {
+    let system = match SystemWindow::new(sender.clone()) {
         Ok(system) => system,
-        // Without the icon the window closes for good.
         Err(error) => {
             // It may have waited behind the icon.
             show_main(cx);
             return unavailable("the notification area")(error);
         }
     };
+    if let Err(error) = tray_icon().and_then(|icon| system.set_tray(icon, "lapis")) {
+        log::warn!("there is no icon in the notification area yet: {error}");
+        come_without_icon(cx);
+    }
     let media = MediaControls::new(system.hwnd(), sender);
-    let ticking = cx.spawn(async move |cx| {
-        let mut ticks = 0;
-        loop {
-            cx.background_executor().timer(TICK).await;
-            ticks += 1;
-            cx.update(|cx| {
-                if services(cx).playback.read(cx).is_playing() {
-                    tell_position(ticks % TOLD_EVERY == 0, cx);
-                }
-            });
-        }
-    });
     cx.global_mut::<Desktop>().running = Some(Running {
         hotkeys: Hotkeys::new(system.hwnd()),
         system,
         media: media.map_err(unavailable("the media controls")).ok(),
         shown: Shown {
+            // The controls have them until they are told otherwise.
             media_keys: true,
             ..Shown::default()
         },
         menu: None,
         notices: Notices::default(),
         cover: Task::ready(()),
-        _ticking: ticking,
     });
 
     let (playback, library, thumbs, settings) = {
@@ -258,6 +253,22 @@ pub fn start(cx: &mut App) {
     refresh(cx);
 }
 
+/// Shows the window if it waits behind an icon that does not come.
+fn come_without_icon(cx: &App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(ICON_TAKES).await;
+        cx.update(|cx| {
+            let desktop = cx.global::<Desktop>();
+            let running = desktop.running.as_ref();
+            let has_icon = running.is_some_and(|running| running.system.has_icon());
+            if !has_icon && !desktop.handle.is_shown() {
+                show_main(cx);
+            }
+        });
+    })
+    .detach();
+}
+
 fn hide(cx: &mut App) {
     let handle = cx.global::<Desktop>().handle;
     cx.spawn(async move |cx| {
@@ -265,27 +276,31 @@ fn hide(cx: &mut App) {
         cx.update(tell_player);
     })
     .detach();
-    once("told-of-tray", cx, |cx| {
-        say(
-            "lapis 还在这里",
-            "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。",
-            cx,
-        );
-    });
+    once(
+        |it| &mut it.told_of_tray,
+        cx,
+        |cx| {
+            say(
+                "lapis 还在这里",
+                "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。",
+                cx,
+            );
+        },
+    );
 }
 
 /// Does something the first time only: whoever has read it does not want to
 /// read it every time.
-fn once(what: &'static str, cx: &App, then: impl FnOnce(&mut App) + 'static) {
-    let profile = services(cx).engine.profile();
-    let told = profile.cached(CacheKey::<bool>::other(what));
-    cx.spawn(async move |cx| {
-        if matches!(told.await, Ok(None)) {
-            drop(profile.cache(CacheKey::other(what), true));
-            cx.update(then);
-        }
-    })
-    .detach();
+fn once(
+    told: fn(&mut Remembered) -> &mut bool,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
+    let preferences = services(cx).engine.preferences();
+    if !*told(&mut preferences.get().remembered.clone()) {
+        preferences.update(|settings| *told(&mut settings.remembered) = true);
+        cx.defer(then);
+    }
 }
 
 /// Has the system say something, for when there is no window to do it.
@@ -366,7 +381,10 @@ fn handle(event: Event, cx: &mut App) {
     match event {
         Event::System(SystemEvent::TrayPressed) => show_main(cx),
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
-        Event::System(SystemEvent::Look) => refresh(cx),
+        Event::System(SystemEvent::Look) => {
+            cx.global_mut::<Desktop>().light_taskbar = is_taskbar_light();
+            refresh(cx);
+        }
         Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
         Event::System(SystemEvent::Screens) => lyrics::surroundings_changed(cx),
         Event::Media(MediaEvent::Play) => player.resume(),
@@ -455,7 +473,7 @@ fn look(cx: &App) -> Shown {
         is_waiting: queue.is_roaming() && queue.roam().is_waiting(),
         lyrics: settings.desktop_lyrics.shown,
         media_keys: settings.shortcuts.media_keys,
-        light_taskbar: is_taskbar_light(),
+        light_taskbar: cx.global::<Desktop>().light_taskbar,
     }
 }
 
@@ -476,6 +494,9 @@ fn refresh(cx: &mut App) {
         let before = std::mem::replace(&mut running.shown, now.clone());
         if before != now {
             tell(&before, &now, cx);
+        } else if now.playing {
+            // Another second of it is over.
+            tell_position(false, cx);
         }
     });
 }
@@ -578,7 +599,8 @@ fn ask_for_cover(track: Track, cx: &mut App) {
     }
 }
 
-fn tell_position(also_media: bool, cx: &App) {
+/// The media controls hear of it now and then, unless they have to at once.
+fn tell_position(at_once: bool, cx: &App) {
     let desktop = cx.global::<Desktop>();
     let Some(running) = &desktop.running else {
         return;
@@ -596,7 +618,7 @@ fn tell_position(also_media: bool, cx: &App) {
             log::warn!("the progress on the taskbar is out of date: {error}");
         }
     }
-    if also_media
+    if (at_once || position.at.as_secs().is_multiple_of(TOLD_EVERY))
         && let (Some(media), Some(length)) = (&running.media, length)
         && let Err(error) = media.set_position(position.at, length)
     {

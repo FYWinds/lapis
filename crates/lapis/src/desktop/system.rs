@@ -2,7 +2,10 @@
 //! than to a program. That window is hidden and lives as long as this, so it
 //! works while the main one is not there.
 
-use std::{cell::RefCell, mem::ManuallyDrop};
+use std::{
+    cell::{Cell, RefCell},
+    mem::ManuallyDrop,
+};
 
 use async_channel::Sender;
 use lapis_store::settings::Action;
@@ -54,6 +57,8 @@ pub struct SystemWindow {
 struct State {
     events: Sender<Event>,
     tray: RefCell<Option<(Icon, String)>>,
+    /// Whether the system has taken that.
+    is_there: Cell<bool>,
     /// Explorer has started again and has forgotten the icon.
     taskbar_created: u32,
 }
@@ -64,6 +69,7 @@ impl SystemWindow {
             let state = Box::new(State {
                 events,
                 tray: RefCell::new(None),
+                is_there: Cell::new(false),
                 taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             });
             let class = WNDCLASSW {
@@ -100,20 +106,15 @@ impl SystemWindow {
         self.hwnd
     }
 
-    /// Puts the icon into the tray, or changes it.
+    /// Puts the icon into the tray, or changes it. Where there is no tray yet,
+    /// as may be while the user signs in, it comes with that.
     pub fn set_tray(&self, icon: Icon, tip: &str) -> Result<()> {
-        let message = if self.state.tray.borrow().is_some() {
-            NIM_MODIFY
-        } else {
-            NIM_ADD
-        };
-        let data = tray_data(self.hwnd, &icon, tip);
-        unsafe {
-            Shell_NotifyIconW(message, &data).ok()?;
-            Shell_NotifyIconW(NIM_SETVERSION, &data).ok()?;
-        }
-        *self.state.tray.borrow_mut() = Some((icon, tip.to_owned()));
-        Ok(())
+        let _old = self.state.tray.replace(Some((icon, tip.to_owned())));
+        self.state.show(self.hwnd)
+    }
+
+    pub fn has_icon(&self) -> bool {
+        self.state.is_there.get()
     }
 
     /// Lets the system say something beside the icon, without a sound.
@@ -211,6 +212,23 @@ unsafe extern "system" fn window_proc(
 }
 
 impl State {
+    fn show(&self, hwnd: HWND) -> Result<()> {
+        let tray = self.tray.borrow();
+        let Some((icon, tip)) = &*tray else {
+            return Ok(());
+        };
+        let data = tray_data(hwnd, icon, tip);
+        let tell = |message| unsafe { Shell_NotifyIconW(message, &data).ok() };
+        if self.is_there.get() {
+            tell(NIM_MODIFY)?;
+        } else {
+            // A busy system may say it has not added an icon that it has.
+            tell(NIM_ADD).or_else(|error| tell(NIM_MODIFY).map_err(|_| error))?;
+            self.is_there.set(true);
+        }
+        tell(NIM_SETVERSION)
+    }
+
     fn handle(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         let low = |value: usize| (value & 0xffff) as u16;
         let event = match message {
@@ -227,12 +245,9 @@ impl State {
                 _ => return true,
             },
             _ if message == self.taskbar_created => {
-                if let Some((icon, tip)) = &*self.tray.borrow() {
-                    let data = tray_data(hwnd, icon, tip);
-                    unsafe {
-                        _ = Shell_NotifyIconW(NIM_ADD, &data);
-                        _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
-                    }
+                self.is_there.set(false);
+                if let Err(error) = self.show(hwnd) {
+                    log::warn!("the new taskbar does not take the icon: {error}");
                 }
                 return true;
             }
