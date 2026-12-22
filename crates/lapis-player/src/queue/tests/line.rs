@@ -285,17 +285,38 @@ fn the_line_can_be_changed_on_its_own() {
     queue.remove(Section::List, [song(2), song(11)]);
     assert_eq!(all(&queue), (1, vec![11, 13], vec![3]));
 
-    assert_eq!(queue.jump(Section::Line, song(13)), play(13));
-    assert_eq!(line(&queue), [11]);
+    assert_eq!(queue.jump(Section::Line, song(11)), play(11));
+    assert_eq!(line(&queue), [13]);
     assert_eq!(queue.jump(Section::Line, song(3)), Step::Stay);
     assert_eq!(queue.jump(Section::List, song(3)), play(3));
-    assert_eq!(all(&queue), (3, vec![11], vec![1]));
+    assert_eq!(all(&queue), (3, vec![13], vec![1]));
 
     queue.clear(Section::Line);
     assert_eq!(all(&queue), (3, vec![], vec![1]));
     line_up(&mut queue, [11]);
     queue.clear(Section::List);
     assert_eq!(all(&queue), (3, vec![11], vec![]));
+}
+
+#[test]
+fn picking_a_song_in_line_passes_over_those_before_it() {
+    let mut queue = playing(PlayMode::Sequence, 1..=3, 0);
+    line_up(&mut queue, [11, 12, 13, 14]);
+    queue.update([judged(12, BLOCKED)]);
+    assert_eq!(queue.jump(Section::Line, song(13)), play(13));
+    assert_eq!(all(&queue), (13, vec![14], vec![2, 3]));
+    // Also the one that could not play: its turn is over.
+    queue.update([judged(12, Playability::Playable)]);
+    assert_eq!(line(&queue), [14]);
+    // They were not heard, so the way back does not lead through them.
+    assert_eq!(queue.previous(), play(1));
+    assert_eq!(all(&queue), (1, vec![13, 14], vec![2, 3]));
+
+    // One that cannot be picked moves nothing.
+    queue.update([judged(14, BLOCKED)]);
+    assert_eq!(queue.jump(Section::Line, song(14)), Step::Stay);
+    assert_eq!(queue.jump(Section::Line, song(2)), Step::Stay);
+    assert_eq!(line(&queue), [13]);
 }
 
 #[test]
@@ -643,9 +664,11 @@ impl Run {
             64..70 => {
                 let section = self.section();
                 let track = self.any(section);
-                if self.queue.jump(section, track) == Step::Play(track) && section == Section::Line
-                {
-                    expected.retain(|other| *other != track);
+                let step = self.queue.jump(section, track);
+                let at = expected.iter().position(|other| *other == track);
+                if section == Section::Line {
+                    assert_eq!(step, at.map_or(Step::Stay, |_| Step::Play(track)));
+                    expected.drain(..at.map_or(0, |at| at + 1));
                 }
             }
             70..74 => {

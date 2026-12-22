@@ -76,6 +76,12 @@ impl Line {
         self.waiting.remove(at)
     }
 
+    /// Makes a track that waits the first one: those before it are gone.
+    pub fn skip_to(&mut self, track: Track) {
+        let at = self.waiting.iter().position(|added| added.track == track);
+        self.waiting.drain(..at.unwrap_or(0));
+    }
+
     pub fn take_out(&mut self, tracks: &HashSet<Track>) {
         self.waiting.retain(|added| !tracks.contains(&added.track));
     }
