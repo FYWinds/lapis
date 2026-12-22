@@ -37,6 +37,9 @@ pub enum ErrorKind {
     /// No more of this for the account: it follows too many people, the cloud
     /// drive is full, the downloads of the month are used up.
     Limit,
+    /// It was changed elsewhere meanwhile, and the change asked for was made for
+    /// how it was before.
+    Outdated,
     /// The service understood and will not do it. Trying again does not help.
     Refused,
     /// This client does not understand the answer.

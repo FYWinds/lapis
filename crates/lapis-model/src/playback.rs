@@ -5,8 +5,8 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, Playability, PlaylistId,
-    PodcastCategoryId, PodcastId, Quality, Result, Song, SongId,
+    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, Playability, PlaylistId, PodcastId,
+    Quality, Result, Song, SongId,
 };
 
 /// Sound, songs for the queue, and telling the service what became of them.
@@ -210,7 +210,7 @@ pub struct EpisodeLabel {
     /// As the service sends it. Not always the number of the episode.
     pub serial: i64,
     pub podcast_description: Arc<str>,
-    pub category: PodcastCategoryId,
+    pub category: u64,
     pub category_name: Arc<str>,
     /// As the service sends them.
     pub podcast_fee: i32,
@@ -222,6 +222,7 @@ pub enum Container {
     Mp3,
     M4a,
     Flac,
+    Wav,
     Other,
 }
 
