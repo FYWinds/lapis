@@ -19,7 +19,7 @@ use lapis_model::{
     PlayEvent, PlayReport, Playability, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
     PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
     Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
-    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup,
+    Roamed, Search, SearchOverview, SearchQuery, SessionEnds, Social, Song, SongId, SongTagGroup,
     Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading,
     UserId, UserProfile,
 };
@@ -173,6 +173,8 @@ struct State {
     trials: Arc<Trials>,
     devices: SignedIn,
     scene: Scene,
+    /// Nothing was heard on this machine before this run.
+    is_new: bool,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
     /// `None` until the development panel chooses one.
@@ -236,10 +238,20 @@ impl FakeBackend {
 
     /// Only what is asked for from now on changes.
     pub fn set_scene(&self, scene: Scene) {
-        self.state().scene = scene;
-        #[cfg(feature = "devtools")]
-        #[cfg(feature = "devtools")]
-        super::set_past(scene != Scene::Empty);
+        let mut state = self.state();
+        state.scene = scene;
+        state.is_new = scene == Scene::Empty;
+    }
+
+    /// Whether something was heard on this machine before this run.
+    #[cfg(feature = "devtools")]
+    pub fn has_past(&self) -> bool {
+        !self.state().is_new
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_past(&self, has: bool) {
+        self.state().is_new = !has;
     }
 
     #[cfg(feature = "devtools")]
@@ -325,7 +337,7 @@ impl FakeBackend {
 
     /// Signs the account out from the far side.
     #[cfg(feature = "devtools")]
-    pub fn end_session(&self, end: SessionEnd) {
+    pub fn end_session(&self, end: lapis_model::SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
     }
@@ -616,8 +628,8 @@ impl Accounts for FakeBackend {
         })
     }
 
-    fn session_ended(&self) -> Answer<SessionEnd> {
-        self.state().ends.next()
+    fn session_ends(&self) -> SessionEnds {
+        self.state().ends.all()
     }
 
     fn devices(&self) -> Answer<Devices> {

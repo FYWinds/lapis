@@ -41,7 +41,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     let (engine, notices) = opened.expect("the engine runs");
     cx.update(|cx| {
         lapis_ui::init(cx, Looks::default());
-        crate::install_experiments(cx);
+        crate::dev::install(cx);
         services::install(engine, notices, cx);
     });
     World { backend, _dir: dir }

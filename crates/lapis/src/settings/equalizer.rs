@@ -356,9 +356,7 @@ impl Board {
             .flex()
             .items_center()
             .gap(px(12.))
-            .child(switch("equalizer", is_on, |settings, on| {
-                settings.equalizer.enabled = on;
-            }))
+            .child(switch("equalizer", setting!(equalizer.enabled), cx))
             .child(
                 div()
                     .flex_1()
@@ -600,18 +598,17 @@ impl Shows for Content {
         let highest = equalizer.gains.0.iter().copied().fold(0., f32::max);
         let is_on = equalizer.enabled;
         let guards = equalizer.prevent_clipping;
-        let guard = Item::row("prevent-clipping", "防止破音", move |_, _| {
-            switch("prevent-clipping", guards, |settings, on| {
-                settings.equalizer.prevent_clipping = on;
-            })
-        })
+        let guard = Item::switch(
+            "prevent-clipping",
+            "防止破音",
+            setting!(equalizer.prevent_clipping),
+        )
         .hint(if guards && is_on && highest > 0. {
             format!("现在整体压低了 {} dB", decibels(highest))
         } else {
             "调高频段时，整体先压低同样多".to_owned()
         })
         .words("均衡器 前置 失真 爆音")
-        .of([setting!(equalizer.prevent_clipping)])
         .dim(!is_on);
 
         let board = Board {
@@ -629,7 +626,8 @@ impl Shows for Content {
         })
         .flush()
         .words("EQ 低音 高音 频段 音效 dB")
-        .of([setting!(equalizer.enabled), setting!(equalizer.gains)]);
+        .of(setting!(equalizer.enabled))
+        .of(setting!(equalizer.gains));
         let presets = Item::block("equalizer-presets", "预设", move |_, _| {
             presets(&equalizer, chosen)
         })

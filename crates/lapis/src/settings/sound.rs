@@ -14,8 +14,8 @@ use lapis_ui::SelectOption;
 use super::Shows;
 use super::blend::Blend;
 use super::fade_art;
-use super::item::{Group, Item, setting};
-use super::parts::{self, Framing, Picture, Slide, pick, pictures, switch, value};
+use super::item::{Field, Group, Item, setting};
+use super::parts::{self, Framing, Picture, Slide, pictures, value};
 use crate::now;
 use crate::playback::QUALITIES;
 use crate::services::services;
@@ -93,8 +93,7 @@ impl Content {
             seconds: Slide::new(
                 (0., 12., 1.),
                 &[3., 6., 9.],
-                |settings| settings.crossfade.seconds.into(),
-                |settings, seconds| settings.crossfade.seconds = seconds as u8,
+                setting!(crossfade.seconds),
                 cx,
             ),
             songs: Blend::new(drawn(&parts::now(cx)), FOLLOWS),
@@ -126,14 +125,9 @@ impl Content {
             let option = SelectOption::new(chosen.name.clone()).detail("已断开");
             choices.push((Some(chosen.clone()), option));
         }
-        Item::row("output", "输出设备", move |_, _| {
-            pick("output", 214., choices, &chosen, |settings, output| {
-                settings.sound.output = output;
-            })
-        })
-        .words("声卡 耳机 扬声器 蓝牙")
-        .of([setting!(sound.output)])
-        .bad(missing)
+        Item::pick("output", "输出设备", setting!(sound.output), 214., choices)
+            .words("声卡 耳机 扬声器 蓝牙")
+            .bad(missing)
     }
 }
 
@@ -162,13 +156,7 @@ fn too_good(quality: Quality, verb: &str, cx: &App) -> Option<String> {
     (needs > now::membership(cx)).then(|| format!("没有{whose}时按极高{verb}"))
 }
 
-fn quality(
-    id: &'static str,
-    label: &'static str,
-    chosen: Quality,
-    set: fn(&mut Settings, Quality),
-    cx: &App,
-) -> Item {
+fn quality(id: &'static str, label: &'static str, field: Field<Quality>, cx: &App) -> Item {
     let has = now::membership(cx);
     let choices = QUALITIES.map(|quality| {
         let option = SelectOption::new(now::quality_name(quality))
@@ -176,7 +164,7 @@ fn quality(
             .disabled(now::needs(quality) > has);
         (quality, option)
     });
-    Item::row(id, label, move |_, _| pick(id, 190., choices, &chosen, set))
+    Item::pick(id, label, field, 190., choices)
 }
 
 impl Shows for Content {
@@ -185,35 +173,21 @@ impl Shows for Content {
         let (sound, fades) = (settings.sound.clone(), settings.crossfade.clone());
 
         let wanted = sound.quality;
-        let online = quality(
-            "quality-online",
-            "在线播放",
-            wanted,
-            |settings, quality| settings.sound.quality = quality,
-            cx,
-        )
-        .hint(too_good(wanted, "播放", cx).unwrap_or_else(|| {
-            let is_member = now::membership(cx) > Membership::None;
-            match services(cx).library.read(cx).user() {
-                _ if is_member => "",
-                Some(_) => "开了会员才能选无损和更高的",
-                None => "登录后，会员能选更高的",
-            }
-            .to_owned()
-        }))
-        .words("音质 无损 码率 会员 VIP")
-        .of([setting!(sound.quality)]);
+        let online = quality("quality-online", "在线播放", setting!(sound.quality), cx)
+            .hint(too_good(wanted, "播放", cx).unwrap_or_else(|| {
+                let is_member = now::membership(cx) > Membership::None;
+                match services(cx).library.read(cx).user() {
+                    _ if is_member => "",
+                    Some(_) => "开了会员才能选无损和更高的",
+                    None => "登录后，会员能选更高的",
+                }
+                .to_owned()
+            }))
+            .words("音质 无损 码率 会员 VIP");
         let wanted = settings.downloads.quality;
-        let offline = quality(
-            "quality-downloads",
-            "下载",
-            wanted,
-            |settings, quality| settings.downloads.quality = quality,
-            cx,
-        )
-        .hint(too_good(wanted, "下载", cx).unwrap_or_default())
-        .words("音质 下载音质 无损 码率 会员 VIP")
-        .of([setting!(downloads.quality)]);
+        let offline = quality("quality-downloads", "下载", setting!(downloads.quality), cx)
+            .hint(too_good(wanted, "下载", cx).unwrap_or_default())
+            .words("音质 下载音质 无损 码率 会员 VIP");
 
         let follows = sound.output.is_none();
         let unplugged = Item::row("output-gone", "设备断开时", move |_, cx| {
@@ -227,14 +201,9 @@ impl Shows for Content {
             )
         })
         .words("拔掉 耳机 蓝牙 断开 暂停");
-        let normalize = Item::row("normalize", "响度均衡", move |_, _| {
-            switch("normalize", sound.normalize, |settings, on| {
-                settings.sound.normalize = on;
-            })
-        })
-        .hint("每首歌听起来差不多响，不用来回调音量")
-        .words("音量平衡 标准化 忽大忽小")
-        .of([setting!(sound.normalize)]);
+        let normalize = Item::switch("normalize", "响度均衡", setting!(sound.normalize))
+            .hint("每首歌听起来差不多响，不用来回调音量")
+            .words("音量平衡 标准化 忽大忽小");
 
         self.songs.go(drawn(&settings), cx);
         let is_on = fades.seconds > 0;
@@ -244,16 +213,12 @@ impl Shows for Content {
         })
         .flush()
         .silent();
-        let seconds = Item::row(
-            "fade-seconds",
-            "重叠多久",
-            self.seconds.draw(match fades.seconds {
-                0 => "关".to_owned(),
-                seconds => format!("{seconds} 秒"),
-            }),
-        )
-        .words("淡入淡出 交叉淡化 过渡 crossfade 秒")
-        .of([setting!(crossfade.seconds)]);
+        let said = match fades.seconds {
+            0 => "关".to_owned(),
+            seconds => format!("{seconds} 秒"),
+        };
+        let seconds = (self.seconds.item("fade-seconds", "重叠多久", said))
+            .words("淡入淡出 交叉淡化 过渡 crossfade 秒");
         let curves = Item::block("fade-curve", "音量曲线", move |window, cx| {
             let choices = CURVES.map(|(curve, name, hint)| {
                 let art = fade_art::curve(curve, curve == fades.curve, cx);
@@ -263,43 +228,31 @@ impl Shows for Content {
                 "fade-curve",
                 Framing::Bare,
                 choices,
-                fades.curve,
-                |settings, curve| settings.crossfade.curve = curve,
+                setting!(crossfade.curve),
                 window,
                 cx,
             )
         })
         .words("淡入淡出 线性 等功率 分贝 S 曲线")
-        .of([setting!(crossfade.curve)])
+        .of(setting!(crossfade.curve))
         .dim(!is_on);
-        let at_end = Item::row("fade-at-end", "自动放到下一首时", move |_, _| {
-            switch("fade-at-end", fades.at_end, |settings, on| {
-                settings.crossfade.at_end = on;
-            })
-        })
+        let at_end = Item::switch(
+            "fade-at-end",
+            "自动放到下一首时",
+            setting!(crossfade.at_end),
+        )
         .words("淡入淡出 自动切歌")
-        .of([setting!(crossfade.at_end)])
         .dim(!is_on);
-        let on_skip = Item::row("fade-on-skip", "自己切歌时", move |_, _| {
-            switch("fade-on-skip", fades.on_skip, |settings, on| {
-                settings.crossfade.on_skip = on;
-            })
-        })
-        .words("淡入淡出 手动切歌")
-        .of([setting!(crossfade.on_skip)])
-        .dim(!is_on);
-        let albums = Item::row(
+        let on_skip = Item::switch("fade-on-skip", "自己切歌时", setting!(crossfade.on_skip))
+            .words("淡入淡出 手动切歌")
+            .dim(!is_on);
+        let albums = Item::switch(
             "fade-albums",
             "同一张专辑连着放时不重叠",
-            move |_, _| {
-                switch("fade-albums", fades.keep_albums, |settings, on| {
-                    settings.crossfade.keep_albums = on;
-                })
-            },
+            setting!(crossfade.keep_albums),
         )
         .hint("曲目之间直接接上，不留空隙")
         .words("淡入淡出 无缝 现场 gapless")
-        .of([setting!(crossfade.keep_albums)])
         .dim(!is_on);
 
         vec![

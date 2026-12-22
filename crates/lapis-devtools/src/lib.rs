@@ -46,13 +46,57 @@ type Choose = Rc<dyn Fn(usize, &mut App)>;
 /// Something of the app the development panel can change. What was chosen is
 /// remembered for the next run.
 pub struct Choice {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub note: &'static str,
+    id: &'static str,
+    title: &'static str,
+    note: &'static str,
     /// Identifier and name of each.
-    pub options: Vec<(&'static str, &'static str)>,
-    pub current: Box<dyn Fn(&App) -> usize>,
-    pub choose: Choose,
+    options: Vec<(&'static str, &'static str)>,
+    current: Box<dyn Fn(&App) -> usize>,
+    choose: Choose,
+}
+
+impl Choice {
+    /// One of these values, each with an identifier and a name.
+    pub fn of<T: Copy + PartialEq + 'static>(
+        id: &'static str,
+        title: &'static str,
+        values: &[(T, &'static str, &'static str)],
+        get: impl Fn(&App) -> T + 'static,
+        set: impl Fn(T, &mut App) + 'static,
+    ) -> Self {
+        let known: Vec<T> = values.iter().map(|(value, ..)| *value).collect();
+        let current = move |cx: &App| {
+            let now = get(cx);
+            known.iter().position(|value| *value == now).unwrap_or(0)
+        };
+        Self {
+            current: Box::new(current),
+            ..Self::deeds(id, title, values, set)
+        }
+    }
+
+    /// Something that happens when it is chosen. The first one is no more than
+    /// what there is to go back to.
+    pub fn deeds<T: Copy + 'static>(
+        id: &'static str,
+        title: &'static str,
+        deeds: &[(T, &'static str, &'static str)],
+        run: impl Fn(T, &mut App) + 'static,
+    ) -> Self {
+        let known: Vec<T> = deeds.iter().map(|(deed, ..)| *deed).collect();
+        Self {
+            id,
+            title,
+            note: "",
+            options: deeds.iter().map(|(_, id, name)| (*id, *name)).collect(),
+            current: Box::new(|_| 0),
+            choose: Rc::new(move |index, cx| run(known[index], cx)),
+        }
+    }
+
+    pub fn note(self, note: &'static str) -> Self {
+        Self { note, ..self }
+    }
 }
 
 /// What the app tells the development tools about itself.
@@ -108,6 +152,12 @@ fn dir() -> PathBuf {
 pub fn saved_choice(id: &str) -> Option<String> {
     let mut state = DevState::load(&dir().join("state.json"));
     state.choices.remove(id)
+}
+
+/// The same as it is now.
+pub fn chosen<'a>(id: &str, cx: &'a App) -> Option<&'a str> {
+    let choices = &cx.global::<DevTools>().state.choices;
+    choices.get(id).map(String::as_str)
 }
 
 /// Call once, after `lapis_ui::init` and before opening a window. Installs the

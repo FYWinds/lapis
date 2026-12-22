@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
+use futures_lite::StreamExt as _;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
@@ -182,11 +183,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
-}
-
-#[cfg(feature = "devtools")]
-pub fn are_installed(cx: &App) -> bool {
-    cx.has_global::<Services>()
 }
 
 /// For closing it once the interface is gone. `None` if it never came to run.
@@ -420,21 +416,15 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
 fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
     let changes = services(cx).changes.clone();
     let backend = engine.backend();
-    let mut ended = backend.session_ended();
+    let mut ends = backend.session_ends();
     if engine.account().is_some() {
         refresh_account(cx).detach();
     }
     let engine = Arc::downgrade(engine);
-    cx.spawn({
-        let engine = engine.clone();
-        async move |_| {
-            // An error means that the service is gone.
-            while let Ok(end) = ended.await {
-                let next = engine.upgrade().map(|it| it.backend().session_ended());
-                let (Some(next), Ok(())) = (next, changes.try_send(Change::Ended(end))) else {
-                    return;
-                };
-                ended = next;
+    cx.spawn(async move |_| {
+        while let Some(end) = ends.next().await {
+            if changes.try_send(Change::Ended(end)).is_err() {
+                return;
             }
         }
     })

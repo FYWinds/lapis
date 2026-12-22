@@ -1,18 +1,20 @@
 # lapis
 
-A gpui desktop music client. Work in progress: there is the shell of the main
-window (a sidebar whose sections fold and reorder, a top bar with its own
-window buttons, a player bar with a seek line), a component library, and a
-playlist page. All of it is fed with made-up data; the player bar counts
-seconds and plays nothing.
+A desktop music client for Windows, made with gpui. It signs in to a music
+service with the user's own account: home page, search, library, playlists,
+albums, artists, charts, podcasts, comments and private roaming, a full page for
+the song that plays, lyrics on the desktop and a mini player. Tracks are played
+without gaps or crossfaded, with an equalizer. Songs can be downloaded, the
+user's own files can be put into the cloud drive, and the music that is on the
+computer already is in the library as well.
 
-What is to stand behind the window is there and not connected to it yet: the
-client of the music service, the player, the user's own files and what is kept
-between two runs. The examples of `lapis-api` and `lapis-player` try them out on
-the terminal. They talk to the real service with the user's own account.
+Work in progress: there is no release yet.
 
 This repository builds on its own. It holds no request-signing material; signed
 requests go through a separate sign backend reached via `crates/lapis-signer-api`.
+The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
+crates on the terminal. They talk to the real service with the user's own
+account.
 
 ## Building
 
@@ -22,14 +24,15 @@ cargo dev                 # the development build (feature `devtools`)
 cargo test --workspace --features lapis/devtools
 ```
 
-The toolchain is pinned in `rust-toolchain.toml`. gpui is pinned to one commit
-of its main branch through `[patch.crates-io]` in `Cargo.toml`.
+The toolchain is pinned in `rust-toolchain.toml`. gpui comes from a fork that
+adds effect layers, glass and shaders of the application, pinned to one commit
+through `[patch.crates-io]` in `Cargo.toml`.
 
 ## Crates
 
 | Crate | Purpose |
 |---|---|
-| `lapis` | The application: window, pages, routing. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet |
+| `lapis` | The application: windows, pages, routing, what is in the taskbar and the tray. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet |
 | `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
 | `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. Takes care of the proxy, of the sign backend and of which device the service sees. `cargo run -p lapis-api --example console` tries it on the terminal |
 | `lapis-disk` | What everything that keeps files needs: writing them safely, encrypting them for the Windows user, one process at a time, and telling others of changes |

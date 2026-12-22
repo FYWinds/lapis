@@ -5,13 +5,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use jiff::ZonedDateTime;
 use lapis_model::{
     AlbumId, AlbumSummary, Error, ErrorKind, Feature, FeatureTarget, HomeContent, HomeKind,
     HomeSection, PlaylistCard, PlaylistId, Result, Song,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, time::sleep};
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
 use crate::{
     client::Client,
@@ -256,18 +256,30 @@ impl Client {
         let section = match kind {
             HomeKind::Today => self.today().await?,
             HomeKind::EpisodePicks => self.episode_picks().await?,
-            HomeKind::Playlists => self.block(kind, "HOMEPAGE_BLOCK_PLAYLIST_RCMD").await?,
-            HomeKind::SimilarSongs => self.block(kind, "HOMEPAGE_BLOCK_RED_SIMILAR_SONG").await?,
-            HomeKind::StyleSongs => self.block(kind, "HOMEPAGE_BLOCK_STYLE_RCMD").await?,
+            HomeKind::Playlists => {
+                self.block("HOMEPAGE_BLOCK_PLAYLIST_RCMD", Self::playlist_cards)
+                    .await?
+            }
+            HomeKind::SimilarSongs => {
+                self.block("HOMEPAGE_BLOCK_RED_SIMILAR_SONG", Self::songs_only)
+                    .await?
+            }
+            HomeKind::StyleSongs => {
+                self.block("HOMEPAGE_BLOCK_STYLE_RCMD", Self::songs_only)
+                    .await?
+            }
             // The service spells it like this.
-            HomeKind::MemberSongs => self.block(kind, "HOMPAGE_BLOCK_VIP_RCMD").await?,
+            HomeKind::MemberSongs => {
+                self.block("HOMPAGE_BLOCK_VIP_RCMD", Self::songs_only)
+                    .await?
+            }
             HomeKind::NewReleases => {
                 let code = "HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG";
-                self.block(kind, code).await?
+                self.block(code, Self::releases).await?
             }
             HomeKind::MusicEpisodes => {
                 let code = "HOMEPAGE_MUSIC_PODCAST_RCMD_BLOCK";
-                self.block(kind, code).await?
+                self.block(code, Self::music_episodes).await?
             }
         };
         Ok(section.filter(|section| !is_empty(&section.content)))
@@ -275,8 +287,8 @@ impl Client {
 
     async fn block(
         self: &Arc<Self>,
-        kind: HomeKind,
         code: &'static str,
+        content: impl FnOnce(&Self, &mut Vec<Resource>) -> Result<HomeContent>,
     ) -> Result<Option<HomeSection>> {
         let Some(block) = self.waited_block(code).await? else {
             return Ok(None);
@@ -292,48 +304,51 @@ impl Client {
         }
         let mut resources = resources.usable(BLOCKS)?;
 
-        let content = match kind {
-            HomeKind::Playlists => HomeContent::Playlists(
-                take(&mut resources, |kind| kind == "list", playlist_card).usable(BLOCKS)?,
-            ),
-            HomeKind::MusicEpisodes => {
-                let episodes = take(
-                    &mut resources,
-                    |kind| kind == "voice",
-                    |resource| {
-                        let details = resource.resource_ext_info;
-                        let songs = self.songs_from(details.song_datas.items, List::default());
-                        Some((details.dj_program?, songs))
-                    },
-                );
-                let episodes = episodes.usable(BLOCKS)?.into_iter();
-                let episodes = episodes.map(|(episode, songs)| episode.into_episode(songs));
-                HomeContent::Episodes(episodes.collect())
-            }
-            HomeKind::NewReleases => {
-                let songs = self.songs_among(&mut resources);
-                let albums = take(
-                    &mut resources,
-                    |kind| kind == "album" || kind == "digitalAlbum",
-                    album_card,
-                )
-                .usable(BLOCKS);
-                match (songs, albums) {
-                    (Err(error), Err(_)) => return Err(error),
-                    (songs, albums) => HomeContent::Releases {
-                        songs: songs.unwrap_or_default(),
-                        albums: albums.unwrap_or_default(),
-                    },
-                }
-            }
-            _ => HomeContent::Songs(self.songs_among(&mut resources)?),
-        };
+        let content = content(self, &mut resources)?;
         let look = block.ui_element;
         let title = text(look.main_title.title).or(text(look.sub_title.title));
         Ok(Some(HomeSection {
             title: title.unwrap_or_default(),
             content,
         }))
+    }
+
+    fn songs_only(&self, resources: &mut Vec<Resource>) -> Result<HomeContent> {
+        self.songs_among(resources).map(HomeContent::Songs)
+    }
+
+    fn playlist_cards(&self, resources: &mut Vec<Resource>) -> Result<HomeContent> {
+        let cards = take(resources, |kind| kind == "list", playlist_card);
+        cards.usable(BLOCKS).map(HomeContent::Playlists)
+    }
+
+    fn music_episodes(&self, resources: &mut Vec<Resource>) -> Result<HomeContent> {
+        let episodes = take(
+            resources,
+            |kind| kind == "voice",
+            |resource| {
+                let details = resource.resource_ext_info;
+                let songs = self.songs_from(details.song_datas.items, List::default());
+                Some((details.dj_program?, songs))
+            },
+        );
+        let episodes = episodes.usable(BLOCKS)?.into_iter();
+        let episodes = episodes.map(|(episode, songs)| episode.into_episode(songs));
+        Ok(HomeContent::Episodes(episodes.collect()))
+    }
+
+    /// One of the two is enough.
+    fn releases(&self, resources: &mut Vec<Resource>) -> Result<HomeContent> {
+        let songs = self.songs_among(resources);
+        let is_album = |kind: &str| kind == "album" || kind == "digitalAlbum";
+        let albums = take(resources, is_album, album_card).usable(BLOCKS);
+        match (songs, albums) {
+            (Err(error), Err(_)) => Err(error),
+            (songs, albums) => Ok(HomeContent::Releases {
+                songs: songs.unwrap_or_default(),
+                albums: albums.unwrap_or_default(),
+            }),
+        }
     }
 
     async fn waited_block(self: &Arc<Self>, code: &'static str) -> Result<Option<Block>> {
@@ -485,11 +500,5 @@ fn is_empty(content: &HomeContent) -> bool {
 /// Like `2026-01-31 08:05:09`, by the clock on the wall: the service picks what
 /// fits the time of the day.
 fn local_time() -> String {
-    let mut now = Default::default();
-    // SAFETY: it only writes to what it is given.
-    unsafe { GetLocalTime(&mut now) };
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
-    )
+    ZonedDateTime::now().strftime("%F %T").to_string()
 }
