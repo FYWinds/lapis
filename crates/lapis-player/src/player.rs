@@ -490,6 +490,12 @@ impl Player {
         self.shared.update(|core| core.learn(files));
     }
 
+    /// To be called when something was downloaded, or a download is gone: that
+    /// decides about songs the service does not give.
+    pub fn downloads_changed(&self) {
+        self.shared.update(Core::downloads_changed);
+    }
+
     /// Where a track starts from now on, for episodes that were not heard to
     /// their end; `None` for the beginning. Also counts when the queue comes to
     /// the track by itself, but moves nothing that plays already. It is up to
