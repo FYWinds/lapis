@@ -691,7 +691,7 @@ impl FrontPage {
             (None, true, _) => State::None,
             // All of them say the same then; see `offline`.
             (None, false, Some(_)) if services(cx).network.read(cx).is_offline() => State::None,
-            (None, false, Some(error)) => State::Failed(error.clone()),
+            (None, false, Some(_)) => State::Failed,
             (None, false, None) => State::Loading,
         }
     }

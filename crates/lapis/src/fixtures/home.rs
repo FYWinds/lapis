@@ -398,13 +398,25 @@ pub fn similar_songs(song: SongId) -> Vec<Song> {
     songs(song.0 + 17, 5)
 }
 
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has it")
+)]
 static HAS_PAST: AtomicBool = AtomicBool::new(false);
 
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has it")
+)]
 /// Whether something was heard before this run.
 pub fn set_past(has: bool) {
     HAS_PAST.store(has, Ordering::Relaxed);
 }
 
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has it")
+)]
 /// What was left in the middle, how long was heard on each day, the songs heard
 /// most, and episodes left in the middle.
 type Past = (
@@ -414,6 +426,10 @@ type Past = (
     Vec<UnfinishedEpisode>,
 );
 
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has it")
+)]
 /// Two weeks somebody listened to music on this machine.
 pub fn past() -> Option<Past> {
     if !HAS_PAST.load(Ordering::Relaxed) {

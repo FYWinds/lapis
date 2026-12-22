@@ -2,6 +2,7 @@ mod album;
 mod artist;
 mod chart;
 mod charts;
+mod collection;
 mod common;
 mod daily;
 pub mod files;
@@ -9,10 +10,13 @@ pub mod files;
 mod gallery;
 mod home;
 mod liked;
+mod person;
 mod pieces;
 mod playlist;
 mod podcasts;
+mod recent;
 mod roam;
+mod search;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -31,10 +35,6 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
     match route {
         Route::Liked => {
             let page = cx.new(liked::LikedPage::new);
-            OpenPage::new(route, page, cx)
-        }
-        Route::Person(_) => {
-            let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
             OpenPage::new(route, page, cx)
         }
         Route::Home => {
@@ -93,6 +93,22 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Artist(id) => {
             let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Person(id) => {
+            let page = cx.new(|cx| person::PersonPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Recent => {
+            let page = cx.new(|cx| recent::RecentPage::new(window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Collection => {
+            let page = cx.new(|cx| collection::CollectionPage::new(window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Search(term) => {
+            let page = search::open(term, cx);
             OpenPage::new(route, page, cx)
         }
         Route::Local | Route::Downloads => {

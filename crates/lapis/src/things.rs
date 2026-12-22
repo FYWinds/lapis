@@ -444,6 +444,16 @@ pub fn song_menu(thing: &Thing, song: SongId, cx: &App) -> Menu {
 
 /// What can be done with it, the same wherever it is seen.
 pub fn menu(thing: &Thing, cx: &App) -> Menu {
+    menu_of(thing, false, cx)
+}
+
+/// The same among what the account collected, where one comes to clear up:
+/// giving it up stands by itself.
+pub fn menu_on_shelf(thing: &Thing, cx: &App) -> Menu {
+    menu_of(thing, true, cx)
+}
+
+fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     let on = |label: &'static str, icon: IconName, act: fn(&Thing, &mut App)| {
         let thing = thing.clone();
         MenuItem::new(label)
@@ -464,7 +474,8 @@ pub fn menu(thing: &Thing, cx: &App) -> Menu {
             .item(on(next, icon, play_next))
             .separator();
     }
-    if let Some(keep) = keep_item(thing, cx) {
+    let mut keep = keep_item(thing, cx);
+    if !is_on_shelf && let Some(keep) = keep.take() {
         menu = menu.item(keep);
     }
     if let Some(pin) = thing.kind.pin() {
@@ -477,6 +488,9 @@ pub fn menu(thing: &Thing, cx: &App) -> Menu {
     }
     if has_songs && !matches!(thing.kind, Kind::Podcast(_)) {
         menu = menu.item(on("下载全部", IconName::Download, download));
+    }
+    if let Some(keep) = keep {
+        menu = menu.separator().item(keep.danger());
     }
     match thing.kind {
         Kind::Playlist(id) if kind_of(id, cx) == PlaylistKind::Own => {

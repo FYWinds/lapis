@@ -7,6 +7,10 @@ use lapis_model::{ErrorKind, LyricCredit, LyricLine, LyricSheet, LyricWord, Lyri
 use super::catalogue::mix;
 
 /// What a song is given to be sung.
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has them all")
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Verses {
     /// By the number of the song.

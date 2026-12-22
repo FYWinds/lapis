@@ -1,0 +1,886 @@
+//! What the account collected: albums, artists, playlists of others and
+//! podcasts. Whatever others added to since one last looked is seen first.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, Pixels, Render,
+    SharedString, Task, Window, div, prelude::*, px,
+};
+use gpui_base::Easing;
+use gpui_base::input::InputState;
+use lapis_model::{
+    AlbumSummary, ArtistId, ArtistSummary, Episode, Error, ErrorKind, Load, Phase, PlaylistKind,
+    PlaylistSummary, PodcastSummary,
+};
+use lapis_store::Collected as Piece;
+use lapis_ui::format::{Calendar, thousands};
+use lapis_ui::{
+    ActiveTheme, Button, Card, CardGrid, CardShape, ComponentMeta, ComponentUse, CoverArt,
+    FindField, IconName, ListHeader, Message, PageFrame, PageScroll, Section, Select, SelectOption,
+    Shelf, Tabs, component_meta, metrics, motion, page_width,
+};
+
+use super::common;
+use crate::navigator::{self, Headline, Page};
+use crate::playback::Turned;
+use crate::route::Route;
+use crate::services::services;
+use crate::song_list::sort_by_name;
+use crate::things::{self, Thing};
+use crate::{account, cards, collection, episodes, network};
+
+static META: ComponentMeta = component_meta!("CollectionPage");
+
+const TITLE: &str = "收藏";
+/// How long a card takes to fade that is taken out, and the others to close
+/// the gap.
+const FADE: Duration = Duration::from_millis(140);
+const SLIDE: Duration = Duration::from_millis(300);
+const CHANGE: Duration = Duration::from_millis(200);
+/// New albums of one artist, and new episodes of all podcasts.
+const RELEASES: usize = 3;
+const EPISODES: usize = 6;
+/// How wide a page is from which these stand in two and in three columns.
+const TWO_COLUMNS: f32 = 760.;
+const THREE_COLUMNS: f32 = 1180.;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tab {
+    Albums,
+    Artists,
+    Playlists,
+    Podcasts,
+}
+
+const TABS: [Tab; 4] = [Tab::Albums, Tab::Artists, Tab::Playlists, Tab::Podcasts];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// The one of the service: what was collected last comes first.
+    Lately,
+    Released,
+    Artist,
+    Updated,
+    Name,
+}
+
+impl Tab {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Albums => "专辑",
+            Self::Artists => "歌手",
+            Self::Playlists => "歌单",
+            Self::Podcasts => "播客",
+        }
+    }
+
+    fn find(self) -> &'static str {
+        match self {
+            Self::Albums => "找专辑或歌手",
+            Self::Artists => "找歌手",
+            Self::Playlists => "找歌单",
+            Self::Podcasts => "找播客",
+        }
+    }
+
+    fn shape(self) -> CardShape {
+        match self {
+            Self::Artists => CardShape::Round,
+            _ => CardShape::Square,
+        }
+    }
+
+    /// The first one is what the tab starts with.
+    fn orders(self) -> &'static [(Order, &'static str)] {
+        match self {
+            Self::Albums => &[
+                (Order::Lately, "最近收藏"),
+                (Order::Released, "发行时间"),
+                (Order::Artist, "歌手"),
+                (Order::Name, "名字"),
+            ],
+            Self::Artists => &[(Order::Lately, "最近关注"), (Order::Name, "名字")],
+            Self::Playlists => &[
+                (Order::Lately, "最近收藏"),
+                (Order::Updated, "最近更新"),
+                (Order::Name, "名字"),
+            ],
+            Self::Podcasts => &[
+                (Order::Updated, "最近更新"),
+                (Order::Lately, "最近订阅"),
+                (Order::Name, "名字"),
+            ],
+        }
+    }
+
+    fn nothing(self) -> Message {
+        let to = |label: &'static str, route: Route| {
+            Button::new("elsewhere", label).on_click(move |_, _, cx| navigator::go(route, cx))
+        };
+        let (icon, title, text, way) = match self {
+            Self::Albums => (
+                IconName::Disc,
+                "还没有收藏专辑",
+                "在专辑页点「收藏」，就会出现在这里",
+                to("看看新专辑", Route::Home),
+            ),
+            Self::Artists => (
+                IconName::MicVocal,
+                "还没有关注歌手",
+                "关注之后，发了新歌会先出现在这里",
+                to("去首页看看", Route::Home),
+            ),
+            Self::Playlists => (
+                IconName::ListMusic,
+                "还没有收藏歌单",
+                "收藏别人的歌单后，有新歌会在这里告诉你",
+                to("去首页看看", Route::Home),
+            ),
+            Self::Podcasts => (
+                IconName::Podcast,
+                "还没有订阅播客",
+                "订阅之后，新节目会先出现在这里",
+                to("去看看播客", Route::Podcasts),
+            ),
+        };
+        Message::new(icon, title).text(text).action(way)
+    }
+}
+
+/// One of what was collected.
+#[derive(Clone)]
+enum Item {
+    Album(Arc<AlbumSummary>),
+    Artist(Arc<ArtistSummary>),
+    Playlist(Arc<PlaylistSummary>),
+    Podcast(Arc<PodcastSummary>),
+}
+
+impl Item {
+    fn id(&self) -> u64 {
+        match self {
+            Self::Album(it) => it.id.0,
+            Self::Artist(it) => it.id.0,
+            Self::Playlist(it) => it.id.0,
+            Self::Podcast(it) => it.id.0,
+        }
+    }
+
+    fn title(&self) -> &Arc<str> {
+        match self {
+            Self::Album(it) => &it.title,
+            Self::Artist(it) => &it.name,
+            Self::Playlist(it) => &it.title,
+            Self::Podcast(it) => &it.title,
+        }
+    }
+
+    /// Whether it has these words somewhere, which are in lower case.
+    fn says(&self, words: &str) -> bool {
+        let says = |text: &str| text.to_lowercase().contains(words);
+        says(self.title())
+            || match self {
+                Self::Album(it) => it.artists.iter().any(|artist| says(&artist.name)),
+                Self::Artist(it) => it.subtitle.as_deref().is_some_and(says),
+                Self::Playlist(_) | Self::Podcast(_) => false,
+            }
+    }
+
+    fn piece(&self) -> Option<Piece> {
+        Some(match self {
+            Self::Album(_) => return None,
+            Self::Artist(it) => Piece::Artist(it.id),
+            Self::Playlist(it) => Piece::Playlist(it.id),
+            Self::Podcast(it) => Piece::Podcast(it.id),
+        })
+    }
+
+    fn thing(&self) -> Thing {
+        match self {
+            Self::Album(it) => Thing::from(&**it),
+            Self::Artist(it) => Thing::from(&**it),
+            Self::Playlist(it) => Thing::from(&**it),
+            Self::Podcast(it) => Thing::from(&**it),
+        }
+    }
+
+    fn card(&self, width: Pixels, calendar: &Calendar, window: &mut Window, cx: &mut App) -> Card {
+        let square = CardShape::Square;
+        let news = self.piece().and_then(|piece| {
+            let collection = services(cx).collection.read(cx);
+            collection.news(piece).map(|update| update.added)
+        });
+        let card = match self {
+            Self::Album(it) => cards::album(it, square, width, window, cx),
+            Self::Artist(it) => cards::artist(it, width, window, cx).fresh(news.is_some()),
+            Self::Playlist(it) => {
+                let count = it
+                    .song_count
+                    .map(|count| format!("{} 首", thousands(count as usize)));
+                let owner = it.owner.as_ref().map(|owner| owner.name.to_string());
+                let parts: Vec<String> = [count, owner].into_iter().flatten().collect();
+                let card = cards::of(Thing::from(&**it), square, width, window, cx);
+                let card = card.details(parts.join(" · "));
+                match news {
+                    Some(0) => card.corner(None, "有更新"),
+                    Some(added) => card.corner(None, format!("新增 {added} 首")),
+                    None => card,
+                }
+            }
+            Self::Podcast(it) => {
+                let updated = it.updated_at.map(|at| format!("{}更新", calendar.ago(at)));
+                let updated = updated.map(SharedString::from);
+                let fresh = news.map_or(0, |added| added.max(1));
+                cards::podcast(it, updated, fresh, square, width, window, cx)
+            }
+        };
+        let thing = self.thing();
+        card.menu(move |_, cx| things::menu_on_shelf(&thing, cx))
+    }
+}
+
+/// Cards on their way out, and then the others on their way to their places.
+struct Going {
+    items: HashSet<u64>,
+    since: Instant,
+    _then: Task<()>,
+}
+
+struct Sliding {
+    /// Where each was before.
+    from: Rc<HashMap<u64, usize>>,
+    since: Instant,
+}
+
+/// What is drawn of the open tab.
+struct Shown {
+    tab: Tab,
+    items: Rc<[Item]>,
+    going: Option<Going>,
+    sliding: Option<Sliding>,
+}
+
+pub struct CollectionPage {
+    tab: Tab,
+    turned: Option<Instant>,
+    orders: HashMap<Tab, Order>,
+    /// When another order was chosen.
+    changed: Option<Instant>,
+    finds: [Entity<InputState>; 4],
+    shown: Option<Shown>,
+    /// The tabs with something new in them.
+    fresh: [bool; 4],
+    /// The latest albums of artists that have new ones.
+    releases: HashMap<ArtistId, Load<Vec<AlbumSummary>>>,
+    episodes: Load<Vec<Arc<Episode>>>,
+    scroll: PageScroll,
+    asking: Vec<Task<()>>,
+}
+
+impl CollectionPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (collection, library, playback) = {
+            let services = services(cx);
+            (
+                services.collection.clone(),
+                services.library.clone(),
+                services.playback.clone(),
+            )
+        };
+        cx.observe(&collection, |this, _, cx| this.renew(cx))
+            .detach();
+        cx.observe(&library, |this, _, cx| this.renew(cx)).detach();
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
+        let finds = TABS.map(|tab| {
+            let find = cx.new(|cx| InputState::new(window, cx).placeholder(tab.find()));
+            cx.observe(&find, |this: &mut Self, _, cx| this.arrange(false, cx))
+                .detach();
+            find
+        });
+        let mut this = Self {
+            tab: Tab::Albums,
+            turned: None,
+            orders: HashMap::new(),
+            changed: None,
+            finds,
+            shown: None,
+            fresh: [false; 4],
+            releases: HashMap::new(),
+            episodes: Load::default(),
+            scroll: PageScroll::new(),
+            asking: Vec::new(),
+        };
+        // Others may have added something since.
+        collection.update(cx, |it, cx| {
+            it.reload::<AlbumSummary>(cx);
+            it.reload::<ArtistSummary>(cx);
+            it.reload::<PodcastSummary>(cx);
+        });
+        library.update(cx, |library, cx| library.reload(cx));
+        this.renew(cx);
+        this
+    }
+
+    // What there is.
+
+    /// Everything in a tab in the order of the service, and why it is not
+    /// there if it is not.
+    fn load(tab: Tab, cx: &App) -> (Option<Vec<Item>>, Option<Error>) {
+        fn of<T: Clone>(
+            load: &Load<Vec<T>>,
+            item: fn(Arc<T>) -> Item,
+        ) -> (Option<Vec<Item>>, Option<Error>) {
+            let items = load.value().map(|items| {
+                let items = items.iter();
+                items.map(|it| item(Arc::new(it.clone()))).collect()
+            });
+            (items, load.error().cloned())
+        }
+        let services = services(cx);
+        let collection = services.collection.read(cx);
+        match tab {
+            Tab::Albums => of(collection.shelf().items(), Item::Album),
+            Tab::Artists => of(collection.shelf().items(), Item::Artist),
+            Tab::Podcasts => of(collection.shelf().items(), Item::Podcast),
+            Tab::Playlists => {
+                let (items, error) = of(services.library.read(cx).playlists(), Item::Playlist);
+                let is_kept = |item: &Item| matches!(item, Item::Playlist(it) if it.kind == PlaylistKind::Subscribed);
+                (
+                    items.map(|it| it.into_iter().filter(is_kept).collect()),
+                    error,
+                )
+            }
+        }
+    }
+
+    /// How many there are, once all of them are known.
+    fn count(tab: Tab, cx: &App) -> Option<usize> {
+        let services = services(cx);
+        let collection = services.collection.read(cx);
+        let whole = |is_whole: bool, count: Option<usize>| count.filter(|_| is_whole);
+        match tab {
+            Tab::Albums => {
+                let shelf = collection.shelf::<AlbumSummary>();
+                whole(shelf.is_whole(), shelf.items().value().map(Vec::len))
+            }
+            Tab::Artists => {
+                let shelf = collection.shelf::<ArtistSummary>();
+                whole(shelf.is_whole(), shelf.items().value().map(Vec::len))
+            }
+            Tab::Podcasts => {
+                let shelf = collection.shelf::<PodcastSummary>();
+                whole(shelf.is_whole(), shelf.items().value().map(Vec::len))
+            }
+            Tab::Playlists => {
+                let all = services.library.read(cx).playlists().value()?;
+                let kept = all.iter().filter(|it| it.kind == PlaylistKind::Subscribed);
+                Some(kept.count())
+            }
+        }
+    }
+
+    fn has_news(tab: Tab, cx: &App) -> bool {
+        let collection = services(cx).collection.read(cx);
+        let items = Self::load(tab, cx).0.unwrap_or_default();
+        let mut pieces = items.iter().filter_map(Item::piece);
+        pieces.any(|piece| collection.news(piece).is_some())
+    }
+
+    fn order(&self, tab: Tab) -> Order {
+        let first = tab.orders()[0].0;
+        self.orders.get(&tab).copied().unwrap_or(first)
+    }
+
+    fn words(&self, cx: &App) -> String {
+        let find = &self.finds[self.tab as usize];
+        find.read(cx).value().trim().to_lowercase()
+    }
+
+    /// The items of the open tab as they are to be shown.
+    fn arranged(&self, cx: &App) -> Option<Vec<Item>> {
+        let mut items = Self::load(self.tab, cx).0?;
+        let words = self.words(cx);
+        if !words.is_empty() {
+            items.retain(|item| item.says(&words));
+        }
+        match self.order(self.tab) {
+            Order::Lately => {}
+            Order::Released => items.sort_by_key(|item| match item {
+                Item::Album(it) => std::cmp::Reverse(it.released_at),
+                _ => std::cmp::Reverse(None),
+            }),
+            Order::Updated => items.sort_by_key(|item| {
+                std::cmp::Reverse(match item {
+                    Item::Playlist(it) => it.songs_changed_at,
+                    Item::Podcast(it) => it.updated_at,
+                    _ => None,
+                })
+            }),
+            Order::Artist => sort_by_name(&mut items, |item| match item {
+                Item::Album(it) => it.artists.first().map_or("", |artist| &artist.name),
+                _ => "",
+            }),
+            Order::Name => sort_by_name(&mut items, |item| item.title()),
+        }
+        Some(items)
+    }
+
+    /// Something was collected or given up, here or elsewhere.
+    fn renew(&mut self, cx: &mut Context<Self>) {
+        let current = navigator::installed(cx).map(|it| it.read(cx).current().route);
+        self.arrange(current == Some(Route::Collection), cx);
+        self.fresh = TABS.map(|tab| Self::has_news(tab, cx));
+        self.ask_for_news(cx);
+    }
+
+    /// Works out what is shown. Where one looks on, single cards that went are
+    /// seen to go.
+    fn arrange(&mut self, is_seen: bool, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(items) = self.arranged(cx) else {
+            self.shown = None;
+            return;
+        };
+        let items: Rc<[Item]> = items.into();
+        let before = self.shown.take().filter(|shown| shown.tab == self.tab);
+        let Some(before) = before.filter(|_| is_seen) else {
+            self.shown = Some(Shown {
+                tab: self.tab,
+                items,
+                going: None,
+                sliding: None,
+            });
+            return;
+        };
+        let now: HashSet<u64> = items.iter().map(Item::id).collect();
+        let had: HashSet<u64> = before.items.iter().map(Item::id).collect();
+        let gone: HashSet<u64> = had.difference(&now).copied().collect();
+        let came = now.difference(&had).count();
+        // What was gone all along goes on going.
+        if let Some(going) = &before.going
+            && going.items == gone
+        {
+            self.shown = Some(before);
+            return;
+        }
+        if !gone.is_empty() && gone.len() < 4 {
+            let then = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(motion::paced(FADE)).await;
+                let _ = this.update(cx, |this, cx| this.close_gap(cx));
+            });
+            self.shown = Some(Shown {
+                going: Some(Going {
+                    items: gone,
+                    since: Instant::now(),
+                    _then: then,
+                }),
+                ..before
+            });
+            return;
+        }
+        let is_slight = came > 0 && came < 4 && !had.is_empty();
+        self.slide(before, items, is_slight);
+    }
+
+    fn slide(&mut self, before: Shown, items: Rc<[Item]>, moves: bool) {
+        let order = |items: &[Item]| items.iter().map(Item::id).collect::<Vec<_>>();
+        let sliding = if moves {
+            let places = order(&before.items);
+            Some(Sliding {
+                from: Rc::new(
+                    places
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, id)| (id, at))
+                        .collect(),
+                ),
+                since: Instant::now(),
+            })
+        } else {
+            // The same ones, or all of them are others.
+            before
+                .sliding
+                .filter(|_| order(&before.items) == order(&items))
+        };
+        self.shown = Some(Shown {
+            tab: self.tab,
+            items,
+            going: None,
+            sliding,
+        });
+    }
+
+    fn close_gap(&mut self, cx: &mut Context<Self>) {
+        let Some((mut before, items)) = self.shown.take().zip(self.arranged(cx)) else {
+            return cx.notify();
+        };
+        if let Some(going) = before.going.take() {
+            // This is the end of that task, which must not be dropped while it
+            // runs.
+            going._then.detach();
+        }
+        self.slide(before, items.into(), true);
+        cx.notify();
+    }
+
+    // What is new.
+
+    fn ask_for_news(&mut self, cx: &mut Context<Self>) {
+        let news = |tab: Tab, cx: &App| -> Vec<Item> {
+            let collection = services(cx).collection.read(cx);
+            let items = Self::load(tab, cx).0.unwrap_or_default();
+            let is_new = |item: &Item| {
+                let piece = item.piece();
+                piece.is_some_and(|piece| collection.news(piece).is_some())
+            };
+            items.into_iter().filter(is_new).collect()
+        };
+        for item in news(Tab::Artists, cx) {
+            let Item::Artist(artist) = item else { continue };
+            let id = artist.id;
+            if self.releases.contains_key(&id) {
+                continue;
+            }
+            let mut load = Load::default();
+            load.begin();
+            self.releases.insert(id, load);
+            let answer = services(cx).backend().artist_albums(id, None);
+            self.asking.push(cx.spawn(async move |this, cx| {
+                let answer = answer.await.map(|page| page.items);
+                let _ = this.update(cx, |this, cx| {
+                    network::heard(&answer, cx);
+                    if let Some(load) = this.releases.get_mut(&id) {
+                        load.finish(answer);
+                    }
+                    cx.notify();
+                });
+            }));
+        }
+        if !news(Tab::Podcasts, cx).is_empty() && matches!(self.episodes.phase(), Phase::Idle) {
+            self.episodes.begin();
+            let answer = services(cx).backend().podcast_updates(None);
+            self.asking.push(cx.spawn(async move |this, cx| {
+                let answer = answer.await;
+                let _ = this.update(cx, |this, cx| {
+                    network::heard(&answer, cx);
+                    let episodes = answer.map(|page| page.items.into_iter().map(Arc::new));
+                    this.episodes.finish(episodes.map(Iterator::collect));
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
+    /// Which albums of the artists one follows one has not seen.
+    fn new_albums(&self, cx: &App) -> Vec<(ArtistId, AlbumSummary)> {
+        let collection = services(cx).collection.read(cx);
+        let mut albums: Vec<(ArtistId, AlbumSummary)> = Vec::new();
+        for (&id, load) in &self.releases {
+            let Some(update) = collection.news(Piece::Artist(id)) else {
+                continue;
+            };
+            let count = (update.added as usize).clamp(1, RELEASES);
+            for album in load.value().into_iter().flatten().take(count) {
+                // Two of them may have made it together.
+                if albums.iter().all(|(_, other)| other.id != album.id) {
+                    albums.push((id, album.clone()));
+                }
+            }
+        }
+        albums.sort_by_key(|(_, album)| std::cmp::Reverse(album.released_at));
+        albums
+    }
+
+    fn new_episodes(&self, cx: &App) -> Vec<Arc<Episode>> {
+        let collection = services(cx).collection.read(cx);
+        let is_new = |episode: &&Arc<Episode>| {
+            let update = collection.news(Piece::Podcast(episode.podcast.id));
+            update.is_some_and(|it| it.since.is_none_or(|since| episode.published_at > since))
+        };
+        let all = self.episodes.value().into_iter().flatten();
+        all.filter(is_new).take(EPISODES).cloned().collect()
+    }
+
+    // Changing what is seen.
+
+    fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        self.turned = Some(Instant::now());
+        self.changed = None;
+        self.scroll.jump(px(0.));
+        self.arrange(false, cx);
+    }
+
+    fn put_in_order(&mut self, order: Order, cx: &mut Context<Self>) {
+        self.orders.insert(self.tab, order);
+        self.changed = Some(Instant::now());
+        self.arrange(false, cx);
+    }
+
+    fn again(&mut self, cx: &mut Context<Self>) {
+        let services = services(cx);
+        let (collection, library) = (services.collection.clone(), services.library.clone());
+        collection.update(cx, |it, cx| match self.tab {
+            Tab::Albums => it.reload::<AlbumSummary>(cx),
+            Tab::Artists => it.reload::<ArtistSummary>(cx),
+            Tab::Podcasts => it.reload::<PodcastSummary>(cx),
+            Tab::Playlists => {}
+        });
+        if self.tab == Tab::Playlists {
+            library.update(cx, |library, cx| library.reload(cx));
+        }
+    }
+
+    // Drawing.
+
+    fn tabs(&self, has_tools: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let mut row = Tabs::new("tabs", self.tab as usize)
+            .items(TABS.map(Tab::label))
+            .divider(true)
+            .on_change(move |index, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(TABS[index], cx));
+            });
+        for (index, tab) in TABS.into_iter().enumerate() {
+            if let Some(count) = Self::count(tab, cx) {
+                row = row.count(index, thousands(count));
+            }
+            if self.fresh[index] {
+                row = row.fresh(index);
+            }
+        }
+        if has_tools {
+            let orders = self.tab.orders();
+            let order = self.order(self.tab);
+            let selected = orders.iter().position(|(it, _)| *it == order);
+            let this = cx.entity();
+            let tools = div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    Select::new(("order", self.tab as usize), selected.unwrap_or(0))
+                        .quiet()
+                        .options(orders.iter().map(|(_, name)| SelectOption::new(*name)))
+                        .on_change(move |index, _, cx| {
+                            this.update(cx, |this, cx| this.put_in_order(orders[index].0, cx));
+                        }),
+                )
+                .child(FindField::new(
+                    ("find", self.tab as usize),
+                    &self.finds[self.tab as usize],
+                ));
+            row = row.tools(tools);
+        }
+        common::section().child(row)
+    }
+
+    /// What is new in this tab, before all the rest.
+    fn news(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.words(cx).is_empty() {
+            return None;
+        }
+        match self.tab {
+            Tab::Artists => {
+                let albums = self.new_albums(cx);
+                if albums.is_empty() {
+                    return None;
+                }
+                let calendar = Calendar::now();
+                let count = albums.len();
+                let shelf = Shelf::new("releases", count, move |at, width, window, cx| {
+                    let (artist, album) = &albums[at];
+                    let names: Vec<&str> = album.artists.iter().map(|it| &*it.name).collect();
+                    let mut details = names.join(" / ");
+                    if let Some(at) = album.released_at {
+                        details = format!("{details} · {}", calendar.ago(at));
+                    }
+                    let (piece, id) = (Piece::Artist(*artist), album.id);
+                    let thing = Thing::from(album);
+                    cards::album(album, CardShape::Square, width, window, cx)
+                        .details(details)
+                        .corner(None, super::album::kind(album.kind.as_ref()))
+                        .on_open(move |_, _, cx| {
+                            collection::seen(piece, cx);
+                            navigator::go(Route::Album(id), cx);
+                        })
+                        .on_play(move |_, _, cx| {
+                            collection::seen(piece, cx);
+                            things::play(&thing, cx);
+                        })
+                        .into_any_element()
+                });
+                let section = Section::new("releases", "新发行").child(shelf);
+                Some(section.into_any_element())
+            }
+            Tab::Podcasts => {
+                let news = self.new_episodes(cx);
+                if news.is_empty() {
+                    return None;
+                }
+                let page = page_width(window, cx).as_f32();
+                let columns = match page {
+                    THREE_COLUMNS.. => 3,
+                    TWO_COLUMNS.. => 2,
+                    _ => 1,
+                };
+                let calendar = Calendar::now();
+                let group = episodes::Group::new(news, episodes::mixed("新节目"));
+                let rows: Vec<_> = (0..group.episodes.len())
+                    .map(|at| {
+                        let episode = &group.episodes[at];
+                        let ago = calendar.ago(episode.published_at);
+                        let line = episodes::podcast_link(episode);
+                        let row = group.row(at, &calendar, window, cx).line(line);
+                        let theme = cx.theme();
+                        row.end(
+                            div()
+                                .flex_none()
+                                .text_size(theme.text_small)
+                                .text_color(theme.text_tertiary)
+                                .child(ago),
+                        )
+                    })
+                    .collect();
+                let rows = div()
+                    .mx(px(metrics::GUTTER - 6.))
+                    .grid()
+                    .grid_cols(columns)
+                    .gap_x(px(20.))
+                    .children(rows);
+                let section = Section::new("new-episodes", "新节目").child(rows);
+                Some(section.into_any_element())
+            }
+            Tab::Albums | Tab::Playlists => None,
+        }
+    }
+
+    fn grid(&self, shown: &Shown, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let items = shown.items.clone();
+        let names = items.clone();
+        let faded = shown.going.as_ref().map(|going| {
+            let part = motion::since(going.since, FADE, Easing::Linear, window, cx);
+            (going.items.clone(), 1. - part)
+        });
+        let sliding = shown.sliding.as_ref().map(|sliding| {
+            let ease = motion::EMPHASIZED_OUT;
+            let part = motion::since(sliding.since, SLIDE, ease, window, cx);
+            (sliding.from.clone(), 1. - part)
+        });
+        let (count, calendar) = (items.len(), Calendar::now());
+        let places = items.clone();
+        let new = sliding.clone();
+        let mut grid = CardGrid::new(self.tab.shape(), count, move |at, width, window, cx| {
+            let item = &items[at];
+            let id = item.id();
+            let card = item.card(width, &calendar, window, cx);
+            if let Some((going, left)) = &faded
+                && going.contains(&id)
+            {
+                return div().opacity(*left).child(card).into_any_element();
+            }
+            // One that comes back is there again, and does not come from
+            // anywhere.
+            if let Some((from, left)) = &new
+                && *left > 0.
+                && !from.contains_key(&id)
+            {
+                return div().opacity(1. - left).child(card).into_any_element();
+            }
+            card.into_any_element()
+        })
+        .titles(move |at| names[at].title().clone().into());
+        if let Some((from, left)) = sliding {
+            let from = move |at: usize| from.get(&places[at].id()).copied().unwrap_or(at);
+            grid = grid.drifting(from, left);
+        }
+        grid.into_any_element()
+    }
+
+    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let shape = self.tab.shape();
+        let Some(shown) = &self.shown else {
+            if let Some(error) = Self::load(self.tab, cx).1 {
+                let this = cx.entity().downgrade();
+                let retry = move |_: &mut Window, cx: &mut App| {
+                    let _ = this.update(cx, |this, cx| this.again(cx));
+                };
+                let gone = Message::new(IconName::Star, "没能加载出来");
+                let trouble = common::trouble(&error, gone, retry);
+                return div().child(trouble.below(px(HEADER)));
+            }
+            let pending = CardGrid::new(shape, 14, move |at, width, _, _| {
+                Card::loading(shape, width, at).into_any_element()
+            });
+            return div().pt(px(10.)).child(pending);
+        };
+        if shown.items.is_empty() && self.words(cx).is_empty() {
+            return div().child(self.tab.nothing());
+        }
+        let part = self.changed.map_or(1., |at| {
+            motion::since(at, CHANGE, Easing::EaseOut, window, cx)
+        });
+        let news = self.news(window, cx);
+        let content = if shown.items.is_empty() {
+            let none = Message::new(IconName::Search, "没有找到").text("换个词试试");
+            none.into_any_element()
+        } else {
+            let grid = self.grid(shown, window, cx);
+            let grid = div().when(part < 1., |grid| grid.opacity(part)).child(grid);
+            grid.into_any_element()
+        };
+        if news.is_some() {
+            let all = Section::new("all", "全部").child(content);
+            div().pt(px(6.)).children(news).child(all)
+        } else {
+            div().pt(px(10.)).pb(px(24.)).child(content)
+        }
+    }
+}
+
+/// The room of the title and the tabs, for what stands in the middle of the
+/// rest.
+const HEADER: f32 = 130.;
+
+impl Page for CollectionPage {
+    fn scroll(&self) -> &PageScroll {
+        &self.scroll
+    }
+
+    fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
+        Some(Headline {
+            title: TITLE.into(),
+            cover: CoverArt::Sign(IconName::Star),
+            playing: false,
+            play: None,
+        })
+    }
+}
+
+impl Render for CollectionPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = PageFrame::new("collection", &self.scroll);
+        let page = if account::is_signed_in(cx) {
+            let is_empty = |it: &Shown| it.items.is_empty() && self.words(cx).is_empty();
+            let has_tools = self.shown.as_ref().is_some_and(|it| !is_empty(it));
+            let body = self.body(window, cx);
+            let body = common::come(body, self.turned, window, cx);
+            frame
+                .child(ListHeader::new("header", &self.scroll, TITLE))
+                .child(self.tabs(has_tools, cx))
+                .child(body)
+        } else {
+            let nobody = Error::new(ErrorKind::SignedOut, "nobody is signed in");
+            frame.child(super::failure(&nobody, |_, _| {}))
+        };
+        ComponentUse::new(&META).tag(page)
+    }
+}

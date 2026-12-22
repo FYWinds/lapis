@@ -72,8 +72,8 @@ impl HomeData {
             profile.most_played(week, 20),
         );
         cx.spawn(async move |this, cx| {
-            let mut unfinished = unfinished.await.unwrap_or_default();
-            let mut past = Past {
+            let unfinished = unfinished.await.unwrap_or_default();
+            let past = Past {
                 lists: lists.await.unwrap_or_default(),
                 days: (time.await.ok())
                     .and_then(|days| days.try_into().ok())
@@ -81,12 +81,14 @@ impl HomeData {
                 top: top.await.unwrap_or_default(),
             };
             #[cfg(feature = "devtools")]
-            if past.lists.is_empty()
-                && past.top.is_empty()
-                && let Some((lists, days, top, episodes)) = crate::fixtures::past()
-            {
-                (past, unfinished) = (Past { lists, days, top }, episodes);
-            }
+            let (past, unfinished) = match crate::fixtures::past() {
+                Some((lists, days, top, episodes))
+                    if past.lists.is_empty() && past.top.is_empty() =>
+                {
+                    (Past { lists, days, top }, episodes)
+                }
+                _ => (past, unfinished),
+            };
             let _ = this.update(cx, |this, cx| {
                 // Their lengths, and what they are called.
                 let left = past.lists.iter().filter_map(|list| match list.spot.track {

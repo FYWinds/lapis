@@ -105,8 +105,8 @@ pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::is_open as menu_is_open;
 pub use floating::{
-    FloatLayer, FloatRegion, TipAnchor, close as close_menu, hide_tip, open_menu, point_tip,
-    refresh_menu,
+    FloatLayer, FloatRegion, TipAnchor, close as close_menu, has_suggestions, hide_tip, open_menu,
+    open_suggestions, point_tip, refresh_menu,
 };
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};

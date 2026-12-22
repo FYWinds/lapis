@@ -11,16 +11,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, ElementId, Entity, FontWeight, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
-    SharedString, Subscription, Window, black, canvas, div, hsla, point, prelude::*, px, relative,
-    white,
+    AnyElement, App, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta, SharedString,
+    Subscription, Window, black, canvas, div, hsla, point, prelude::*, px, relative,
 };
 use lapis_model::{HomeKind, Track};
 use lapis_ui::{
     ActiveTheme, Appearance, Badge, Button, ButtonVariant, ContextMenu, Cover, CoverArt, CoverSwap,
-    DropdownMenu, Icon, IconButton, IconName, Levels, LinkText, Menu, Moved, PageScroll,
-    PlayButton, Rgb, Skeleton, metrics, motion, page_width, text_width, tipped,
+    DropdownMenu, Icon, IconButton, IconName, Levels, Menu, Moved, PageScroll, PlayButton, Rgb,
+    Skeleton, metrics, motion, page_width, text_width, tipped,
 };
 
 use super::below::Below;
@@ -68,7 +67,6 @@ struct Sizes {
     peek: f32,
     title: f32,
     drop: f32,
-    gap: f32,
     row: f32,
     above_acts: f32,
     above_list: f32,
@@ -115,7 +113,6 @@ impl Sizes {
             } else {
                 26.
             },
-            gap,
             row: if wide {
                 40.
             } else if small {
@@ -487,7 +484,7 @@ impl Covers {
         if self.wheel.turned.is_some_and(is_soon) {
             return;
         }
-        self.wheel.sum = self.wheel.sum + by;
+        self.wheel.sum += by;
         let sum = if by.x == 0. {
             self.wheel.sum.y
         } else {

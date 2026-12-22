@@ -64,11 +64,6 @@ pub fn stale(error: &Error, cx: &mut App) {
     }
 }
 
-pub fn complain(title: &'static str, error: &Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
-}
-
 /// What stands there when the content of a page could not be had. `gone` is
 /// for something the service no longer has.
 pub fn trouble(

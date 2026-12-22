@@ -138,6 +138,7 @@ impl Pile {
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "each is another thing")]
 fn of_playlist(
     id: PlaylistId,
     title: Arc<str>,

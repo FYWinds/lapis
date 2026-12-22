@@ -6,6 +6,7 @@ use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Glob
 use gpui::{SharedString, Window};
 use lapis_ui::{CoverArt, PageScroll};
 
+use crate::collection;
 use crate::pages;
 use crate::route::Route;
 
@@ -105,6 +106,11 @@ pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Naviga
         turns: 0,
         backwards: false,
     });
+    cx.observe(&navigator, |navigator, cx| {
+        let route = navigator.read(cx).current.route;
+        collection::opened(route, cx);
+    })
+    .detach();
     cx.set_global(Installed(navigator.clone()));
     navigator
 }

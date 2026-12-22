@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use lapis_model::Track;
+use lapis_player::queue::Source;
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, Glass, Icon,
@@ -23,6 +24,7 @@ use crate::pages::files;
 use crate::playback::{Playback, Turned};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
+use crate::search::Term;
 use crate::services::services;
 use crate::{artwork, navigator, things, track_menu};
 
@@ -252,9 +254,13 @@ impl SidePanel {
                     lapis_model::Origin::Album(_) => "专辑",
                     lapis_model::Origin::Artist(_) => "歌手",
                     lapis_model::Origin::Podcast(_) => "播客",
+                    lapis_model::Origin::Search => "搜索",
                     _ => "",
                 };
-                let name = SharedString::from(source.name.clone());
+                let name = match source.origin {
+                    lapis_model::Origin::Search => format!("「{}」", source.name).into(),
+                    _ => SharedString::from(source.name.clone()),
+                };
                 (kind, name, now_route(source, cx))
             });
         let theme = cx.theme();
@@ -572,6 +578,7 @@ impl SidePanel {
         )
     }
 
+    #[allow(dead_code, reason = "comes with the full page")]
     /// What people write about what plays. What one writes here is there on the
     /// full page as well.
     pub fn comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Comments> {
@@ -627,7 +634,7 @@ impl SidePanel {
 }
 
 /// The page of what something was played from.
-fn now_route(source: &lapis_player::queue::Source, cx: &mut App) -> Option<Route> {
+fn now_route(source: &Source, cx: &mut App) -> Option<Route> {
     use lapis_model::Origin;
     match source.origin {
         Origin::Local => Some(files::route_of(source, cx)),
@@ -638,6 +645,8 @@ fn now_route(source: &lapis_player::queue::Source, cx: &mut App) -> Option<Route
         Origin::Podcast(id) => Some(Route::Podcast(id)),
         Origin::Daily => Some(Route::Daily),
         Origin::Roam => Some(Route::Roam),
+        Origin::Search => Some(Route::Search(Term::named(&source.name))),
+        Origin::Recent => Some(Route::Recent),
         _ => None,
     }
 }

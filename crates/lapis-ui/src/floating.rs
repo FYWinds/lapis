@@ -181,6 +181,8 @@ enum Body {
     Panel {
         build: PanelBuilder,
         radius: Pixels,
+        /// How much of the window's colour is mixed into its glass.
+        backing: f32,
     },
 }
 
@@ -247,6 +249,18 @@ fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_with(owner, anchoring, toggles, body, true, window, cx);
+}
+
+fn open_with(
+    owner: ElementId,
+    anchoring: Anchoring,
+    toggles: Option<MouseButton>,
+    body: Body,
+    takes_focus: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     close(window, cx);
     hide_tip(window, cx);
     let focus = cx.focus_handle();
@@ -267,7 +281,9 @@ fn open(
         generation: host.generation,
         _popup: popup,
     });
-    focus.focus(window, cx);
+    if takes_focus {
+        focus.focus(window, cx);
+    }
     // What opened it is drawn as pressed, wherever it is.
     window.refresh();
 }
@@ -292,6 +308,37 @@ pub fn open_menu(
     let body = menu_body(Rc::new(menu), true, window, cx);
     let anchoring = Anchoring::Pointer(at.bottom_left());
     open(id.into(), anchoring, None, body, window, cx);
+}
+
+/// Opens a panel below a field one types into. The field keeps the focus, and
+/// with it all keys; a press on it leaves the panel open. `content` must keep a
+/// press from moving the focus. `backing` is how much of the window's colour the
+/// glass has.
+pub fn open_suggestions<E: IntoElement>(
+    id: &ElementId,
+    field: Bounds<Pixels>,
+    (radius, backing): (Pixels, f32),
+    content: impl Fn(&mut Window, &mut App) -> E + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let body = Body::Panel {
+        build: Rc::new(move |window, cx| content(window, cx).into_any_element()),
+        radius,
+        backing,
+    };
+    let anchoring = Anchoring::Trigger {
+        trigger: field,
+        clear: field,
+        above: false,
+    };
+    let toggles = Some(MouseButton::Left);
+    open_with(id.clone(), anchoring, toggles, body, false, window, cx);
+}
+
+/// Whether that is what is open.
+pub fn has_suggestions(id: &ElementId, cx: &App) -> bool {
+    is_open(id, cx)
 }
 
 /// Closes whatever menu or panel is open.
@@ -529,6 +576,7 @@ struct Content {
     root: AnyElement,
     submenu: Option<OpenSubmenu>,
     radius: Pixels,
+    backing: f32,
     anchoring: Anchoring,
     generation: usize,
     focus: FocusHandle,
@@ -556,14 +604,20 @@ fn content(leaving: bool, window: &mut Window, cx: &mut App) -> Option<Content> 
 
     let (anchoring, generation, toggles) = (float.anchoring, float.generation, float.toggles);
     let focus = float.focus.clone();
+    let mut backing = 0.;
     let (root, submenu, radius) = match &float.body {
         Body::Menu { state, .. } => {
             let max_height = window.viewport_size().height - px(WINDOW_MARGIN * 2.);
             let (root, submenu) = menu_panel(state, !leaving, max_height, cx);
             (root, submenu, cx.theme().radius_lg)
         }
-        Body::Panel { build, radius } => {
+        Body::Panel {
+            build,
+            radius,
+            backing: mixed,
+        } => {
             let (build, radius) = (build.clone(), *radius);
+            backing = *mixed;
             (build(window, cx), None, radius)
         }
     };
@@ -571,6 +625,7 @@ fn content(leaving: bool, window: &mut Window, cx: &mut App) -> Option<Content> 
         root,
         submenu,
         radius,
+        backing,
         anchoring,
         generation,
         focus,
@@ -634,7 +689,9 @@ fn draw_open(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let (opacity, scale) = growth(age(opened));
     let submenu_age = content.submenu.as_ref().map(|submenu| age(submenu.opened));
     let theme = cx.theme();
-    let glass = Glass::small(content.radius).effect(theme);
+    let glass = Glass::small(content.radius)
+        .backing(content.backing)
+        .effect(theme);
 
     let panel = frame(content.root, true, cx)
         .key_context(focus::MENU)
@@ -685,7 +742,9 @@ fn draw_leaving(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         return None;
     }
     let content = content(true, window, cx)?;
-    let glass = Glass::small(content.radius).effect(cx.theme());
+    let glass = Glass::small(content.radius)
+        .backing(content.backing)
+        .effect(cx.theme());
     let gone = |opacity: f32, scale: f32| {
         let end = scale.min(0.9);
         glass
@@ -1114,6 +1173,7 @@ pub(crate) fn opening(
                     Opens::Panel { build, radius } => Body::Panel {
                         build: build.clone(),
                         radius: *radius,
+                        backing: 0.,
                     },
                 };
                 let toggles = Some(MouseButton::Left);

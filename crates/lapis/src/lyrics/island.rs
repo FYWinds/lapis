@@ -97,6 +97,7 @@ impl Island {
     }
 
     /// A button; `at` is which of them, and `act` says what it did.
+    #[allow(clippy::too_many_arguments, reason = "each is another thing")]
     fn button(
         &self,
         at: usize,

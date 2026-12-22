@@ -192,14 +192,6 @@ fn failed(kind: ErrorKind) -> Error {
     Error::new(kind, "made up")
 }
 
-/// For what no page shows yet.
-fn nothing_yet<T: Send + 'static>() -> Answer<T> {
-    Box::pin(future::ready(Err(Error::new(
-        ErrorKind::Refused,
-        "nobody has made this up yet",
-    ))))
-}
-
 pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

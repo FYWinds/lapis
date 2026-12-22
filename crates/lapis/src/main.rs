@@ -24,6 +24,7 @@ mod library;
 mod listened;
 mod login;
 mod logs;
+#[allow(dead_code, reason = "comes with the full page")]
 mod lyrics;
 mod main_window;
 mod navigator;
@@ -33,6 +34,7 @@ mod now_bar;
 mod onboarding;
 mod outside;
 mod pages;
+mod people;
 mod playback;
 mod qr_code;
 mod queue_pane;
