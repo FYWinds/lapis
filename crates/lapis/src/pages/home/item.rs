@@ -222,7 +222,7 @@ fn roam(cx: &App) -> Item {
         roaming::roam(playback).has_begun(),
     );
     let songs = services(cx).songs.read(cx);
-    let song = roaming::song(cx).and_then(|id| songs.song(id)).cloned();
+    let song = roaming::song(cx).and_then(|id| songs.shown(id));
     let is_coming = song.is_none();
     let about = match (is_on, begun) {
         _ if is_coming => "",

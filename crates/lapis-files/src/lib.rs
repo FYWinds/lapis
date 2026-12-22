@@ -23,6 +23,7 @@ mod library;
 mod ncm;
 mod note;
 mod paths;
+mod queue;
 mod records;
 mod signal;
 mod tags;
@@ -48,7 +49,7 @@ pub use library::{
 pub use ncm::{AudioFile, AudioReader, NcmFile};
 pub use note::{Note, NoteKind, NotedSong};
 pub use tags::{FileInfo, Format, Problem, Tags, cover, read};
-pub use transfers::{Failure, Progress};
+pub use transfers::{Failure, Progress, TransferState};
 pub use uploads::{
     SCHEMA as UPLOADS_SCHEMA, UploadFailureKind, UploadId, UploadJob, UploadState, Uploaded,
     Uploads, UploadsAdded, UploadsConfig, UploadsState,

@@ -5,7 +5,7 @@ use std::{sync::PoisonError, thread, time::Duration};
 use lapis_device::Identity;
 use lapis_model::{
     Accounts, Artwork, Block, Catalog, Container, ErrorKind, Library, LoginStep, Membership,
-    Playability, Playback, PlaylistId, PlaylistKind, Quality, Scene, SongId, Tag,
+    Playability, PlaylistId, PlaylistKind, Quality, Scene, SongId, Sound, Tag,
 };
 use serde_json::json;
 
@@ -348,13 +348,16 @@ fn without_upkeep_nothing_is_sent_unasked() {
     assert_eq!(bench.service.seen().len(), sent + 1);
 
     block_on(bench.api.sign_out()).expect("signed out");
+    eventually("the service is told", || {
+        bench.service.count("/api/logout") == 1
+    });
     bench
         .service
         .say("/api/register/anonimous", Say::json(json!({"code": 400})));
     let error = block_on(bench.api.login_code()).expect_err("turned down");
     assert!(error.detail.contains("code 400"));
     assert_eq!(bench.service.count("/api/register/anonimous"), 2);
-    assert_eq!(bench.service.seen().len(), sent + 2);
+    assert_eq!(bench.service.seen().len(), sent + 3);
 }
 
 #[test]
@@ -442,4 +445,23 @@ fn a_dropped_answer_is_a_cancelled_request() {
     eventually("the request arrives", || bench.service.count(path) == 1);
     drop(answer);
     eventually("the connection is closed", || bench.service.hung_up() == 1);
+}
+
+#[test]
+fn a_change_is_carried_out_although_nobody_waits_for_it() {
+    let bench = Bench::signed_in();
+    let path = "/api/song/like";
+    drop(bench.api.set_liked(SongId(1), true));
+    eventually("the change arrives", || bench.service.count(path) == 1);
+
+    // Also one that takes more than one request.
+    let held = bench.service.hold("/api/user/playlist");
+    let answer = bench.api.delete_playlist(PlaylistId(11));
+    eventually("its lists are asked for", || {
+        bench.service.count("/api/user/playlist") == 1
+    });
+    drop(answer);
+    drop(held);
+    let path = "/api/playlist/delete";
+    eventually("the change arrives", || bench.service.count(path) == 1);
 }

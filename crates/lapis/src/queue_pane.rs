@@ -13,7 +13,7 @@ use gpui::{
     div, point, prelude::*, px,
 };
 use gpui_base::{Easing, transition};
-use lapis_model::{Episode, EpisodeId, SongId, Track};
+use lapis_model::Track;
 use lapis_player::queue::{Entry, Queue, Section};
 use lapis_ui::{
     ActiveTheme, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName,
@@ -25,7 +25,7 @@ use crate::now::{self, artists_text};
 use crate::playback::Playback;
 use crate::route::Route;
 use crate::services::services;
-use crate::{artwork, episodes, network, track_menu};
+use crate::{artwork, episodes, track_menu};
 
 /// Above and below the rows, and beside them.
 const TOP: f32 = 6.;
@@ -228,8 +228,6 @@ type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct QueuePane {
     playback: Entity<Playback>,
     plan: Plan,
-    /// What the episodes on screen are; `None` while that is asked for.
-    episodes: HashMap<EpisodeId, Option<Arc<Episode>>>,
     scroll: ScrollHandle,
     focus: FocusHandle,
     carry: Carry<Key>,
@@ -247,7 +245,7 @@ pub struct QueuePane {
     removing: Task<()>,
     /// Closes what the queue is shown in, if it has no other way.
     close: Option<Close>,
-    _watching: [Subscription; 2],
+    _watching: [Subscription; 3],
 }
 
 impl QueuePane {
@@ -258,19 +256,23 @@ impl QueuePane {
     }
 
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (playback, songs) = {
+        let (playback, songs, episodes) = {
             let services = services(cx);
-            (services.playback.clone(), services.songs.clone())
+            (
+                services.playback.clone(),
+                services.songs.clone(),
+                services.episodes.clone(),
+            )
         };
         let queue = playback.read(cx).snapshot().queue.clone();
         Self {
             _watching: [
                 cx.observe(&playback, |this, _, cx| this.follow(cx)),
                 cx.observe(&songs, |_, _, cx| cx.notify()),
+                cx.observe(&episodes, |_, _, cx| cx.notify()),
             ],
             playback,
             plan: Plan::new(queue, false),
-            episodes: HashMap::new(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             carry: Carry::default(),
@@ -342,13 +344,6 @@ impl QueuePane {
 
     pub fn play(&self, (section, track): Key, cx: &App) {
         services(cx).engine.player().jump(section, track);
-    }
-
-    pub fn episode(&self, track: Track) -> Option<Arc<Episode>> {
-        match track {
-            Track::Episode(id) => self.episodes.get(&id)?.clone(),
-            _ => None,
-        }
     }
 
     /// Before everything else that is to come.
@@ -446,42 +441,23 @@ impl QueuePane {
     }
 
     /// Asks for what is not known yet about the rows on screen.
-    fn want(&mut self, tracks: &[Track], cx: &mut Context<Self>) {
-        let songs: Vec<SongId> = tracks
-            .iter()
-            .filter_map(|track| match track {
+    fn want(&self, tracks: &[Track], cx: &mut Context<Self>) {
+        let (list, services) = (cx.entity_id(), services(cx));
+        let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
+        songs.update(cx, |songs, cx| {
+            let ids = tracks.iter().filter_map(|track| match track {
                 Track::Song(id) => Some(*id),
                 Track::Episode(_) | Track::File(_) => None,
-            })
-            .collect();
-        let known = services(cx).songs.clone();
-        let list = cx.entity_id();
-        known.update(cx, |known, cx| {
-            known.want_on_screen(list, songs.into_iter(), cx)
-        });
-        let episodes: Vec<EpisodeId> = tracks
-            .iter()
-            .filter_map(|track| match track {
-                Track::Episode(id) if !self.episodes.contains_key(id) => Some(*id),
-                _ => None,
-            })
-            .collect();
-        if episodes.is_empty() {
-            return;
-        }
-        self.episodes.extend(episodes.iter().map(|&id| (id, None)));
-        let answer = services(cx).backend().episodes(episodes);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                for episode in answer.into_iter().flatten() {
-                    this.episodes.insert(episode.id, Some(Arc::new(episode)));
-                }
-                cx.notify();
             });
-        })
-        .detach();
+            songs.want_on_screen(list, ids, cx);
+        });
+        episodes.update(cx, |episodes, cx| {
+            let ids = tracks.iter().filter_map(|track| match track {
+                Track::Episode(id) => Some(*id),
+                Track::Song(_) | Track::File(_) => None,
+            });
+            episodes.want_on_screen(list, ids, cx);
+        });
     }
 
     fn entry(&self, track: Track, window: &mut Window, cx: &mut App) -> Option<QueueEntry> {
@@ -489,15 +465,12 @@ impl QueuePane {
         let song = match track {
             Track::Song(id) => {
                 let services = services(cx);
-                let known = services.songs.read(cx).song(id).cloned();
+                let known = services.songs.read(cx).shown(id);
                 known.or_else(|| services.engine.player().picked_song(id).map(Arc::new))
             }
             Track::File(id) => services(cx).engine.local_song(id).map(Arc::new),
             Track::Episode(id) => {
-                let playing = self.playback.read(cx).episode();
-                let playing = playing.filter(|episode| episode.id == id).cloned();
-                let known = self.episodes.get(&id).cloned().flatten();
-                let episode = known.or(playing)?;
+                let episode = services(cx).episodes.read(cx).item(id)?.clone();
                 return Some(QueueEntry {
                     cover: artwork::cover(
                         episodes::picture(&episode),
@@ -1048,7 +1021,7 @@ impl Render for QueuePane {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{Origin, Playability, Scene};
+    use lapis_model::{Origin, Playability, Scene, SongId};
     use lapis_player::queue::{Candidate, Source};
 
     use super::*;

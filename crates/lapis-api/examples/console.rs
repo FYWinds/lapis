@@ -20,7 +20,7 @@ use futures_util::StreamExt;
 use lapis_api::Api;
 use lapis_model::{
     Account, Accounts, AudioRequest, Catalog, Library, LoginCode, LoginStep, Media, MediaRequest,
-    Playability, Playback, PlaylistKind, PlaylistSummary, Purpose, Quality, Scene, Song, Track,
+    Playability, PlaylistKind, PlaylistSummary, Purpose, Quality, Scene, Song, Sound, Track,
 };
 use md5::{Digest, Md5};
 use qrcode::{QrCode, render::unicode::Dense1x2};

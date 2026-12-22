@@ -17,7 +17,7 @@ use std::{
 use blocking::unblock;
 use bytes::Bytes;
 use lapis_disk::Watch;
-use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Song, Track};
+use lapis_model::{Answer, Catalog, Cloud, Error, Quality, Result, Song, Sound, Track};
 use lapis_store::{
     Database, Opened, Schema,
     settings::{FileName, Subfolders},
@@ -66,7 +66,7 @@ pub type Pictures = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
 pub struct DownloadsConfig {
     /// Has to be opened with [`SCHEMA`].
     pub database: Database,
-    pub playback: Arc<dyn Playback>,
+    pub sound: Arc<dyn Sound>,
     /// For the lyrics beside a song.
     pub catalog: Arc<dyn Catalog>,
     /// For the user's own files.
@@ -154,7 +154,7 @@ impl DownloadsState {
     pub fn folders(&self) -> Vec<PathBuf> {
         let mut folders = vec![self.folder.clone()];
         for file in self.files().iter().filter(|file| !file.missing) {
-            if !folders.iter().any(|folder| folder == file.root()) {
+            if !folders.iter().any(|folder| file.is_in(folder)) {
                 folders.push(file.root().to_path_buf());
             }
         }
@@ -304,7 +304,7 @@ impl Downloads {
     /// Takes back a cancellation. Those go on where they were, unless that was
     /// thrown away by now. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
-        self.worker.tell(move |hub| hub.restore_jobs(jobs));
+        self.worker.tell(move |hub| hub.restore_jobs(&jobs));
     }
 
     // What is here.

@@ -340,7 +340,7 @@ impl CloudPage {
     fn show(&mut self, files: Vec<Arc<CloudFile>>, sliding: bool, cx: &mut Context<Self>) {
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| {
-            songs.add(files.iter().map(|file| file.song.clone()).collect(), cx);
+            songs.add(files.iter().map(|file| file.song.clone()), cx);
         });
         let ids = files.iter().map(|file| (file.song.id, file.clone()));
         *self.known.borrow_mut() = ids.collect();

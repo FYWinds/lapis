@@ -14,7 +14,8 @@ use gpui::{
 };
 use jiff::civil::Date;
 use lapis_model::{
-    DailySong, DislikeReason, Origin, PlaylistId, PlaylistSummary, Scene, Song, SongId, Track,
+    DailySong, DislikeReason, MetIn, Origin, PlaylistId, PlaylistSummary, Scene, Song, SongId,
+    Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::Pin;
@@ -124,7 +125,7 @@ impl DailyPage {
     }
 
     fn show(&mut self, songs: Vec<DailySong>, cx: &mut Context<Self>) {
-        let known = songs.iter().map(|daily| daily.song.clone()).collect();
+        let known = songs.iter().map(|daily| daily.song.clone());
         let store = services(cx).songs.clone();
         store.update(cx, |store, cx| store.add(known, cx));
         let entries: Arc<[Entry]> = songs.iter().map(Self::entry).collect();
@@ -195,9 +196,8 @@ impl DailyPage {
     /// The menu that asks what is wrong with a song. What can be wrong the
     /// service says, once it is asked.
     fn choose_reason(&mut self, song: SongId, cx: &mut Context<Self>) -> Menu {
-        let reasons = self.reasons.entry(song).or_insert_with(|| {
-            roaming::reasons(move |service| service.daily_dislike_reasons(song), cx)
-        });
+        let reasons = (self.reasons.entry(song))
+            .or_insert_with(|| roaming::dislike_reasons(song, MetIn::Daily, cx));
         let page = cx.entity().downgrade();
         let choose = move |reason, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.dislike(song, reason, cx));

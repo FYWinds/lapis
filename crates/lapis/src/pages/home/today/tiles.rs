@@ -1096,7 +1096,7 @@ fn tool(id: &'static str, icon: IconName, tip: &'static str, frame: &Frame) -> I
 
 fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let to = Some(Route::Roam);
-    let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).song(id).cloned());
+    let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).shown(id));
     let Some(song) = song else {
         if roaming::failure(cx).is_some() {
             let head = Head::new("私人漫游", to);

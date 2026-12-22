@@ -17,7 +17,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString,
     Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
-use lapis_model::{HomeKind, SongId};
+use lapis_model::{HomeKind, MetIn, SongId};
 use lapis_store::{HomeTile, Layout};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, ProgressLine,
@@ -235,7 +235,7 @@ impl Today {
         {
             return reasons.clone();
         }
-        let reasons = roaming::dislike_reasons(song, cx);
+        let reasons = roaming::dislike_reasons(song, MetIn::Roam, cx);
         self.reasons = Some((song, reasons.clone()));
         reasons
     }

@@ -14,7 +14,7 @@ pub(super) struct Disliked {
 impl Core {
     pub fn start_roam(&mut self, like: Vec<SongId>) {
         self.step(|queue| queue.start_roam(like));
-        if self.out_of_songs && self.failed.is_some() {
+        if matches!(self.now, Now::OutOfSongs { failed: Some(_) }) {
             // It gave up on more songs before.
             self.resume();
         }
@@ -45,38 +45,44 @@ impl Core {
         let was_roaming = self.queue.is_roaming();
         let step = self.queue().restock(picks, now);
         match step {
-            Step::Restock(_) => self.ask_for_songs(),
-            Step::Stop(_) if !self.out_of_songs => {
-                self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
+            Step::Restock => self.ask_for_songs(),
+            Step::Stop => {
+                let error = error.unwrap_or_else(nothing);
+                if let Now::OutOfSongs { failed } = &mut self.now {
+                    // The failure is that of playing: there is nothing else to
+                    // play.
+                    *failed = Some(error);
+                } else {
+                    self.set_back(SetbackKind::Roam, error);
+                }
             }
-            // The failure is that of playing: there is nothing else to play.
-            Step::Stop(_) => self.failed = Some(error.unwrap_or_else(nothing)),
             step => {
                 // Roaming, there are songs left, and it asks again at the next.
                 if !self.queue.is_roaming() && self.queue.roam().current().is_none() {
                     self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
                 }
-                self.obey(step, !was_roaming || !self.out_of_songs);
+                // To start roaming is the user's wish, to go on is not.
+                let goes_on = was_roaming && self.is_out_of_songs();
+                self.obey(step, if goes_on { By::Itself } else { By::User });
             }
         }
         self.plan();
     }
 
     /// Nothing can play until more songs are there.
-    pub(super) fn wait_for_songs(&mut self, by_hand: bool) {
-        if by_hand {
-            self.end(PlayEnd::Skipped);
+    pub(super) fn wait_for_songs(&mut self, by: By) {
+        if by == By::User {
+            self.reporter.ended(PlayEnd::Skipped);
             self.paused = false;
         }
         self.close();
-        self.failed = None;
         self.from = Duration::ZERO;
-        self.out_of_songs = true;
+        self.set_now(Now::OutOfSongs { failed: None });
     }
 
     /// The current song, if it is one that roaming came up with.
     fn roamed(&self) -> Option<Roamed> {
-        if !self.queue.is_roaming() || self.out_of_songs {
+        if !self.queue.is_roaming() || self.is_out_of_songs() {
             return None;
         }
         let entry = self.queue.current()?;
@@ -91,7 +97,7 @@ impl Core {
 
     pub fn next(&mut self) {
         let left = self.roamed();
-        let listened = self.listened();
+        let listened = self.reporter.listened();
         let now = self.clock.wall();
         let step = self.queue().next(now);
         if step != Step::Stay
@@ -99,7 +105,7 @@ impl Core {
         {
             self.skipped(left, listened);
         }
-        self.obey(step, true);
+        self.obey(step, By::User);
         self.plan();
     }
 
@@ -118,7 +124,7 @@ impl Core {
             return false;
         };
         let song_id = song.song;
-        let listened = self.listened();
+        let listened = self.reporter.listened();
         let now = self.clock.wall();
         let picked = &self.picked;
         let disliked = match reason.about {
@@ -156,7 +162,7 @@ impl Core {
             reason,
             telling,
         });
-        self.obey(step, true);
+        self.obey(step, By::User);
         self.plan();
         true
     }
@@ -185,7 +191,7 @@ impl Core {
             telling.detach();
         }
         let step = self.queue().undo_dislike(Track::Song(song));
-        self.obey(step, true);
+        self.obey(step, By::User);
         self.plan();
         step != Step::Stay
     }

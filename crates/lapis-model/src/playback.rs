@@ -5,12 +5,18 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, FolderId, Playability, PlaylistId,
-    PodcastId, Quality, RankingSpan, Result, Song, SongId, UserId,
+    AlbumId, Answer, ArtistId, DailySong, EpisodeId, Error, FileId, FolderId, Playability,
+    PlaylistId, PodcastId, Quality, RankingSpan, Result, Song, SongId, UserId,
 };
 
-/// Sound, songs for the queue, and telling the service what became of them.
-pub trait Playback: Send + Sync + 'static {
+/// All that a player needs. The sum of its parts, like
+/// [`Backend`](crate::Backend).
+pub trait Playback: Sound + Recommendations + Reporting {}
+
+impl<T> Playback for T where T: Sound + Recommendations + Reporting {}
+
+/// Where the bytes of a track are, and the bytes.
+pub trait Sound: Send + Sync + 'static {
     fn media(&self, request: MediaRequest) -> Answer<Media>;
 
     /// Where to get the file to keep it. Not everything that plays may be kept,
@@ -24,7 +30,10 @@ pub trait Playback: Send + Sync + 'static {
     ///
     /// [`ErrorKind::Expired`]: crate::ErrorKind::Expired
     fn audio(&self, request: AudioRequest) -> Answer<AudioStream>;
+}
 
+/// Songs the service picks one after another, and what the user thinks of them.
+pub trait Recommendations: Send + Sync + 'static {
     /// Songs for the heartbeat mode, chosen by one of the liked songs. That one
     /// is not among them.
     fn heartbeat(&self, seed: SongId) -> Answer<Picks>;
@@ -36,20 +45,30 @@ pub trait Playback: Send + Sync + 'static {
     /// Songs the account likes make it roam through what is familiar.
     fn roam(&self, like: Vec<SongId>) -> Answer<Picks>;
 
-    /// The user went on to the next song while roaming. Nothing waits for the
-    /// answer.
+    /// The user went on to the next song while roaming.
     fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()>;
 
     /// What a dislike can be about; the user picks one.
-    fn dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>>;
+    fn dislike_reasons(&self, song: SongId, met: MetIn) -> Answer<Vec<DislikeReason>>;
 
-    /// For a song met while roaming.
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()>;
 
-    /// Takes back a dislike of a song, met while roaming or among today's. Only
-    /// for reasons that are [`undoable`](DislikeReason::undoable).
-    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()>;
+    /// Answers with the song that takes its place, if there is one. `alg` is
+    /// from the [`DailySong`].
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        alg: Option<Arc<str>>,
+        reason: DislikeReason,
+    ) -> Answer<Option<DailySong>>;
 
+    /// Takes back a dislike of a song, wherever it was met. Only for reasons
+    /// that are [`undoable`](DislikeReason::undoable).
+    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()>;
+}
+
+/// Telling the service what was played.
+pub trait Reporting: Send + Sync + 'static {
     /// Puts it down for the account's history and answers when it is safe on
     /// this machine; it is sent later, also after a restart. While reporting is
     /// off nothing happens.
@@ -299,6 +318,14 @@ pub struct Roamed {
     pub alg: Option<Arc<str>>,
 }
 
+/// Where a song was suggested.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MetIn {
+    /// Among today's songs.
+    Daily,
+    Roam,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DislikeReason {
     /// To be shown as it is.
@@ -306,7 +333,7 @@ pub struct DislikeReason {
     pub about: DislikeAbout,
     /// The service's name for it.
     pub key: Arc<str>,
-    /// Whether [`Playback::undo_dislike`] can take it back.
+    /// Whether [`Recommendations::undo_dislike`] can take it back.
     pub undoable: bool,
 }
 

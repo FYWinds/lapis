@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, SharedString,
     Window, black, div, point, prelude::*, px, radians, relative, with_effect,
 };
-use lapis_model::{Artwork, PlayState, Song, SongId, Track};
+use lapis_model::{Artwork, MetIn, PlayState, Song, SongId, Track};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt,
     DropdownMenu, IconButton, IconName, LargeButton, ListHeader, Menu, Message, PageFrame,
@@ -170,8 +170,7 @@ impl RoamPage {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         roaming::know(cx);
-        let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).song(id));
-        let song = song.cloned();
+        let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).shown(id));
         let now = song.as_ref().map(|song| song.id);
         if now.is_some() && self.song.as_ref().map(|song| song.id) != now {
             if let Some(before) = self.song.take() {
@@ -191,7 +190,7 @@ impl RoamPage {
         }
         let song = now.filter(|_| Self::is_on(cx));
         if self.reasons.as_ref().map(|(song, _)| *song) != song {
-            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, cx)));
+            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, MetIn::Roam, cx)));
         }
         cx.notify();
     }

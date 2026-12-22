@@ -1,7 +1,9 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lapis_model::{Error, ErrorKind, Result, SessionEnd};
+use lapis_model::{Result, SessionEnd};
 use tokio::sync::Notify;
+
+use crate::closed;
 
 /// Tells whoever listens that the service ended the session.
 ///
@@ -48,7 +50,7 @@ impl Ending {
                     return Ok(end);
                 }
                 if news.closed {
-                    return Err(Error::new(ErrorKind::Server, "the client was closed"));
+                    return Err(closed());
                 }
             }
             changed.await;

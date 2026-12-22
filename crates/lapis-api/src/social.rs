@@ -42,7 +42,7 @@ impl Social for Api {
     }
 
     fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment> {
-        self.run(move |client| client.add_comment(thread, text))
+        self.carry_out(move |client| client.add_comment(thread, text))
     }
 
     fn reply_to_comment(
@@ -51,15 +51,15 @@ impl Social for Api {
         comment: CommentId,
         text: Arc<str>,
     ) -> Answer<Comment> {
-        self.run(move |client| client.reply_to_comment(thread, comment, text))
+        self.carry_out(move |client| client.reply_to_comment(thread, comment, text))
     }
 
     fn delete_comment(&self, thread: Thread, comment: CommentId) -> Answer<()> {
-        self.run(move |client| client.delete_comment(thread, comment))
+        self.carry_out(move |client| client.delete_comment(thread, comment))
     }
 
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()> {
-        self.run(move |client| client.set_comment_liked(thread, comment, liked))
+        self.carry_out(move |client| client.set_comment_liked(thread, comment, liked))
     }
 
     fn reactions(&self, track: Track) -> Answer<Reactions> {
@@ -79,7 +79,7 @@ impl Social for Api {
     }
 
     fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()> {
-        self.run(move |client| client.set_user_followed(id, followed))
+        self.carry_out(move |client| client.set_user_followed(id, followed))
     }
 
     fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>> {

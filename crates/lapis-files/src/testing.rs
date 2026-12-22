@@ -13,10 +13,10 @@ use bytes::Bytes;
 use futures_core::Stream;
 use lapis_model::{
     Access, Album, AlbumId, AlbumRef, AlbumSummary, Answer, Artist, ArtistId, ArtistRef, Artwork,
-    AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor,
-    DislikeReason, Download, EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media,
-    MediaRequest, Page, Picks, PlayReport, Playback, Playlist, PlaylistId, Purpose, Quality,
-    Result, Roamed, Song, SongId, Track, Trial, Upload, UploadStep, Uploading,
+    AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor, Download,
+    EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media, MediaRequest, Page, Playlist,
+    PlaylistId, Purpose, Quality, Result, Song, SongId, Sound, Track, Trial, Upload, UploadStep,
+    Uploading,
 };
 use md5::{Digest, Md5};
 
@@ -350,7 +350,7 @@ pub fn cloud_file(id: u64, name: &str, size: u64) -> CloudFile {
     }
 }
 
-impl Playback for Service {
+impl Sound for Service {
     fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
         self.answer(|shop| {
             shop.calls.push(Call::Download(track, quality));
@@ -395,42 +395,6 @@ impl Playback for Service {
     }
 
     fn media(&self, _: MediaRequest) -> Answer<Media> {
-        unused()
-    }
-
-    fn heartbeat(&self, _: SongId) -> Answer<Picks> {
-        unused()
-    }
-
-    fn roam(&self, _: Vec<SongId>) -> Answer<Picks> {
-        unused()
-    }
-
-    fn skip_roamed(&self, _: Roamed, _: Duration) -> Answer<()> {
-        unused()
-    }
-
-    fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        unused()
-    }
-
-    fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
-        unused()
-    }
-
-    fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
-        unused()
-    }
-
-    fn report(&self, _: PlayReport) -> Answer<()> {
-        unused()
-    }
-
-    fn count_playlist_play(&self, _: PlaylistId) -> Answer<()> {
-        unused()
-    }
-
-    fn set_reporting(&self, _: bool) -> Answer<()> {
         unused()
     }
 }

@@ -572,7 +572,7 @@ impl Shelves {
         let signed_in = account::is_signed_in(cx);
         let roam = signed_in.then(|| {
             let song = roaming::song(cx);
-            let song = song.and_then(|id| services(cx).songs.read(cx).song(id).cloned());
+            let song = song.and_then(|id| services(cx).songs.read(cx).shown(id));
             let playback = services(cx).playback.read(cx);
             let is_on = roaming::is_on(playback);
             let playing = is_on && playback.is_playing();

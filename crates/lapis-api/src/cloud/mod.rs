@@ -37,7 +37,7 @@ impl Cloud for Api {
     }
 
     fn delete_cloud_files(&self, songs: Vec<SongId>) -> Answer<Vec<SongId>> {
-        self.run(|client| client.delete_cloud_files(songs))
+        self.carry_out(|client| client.delete_cloud_files(songs))
     }
 
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
