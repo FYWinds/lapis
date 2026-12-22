@@ -7,14 +7,15 @@ use gpui::{
     App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, SharedString, StyledText,
     Window,
 };
-use lapis_model::{ArtistId, Block, Playability, Quality, Song, Tag, Track};
+use lapis_model::{ArtistId, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{ActiveTheme, Badge, BadgeTone, IconName, Menu, MenuItem, TrackRow, motion};
+use lapis_ui::{ActiveTheme, IconName, Menu, MenuItem, TrackRow, motion};
 
 use super::{Drawn, FADE, SongList, Start};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions;
+use crate::song_marks::marks;
 use crate::songs::Known;
 use crate::{artwork, navigator, words};
 
@@ -309,56 +310,4 @@ impl SongList {
         let entries = self.picked.clone();
         self.take_out(entries, cx);
     }
-}
-
-/// What keeps a song from playing, in a word.
-fn block(why: Block) -> &'static str {
-    match why {
-        Block::NoCopyright => "无版权",
-        Block::Region => "地区限制",
-        Block::Payment => "要购买",
-        Block::DownloadOnly => "仅限下载",
-        Block::Unreleased => "专辑未发行",
-        Block::Unsupported | Block::Unknown => "不能播放",
-    }
-}
-
-/// What stops a song from playing first, then what it costs, then its quality,
-/// each with a word about it. `is_free`: nothing about what it costs.
-fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    let access = &song.access;
-    let blocked = match access.play {
-        Playability::Blocked(Block::Payment) if is_free => None,
-        // The mark of the price says that already.
-        Playability::Blocked(Block::Payment) if access.tag == Some(Tag::Paid) => None,
-        Playability::Blocked(why) => {
-            let mark = Badge::new(block(why)).tone(BadgeTone::Neutral);
-            Some((mark, Some(words::blocked(why).into())))
-        }
-        Playability::Playable => None,
-    };
-    let is_blocked = access.play != Playability::Playable;
-    let costs = |tag: &Tag| matches!(tag, Tag::Paid | Tag::Trial);
-    let tag = access.tag.filter(|tag| !(is_free && costs(tag)));
-    let tag = tag.and_then(|tag| {
-        let (name, tone, tip) = match tag {
-            Tag::Paid => ("专辑付费", BadgeTone::Accent, "买了这张专辑才能听完整的歌"),
-            _ if is_blocked => return None,
-            Tag::Vip => ("VIP", BadgeTone::Accent, "会员歌曲"),
-            Tag::Trial => ("试听", BadgeTone::Line, "不是会员时只能听一段"),
-            Tag::LimitedFree => ("限免", BadgeTone::Line, "现在免费，过些时候就要会员"),
-        };
-        Some((Badge::new(name).tone(tone), Some(tip.into())))
-    });
-    let line = |name: &'static str| Badge::new(name).tone(BadgeTone::Line);
-    let exclusive = access
-        .exclusive
-        .then(|| (line("独家"), Some("只有网易云音乐有".into())));
-    let quality = match access.best {
-        Some(Quality::Lossless) => Some("无损"),
-        Some(Quality::HiRes) => Some("Hi-Res"),
-        _ => None,
-    };
-    let quality = quality.map(|name| (line(name), Some(format!("最高音质：{name}").into())));
-    [blocked, tag, exclusive, quality].into_iter().flatten()
 }
