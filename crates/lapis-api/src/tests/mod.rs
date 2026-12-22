@@ -100,7 +100,9 @@ fn tuning(base: &str) -> Tuning {
         base: base.to_owned(),
         machine: identity,
         connect_timeout: Duration::from_secs(5),
-        read_timeout: Duration::from_millis(300),
+        // Enough for a machine that has a lot else to do.
+        read_timeout: Duration::from_secs(5),
+        gathering: Duration::from_millis(20),
         poll_interval: Duration::from_millis(20),
         refresh_delay: Duration::ZERO,
         silence: Duration::from_millis(200),
@@ -173,24 +175,30 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::tuned(|_| ())
+    }
+
+    fn tuned(change: impl FnOnce(&mut Tuning)) -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
-        let api = open(dir.path(), &service.base, SignerConfig::default(), STILL);
+        let mut tuning = tuning(&service.base);
+        change(&mut tuning);
+        let api = Api::with_tuning(config(dir.path()), tuning).expect("an API");
         Self { api, service, dir }
     }
 
     /// With somebody else in the place of the hosts files go to and come from.
     fn with_files(files: &Listener) -> Self {
-        collect_logs();
-        let dir = tempfile::tempdir().expect("a directory");
-        let service = Service::start();
         let port = files.base.rsplit(':').next().expect("a port");
-        let tuning = Tuning {
-            files: Some(port.parse().expect("a number")),
-            ..tuning(&service.base)
-        };
-        let api = Api::with_tuning(config(dir.path()), tuning).expect("an API");
-        Self { api, service, dir }
+        let port = port.parse().expect("a number");
+        Self::tuned(|tuning| tuning.files = Some(port))
+    }
+
+    /// Soon gives up a service that is silent.
+    fn impatient() -> Self {
+        let bench = Self::tuned(|tuning| tuning.read_timeout = Duration::from_millis(300));
+        bench.sign_in();
+        bench
     }
 
     fn signed_in() -> Self {
