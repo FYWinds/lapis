@@ -1,6 +1,7 @@
 //! The music of this machine: the songs in the folders the user has chosen, by
 //! song, album, artist and folder.
 
+use std::cmp::Reverse;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -9,7 +10,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, SharedString,
     Task, Window, div, prelude::*, px,
 };
-use lapis_files::{Group, GroupOrder, Songs, find_groups, sort_groups};
+use lapis_files::{Group, Songs, find_groups};
 use lapis_store::Opened;
 use lapis_ui::format::{Calendar, length, size, thousands};
 use lapis_ui::{
@@ -30,7 +31,9 @@ use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::Pick;
-use crate::song_list::{BatchAct, ListSpec, SongList, TakingOut, TakingOutRun, count_found};
+use crate::song_list::{
+    BatchAct, ListSpec, SongList, TakingOut, TakingOutRun, count_found, sort_by_name,
+};
 
 /// Rows drawn while nothing is known.
 const PENDING: usize = 12;
@@ -45,6 +48,15 @@ pub enum Tab {
     Artists,
     Folders,
     Trouble,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupOrder {
+    /// The latest first.
+    Added,
+    Name,
+    /// The one with the most songs first.
+    Songs,
 }
 
 const ORDERS: [(GroupOrder, &str); 3] = [
@@ -435,7 +447,17 @@ impl Local {
         } else {
             find_groups(&all, &words)
         };
-        sort_groups(&mut groups, self.order);
+        sort_by_name(&mut groups, |group| &group.name);
+        let order = self.order;
+        groups.sort_by_key(|group| {
+            let most = match order {
+                GroupOrder::Added => group.added_at,
+                GroupOrder::Name => 0,
+                GroupOrder::Songs => group.songs.len() as i64,
+            };
+            // What has no name comes last.
+            (group.name.is_empty(), Reverse(most))
+        });
         let groups: Rc<[Group]> = groups.into();
         self.sorted = Some(Sorted {
             songs,
