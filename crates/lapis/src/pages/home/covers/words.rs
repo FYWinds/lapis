@@ -20,6 +20,7 @@ use crate::playing::roaming;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator;
+use crate::text::{common, home_items as text};
 use crate::things;
 use crate::things::song_marks;
 
@@ -61,8 +62,8 @@ impl Covers {
             + 32.;
         let playing = item.playing(cx);
         let label = match playing {
-            Some(true) => "暂停",
-            Some(false) if item.now().is_none() => "继续播放",
+            Some(true) => common::pause(),
+            Some(false) if item.now().is_none() => text::resume(),
             _ => item.label,
         };
         let icon = if playing == Some(true) {
@@ -102,7 +103,7 @@ impl Covers {
         let about = item.clone();
         let more = DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(common::more()),
             move |_, cx| menu(&about, cx),
         );
         let theme = cx.theme();
@@ -219,12 +220,13 @@ impl Covers {
                 .gap(px(4.))
                 .child(DropdownMenu::new(
                     "dislike",
-                    IconButton::new("dislike-button", IconName::ThumbsDown).tooltip("不喜欢"),
+                    IconButton::new("dislike-button", IconName::ThumbsDown)
+                        .tooltip(common::dislike()),
                     move |_, cx| roaming::reasons_menu(&reasons, roaming::dislike, cx),
                 ))
                 .child(
                     IconButton::new("next", IconName::SkipForwardFilled)
-                        .tooltip("下一首")
+                        .tooltip(common::next())
                         .disabled(waits)
                         .on_click(|_, _, cx| services(cx).engine.player().next()),
                 )
@@ -433,9 +435,9 @@ pub(super) fn menu(item: &Item, cx: &App) -> Menu {
         _ => lapis_store::Pin::Local,
     };
     let name = if item.slot == Slot::Roam {
-        "私人漫游"
+        common::roaming()
     } else {
-        "本地与下载"
+        text::local_and_downloads()
     };
     Menu::new()
         .item(play)

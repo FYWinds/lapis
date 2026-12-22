@@ -24,6 +24,7 @@ use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{account, navigator};
+use crate::text::{common, home as text};
 use crate::things::cards;
 use crate::things::song_rows::Group;
 
@@ -67,7 +68,7 @@ fn songs_in(columns: usize, rows: impl IntoIterator<Item = SongRow>) -> gpui::Di
 pub fn set_source(name: &str) -> Source {
     Source {
         origin: Origin::Other,
-        name: format!("推荐 · {name}").into(),
+        name: format!("{} · {name}", text::suggested()).into(),
         scene: Scene::Elsewhere,
     }
 }
@@ -75,9 +76,9 @@ pub fn set_source(name: &str) -> Source {
 /// Plays all of a few songs, or pauses them.
 pub fn play_all(id: &'static str, group: &Group, cx: &App) -> Button {
     let (icon, label) = if group.playing(cx) == Some(true) {
-        (IconName::PauseFilled, "暂停")
+        (IconName::PauseFilled, common::pause())
     } else {
-        (IconName::PlayFilled, "播放")
+        (IconName::PlayFilled, common::play())
     };
     let group = group.clone();
     Button::new((id, 1_usize), label)
@@ -114,8 +115,8 @@ impl Below {
             .whole_rows(ROWS)
             .into_any_element()
         };
-        let title = "再翻翻歌单";
-        stand.draw("playlists", title, "推荐歌单", loading, window, cx)
+        let (title, name) = (text::more_playlists(), text::suggested_playlists());
+        stand.draw("playlists", title, name, loading, window, cx)
     }
 
     /// A few songs that are played together.
@@ -212,13 +213,16 @@ impl Below {
                 let cards = (0..most)
                     .map(|at| Card::loading(CardShape::Row, px(each), at).into_any_element());
                 return Some(halves(
-                    Some(Section::new("new-songs", "新歌").child(songs)),
-                    Some(Section::new("new-albums", "新专辑").child(albums_in(cards.collect()))),
+                    Some(Section::new("new-songs", text::new_songs()).child(songs)),
+                    Some(
+                        Section::new("new-albums", text::new_albums())
+                            .child(albums_in(cards.collect())),
+                    ),
                 ));
             }
             Stand::Failed(retry) => {
-                let failed = failed("新歌和新专辑", "new-songs", move |cx| retry(cx));
-                let section = Section::new("new-songs", "新歌和新专辑")
+                let failed = failed(text::new_releases(), "new-songs", move |cx| retry(cx));
+                let section = Section::new("new-songs", text::new_releases())
                     .child(div().px(px(gutter)).child(failed));
                 return Some(section.into_any_element());
             }
@@ -227,7 +231,7 @@ impl Below {
             return None;
         };
         let songs = songs.into_iter().take(6).map(Arc::new);
-        let rows = Group::new(songs, set_source("新歌")).rows(window, cx);
+        let rows = Group::new(songs, set_source(text::new_songs())).rows(window, cx);
         // The first one is in front already.
         let albums = albums.iter().skip(1).take(most);
         let albums: Vec<_> = albums
@@ -236,19 +240,19 @@ impl Below {
             })
             .collect();
         let songs = (!rows.is_empty()).then(|| {
-            let section = Section::new("new-songs", "新歌").child(songs_in(1, rows));
+            let section = Section::new("new-songs", text::new_songs()).child(songs_in(1, rows));
             // The chart of new songs has more of them.
             let mut charts = self.data.read(cx).all_charts(cx);
             match charts.find(|chart| chart.title.contains("新歌")) {
                 Some(chart) => {
                     let route = Route::Chart(chart.id);
-                    section.more("查看全部", move |_, cx| navigator::go(route, cx))
+                    section.more(common::see_all(), move |_, cx| navigator::go(route, cx))
                 }
                 None => section,
             }
         });
         let albums = (!albums.is_empty())
-            .then(|| Section::new("new-albums", "新专辑").child(albums_in(albums)));
+            .then(|| Section::new("new-albums", text::new_albums()).child(albums_in(albums)));
         let halves = div().child(halves(songs, albums));
         Some(rise(halves, came, window, cx).into_any_element())
     }
@@ -280,9 +284,10 @@ impl Below {
         });
         let has_more = matches!(stand, Stand::There(..));
         let loading = |_: &mut Window, _: &mut App| grid((0..4).map(ChartCard::loading).collect());
-        let section = stand.draw("charts", "排行榜", "排行榜", loading, window, cx)?;
+        let name = common::charts();
+        let section = stand.draw("charts", name, name, loading, window, cx)?;
         Some(if has_more {
-            section.more("查看全部", |_, cx| navigator::go(Route::Charts, cx))
+            section.more(common::see_all(), |_, cx| navigator::go(Route::Charts, cx))
         } else {
             section
         })
@@ -302,7 +307,7 @@ impl Below {
             let episodes = episodes.into_iter().take(6).map(Arc::new);
             let group = crate::things::episodes::Group::new(
                 episodes,
-                crate::things::episodes::mixed("播客"),
+                crate::things::episodes::mixed(text::podcasts()),
             );
             let count = group.episodes.len();
             let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
@@ -319,7 +324,8 @@ impl Below {
             })
             .into_any_element()
         };
-        let section = stand.draw("podcasts", "播客", "播客", loading, window, cx)?;
+        let name = text::podcasts();
+        let section = stand.draw("podcasts", name, name, loading, window, cx)?;
         if !has_more {
             return Some(section);
         }
@@ -329,19 +335,21 @@ impl Below {
         };
         Some(
             section
-                .act(IconName::RefreshCw, "换一批", again)
-                .more("查看全部", |_, cx| navigator::go(Route::Podcasts, cx)),
+                .act(IconName::RefreshCw, common::another_batch(), again)
+                .more(common::see_all(), |_, cx| {
+                    navigator::go(Route::Podcasts, cx)
+                }),
         )
     }
 
     /// What is on this machine, while nothing else can be had.
     fn offline(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
         let data = self.data.clone();
-        let message = Message::new(IconName::WifiOff, "没有网络")
-            .text("推荐要连上网才有，电脑里的歌照常能听")
+        let message = Message::new(IconName::WifiOff, common::no_network())
+            .text(text::offline_hint())
             .line()
             .action(
-                Button::new("again", "重试")
+                Button::new("again", common::retry())
                     .icon(IconName::RotateCw)
                     .on_click(move |_, _, cx| data.update(cx, |data, cx| data.retry(cx))),
             );
@@ -355,8 +363,10 @@ impl Below {
             .map(|at| group.row(at, window, cx))
             .collect();
         let latest = (!rows.is_empty()).then(|| {
-            Section::new("downloads", "最近下载")
-                .more("查看全部", |_, cx| navigator::go(Route::Downloads, cx))
+            Section::new("downloads", text::latest_downloads())
+                .more(common::see_all(), |_, cx| {
+                    navigator::go(Route::Downloads, cx)
+                })
                 .child(songs_in(columns, rows))
                 .into_any_element()
         });
@@ -375,24 +385,26 @@ impl Render for Below {
         let library = services(cx).library.read(cx);
         let is_member = (library.user()).is_some_and(|me| me.membership != Membership::None);
         let sign_in = (!account::is_signed_in(cx)).then(|| {
-            let message = Message::new(IconName::CircleUser, "登录后，前面还有每日推荐和私人漫游")
+            let message = Message::new(IconName::CircleUser, text::sign_in_for_more())
                 .line()
-                .action(Button::new("sign-in", "登录").on_click(|_, _, cx| login::open(cx)));
+                .action(
+                    Button::new("sign-in", common::sign_in()).on_click(|_, _, cx| login::open(cx)),
+                );
             div()
                 .px(px(metrics::GUTTER))
                 .pb(px(metrics::SECTION_GAP))
                 .child(message)
         });
         let playlists = self.playlists(window, cx);
-        let similar = ("similar", "相似的歌");
+        let similar = ("similar", text::similar_songs());
         let similar = self.songs(HomeKind::SimilarSongs, similar, window, cx);
-        let member = ("member", "会员歌曲");
+        let member = ("member", text::member_songs());
         let member = is_member
             .then(|| self.songs(HomeKind::MemberSongs, member, window, cx))
             .flatten();
         let releases = self.releases(window, cx);
         let charts = self.charts(window, cx);
-        let style = ("style", "风格推荐");
+        let style = ("style", text::style_songs());
         let style = self.songs(HomeKind::StyleSongs, style, window, cx);
         let podcasts = self.podcasts(window, cx);
         page.children(sign_in)

@@ -32,6 +32,7 @@ use crate::dialogs;
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::account::{self, Act};
+use crate::text::common;
 use crate::things::song_actions;
 use crate::things::song_marks;
 use crate::things::song_rows::Group;
@@ -344,21 +345,21 @@ impl Spines {
         let small =
             |id: &'static str, icon| IconButton::new(id, icon).size(px(28.)).icon_size(px(15.));
         let (heart, tip) = if liked {
-            (IconName::HeartFilled, "取消喜欢")
+            (IconName::HeartFilled, common::unlike())
         } else {
-            (IconName::Heart, "喜欢")
+            (IconName::Heart, common::like())
         };
         let like = small("spine-like", heart)
             .tooltip(tip)
             .when(liked, |button| button.color(theme.accent))
             .on_click(move |_, _, cx| song_actions::like(id, !liked, cx));
         let keep = small("spine-keep", IconName::ListPlus)
-            .tooltip("收藏到歌单")
+            .tooltip(common::save_to_playlist())
             .locked(account::locked(Act::Keep, cx))
             .on_click(move |_, _, cx| dialogs::collect(vec![id], cx));
         let more = DropdownMenu::new(
             "spine-more",
-            small("spine-more-button", IconName::Ellipsis).tooltip("更多"),
+            small("spine-more-button", IconName::Ellipsis).tooltip(common::more()),
             move |_, cx| match &menu {
                 Some(group) => group.menu(at, cx),
                 None => Menu::new(),

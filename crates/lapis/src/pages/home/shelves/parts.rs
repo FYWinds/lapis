@@ -21,6 +21,7 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::Start;
+use crate::text::common;
 use crate::things;
 use crate::things::Kind;
 use crate::things::Thing;
@@ -261,7 +262,7 @@ pub(super) fn preview(
         (Some(whole), _) => Some(whole.entries.len()),
         (None, count) => count.map(|count| count as usize),
     };
-    let note = count.map_or_else(String::new, |count| format!("{} 首", thousands(count)));
+    let note = count.map_or_else(String::new, |count| common::songs(thousands(count)));
     cards::with_songs(Thing::from(playlist), note, songs, window, cx)
         .waiting(waits)
         .into_any_element()
@@ -439,9 +440,9 @@ pub(super) fn resume_card(
         What::Episode(episode) => episode.clone(),
         What::List { thing, .. } => {
             let what = match thing.kind {
-                Kind::Album(_) => "专辑",
-                Kind::Chart(_) => "榜单",
-                _ => "歌单",
+                Kind::Album(_) => common::album(),
+                Kind::Chart(_) => common::chart(),
+                _ => common::playlist(),
             };
             return cards::of(thing.clone(), shape, width, window, cx)
                 .details(format!("{what} · {}", calendar.ago(left.at)))
@@ -457,7 +458,7 @@ pub(super) fn resume_card(
     let opened = episode.clone();
     let card = Card::new(("left-episode", id.0), shape, width, episode.title.clone())
         .cover(cover)
-        .details(format!("播客 · {}", left.short()))
+        .details(format!("{} · {}", common::podcast(), left.short()))
         .playing(left.playing(cx))
         .on_open(move |_, _, cx| episodes::open(&opened, cx))
         .on_play(play)

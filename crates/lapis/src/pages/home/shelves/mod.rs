@@ -35,6 +35,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, home_shelves as text};
 use crate::things::cards;
 use crate::things::song_marks;
 use crate::things::{self, Kind, Thing};
@@ -54,14 +55,14 @@ pub fn icon(shelf: HomeShelf) -> IconName {
 
 pub fn name(shelf: HomeShelf) -> &'static str {
     match shelf {
-        HomeShelf::Resume => "继续听",
-        HomeShelf::Playlists => "推荐歌单",
-        HomeShelf::SimilarSongs => "从一首歌开始",
-        HomeShelf::Charts => "榜单",
-        HomeShelf::NewReleases => "新歌新专辑",
-        HomeShelf::SimilarArtists => "从一位歌手开始",
-        HomeShelf::Categories => "按分类逛",
-        HomeShelf::Podcasts => "播客",
+        HomeShelf::Resume => text::resume(),
+        HomeShelf::Playlists => text::playlists(),
+        HomeShelf::SimilarSongs => text::from_song(),
+        HomeShelf::Charts => text::charts(),
+        HomeShelf::NewReleases => text::new_releases(),
+        HomeShelf::SimilarArtists => text::from_artist(),
+        HomeShelf::Categories => text::categories(),
+        HomeShelf::Podcasts => text::podcasts(),
     }
 }
 
@@ -215,12 +216,12 @@ impl Shelves {
 
     fn hide(shelf: HomeShelf, cx: &mut App) {
         Self::show(shelf, false, cx);
-        let said = format!("已隐藏「{}」", name(shelf));
+        let said = text::hidden(name(shelf));
         toast(
             cx,
             Toast::new(said)
                 .icon(IconName::EyeOff)
-                .action("撤销", move |_, cx| Self::show(shelf, true, cx)),
+                .action(common::undo(), move |_, cx| Self::show(shelf, true, cx)),
         );
     }
 
@@ -240,7 +241,7 @@ impl Shelves {
             HomeShelf::SimilarSongs if self.seeds(cx).len() > 1 => None,
             HomeShelf::SimilarSongs => Some(HomeKind::SimilarSongs),
             _ if self.artists(cx).len() > 1 => None,
-            _ => return toast(cx, Toast::new("没有更多了")),
+            _ => return toast(cx, Toast::new(common::no_more())),
         };
         if let Some(kind) = kind {
             self.data.update(cx, |data, cx| data.renew(kind, cx));
@@ -308,7 +309,7 @@ impl Shelves {
             section.quiet_tool(
                 small("row-renew", IconName::RefreshCw)
                     .icon_size(px(14.))
-                    .tooltip("换一批")
+                    .tooltip(common::another_batch())
                     .on_click(cx.listener(move |this, _, _, cx| this.renew(shelf, cx))),
             )
         } else {
@@ -327,39 +328,39 @@ impl Shelves {
                 let renew = act(|this, shelf, cx| this.renew(shelf, cx));
                 menu = menu
                     .item(
-                        MenuItem::new("换一批")
+                        MenuItem::new(common::another_batch())
                             .icon(IconName::RefreshCw)
                             .on_select(renew),
                     )
                     .separator();
             }
             menu.item(
-                MenuItem::new("上移")
+                MenuItem::new(text::move_up())
                     .icon(IconName::ArrowUp)
                     .disabled(first)
                     .on_select(act(|this, shelf, cx| this.step(shelf, -1, cx))),
             )
             .item(
-                MenuItem::new("下移")
+                MenuItem::new(text::move_down())
                     .icon(IconName::ArrowDown)
                     .disabled(last)
                     .on_select(act(|this, shelf, cx| this.step(shelf, 1, cx))),
             )
             .separator()
             .item(
-                MenuItem::new("隐藏这一排")
+                MenuItem::new(text::hide())
                     .icon(IconName::EyeOff)
                     .on_select(move |_, cx| Self::hide(shelf, cx)),
             )
             .item(
-                MenuItem::new("调整货架")
+                MenuItem::new(text::arrange())
                     .icon(IconName::Sliders)
                     .on_select(|_, cx| Self::arrange(cx)),
             )
         };
         section.reached(is_open).quiet_tool(DropdownMenu::new(
             menu_id,
-            small("row-more", IconName::Ellipsis).tooltip("这一排"),
+            small("row-more", IconName::Ellipsis).tooltip(text::this_row()),
             menu,
         ))
     }
@@ -391,7 +392,7 @@ impl Shelves {
         let section = row.chips.into_iter().fold(section, Section::beside_heading);
         let section = self.tools(section, shelf, is_there, window, cx);
         Some(match row.more {
-            Some(route) => section.more("查看全部", move |_, cx| navigator::go(route, cx)),
+            Some(route) => section.more(common::see_all(), move |_, cx| navigator::go(route, cx)),
             None => section,
         })
     }
@@ -405,8 +406,8 @@ impl Shelves {
         let can_renew = shown.iter().any(|(shelf, _)| is_renewable(*shelf));
         let theme = cx.theme();
         let label = match hidden {
-            0 => "调整货架".to_owned(),
-            count => format!("调整货架 · 隐藏了 {count} 排"),
+            0 => text::arrange().to_owned(),
+            count => format!("{} · {}", text::arrange(), text::hidden_count(count)),
         };
         div()
             .pt(px(6.))
@@ -417,11 +418,11 @@ impl Shelves {
             .gap(px(8.))
             .text_color(theme.text_secondary)
             .when(shown.is_empty(), |end| {
-                end.child(div().mr(px(8.)).child("货架都隐藏了"))
+                end.child(div().mr(px(8.)).child(text::all_hidden()))
             })
             .when(can_renew, |end| {
                 end.child(
-                    Button::new("end-renew", "换一批")
+                    Button::new("end-renew", common::another_batch())
                         .icon(IconName::RefreshCw)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.scroll.to_top();
@@ -438,16 +439,16 @@ impl Shelves {
 
     fn offline(&self, cx: &mut App) -> (AnyElement, Option<Section>) {
         let data = self.data.clone();
-        let message = Message::new(IconName::WifiOff, "没有网络")
-            .text("先听下载好的和本地的，连上以后货架会回来")
+        let message = Message::new(IconName::WifiOff, common::no_network())
+            .text(text::offline_hint())
             .line()
             .action(
-                Button::new("again", "重试")
+                Button::new("again", common::retry())
                     .icon(IconName::RotateCw)
                     .on_click(move |_, _, cx| data.update(cx, |data, cx| data.retry(cx))),
             )
             .action(
-                Button::new("local", "本地音乐")
+                Button::new("local", common::local_music())
                     .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
             );
         let message = div()
@@ -485,7 +486,8 @@ impl Shelves {
                     .collect();
                 column(cards, 8.)
             });
-            Section::new("shelf-kept", "下载好的专辑").child(shelf.shape(CardShape::Row).lift(18.))
+            Section::new("shelf-kept", text::downloaded_albums())
+                .child(shelf.shape(CardShape::Row).lift(18.))
         });
         (message, kept)
     }

@@ -17,6 +17,7 @@ use crate::playing::roaming;
 use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{account, navigator};
+use crate::text::{common, home_items as text};
 use crate::things::song_rows::Group;
 use crate::things::{self, Kind, Thing};
 use crate::things::{episodes, song_marks};
@@ -48,14 +49,14 @@ impl Slot {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Daily => "每日",
-            Self::Roam => "漫游",
-            Self::Album => "专辑",
-            Self::Playlist => "歌单",
-            Self::Chart => "榜单",
-            Self::Podcast => "播客",
-            Self::Downloads => "下载",
-            Self::Local => "本地",
+            Self::Daily => text::daily(),
+            Self::Roam => text::roaming(),
+            Self::Album => common::album(),
+            Self::Playlist => common::playlist(),
+            Self::Chart => common::chart(),
+            Self::Podcast => common::podcast(),
+            Self::Downloads => text::downloads(),
+            Self::Local => text::local(),
         }
     }
 }
@@ -200,7 +201,7 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     let day = days::day();
     let count = songs.len();
     let about = facts([
-        format!("{count} 首"),
+        common::songs(count),
         total(songs.iter().map(|daily| &daily.song)),
     ]);
     let lines = songs.iter().map(|daily| song_line(&daily.song)).collect();
@@ -208,18 +209,18 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     Some(Item {
         slot: Slot::Daily,
         kind: format!("{} {}", days::date(day), days::weekday(day)).into(),
-        title: "每日推荐".into(),
+        title: common::daily().into(),
         about,
         artwork,
         seed,
         body: Body::Lines(lines),
-        label: "播放",
-        more: format!("全部 {count} 首").into(),
+        label: common::play(),
+        more: text::all_songs(count).into(),
         route: Route::Daily,
         play: Play::Group(Group::new(songs, days::source())),
         thing: Some(Thing {
             kind: Kind::Daily,
-            title: "每日推荐".into(),
+            title: common::daily().into(),
             artwork: Artwork::None,
             summary: things::Summary::Unknown,
         }),
@@ -237,14 +238,14 @@ fn roam(cx: &App) -> Item {
     let is_coming = song.is_none();
     let about = match (is_on, begun) {
         _ if is_coming => "",
-        (true, _) => "漫游到这首",
-        (_, true) => "上次停在这首",
-        _ => "从这首开始",
+        (true, _) => text::roaming_at(),
+        (_, true) => text::left_off_here(),
+        _ => text::starts_here(),
     };
     Item {
         slot: Slot::Roam,
-        kind: "一首接一首，不会停".into(),
-        title: "私人漫游".into(),
+        kind: text::endless().into(),
+        title: common::roaming().into(),
         about: LinkText::new("about").text(about),
         artwork: song
             .as_ref()
@@ -253,11 +254,11 @@ fn roam(cx: &App) -> Item {
         seed: song.as_ref().map_or(3, |song| artwork::seed(&song.album)),
         body: Body::Now(song),
         label: if begun {
-            "继续漫游"
+            text::resume_roaming()
         } else {
-            "开始漫游"
+            text::start_roaming()
         },
-        more: "进入漫游".into(),
+        more: text::open_roaming().into(),
         route: Route::Roam,
         play: Play::Roam,
         thing: None,
@@ -269,19 +270,19 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     let album = data.new_albums(cx).first()?.clone();
     let whole = near.then(|| data.album(album.id, cx));
     let (whole, waits) = looked_at(whole, cx);
-    let mut kind = "新专辑".to_owned();
+    let mut kind = text::new_album().to_owned();
     let mut about = song_marks::credits(LinkText::new("about"), &album.artists);
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
         let what = words::album_kind(whole.summary.kind.as_ref());
         kind = match what.chars().next() {
-            Some(first) if first.is_ascii() => format!("新 {what}"),
-            _ => format!("新{what}"),
+            Some(first) if first.is_ascii() => text::new_latin_kind(what),
+            _ => text::new_kind(what),
         };
         if let Some(at) = whole.summary.released_at {
             kind = format!("{kind} · {}", days::date(Calendar::now().day(at)));
         }
-        about = about.text(format!(" · {} 首", whole.songs.len()));
+        about = about.text(format!(" · {}", common::songs(whole.songs.len())));
         lines = whole
             .songs
             .iter()
@@ -300,8 +301,8 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         artwork: album.artwork.clone(),
         seed: album.id.0,
         body: body(waits, lines),
-        label: "播放",
-        more: "查看专辑".into(),
+        label: common::play(),
+        more: text::see_album().into(),
         route: Route::Album(album.id),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
@@ -345,22 +346,22 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
             about = person(about, owner).text(" · ");
         }
         about = about.text(format!(
-            "{} 首 · 播放 {} 次",
-            thousands(whole.entries.len()),
-            count(whole.summary.play_count),
+            "{} · {}",
+            common::songs(thousands(whole.entries.len())),
+            common::plays(count(whole.summary.play_count)),
         ));
         lines = whole.songs.iter().take(12).map(song_line).collect();
     }
     Some(Item {
         slot: Slot::Playlist,
-        kind: "推荐歌单".into(),
+        kind: text::suggested_playlist().into(),
         title: thing.title.clone().into(),
         about,
         artwork: thing.artwork.clone(),
         seed: id.0,
         body: body(waits, lines),
-        label: "播放",
-        more: "查看歌单".into(),
+        label: common::play(),
+        more: text::see_playlist().into(),
         route: Route::Playlist(id),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
@@ -377,9 +378,9 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
         about = about.text(format!(
-            "{} 首 · {}更新",
-            thousands(whole.entries.len()),
-            Calendar::now().ago(whole.updated_at),
+            "{} · {}",
+            common::songs(thousands(whole.entries.len())),
+            text::updated(Calendar::now().ago(whole.updated_at)),
         ));
         lines = ranked(whole)
             .take(12)
@@ -391,14 +392,14 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     }
     Some(Item {
         slot: Slot::Chart,
-        kind: format!("排行榜 · {}", chart.schedule).into(),
+        kind: format!("{} · {}", common::charts(), chart.schedule).into(),
         title: chart.title.clone().into(),
         about,
         artwork: chart.artwork.clone(),
         seed: chart.id.0,
         body: body(waits, lines),
-        label: "播放",
-        more: "查看榜单".into(),
+        label: common::play(),
+        more: text::see_chart().into(),
         route: thing.kind.route(),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
@@ -466,7 +467,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         about = about.text(format!(" · {}", length(episode.duration)));
     }
     if let Some(part) = heard {
-        about = about.text(format!(" · 听到 {}%", (part * 100.).round()));
+        about = about.text(format!(" · {}", text::heard((part * 100.).round())));
     }
     let (title, route) = (episode.title.clone(), Route::Episode(episode.id));
     let number = episode.number;
@@ -474,8 +475,11 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     Some(Item {
         slot: Slot::Podcast,
         kind: match number {
-            Some(number) => format!("播客 · 第 {number} 期").into(),
-            None => "播客".into(),
+            Some(number) => {
+                let number = common::episode_number(number);
+                format!("{} · {number}", common::podcast()).into()
+            }
+            None => common::podcast().into(),
         },
         title: title.into(),
         about,
@@ -483,11 +487,11 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         seed: id.0,
         body: body(waits, lines),
         label: if heard.is_some() {
-            "继续听"
+            text::resume_episode()
         } else {
-            "播放"
+            common::play()
         },
-        more: "节目简介".into(),
+        more: text::episode_notes().into(),
         route,
         play: Play::Episodes(episodes::Group::new(queue, thing.source())),
         thing: Some(thing),
@@ -501,17 +505,14 @@ fn downloads(data: &HomeData) -> Option<Item> {
     let first = first.or_else(|| songs().next())?;
     Some(Item {
         slot: Slot::Downloads,
-        kind: "不用联网".into(),
-        title: "下载好的歌".into(),
-        about: facts([
-            format!("{} 首", thousands(group.picks.len())),
-            total(songs()),
-        ]),
+        kind: text::no_network_needed().into(),
+        title: common::downloads().into(),
+        about: facts([common::songs(thousands(group.picks.len())), total(songs())]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
         body: Body::Lines(songs().take(12).map(song_line).collect()),
-        label: "播放",
-        more: "查看下载".into(),
+        label: common::play(),
+        more: text::see_downloads().into(),
         route: Route::Downloads,
         play: Play::Group(group.clone()),
         thing: None,
@@ -530,17 +531,17 @@ fn local(data: &HomeData, cx: &App) -> Option<Item> {
     });
     Some(Item {
         slot: Slot::Local,
-        kind: "不用联网".into(),
-        title: "本地音乐".into(),
+        kind: text::no_network_needed().into(),
+        title: common::local_music().into(),
         about: facts([
-            format!("{} 首", thousands(group.picks.len())),
-            format!("{folders} 个文件夹"),
+            common::songs(thousands(group.picks.len())),
+            text::folders(folders),
         ]),
         artwork: Artwork::File(first),
         seed: first.0,
         body: Body::Lines(lines.collect()),
-        label: "播放",
-        more: "查看本地音乐".into(),
+        label: common::play(),
+        more: text::see_local_music().into(),
         route: Route::Local,
         play: Play::Group(group.clone()),
         thing: None,

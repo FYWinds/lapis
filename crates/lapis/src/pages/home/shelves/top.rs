@@ -6,6 +6,7 @@ use gpui::{
     AnyElement, App, Context, Div, Effect, ElementId, FontWeight, SharedString, Window, div,
     prelude::*, px, radians, relative, with_effect,
 };
+use jiff::civil::{Date, Weekday};
 use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, CoverArt, Icon, IconButton, IconName,
@@ -25,6 +26,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, home_shelves as text};
 use crate::things::Thing;
 use crate::things::song_rows::Group;
 
@@ -49,13 +51,26 @@ enum Lead {
     Failed(&'static str, Route),
 }
 
+/// In fewer letters than [`days::weekday`].
+fn weekday(day: Date) -> &'static str {
+    match day.weekday() {
+        Weekday::Monday => text::monday(),
+        Weekday::Tuesday => text::tuesday(),
+        Weekday::Wednesday => text::wednesday(),
+        Weekday::Thursday => text::thursday(),
+        Weekday::Friday => text::friday(),
+        Weekday::Saturday => text::saturday(),
+        Weekday::Sunday => text::sunday(),
+    }
+}
+
 impl Shelves {
     fn lead(&self, cx: &mut App) -> Lead {
         if services(cx).network.read(cx).is_offline() {
             let group = self.data.read(cx).downloads();
-            let note = format!("{} 首", thousands(group.picks.len()));
+            let note = common::songs(thousands(group.picks.len()));
             return Lead::There {
-                title: "下载好的歌".into(),
+                title: common::downloads().into(),
                 note: note.into(),
                 route: Route::Downloads,
                 group,
@@ -69,26 +84,26 @@ impl Shelves {
                 Stand::There(songs, _) => {
                     let day = days::day();
                     let note = format!(
-                        "{} {} · {} 首",
+                        "{} {} · {}",
                         days::date(day),
-                        days::weekday(day).replacen("星期", "周", 1),
-                        songs.len()
+                        weekday(day),
+                        common::songs(songs.len())
                     );
                     let why = songs.iter().map(|it| it.reason.clone().map(Into::into));
                     let why = why.collect();
                     let songs = songs.into_iter().map(|it| Arc::new(it.song));
                     return Lead::There {
-                        title: "每日推荐".into(),
+                        title: common::daily().into(),
                         note: note.into(),
                         route: Route::Daily,
                         group: Group::new(songs, days::source()),
                         why,
                     };
                 }
-                Stand::Failed(_) => return Lead::Failed("今天的歌没能加载出来", Route::Daily),
+                Stand::Failed(_) => return Lead::Failed(text::daily_not_loaded(), Route::Daily),
                 Stand::Coming => {
                     return Lead::Coming {
-                        title: "每日推荐",
+                        title: common::daily(),
                         route: Route::Daily,
                     };
                 }
@@ -98,10 +113,10 @@ impl Shelves {
         // everybody listens to.
         let charts = self.data.update(cx, |data, cx| data.charts(cx));
         let coming = Lead::Coming {
-            title: "热歌榜",
+            title: text::hot_songs(),
             route: Route::Charts,
         };
-        let failed = Lead::Failed("热歌榜没能加载出来", Route::Charts);
+        let failed = Lead::Failed(text::hot_songs_not_loaded(), Route::Charts);
         match Stand::of(&charts, cx) {
             Stand::There(..) => {}
             Stand::Coming => return coming,
@@ -115,9 +130,10 @@ impl Shelves {
         let whole = self.data.update(cx, |data, cx| data.playlist(chart.id, cx));
         match Stand::of(&whole, cx) {
             Stand::There(whole, _) => {
-                let note = format!("{} · {} 首", chart.schedule, whole.entries.len());
+                let count = common::songs(whole.entries.len());
+                let note = format!("{} · {count}", chart.schedule);
                 let songs: Vec<_> = whole.songs.into_iter().take(LEAD).map(Arc::new).collect();
-                let why = (1..=songs.len()).map(|rank| Some(format!("第 {rank} 名").into()));
+                let why = (1..=songs.len()).map(|rank| Some(text::rank(rank).into()));
                 Lead::There {
                     title: chart.title.clone().into(),
                     note: note.into(),
@@ -140,7 +156,7 @@ impl Shelves {
                 title, note, route, ..
             } => (title.clone(), note.clone(), *route),
             Lead::Coming { title, route } => ((*title).into(), "".into(), *route),
-            Lead::Failed(_, route) => ("每日推荐".into(), "".into(), *route),
+            Lead::Failed(_, route) => (common::daily().into(), "".into(), *route),
         };
         let playing = match &lead {
             Lead::There { group, .. } => group.playing(cx),
@@ -152,8 +168,8 @@ impl Shelves {
             motion::since(since, ROUND, gpui_base::Easing::EaseInOut, window, cx)
         });
         let (icon, label) = match playing {
-            Some(true) => (IconName::PauseFilled, "暂停"),
-            _ => (IconName::PlayFilled, "播放全部"),
+            Some(true) => (IconName::PauseFilled, common::pause()),
+            _ => (IconName::PlayFilled, common::play_all()),
         };
         let spines = self.spines.clone();
         let theme = cx.theme();
@@ -205,14 +221,14 @@ impl Shelves {
             )
             .when(!narrow, |header| {
                 header.child(
-                    Button::new("lead-open", "查看列表")
+                    Button::new("lead-open", text::see_list())
                         .on_click(move |_, _, cx| navigator::go(route, cx)),
                 )
             })
             .child(div().flex_1())
             .when(!offline, |header| {
                 let again = IconButton::new("renew-all", IconName::RefreshCw)
-                    .tooltip("换一批")
+                    .tooltip(common::another_batch())
                     .disabled(!can_renew)
                     .on_click(cx.listener(|this, _, _, cx| this.renew_all(cx)));
                 let again = with_effect(
@@ -223,7 +239,7 @@ impl Shelves {
                 );
                 header.child(again).child(
                     IconButton::new("arrange", IconName::Sliders)
-                        .tooltip("调整货架")
+                        .tooltip(text::arrange())
                         .on_click(|_, _, cx| Self::arrange(cx)),
                 )
             });
@@ -243,7 +259,7 @@ impl Shelves {
             other => {
                 let (title, retry) = match other {
                     Lead::Failed(title, _) => (title, true),
-                    _ => ("还没有下载好的歌", false),
+                    _ => (text::no_downloads(), false),
                 };
                 let data = self.data.clone();
                 let icon = if retry {
@@ -254,7 +270,7 @@ impl Shelves {
                 let message = Message::new(icon, title);
                 let message = if retry {
                     message.action(
-                        Button::new("lead-retry", "重试")
+                        Button::new("lead-retry", common::retry())
                             .icon(IconName::RotateCw)
                             .on_click(move |_, _, cx| {
                                 data.update(cx, |data, cx| data.retry(cx));
@@ -296,12 +312,12 @@ impl Shelves {
             let playback = services(cx).playback.read(cx);
             let is_on = roaming::is_on(playback);
             let playing = is_on && playback.is_playing();
-            let say = match (is_on, roaming::roam(playback).has_begun()) {
-                (true, _) => "正在放",
-                (_, true) => "接着放",
-                _ => "先放",
-            };
-            let note = song.as_ref().map(|song| format!("{say}《{}》", song.title));
+            let has_begun = roaming::roam(playback).has_begun();
+            let note = song.as_ref().map(|song| match (is_on, has_begun) {
+                (true, _) => text::roaming_at(&song.title),
+                (_, true) => text::roaming_left_at(&song.title),
+                _ => text::roaming_starts_with(&song.title),
+            });
             let art = match &song {
                 Some(song) => {
                     let artwork = &song.album.artwork;
@@ -317,7 +333,7 @@ impl Shelves {
             let play = (!narrow).then(|| play.into_any_element());
             let way = Way {
                 id: "way-roam",
-                title: "私人漫游",
+                title: common::roaming(),
                 note,
                 art,
                 end: play,
@@ -339,7 +355,7 @@ impl Shelves {
         let chart = chart.as_ref();
         let note = chart
             .zip(top.first())
-            .map(|(chart, first)| format!("{}第一名《{}》", chart.title, first.title));
+            .map(|(chart, first)| text::first_place(&chart.title, &first.title));
         let shown = if narrow { 2 } else { 3 };
         let covers: Vec<_> = (0..shown)
             .map(|at| match top.get(at) {
@@ -377,7 +393,7 @@ impl Shelves {
         });
         let charts = Way {
             id: "way-charts",
-            title: "排行榜",
+            title: common::charts(),
             note,
             art: covers.into_any_element(),
             end: arrow,
@@ -399,8 +415,16 @@ impl Shelves {
                 .gap(px(12.))
                 .rounded(theme.radius_lg)
                 .bg(theme.ink(0.05))
-                .child(two("每日推荐、私人漫游", "登录后才有".into(), false, cx))
-                .child(Button::new("way-login", "登录").on_click(|_, _, cx| login::open(cx)))
+                .child(two(
+                    text::signed_out(),
+                    text::signed_out_hint().into(),
+                    false,
+                    cx,
+                ))
+                .child(
+                    Button::new("way-login", common::sign_in())
+                        .on_click(|_, _, cx| login::open(cx)),
+                )
         });
         Some(
             div()
@@ -469,7 +493,7 @@ impl Way {
         let menu = ContextMenu::new((ElementId::from(id), "menu"), way, move |_, cx| {
             Menu::new()
                 .item(
-                    MenuItem::new("打开")
+                    MenuItem::new(common::open())
                         .icon(IconName::ArrowRight)
                         .on_select(move |_, cx| navigator::go(route, cx)),
                 )

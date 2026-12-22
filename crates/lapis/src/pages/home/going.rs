@@ -13,6 +13,7 @@ use super::data::HomeData;
 use crate::data::charts;
 use crate::services::services;
 use crate::shell::route::Route;
+use crate::text::home as text;
 use crate::things::episodes;
 use crate::things::{self, Kind, Summary, Thing};
 
@@ -116,10 +117,10 @@ impl Left {
     /// Where it was left, in few words.
     pub fn short(&self) -> String {
         match &self.what {
-            What::List { number, .. } => format!("第 {number} 首"),
+            What::List { number, .. } => text::left_at(number),
             What::Episode(episode) => {
                 let rest = episode.duration.saturating_sub(self.moment);
-                format!("还剩 {}", length(rest))
+                text::time_left(length(rest))
             }
         }
     }
@@ -127,13 +128,13 @@ impl Left {
     /// The same in a line of its own.
     pub fn note(&self, cx: &App) -> String {
         match &self.what {
-            What::List { track, .. } => {
+            What::List { track, number, .. } => {
                 let song = match track {
                     Track::Song(id) => services(cx).songs.read(cx).song(*id),
                     _ => None,
                 };
                 match song {
-                    Some(song) => format!("{}《{}》", self.short(), song.title),
+                    Some(song) => text::left_at_song(number, &song.title),
                     None => self.short(),
                 }
             }
