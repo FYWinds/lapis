@@ -17,9 +17,9 @@ use bytes::Bytes;
 use futures_core::Stream;
 use lapis_audio::{self as audio, Device, DeviceId, Host, MakeRenderer, OutputError};
 use lapis_model::{
-    Answer, AudioRequest, AudioStream, DislikeReason, Download, Error, ErrorKind, Media,
-    MediaRequest, Picks, PlayReport, Playback, PlaylistId, Purpose, Quality, Result, Roamed, Scene,
-    SongId, Track, Trial,
+    Answer, AudioRequest, AudioStream, DailySong, DislikeReason, Download, Error, ErrorKind, Media,
+    MediaRequest, MetIn, Picks, PlayReport, PlaylistId, Purpose, Quality, Recommendations,
+    Reporting, Result, Roamed, Scene, SongId, Sound, Track, Trial,
 };
 
 use crate::{cache::digest, clock::Clock};
@@ -463,7 +463,7 @@ impl Stream for Transfer {
     }
 }
 
-impl Playback for TestBackend {
+impl Sound for TestBackend {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         let song = number(request.track);
         self.change(|shop| {
@@ -519,6 +519,12 @@ impl Playback for TestBackend {
         })
     }
 
+    fn download(&self, _: Track, _: Quality) -> Answer<Download> {
+        unused()
+    }
+}
+
+impl Recommendations for TestBackend {
     fn roam(&self, like: Vec<SongId>) -> Answer<Picks> {
         let like = like.into_iter().map(|song| song.0).collect();
         self.change(|shop| shop.calls.push(Call::Roam(like)));
@@ -543,6 +549,26 @@ impl Playback for TestBackend {
         Box::pin(async { answer })
     }
 
+    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
+        self.change(|shop| shop.calls.push(Call::Undone(song.0, reason.key)));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn dislike_reasons(&self, _: SongId, _: MetIn) -> Answer<Vec<DislikeReason>> {
+        unused()
+    }
+
+    fn dislike_daily(
+        &self,
+        _: SongId,
+        _: Option<Arc<str>>,
+        _: DislikeReason,
+    ) -> Answer<Option<DailySong>> {
+        unused()
+    }
+}
+
+impl Reporting for TestBackend {
     fn report(&self, report: PlayReport) -> Answer<()> {
         let answer = self.change(|shop| {
             shop.reports.push(report);
@@ -555,22 +581,9 @@ impl Playback for TestBackend {
         })
     }
 
-    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
-        self.change(|shop| shop.calls.push(Call::Undone(song.0, reason.key)));
-        Box::pin(async { Ok(()) })
-    }
-
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()> {
         self.change(|shop| shop.counted.push(id.0));
         Box::pin(async { Ok(()) })
-    }
-
-    fn download(&self, _: Track, _: Quality) -> Answer<Download> {
-        unused()
-    }
-
-    fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        unused()
     }
 
     fn set_reporting(&self, _: bool) -> Answer<()> {

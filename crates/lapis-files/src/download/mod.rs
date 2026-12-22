@@ -17,7 +17,7 @@ use std::{
 use blocking::unblock;
 use bytes::Bytes;
 use lapis_disk::Watch;
-use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Song, Track};
+use lapis_model::{Answer, Catalog, Cloud, Error, Quality, Result, Song, Sound, Track};
 use lapis_store::{
     Database, Opened, Schema,
     settings::{FileName, Subfolders},
@@ -66,7 +66,7 @@ pub type Pictures = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
 pub struct DownloadsConfig {
     /// Has to be opened with [`SCHEMA`].
     pub database: Database,
-    pub playback: Arc<dyn Playback>,
+    pub sound: Arc<dyn Sound>,
     /// For the lyrics beside a song.
     pub catalog: Arc<dyn Catalog>,
     /// For the user's own files.

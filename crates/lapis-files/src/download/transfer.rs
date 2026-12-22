@@ -282,7 +282,7 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
     let services = &hub.config;
     let download = match &*item {
         Item::Cloud(file) => services.cloud.cloud_download(file).await?,
-        item => services.playback.download(item.track(), quality).await?,
+        item => services.sound.download(item.track(), quality).await?,
     };
     if download.media.trial.is_some() {
         let detail = "only an excerpt is offered";
@@ -359,7 +359,7 @@ async fn load(hub: &Rc<Hub>, id: JobId, media: &Media, part: &Path) -> Result<()
     let mut failures = 0;
     while done < media.size {
         let from = done;
-        let stream = hub.config.playback.audio(AudioRequest {
+        let stream = hub.config.sound.audio(AudioRequest {
             media: media.clone(),
             range: from..media.size,
             duration: media.duration.unwrap_or(duration),

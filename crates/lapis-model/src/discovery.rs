@@ -3,8 +3,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, DislikeReason, Episode, PlaylistId,
-    PlaylistSummary, Song, SongId,
+    AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Episode, PlaylistId, PlaylistSummary,
+    Song, SongId,
 };
 
 /// What the service suggests.
@@ -26,19 +26,6 @@ pub trait Discovery: Send + Sync + 'static {
     fn similar_songs(&self, song: SongId) -> Answer<Vec<Song>>;
 
     fn similar_artists(&self, artist: ArtistId) -> Answer<Vec<ArtistSummary>>;
-
-    /// What a dislike of one of today's songs can be about; the user picks one.
-    fn daily_dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>>;
-
-    /// Answers with the song that takes its place, if there is one.
-    /// [`Playback::undo_dislike`](crate::Playback::undo_dislike) takes it back.
-    /// `alg` is from the [`DailySong`].
-    fn dislike_daily(
-        &self,
-        song: SongId,
-        alg: Option<Arc<str>>,
-        reason: DislikeReason,
-    ) -> Answer<Option<DailySong>>;
 
     /// Some playlists with this tag, one of
     /// [`Library::playlist_tags`](crate::Library::playlist_tags).

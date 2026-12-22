@@ -4,8 +4,7 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use lapis_model::{
-    AudioRequest, AudioStream, Container, ErrorKind, Media, Playback, Purpose, Quality, SongId,
-    Track,
+    AudioRequest, AudioStream, Container, ErrorKind, Media, Purpose, Quality, SongId, Sound, Track,
 };
 
 use super::{
