@@ -173,6 +173,8 @@ struct State {
     trials: Arc<Trials>,
     devices: SignedIn,
     scene: Scene,
+    /// Nothing was heard on this machine before this run.
+    is_new: bool,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
     /// `None` until the development panel chooses one.
@@ -236,10 +238,20 @@ impl FakeBackend {
 
     /// Only what is asked for from now on changes.
     pub fn set_scene(&self, scene: Scene) {
-        self.state().scene = scene;
-        #[cfg(feature = "devtools")]
-        #[cfg(feature = "devtools")]
-        super::set_past(scene != Scene::Empty);
+        let mut state = self.state();
+        state.scene = scene;
+        state.is_new = scene == Scene::Empty;
+    }
+
+    /// Whether something was heard on this machine before this run.
+    #[cfg(feature = "devtools")]
+    pub fn has_past(&self) -> bool {
+        !self.state().is_new
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_past(&self, has: bool) {
+        self.state().is_new = !has;
     }
 
     #[cfg(feature = "devtools")]

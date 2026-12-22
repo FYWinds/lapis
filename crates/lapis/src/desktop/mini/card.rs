@@ -29,6 +29,7 @@ use crate::{
     keys::{self, Like, ToggleQueue},
     lyrics::{Metrics, lack_tag},
     now::{self, Now},
+    seams,
     services::services,
     transport,
 };
@@ -1191,8 +1192,7 @@ fn still(is_idle: bool, button: impl IntoElement) -> Div {
 
 impl Render for Mini {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "devtools")]
-        lapis_devtools::count_frame(window, cx);
+        seams::count_frame(window, cx);
         if (self.placement).update(cx, |placement, cx| placement.moves(IN + LATE, cx)) {
             window.request_animation_frame();
         }

@@ -3,14 +3,17 @@
 //! one, and a strip of controls beside it, which is a second window. Locked,
 //! the pointer goes through both.
 
-#[cfg(feature = "devtools")]
-pub mod dev;
 mod hover;
 mod ink;
 mod lines;
 mod place;
+#[cfg(feature = "devtools")]
+mod report;
 mod scene;
 mod tools;
+
+#[cfg(feature = "devtools")]
+pub use report::report;
 
 use std::{
     rc::Rc,
@@ -34,7 +37,7 @@ use self::{
     tools::{Key, Panel, Strip, ToolsView},
 };
 use super::window::{Drag, Edges, Guide, Handle, contains, cursor, later, size_of_rect, work_area};
-use crate::services::services;
+use crate::{seams, services::services};
 
 /// How often it is looked where the pointer is, while that matters.
 const LOOK: Duration = Duration::from_millis(60);
@@ -345,10 +348,7 @@ impl DesktopLyrics {
                         this.is_covered = false;
                         return false;
                     };
-                    #[cfg(feature = "devtools")]
-                    let is_covered = dev::is_covered() || handle.is_behind_full_screen();
-                    #[cfg(not(feature = "devtools"))]
-                    let is_covered = handle.is_behind_full_screen();
+                    let is_covered = seams::is_covered(cx) || handle.is_behind_full_screen();
                     if std::mem::replace(&mut this.is_covered, is_covered) != is_covered {
                         this.attend(cx);
                     }
@@ -753,18 +753,14 @@ async fn open_windows(
     let for_text = desk.clone();
     let text = cx.update(|cx| {
         cx.open_window(options(), move |window, cx| {
-            #[cfg(feature = "devtools")]
-            lapis_devtools::name_window("lyrics", window, cx);
+            seams::name_window("lyrics", window, cx);
             cx.new(|cx| Lines::new(&for_text, window, cx))
         })
     });
     let text = text.await?;
     let tools = cx.update(|cx| {
         cx.open_window(options(), move |window, cx| {
-            #[cfg(feature = "devtools")]
-            lapis_devtools::name_window("lyrics-tools", window, cx);
-            #[cfg(not(feature = "devtools"))]
-            let _ = window;
+            seams::name_window("lyrics-tools", window, cx);
             cx.new(|cx| ToolsView::new(&desk, cx))
         })
     });
