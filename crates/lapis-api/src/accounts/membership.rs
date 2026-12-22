@@ -14,9 +14,6 @@ use crate::{
     transport::{Reply, Request},
 };
 
-/// Nobody should wait for long to be signed in because of this.
-const PATIENCE: Duration = Duration::from_secs(5);
-
 #[derive(Deserialize)]
 struct MembershipReply {
     data: Terms,
@@ -63,8 +60,11 @@ pub fn request(user: &UserRef) -> Request {
 }
 
 /// `None` when it cannot be found out, which is no reason to fail.
-pub async fn read(answer: impl Future<Output = Result<Reply>>) -> Option<Membership> {
-    let reply = timeout(PATIENCE, answer)
+pub async fn read(
+    answer: impl Future<Output = Result<Reply>>,
+    limit: Duration,
+) -> Option<Membership> {
+    let reply = timeout(limit, answer)
         .await
         .unwrap_or_else(|_| Err(Error::new(ErrorKind::Offline, "no answer in time")))
         .and_then(Reply::accept)

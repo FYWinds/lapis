@@ -22,7 +22,7 @@ use crate::{ReportsStatus, SignerConfig, playback::ncbl::server::open as open_fi
 
 const PATH: &str = "/api/clientlog/encrypt/upload";
 /// Several rounds.
-const A_WHILE: Duration = Duration::from_millis(150);
+const A_WHILE: Duration = Duration::from_millis(300);
 
 /// A file as the service sees it.
 struct Upload {
@@ -139,6 +139,17 @@ impl Bench {
         requests.flat_map(uploads).collect()
     }
 
+    /// How many attempts there were once they have ended.
+    fn settled(&self) -> usize {
+        loop {
+            let count = self.service.count(PATH);
+            sleep(A_WHILE);
+            if self.service.count(PATH) == count {
+                return count;
+            }
+        }
+    }
+
     fn wait_for_uploads(&self, count: usize) -> Vec<Upload> {
         eventually("the upload", || self.service.count(PATH) >= count);
         // Nothing more than that.
@@ -231,9 +242,8 @@ fn nothing_is_told_while_it_is_off() {
     bench.report(started(1));
     eventually("an attempt", || bench.service.count(PATH) > 0);
     block_on(bench.api.set_reporting(false)).expect("off");
-    sleep(A_WHILE);
+    let count = bench.settled();
     bench.service.usual(PATH);
-    let count = bench.service.count(PATH);
     block_on(bench.api.set_reporting(true)).expect("on again");
     bench.report(started(2));
     let files = bench.wait_for_uploads(count + 1);
@@ -291,9 +301,8 @@ fn what_was_not_sent_waits_for_the_next_run() {
     let raw = std::fs::read(bench.dir.path().join("reports.dat")).expect("the file");
     assert!(!raw.windows(4).any(|part| part == b"_plv"));
 
-    sleep(A_WHILE);
+    let count = bench.settled();
     bench.service.usual(PATH);
-    let count = bench.service.count(PATH);
     block_on(bench.api.set_reporting(true)).expect("on");
     let files = bench.wait_for_uploads(count + 1);
     let last = files.last().expect("a file");
@@ -306,9 +315,8 @@ fn reports_go_out_as_those_of_who_listened() {
     bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
     block_on(bench.api.sign_out()).expect("signed out");
-    sleep(A_WHILE);
+    let count = bench.settled();
     bench.service.usual(PATH);
-    let count = bench.service.count(PATH);
     bench.report(started(2));
 
     let files = bench.wait_for_uploads(count + 1);
@@ -474,11 +482,9 @@ fn a_service_that_wants_no_reports_is_left_alone() {
         taken && bench.service.count(PATH) > 5
     });
     // It is welcome again: the next refusal is only the first one.
-    sleep(A_WHILE);
+    let count = bench.settled();
     bench.service.say(PATH, Say::Status(500));
-    let count = bench.service.count(PATH);
     bench.report(started(3));
-    bench.service.count(PATH);
     eventually("three attempts", || bench.service.count(PATH) == count + 3);
 }
 

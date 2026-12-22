@@ -120,7 +120,7 @@ impl Client {
             .ok_or_else(|| Error::new(ErrorKind::SignedOut, "the session is not this account's"))?;
         let request = membership::request(&account.user);
         let answer = self.call(&request);
-        account.membership = match membership::read(answer).await {
+        account.membership = match membership::read(answer, self.tuning.membership_limit).await {
             Some(membership) => membership,
             // Still a member: better the kind that was found out before.
             None if account.membership != Membership::None => {

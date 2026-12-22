@@ -29,8 +29,14 @@ use crate::signing::{SignerKind, SigningTrouble};
 const KNOWN_REVISIONS: &[u32] = &[1];
 const PLATFORM: &str = "pc";
 
-const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(3);
-const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How long a sign server may take.
+#[derive(Clone, Copy)]
+pub struct Patience {
+    /// To say what it is.
+    pub describe: Duration,
+    /// For everything else: a request waits for it.
+    pub call: Duration,
+}
 
 /// Where a sign service may be found. With none, every request goes out
 /// unsigned, which the server accepts.
@@ -103,8 +109,9 @@ impl Signer {
     pub async fn connect(
         config: &SignerConfig,
         data_dir: &Path,
+        patience: Patience,
     ) -> Result<(Self, Describe), Option<SigningTrouble>> {
-        let signer = Self::pick(config, data_dir)?;
+        let signer = Self::pick(config, data_dir, patience)?;
         let describe: Describe = match signer.ask(Op::Describe, Vec::new()).await {
             Ok(describe) => describe,
             Err(error) => {
@@ -138,7 +145,11 @@ impl Signer {
         }
     }
 
-    fn pick(config: &SignerConfig, data_dir: &Path) -> Result<Self, Option<SigningTrouble>> {
+    fn pick(
+        config: &SignerConfig,
+        data_dir: &Path,
+        patience: Patience,
+    ) -> Result<Self, Option<SigningTrouble>> {
         let bundled = bundled(data_dir);
         let candidates = config.library.iter().chain([&bundled]);
         // Anything but an absolute path would be searched for.
@@ -154,10 +165,12 @@ impl Signer {
                 .then_some(SigningTrouble::Unsuitable);
             return Err(unusable);
         };
-        Remote::new(server).map(Self::Server).map_err(|error| {
-            log::warn!("the sign server cannot be used: {error}");
-            Some(SigningTrouble::Unsuitable)
-        })
+        Remote::new(server, patience)
+            .map(Self::Server)
+            .map_err(|error| {
+                log::warn!("the sign server cannot be used: {error}");
+                Some(SigningTrouble::Unsuitable)
+            })
     }
 
     pub async fn request<T: DeserializeOwned>(
@@ -282,10 +295,11 @@ impl Module {
 pub struct Remote {
     http: reqwest::Client,
     base: Url,
+    patience: Patience,
 }
 
 impl Remote {
-    fn new(server: &SignServer) -> Result<Self, SignError> {
+    fn new(server: &SignServer, patience: Patience) -> Result<Self, SignError> {
         let mut base = Url::parse(&server.url).map_err(SignError::new)?;
         let is_private = match base.scheme() {
             "https" => true,
@@ -314,7 +328,11 @@ impl Remote {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(SignError::new)?;
-        Ok(Self { http, base })
+        Ok(Self {
+            http,
+            base,
+            patience,
+        })
     }
 
     async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
@@ -325,11 +343,11 @@ impl Remote {
             op.path()
         ));
         let request = match op {
-            Op::Describe => self.http.get(url).timeout(DESCRIBE_TIMEOUT),
+            Op::Describe => self.http.get(url).timeout(self.patience.describe),
             _ => self
                 .http
                 .post(url)
-                .timeout(CALL_TIMEOUT)
+                .timeout(self.patience.call)
                 .header(CONTENT_TYPE, "application/json")
                 .body(input),
         };
@@ -383,6 +401,10 @@ mod tests {
 
     #[test]
     fn requests_leave_the_machine_only_encrypted() {
+        let patience = Patience {
+            describe: Duration::ZERO,
+            call: Duration::ZERO,
+        };
         for (url, allowed) in [
             ("https://sign.example/base/", true),
             ("http://127.0.0.1:8787", true),
@@ -397,7 +419,7 @@ mod tests {
                 url: url.to_owned(),
                 token: "token".to_owned(),
             };
-            assert_eq!(Remote::new(&server).is_ok(), allowed, "{url}");
+            assert_eq!(Remote::new(&server, patience).is_ok(), allowed, "{url}");
         }
     }
 }

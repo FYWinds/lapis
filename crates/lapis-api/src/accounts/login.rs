@@ -228,7 +228,7 @@ impl Client {
         jar.remove(VISITOR);
         let request = membership::request(&account.user);
         let answer = self.exchange(&engine, &request, Some(&jar));
-        if let Some(membership) = membership::read(answer).await {
+        if let Some(membership) = membership::read(answer, self.tuning.membership_limit).await {
             account.membership = membership;
         }
 

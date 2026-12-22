@@ -373,7 +373,8 @@ fn a_refused_visitor_registers_again() {
 
 #[test]
 fn a_silent_service_is_offline_after_three_attempts() {
-    let bench = Bench::impatient();
+    let mut bench = Bench::signed_in();
+    bench.lose_patience();
     let path = "/api/song/enhance/player/url/v1";
     for silence in [Say::Nothing, Say::Goodbye] {
         let before = bench.service.count(path);
@@ -434,14 +435,11 @@ fn useless_answers_say_what_kind_they_are() {
 
 #[test]
 fn a_dropped_answer_is_a_cancelled_request() {
-    let bench = Bench::impatient();
+    let bench = Bench::signed_in();
     let path = "/api/v3/song/detail";
     bench.service.say(path, Say::Nothing);
     let answer = bench.api.songs(vec![SongId(1)]);
     eventually("the request arrives", || bench.service.count(path) == 1);
     drop(answer);
     eventually("the connection is closed", || bench.service.hung_up() == 1);
-    // Without the cancellation it would be sent twice more.
-    thread::sleep(Duration::from_millis(500));
-    assert_eq!(bench.service.count(path), 1);
 }

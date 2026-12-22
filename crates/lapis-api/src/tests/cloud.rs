@@ -4,7 +4,7 @@ use std::{
     fs,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -497,14 +497,15 @@ fn a_large_file_goes_there_in_parts() {
 fn parts_the_storage_has_are_not_sent_again() {
     let calls = Arc::new(AtomicUsize::new(0));
     let failing = calls.clone();
+    let others_arrived = Arc::new(AtomicBool::new(false));
+    let arrived = others_arrived.clone();
     let uploads = Uploads::start(move |request| {
         // Refuses the last part, and later has forgotten the whole upload.
         let is_third = request.path == PARTS && number(request, "partNumber") == 3;
         if is_third {
             match failing.fetch_add(1, Relaxed) {
                 0 => {
-                    // The others are to have arrived by then.
-                    std::thread::sleep(Duration::from_millis(100));
+                    eventually("the others arrive", || arrived.load(Relaxed));
                     return Say::Status(403);
                 }
                 1 => return Say::Status(404),
@@ -519,7 +520,18 @@ fn parts_the_storage_has_are_not_sent_again() {
         let parts = seen.iter().filter(|request| request.path == PARTS);
         parts.filter(|part| number(part, "partNumber") > 0).count()
     };
-    assert!(uploads.upload("a.flac", size).1.is_some());
+    let mut stream = uploads.begin("a.flac", size);
+    let mut is_refused = false;
+    while let Some(step) = block_on(stream.next()) {
+        match step {
+            Ok(UploadStep::Sent(sent)) if sent >= 2 * MIB as u64 => {
+                others_arrived.store(true, Relaxed);
+            }
+            Ok(_) => {}
+            Err(_) => is_refused = true,
+        }
+    }
+    assert!(is_refused);
     assert_eq!(parts(), 3);
 
     // Goes on with the third, hears that all is lost, and sends three again.
