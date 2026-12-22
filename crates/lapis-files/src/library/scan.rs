@@ -1,7 +1,7 @@
 //! Looking for files and reading what they say, on threads of its own.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -58,7 +58,7 @@ pub(super) struct Found {
     pub path: PathBuf,
     pub stamp: Stamp,
     /// More than one for a sheet: itself and the songs in it. `None` if the
-    /// file could not be opened.
+    /// file, or the audio of a sheet, could not be opened.
     pub contents: Option<Vec<Content>>,
 }
 
@@ -206,11 +206,13 @@ fn take(
     files.push((path, stamp));
 }
 
+pub(super) fn is_sheet(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(SHEET))
+}
+
 fn read(path: &Path) -> Option<Vec<Content>> {
-    let is_sheet = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case(SHEET));
-    let contents = if is_sheet {
+    let contents = if is_sheet(path) {
         read_sheet(path)
     } else {
         tags::read(path).map(|info| vec![Content::Song { info, cue: None }])
@@ -229,11 +231,14 @@ fn read_sheet(path: &Path) -> io::Result<Vec<Content>> {
     };
     let mut audio: HashMap<&str, Option<(Arc<Path>, FileInfo)>> = HashMap::new();
     for track in &sheet.tracks {
-        let found = audio.entry(&track.file).or_insert_with(|| {
-            let file = CueSheet::find_audio(path, &track.file)?;
-            let info = tags::read(&file).ok()?;
-            Some((file.into(), info))
-        });
+        let found = match audio.entry(&track.file) {
+            Entry::Occupied(found) => found.into_mut(),
+            Entry::Vacant(place) => {
+                let info = CueSheet::find_audio(path, &track.file)
+                    .map(|file| tags::read(&file).map(|info| (file.into(), info)));
+                place.insert(info.transpose()?)
+            }
+        };
         let Some((file, whole)) = found else {
             continue;
         };
