@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 
-use gpui::{Context, Task};
-use lapis_model::{EpisodeId, Reactions, Result, Track};
+use gpui::{App, Context, Task};
+use lapis_model::{Answer, EpisodeId, Error, Reactions, Track};
 use lapis_ui::{Toast, ToastTone, toast};
 
+use crate::switch::{self, Switch, Telling};
 use crate::{services::services, words};
 
 #[derive(Default)]
@@ -13,9 +14,7 @@ pub struct Thumbs {
     /// As the user wants them to be.
     known: HashMap<EpisodeId, Reactions>,
     asking: HashMap<EpisodeId, Task<()>>,
-    /// What the service is being told about an episode. It hears of a change
-    /// that comes meanwhile when it has answered.
-    telling: HashMap<EpisodeId, Task<()>>,
+    telling: Telling<EpisodeId>,
 }
 
 impl Thumbs {
@@ -53,16 +52,31 @@ impl Thumbs {
 
     /// Does nothing before it is known how it was.
     pub fn set(&mut self, episode: EpisodeId, liked: bool, cx: &mut Context<Self>) {
-        if self.turn(episode, liked) {
-            cx.notify();
-            if !self.telling.contains_key(&episode) {
-                self.tell(episode, liked, cx);
-            }
-        }
+        switch::set(episode, liked, self, cx);
     }
 
-    fn turn(&mut self, episode: EpisodeId, liked: bool) -> bool {
-        let Some(known) = self.known.get_mut(&episode).filter(|it| it.liked != liked) else {
+    /// Somebody else is signed in.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        *self = Self::default();
+        cx.notify();
+    }
+}
+
+impl Switch for EpisodeId {
+    type Owner = Thumbs;
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
+
+    fn telling(thumbs: &mut Thumbs) -> &mut Telling<Self> {
+        &mut thumbs.telling
+    }
+
+    fn turn(&self, liked: bool, thumbs: &mut Thumbs) -> bool {
+        let known = thumbs.known.get_mut(self);
+        let Some(known) = known.filter(|known| known.liked != liked) else {
             return false;
         };
         known.liked = liked;
@@ -74,48 +88,17 @@ impl Thumbs {
         true
     }
 
-    fn tell(&mut self, episode: EpisodeId, liked: bool, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().set_episode_liked(episode, liked);
-        let telling = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| this.told(episode, liked, answer, cx));
-        });
-        self.telling.insert(episode, telling);
+    fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
+        services(cx).backend().set_episode_liked(*self, liked)
     }
 
-    fn told(
-        &mut self,
-        episode: EpisodeId,
-        liked: bool,
-        answer: Result<()>,
-        cx: &mut Context<Self>,
-    ) {
-        let telling = self.telling.remove(&episode);
-        telling.into_iter().for_each(Task::detach);
-        let Some(wanted) = self.known.get(&episode).map(|known| known.liked) else {
-            return;
+    fn refused(&self, liked: bool, error: Error, _: &mut Thumbs, cx: &mut Context<Thumbs>) {
+        let title = if liked {
+            "没能点赞"
+        } else {
+            "没能取消点赞"
         };
-        match answer {
-            Ok(()) if wanted != liked => self.tell(episode, wanted, cx),
-            Ok(()) => {}
-            Err(error) => {
-                if wanted == liked && self.turn(episode, !liked) {
-                    cx.notify();
-                }
-                let title = if liked {
-                    "没能点赞"
-                } else {
-                    "没能取消点赞"
-                };
-                let failed = Toast::new(title).description(words::trouble(&error));
-                toast(cx, failed.tone(ToastTone::Error));
-            }
-        }
-    }
-
-    /// Somebody else is signed in.
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
-        *self = Self::default();
-        cx.notify();
+        let failed = Toast::new(title).description(words::trouble(&error));
+        toast(cx, failed.tone(ToastTone::Error));
     }
 }

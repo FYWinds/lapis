@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_base::input::Input;
-use lapis_model::{Comment, CommentId, CommentOrder, Cursor, Load, Phase, Thread};
+use lapis_model::{Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
@@ -28,6 +28,7 @@ pub use pane::{CommentsPane, Surface};
 use crate::account::{self, Act};
 use crate::route::Route;
 use crate::services::services;
+use crate::switch::{self, Switch, Telling};
 use crate::{login, navigator, network, words};
 
 /// Longer texts are folded to so many lines.
@@ -53,6 +54,7 @@ pub struct Comments {
     order: CommentOrder,
     count: u64,
     asking: [Task<()>; 2],
+    telling: Telling<(Thread, CommentId)>,
     unfolded: HashSet<CommentId>,
     popped: Option<(CommentId, Instant)>,
     /// Was just written here.
@@ -96,6 +98,7 @@ impl Comments {
             order: CommentOrder::Hot,
             count: 0,
             asking: [Task::ready(()), Task::ready(())],
+            telling: Telling::default(),
             unfolded: HashSet::new(),
             popped: None,
             fresh: None,
@@ -228,53 +231,12 @@ impl Comments {
         cx.notify();
     }
 
-    fn alter(&mut self, id: CommentId, change: impl Fn(&mut Comment)) {
-        for lane in [&mut self.hot, &mut self.latest] {
-            let items = lane.items.value_mut().into_iter().flatten();
-            items.filter(|comment| comment.id == id).for_each(&change);
-        }
-    }
-
     fn set_liked(&mut self, id: CommentId, liked: bool, cx: &mut Context<Self>) {
         let Some(thread) = self.thread else {
             return;
         };
-        let set = move |liked: bool| {
-            move |comment: &mut Comment| {
-                if comment.liked != liked {
-                    comment.liked = liked;
-                    comment.like_count = if liked {
-                        comment.like_count + 1
-                    } else {
-                        comment.like_count.saturating_sub(1)
-                    };
-                }
-            }
-        };
-        self.alter(id, set(liked));
         self.popped = Some((id, Instant::now()));
-        cx.notify();
-        let answer = services(cx).backend().set_comment_liked(thread, id, liked);
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                if let Err(error) = answer {
-                    this.alter(id, set(!liked));
-                    complain(
-                        if liked {
-                            "没能点赞"
-                        } else {
-                            "没能取消点赞"
-                        },
-                        &error,
-                        cx,
-                    );
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        switch::set(LikedComment(thread, id), liked, self, cx);
     }
 
     fn answer(&mut self, comment: &Comment, window: &mut Window, cx: &mut Context<Self>) {
@@ -884,6 +846,52 @@ enum Body {
 
 const POP: std::time::Duration = std::time::Duration::from_millis(320);
 const ENTER: std::time::Duration = std::time::Duration::from_millis(360);
+
+#[derive(Clone)]
+struct LikedComment(Thread, CommentId);
+
+impl Switch for LikedComment {
+    type Owner = Comments;
+    type Key = (Thread, CommentId);
+
+    fn key(&self) -> Self::Key {
+        (self.0, self.1)
+    }
+
+    fn telling(comments: &mut Comments) -> &mut Telling<Self::Key> {
+        &mut comments.telling
+    }
+
+    fn turn(&self, liked: bool, comments: &mut Comments) -> bool {
+        for lane in [&mut comments.hot, &mut comments.latest] {
+            let items = lane.items.value_mut().into_iter().flatten();
+            for comment in items.filter(|it| it.id == self.1 && it.liked != liked) {
+                comment.liked = liked;
+                comment.like_count = if liked {
+                    comment.like_count + 1
+                } else {
+                    comment.like_count.saturating_sub(1)
+                };
+            }
+        }
+        true
+    }
+
+    fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
+        services(cx)
+            .backend()
+            .set_comment_liked(self.0, self.1, liked)
+    }
+
+    fn refused(&self, liked: bool, error: Error, _: &mut Comments, cx: &mut Context<Comments>) {
+        let title = if liked {
+            "没能点赞"
+        } else {
+            "没能取消点赞"
+        };
+        complain(title, &error, cx);
+    }
+}
 
 fn complain(title: &'static str, error: &lapis_model::Error, cx: &mut App) {
     let failed = Toast::new(title).description(words::trouble(error));
