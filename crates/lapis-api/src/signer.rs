@@ -10,8 +10,8 @@ use std::{
 };
 
 use lapis_signer_api::{
-    ABI_VERSION, API_VERSION, Describe, ErrorBody, ErrorCode, Op, OpenKeyResponseIn,
-    OpenKeyResponseOut, SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
+    ABI_VERSION, API_VERSION, Describe, ErrorBody, ErrorCode, KeyRequestIn, KeyRequestOut, Op,
+    OpenKeyResponseIn, OpenKeyResponseOut, SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
 };
 use libloading::os::windows::{
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
@@ -173,7 +173,11 @@ impl Signer {
             })
     }
 
-    pub async fn request<T: DeserializeOwned>(
+    pub async fn key_request(&self, input: &KeyRequestIn) -> Result<KeyRequestOut, SignError> {
+        self.request(Op::KeyRequest, input).await
+    }
+
+    async fn request<T: DeserializeOwned>(
         &self,
         op: Op,
         input: &impl Serialize,
@@ -342,14 +346,14 @@ impl Remote {
             self.base.path().trim_end_matches('/'),
             op.path()
         ));
-        let request = match op {
-            Op::Describe => self.http.get(url).timeout(self.patience.describe),
-            _ => self
-                .http
+        let request = if op.takes_input() {
+            self.http
                 .post(url)
                 .timeout(self.patience.call)
                 .header(CONTENT_TYPE, "application/json")
-                .body(input),
+                .body(input)
+        } else {
+            self.http.get(url).timeout(self.patience.describe)
         };
         let response = request.send().await.map_err(unreachable)?;
         let status = response.status();

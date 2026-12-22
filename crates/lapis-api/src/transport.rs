@@ -25,7 +25,7 @@ use crate::{
     client::{Client, Engine, Tuning},
     cookies::{self, Jar},
     crypto, endpoints,
-    gate::{Health, Keys},
+    gate::Health,
     params::{Extras, Params},
     proxy::{Exit, Lines, Proxy},
     records::json::{Head, what_is_wrong, without_repetition},
@@ -500,11 +500,7 @@ impl Client {
         route: Route,
     ) -> Option<String> {
         let signing = engine.signing()?;
-        let Keys {
-            blob,
-            session,
-            spare,
-        } = {
+        let (blob, key) = {
             let mut gate = signing.gate();
             let wanted = match route {
                 Route::ByHealth => gate.health() == Health::Normal,
@@ -516,8 +512,7 @@ impl Client {
         let input = SealRequestIn {
             query: params.query(extras),
             key_blob: blob.to_string(),
-            session,
-            nosession_key: spare,
+            key,
         };
         match signing.signer.seal(&input).await {
             Ok(body) => Some(body),

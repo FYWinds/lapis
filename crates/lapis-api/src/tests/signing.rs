@@ -3,7 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use lapis_model::{Catalog, Library, SongId};
-use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op};
+use lapis_signer_api::{
+    API_VERSION, KeyRequestIn, KeyRequestOut, KeyRequestType, SealKey, SealRequestIn,
+};
 use serde_json::{Value, json};
 
 use super::{
@@ -38,11 +40,12 @@ impl PretendSigner {
             let input: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let output = match request.target.as_str() {
                 "/below/v1/describe" => json!({
-                    "api": 1, "algo_rev": 1, "platform": "pc", "appver": "3.1.44.1",
+                    "api": API_VERSION, "algo_rev": 1, "platform": "pc", "appver": "3.1.44.1",
                     "user_agent": "agent/3.1.44.1", "mconfig_key": "config",
                 }),
                 "/below/v1/key-request" => {
                     let input: KeyRequestIn = serde_json::from_value(input).expect("the contract");
+                    assert_eq!(input.appver, "3.1.44.1");
                     let known = input.key_blob.is_some();
                     serde_json::to_value(KeyRequestOut {
                         path: "/api/key".to_owned(),
@@ -61,16 +64,16 @@ impl PretendSigner {
                     json!({"key_blob": "blob"})
                 }
                 "/below/v1/seal-request" => {
-                    assert_eq!(input["key_blob"], "blob");
-                    let who = match input["session"]["id"].as_str() {
-                        Some(id) => id.to_owned(),
-                        None => {
-                            assert_eq!(input["nosession_key"].as_str().map(str::len), Some(24));
+                    let input: SealRequestIn = serde_json::from_value(input).expect("the contract");
+                    assert_eq!(input.key_blob, "blob");
+                    let who = match input.key {
+                        SealKey::Session(session) => session.id,
+                        SealKey::Spare(key) => {
+                            assert_eq!(key.len(), 24);
                             "none".to_owned()
                         }
                     };
-                    let query = input["query"].as_str().expect("a query");
-                    return Say::Bytes(format!("{who}|{query}").into_bytes());
+                    return Say::Bytes(format!("{who}|{}", input.query).into_bytes());
                 }
                 other => panic!("{other}"),
             };
@@ -402,15 +405,13 @@ fn real_backends_speak_the_contract() {
             assert!(describe.user_agent.ends_with(&describe.appver));
 
             let input = KeyRequestIn {
+                appver: describe.appver,
                 key_blob: None,
                 request_type: KeyRequestType::Active,
                 device_id: identity().device_id,
                 uid: String::new(),
             };
-            let wanted: KeyRequestOut = signer
-                .request(Op::KeyRequest, &input)
-                .await
-                .expect("a key request");
+            let wanted = signer.key_request(&input).await.expect("a key request");
             assert!(wanted.path.starts_with("/api/"));
             let names_device = |(_, value): &(String, String)| *value == input.device_id;
             assert!(wanted.params.iter().any(names_device));
@@ -419,7 +420,7 @@ fn real_backends_speak_the_contract() {
                 ctx: wanted.ctx,
                 data: json!({"made": "up"}),
             };
-            signer.open_key_response(&forged).await.expect_err("forged");
+            assert!(signer.open_key_response(&forged).await.is_err());
             wanted.path
         });
 

@@ -11,7 +11,7 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{Account, Error, ErrorKind, Membership, Result, SessionEnd, SessionEndCause};
-use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
+use lapis_signer_api::{KeyRequestIn, KeyRequestType, OpenKeyResponseIn};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
     sync::Mutex as AsyncMutex,
@@ -734,16 +734,13 @@ impl Client {
             .map(|account| account.user.id.to_string())
             .unwrap_or_default();
         let input = KeyRequestIn {
+            appver: engine.version.appver.clone(),
             key_blob,
             request_type: kind,
             device_id: engine.device.identity.device_id.clone(),
             uid,
         };
-        let wanted: KeyRequestOut = signing
-            .signer
-            .request(Op::KeyRequest, &input)
-            .await
-            .map_err(refused)?;
+        let wanted = signing.signer.key_request(&input).await.map_err(refused)?;
 
         let params = wanted
             .params
@@ -759,9 +756,6 @@ impl Client {
         }
         let reply = self.send(engine, &request).await?.accept()?;
         let data = reply.read::<KeyReply>()?.data;
-        if data.get("code").and_then(serde_json::Value::as_i64) != Some(refusal::OK) {
-            return Err(Error::new(ErrorKind::Server, "no key in the answer"));
-        }
         let opened = signing
             .signer
             .open_key_response(&OpenKeyResponseIn {
