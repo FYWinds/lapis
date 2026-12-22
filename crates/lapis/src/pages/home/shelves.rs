@@ -698,10 +698,11 @@ impl Shelves {
         section: Section,
         shelf: HomeShelf,
         is_there: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Section {
         let menu_id = ElementId::from((ElementId::from(id(shelf)), "menu"));
-        let is_open = menu_is_open(&menu_id, cx);
+        let is_open = menu_is_open(&menu_id, window, cx);
         let shown = shown(cx);
         let at = shown.iter().position(|it| *it == shelf);
         let (first, last) = (at == Some(0), at.is_none_or(|at| at + 1 == shown.len()));
@@ -811,7 +812,7 @@ impl Shelves {
         let section = chips
             .into_iter()
             .fold(section, |section, chip| section.beside_heading(chip));
-        let section = self.tools(section, shelf, is_there, cx);
+        let section = self.tools(section, shelf, is_there, window, cx);
         Some(match more {
             Some(route) => section.more("查看全部", move |_, cx| navigator::go(route, cx)),
             None => section,
