@@ -322,7 +322,7 @@ impl CollectionPage {
             it.reload::<PodcastSummary>(cx);
         });
         library.update(cx, |library, cx| library.reload(cx));
-        this.renew(cx);
+        this.look_again(false, cx);
         this
     }
 
@@ -433,7 +433,11 @@ impl CollectionPage {
     /// Something was collected or given up, here or elsewhere.
     fn renew(&mut self, cx: &mut Context<Self>) {
         let current = navigator::installed(cx).map(|it| it.read(cx).current().route);
-        self.arrange(current == Some(Route::Collection), cx);
+        self.look_again(current == Some(Route::Collection), cx);
+    }
+
+    fn look_again(&mut self, is_seen: bool, cx: &mut Context<Self>) {
+        self.arrange(is_seen, cx);
         self.fresh = TABS.map(|tab| Self::has_news(tab, cx));
         self.ask_for_news(cx);
     }
@@ -598,12 +602,20 @@ impl CollectionPage {
 
     fn new_episodes(&self, cx: &App) -> Vec<Arc<Episode>> {
         let collection = services(cx).collection.read(cx);
-        let is_new = |episode: &&Arc<Episode>| {
-            let update = collection.news(Piece::Podcast(episode.podcast.id));
-            update.is_some_and(|it| it.since.is_none_or(|since| episode.published_at > since))
+        let mut seen: HashMap<Piece, usize> = HashMap::new();
+        let mut is_new = |episode: &&Arc<Episode>| {
+            let piece = Piece::Podcast(episode.podcast.id);
+            let added = collection.news(piece).map_or(0, |it| it.added.max(1));
+            // The latest come first.
+            let place = seen.entry(piece).or_default();
+            *place += 1;
+            *place <= added as usize
         };
         let all = self.episodes.value().into_iter().flatten();
-        all.filter(is_new).take(EPISODES).cloned().collect()
+        all.filter(|it| is_new(it))
+            .take(EPISODES)
+            .cloned()
+            .collect()
     }
 
     // Changing what is seen.
@@ -650,7 +662,7 @@ impl CollectionPage {
                 this.update(cx, |this, cx| this.turn_to(TABS[index], cx));
             });
         for (index, tab) in TABS.into_iter().enumerate() {
-            if let Some(count) = Self::count(tab, cx) {
+            if let Some(count) = Self::count(tab, cx).filter(|count| *count > 0) {
                 row = row.count(index, thousands(count));
             }
             if self.fresh[index] {
