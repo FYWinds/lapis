@@ -34,6 +34,9 @@ macro_rules! icons {
 
 icons! {
     Album => "album",
+    AlignCenter => "text-align-center",
+    AlignEnd => "text-align-end",
+    AlignStart => "text-align-start",
     AppWindow => "app-window",
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
@@ -120,6 +123,7 @@ icons! {
     SkipBackFilled => "skip-back-filled",
     SkipForward => "skip-forward",
     SkipForwardFilled => "skip-forward-filled",
+    TextSize => "a-large-small",
     Sliders => "sliders-horizontal",
     Sparkles => "sparkles",
     Spinner => "spinner",
