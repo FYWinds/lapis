@@ -144,7 +144,7 @@ impl Client {
                 // The reason seems to name the artist, but nothing says that it
                 // always does. Anybody else may have been disliked before.
                 let id = artists
-                    .map(|artist| artist.id.to_string())
+                    .filter_map(|artist| Some(artist.id?.to_string()))
                     .find(|id| id == whom)
                     .ok_or_else(|| {
                         let detail = "the reason names nobody who made this song";

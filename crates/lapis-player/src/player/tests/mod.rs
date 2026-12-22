@@ -239,7 +239,7 @@ fn details(id: u64, album: u64) -> Song {
         subtitle: None,
         artists: [].into(),
         album: AlbumRef {
-            id: AlbumId(album),
+            id: AlbumId::nonzero(album),
             name: "".into(),
             artwork: Artwork::None,
         },

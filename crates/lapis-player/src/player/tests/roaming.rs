@@ -21,7 +21,7 @@ fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
                 alg: alg(id),
             };
             let artist = ArtistRef {
-                id: ArtistId(if id < 100 { id } else { 7 }),
+                id: Some(ArtistId(if id < 100 { id } else { 7 })),
                 name: "".into(),
             };
             let song = Song {
@@ -91,8 +91,8 @@ fn roaming_goes_on_without_a_gap_while_more_songs_are_asked_for() {
     assert_eq!((rig.song(), rig.roams()), (1, 1));
     assert_eq!(rig.calls()[1], Call::Media(1, Quality::ExHigh, Scene::Roam));
     assert_eq!(
-        rig.player.picked_song(SongId(3)).unwrap().artists[0].id.0,
-        3
+        rig.player.picked_song(SongId(3)).unwrap().artists[0].id,
+        Some(ArtistId(3))
     );
 
     rig.desk.allow(Duration::from_secs(2));

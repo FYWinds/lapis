@@ -43,7 +43,7 @@ pub fn covers(state: &LibraryState) -> Covers {
         if !albums.contains(&&*song.tags.album) {
             albums.push(&song.tags.album);
             let album = song.song().album;
-            found.push((album.artwork, album.id.0));
+            found.push((album.artwork.clone(), artwork::seed(&album)));
         }
     }
     covers

@@ -9,6 +9,13 @@ macro_rules! ids {
         #[serde(transparent)]
         pub struct $name(pub u64);
 
+        impl $name {
+            /// For sources that write zero when there is none.
+            pub fn nonzero(number: u64) -> Option<Self> {
+                (number != 0).then_some(Self(number))
+            }
+        }
+
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 self.0.fmt(f)
@@ -21,9 +28,7 @@ ids! {
     /// Zero for a song the catalogue does not have (an unmatched file on this
     /// machine). Then only the file tells it from others.
     SongId,
-    /// Zero when a song has no album in the catalogue (an unmatched file).
     AlbumId,
-    /// Zero for a name the catalogue does not know.
     ArtistId,
     PlaylistId,
     UserId,

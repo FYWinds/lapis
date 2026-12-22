@@ -1,8 +1,6 @@
 use std::{cmp::Ordering, path::Path, sync::Arc, time::Duration};
 
-use lapis_model::{
-    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, FileId, FileTags, Song, SongId,
-};
+use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, Song, SongId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -75,11 +73,11 @@ impl LocalSong {
             ),
             None => {
                 let artists = tags.artists.iter().map(|name| ArtistRef {
-                    id: ArtistId(0),
+                    id: None,
                     name: name.clone(),
                 });
                 let album = AlbumRef {
-                    id: AlbumId(0),
+                    id: None,
                     name: tags.album.clone(),
                     artwork: cover,
                 };

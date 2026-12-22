@@ -148,22 +148,21 @@ impl Walk {
         let songs = chart.entries.iter().map(|entry| entry.song);
         let songs: Vec<SongId> = songs.take(SONGS_ASKED).collect();
         let songs = self.get(self.api.songs(songs))?;
-        let is_new = |number: u64, known: &[u64]| number != 0 && !known.contains(&number);
         let album = songs
             .iter()
-            .map(|song| song.album.id)
-            .find(|id| is_new(id.0, &before.albums));
+            .filter_map(|song| song.album.id)
+            .find(|id| !before.albums.contains(&id.0));
         let artist = songs
             .iter()
             .flat_map(|song| song.artists.iter())
-            .map(|artist| artist.id)
-            .find(|id| is_new(id.0, &before.artists));
+            .filter_map(|artist| artist.id)
+            .find(|id| !before.artists.contains(&id.0));
         let podcasts = self.get(self.api.top_podcasts())?;
         let podcast = podcasts
             .iter()
             .filter(|podcast| podcast.fee == PodcastFee::Free)
             .map(|podcast| podcast.id)
-            .find(|id| is_new(id.0, &before.podcasts));
+            .find(|id| !before.podcasts.contains(&id.0));
         self.things = vec![
             Thing::Playlist(chart.summary.id),
             Thing::Album(album.ok_or("every album on the chart is collected")?),

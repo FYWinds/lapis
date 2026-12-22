@@ -635,10 +635,10 @@ async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
         let Item::Song(song) = item else {
             return None;
         };
-        let id = song.album.id;
-        if settings.subfolders != Subfolders::ArtistAlbum || id.0 == 0 {
+        if settings.subfolders != Subfolders::ArtistAlbum {
             return None;
         }
+        let id = song.album.id?;
         let known = hub.lists().albums.get(&id).cloned();
         let album = match known {
             Some(album) => album,

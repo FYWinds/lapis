@@ -334,8 +334,10 @@ impl Today {
         // What needs the network lends its place to what is here.
         let mut albums: Vec<_> = Vec::new();
         for song in item::downloaded(cx) {
-            if song.album.id.0 != 0 && !albums.contains(&song.album.id) {
-                albums.push(song.album.id);
+            if let Some(id) = song.album.id
+                && !albums.contains(&id)
+            {
+                albums.push(id);
             }
         }
         let mut spare = vec![Tile::Downloads];

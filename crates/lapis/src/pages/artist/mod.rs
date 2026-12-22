@@ -37,7 +37,7 @@ use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList, Sorting};
 use crate::song_rows::Group;
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, network};
+use crate::{artwork, cards, collection, navigator, network, song_marks};
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 
@@ -762,7 +762,7 @@ impl ArtistPage {
                     if song.artists.len() > 1 {
                         row
                     } else {
-                        row.artists(album_link(song))
+                        row.artists(song_marks::album(LinkText::new("album"), &song.album))
                     }
                 })
                 .collect();
@@ -1079,13 +1079,6 @@ fn hero_height(has_photo: bool, page: Pixels) -> Pixels {
 
 fn is_empty(artist: &Artist) -> bool {
     artist.song_count == 0 && artist.top_songs.is_empty()
-}
-
-fn album_link(song: &Song) -> LinkText {
-    let album = song.album.id;
-    LinkText::new("album").link(song.album.name.clone(), move |_, cx| {
-        navigator::go(Route::Album(album), cx);
-    })
 }
 
 fn pending_shelf(shape: CardShape) -> impl IntoElement {

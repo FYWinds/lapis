@@ -135,20 +135,16 @@ fn about(this: &This, menu: Menu, cx: &App) -> Menu {
                 Track::Song(id) => menu.item(keep(this, id, cx)).item(link(this, "song", id.0)),
                 _ => menu,
             };
-            let album = (song.album.id.0 != 0).then_some(Route::Album(song.album.id));
-            let artists = MenuItem::new("歌手").icon(IconName::MicVocal);
-            let artists = match &*song.artists {
-                [] => artists.disabled(true),
-                [one, ..] => {
-                    let route = (one.id.0 != 0).then_some(Route::Artist(one.id));
-                    page("歌手", IconName::MicVocal, route)
-                }
-            };
+            let artist = song.artists.first().and_then(|artist| artist.id);
             menu.item(
                 view.submenu(
                     Menu::new()
-                        .item(page("专辑", IconName::Album, album))
-                        .item(artists)
+                        .item(page(
+                            "专辑",
+                            IconName::Album,
+                            song.album.id.map(Route::Album),
+                        ))
+                        .item(page("歌手", IconName::MicVocal, artist.map(Route::Artist)))
                         .item(comments()),
                 ),
             )

@@ -283,7 +283,7 @@ pub fn tagged(tag: &str) -> Vec<PlaylistSummary> {
 
 fn album(song: &Song) -> AlbumSummary {
     AlbumSummary {
-        id: song.album.id,
+        id: song.album.id.expect("all of them have one"),
         title: song.album.name.clone(),
         artwork: song.album.artwork.clone(),
         artists: song.artists.clone(),
