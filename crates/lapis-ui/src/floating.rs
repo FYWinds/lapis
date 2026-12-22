@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Effect, Element, ElementId, EntityId,
     FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
-    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Position, RenderOnce,
-    ScrollEvent, SharedString, Size, Style, Task, Window, WindowId, canvas, deferred, div, point,
-    prelude::*, px,
+    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Position,
+    RenderOnce, ScrollEvent, SharedString, Size, Style, Task, Window, WindowId, canvas, deferred,
+    div, point, prelude::*, px,
 };
 use gpui_base::{DeferredPopover, Easing, FocusTrapElement as _, GlobalState, POPUP_PRIORITY};
 
@@ -749,6 +749,16 @@ impl RenderOnce for FloatLayer {
                         hide_tip(window, cx);
                     }
                 });
+                // What it is about may have moved or gone since, and then
+                // nobody says that the pointer has left it.
+                window.on_mouse_event(|event: &MouseMoveEvent, phase, window, cx| {
+                    let tip = cx.default_global::<Host>().tip.as_ref();
+                    let is_left =
+                        tip.is_some_and(|tip| tip.rests && !tip.anchor.contains(&event.position));
+                    if phase == DispatchPhase::Capture && is_left {
+                        hide_tip(window, cx);
+                    }
+                });
             },
         );
         let layer = div().child(watch);
@@ -777,6 +787,8 @@ struct Tip {
     clear: Bounds<Pixels>,
     text: SharedString,
     state: TipState,
+    /// There for as long as the pointer rests on the anchor.
+    rests: bool,
     /// Tells the timers of one tooltip from those of the next.
     number: usize,
 }
@@ -835,6 +847,7 @@ pub(crate) fn hover_tip(
         clear: anchor,
         text: text.clone(),
         state: TipState::Waiting(task),
+        rests: true,
         number,
     });
 }
@@ -878,6 +891,7 @@ fn show_tip(
         clear: anchor,
         text,
         state: TipState::Shown(since),
+        rests: false,
         number,
     });
     redraw(window, cx);
@@ -897,6 +911,23 @@ pub(crate) fn flash_tip(
         tip.state = TipState::Leaving(Instant::now());
     })
     .detach();
+}
+
+/// Takes back what is said about a control that has something else to say now.
+pub(crate) fn correct_tip(
+    id: &ElementId,
+    at: Bounds<Pixels>,
+    text: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let tip = cx.default_global::<Host>().tip.as_ref();
+    let is_wrong = tip.is_some_and(|tip| {
+        tip.rests && tip.owner.0 == *id && tip.owner.1 == at.origin && tip.text != *text
+    });
+    if is_wrong {
+        window.defer(cx, hide_tip);
+    }
 }
 
 pub fn hide_tip(window: &mut Window, cx: &mut App) {
