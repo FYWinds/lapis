@@ -192,11 +192,12 @@ impl Core {
             | Origin::Album(_)
             | Origin::Artist(_)
             | Origin::Podcast(_)
+            | Origin::Ranking(..)
             | Origin::Daily
             | Origin::Roam
             | Origin::Recent
             | Origin::Cloud => true,
-            Origin::Ranking(_) | Origin::Search | Origin::Local | Origin::Other => false,
+            Origin::Search | Origin::Local | Origin::Other => false,
         };
         let hearing = self.hearing.as_ref();
         let report = hearing.and_then(|hearing| hearing.report.as_ref());

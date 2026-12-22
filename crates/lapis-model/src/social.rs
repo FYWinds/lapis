@@ -62,7 +62,7 @@ pub enum Thread {
     Podcast(PodcastId),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RankingSpan {
     #[default]
     Week,
