@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Pixels, SharedString, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, Pixels, SharedString,
+    Window, div, prelude::*, px, relative,
 };
 use lapis_model::{Error, ErrorKind, Thread, UserRef};
 use lapis_ui::{
@@ -13,6 +13,7 @@ use lapis_ui::{
     motion, page_width, toast,
 };
 
+use crate::asked::{Asked, Stale};
 use crate::comments::Comments;
 use crate::route::Route;
 use crate::{artwork, login, navigator, words};
@@ -47,6 +48,20 @@ pub fn on_return<T: 'static>(
         });
     })
     .detach();
+}
+
+/// Asks for what a page is about. It has a look whenever something came of it.
+pub fn ask<P: 'static, T: Clone + Send + 'static>(
+    make: impl FnOnce(&mut Context<Asked<T>>) -> Asked<T>,
+    look: fn(&mut P, &mut Context<P>),
+    cx: &mut Context<P>,
+) -> Entity<Asked<T>> {
+    let asked = cx.new(make);
+    cx.observe(&asked, move |page, _, cx| look(page, cx))
+        .detach();
+    cx.subscribe(&asked, |_, _, Stale(error), cx| stale(error, cx))
+        .detach();
+    asked
 }
 
 /// Says that what is on screen could not be brought up to date. Without a

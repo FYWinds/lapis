@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement, Pixels,
-    Render, SharedString, Task, Window, canvas, div, prelude::*, px, relative,
+    Render, SharedString, Window, canvas, div, prelude::*, px, relative,
 };
 use lapis_model::{
-    AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, Load, Origin, Phase, Scene, Song,
+    AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, Origin, Phase, Scene, Song,
 };
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -29,9 +29,10 @@ use self::photo::{Photo, Shape};
 use super::album::{kind, year_and_kind};
 use super::common::{self, Facts};
 use super::listing::Listing;
-use super::pieces::{self, Pieces};
+use super::part::Stand;
+use super::pieces::{self, AnyPieces, Pieces};
 use crate::account::{self, Act};
-use crate::asked::or_kept;
+use crate::asked::Asked;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -150,7 +151,9 @@ struct Shown {
 
 pub struct ArtistPage {
     id: ArtistId,
-    artist: Load<Arc<Artist>>,
+    asked: Entity<Asked<Arc<Artist>>>,
+    /// What is shown of it.
+    artist: Option<Arc<Artist>>,
     hot: Option<Group>,
     songs: Entity<Pieces<Song>>,
     listing: Listing,
@@ -162,7 +165,7 @@ pub struct ArtistPage {
     shown: Option<Shown>,
     /// When other albums were chosen.
     changed: Option<Instant>,
-    similar: Load<Vec<ArtistSummary>>,
+    similar: Entity<Asked<Vec<ArtistSummary>>>,
     photo: Option<(Artwork, Entity<Photo>)>,
     tab: Tab,
     turned: Option<Instant>,
@@ -171,7 +174,6 @@ pub struct ArtistPage {
     /// The row that plays is to be shown once all songs are there.
     shows_playing: bool,
     scroll: PageScroll,
-    asking: [Task<()>; 2],
 }
 
 impl ArtistPage {
@@ -208,9 +210,18 @@ impl ArtistPage {
         }
         let mut listing = Listing::new(&scroll).searched("找歌或专辑", window, cx);
         listing.set_shown(tab == Tab::Songs, cx);
-        let mut this = Self {
+        albums.update(cx, |albums, cx| albums.more(cx));
+        let similar = cx.new(|cx| Asked::fleeting(move |it| it.similar_artists(id), cx));
+        cx.observe(&similar, |_, _, cx| cx.notify()).detach();
+        let key = move || CacheKey::artist(id);
+        Self {
             id,
-            artist: Load::default(),
+            asked: common::ask(
+                |cx| Asked::shared(key, move |it| it.artist(id), cx),
+                Self::look,
+                cx,
+            ),
+            artist: None,
             hot: None,
             songs,
             listing,
@@ -220,80 +231,40 @@ impl ArtistPage {
             choice: Choice::ALL,
             shown: None,
             changed: None,
-            similar: Load::default(),
+            similar,
             photo: None,
             tab,
             turned: None,
             tabs_at: Rc::default(),
             shows_playing: false,
             scroll,
-            asking: [Task::ready(()), Task::ready(())],
-        };
-        this.load(cx);
-        this
+        }
     }
 
     // Getting it.
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.artist.begin();
-        cx.notify();
-        let services = services(cx);
-        let profile = services.engine.profile();
-        let is_new = self.artist.value().is_none();
-        let kept = is_new.then(|| profile.cached(CacheKey::artist(self.id)));
-        let answer = services.ask(|it| it.artist(self.id));
-        let id = self.id;
-        self.asking[0] = cx.spawn(async move |this, cx| {
-            let answer = or_kept(kept, answer, |kept| {
-                let artist = kept.value;
-                let _ = this.update(cx, |this, cx| {
-                    this.show(artist, cx);
-                    this.artist.begin();
-                });
-            });
-            let answer = answer.await;
-            if let Ok(artist) = &answer {
-                drop(profile.cache(CacheKey::artist(id), artist.clone()));
-            }
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(artist) => this.show(artist, cx),
-                    Err(error) => {
-                        if error.is_gone() {
-                            this.artist.clear();
-                        } else if this.artist.value().is_some() {
-                            common::stale(&error, cx);
-                        }
-                        this.artist.finish(Err(error));
-                    }
-                }
-                cx.notify();
-            });
-        });
-        if self.albums.read(cx).items.is_empty() {
-            self.albums.update(cx, |albums, cx| albums.retry(cx));
-        }
-        if self.similar.value().is_none() {
-            self.ask_for_similar(cx);
+    /// Asks again for all that could not be had.
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.asked.update(cx, |asked, cx| asked.again(cx));
+        AnyPieces::retry(&self.albums, cx);
+        if self.similar.read(cx).load().error().is_some() {
+            self.similar.update(cx, |similar, cx| similar.again(cx));
         }
     }
 
-    fn ask_for_similar(&mut self, cx: &mut Context<Self>) {
-        self.similar.begin();
-        let answer = services(cx).ask(|it| it.similar_artists(self.id));
-        self.asking[1] = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.similar.finish(answer);
-                cx.notify();
-            });
-        });
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let before = self.artist.take();
+        self.artist = self.asked.read(cx).value().cloned();
+        if let Some(artist) = self.artist.clone()
+            && !before.is_some_and(|before| Arc::ptr_eq(&before, &artist))
+        {
+            self.show(&artist, cx);
+        }
         cx.notify();
     }
 
-    fn show(&mut self, artist: Artist, cx: &mut Context<Self>) {
-        let source = self.source(&artist);
+    fn show(&mut self, artist: &Artist, cx: &mut Context<Self>) {
+        let source = self.source(artist);
         self.hot = Some(Group::new(
             artist.top_songs.iter().cloned().map(Arc::new),
             source,
@@ -306,11 +277,9 @@ impl ArtistPage {
                 (artist.photo.clone(), photo)
             });
         }
-        self.artist = Load::ready(Arc::new(artist));
         if self.tab == Tab::Songs {
             self.want_songs(cx);
         }
-        cx.notify();
     }
 
     fn source(&self, artist: &Artist) -> Source {
@@ -329,7 +298,7 @@ impl ArtistPage {
     }
 
     fn songs_came(&mut self, cx: &mut Context<Self>) {
-        let Some(artist) = self.artist.value() else {
+        let Some(artist) = &self.artist else {
             return;
         };
         let songs = self.songs.read(cx);
@@ -829,28 +798,18 @@ impl ArtistPage {
             None
         };
 
-        let similar = match (self.similar.value(), self.similar.error()) {
-            (_, Some(_)) => {
-                let this = cx.entity();
-                let retry = move |_: &mut Window, cx: &mut App| {
-                    this.update(cx, |this, cx| this.ask_for_similar(cx));
-                };
-                let failed = common::part_failed("相似歌手没能加载出来", retry);
-                Some(Section::new("similar", "相似歌手").child(failed))
-            }
-            (None, None) => {
-                Some(Section::new("similar", "相似歌手").child(pending_shelf(CardShape::Round)))
-            }
-            (Some(similar), None) if similar.is_empty() => None,
-            (Some(similar), None) => {
-                let similar = similar.clone();
-                let shelf = Shelf::new("similar", similar.len(), move |at, width, window, cx| {
-                    cards::artist(&similar[at], width, window, cx).into_any_element()
-                });
-                let shelf = shelf.shape(CardShape::Round);
-                Some(Section::new("similar", "相似歌手").child(shelf))
-            }
-        };
+        let similar = Stand::of(&self.similar, cx).map(|similar| {
+            let count = similar.len();
+            let shelf = Shelf::new("similar", count, move |at, width, window, cx| {
+                cards::artist(&similar[at], width, window, cx).into_any_element()
+            });
+            let shelf = shelf.shape(CardShape::Round);
+            (count > 0).then(|| shelf.into_any_element())
+        });
+        let loading =
+            |_: &mut Window, _: &mut App| pending_shelf(CardShape::Round).into_any_element();
+        let title = "相似歌手";
+        let similar = similar.draw("similar", title, title, loading, window, cx);
         div().child(top).children(more_albums).children(similar)
     }
 
@@ -1125,7 +1084,7 @@ impl Page for ArtistPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let summary = this.read(cx).artist.value()?.summary.clone();
+        let summary = this.read(cx).artist.as_ref()?.summary.clone();
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let page = this.clone();
@@ -1157,7 +1116,7 @@ impl Page for ArtistPage {
 impl Render for ArtistPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("artist", self.id.0), &self.scroll);
-        let page = match self.artist.value().cloned() {
+        let page = match self.artist.clone() {
             Some(artist) => {
                 let summary = &artist.summary;
                 // Its colour is taken from the square picture, which is asked
@@ -1177,13 +1136,13 @@ impl Render for ArtistPage {
                     self.listing.frame(frame, window, cx)
                 }
             }
-            None => match self.artist.phase() {
+            None => match self.asked.read(cx).load().phase() {
                 Phase::Failed(error) => {
                     let gone = Message::new(IconName::MicVocal, "找不到这位歌手")
                         .text("这个页面可能已经不在了");
                     let this = cx.entity().downgrade();
                     let retry = move |_: &mut Window, cx: &mut App| {
-                        let _ = this.update(cx, |this, cx| this.load(cx));
+                        let _ = this.update(cx, |this, cx| this.retry(cx));
                     };
                     frame.child(common::trouble(error, gone, retry))
                 }

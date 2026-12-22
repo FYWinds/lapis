@@ -7,8 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, Render, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, Render, Window, div, prelude::*, px,
 };
 use lapis_model::{
     Artwork, ChartGroup, LastRank, Playability, Playlist, PlaylistId, PlaylistKind, SongId, Thread,
@@ -24,7 +23,7 @@ use lapis_ui::{
 use super::common;
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
-use crate::asked::{Asked, Stale};
+use crate::asked::Asked;
 use crate::comments::Comments;
 use crate::library::LibraryEvent;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
@@ -84,7 +83,8 @@ type Moves = Rc<HashMap<SongId, (u32, LastRank)>>;
 
 pub struct ChartPage {
     id: PlaylistId,
-    chart: Entity<Asked<Playlist>>,
+    asked: Entity<Asked<Arc<Playlist>>>,
+    chart: Option<Arc<Playlist>>,
     /// The list of all charts, which knows how often this one changes.
     charts: Entity<Asked<Vec<ChartGroup>>>,
     listing: Listing,
@@ -115,16 +115,12 @@ impl ChartPage {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&library, |this, _, event: &LibraryEvent, cx| {
             if matches!(event, LibraryEvent::Songs(id) if *id == this.id) {
-                this.chart.update(cx, |chart, cx| chart.again(cx));
+                this.asked.update(cx, |chart, cx| chart.again(cx));
             }
         })
         .detach();
         cx.observe(&known, |_, _, cx| cx.notify()).detach();
         let scroll = PageScroll::new();
-        let chart = cx.new(|cx| Asked::playlist(id, cx));
-        cx.observe(&chart, |this, _, cx| this.look(cx)).detach();
-        cx.subscribe(&chart, |_, _, Stale(error), cx| common::stale(error, cx))
-            .detach();
         let known = services(cx).charts.clone();
         let charts = known.update(cx, |known, cx| {
             known.note(id);
@@ -133,7 +129,8 @@ impl ChartPage {
         cx.observe(&charts, |_, _, cx| cx.notify()).detach();
         Self {
             id,
-            chart,
+            asked: common::ask(|cx| Asked::playlist(id, cx), Self::look, cx),
+            chart: None,
             charts,
             listing: Listing::new(&scroll).searched("在榜单里找", window, cx),
             moves: Moves::default(),
@@ -147,15 +144,15 @@ impl ChartPage {
         }
     }
 
-    /// What was asked for is there, or is not.
     fn look(&mut self, cx: &mut Context<Self>) {
-        if let Some(chart) = self.chart.read(cx).value().cloned() {
-            self.show(chart, cx);
+        self.chart = self.asked.read(cx).value().cloned();
+        if let Some(chart) = self.chart.clone() {
+            self.show(&chart, cx);
         }
         cx.notify();
     }
 
-    fn show(&mut self, chart: Playlist, cx: &mut Context<Self>) {
+    fn show(&mut self, chart: &Playlist, cx: &mut Context<Self>) {
         let ranked = || chart.entries.iter().zip(1..);
         let entry = |(entry, rank): (&lapis_model::TrackEntry, u32)| Entry {
             number: Some(rank),
@@ -195,7 +192,7 @@ impl ChartPage {
         let entries: Arc<[Entry]> = ranked().map(entry).collect();
         let tells = self.tells;
         self.listing
-            .show(entries, |cx| Self::spec(&chart, tells, cx), cx);
+            .show(entries, |cx| Self::spec(chart, tells, cx), cx);
         if self.which != Which::All {
             self.choose(self.which, cx);
         }
@@ -271,8 +268,8 @@ impl ChartPage {
 
     // What the header offers.
 
-    fn thing(&self, cx: &App) -> Thing {
-        let summary = self.chart.read(cx).value().map(|chart| &chart.summary);
+    fn thing(&self) -> Thing {
+        let summary = self.chart.as_ref().map(|chart| &chart.summary);
         Thing {
             kind: things::Kind::Chart(self.id),
             title: summary.map_or_else(|| "".into(), |it| it.title.clone()),
@@ -287,7 +284,7 @@ impl ChartPage {
     }
 
     fn subscribe(&self, cx: &mut Context<Self>) {
-        if let Some(chart) = self.chart.read(cx).value() {
+        if let Some(chart) = &self.chart {
             let summary = chart.summary.clone();
             dialogs::subscribe_to("榜单", summary, !self.is_subscribed(cx), cx);
         }
@@ -349,7 +346,7 @@ impl ChartPage {
             });
             header = header.action(listing::pick_button(pick));
         }
-        let thing = self.thing(cx);
+        let thing = self.thing();
         header.action(DropdownMenu::new(
             "more",
             IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
@@ -411,7 +408,7 @@ impl ChartPage {
         cx: &mut App,
     ) -> impl IntoElement + use<> {
         let sizes = place_sizes(window, cx);
-        let thing = self.thing(cx);
+        let thing = self.thing();
         let mut ranked: Vec<_> = self
             .moves
             .iter()
@@ -509,9 +506,9 @@ impl ChartPage {
                         .on_click(|_, _, cx| navigator::go(Route::Charts, cx)),
                 );
         }
-        let chart = self.chart.clone();
+        let asked = self.asked.clone();
         common::failure(error, move |_, cx| {
-            chart.update(cx, |chart, cx| chart.again(cx));
+            asked.update(cx, |asked, cx| asked.again(cx));
         })
     }
 }
@@ -556,7 +553,7 @@ impl Page for ChartPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let summary = this.read(cx).chart.read(cx).value()?.summary.clone();
+        let summary = this.read(cx).chart.as_ref()?.summary.clone();
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
@@ -572,21 +569,20 @@ impl Render for ChartPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let usage = ComponentUse::new(&META);
         let frame = PageFrame::new(("chart", self.id.0), &self.scroll);
-        let load = self.chart.read(cx).load().clone();
-        let page = match (load.value(), self.listing.songs().cloned()) {
+        let page = match (self.chart.clone(), self.listing.songs().cloned()) {
             (Some(chart), Some(songs)) => {
                 let summary = &chart.summary;
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
-                let frame = frame.tint(tint).child(self.header(chart, window, cx));
+                let frame = frame.tint(tint).child(self.header(&chart, window, cx));
                 if songs.read(cx).is_empty() {
                     frame.child(Self::nothing())
                 } else {
                     let body = self.body(&songs, window, cx);
-                    let frame = frame.child(self.tab_row(chart, cx)).child(body);
+                    let frame = frame.child(self.tab_row(&chart, cx)).child(body);
                     self.listing.frame(frame, window, cx)
                 }
             }
-            _ => match load.error() {
+            _ => match self.asked.read(cx).load().error() {
                 Some(error) => frame.child(self.failure(error)),
                 None => {
                     let sizes = place_sizes(window, cx);

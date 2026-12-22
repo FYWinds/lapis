@@ -12,7 +12,7 @@ use gpui::{
 };
 use lapis_files::JobState;
 use lapis_model::{
-    Album, AlbumId, AlbumKind, AlbumSummary, ArtistId, ArtistRef, Artwork, Load, Origin, Phase,
+    Album, AlbumId, AlbumKind, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Phase,
     Playability, Scene, Song, Thread, Track,
 };
 use lapis_player::queue::Source;
@@ -28,7 +28,7 @@ use super::artist;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
-use crate::asked::or_kept;
+use crate::asked::Asked;
 use crate::comments::Comments;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
@@ -68,7 +68,9 @@ enum Saved {
 
 pub struct AlbumPage {
     id: AlbumId,
-    album: Load<Arc<Album>>,
+    asked: Entity<Asked<Arc<Album>>>,
+    /// What is shown of it.
+    album: Option<Arc<Album>>,
     listing: Listing,
     comments: Option<Entity<Comments>>,
     tab: Tab,
@@ -78,7 +80,6 @@ pub struct AlbumPage {
     others: Vec<AlbumSummary>,
     saved: Saved,
     scroll: PageScroll,
-    asking: Task<()>,
     /// Asking about the first artist.
     about: Option<(ArtistId, [Task<()>; 2])>,
     looking: Option<Task<()>>,
@@ -149,9 +150,15 @@ impl AlbumPage {
         let following = cx.spawn(async move |this, cx| {
             while downloads.changed().await && this.update(cx, Self::look_at_files).is_ok() {}
         });
-        let mut this = Self {
+        let key = move || CacheKey::album(id);
+        Self {
             id,
-            album: Load::default(),
+            asked: common::ask(
+                |cx| Asked::shared(key, move |it| it.album(id), cx),
+                Self::look,
+                cx,
+            ),
+            album: None,
             listing: Listing::new(&scroll).searched("在专辑里找", window, cx),
             comments: None,
             tab: Tab::Songs,
@@ -160,65 +167,37 @@ impl AlbumPage {
             others: Vec::new(),
             saved: Saved::No,
             scroll,
-            asking: Task::ready(()),
             about: None,
             looking: None,
             _following: following,
-        };
-        this.load(cx);
-        this
+        }
     }
 
     // Getting it.
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.album.begin();
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let before = self.album.take();
+        self.album = self.asked.read(cx).value().cloned();
+        match self.album.clone() {
+            Some(album) => self.show(&album, before.as_ref(), cx),
+            // It is gone.
+            None => self.listing.clear(),
+        }
         cx.notify();
-        let services = services(cx);
-        let profile = services.engine.profile();
-        let kept = (self.album.value().is_none()).then(|| profile.cached(CacheKey::album(self.id)));
-        let answer = services.ask(|it| it.album(self.id));
-        let id = self.id;
-        self.asking = cx.spawn(async move |this, cx| {
-            let answer = or_kept(kept, answer, |kept| {
-                let album = kept.value;
-                let _ = this.update(cx, |this, cx| {
-                    this.show(album, cx);
-                    this.album.begin();
-                });
-            });
-            let answer = answer.await;
-            if let Ok(album) = &answer {
-                drop(profile.cache(CacheKey::album(id), album.clone()));
-            }
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(album) => this.show(album, cx),
-                    Err(error) => {
-                        if error.is_gone() {
-                            this.album.clear();
-                            this.listing.clear();
-                        } else if this.album.value().is_some() {
-                            common::stale(&error, cx);
-                        }
-                        this.album.finish(Err(error));
-                    }
-                }
-                cx.notify();
-            });
-        });
     }
 
-    fn show(&mut self, album: Album, cx: &mut Context<Self>) {
+    fn show(&mut self, album: &Arc<Album>, before: Option<&Arc<Album>>, cx: &mut Context<Self>) {
+        if before.is_some_and(|before| Arc::ptr_eq(before, album)) {
+            return;
+        }
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.add(album.songs.clone(), cx));
-        let is_same = (self.album.value())
-            .is_some_and(|before| before.songs == album.songs && before.bought == album.bought);
+        let is_same = before.is_some_and(|it| it.songs == album.songs && it.bought == album.bought);
         if !is_same {
             // Other songs may need other columns.
             self.listing.clear();
-            let hosted = |cx: &mut Context<Self>| Self::spec(&album, cx);
-            self.listing.show(entries(&album.songs), hosted, cx);
+            let spec = |cx: &mut Context<Self>| Self::spec(album, cx);
+            self.listing.show(entries(&album.songs), spec, cx);
         }
         if album.stats.is_none() && account::is_signed_in(cx) {
             // Whether it was saved can be told from everything that was.
@@ -226,9 +205,7 @@ impl AlbumPage {
             collection.update(cx, |it, cx| it.want::<AlbumSummary>(cx));
         }
         self.ask_about_artist(&album.summary.artists, cx);
-        self.album = Load::ready(Arc::new(album));
         self.look_at_files(cx);
-        cx.notify();
     }
 
     /// The picture beside the name of the first artist, and what else they
@@ -313,7 +290,7 @@ impl AlbumPage {
     }
 
     fn look_at_files(&mut self, cx: &mut Context<Self>) {
-        let Some(album) = self.album.value() else {
+        let Some(album) = &self.album else {
             return;
         };
         let downloads = services(cx).engine.downloads();
@@ -362,7 +339,7 @@ impl AlbumPage {
     }
 
     fn download(&mut self, cx: &mut Context<Self>) {
-        let Some(album) = self.album.value() else {
+        let Some(album) = &self.album else {
             return;
         };
         match self.saved {
@@ -552,7 +529,7 @@ impl AlbumPage {
 
     /// What stands before the songs of a disc.
     fn disc(&self, group: Group, cx: &App) -> AnyElement {
-        let songs = self.album.value().map_or(&[][..], |album| &album.songs);
+        let songs = self.album.as_ref().map_or(&[][..], |album| &album.songs);
         let songs = songs.get(group.row..group.row + group.count).unwrap_or(&[]);
         let plays = |song: &Song| song.access.play == Playability::Playable;
         let first = group.row + songs.iter().position(plays).unwrap_or(0);
@@ -675,7 +652,7 @@ impl Page for AlbumPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let summary = this.read(cx).album.value()?.summary.clone();
+        let summary = this.read(cx).album.as_ref()?.summary.clone();
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
@@ -693,7 +670,7 @@ impl Page for AlbumPage {
 impl Render for AlbumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("album", self.id.0), &self.scroll);
-        let album = self.album.value().cloned();
+        let album = self.album.clone();
         let page = match (album, self.listing.songs().cloned()) {
             (Some(album), Some(songs)) => {
                 let summary = &album.summary;
@@ -711,13 +688,13 @@ impl Render for AlbumPage {
                     self.listing.frame(frame, window, cx)
                 }
             }
-            _ => match self.album.phase() {
+            _ => match self.asked.read(cx).load().phase() {
                 Phase::Failed(error) => {
                     let gone =
                         Message::new(IconName::Disc, "找不到这张专辑").text("它可能已经下架了");
-                    let this = cx.entity().downgrade();
+                    let asked = self.asked.clone();
                     let retry = move |_: &mut Window, cx: &mut App| {
-                        let _ = this.update(cx, |this, cx| this.load(cx));
+                        asked.update(cx, |asked, cx| asked.again(cx));
                     };
                     frame.child(common::trouble(error, gone, retry))
                 }
