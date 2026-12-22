@@ -16,7 +16,7 @@ use lapis_store::{
     settings::{self, FadeCurve, ProxyMode},
 };
 
-use super::{Engine, Notice, library_options, lock};
+use super::{Engine, Notice, lock};
 
 const GIGABYTE: u64 = 1_000_000_000;
 
@@ -184,9 +184,6 @@ impl Engine {
         }
         if before.downloads != now.downloads {
             let settings = downloads(&now.downloads, &self.ground.music, applied.display_scale);
-            if settings.folder != download_folder(&before.downloads, &self.ground.music) {
-                self.local.set_options(library_options(&settings.folder));
-            }
             if let Some(uploads) = &*lock(&self.uploads) {
                 uploads.set_at_once(settings.at_once);
             }

@@ -49,18 +49,24 @@ pub struct Scan {
 pub struct Songs {
     all: Vec<Arc<LocalSong>>,
     unplayable: Vec<Arc<LocalSong>>,
+    away: Vec<Arc<LocalSong>>,
     albums: Arc<[Group]>,
     artists: Arc<[Group]>,
 }
 
 impl Songs {
-    /// Both in the order of their ids.
-    pub(super) fn new(all: Vec<Arc<LocalSong>>, unplayable: Vec<Arc<LocalSong>>) -> Self {
+    /// All in the order of their ids.
+    pub(super) fn new(
+        all: Vec<Arc<LocalSong>>,
+        unplayable: Vec<Arc<LocalSong>>,
+        away: Vec<Arc<LocalSong>>,
+    ) -> Self {
         Self {
             albums: albums(&all),
             artists: artists(&all),
             all,
             unplayable,
+            away,
         }
     }
 
@@ -69,8 +75,14 @@ impl Songs {
         &self.all
     }
 
+    /// What will be back with its folder, which is not there now.
+    pub fn away(&self) -> &[Arc<LocalSong>] {
+        &self.away
+    }
+
     pub fn get(&self, id: FileId) -> Option<&Arc<LocalSong>> {
-        [&self.all, &self.unplayable].into_iter().find_map(|songs| {
+        let lists = [&self.all, &self.unplayable, &self.away];
+        lists.into_iter().find_map(|songs| {
             let at = songs.binary_search_by_key(&id, |song| song.id).ok()?;
             songs.get(at)
         })

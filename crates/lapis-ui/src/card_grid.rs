@@ -1,0 +1,260 @@
+use std::panic::Location;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FontWeight, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, SharedString, Style, Window,
+    div, point, prelude::*, px, relative, size,
+};
+
+use crate::card::{DETAILS_LINE, TITLE_LINE};
+use crate::measure::text_width;
+use crate::{
+    ActiveTheme, CardShape, Columns, ComponentMeta, ComponentUse, component_meta, metrics,
+};
+
+static META: ComponentMeta = component_meta!("CardGrid");
+
+type Build = Rc<dyn Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement>;
+type Titles = Rc<dyn Fn(usize) -> SharedString>;
+
+/// Cards in columns that follow the width of the page. It is as wide as the
+/// page and begins at its margin.
+#[derive(IntoElement)]
+pub struct CardGrid {
+    shape: CardShape,
+    count: usize,
+    build: Build,
+    titles: Option<Titles>,
+    whole_rows: bool,
+    most_rows: usize,
+    usage: ComponentUse,
+}
+
+impl CardGrid {
+    /// `build` makes one of them, so wide.
+    #[track_caller]
+    pub fn new(
+        shape: CardShape,
+        count: usize,
+        build: impl Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        Self {
+            shape,
+            count,
+            build: Rc::new(build),
+            titles: None,
+            whole_rows: false,
+            most_rows: usize::MAX,
+            usage: ComponentUse::new(&META),
+        }
+    }
+
+    /// Draws only the rows in view, for when there may be hundreds. Told the
+    /// names of the cards it knows how high every row is. For cards with a
+    /// line under the name, in the page that scrolls.
+    pub fn titles(mut self, title: impl Fn(usize) -> SharedString + 'static) -> Self {
+        self.titles = Some(Rc::new(title));
+        self
+    }
+
+    /// So many rows at most, and none that is not full.
+    pub fn whole_rows(mut self, most: usize) -> Self {
+        (self.whole_rows, self.most_rows) = (true, most);
+        self
+    }
+}
+
+impl RenderOnce for CardGrid {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let columns = self.shape.columns(window, cx);
+        let mut count = self.count.min(self.most_rows.saturating_mul(columns.count));
+        if self.whole_rows {
+            count -= count % columns.count;
+        }
+        let gap = px(if self.shape == CardShape::Row {
+            8.
+        } else {
+            24.
+        });
+        let grid = div().w_full().px(px(metrics::GUTTER));
+        let grid = if let Some(titles) = self.titles {
+            let ends = window.use_keyed_state("card-rows", cx, |_, _| RowEnds::default());
+            let ends = ends.update(cx, |ends, cx| {
+                ends.of(self.shape, columns, count, gap, &titles, window, cx)
+            });
+            grid.child(TallGrid {
+                columns,
+                count,
+                gap,
+                ends,
+                build: self.build,
+            })
+        } else {
+            let cards: Vec<_> = (0..count)
+                .map(|index| (self.build)(index, columns.each, window, cx))
+                .collect();
+            grid.grid()
+                .grid_cols(columns.count as u16)
+                .gap_x(columns.gap)
+                .gap_y(gap)
+                .children(cards)
+        };
+        let shape = self.shape;
+        self.usage
+            .props(|| format!("shape={shape:?} count={count}"))
+            .tag(grid)
+    }
+}
+
+/// Where each row of a grid ends, kept until there are other cards or columns.
+#[derive(Default)]
+struct RowEnds {
+    of: Option<(Columns, Vec<SharedString>)>,
+    ends: Rc<Vec<f32>>,
+}
+
+impl RowEnds {
+    #[allow(clippy::too_many_arguments, reason = "all of it decides the heights")]
+    fn of(
+        &mut self,
+        shape: CardShape,
+        columns: Columns,
+        count: usize,
+        gap: Pixels,
+        titles: &Titles,
+        window: &Window,
+        cx: &App,
+    ) -> Rc<Vec<f32>> {
+        let same = self.of.as_ref().is_some_and(|(before, names)| {
+            *before == columns
+                && names.len() == count
+                && names
+                    .iter()
+                    .enumerate()
+                    .all(|(at, name)| *name == titles(at))
+        });
+        if same {
+            return self.ends.clone();
+        }
+        let names: Vec<_> = (0..count).map(|index| titles(index)).collect();
+        let size = cx.theme().text_body;
+        let mut end = 0.;
+        let ends = names.chunks(columns.count).map(|row| {
+            let lines = if shape == CardShape::Row
+                || row.iter().all(|name| {
+                    text_width(name.clone(), size, FontWeight::MEDIUM, window, cx) <= columns.each
+                }) {
+                1.
+            } else {
+                2.
+            };
+            let words = TITLE_LINE * lines + 2. + DETAILS_LINE;
+            end += match shape {
+                CardShape::Row => 72.,
+                _ => columns.each.as_f32() + 9. + words,
+            };
+            let row = end;
+            end += gap.as_f32();
+            row
+        });
+        self.ends = Rc::new(ends.collect());
+        self.of = Some((columns, names));
+        self.ends.clone()
+    }
+}
+
+struct TallGrid {
+    columns: Columns,
+    count: usize,
+    gap: Pixels,
+    ends: Rc<Vec<f32>>,
+    build: Build,
+}
+
+impl Element for TallGrid {
+    type RequestLayoutState = ();
+    type PrepaintState = Vec<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style {
+            flex_shrink: 0.,
+            ..Style::default()
+        };
+        style.size.width = relative(1.).into();
+        style.size.height = px(self.ends.last().copied().unwrap_or(0.)).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let mask = window.content_mask().bounds;
+        let (from, to) = (
+            (mask.top() - bounds.top()).as_f32(),
+            (mask.bottom() - bounds.top()).as_f32(),
+        );
+        let first = self.ends.partition_point(|end| *end < from);
+        let mut drawn = Vec::new();
+        for row in first..self.ends.len() {
+            let top = match row {
+                0 => 0.,
+                _ => self.ends[row - 1] + self.gap.as_f32(),
+            };
+            if top > to {
+                break;
+            }
+            for column in 0..self.columns.count {
+                let index = row * self.columns.count + column;
+                if index >= self.count {
+                    break;
+                }
+                let mut card = (self.build)(index, self.columns.each, window, cx);
+                let left = (self.columns.each + self.columns.gap) * column as f32;
+                let room = size(
+                    AvailableSpace::Definite(self.columns.each),
+                    AvailableSpace::MinContent,
+                );
+                card.layout_as_root(room, window, cx);
+                card.prepaint_at(bounds.origin + point(left, px(top)), window, cx);
+                drawn.push(card);
+            }
+        }
+        drawn
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        cards: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for card in cards {
+            card.paint(window, cx);
+        }
+    }
+}

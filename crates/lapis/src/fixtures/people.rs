@@ -4,12 +4,13 @@
 use std::sync::Arc;
 
 use lapis_model::{
-    Artwork, Person, PlaylistId, PlaylistKind, PlaylistSummary, RankedSong, RankingSpan, UserId,
-    UserProfile, UserRef,
+    Artwork, Person, PlaylistKind, PlaylistSummary, RankedSong, RankingSpan, UserId, UserProfile,
+    UserRef,
 };
 
 use super::albums::Kept;
 use super::catalogue::{self, mix, pick, picture};
+use super::home;
 
 const NAMES: [&str; 16] = [
     "慢醒",
@@ -136,7 +137,7 @@ pub fn playlists(id: UserId) -> Vec<PlaylistSummary> {
         let number = MADE + id.0 % 1_000 * 1_000 + place;
         let dice = mix(number);
         PlaylistSummary {
-            id: PlaylistId(number),
+            id: home::some_playlist(number),
             title: pick(&LISTS, dice).into(),
             artwork: picture(dice % 70),
             owner: Some(owner),

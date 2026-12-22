@@ -14,14 +14,14 @@ use std::sync::Arc;
 
 use lapis_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, BestMatch, Correction, Cursor,
-    Episode, EpisodeId, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Page, Person, PlaylistId,
-    PlaylistKind, PlaylistSummary, PodcastSummary, SearchKind, SearchOverview, SearchQuery, Song,
-    Suggestion, Suggestions, UserId, UserRef,
+    Episode, EpisodeId, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Page, Person, PlaylistKind,
+    PlaylistSummary, PodcastSummary, SearchKind, SearchOverview, SearchQuery, Song, Suggestion,
+    Suggestions, UserId, UserRef,
 };
 
 use super::albums::{self, Kept};
 use super::catalogue::{self, mix, picture};
-use super::{people, waves};
+use super::{home, people, waves};
 
 const WRONG: &str = "北到电台";
 const RIGHT: &str = "北岛电台";
@@ -145,7 +145,7 @@ fn album(dice: u64) -> AlbumSummary {
 fn playlist(words: &str, place: u64) -> PlaylistSummary {
     let dice = mix(seed(words) + place);
     PlaylistSummary {
-        id: PlaylistId(2_000_000 + place),
+        id: home::some_playlist(seed(words) % 400 + place),
         title: match place % 3 {
             0 => format!("{words}，写作业的时候"),
             1 => format!("听{words}的那个夏天，和后来没有再见过的人，一共几十首慢慢听"),

@@ -92,6 +92,23 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
     toast(cx, Toast::new(said).icon(icon));
 }
 
+/// The same with everything that is in something of this name.
+#[allow(dead_code, reason = "the pages that need it are not built yet")]
+pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
+    let blocked = |it: &Candidate| matches!(it.play, Some(Playability::Blocked(_)));
+    if list.iter().all(blocked) {
+        return toast(cx, Toast::new("这里没有能播放的歌"));
+    }
+    services(cx).engine.player().play_next(list, source);
+    let said = if waits_in_line(cx) {
+        format!("已把「{title}」加到队列")
+    } else {
+        format!("接下来播放「{title}」")
+    };
+    let icon = next_words(cx).0;
+    toast(cx, Toast::new(said).icon(icon));
+}
+
 /// Downloads songs in the quality the user has chosen, and says how that went.
 pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
     let Some(first) = songs.first() else {

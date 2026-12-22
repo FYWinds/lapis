@@ -7,6 +7,7 @@ mod albums;
 mod backend;
 mod catalogue;
 mod history;
+mod home;
 mod people;
 mod pictures;
 mod playlists;
