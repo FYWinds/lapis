@@ -28,6 +28,7 @@ use tokio::{
 use super::{member_number, named, nominal_rate};
 use crate::{
     client::Client,
+    crypto,
     transport::{describe, header},
 };
 
@@ -65,7 +66,7 @@ impl Client {
         let mut failure = refused(ErrorKind::Offline, "no host to ask");
         for (at, host) in hosts(&url).into_iter().enumerate() {
             if at > 0 {
-                sleep(self.host_pause()?).await;
+                sleep(self.host_pause()).await;
             }
             // Only refused for addresses without a host, and this one has one.
             let _ = url.set_host(Some(&host));
@@ -183,12 +184,10 @@ impl Client {
     }
 
     /// Between one and two times the shortest pause.
-    fn host_pause(&self) -> Result<Duration> {
-        let mut byte = [0];
-        getrandom::fill(&mut byte)
-            .map_err(|_| refused(ErrorKind::Storage, "the system has no random numbers"))?;
+    fn host_pause(&self) -> Duration {
+        let [byte] = crypto::random();
         let shortest = self.tuning.host_pause;
-        Ok(shortest + shortest * u32::from(byte[0]) / 255)
+        shortest + shortest * u32::from(byte) / 255
     }
 }
 

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render,
-    SharedString, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Task, Window,
+    div, prelude::*, px,
 };
 use lapis_files::JobState;
 use lapis_model::{
@@ -19,14 +19,14 @@ use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, CardShape, ComponentMeta, ComponentUse, CoverArt,
-    DropdownMenu, FindField, IconButton, IconName, InputState, Message, PageFrame, PageHeader,
-    PageScroll, ProgressRing, Section, Shelf, Tabs, Toast, TrackColumn, TrackRow, TrackTable,
-    component_meta, metrics, page_width, toast,
+    ActiveTheme, Button, CardShape, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
+    IconButton, IconName, Message, PageFrame, PageHeader, PageScroll, ProgressRing, Section, Shelf,
+    Tabs, Toast, TrackColumn, TrackRow, TrackTable, component_meta, metrics, page_width, toast,
 };
 
 use super::artist;
 use super::common::{self, Facts};
+use super::listing::{self, Listing};
 use crate::account::{self, Act};
 use crate::comments::Comments;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
@@ -68,16 +68,14 @@ enum Saved {
 pub struct AlbumPage {
     id: AlbumId,
     album: Load<Arc<Album>>,
-    songs: Option<Entity<SongList>>,
+    listing: Listing,
     comments: Option<Entity<Comments>>,
-    find: Entity<InputState>,
     tab: Tab,
     turned: Option<Instant>,
     /// The picture of the first artist.
     portrait: Option<Artwork>,
     others: Vec<AlbumSummary>,
     saved: Saved,
-    shows_playing: bool,
     scroll: PageScroll,
     asking: Task<()>,
     /// Asking about the first artist.
@@ -145,15 +143,7 @@ impl AlbumPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在专辑里找"));
-        cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
-            if let Some(songs) = &this.songs {
-                songs.update(cx, |songs, cx| songs.look_for(words, cx));
-            }
-            cx.notify();
-        })
-        .detach();
+        let scroll = PageScroll::new();
         let mut downloads = downloads;
         let following = cx.spawn(async move |this, cx| {
             while downloads.changed().await && this.update(cx, Self::look_at_files).is_ok() {}
@@ -161,16 +151,14 @@ impl AlbumPage {
         let mut this = Self {
             id,
             album: Load::default(),
-            songs: None,
+            listing: Listing::new(&scroll).searched("在专辑里找", window, cx),
             comments: None,
-            find,
             tab: Tab::Songs,
             turned: None,
             portrait: None,
             others: Vec::new(),
             saved: Saved::No,
-            shows_playing: false,
-            scroll: PageScroll::new(),
+            scroll,
             asking: Task::ready(()),
             about: None,
             looking: None,
@@ -207,7 +195,7 @@ impl AlbumPage {
                     Err(error) => {
                         if common::is_gone(&error) {
                             this.album.clear();
-                            this.songs = None;
+                            this.listing.clear();
                         } else if this.album.value().is_some() {
                             common::stale(&error, cx);
                         }
@@ -225,19 +213,10 @@ impl AlbumPage {
         let is_same = (self.album.value())
             .is_some_and(|before| before.songs == album.songs && before.bought == album.bought);
         if !is_same {
-            let words = self.find.read(cx).value();
-            let spec = self.spec(&album, cx);
-            let songs = cx.new(|cx| {
-                let entries = entries(&album.songs);
-                let mut songs = SongList::new(entries, spec, self.scroll.clone(), cx);
-                songs.look_for(words, cx);
-                songs
-            });
-            cx.observe(&songs, |_, _, cx| cx.notify()).detach();
-            if self.shows_playing {
-                songs.read(cx).show_playing(cx);
-            }
-            self.songs = Some(songs);
+            // Other songs may need other columns.
+            self.listing.clear();
+            let hosted = |cx: &mut Context<Self>| Self::spec(&album, cx);
+            self.listing.show(entries(&album.songs), hosted, cx);
         }
         if album.stats.is_none() && account::is_signed_in(cx) {
             // Whether it was saved can be told from everything that was.
@@ -284,10 +263,10 @@ impl AlbumPage {
         self.about = Some((id, [portrait, others]));
     }
 
-    fn spec(&self, album: &Album, cx: &mut Context<Self>) -> ListSpec {
+    fn spec(album: &Album, cx: &mut Context<Self>) -> ListSpec {
         let summary = &album.summary;
         let mut spec = ListSpec::new(Source {
-            origin: Origin::Album(self.id),
+            origin: Origin::Album(summary.id),
             name: summary.title.clone(),
             scene: Scene::Elsewhere,
         });
@@ -424,40 +403,14 @@ impl AlbumPage {
 
     // What the header offers.
 
-    fn is_playing(&self, cx: &App) -> bool {
-        let playback = services(cx).playback.read(cx);
-        playback.is_from(Origin::Album(self.id)) && playback.is_playing()
-    }
-
-    fn with_songs(&self, cx: &mut App, act: impl FnOnce(&SongList, &mut App)) {
-        if let Some(songs) = self.songs.clone() {
-            songs.update(cx, |songs, cx| act(songs, cx));
-        }
-    }
-
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
             return;
         }
         self.tab = tab;
         self.turned = Some(Instant::now());
-        if let Some(songs) = &self.songs {
-            songs.update(cx, |songs, cx| songs.set_shown(tab == Tab::Songs, cx));
-        }
+        self.listing.set_shown(tab == Tab::Songs, cx);
         cx.notify();
-    }
-
-    fn start_picking(&mut self, cx: &mut Context<Self>) {
-        self.turn_to(Tab::Songs, cx);
-        if let Some(songs) = &self.songs {
-            songs.update(cx, |songs, cx| {
-                if songs.is_picking() {
-                    songs.drop_picks(cx);
-                } else {
-                    songs.start_picking(cx);
-                }
-            });
-        }
     }
 
     /// `None` while nobody knows.
@@ -511,11 +464,6 @@ impl AlbumPage {
             header = header.fact(format::length(length(&album.songs)));
         }
 
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
         let kept = self.is_kept(album, cx);
         let (keep, keep_icon) = if kept == Some(true) {
             ("已收藏", IconName::Check)
@@ -523,24 +471,8 @@ impl AlbumPage {
             ("收藏", IconName::Plus)
         };
         header = header
-            .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, SongList::play_all);
-                    })),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, SongList::play_shuffled);
-                    })),
-            )
+            .action(self.listing.play_button(cx))
+            .action(self.listing.shuffle_button(cx))
             .action({
                 let album = summary.clone();
                 Button::new("keep", keep)
@@ -552,11 +484,13 @@ impl AlbumPage {
                     })
             });
         if !is_empty {
-            header = header.action(self.download_button(cx)).action(
-                IconButton::new("pick", IconName::ListChecks)
-                    .tooltip("多选")
-                    .on_click(cx.listener(|this, _, _, cx| this.start_picking(cx))),
-            );
+            let pick = cx.listener(|this, _, _, cx| {
+                this.turn_to(Tab::Songs, cx);
+                this.listing.toggle_picking(cx);
+            });
+            header = header
+                .action(self.download_button(cx))
+                .action(Listing::pick_button(pick));
         }
         let thing = Thing::from(summary);
         header.action(DropdownMenu::new(
@@ -608,8 +542,8 @@ impl AlbumPage {
         if comments > 0 {
             row = row.count(1, format::count(comments));
         }
-        if self.tab == Tab::Songs {
-            row = row.tools(FindField::new("find", &self.find));
+        if let Some(find) = self.listing.find_field() {
+            row = row.tools(find);
         }
         row
     }
@@ -620,7 +554,7 @@ impl AlbumPage {
         let songs = songs.get(group.row..group.row + group.count).unwrap_or(&[]);
         let plays = |song: &Song| song.access.play == Playability::Playable;
         let first = group.row + songs.iter().position(plays).unwrap_or(0);
-        let list = self.songs.clone();
+        let list = self.listing.songs().cloned();
         let theme = cx.theme();
         div()
             .group("disc")
@@ -742,24 +676,14 @@ impl Page for AlbumPage {
         let summary = this.read(cx).album.value()?.summary.clone();
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
-        let page = this.clone();
-        Some(Headline {
-            title: summary.title.into(),
-            cover,
-            playing: this.read(cx).is_playing(cx),
-            play: Some(Rc::new(move |_, cx| {
-                page.update(cx, |page, cx| page.with_songs(cx, SongList::play_all));
-            })),
-        })
+        let songs = this.read(cx).listing.songs().cloned();
+        Some(listing::headline(summary.title, cover, songs, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.turn_to(Tab::Songs, cx);
-            match &this.songs {
-                Some(songs) => songs.read(cx).show_playing(cx),
-                None => this.shows_playing = true,
-            }
+            this.listing.show_playing(cx);
         });
     }
 }
@@ -768,7 +692,7 @@ impl Render for AlbumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("album", self.id.0), &self.scroll);
         let album = self.album.value().cloned();
-        let page = match (album, self.songs.clone()) {
+        let page = match (album, self.listing.songs().cloned()) {
             (Some(album), Some(songs)) => {
                 let summary = &album.summary;
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
@@ -778,17 +702,11 @@ impl Render for AlbumPage {
                         .text("可能还没有发行，过几天再来看看");
                     frame.child(none)
                 } else {
-                    let mut frame = frame
+                    let frame = frame
                         .children(Self::notice(&album))
                         .child(common::section().child(self.tab_row(&album, cx)))
-                        .child(self.body(&album, songs.clone(), window, cx));
-                    if self.tab == Tab::Songs {
-                        frame = frame.guide(songs.read(cx).guide(cx));
-                    }
-                    for floating in SongList::above(&songs, window, cx) {
-                        frame = frame.above(floating);
-                    }
-                    frame
+                        .child(self.body(&album, songs, window, cx));
+                    self.listing.frame(frame, window, cx)
                 }
             }
             _ => match self.album.phase() {

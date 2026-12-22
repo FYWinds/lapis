@@ -27,13 +27,14 @@ use lapis_ui::{
 };
 
 use super::common;
+use super::listing::Listing;
 use crate::asked::{Answered, Asked};
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::copy_link;
-use crate::song_list::{Entry, ListSpec, SongList};
+use crate::song_list::{Entry, ListSpec};
 use crate::things::Thing;
 use crate::{account, artwork, cards, dialogs, people};
 
@@ -66,10 +67,8 @@ const SPANS: [(RankingSpan, &str); 2] = [
 ];
 
 struct Ranking {
-    /// The playing song is to be shown once it is there.
-    shows_playing: bool,
     songs: Entity<Asked<Vec<RankedSong>>>,
-    list: Option<Entity<SongList>>,
+    listing: Listing,
 }
 
 pub struct PersonPage {
@@ -171,21 +170,19 @@ impl PersonPage {
         }
         self.tab = tab;
         self.turned = Some(Instant::now());
-        for (span, ranking) in &self.rankings {
-            if let Some(list) = &ranking.list {
-                let is_shown = tab == Tab::Ranking && *span == self.span;
-                list.update(cx, |list, cx| list.set_shown(is_shown, cx));
-            }
-        }
-        cx.notify();
+        self.lists_changed(cx);
     }
 
     fn look_at(&mut self, span: RankingSpan, cx: &mut Context<Self>) {
         self.span = span;
-        for (its, ranking) in &self.rankings {
-            if let Some(list) = &ranking.list {
-                list.update(cx, |list, cx| list.set_shown(*its == span, cx));
-            }
+        self.lists_changed(cx);
+    }
+
+    /// Tells the lists which of them is on screen.
+    fn lists_changed(&mut self, cx: &mut Context<Self>) {
+        let shown = (self.tab == Tab::Ranking).then_some(self.span);
+        for (span, ranking) in &mut self.rankings {
+            ranking.listing.set_shown(Some(*span) == shown, cx);
         }
         cx.notify();
     }
@@ -214,9 +211,8 @@ impl PersonPage {
         self.rankings.insert(
             span,
             Ranking {
-                shows_playing: false,
                 songs,
-                list: None,
+                listing: Listing::new(&self.scroll),
             },
         );
     }
@@ -239,22 +235,23 @@ impl PersonPage {
         let songs: Vec<_> = songs.iter().map(|ranked| ranked.song.clone()).collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
-        let mut spec = ListSpec::new(Source {
-            origin: Origin::Ranking(self.id, span),
-            name: format!("{name}的听歌排行").into(),
-            scene: Scene::Elsewhere,
-        });
-        spec.columns = Rc::new(|_, _| {
-            use TrackColumn::*;
-            vec![Index, Cover, Title, Album, Like, Times]
-        });
-        spec.most_plays = most;
-        let list = cx.new(|cx| SongList::new(entries, spec, self.scroll.clone(), cx));
-        cx.observe(&list, |_, _, cx| cx.notify()).detach();
-        if std::mem::take(&mut ranking.shows_playing) {
-            list.read(cx).show_playing(cx);
-        }
-        ranking.list = Some(list);
+        let origin = Origin::Ranking(self.id, span);
+        let spec = |_: &mut Context<Self>| {
+            let mut spec = ListSpec::new(Source {
+                origin,
+                name: format!("{name}的听歌排行").into(),
+                scene: Scene::Elsewhere,
+            });
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Index, Cover, Title, Album, Like, Times]
+            });
+            spec.most_plays = most;
+            spec
+        };
+        // How often the first one was played is part of that.
+        ranking.listing.clear();
+        ranking.listing.show(entries, spec, cx);
         cx.notify();
     }
 
@@ -566,7 +563,7 @@ impl PersonPage {
                 .child(Icon::new(icon).size(px(14.)))
                 .child(words)
         });
-        let list = ranking.list.clone();
+        let list = ranking.listing.songs().cloned();
         let play = Button::new("play-ranking", "播放")
             .icon(IconName::PlayFilled)
             .small()
@@ -592,7 +589,7 @@ impl PersonPage {
             .children(seen)
             .child(div().flex_1())
             .child(play);
-        let content = match (&ranking.list, error) {
+        let content = match (ranking.listing.songs(), error) {
             (_, Some(error)) => Self::failed(&ranking.songs, error),
             (Some(_), None) if is_empty => {
                 let none = if self.span == RankingSpan::Week {
@@ -695,10 +692,7 @@ impl Page for PersonPage {
             this.look_at(span, cx);
             this.ask_for_ranking(cx);
             if let Some(ranking) = this.rankings.get_mut(&span) {
-                match &ranking.list {
-                    Some(list) => list.read(cx).show_playing(cx),
-                    None => ranking.shows_playing = true,
-                }
+                ranking.listing.show_playing(cx);
             }
         });
     }
@@ -737,19 +731,16 @@ impl Render for PersonPage {
                     Tab::Follows => self.follows(cx),
                 };
                 let follows = self.follow_count(&profile, cx);
-                let mut frame = frame
+                let frame = frame
                     .child(self.header(&profile, window, cx))
                     .child(self.tabs(Some(follows), cx))
                     .child(common::come(body, self.turned, window, cx));
-                let list = (self.rankings.get(&self.span))
-                    .filter(|_| self.tab == Tab::Ranking)
-                    .and_then(|ranking| ranking.list.clone());
-                if let Some(list) = list {
-                    for floating in SongList::above(&list, window, cx) {
-                        frame = frame.above(floating);
+                match self.rankings.get(&self.span) {
+                    Some(ranking) if self.tab == Tab::Ranking => {
+                        ranking.listing.over(frame, window, cx)
                     }
+                    _ => frame,
                 }
-                frame
             }
             None => match error {
                 Some(_) if is_gone => {

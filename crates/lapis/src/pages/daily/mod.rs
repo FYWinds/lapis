@@ -21,8 +21,9 @@ use lapis_player::queue::{Candidate, Source};
 use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
-    IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageRoom, PageScroll, Skeleton,
-    Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, toast,
+    IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageScroll, Skeleton, Toast,
+    ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, page_width,
+    toast,
 };
 
 use self::date::Number;
@@ -30,10 +31,11 @@ use crate::account::{self, Act};
 use crate::asked::Asked;
 use crate::navigator::{Headline, Page};
 use crate::pages::common;
+use crate::pages::listing::{self, Listing};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::song_list::{Entry, ListSpec, SongList};
+use crate::song_list::{Entry, ListSpec};
 use crate::{arrangement, days, dialogs, navigator, roaming, song_actions, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
@@ -48,7 +50,7 @@ pub struct DailyPage {
     daily: Entity<Asked<Vec<DailySong>>>,
     /// As they are on screen: what is exchanged is in here first.
     songs: Vec<DailySong>,
-    list: Option<Entity<SongList>>,
+    listing: Listing,
     reasons: HashMap<SongId, roaming::Reasons>,
     drawing: Task<()>,
     /// What the day was last drawn for.
@@ -84,15 +86,16 @@ impl DailyPage {
             })
             .detach();
         }
+        let scroll = PageScroll::new();
         let mut this = Self {
             day: days::day(),
             daily: cx.new(days::songs),
             songs: Vec::new(),
-            list: None,
+            listing: Listing::new(&scroll),
             reasons: HashMap::new(),
             drawing: Task::ready(()),
             drawn: None,
-            scroll: PageScroll::new(),
+            scroll,
         };
         this.follow(cx);
         this
@@ -101,7 +104,8 @@ impl DailyPage {
     fn begin(&mut self, cx: &mut Context<Self>) {
         self.day = days::day();
         self.daily = cx.new(days::songs);
-        (self.songs, self.list, self.drawn) = (Vec::new(), None, None);
+        (self.songs, self.drawn) = (Vec::new(), None);
+        self.listing.clear();
         self.follow(cx);
         cx.notify();
     }
@@ -131,15 +135,7 @@ impl DailyPage {
         let entries: Arc<[Entry]> = songs.iter().map(Self::entry).collect();
         self.songs = songs;
         self.drawn = None;
-        match &self.list {
-            Some(list) => list.update(cx, |list, cx| list.replace(entries, cx)),
-            None => {
-                let spec = Self::spec(cx);
-                let list = cx.new(|cx| SongList::new(entries, spec, self.scroll.clone(), cx));
-                cx.observe(&list, |_, _, cx| cx.notify()).detach();
-                self.list = Some(list);
-            }
-        }
+        self.listing.show(entries, Self::spec, cx);
     }
 
     fn spec(cx: &mut Context<Self>) -> ListSpec {
@@ -281,7 +277,7 @@ impl DailyPage {
         self.songs[at] = new.clone();
         self.keep(cx);
         let old = Track::Song(old.song.id);
-        if let Some(list) = &self.list {
+        if let Some(list) = self.listing.songs() {
             list.update(cx, |list, cx| list.exchange(old, Self::entry(&new), cx));
         }
         let is_from_here = services(cx).playback.read(cx).is_from(Origin::Daily);
@@ -305,7 +301,7 @@ impl DailyPage {
     fn renew(&mut self, cx: &mut Context<Self>) {
         self.keep(cx);
         let entries = self.songs.iter().map(Self::entry).collect();
-        if let Some(list) = &self.list {
+        if let Some(list) = self.listing.songs() {
             list.update(cx, |list, cx| list.renew(entries, true, cx));
         }
         cx.notify();
@@ -318,24 +314,6 @@ impl DailyPage {
     }
 
     // What the header offers.
-
-    fn with_list(&self, cx: &mut App, act: impl FnOnce(&SongList, &mut App)) {
-        if let Some(list) = self.list.clone() {
-            list.update(cx, |list, cx| act(list, cx));
-        }
-    }
-
-    fn pick(&self, cx: &mut App) {
-        if let Some(list) = self.list.clone() {
-            list.update(cx, |list, cx| {
-                if list.is_picking() {
-                    list.drop_picks(cx);
-                } else {
-                    list.start_picking(cx);
-                }
-            });
-        }
-    }
 
     fn name(&self) -> String {
         format!("{}的推荐", days::date(self.day))
@@ -366,7 +344,7 @@ impl DailyPage {
                     .icon(IconName::ListChecks)
                     .on_select(move |_, cx| {
                         let page = pick.clone();
-                        page.update(cx, |page, cx| page.pick(cx));
+                        page.update(cx, |page, cx| page.listing.toggle_picking(cx));
                     }),
             )
             .item(
@@ -498,13 +476,6 @@ impl DailyPage {
     }
 
     fn actions(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let playback = services(cx).playback.read(cx);
-        let is_playing = playback.is_from(Origin::Daily) && playback.is_playing();
-        let (label, icon) = if is_playing {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
         let (save, mark) = match self.saved(cx) {
             Some(_) => ("已存成歌单", IconName::Check),
             None => ("存成歌单", IconName::ListPlus),
@@ -512,31 +483,15 @@ impl DailyPage {
         let this = cx.entity();
         let pick = (!narrow).then(|| {
             // It is in the menu as well.
-            IconButton::new("pick", IconName::ListChecks)
-                .tooltip("多选")
-                .on_click(cx.listener(|this, _, _, cx| this.pick(cx)))
+            Listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
         });
         div()
             .pt(px(8.))
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_list(cx, SongList::play_all);
-                    })),
-            )
-            .child(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_list(cx, SongList::play_shuffled);
-                    })),
-            )
+            .child(self.listing.play_button(cx))
+            .child(self.listing.shuffle_button(cx))
             .child(
                 Button::new("save", save)
                     .icon(mark)
@@ -582,8 +537,7 @@ impl DailyPage {
 }
 
 fn narrow(window: &Window, cx: &App) -> bool {
-    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
-    page <= px(NARROW)
+    page_width(window, cx) <= px(NARROW)
 }
 
 impl Page for DailyPage {
@@ -592,29 +546,14 @@ impl Page for DailyPage {
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
-        let playback = services(cx).playback.read(cx);
-        let playing = playback.is_from(Origin::Daily) && playback.is_playing();
-        let has_songs = !this.read(cx).songs.is_empty();
-        let page = this.clone();
-        Some(Headline {
-            title: "每日推荐".into(),
-            cover: CoverArt::default(),
-            playing,
-            play: has_songs.then(|| {
-                Rc::new(move |_: &mut Window, cx: &mut App| {
-                    let page = page.clone();
-                    page.update(cx, |page, cx| page.with_list(cx, SongList::play_all));
-                }) as Rc<dyn Fn(&mut Window, &mut App)>
-            }),
-        })
+        let this = this.read(cx);
+        let songs = this.listing.songs().filter(|_| !this.songs.is_empty());
+        let cover = CoverArt::default();
+        Some(listing::headline("每日推荐", cover, songs.cloned(), cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
-        this.update(cx, |this, cx| {
-            if let Some(list) = &this.list {
-                list.read(cx).show_playing(cx);
-            }
-        });
+        this.update(cx, |this, cx| this.listing.show_playing(cx));
     }
 }
 
@@ -622,14 +561,11 @@ impl Render for DailyPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let usage = ComponentUse::new(&META);
         let mut frame = PageFrame::new("daily", &self.scroll).child(self.header(window, cx));
-        let list = self.list.clone().filter(|_| !self.songs.is_empty());
+        let list = self.listing.songs().filter(|_| !self.songs.is_empty());
         if let Some(message) = self.message(cx) {
             frame = frame.child(message);
         } else if let Some(list) = list {
-            frame = frame.guide(list.read(cx).guide(cx)).child(list.clone());
-            for floating in SongList::above(&list, window, cx) {
-                frame = frame.above(floating);
-            }
+            frame = self.listing.frame(frame.child(list.clone()), window, cx);
         } else {
             frame = frame.child(TrackTable::new(
                 "pending",

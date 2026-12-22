@@ -100,6 +100,12 @@ fn masked_digest(text: &str) -> String {
     URL_SAFE.encode(Md5::digest(masked))
 }
 
+pub fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("ProcessPrng, the source on Windows, never fails");
+    bytes
+}
+
 /// The way storages want a digest of a file.
 pub fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len() * 2);

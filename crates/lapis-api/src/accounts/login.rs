@@ -12,6 +12,7 @@ use tokio::{
 use super::{ACCOUNT, AccountReply, membership};
 use crate::{
     client::{Client, REFRESH_INTERVAL},
+    closed,
     cookies::{self, Jar, VISITOR},
     params::Params,
     records::{json::lax, pictures::picture},
@@ -80,38 +81,23 @@ impl Client {
             let detail = "the device is another one by now";
             return Err(Error::new(ErrorKind::Server, detail));
         }
-        state.attempt = Some(self.attempt(key.clone(), jar));
-        Ok(LoginCode { key, content })
-    }
-
-    fn attempt(&self, key: Arc<str>, jar: Jar) -> Attempt {
-        Attempt {
-            key,
+        state.attempt = Some(Attempt {
+            key: key.clone(),
             jar,
             next: Instant::now() + self.tuning.poll_interval,
             scanned: false,
             confirmed: None,
-        }
+        });
+        Ok(LoginCode { key, content })
     }
 
     pub async fn login_step(self: Arc<Self>, key: Arc<str>) -> Result<LoginStep> {
-        self.prepare().await?;
         // One at a time: a second question about a code that was just confirmed
         // would be told that it is used up.
         let turn = self.login.clone().lock_owned().await;
-        let (next, confirmed) = {
-            let mut state = self.state();
-            if state.attempt.as_ref().is_none_or(|known| known.key != key) {
-                let mut jar = state.saved.cookies.clone();
-                jar.end_sign_in();
-                state.attempt = Some(self.attempt(key.clone(), jar));
-            }
-            state
-                .attempt
-                .as_ref()
-                .map_or((Instant::now(), false), |attempt| {
-                    (attempt.next, attempt.confirmed.is_some())
-                })
+        let attempt = self.of_attempt(&key, |attempt| (attempt.next, attempt.confirmed.is_some()));
+        let Some((next, confirmed)) = attempt else {
+            return Ok(LoginStep::Expired);
         };
         sleep_until(next).await;
 
@@ -122,9 +108,7 @@ impl Client {
             // it may be the one that brings the confirmation. The next step
             // waits for it.
             let poll = tokio::spawn(self.clone().poll(key.clone(), turn));
-            let (turn, step) = poll
-                .await
-                .map_err(|_| Error::new(ErrorKind::Server, "the client was closed"))?;
+            let (turn, step) = poll.await.map_err(|_| closed())?;
             if let Some(step) = step? {
                 return Ok(step);
             }

@@ -17,7 +17,8 @@ pub trait Accounts: Send + Sync + 'static {
     /// wants between two questions, so it can be called in a loop.
     fn login_step(&self, code: &LoginCode) -> Answer<LoginStep>;
 
-    /// Forgets the session here, even when the service cannot be told.
+    /// Forgets the session here. The service is told if it can be reached, but
+    /// this does not wait for that.
     fn sign_out(&self) -> Answer<()>;
 
     /// Answers once the session ended without the user signing out. Ask again
