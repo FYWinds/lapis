@@ -19,4 +19,3 @@ pub use connection::Signer;
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
-pub use sound::Silence;

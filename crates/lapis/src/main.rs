@@ -223,6 +223,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
         offer_sessions(backend, cx);
+        offer_outputs(backend, cx);
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
@@ -253,7 +254,8 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n\
+         sound={:?}\noutput={:?}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -272,6 +274,8 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        snapshot.settings,
+        snapshot.output.as_ref().map(|output| &output.name),
         song_list::report(cx),
     )
 }
@@ -403,6 +407,23 @@ fn offer_paces(cx: &mut App) {
                 pace.set(index);
                 lapis_ui::motion::set_pace(PACES[index].2);
             }),
+        },
+    );
+}
+
+/// Whether the headphones are there.
+#[cfg(feature = "devtools")]
+fn offer_outputs(backend: &fixtures::FakeBackend, cx: &mut App) {
+    let (now, then) = (backend.silence(), backend.silence());
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "headphones",
+            title: "假的耳机",
+            note: "",
+            options: vec![("plugged", "接着"), ("unplugged", "拔掉")],
+            current: Box::new(move |_| now.is_unplugged().into()),
+            choose: Rc::new(move |index, _| then.set_unplugged(index == 1)),
         },
     );
 }

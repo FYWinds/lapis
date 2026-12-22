@@ -150,11 +150,6 @@ fn sound_menu(cx: &App) -> Menu {
         )
     });
     let (normalize, fades) = (settings.sound.normalize, settings.crossfade.seconds > 0);
-    let equalizer = if !settings.equalizer.enabled {
-        "关"
-    } else {
-        "开"
-    };
     menu.separator()
         .label("音效")
         .item(
@@ -176,7 +171,7 @@ fn sound_menu(cx: &App) -> Menu {
         )
         .item(
             MenuItem::new("均衡器")
-                .hint(equalizer)
+                .hint(settings::equalizer_name(&settings.equalizer))
                 .on_select(|_, cx| settings::open_at(Section::Equalizer, "", cx)),
         )
         .separator()

@@ -8,8 +8,11 @@
 mod about;
 mod account;
 mod art;
+mod blend;
 mod desktop;
+mod eq_plot;
 mod equalizer;
+mod fade_art;
 mod item;
 mod keys;
 mod look;
@@ -39,6 +42,7 @@ use lapis_ui::{
     motion, tipped, toast,
 };
 
+pub use self::equalizer::name as equalizer_name;
 use self::item::{Group, Item};
 use crate::navigator;
 use crate::services::services;
@@ -889,15 +893,13 @@ impl SettingsLayer {
             }))
             .child(
                 div()
-                    .when(item.is_dim, |content| {
-                        content
-                            .opacity(0.4)
-                            .child(div().absolute().inset_0().occlude())
-                    })
+                    .when(item.is_dim, |content| content.opacity(0.4))
                     .child(content)
                     .when(item.is_dim, |content| {
-                        // Over the controls, so that none of them is pressed.
-                        content.child(div().absolute().inset_0().occlude())
+                        // Over the controls, so that none of them is pressed. The
+                        // wheel still scrolls the page.
+                        let cover = div().absolute().inset_0();
+                        content.child(cover.block_mouse_except_scroll())
                     }),
             )
             .children(lit)
