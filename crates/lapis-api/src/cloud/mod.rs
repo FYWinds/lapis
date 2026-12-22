@@ -23,7 +23,7 @@ use crate::{
     params::Params,
     records::{
         files::{container, encrypted},
-        json::{List, loose, text},
+        json::{List, loose, moment, text},
         pages,
         songs::SongRecord,
     },
@@ -117,8 +117,8 @@ struct FileRecord {
     /// Kilobits per second.
     #[serde(default, deserialize_with = "loose")]
     bitrate: u32,
-    #[serde(default, deserialize_with = "loose")]
-    add_time: i64,
+    #[serde(default, deserialize_with = "moment")]
+    add_time: Option<i64>,
 }
 
 #[derive(Deserialize)]

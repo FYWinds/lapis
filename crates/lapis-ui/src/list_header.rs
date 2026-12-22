@@ -6,9 +6,10 @@ use gpui::{
     Window, div, prelude::*, px, relative,
 };
 
+use crate::press::Manner;
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, PageScroll, component_meta, metrics, page_width,
-    tipped,
+    ActiveTheme, ComponentMeta, ComponentUse, PageScroll, Theme, component_meta, metrics,
+    page_width, tipped,
 };
 
 static META: ComponentMeta = component_meta!("ListHeader");
@@ -115,60 +116,67 @@ impl ListHeader {
     }
 }
 
+fn big(theme: &Theme) -> gpui::Div {
+    div()
+        .flex_none()
+        .whitespace_nowrap()
+        .text_size(theme.text_display)
+        .line_height(relative(1.3))
+        .font_weight(FontWeight::BOLD)
+}
+
+/// The title of the other half of the page, which leads there.
+fn half(other: Other, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = cx.theme();
+    let ink = theme.text_secondary;
+    let (open, radius) = (other.open, theme.radius_sm);
+    let count = other.count.map(|(count, tip)| {
+        let mark = div()
+            .h(px(16.))
+            .min_w(px(16.))
+            .px(px(5.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(theme.ink(0.1))
+            .text_size(theme.text_caption)
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_secondary)
+            .child(count);
+        div()
+            .absolute()
+            .left(relative(1.))
+            .ml(px(4.))
+            .top(px(5.))
+            .child(tipped("other-count", tip, mark))
+    });
+    let id = ElementId::from("other");
+    let element = gpui_base::Button::new(id.clone())
+        .cursor_pointer()
+        .text_color(theme.text_tertiary.opacity(0.7))
+        .hover(move |style| style.text_color(ink))
+        .child(big(theme).child(other.title))
+        .children(count);
+    let element = Manner::of(open).apply(&id, element, None, radius, window, cx);
+    element.into_any_element()
+}
+
 impl RenderOnce for ListHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_steady = self.is_steady;
         let narrow = Self::is_narrow(window, cx) && !is_steady;
+        let other = self.other.map(|it| (it.before, half(it, window, cx)));
         let theme = cx.theme();
-        let big = || {
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .text_size(theme.text_display)
-                .line_height(relative(1.3))
-                .font_weight(FontWeight::BOLD)
-        };
-        let title = big()
+        let title = big(theme)
             .relative()
             .child(self.scroll.title_marker())
             .child(self.title.clone());
         let (mut titles, mut before) = (vec![title.into_any_element()], false);
-        if let Some(other) = self.other {
-            let ink = theme.text_secondary;
-            let open = other.open;
-            let count = other.count.map(|(count, tip)| {
-                let mark = div()
-                    .h(px(16.))
-                    .min_w(px(16.))
-                    .px(px(5.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(theme.ink(0.1))
-                    .text_size(theme.text_caption)
-                    .line_height(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_secondary)
-                    .child(count);
-                div()
-                    .absolute()
-                    .left(relative(1.))
-                    .ml(px(4.))
-                    .top(px(5.))
-                    .child(tipped("other-count", tip, mark))
-            });
-            let element = big()
-                .id("other")
-                .relative()
-                .cursor_pointer()
-                .text_color(theme.text_tertiary.opacity(0.7))
-                .hover(move |style| style.text_color(ink))
-                .on_click(open)
-                .child(other.title)
-                .children(count);
-            before = other.before;
-            titles.push(element.into_any_element());
+        if let Some((is_before, element)) = other {
+            before = is_before;
+            titles.push(element);
         }
         if before {
             titles.reverse();

@@ -482,7 +482,7 @@ impl Row {
         let when = if device.current {
             Some("正在使用".to_owned())
         } else {
-            (device.last_active > 0).then(|| Calendar::now().ago(device.last_active))
+            device.last_active.map(|at| Calendar::now().ago(at))
         };
         let known = |text: &Option<std::sync::Arc<str>>| {
             let text = text.as_deref().map(str::trim);

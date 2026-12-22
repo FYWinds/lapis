@@ -97,7 +97,7 @@ pub struct Device {
     pub name: Arc<str>,
     pub kind: DeviceKind,
     pub place: Option<Arc<str>>,
-    pub last_active: i64,
+    pub last_active: Option<i64>,
     /// How it signed in, as the service words it.
     pub signed_in_by: Option<Arc<str>>,
     /// This one.

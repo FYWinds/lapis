@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::{
     artists::{ArtistRecord, artist_refs},
-    json::{List, loose, number, text},
+    json::{List, loose, moment, number, text},
     pictures::picture,
 };
 
@@ -21,7 +21,7 @@ pub struct AlbumRecord {
     /// In words.
     #[serde(default, deserialize_with = "loose", rename = "type")]
     pub kind: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "moment")]
     pub publish_time: Option<i64>,
     #[serde(default, deserialize_with = "loose")]
     pub pic_url: Option<Arc<str>>,
@@ -52,7 +52,7 @@ impl AlbumRecord {
                 artwork: picture(self.pic_url),
                 artists: artists.into(),
                 kind: text(self.kind).map(kind),
-                released_at: self.publish_time.filter(|&at| at > 0),
+                released_at: self.publish_time,
             },
             description: text(self.description),
             company: text(self.company),

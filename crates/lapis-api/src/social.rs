@@ -16,7 +16,7 @@ use crate::{
     params::Params,
     playback::local_file,
     records::{
-        json::{List, loose, number, text},
+        json::{List, loose, moment, number, text},
         pages,
         songs::SongRecord,
         users::UserRecord,
@@ -179,7 +179,7 @@ struct UserReply {
     level: u32,
     #[serde(default, deserialize_with = "loose")]
     listen_songs: u64,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "moment")]
     create_time: Option<i64>,
     #[serde(default, deserialize_with = "loose")]
     people_can_see_my_play_record: bool,
@@ -491,7 +491,7 @@ impl Client {
             is_member,
             verified_as,
             level: reply.level,
-            joined_at: joined_at.filter(|&at| at > 0),
+            joined_at,
             follow_count,
             listened_count: reply.listen_songs,
             shows_ranking: reply.people_can_see_my_play_record,

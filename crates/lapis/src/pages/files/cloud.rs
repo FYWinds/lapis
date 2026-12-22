@@ -102,7 +102,7 @@ fn entry(file: &CloudFile) -> Entry {
         .fold(0, |rank, byte| rank << 8 | u32::from(byte));
     Entry {
         song: Some(Arc::new(file.song.clone())),
-        at: Some(file.added_at),
+        at: file.added_at,
         file: Some(File {
             size: file.size,
             format: format.into(),

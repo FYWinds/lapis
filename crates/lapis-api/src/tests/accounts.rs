@@ -563,7 +563,7 @@ fn devices_are_listed_while_they_are_signed_in() {
     assert!(desk.current && !pocket.current);
     assert_eq!(desk.place.as_deref(), Some("Here"));
     assert_eq!(pocket.place.as_deref(), Some("There"));
-    assert_eq!((pocket.kind, pocket.last_active), (DeviceKind::Phone, 0));
+    assert_eq!((pocket.kind, pocket.last_active), (DeviceKind::Phone, None));
     assert_eq!(
         bench.service.last(path).business(),
         json!({"excStatus": "9"})

@@ -493,7 +493,7 @@ fn an_episode(id: u64) -> Episode {
         play_count: 1,
         mark: None,
         number: Some(3),
-        published_at: 5,
+        published_at: Some(5),
         duration: secs(600),
         description: None,
         songs: vec![song(1)],
