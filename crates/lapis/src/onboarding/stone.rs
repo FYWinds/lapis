@@ -5,14 +5,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, BoxShadow, Effect, ImageFrame, IntoElement, RenderImage, Rgba, Window, div,
-    img, point, prelude::*, px, radians, rgb, with_effect,
+    AnyElement, App, BoxShadow, Effect, IntoElement, RenderImage, Rgba, Window, div, img, point,
+    prelude::*, px, radians, rgb, with_effect,
 };
 use gpui_base::{Easing, transition};
 use image::RgbaImage;
 use lapis_ui::{ArcLight, motion};
 
 use super::{Place, timed};
+use crate::baking::finished;
 
 /// Drawn by a program once: layered noise for the clouds and the veins, flecks
 /// of pyrite, light from the upper right.
@@ -34,13 +35,7 @@ const FADES_AFTER: Duration = Duration::from_millis(120);
 pub fn load() -> Option<Arc<RenderImage>> {
     let mut picture = image::load_from_memory(FILE).ok()?.into_rgba8();
     fill(&mut picture);
-    let (width, height) = picture.dimensions();
-    let mut pixels = picture.into_raw();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let frame = ImageFrame::from_bgra(width, height, pixels, Duration::ZERO).ok()?;
-    Some(Arc::new(RenderImage::from_frames([frame])))
+    finished(picture)
 }
 
 /// Carries the colours of the rim on to the corners. The picture ends in steps,

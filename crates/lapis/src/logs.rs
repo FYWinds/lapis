@@ -14,10 +14,10 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicPtr, AtomicU32, Ordering},
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -123,10 +123,18 @@ impl Log for Logger {
     }
 
     fn flush(&self) {
+        let until = Instant::now() + PATIENCE;
         let (done, is_done) = mpsc::channel();
-        if self.lines.send(Message::Flush(done)).is_ok() {
-            let _ = is_done.recv_timeout(PATIENCE);
+        let mut message = Message::Flush(done);
+        // There is no room while the disk does not take what is there.
+        while let Err(TrySendError::Full(back)) = self.lines.try_send(message) {
+            if Instant::now() >= until {
+                return;
+            }
+            message = back;
+            thread::sleep(Duration::from_millis(10));
         }
+        let _ = is_done.recv_timeout(until.saturating_duration_since(Instant::now()));
     }
 }
 
@@ -156,25 +164,20 @@ impl Writer {
     }
 
     fn run(mut self, lines: &Receiver<Message>) {
-        loop {
-            // The number of lost lines is told even if nothing more comes.
-            let message = match lines.recv_timeout(Duration::from_secs(5)) {
-                Ok(message) => Some(message),
-                Err(RecvTimeoutError::Timeout) => None,
-                Err(RecvTimeoutError::Disconnected) => return,
-            };
+        // Lines are only lost while others wait here, so there is one after them
+        // that tells of it.
+        while let Ok(message) = lines.recv() {
             let lost = LOST.swap(0, Ordering::Relaxed);
             if lost > 0 {
                 let text = format!("{lost} lines were not written");
                 self.write(Timestamp::now(), Level::Warn, module_path!(), &text);
             }
             match message {
-                Some(Message::Line(at, level, from, text)) => self.write(at, level, from, &text),
-                Some(Message::Flush(done)) => {
+                Message::Line(at, level, from, text) => self.write(at, level, from, &text),
+                Message::Flush(done) => {
                     let _ = self.file.sync_data();
                     let _ = done.send(());
                 }
-                None => {}
             }
         }
     }

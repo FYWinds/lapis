@@ -45,6 +45,7 @@ through `[patch.crates-io]` in `Cargo.toml`.
 | `lapis-licenses` | The licences of everything that is built into the program, collected at build time |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
 | `lapis-devtools` | Development mode. Linked only with the `devtools` feature |
+| `lapis-fixtures` | A made-up music service and an output nobody hears, for the development build and for tests |
 | `lapis-dev-bridge` | Client of the development feedback bridge, see `docs/dev-bridge.md` |
 | `lapis-signer-api` | Wire contract between the client and a sign backend: operation codes, message types, error codes |
 

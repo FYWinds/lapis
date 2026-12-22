@@ -14,7 +14,7 @@ use lapis_model::{Answer, Error, FileId, Load, Lyrics, Phase, SongId, Track};
 
 pub use self::{
     island::Island,
-    sheet::{Gap, GapKind, Moment, Sheet, Words},
+    sheet::{Gap, GapKind, Moment, Sheet, Words, timed},
     states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
     view::{FocusPoint, LyricsView, Metrics, family},
 };

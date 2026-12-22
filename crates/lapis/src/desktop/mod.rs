@@ -4,6 +4,7 @@
 //! lapis: starting it, and passing on keys that are pressed elsewhere.
 
 pub mod autostart;
+mod geometry;
 pub mod hotkeys;
 mod icon;
 pub mod lyrics;

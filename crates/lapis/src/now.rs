@@ -34,7 +34,7 @@ pub struct Now {
     pub seed: u64,
     /// In the catalogue; files need not be.
     pub song: Option<SongId>,
-    length: std::time::Duration,
+    pub length: std::time::Duration,
 }
 
 /// A name that leads to its page. What only a file says has none.

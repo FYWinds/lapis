@@ -4,6 +4,7 @@ mod account;
 mod arrangement;
 mod artwork;
 mod asked;
+mod baking;
 mod cards;
 mod collection;
 mod comments;

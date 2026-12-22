@@ -12,6 +12,7 @@ use lapis_model::{
     Tag, Thread,
 };
 
+use super::backend::now;
 use super::catalogue::{self, mix, picture};
 
 const DAY: i64 = 86_400_000;
@@ -154,11 +155,6 @@ fn released_at(album: u64) -> i64 {
     let own = album.checked_sub(OWN).map(|own| (own % 1_000, 17));
     let (place, every) = own.unwrap_or((album, 31));
     now() - 12 * DAY - (place * every) as i64 * DAY
-}
-
-fn now() -> i64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    now.map_or(0, |since| since.as_millis() as i64)
 }
 
 fn album_artists(album: u64) -> Arc<[ArtistRef]> {

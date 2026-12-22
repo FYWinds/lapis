@@ -9,7 +9,7 @@ use lapis_store::settings::{MiniView, Remembered};
 use lapis_ui::motion::mix;
 use windows::Win32::Foundation::{POINT, RECT};
 
-use super::super::window::{Edges, kept_within, size_of_rect};
+use super::super::geometry::{Edges, kept_within, physical, size_of_rect};
 
 /// Around the card, for its shadow.
 pub const MARGIN: f32 = 44.;
@@ -162,10 +162,6 @@ pub struct Slot {
     pub offset: Size,
 }
 
-fn physical(length: f32, scale: f32) -> i32 {
-    (length * scale).round() as i32
-}
-
 pub fn physical_size((width, height): Size, scale: f32) -> POINT {
     POINT {
         x: physical(width, scale),
@@ -179,25 +175,6 @@ fn rect(left: i32, top: i32, size: POINT) -> RECT {
         top,
         right: left + size.x,
         bottom: top + size.y,
-    }
-}
-
-/// So far around a rectangle.
-pub fn around(it: RECT, by: i32) -> RECT {
-    RECT {
-        left: it.left - by,
-        top: it.top - by,
-        right: it.right + by,
-        bottom: it.bottom + by,
-    }
-}
-
-pub fn union(one: RECT, other: RECT) -> RECT {
-    RECT {
-        left: one.left.min(other.left),
-        top: one.top.min(other.top),
-        right: one.right.max(other.right),
-        bottom: one.bottom.max(other.bottom),
     }
 }
 
@@ -286,13 +263,6 @@ impl Slot {
         };
         (x as f32 / scale, y as f32 / scale)
     }
-}
-
-pub fn overlap(one: RECT, other: RECT) -> bool {
-    one.left < other.right
-        && other.left < one.right
-        && one.top < other.bottom
-        && other.top < one.bottom
 }
 
 /// The size that is wanted, as far as the screen has the room.

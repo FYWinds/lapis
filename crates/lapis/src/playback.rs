@@ -591,6 +591,12 @@ impl Playback {
         services(cx).engine.player().position()
     }
 
+    /// How long the song or the episode is.
+    pub fn length(&self, cx: &gpui::App) -> Option<Duration> {
+        let length = self.position(cx).length;
+        length.or_else(|| crate::now::Now::get(cx).map(|now| now.length))
+    }
+
     /// Pauses, or goes on. After a failure the song is tried again.
     pub fn toggle(&self, cx: &gpui::App) {
         let player = services(cx).engine.player();

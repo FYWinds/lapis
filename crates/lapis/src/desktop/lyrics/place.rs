@@ -5,7 +5,7 @@ use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 use lapis_store::settings::{LyricDirection, LyricsPlace};
 use windows::Win32::Foundation::{POINT, RECT};
 
-use crate::desktop::window::{Edges, kept_within, size_of_rect, stretched};
+use crate::desktop::geometry::{Edges, kept_within, overlap, physical, size_of_rect, stretched};
 
 pub const SMALLEST: u8 = 20;
 pub const LARGEST: u8 = 72;
@@ -65,10 +65,6 @@ pub fn is_vertical(direction: LyricDirection) -> bool {
     direction == LyricDirection::Vertical
 }
 
-pub fn physical(length: f32, scale: f32) -> i32 {
-    (length * scale).round() as i32
-}
-
 /// The window with the text. `place` is its middle, in physical pixels, and
 /// its length along the lines, if anybody has moved it. Until then it stays
 /// clear of `mini`, the mini player.
@@ -124,13 +120,6 @@ pub fn text(
         bottom: top + size.y,
     };
     kept_within(rect, work)
-}
-
-fn overlap(one: RECT, other: RECT) -> bool {
-    one.left < other.right
-        && other.left < one.right
-        && one.top < other.bottom
-        && other.top < one.bottom
 }
 
 /// What is left of the screen for text that nobody has moved yet: that beside

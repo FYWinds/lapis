@@ -2,7 +2,6 @@
 //! songs and the charts.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use lapis_model::{
     AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, Feature, FeatureTarget,
@@ -72,12 +71,6 @@ const PEOPLE: [&str; 6] = [
     "图书馆关门以后",
     "雨天不出门",
 ];
-
-/// Asking again brings something else, as far as there is something else.
-fn batch() -> u64 {
-    static ASKED: AtomicU64 = AtomicU64::new(0);
-    ASKED.fetch_add(1, Ordering::Relaxed)
-}
 
 /// Songs that can be played, the same ones for the same number.
 pub(super) fn songs(seed: u64, count: usize) -> Vec<Song> {
@@ -273,9 +266,9 @@ fn suggestion(id: PlaylistId) -> Option<PlaylistSummary> {
     })
 }
 
-pub fn tagged(tag: &str) -> Vec<PlaylistSummary> {
+pub fn tagged(tag: &str, batch: u64) -> Vec<PlaylistSummary> {
     let seed = tag.bytes().fold(3, |sum, byte| mix(sum + u64::from(byte)));
-    let start = (seed + batch() * 12) % 300;
+    let start = (seed + batch * 12) % 300;
     (start..start + 12)
         .filter_map(|number| suggestion(PlaylistId(SUGGESTED + number)))
         .collect()
@@ -337,9 +330,8 @@ fn features() -> Vec<Feature> {
     ]
 }
 
-/// One section, another batch every time.
-pub fn section(kind: HomeKind) -> HomeSection {
-    let batch = batch();
+/// One section. Each batch has something else, as far as there is something else.
+pub fn section(kind: HomeKind, batch: u64) -> HomeSection {
     let (title, content) = match kind {
         HomeKind::Today => ("今天".into(), HomeContent::Features(features())),
         HomeKind::Playlists => {
