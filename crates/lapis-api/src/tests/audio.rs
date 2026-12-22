@@ -311,3 +311,20 @@ fn a_closed_client_ends_its_streams() {
     drop(hosts);
     assert_eq!(read(&mut stream).1, Some(ErrorKind::Offline));
 }
+
+#[test]
+fn a_file_to_keep_is_asked_for_with_less() {
+    let hosts = Hosts::start(|_| part(0..10, SIZE));
+    let wanted = AudioRequest {
+        purpose: Purpose::Download,
+        ..request(SIZE, 0..10)
+    };
+    let mut stream = block_on(hosts.api.audio(wanted)).expect("a stream");
+    assert_eq!(read(&mut stream), (file(0..10), None));
+    let seen = hosts.listener.seen();
+    let names: Vec<&str> = seen[0].headers.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(
+        names,
+        ["range", "user-agent", "accept", "x-cdn-trace-tag", "host"]
+    );
+}

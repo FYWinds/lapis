@@ -25,7 +25,7 @@ fn paths_that_change_something_are_refused() {
         "/api/user/delfollow/12",
         "/api/clientlog/encrypt/upload",
         "/api/feedback/weblog",
-        "/api/song/enhance/download/url/v1",
+        "/api/song/enhance/download/url",
         "/api/batch",
         "/api/login/token/refresh",
         "/api/login/qrcode/unikey",

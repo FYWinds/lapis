@@ -1,6 +1,8 @@
 //! Signing in and out, and where else the account is signed in.
 
+mod devices;
 mod login;
+mod membership;
 
 use std::sync::Arc;
 
@@ -13,7 +15,7 @@ use serde::Deserialize;
 pub use self::login::Attempt;
 use crate::{
     Api, client::Client, params::Params, records::json::lax, records::users::UserRecord,
-    transport::Request, unfinished::unfinished,
+    transport::Request,
 };
 
 impl Accounts for Api {
@@ -60,11 +62,12 @@ impl Accounts for Api {
     }
 
     fn devices(&self) -> Answer<Devices> {
-        unfinished("devices")
+        self.run(Client::devices)
     }
 
-    fn remove_device(&self, _device: &DeviceKey) -> Answer<()> {
-        unfinished("remove_device")
+    fn remove_device(&self, device: &DeviceKey) -> Answer<()> {
+        let device = device.clone();
+        self.run(|client| client.remove_device(device))
     }
 }
 
@@ -91,7 +94,8 @@ impl AccountReply {
             profile.is_member() || self.account.is_some_and(|account| account.vip_type != 0);
         Some(Account {
             user: profile.into_ref()?,
-            // Which kind of member it is, the answer does not tell.
+            // A guess: which kind of member it is, this answer does not tell.
+            // See `membership`.
             membership: if is_member {
                 Membership::Vip
             } else {
@@ -108,12 +112,22 @@ impl Client {
             (state.signed_in()?.clone(), state.epoch)
         };
         let request = Request::new(ACCOUNT, Params::default());
-        let account = self
+        let mut account = self
             .ask::<AccountReply>(&request)
             .await?
             .into_account()
             .filter(|account| account.user.id == known.user.id)
             .ok_or_else(|| Error::new(ErrorKind::SignedOut, "the session is not this account's"))?;
+        let request = membership::request(&account.user);
+        let answer = self.call(&request);
+        account.membership = match membership::read(answer).await {
+            Some(membership) => membership,
+            // Still a member: better the kind that was found out before.
+            None if account.membership != Membership::None => {
+                account.membership.max(known.membership)
+            }
+            None => account.membership,
+        };
         let is_news = {
             let mut state = self.state();
             let is_news = state.epoch == epoch && account != known;

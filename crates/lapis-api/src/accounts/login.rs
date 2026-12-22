@@ -9,7 +9,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-use super::{ACCOUNT, AccountReply};
+use super::{ACCOUNT, AccountReply, membership};
 use crate::{
     client::{Client, REFRESH_INTERVAL},
     cookies::{self, Jar, VISITOR},
@@ -212,12 +212,17 @@ impl Client {
             .exchange(engine, &request, Some(&jar))
             .await?
             .accept()?;
-        let Some(account) = reply.read::<AccountReply>()?.into_account() else {
+        let Some(mut account) = reply.read::<AccountReply>()?.into_account() else {
             self.of_attempt(&key, |attempt| attempt.confirmed = None);
             return Ok(LoginStep::Waiting);
         };
         jar.absorb(reply.set_cookies.iter().map(String::as_str), now);
         jar.remove(VISITOR);
+        let request = membership::request(&account.user);
+        let answer = self.exchange(engine, &request, Some(&jar));
+        if let Some(membership) = membership::read(answer).await {
+            account.membership = membership;
+        }
 
         {
             let mut state = self.state();
