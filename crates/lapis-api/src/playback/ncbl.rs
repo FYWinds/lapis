@@ -11,6 +11,8 @@ use chacha20::{
 };
 use num_bigint::BigUint;
 
+use crate::crypto;
+
 /// Belongs to the release of the service's own client.
 const MODULUS: [u8; 32] = [
     0xFD, 0x90, 0xBD, 0x46, 0x6F, 0xF9, 0xBC, 0x8A, 0x3F, 0xEC, 0x2F, 0xBC, 0xF2, 0x63, 0xB9, 0x0D,
@@ -30,23 +32,18 @@ pub struct Secrets {
 }
 
 impl Secrets {
-    pub fn random() -> io::Result<Self> {
+    pub fn random() -> Self {
         let mut secrets = Self {
-            key: [0; 32],
-            nonce: [0; 12],
-            counter: 0,
+            key: crypto::random(),
+            nonce: crypto::random(),
+            counter: u32::from_le_bytes(crypto::random()),
         };
-        let mut counter = [0; 4];
-        for bytes in [&mut secrets.key[..], &mut secrets.nonce, &mut counter] {
-            getrandom::fill(bytes).map_err(io::Error::other)?;
-        }
-        secrets.counter = u32::from_le_bytes(counter);
         #[cfg(test)]
         {
             secrets.key = server::KEY;
         }
         secrets.key[0] = secrets.key[0].min(FIRST_BYTE);
-        Ok(secrets)
+        secrets
     }
 
     /// Always with the same part of the key stream: that is the format.
@@ -246,7 +243,7 @@ mod tests {
         let records = ["1\u{1}_plv\u{1}{}", "2\u{1}_pld\u{1}{\"a\":\"é\"}", "3"];
         let blocks = compress(records).expect("blocks");
         assert_eq!(blocks[0][..6], [0x28, 0xB5, 0x2F, 0xFD, 0, 0x58]);
-        let secrets = Secrets::random().expect("random numbers");
+        let secrets = Secrets::random();
         let file = file(&secrets, "{}", 7, blocks).expect("a file");
         let opened = server::open(&file);
         assert_eq!(opened.records, records);

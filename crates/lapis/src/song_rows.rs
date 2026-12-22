@@ -68,7 +68,7 @@ impl Group {
     /// Plays it from one of its songs on.
     pub fn play(&self, at: Option<usize>, cx: &mut App) {
         let known = (self.picks.iter()).filter(|pick| matches!(pick.track, Track::Song(_)));
-        let known: Vec<Song> = known.map(|pick| (*pick.song).clone()).collect();
+        let known = known.map(|pick| pick.song.clone());
         let list = self.picks.iter().map(Pick::candidate).collect();
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.add(known, cx));

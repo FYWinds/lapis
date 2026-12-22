@@ -236,7 +236,7 @@ impl PersonPage {
                 ..Entry::from(Arc::new(ranked.song.clone()))
             })
             .collect();
-        let songs = songs.iter().map(|ranked| ranked.song.clone()).collect();
+        let songs: Vec<_> = songs.iter().map(|ranked| ranked.song.clone()).collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
         let mut spec = ListSpec::new(Source {
