@@ -79,7 +79,7 @@ impl Recommendations for Api {
 
 impl Reporting for Api {
     fn report(&self, report: PlayReport) -> Answer<()> {
-        self.carry_out(move |client| async move { client.report(&report) })
+        self.carry_out(move |client| async move { client.report(report) })
     }
 
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()> {
