@@ -330,13 +330,11 @@ fn reports_go_out_as_those_of_who_listened() {
     assert!(last.cookies.get("MUSIC_U").is_none() && last.cookies.get("MUSIC_A").is_some());
 
     bench.sign_in();
-    bench.report(started(3));
-    eventually("the others", || {
+    eventually("what was heard before", || {
         let files = bench.uploaded();
         let songs = files[count + 1..].iter().flat_map(|file| &file.reports);
-        let mut songs: Vec<_> = songs.map(|(_, report)| report["id"].clone()).collect();
-        songs.sort_by_key(Value::to_string);
-        songs == [json!("1"), json!("3")]
+        let songs: Vec<_> = songs.map(|(_, report)| report["id"].clone()).collect();
+        songs == [json!("1")]
     });
 }
 

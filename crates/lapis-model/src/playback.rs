@@ -248,7 +248,7 @@ pub enum Container {
 }
 
 /// The file is an excerpt: its first second is `start` in the whole song.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trial {
     pub start: Duration,
     pub end: Duration,
@@ -332,7 +332,7 @@ pub enum DislikeAbout {
 }
 
 /// Something that happened to a track, at the moment of reporting it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayReport {
     pub event: PlayEvent,
     /// A file that is a song of the catalogue is reported as that song, with
@@ -359,7 +359,7 @@ pub struct PlayReport {
     pub mini: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayEvent {
     /// Sound comes out: also when the quality was changed in the middle, but
     /// not after a pause.
@@ -372,7 +372,7 @@ pub enum PlayEvent {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlayEnd {
     Finished,
     /// The user went to another track.

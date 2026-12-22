@@ -229,6 +229,7 @@ impl Client {
         // Signed in either way, only not beyond this run; `save` logs failures.
         let _ = self.save();
         self.keep_signed_in(REFRESH_INTERVAL);
+        self.reports.look_again();
         Ok(LoginStep::Done(account))
     }
 }
