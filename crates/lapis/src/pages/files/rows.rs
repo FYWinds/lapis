@@ -442,7 +442,10 @@ pub struct DownloadKind {
 
 impl DownloadKind {
     fn file(track: Track, cx: &mut App) -> Option<Arc<Downloaded>> {
-        shelf(cx).read(cx).downloads().file_of(track).cloned()
+        let state = shelf(cx).read(cx).downloads();
+        // Those that are gone are not found by what they play.
+        let gone = || (state.files().iter()).find(|it| it.missing && it.item.track() == track);
+        state.file_of(track).or_else(gone).cloned()
     }
 
     pub fn files(picks: &[Pick], cx: &mut App) -> Vec<Arc<Downloaded>> {
