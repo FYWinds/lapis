@@ -351,7 +351,9 @@ fn check_report(backend: &OneStrike, player: Player, user: UserId) -> Outcome<()
     ask(backend.pass(|api| api.set_reporting(true)))?;
     let old = reports_go_well(backend)?.waiting;
     if old > 0 {
-        return Err(format!("{old} reports of an earlier run wait; they would go out, too").into());
+        println!("{old} reports of an earlier run wait. They go first.");
+        all_taken(backend, old)?;
+        println!("The service has taken them.");
     }
 
     // All of the chart is played, beginning with this one.
@@ -373,22 +375,7 @@ fn check_report(backend: &OneStrike, player: Player, user: UserId) -> Outcome<()
     drop(player);
 
     println!("Played. Waiting until both reports are taken.");
-    let start = Instant::now();
-    loop {
-        let status = reports_go_well(backend)?;
-        if status.waiting == 0 && status.taken >= 2 {
-            break;
-        }
-        if start.elapsed() > SENDING {
-            return Err(format!(
-                "Not everything was sent in time: {} reports wait. They stay for the next run \
-                 that reports.",
-                status.waiting
-            )
-            .into());
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
+    all_taken(backend, old + 2)?;
     println!("The service has taken both reports.");
 
     thread::sleep(SETTLING);
@@ -411,6 +398,26 @@ fn check_report(backend: &OneStrike, player: Player, user: UserId) -> Outcome<()
         None => println!("It is not in the ranking of the week."),
     }
     Ok(())
+}
+
+/// Waits until the service has taken so many reports of this run.
+fn all_taken(backend: &OneStrike, count: usize) -> Outcome<()> {
+    let start = Instant::now();
+    loop {
+        let status = reports_go_well(backend)?;
+        if status.waiting == 0 && status.taken >= count {
+            return Ok(());
+        }
+        if start.elapsed() > SENDING {
+            return Err(format!(
+                "Not everything was sent in time: {} reports wait. They stay for the next run \
+                 that reports.",
+                status.waiting
+            )
+            .into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn play_a_minute(backend: &OneStrike, player: &Player) -> Outcome<()> {
