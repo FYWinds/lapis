@@ -10,7 +10,10 @@ use lapis_files::{DownloadId, Downloaded, FileState, Item, LocalSong, Problem};
 use lapis_model::{CloudFile, FileId, FolderId, Quality, SongId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, size, thousands};
-use lapis_ui::{Badge, BadgeTone, IconName, Menu, MenuItem, Toast, ToastTone, TrackRow, toast};
+use lapis_ui::{
+    Badge, BadgeTone, Cell, IconName, Menu, MenuItem, Toast, ToastTone, TrackColumn, TrackRow,
+    toast,
+};
 
 use super::dialogs::{self, Facts, Question, Removal};
 use super::shelf::{format_name, shelf};
@@ -347,7 +350,11 @@ impl Kind for LocalKind {
         if let Some((mark, tip)) = away {
             row = row.mark(Badge::new(mark), Some(tip)).blocked(mark);
         }
-        row = row.file_mark(Badge::new(format_name(song.format)), bitrate(song.bitrate));
+        let mark = Badge::new(format_name(song.format));
+        row = row.cell(
+            TrackColumn::Format,
+            Cell::Mark(mark, bitrate(song.bitrate).map(Into::into)),
+        );
         match song.online.song().map(|online| online.id) {
             Some(id) => drawn.keep(drawn.heart(row, id, cx), id, cx),
             None => row.act(
@@ -624,7 +631,8 @@ impl Kind for DownloadKind {
                 .blocked("文件不见了");
         }
         let mark = Badge::new(quality_name(file.quality)).tone(BadgeTone::Line);
-        row = row.file_mark(mark, Some(format_name(file.format)));
+        let tip = Some(format_name(file.format).into());
+        row = row.cell(TrackColumn::Format, Cell::Mark(mark, tip));
         match drawn.track {
             Track::Song(id) if !drawn.song.is_only_in_cloud() => {
                 drawn.keep(drawn.heart(row, id, cx), id, cx)
@@ -749,7 +757,11 @@ impl Kind for CloudKind {
         let Some(file) = self.file(drawn.track, cx) else {
             return row;
         };
-        let row = row.file_mark(Badge::new(cloud_format(&file.name)), bitrate(file.bitrate));
+        let mark = Badge::new(cloud_format(&file.name));
+        let row = row.cell(
+            TrackColumn::Format,
+            Cell::Mark(mark, bitrate(file.bitrate).map(Into::into)),
+        );
         if file.matched {
             let id = file.song.id;
             return drawn.keep(drawn.heart(drawn.artists(row), id, cx), id, cx);
@@ -762,13 +774,15 @@ impl Kind for CloudKind {
                 Some("服务器没有找到它是线上的哪首歌"),
             )
         };
-        row.note(file.name.clone()).album("").act(
-            "keep",
-            IconName::ListPlus,
-            "收藏到歌单",
-            None,
-            |_, _, cx| no_match("这个文件还没匹配上，不能收藏到歌单", None, cx),
-        )
+        row.note(file.name.clone())
+            .cell(TrackColumn::Album, "")
+            .act(
+                "keep",
+                IconName::ListPlus,
+                "收藏到歌单",
+                None,
+                |_, _, cx| no_match("这个文件还没匹配上，不能收藏到歌单", None, cx),
+            )
     }
 
     fn menu(&self, picks: Vec<Pick>, start: Start, cx: &mut App) -> Menu {
