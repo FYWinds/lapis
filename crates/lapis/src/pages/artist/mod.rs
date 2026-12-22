@@ -1,16 +1,19 @@
 //! An artist: the songs one hears most, the latest album, all songs, all
 //! albums, and who they are. A photo lies behind the top of the page.
 
+mod albums;
+mod hero;
+mod home;
 mod photo;
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Pixels, Render,
-    SharedString, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Pixels, Render, SharedString,
+    Window, canvas, div, prelude::*, px,
 };
 use lapis_model::{
     AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, Origin, Phase, Scene, Song,
@@ -19,18 +22,18 @@ use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Card, CardGrid, CardShape, Chip, ComponentMeta,
-    ComponentUse, DropdownMenu, IconButton, IconName, LinkText, Message, PageFrame, PageRoom,
+    Card, CardShape, ComponentMeta, ComponentUse, IconName, LinkText, Message, PageFrame,
     PageScroll, Section, Select, SelectOption, Shelf, Skeleton, SongRow, Tabs, TrackColumn,
-    TrackRow, TrackTable, component_meta, metrics, motion, page_width, tipped,
+    TrackRow, TrackTable, component_meta, metrics, page_width,
 };
 
-use self::photo::{Photo, Shape};
+use self::albums::{Choice, Shown};
+use self::hero::hero_height;
+use self::photo::Photo;
 use super::common::{self, Facts};
 use super::listing::Listing;
-use super::part::{self, Stand};
+use super::part::{self};
 use super::pieces::{self, AnyPieces, Pieces};
-use crate::account::{self, Act};
 use crate::asked::Asked;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
@@ -38,29 +41,16 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, ListSpec, Sorting};
 use crate::song_rows::Group;
-use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, song_marks, words};
+use crate::{artwork, navigator};
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 
-/// Albums of so many days are marked as new.
-const FRESH: i32 = 45;
 /// Songs one hears most: so many in a column, and at most two of them.
 const HOT: usize = 6;
-/// Albums on the shelf.
-const SHELF: usize = 14;
-/// This close to its end more of the list of albums is asked for.
-const NEAR_END: f32 = 300.;
-/// How wide a page is from which something else is beside the songs, from
-/// which that is wider, and from which there are two columns of songs.
-const BESIDE: f32 = 640.;
-const ROOMY: f32 = 860.;
 const TWO_COLUMNS: f32 = 1180.;
+
 /// Rows drawn while nothing is known.
 const PENDING: usize = 12;
-/// More years than this can be chosen from.
-const YEARS: usize = 3;
-const FADE: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -103,42 +93,6 @@ impl SongOrder {
             Self::Name => by(TrackColumn::Title, false),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AlbumOrder {
-    New,
-    Old,
-    Name,
-}
-
-const ALBUM_ORDERS: [(AlbumOrder, &str); 3] = [
-    (AlbumOrder::New, "最新"),
-    (AlbumOrder::Old, "最早"),
-    (AlbumOrder::Name, "名字"),
-];
-
-/// Which albums are shown, and in what order.
-#[derive(Debug, Clone, PartialEq)]
-struct Choice {
-    /// What it is called: the service has kinds of its own.
-    kind: Option<SharedString>,
-    year: Option<i16>,
-    order: AlbumOrder,
-}
-
-impl Choice {
-    const ALL: Self = Self {
-        kind: None,
-        year: None,
-        order: AlbumOrder::New,
-    };
-}
-
-struct Shown {
-    albums: Rc<[AlbumSummary]>,
-    /// For how many albums and which choice this was worked out.
-    of: (usize, Choice),
 }
 
 pub struct ArtistPage {
@@ -378,186 +332,7 @@ impl ArtistPage {
         self.rest_at_tabs();
     }
 
-    fn choose(&mut self, change: impl FnOnce(&mut Choice), cx: &mut Context<Self>) {
-        let mut choice = self.choice.clone();
-        change(&mut choice);
-        if choice == self.choice {
-            return;
-        }
-        if choice != Choice::ALL {
-            self.albums.update(cx, |albums, cx| albums.all(cx));
-        }
-        self.choice = choice;
-        self.changed = Some(Instant::now());
-        self.rest_at_tabs();
-        cx.notify();
-    }
-
     // Drawing.
-
-    fn hero(
-        &mut self,
-        artist: &Artist,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let page = page_width(window, cx);
-        let summary = &artist.summary;
-        let letters: usize = (summary.name.chars())
-            .map(|letter| if letter > '\u{ff}' { 2 } else { 1 })
-            .sum();
-        let (is_wide, is_long) = (letters > 12, letters > 22);
-        let height = hero_height(artist.photo != Artwork::None, page);
-        let photo = self.photo.as_ref().map(|(_, photo)| photo.clone());
-        let photo = photo.and_then(|photo| {
-            let shape = Shape {
-                width: photo::width(page),
-                height: height + px(metrics::TOP_BAR),
-                is_wide,
-                is_cut: PageRoom::get(cx).right > px(0.),
-                is_dark: cx.theme().is_dark(),
-                ground: cx.theme().window,
-            };
-            photo.update(cx, |photo, cx| photo.draw(shape, window, cx))
-        });
-        let photo = photo.map(|photo| {
-            div()
-                .absolute()
-                .top(px(-metrics::TOP_BAR))
-                .right_0()
-                .child(photo)
-        });
-
-        let is_empty = is_empty(artist);
-        let kept = {
-            let shelf = services(cx).collection.read(cx).shelf::<ArtistSummary>();
-            account::is_signed_in(cx) && shelf.changed(self.id.0).unwrap_or(artist.followed)
-        };
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放热门", IconName::PlayFilled)
-        };
-        let play = Button::new("play-hot", label)
-            .icon(icon)
-            .variant(ButtonVariant::Primary)
-            .min_width(px(102.))
-            .disabled(is_empty)
-            .on_click(cx.listener(|this, _, _, cx| this.play(cx)));
-        let (label, icon) = if kept {
-            ("已关注", IconName::UserCheck)
-        } else {
-            ("关注", IconName::UserPlus)
-        };
-        let follow = {
-            let artist = summary.clone();
-            Button::new("follow", label)
-                .icon(icon)
-                .locked(account::locked(Act::Follow, cx))
-                .on_click(move |_, _, cx| collection::keep(artist.clone(), !kept, cx))
-        };
-        let thing = Thing::from(summary);
-        let more = DropdownMenu::new(
-            "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
-            move |_, cx| things::menu(&thing, cx),
-        );
-
-        let theme = cx.theme();
-        let aliases: Vec<&str> = artist.aliases.iter().map(|alias| &**alias).collect();
-        let alias = (!aliases.is_empty()).then(|| {
-            div()
-                .mt(px(-2.))
-                .truncate()
-                .text_size(theme.text_emphasis)
-                .text_color(theme.text_secondary)
-                .child(aliases.join(" / "))
-        });
-        let text = theme.text;
-        let introduction = artist.introduction.clone().map(|introduction| {
-            // Paragraphs would leave the two lines there are half empty.
-            let words = introduction.split_whitespace().collect::<Vec<_>>();
-            let words = div()
-                .id("introduction")
-                .max_w(px(460.))
-                .line_height(relative(1.55))
-                .text_color(theme.text_secondary)
-                .text_ellipsis()
-                .line_clamp(2)
-                .cursor_pointer()
-                .hover(move |style| style.text_color(text))
-                .on_click(cx.listener(|this, _, _, cx| this.turn_to(Tab::About, cx)))
-                .child(SharedString::from(words.join(" ")));
-            tipped("introduction-tip", "看完整的简介", words)
-        });
-        let albums = self.albums.read(cx).count();
-        let albums = albums.unwrap_or(summary.album_count as usize);
-        let numbers = format!(
-            "{} 首歌  ·  {} 张专辑",
-            thousands(artist.song_count as usize),
-            thousands(albums)
-        );
-        let title = div()
-            .relative()
-            .font_weight(FontWeight::BOLD)
-            .line_height(relative(1.2))
-            .text_ellipsis()
-            .line_clamp(2)
-            .child(self.scroll.title_marker())
-            .map(|title| {
-                if is_long {
-                    title.max_w(px(620.)).text_size(px(28.))
-                } else {
-                    title.text_size(px(46.))
-                }
-            })
-            .child(SharedString::from(summary.name.clone()));
-        div()
-            .relative()
-            .min_h(height)
-            .px(px(metrics::GUTTER))
-            .pt(px(18.))
-            .pb(px(24.))
-            .flex()
-            .items_end()
-            .children(photo)
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(theme.text_small)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.accent)
-                            .child("歌手"),
-                    )
-                    .child(title)
-                    .children(alias)
-                    .children(introduction)
-                    .child(
-                        div()
-                            .text_size(theme.text_small)
-                            .text_color(theme.text_tertiary)
-                            .child(numbers),
-                    )
-                    .child(
-                        div()
-                            .pt(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(play)
-                            .child(follow)
-                            .child(more),
-                    ),
-            )
-    }
 
     fn tab_row(&self, artist: &Artist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let songs = self.songs.read(cx).count();
@@ -613,62 +388,6 @@ impl ArtistPage {
             .children(self.listing.find_field())
     }
 
-    fn album_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let calendar = Calendar::now();
-        let albums = self.albums.read(cx);
-        let is_whole = albums.is_whole();
-        let mut years: Vec<(i16, usize)> = Vec::new();
-        for at in albums.items.iter().filter_map(|album| album.released_at) {
-            let year = calendar.day(at).year();
-            match years.iter_mut().find(|(other, _)| *other == year) {
-                Some((_, count)) => *count += 1,
-                None => years.push((year, 1)),
-            }
-        }
-        years.sort_by_key(|(year, _)| std::cmp::Reverse(*year));
-        let by_year = (years.len() > YEARS).then(|| {
-            let selected = years
-                .iter()
-                .position(|(year, _)| Some(*year) == self.choice.year);
-            let all = SelectOption::new("全部年份");
-            let options = years.iter().map(|(year, count)| {
-                let option = SelectOption::new(format!("{year} 年"));
-                if is_whole {
-                    option.detail(count.to_string())
-                } else {
-                    option
-                }
-            });
-            let this = cx.entity();
-            let options: Vec<_> = [all].into_iter().chain(options).collect();
-            Select::new("album-year", selected.map_or(0, |at| at + 1))
-                .quiet()
-                .options(options)
-                .on_change(move |index, _, cx| {
-                    let year = index.checked_sub(1).map(|at| years[at].0);
-                    this.update(cx, |this, cx| this.choose(|choice| choice.year = year, cx));
-                })
-        });
-        let selected = (ALBUM_ORDERS.iter()).position(|(order, _)| *order == self.choice.order);
-        let this = cx.entity();
-        div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .children(by_year)
-            .child(
-                Select::new("album-order", selected.unwrap_or(0))
-                    .quiet()
-                    .options(ALBUM_ORDERS.map(|(_, name)| SelectOption::new(name)))
-                    .on_change(move |index, _, cx| {
-                        let order = ALBUM_ORDERS[index].0;
-                        this.update(cx, |this, cx| {
-                            this.choose(|choice| choice.order = order, cx);
-                        });
-                    }),
-            )
-    }
-
     fn body(&mut self, artist: &Artist, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let body = match self.tab {
             Tab::Home => self.home(artist, window, cx),
@@ -678,122 +397,6 @@ impl ArtistPage {
         };
         let body = div().pt(px(6.)).child(body);
         common::come(body, self.turned, window, cx)
-    }
-
-    fn home(&mut self, artist: &Artist, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let page = page_width(window, cx).as_f32();
-        let calendar = Calendar::now();
-        let to = |tab: Tab, cx: &mut Context<Self>| {
-            let this = cx.entity();
-            move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.turn_to(tab, cx))
-        };
-        let hot = self.hot.clone().map(|hot| {
-            let columns = if page >= TWO_COLUMNS { 2 } else { 1 };
-            let rows: Vec<_> = (0..hot.picks.len().min(HOT * columns))
-                .map(|at| {
-                    let song = &hot.picks[at].song;
-                    let row = hot.row(at, window, cx).rank(at as u32 + 1);
-                    // The artist goes without saying, the others do not.
-                    if song.artists.len() > 1 {
-                        row
-                    } else {
-                        row.artists(song_marks::album(LinkText::new("album"), &song.album))
-                    }
-                })
-                .collect();
-            let mut rows = rows.into_iter();
-            let columns: Vec<_> = (0..columns)
-                .map(|_| {
-                    let column: Vec<_> = rows.by_ref().take(HOT).collect();
-                    div().flex_1().min_w_0().children(column)
-                })
-                .collect();
-            let songs = div()
-                .mx(px(metrics::GUTTER - 6.))
-                .flex()
-                .gap(px(20.))
-                .children(columns);
-            let section = Section::new("hot", "热门歌曲").child(songs);
-            if artist.song_count as usize > HOT {
-                section.more("查看全部", to(Tab::Songs, cx))
-            } else {
-                section
-            }
-        });
-
-        let albums = self.albums.read(cx);
-        let is_failed = albums.error().is_some() && albums.items.is_empty();
-        let (is_pending, all) = (albums.is_pending(), albums.items.clone());
-        let beside = if page >= ROOMY { 308. } else { 256. };
-        let latest =
-            (page >= BESIDE && (is_pending || !all.is_empty())).then(|| {
-                let width = px(beside - metrics::GUTTER);
-                let card = match all.first() {
-                    Some(album) => {
-                        let kind = words::album_kind(album.kind.as_ref());
-                        let details = match album.released_at {
-                            Some(at) => format!("{} · {kind}", calendar.date(at)),
-                            None => kind.to_string(),
-                        };
-                        let card = cards::album(album, CardShape::Square, width, window, cx);
-                        let card = card.details(details);
-                        let is_new = album
-                            .released_at
-                            .is_some_and(|at| calendar.days_since(at) < FRESH);
-                        if is_new { card.badge("新") } else { card }
-                    }
-                    None => Card::loading(CardShape::Square, width, 0),
-                };
-                // The section has the margin of a page, of which there is none
-                // between two columns.
-                div().flex_none().w(px(beside)).child(
-                    div().ml(px(-metrics::GUTTER)).child(
-                        Section::new("latest", "最新发行")
-                            .child(div().px(px(metrics::GUTTER)).child(card)),
-                    ),
-                )
-            });
-        let top = div()
-            .flex()
-            .items_start()
-            .child(div().flex_1().min_w_0().children(hot))
-            .children(latest);
-
-        let more_albums = if is_failed {
-            let failed = failed("专辑", "albums", &self.albums);
-            Some(Section::new("albums", "专辑").child(failed))
-        } else if is_pending {
-            Some(Section::new("albums", "专辑").child(pending_shelf(CardShape::Square)))
-        } else if all.len() > 1 {
-            let shown: Vec<_> = all.into_iter().take(SHELF).collect();
-            let shelf = Shelf::new("albums", shown.len(), move |at, width, window, cx| {
-                let album = &shown[at];
-                cards::album(album, CardShape::Square, width, window, cx)
-                    .details(words::year_and_kind(album, &Calendar::now()))
-                    .into_any_element()
-            });
-            Some(
-                Section::new("albums", "专辑")
-                    .more("查看全部", to(Tab::Albums, cx))
-                    .child(shelf),
-            )
-        } else {
-            None
-        };
-
-        let similar = Stand::of(&self.similar, cx).map(|similar| {
-            let count = similar.len();
-            let shelf = Shelf::new("similar", count, move |at, width, window, cx| {
-                cards::artist(&similar[at], width, window, cx).into_any_element()
-            });
-            let shelf = shelf.shape(CardShape::Round);
-            (count > 0).then(|| shelf.into_any_element())
-        });
-        let loading =
-            |_: &mut Window, _: &mut App| pending_shelf(CardShape::Round).into_any_element();
-        let title = "相似歌手";
-        let similar = similar.draw("similar", title, title, loading, window, cx);
-        div().child(top).children(more_albums).children(similar)
     }
 
     fn all_songs(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -810,143 +413,6 @@ impl ArtistPage {
             return div().child(Message::new(IconName::Music, "还没有歌"));
         }
         div().child(pending_songs(&self.scroll))
-    }
-
-    /// The albums that were chosen, worked out again only when there are more
-    /// or others are wanted.
-    fn chosen(&mut self, cx: &App) -> Rc<[AlbumSummary]> {
-        let all = &self.albums.read(cx).items;
-        let of = (all.len(), self.choice.clone());
-        if let Some(shown) = self.shown.as_ref().filter(|shown| shown.of == of) {
-            return shown.albums.clone();
-        }
-        let calendar = Calendar::now();
-        let choice = &self.choice;
-        let is_chosen = |album: &&AlbumSummary| {
-            let year = || Some(calendar.day(album.released_at?).year());
-            (choice.kind.as_ref()).is_none_or(|it| *it == words::album_kind(album.kind.as_ref()))
-                && (choice.year).is_none_or(|wanted| year() == Some(wanted))
-        };
-        let mut albums: Vec<AlbumSummary> = all.iter().filter(is_chosen).cloned().collect();
-        match choice.order {
-            // That is the order of the service, but not to the day.
-            AlbumOrder::New => {
-                albums.sort_by_key(|album| std::cmp::Reverse(album.released_at));
-            }
-            AlbumOrder::Old => {
-                albums.sort_by_key(|album| (album.released_at.is_none(), album.released_at));
-            }
-            AlbumOrder::Name => crate::song_list::sort_by_name(&mut albums, |album| &album.title),
-        }
-        let albums: Rc<[AlbumSummary]> = albums.into();
-        self.shown = Some(Shown {
-            albums: albums.clone(),
-            of,
-        });
-        albums
-    }
-
-    fn all_albums(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        let shown = self.chosen(cx);
-        let albums = self.albums.read(cx);
-        if albums.items.is_empty() {
-            if albums.error().is_some() {
-                return div().child(failed("专辑", "albums", &self.albums));
-            }
-            if albums.is_whole() {
-                return div().child(Message::new(IconName::Disc, "还没有专辑"));
-            }
-            return div().child(CardGrid::new(CardShape::Square, 12, |at, width, _, _| {
-                Card::loading(CardShape::Square, width, at).into_any_element()
-            }));
-        }
-        let kinds = self.kinds(cx);
-        let body = if shown.is_empty() && self.albums.read(cx).is_whole() {
-            let year = self.choice.year.map(|year| format!("{year} 年"));
-            let kind = self.choice.kind.clone().unwrap_or("专辑".into());
-            let this = cx.entity();
-            let reset = Button::new("all-albums", "看全部专辑").on_click(move |_, _, cx| {
-                this.update(cx, |this, cx| {
-                    this.choose(|choice| (choice.kind, choice.year) = (None, None), cx);
-                });
-            });
-            let none = Message::new(
-                IconName::Disc,
-                format!("{}没有{kind}", year.unwrap_or_default()),
-            );
-            div().child(none.action(reset))
-        } else {
-            let names = shown.clone();
-            let grid = CardGrid::new(
-                CardShape::Square,
-                shown.len(),
-                move |at, width, window, cx| {
-                    let album = &shown[at];
-                    cards::album(album, CardShape::Square, width, window, cx)
-                        .details(words::year_and_kind(album, &Calendar::now()))
-                        .into_any_element()
-                },
-            )
-            .titles(move |at| names[at].title.clone().into());
-            div()
-                .child(grid)
-                .children(pieces::at_end(&self.albums, px(NEAR_END), cx))
-                .children(pieces::end_row(&self.albums, cx))
-        };
-        let part = self.changed.map_or(1., |at| {
-            motion::since(at, FADE, gpui_base::Easing::EaseOut, window, cx)
-        });
-        div()
-            .children(kinds)
-            .child(body.when(part < 1., |body| body.opacity(part)))
-    }
-
-    /// The kinds there are, to choose from.
-    fn kinds(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        const USUAL: [&str; 3] = ["专辑", "EP", "单曲"];
-        let albums = self.albums.read(cx);
-        let is_whole = albums.is_whole();
-        let mut kinds: Vec<(SharedString, usize)> = Vec::new();
-        for album in &albums.items {
-            let name = SharedString::from(words::album_kind(album.kind.as_ref()).to_owned());
-            match kinds.iter_mut().find(|(other, _)| *other == name) {
-                Some((_, count)) => *count += 1,
-                None => kinds.push((name, 1)),
-            }
-        }
-        if kinds.len() < 2 {
-            return None;
-        }
-        let place = |name: &str| USUAL.iter().position(|usual| *usual == name);
-        kinds.sort_by_key(|(name, _)| place(name).unwrap_or(USUAL.len()));
-        let chosen = self.choice.kind.clone();
-        let all = (None, "全部".into(), None);
-        let kinds = kinds.into_iter().map(|(name, count)| {
-            let count = is_whole.then(|| thousands(count));
-            (Some(name.clone()), name, count)
-        });
-        let chips = [all].into_iter().chain(kinds).map(|(value, name, count)| {
-            let this = cx.entity();
-            let chip = Chip::new(name.clone(), name).chosen(chosen == value);
-            let chip = match count {
-                Some(count) => chip.count(count),
-                None => chip,
-            };
-            chip.on_click(move |_, _, cx| {
-                let value = value.clone();
-                this.update(cx, |this, cx| this.choose(|choice| choice.kind = value, cx));
-            })
-        });
-        Some(
-            div()
-                .px(px(metrics::GUTTER))
-                .pt(px(6.))
-                .pb(px(18.))
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .children(chips.collect::<Vec<_>>()),
-        )
     }
 
     fn about(&self, artist: &Artist, window: &Window, cx: &App) -> gpui::Div {
@@ -982,14 +448,6 @@ impl ArtistPage {
         }
         div().child(facts.draw(window, cx))
     }
-}
-
-fn hero_height(has_photo: bool, page: Pixels) -> Pixels {
-    px(match (has_photo, page >= px(TWO_COLUMNS)) {
-        (false, _) => 220.,
-        (true, false) => 316.,
-        (true, true) => 372.,
-    })
 }
 
 fn is_empty(artist: &Artist) -> bool {
