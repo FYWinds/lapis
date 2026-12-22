@@ -939,3 +939,271 @@ fn write_samples() {
         println!("{}", file.path.display());
     }
 }
+
+impl Home {
+    fn use_folder(&mut self, name: &str) {
+        self.settings.folder = self.dir.path().join(name);
+        self.downloads().set_settings(self.settings.clone());
+    }
+
+    /// Moves everything into the folder of the settings, to the end.
+    #[track_caller]
+    fn move_all(&self) -> Moving {
+        // What was asked for before has begun once this is answered.
+        self.add_items(Vec::new());
+        let elsewhere = self.downloads().state().elsewhere();
+        self.downloads().move_files(elsewhere);
+        self.add_items(Vec::new());
+        self.moved()
+    }
+
+    #[track_caller]
+    fn moved(&self) -> Moving {
+        let state = self.until("the end of the move", |state| {
+            let moving = state.moving.as_ref();
+            moving.is_some_and(|moving| moving.state == MoveState::Done && moving.left == 0)
+        });
+        state.moving.clone().unwrap()
+    }
+
+    /// Every file is where the state says, and is what it was.
+    #[track_caller]
+    fn all_here(&self) {
+        for file in self.downloads().state().files().iter() {
+            let info = tags::read(&file.path).unwrap();
+            let Item::Song(song) = &*file.item else {
+                unreachable!("only songs here")
+            };
+            assert_eq!(info.tags.title, song.title);
+            assert_eq!(fs::metadata(&file.path).unwrap().len(), file.size);
+        }
+    }
+}
+
+#[test]
+fn files_go_along_into_another_folder() {
+    // Within a disk, and to another one.
+    for new in ["new", paths::OTHER_DISK] {
+        let mut home = Home::new();
+        home.settings.subfolders = Subfolders::ArtistAlbum;
+        home.downloads().set_settings(home.settings.clone());
+        (1..=3).for_each(|id| drop(home.sell(id)));
+        home.service.change(|shop| {
+            shop.lyrics.insert(SongId(1), "[00:01]x".into());
+            let sealed = Label {
+                sealed: true,
+                ..Label::default()
+            };
+            shop.labels.insert(track(2), sealed);
+        });
+        home.add([1, 2, 3]);
+        home.done(3);
+        let before = home.files();
+        let old = home.settings.folder.clone();
+        let mine = old.join(r"群星\专辑\歌手 - 歌3.lrc");
+        fs::write(&mine, "mine").unwrap();
+
+        // Until then they play from the old one.
+        home.use_folder(new);
+        home.until("the folder", |state| state.elsewhere().len() == 3);
+        home.all_here();
+        // A name that is taken, and a song that is playing.
+        let taken = home.settings.folder.join(r"群星\专辑\歌手 - 歌1.lrc");
+        fs::create_dir_all(taken.parent().unwrap()).unwrap();
+        fs::write(&taken, "mine").unwrap();
+        let state = home.downloads().state();
+        let playing = crate::AudioFile::open(&state.file_of(track(3)).unwrap().path).unwrap();
+        let mut sound = vec![0; playing.size() as usize];
+        assert_eq!(playing.read_at(0, &mut sound[..1000]).unwrap(), 1000);
+
+        let moving = home.move_all();
+        assert_eq!((moving.moved, moving.failed.len()), (3, 0), "{new}");
+        assert_eq!(playing.read_at(0, &mut sound).unwrap(), sound.len());
+        home.all_here();
+        let mut expected: Vec<_> = before
+            .iter()
+            .map(|name| name.replace("歌1.", "歌1 (1)."))
+            .collect();
+        expected.push(r"群星\专辑\歌手 - 歌1.lrc".into());
+        expected.sort();
+        let files = home.files();
+        assert_eq!(files, expected);
+        assert_eq!(fs::read(&taken).unwrap(), b"mine");
+        // What belongs to somebody else is still there, and no empty directory.
+        assert_eq!(fs::read(&mine).unwrap(), b"mine");
+        assert!(!old.join("VipSongsDownload").exists());
+        let progress = home.downloads().move_progress();
+        assert!(progress.size > 0 && progress.done == progress.size);
+
+        drop(playing);
+        home.open();
+        let state = home.downloads().state();
+        assert!(state.moving.is_none() && state.elsewhere().is_empty());
+        home.all_here();
+
+        // And back.
+        home.settings.folder = old;
+        home.downloads().set_settings(home.settings.clone());
+        assert_eq!(home.move_all().moved, 3);
+        home.all_here();
+        home.downloads().cancel_move();
+        home.until("nothing to show", |state| state.moving.is_none());
+    }
+}
+
+#[test]
+fn a_file_that_cannot_go_stays() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const READ: u32 = 1;
+
+    for new in ["new", paths::OTHER_DISK] {
+        let mut home = Home::new();
+        (1..=2).for_each(|id| drop(home.sell(id)));
+        home.add([1, 2]);
+        let state = home.done(2);
+        let file = state.file_of(track(1)).unwrap().clone();
+        // Others may read it, but not move it away.
+        let open = fs::File::options()
+            .read(true)
+            .share_mode(READ)
+            .open(&file.path)
+            .unwrap();
+        home.use_folder(new);
+        let moving = home.move_all();
+        assert_eq!((moving.moved, moving.failed.len()), (1, 1), "{new}");
+        assert_eq!(moving.failed[0].0, file.id);
+        assert_eq!(moving.failed[0].1.kind, FailureKind::InUse);
+        let state = home.downloads().state();
+        assert_eq!(state.file_of(track(1)).unwrap().path, file.path);
+        assert_eq!(home.files(), ["歌手 - 歌2.mp3"]);
+        home.all_here();
+
+        drop(open);
+        let moving = home.move_all();
+        assert!(moving.failed.is_empty());
+        assert_eq!(home.files().len(), 2);
+        home.all_here();
+    }
+}
+
+#[test]
+fn a_move_goes_on_after_a_restart() {
+    let mut home = Home::new();
+    (1..=4).for_each(|id| drop(home.sell(id)));
+    home.add([1, 2, 3, 4]);
+    let files = home.done(4).files().clone();
+    let old = home.settings.folder.clone();
+    let new = home.dir.path().join("new");
+    fs::create_dir_all(new.join(".lapis")).unwrap();
+    home.downloads = None;
+    // As if the power had failed: one is there, one is in both places, one has
+    // not left, and one was only going to have its turn.
+    let to = |at: usize| new.join(files[at].path.file_name().unwrap());
+    fs::rename(&files[0].path, to(0)).unwrap();
+    fs::copy(&files[1].path, to(1)).unwrap();
+    let half = new.join(format!(".lapis/{}.move", files[2].id.0));
+    fs::write(&half, "half").unwrap();
+    let rows: Vec<_> = files
+        .iter()
+        .enumerate()
+        .map(|(at, file)| {
+            let mut row = serde_json::to_value(&**file).unwrap();
+            row["moving"] = match at {
+                3 => "Waiting".into(),
+                _ => serde_json::json!({ "To": to(at) }),
+            };
+            (file.id.0 as i64, row.to_string())
+        })
+        .collect();
+    let database = home.database();
+    block_on(database.run(move |file| {
+        for (id, record) in rows {
+            let change = "UPDATE download_files SET record = ? WHERE id = ?";
+            file.execute(change, (record, id))?;
+        }
+        Ok(())
+    }))
+    .unwrap();
+    drop(database);
+
+    home.settings.folder = new;
+    home.open();
+    let state = home.downloads().state();
+    let moving = state.moving.as_ref().unwrap();
+    assert_eq!((&moving.state, moving.left), (&MoveState::Paused, 2));
+    assert_eq!(state.elsewhere().len(), 2);
+    assert!(!half.exists() && !files[1].path.exists());
+    home.all_here();
+    home.downloads().resume_move();
+    assert_eq!(home.moved().moved, 2);
+    assert_eq!(home.files().len(), 4);
+    assert_eq!(fs::read_dir(old).unwrap().count(), 0);
+    home.all_here();
+}
+
+#[test]
+fn a_move_can_be_interrupted_at_any_time() {
+    for wait in [0, 1, 3, 10, 30] {
+        let mut home = Home::new();
+        (1..=5).for_each(|id| drop(home.sell(id)));
+        home.add(1..=5);
+        let old = home.done(5).files().clone();
+        home.use_folder(paths::OTHER_DISK);
+        home.until("the folder", |state| state.elsewhere().len() == 5);
+        let ids: Vec<_> = old.iter().map(|file| file.id).collect();
+        home.downloads().move_files(ids.clone());
+        thread::sleep(Duration::from_millis(wait));
+        // One of them is wanted for something else.
+        let kept = block_on(home.downloads().remove(vec![ids[4]], true)).unwrap();
+        assert!(kept.is_empty());
+        home.downloads().pause_move();
+        home.until("the pause", |state| {
+            state.moving.as_ref().unwrap().state != MoveState::Running
+        });
+        home.all_here();
+        // In one place only.
+        let count = |home: &Home| {
+            let there = old.iter().filter(|file| file.path.exists());
+            home.files().len() + there.count()
+        };
+        assert_eq!(count(&home), 4);
+        home.downloads().resume_move();
+        thread::sleep(Duration::from_millis(wait));
+        home.downloads().cancel_move();
+        let state = home.until("the end", |state| state.moving.is_none());
+        assert_eq!(state.files().len(), 4);
+        home.all_here();
+        assert_eq!(count(&home), 4);
+
+        let failed = block_on(home.downloads().restore(vec![ids[4]])).unwrap();
+        assert!(failed.is_empty());
+        home.move_all();
+        assert_eq!(home.files().len(), 5);
+        home.all_here();
+    }
+}
+
+#[test]
+fn what_is_on_its_way_ends_up_in_the_new_folder() {
+    let mut home = Home::new();
+    (1..=2).for_each(|id| drop(home.sell(id)));
+    home.add([1]);
+    home.done(1);
+    home.service
+        .change(|shop| shop.stop_at.insert(track(2), 300_000));
+    let job = home.add([2])[0];
+    home.stopped_at(job, 300_000);
+    let old = home.settings.folder.clone();
+    home.use_folder("new");
+    assert_eq!(home.move_all().moved, 1);
+    home.service.change(|shop| shop.stop_at.clear());
+    home.done(2);
+    assert_eq!(home.files(), ["歌手 - 歌1.mp3", "歌手 - 歌2.mp3"]);
+    // It went on where it was, from the same address.
+    home.service.change(|shop| {
+        assert_eq!(shop.asked(track(2)), 1);
+        assert_eq!(shop.ranges(track(2))[1].start, 300_000);
+    });
+    assert_eq!(fs::read_dir(old).unwrap().count(), 0);
+    assert!(home.downloads().state().elsewhere().is_empty());
+}

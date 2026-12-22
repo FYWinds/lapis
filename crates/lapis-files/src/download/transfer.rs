@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// What is not finished is in here, so that nobody takes it for a song.
-const PARTS: &str = ".lapis";
+pub(super) const PARTS: &str = ".lapis";
 /// A transfer that breaks is taken up again this many times in a row.
 const RETRIES: u32 = 5;
 /// Bytes after which a transfer counts as having worked.
@@ -44,7 +44,7 @@ const ADDRESSES: u32 = 3;
 /// An address is not used in its last moments.
 const MARGIN: Duration = Duration::from_secs(60);
 /// The disk should not be filled to the last byte.
-const SPARE: u64 = 32 << 20;
+pub(super) const SPARE: u64 = 32 << 20;
 /// No song is longer than this, so the service must be wrong.
 const LARGEST: u64 = 1 << 40;
 /// Covers and lyrics are not worth more.
@@ -195,7 +195,7 @@ async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
             let moved = fs::rename(&old, &part).or_else(|_| {
                 // On another disk.
                 fs::copy(&old, &part)?;
-                Ok::<_, io::Error>(())
+                File::options().write(true).open(&part)?.sync_all()
             });
             remove_part(&old);
             if let Some(dir) = old.parent() {
@@ -405,7 +405,7 @@ async fn load(hub: &Rc<Hub>, id: JobId, media: &Media, part: &Path) -> Result<()
     Ok(())
 }
 
-fn digest(path: &Path) -> io::Result<String> {
+pub(super) fn digest(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Md5::new();
     let mut buffer = vec![0; 256 * 1024];
@@ -497,6 +497,8 @@ async fn finish(
         finished_at: paths::now(),
         untagged: done.untagged,
         lyrics: false,
+        root: Some(folder.into()),
+        moving: None,
         missing: false,
     };
     let place = Place {
@@ -505,6 +507,9 @@ async fn finish(
     };
     let taken = settle(hub, id, &mut file, &done.path, &place, 0..u32::MAX).await?;
     let taken = taken.ok_or_else(|| Failure::new(FailureKind::Disk, "no name is free"))?;
+    if let Some(old) = replaces {
+        hub.keep_from_moving(&[old]).await;
+    }
     if let Some(old) = replaces.and_then(|old: DownloadId| hub.file(old)) {
         // Only now: until here something could go wrong.
         for (_, error) in unblock(move || paths::recycle(hub::all_paths(&[old]))).await {

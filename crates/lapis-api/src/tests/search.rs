@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use lapis_model::{
     AlbumId, BestMatch, Cursor, ErrorKind, Exact, HotMark, HotSearch, Page, PlaylistId, PodcastId,
-    Search, SearchQuery, Song, SongId, Suggestions, Tag,
+    Search, SearchKind, SearchQuery, Song, SongId, Suggestions, Tag,
 };
 use serde_json::{Value, json};
 
@@ -251,6 +251,24 @@ fn an_overview_has_a_little_of_everything() {
     assert_eq!(found.podcasts.items.len(), 1);
     assert_eq!(found.episodes.items.len(), 1);
     assert_eq!(found.users.items.len(), 1);
+}
+
+#[test]
+fn the_service_says_what_comes_first() {
+    let bench = Bench::new();
+    let mut blocks = overview();
+    let blocks = blocks.as_array_mut().expect("a list");
+    blocks.reverse();
+    blocks.push(blocks[2].clone());
+    let answer = json!({"code": 200, "data": {"blocks": blocks}});
+    bench.service.say(OVERVIEW, Say::json(answer));
+    let found = block_on(bench.api.search(query())).expect("an overview");
+    // The albums are unreadable, and one kind is there twice.
+    use SearchKind::*;
+    assert_eq!(
+        found.order,
+        [Users, Episodes, Podcasts, Artists, Playlists, Songs]
+    );
 }
 
 #[test]

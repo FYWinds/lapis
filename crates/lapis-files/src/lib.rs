@@ -37,8 +37,8 @@ pub use beside::parse_lyrics;
 pub use cue::{CueSheet, CueTrack};
 pub use download::{
     Added, DownloadId, DownloadSettings, Downloaded, Downloads, DownloadsConfig, DownloadsState,
-    FailureKind, Item, Job, JobId, JobState, Pictures, SCHEMA as DOWNLOADS_SCHEMA, Space,
-    check_folder,
+    FailureKind, Item, Job, JobId, JobState, MoveState, Moving, Pictures,
+    SCHEMA as DOWNLOADS_SCHEMA, Space, check_folder,
 };
 pub use label::{LabelError, NewTags, label};
 /// Tells when the state of one of them is another one.
