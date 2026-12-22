@@ -1,0 +1,247 @@
+//! The fixed-key transformations of requests and answers.
+
+use std::io::Read;
+
+use aes::{
+    Aes128,
+    cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, array::sizes::U16},
+};
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE},
+};
+use flate2::read::GzDecoder;
+use md5::{Digest, Md5};
+
+use crate::params::{Extras, Params, escape};
+
+const BODY_KEY: &[u8; 16] = b"e82ckenh8dichen8";
+const CACHE_KEY: &[u8; 16] = b")(13daqP@ssw0rd~";
+const MASK: &[u8] = b"3go8&$8*3*3h0k(2)2";
+const BLOCK: usize = 16;
+
+/// The form body of an unsigned request.
+pub fn unsigned_body(path: &str, json: &str) -> String {
+    let digest = Md5::new()
+        .chain_update("nobody")
+        .chain_update(path)
+        .chain_update("use")
+        .chain_update(json)
+        .chain_update("md5forencrypt")
+        .finalize();
+
+    let mut plain = String::with_capacity(path.len() + json.len() + 26 + 32 + BLOCK);
+    plain.push_str(path);
+    plain.push_str("-36cd479b6b5-");
+    plain.push_str(json);
+    plain.push_str("-36cd479b6b5-");
+    push_hex(&mut plain, &digest, b"0123456789abcdef");
+    let sealed = encrypt(BODY_KEY, plain.into_bytes());
+
+    let mut body = String::with_capacity("params=".len() + sealed.len() * 2);
+    body.push_str("params=");
+    push_hex(&mut body, &sealed, b"0123456789ABCDEF");
+    body
+}
+
+/// The text of an answer. The error says what was wrong with the bytes, never
+/// what was in them.
+pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
+    let plain = decrypt(BODY_KEY, sealed)?;
+    if !plain.starts_with(&[0x1F, 0x8B]) {
+        return String::from_utf8(plain).map_err(|_| "not text");
+    }
+    // The last four bytes are the unpacked size; bounded because nothing has
+    // checked them yet.
+    let size = plain
+        .last_chunk()
+        .map_or(0, |size| u32::from_le_bytes(*size) as usize);
+    let mut text = String::with_capacity(size.min(plain.len() * 16));
+    match GzDecoder::new(plain.as_slice()).read_to_string(&mut text) {
+        Ok(_) => Ok(text),
+        Err(_) => Err("damaged compression"),
+    }
+}
+
+/// Some endpoints want their own parameters again in this form.
+pub fn cache_key(params: &Params, check_token: Option<&str>) -> String {
+    let extras = Extras {
+        check_token,
+        cache_key: None,
+    };
+    let sorted = params.sorted_query(extras);
+    STANDARD.encode(encrypt(CACHE_KEY, sorted.into_bytes()))
+}
+
+/// `?cache_key=…`, to go behind the address.
+pub fn cache_key_query(key: &str) -> String {
+    let mut query = String::from("?cache_key=");
+    query.extend(escape(key));
+    query
+}
+
+/// The name a device registers under when nobody is signed in.
+pub fn visitor_name(device_id: &str) -> String {
+    STANDARD.encode(format!("{device_id} {}", masked_digest(device_id)))
+}
+
+fn masked_digest(text: &str) -> String {
+    let masked: Vec<u8> = text
+        .bytes()
+        .zip(MASK.iter().cycle())
+        .map(|(byte, mask)| byte ^ mask)
+        .collect();
+    URL_SAFE.encode(Md5::digest(masked))
+}
+
+fn encrypt(key: &[u8; 16], mut data: Vec<u8>) -> Vec<u8> {
+    let padding = BLOCK - data.len() % BLOCK;
+    // At most one block, so it fits a byte.
+    data.resize(data.len() + padding, padding as u8);
+    let (blocks, _) = Array::<u8, U16>::slice_as_chunks_mut(&mut data);
+    Aes128::new(key.into()).encrypt_blocks(blocks);
+    data
+}
+
+fn decrypt(key: &[u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+    let (blocks, rest) = Array::<u8, U16>::slice_as_chunks_mut(&mut data);
+    if blocks.is_empty() || !rest.is_empty() {
+        return Err("not a whole number of blocks");
+    }
+    Aes128::new(key.into()).decrypt_blocks(blocks);
+
+    let padding = usize::from(data[data.len() - 1]);
+    if !(1..=BLOCK).contains(&padding) {
+        return Err("not encrypted as expected");
+    }
+    let (text, tail) = data.split_at(data.len() - padding);
+    if tail.iter().any(|&byte| usize::from(byte) != padding) {
+        return Err("not encrypted as expected");
+    }
+    let length = text.len();
+    data.truncate(length);
+    Ok(data)
+}
+
+fn push_hex(out: &mut String, bytes: &[u8], digits: &[u8; 16]) {
+    for byte in bytes {
+        out.push(char::from(digits[usize::from(byte >> 4)]));
+        out.push(char::from(digits[usize::from(byte & 0xF)]));
+    }
+}
+
+/// The other side of the wire, for the pretend server.
+#[cfg(test)]
+pub mod server {
+    use std::io::Write;
+
+    use flate2::{Compression, write::GzEncoder};
+
+    use super::*;
+
+    /// The path and the parameters a body was made from.
+    pub fn open_body(body: &str) -> (String, serde_json::Value) {
+        let digits = body.strip_prefix("params=").expect("an unsigned body");
+        let sealed = (0..digits.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&digits[at..at + 2], 16).expect("hex"))
+            .collect();
+        let plain = String::from_utf8(decrypt(BODY_KEY, sealed).expect("padding")).expect("text");
+        let parts: Vec<&str> = plain.split("-36cd479b6b5-").collect();
+        (
+            parts[0].to_owned(),
+            serde_json::from_str(parts[1]).expect("JSON"),
+        )
+    }
+
+    pub fn seal_answer(text: &str, compress: bool) -> Vec<u8> {
+        if !compress {
+            return encrypt(BODY_KEY, text.as_bytes().to_vec());
+        }
+        let mut packer = GzEncoder::new(Vec::new(), Compression::fast());
+        packer.write_all(text.as_bytes()).expect("memory");
+        encrypt(BODY_KEY, packer.finish().expect("memory"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_body_matches_the_reference() {
+        assert_eq!(
+            unsigned_body(
+                "/api/test/vector",
+                r#"{"a":1,"e_r":true,"header":"{\"h\":\"v\"}"}"#
+            ),
+            "params=CEAC45D40CD30F394D686FAA45DDC201C901A350CC91B2C34DCFBFD4739BC5AB4FA68459A9B9DAFD5CB82DA9278FF84AAC62F32F2D63AFB14E89B2A23B06E200DDD52DC883698BBE5ACC0E04479A8E2566D1CDBFAF0DBD490CD8EFC958F29A12096BAA1E3992C6DF30C022D71EED869BC78F4C72087951C6319999BAAB5CE253"
+        );
+    }
+
+    #[test]
+    fn answers_open_with_and_without_compression() {
+        // Whole blocks of text still carry a block of padding.
+        for text in ["{\"code\":200}", "0123456789abcdef", ""] {
+            for compress in [false, true] {
+                assert_eq!(
+                    open_answer(server::seal_answer(text, compress)).as_deref(),
+                    Ok(text)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn damaged_answers_are_refused() {
+        assert!(open_answer(Vec::new()).is_err());
+        assert!(open_answer(b"{\"code\":200}".to_vec()).is_err());
+        assert!(open_answer(vec![0; 16]).is_err());
+        let mut cut = server::seal_answer(&"x".repeat(1000), true);
+        cut.truncate(cut.len() - 16);
+        assert!(open_answer(cut).is_err());
+    }
+
+    #[test]
+    fn cache_keys_match_the_reference() {
+        let params = Params::default();
+        assert_eq!(cache_key(&params, None), "5gZ8T+o0DL20we5MbriC5g==");
+
+        let params = Params::default().with("id", "6452").with("top", 50);
+        assert_eq!(
+            cache_key(&params, None),
+            "qgNZkHtzVWIPL5kj5y+9GGERFn9muM8sN2RV4FM91Kc="
+        );
+
+        let params = Params::default().with("id", 3).with("n", 0).with("s", 0);
+        assert_eq!(
+            cache_key(&params, None),
+            "3vnZOAu9FZ6CUsiJqD32yVCKEOo6BuF0tdWYKYoA+lY="
+        );
+    }
+
+    #[test]
+    fn masked_digests_match_the_reference() {
+        for (text, digest) in [
+            ("353918055630160", "BTDoOFVin6Uv68IdzNT75A=="),
+            ("109951166563869559", "FW9O24-9vwzfw1baG9LmEA=="),
+            ("109951167638105003", "C87F_aVZvdbHBrlKvRM4SA=="),
+            ("<DEVICE_ID>", "cRFPgmFf6784R0Dvgj38Ow=="),
+        ] {
+            assert_eq!(masked_digest(text), digest);
+        }
+    }
+
+    #[test]
+    fn visitor_names_match_the_reference() {
+        assert_eq!(
+            visitor_name("<DEVICE_ID>"),
+            "PERFVklDRV9JRD4gY1JGUGdtRmY2Nzg0UjBEdmdqMzhPdz09"
+        );
+        // This one tells the two base64 alphabets apart.
+        assert_eq!(
+            visitor_name("2D7455539648DB07D2D304990491E0D2E936C123020000000001"),
+            "MkQ3NDU1NTM5NjQ4REIwN0QyRDMwNDk5MDQ5MUUwRDJFOTM2QzEyMzAyMDAwMDAwMDAwMSBFeDhtbk9fNE1XTWVPcC1ldmVmeHF3PT0="
+        );
+    }
+}

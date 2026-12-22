@@ -1,0 +1,319 @@
+//! Calls the sign service: a library loaded into this process, or a server.
+//! Both take and return the same bytes.
+
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    ptr, slice,
+    time::Duration,
+};
+
+use lapis_signer_api::{
+    ABI_VERSION, API_VERSION, Describe, ErrorBody, Op, OpenKeyResponseIn, OpenKeyResponseOut,
+    SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
+};
+use libloading::os::windows::{
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
+};
+use reqwest::{
+    Url,
+    header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
+};
+use serde::{Serialize, de::DeserializeOwned};
+
+/// Revisions of the rules on this side of the sign service that this crate
+/// implements.
+const KNOWN_REVISIONS: &[u32] = &[1];
+const PLATFORM: &str = "pc";
+
+const DESCRIBE_TIMEOUT: Duration = Duration::from_secs(3);
+const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Where a sign service may be found. With none, every request goes out
+/// unsigned, which the server accepts.
+#[derive(Debug, Clone, Default)]
+pub struct SignerConfig {
+    /// Absolute path of a sign library. Without one, `ext/lapis_sign.dll` in the
+    /// data directory is used if it is there.
+    pub library: Option<PathBuf>,
+    /// Asked when no library can be used.
+    pub server: Option<SignServer>,
+}
+
+#[derive(Clone)]
+pub struct SignServer {
+    pub url: String,
+    pub token: String,
+}
+
+impl fmt::Debug for SignServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignServer")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+pub enum Signer {
+    Library(Module),
+    Server(Remote),
+}
+
+/// Why the sign service did not do its work. Never holds what it was given.
+#[derive(Debug)]
+pub struct SignError(String);
+
+impl fmt::Display for SignError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl SignError {
+    fn new(error: impl fmt::Display) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl Signer {
+    /// Picks a backend and asks which version it acts as. `None` when there is
+    /// none, or none this crate can work with.
+    pub async fn connect(config: &SignerConfig, data_dir: &Path) -> Option<(Self, Describe)> {
+        let signer = Self::pick(config, data_dir)?;
+        let describe: Describe = match signer.ask(Op::Describe, Vec::new()).await {
+            Ok(describe) => describe,
+            Err(error) => {
+                log::warn!("the sign service does not answer: {error}");
+                return None;
+            }
+        };
+        let known = describe.api == API_VERSION
+            && describe.platform == PLATFORM
+            && KNOWN_REVISIONS.contains(&describe.algo_rev);
+        if !known {
+            log::warn!(
+                "the sign service is of another kind (api {}, platform {}, revision {})",
+                describe.api,
+                describe.platform,
+                describe.algo_rev
+            );
+            return None;
+        }
+        Some((signer, describe))
+    }
+
+    fn pick(config: &SignerConfig, data_dir: &Path) -> Option<Self> {
+        let bundled = data_dir.join("ext").join("lapis_sign.dll");
+        let candidates = config.library.iter().chain([&bundled]);
+        // Anything but an absolute path would be searched for.
+        for path in candidates.filter(|path| path.is_absolute() && path.is_file()) {
+            match Module::load(path) {
+                Ok(module) => return Some(Self::Library(module)),
+                Err(error) => log::warn!("the sign library cannot be used: {error}"),
+            }
+        }
+        match Remote::new(config.server.as_ref()?) {
+            Ok(remote) => Some(Self::Server(remote)),
+            Err(error) => {
+                log::warn!("the sign server cannot be used: {error}");
+                None
+            }
+        }
+    }
+
+    pub async fn request<T: DeserializeOwned>(
+        &self,
+        op: Op,
+        input: &impl Serialize,
+    ) -> Result<T, SignError> {
+        let input = serde_json::to_vec(input).map_err(SignError::new)?;
+        self.ask(op, input).await
+    }
+
+    pub async fn open_key_response(
+        &self,
+        input: &OpenKeyResponseIn,
+    ) -> Result<OpenKeyResponseOut, SignError> {
+        self.request(Op::OpenKeyResponse, input).await
+    }
+
+    /// The body of a signed request. Tried twice, the way the service's own
+    /// client does.
+    pub async fn seal(&self, input: &SealRequestIn) -> Result<String, SignError> {
+        let input = serde_json::to_vec(input).map_err(SignError::new)?;
+        let body = match self.call(Op::SealRequest, input.clone()).await {
+            Ok(body) => body,
+            Err(error) => {
+                log::warn!("signing failed, once more: {error}");
+                self.call(Op::SealRequest, input).await?
+            }
+        };
+        match String::from_utf8(body) {
+            Ok(body) if !body.is_empty() => Ok(body),
+            _ => Err(SignError::new("the sign service returned no body")),
+        }
+    }
+
+    async fn ask<T: DeserializeOwned>(&self, op: Op, input: Vec<u8>) -> Result<T, SignError> {
+        let output = self.call(op, input).await?;
+        serde_json::from_slice(&output).map_err(SignError::new)
+    }
+
+    async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
+        match self {
+            Self::Library(module) => module.call(op, &input),
+            Self::Server(remote) => remote.call(op, input).await,
+        }
+    }
+}
+
+type AbiFn = unsafe extern "C" fn() -> u32;
+type CallFn = unsafe extern "C" fn(u32, *const u8, usize, *mut *mut u8, *mut usize) -> i32;
+type FreeFn = unsafe extern "C" fn(*mut u8, usize);
+
+/// The library stays loaded for as long as its functions are held.
+pub struct Module {
+    call: CallFn,
+    free: FreeFn,
+    _library: Library,
+}
+
+impl Module {
+    fn load(path: &Path) -> Result<Self, SignError> {
+        let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
+        // SAFETY: the user put this library there to be run. The signatures are
+        // the ones version `ABI_VERSION` of the interface has, which is checked
+        // before anything but the version is asked for.
+        unsafe {
+            let library = Library::load_with_flags(path, flags).map_err(SignError::new)?;
+            let abi = *library
+                .get::<AbiFn>(b"lapis_sign_abi\0")
+                .map_err(SignError::new)?;
+            let version = abi();
+            if version != ABI_VERSION {
+                return Err(SignError(format!("unknown interface version {version}")));
+            }
+            Ok(Self {
+                call: *library
+                    .get::<CallFn>(b"lapis_sign_call\0")
+                    .map_err(SignError::new)?,
+                free: *library
+                    .get::<FreeFn>(b"lapis_sign_free\0")
+                    .map_err(SignError::new)?,
+                _library: library,
+            })
+        }
+    }
+
+    fn call(&self, op: Op, input: &[u8]) -> Result<Vec<u8>, SignError> {
+        let mut data = ptr::null_mut();
+        let mut length = 0;
+        // SAFETY: `input` outlives the call; the library fills in a buffer that
+        // is copied here and given back to it exactly once. It may be called
+        // from any number of threads.
+        let (status, output) = unsafe {
+            let status = (self.call)(
+                op.code(),
+                input.as_ptr(),
+                input.len(),
+                &mut data,
+                &mut length,
+            );
+            let output = if data.is_null() {
+                Vec::new()
+            } else {
+                let output = slice::from_raw_parts(data, length).to_vec();
+                (self.free)(data, length);
+                output
+            };
+            (status, output)
+        };
+        if status == 0 {
+            Ok(output)
+        } else {
+            Err(refusal(&output))
+        }
+    }
+}
+
+pub struct Remote {
+    http: reqwest::Client,
+    base: Url,
+}
+
+impl Remote {
+    fn new(server: &SignServer) -> Result<Self, SignError> {
+        let mut base = Url::parse(&server.url).map_err(SignError::new)?;
+        if !matches!(base.scheme(), "http" | "https") {
+            return Err(SignError::new("not an http address"));
+        }
+        // Operations are appended, so that the server may live below a path.
+        let path = base.path().trim_end_matches('/').to_owned();
+        base.set_path(&path);
+
+        let mut token = HeaderValue::from_str(&format!("{TOKEN_SCHEME}{}", server.token))
+            .map_err(|_| SignError::new("the token has characters a header cannot carry"))?;
+        token.set_sensitive(true);
+        let mut headers = HeaderMap::new();
+        headers.insert(HeaderName::from_static(TOKEN_HEADER), token);
+        // The user's own server: what a proxy for the internet is for does not
+        // apply, and requests pass through here in readable form.
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(SignError::new)?;
+        Ok(Self { http, base })
+    }
+
+    async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
+        let mut url = self.base.clone();
+        url.set_path(&format!(
+            "{}{}",
+            self.base.path().trim_end_matches('/'),
+            op.path()
+        ));
+        let request = match op {
+            Op::Describe => self.http.get(url).timeout(DESCRIBE_TIMEOUT),
+            _ => self
+                .http
+                .post(url)
+                .timeout(CALL_TIMEOUT)
+                .header(CONTENT_TYPE, "application/json")
+                .body(input),
+        };
+        let response = request.send().await.map_err(unreachable)?;
+        let status = response.status();
+        let output = response.bytes().await.map_err(unreachable)?;
+        if status.is_success() {
+            Ok(output.into())
+        } else if let Ok(body) = serde_json::from_slice::<ErrorBody>(&output) {
+            Err(describe_refusal(&body))
+        } else {
+            Err(SignError(format!("HTTP {}", status.as_u16())))
+        }
+    }
+}
+
+fn unreachable(error: reqwest::Error) -> SignError {
+    let kind = if error.is_timeout() {
+        "timed out"
+    } else if error.is_connect() {
+        "cannot be reached"
+    } else {
+        "broke off"
+    };
+    SignError::new(kind)
+}
+
+fn refusal(output: &[u8]) -> SignError {
+    match serde_json::from_slice::<ErrorBody>(output) {
+        Ok(body) => describe_refusal(&body),
+        Err(_) => SignError::new("failed without saying why"),
+    }
+}
+
+fn describe_refusal(body: &ErrorBody) -> SignError {
+    SignError(format!("{:?}: {}", body.error.code, body.error.message))
+}
