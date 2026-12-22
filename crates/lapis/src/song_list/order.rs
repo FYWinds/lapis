@@ -349,6 +349,12 @@ fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) ->
     view.extend(keyed.into_iter().map(|(_, entry)| entry));
 }
 
+/// Puts anything in the order of its name.
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    let names = Names::new();
+    items.sort_by_cached_key(|item| names.key(name(item)));
+}
+
 /// Names in the order a Chinese dictionary has them: Chinese by pinyin before
 /// Latin letters, 2 before 10, `a` like `A`.
 struct Names(CollatorBorrowed<'static>);

@@ -157,7 +157,7 @@ impl TrackColumn {
     fn is_sortable(self) -> bool {
         !matches!(
             self,
-            Self::Index | Self::Cover | Self::Like | Self::Device | Self::Times
+            Self::Index | Self::Cover | Self::Like | Self::Guests | Self::Device | Self::Times
         )
     }
 }

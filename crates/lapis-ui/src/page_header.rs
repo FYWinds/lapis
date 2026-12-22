@@ -41,6 +41,8 @@ struct Introduction {
 
 struct Owner {
     name: SharedString,
+    /// Whether a letter stands in for a missing picture.
+    has_letter: bool,
     avatar: Option<gpui::ImageSource>,
     open: Option<ClickHandler>,
 }
@@ -121,9 +123,18 @@ impl PageHeader {
     ) -> Self {
         self.owner = Some(Owner {
             name: name.into(),
+            has_letter: true,
             avatar,
             open: Some(Box::new(open)),
         });
+        self
+    }
+
+    /// Nothing stands in for a picture of the owner that is not there.
+    pub fn without_letter(mut self) -> Self {
+        if let Some(owner) = &mut self.owner {
+            owner.has_letter = false;
+        }
         self
     }
 
@@ -380,8 +391,8 @@ impl RenderOnce for PageHeader {
                 .children(self.owner.map(|owner| {
                     let avatar = Avatar::new(px(20.)).name(owner.name.clone());
                     let avatar = match owner.avatar {
-                        Some(image) => avatar.image(image),
-                        None => avatar,
+                        Some(image) => Some(avatar.image(image)),
+                        None => owner.has_letter.then_some(avatar),
                     };
                     div()
                         .id("owner")
@@ -397,7 +408,7 @@ impl RenderOnce for PageHeader {
                                 .hover(move |style| style.text_color(text))
                                 .on_click(open)
                         })
-                        .child(avatar)
+                        .children(avatar)
                         .child(div().min_w_0().truncate().child(owner.name))
                 }))
                 .children(self.others.map(|others| {

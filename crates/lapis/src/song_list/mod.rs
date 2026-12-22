@@ -36,7 +36,7 @@ use lapis_ui::{
 use self::drag::Drag;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Group, Headed, Sorting};
+pub use self::order::{Entry, File, Group, Headed, Sorting, sort_by_name};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -241,6 +241,8 @@ pub struct SongList {
     scroll: PageScroll,
 
     known: Knowledge,
+    /// How many there will be, while the list itself is still coming.
+    awaited: Option<usize>,
     /// Asking for the songs that are not on screen.
     filling: Vec<Task<()>>,
     /// Songs came that may belong elsewhere.
@@ -314,6 +316,7 @@ impl SongList {
             spec,
             scroll,
             known: Knowledge::default(),
+            awaited: None,
             filling: Vec::new(),
             is_stale: false,
             arranging: None,
@@ -448,6 +451,14 @@ impl SongList {
         self.picks_changed(cx);
         self.count(cx);
         self.arrange(sliding, false, cx);
+    }
+
+    /// More of the list itself is to come, up to so many. `None` once it is all
+    /// there.
+    pub fn await_more(&mut self, awaited: Option<usize>, cx: &mut Context<Self>) {
+        self.awaited = awaited;
+        self.refresh_status();
+        cx.notify();
     }
 
     // What is in it.
@@ -599,6 +610,9 @@ impl SongList {
     fn refresh_status(&mut self) {
         let status = if !self.needs_songs() {
             None
+        } else if let Some(all) = self.awaited {
+            let known = self.order.len();
+            Some(Status::Fetching { known, all })
         } else if self.known.missing > 0 {
             let all = self.order.len();
             let known = all - self.known.missing - self.known.failed;
@@ -1133,7 +1147,8 @@ impl SongList {
     }
 
     fn nothing_found(&self) -> Message {
-        let is_looking = !self.words.is_empty() && self.known.missing > 0;
+        let is_partly = self.known.missing > 0 || self.awaited.is_some();
+        let is_looking = !self.words.is_empty() && is_partly;
         if is_looking {
             Message::new(IconName::Search, "还在找").text("有些歌的信息还没取到")
         } else {
