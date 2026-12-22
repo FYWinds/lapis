@@ -23,12 +23,14 @@ mod social;
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex, Once, PoisonError},
-    task::{Context, Poll, Wake, Waker},
+    sync::{Mutex, Once, PoisonError},
+    task::{Context, Poll, Waker},
     thread,
     time::{Duration, Instant},
 };
 
+// Not tokio's: answers have to work without it.
+use futures_lite::future::block_on;
 use lapis_device::Identity;
 use lapis_model::{Accounts, LoginStep, MediaRequest, Quality, Scene, SongId, Track};
 use server::{Listener, Service};
@@ -39,24 +41,6 @@ use crate::{
 
 /// Part of everything that must not show up in logs and errors.
 const SECRET: &str = "5EC2E7";
-
-fn block_on<T>(mut answer: impl Future<Output = T> + Unpin) -> T {
-    // Not tokio's: answers have to work without it.
-    struct Unpark(thread::Thread);
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(Unpark(thread::current())));
-    let mut cx = Context::from_waker(&waker);
-    loop {
-        if let Poll::Ready(value) = std::pin::Pin::new(&mut answer).poll(&mut cx) {
-            return value;
-        }
-        thread::park();
-    }
-}
 
 /// What does happen may take this long on a machine that has a lot else to do.
 /// Only a failing test waits for it.

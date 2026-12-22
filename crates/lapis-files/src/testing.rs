@@ -342,7 +342,7 @@ pub fn cloud_file(id: u64, name: &str, size: u64) -> CloudFile {
         name: name.into(),
         size,
         bitrate: 128_000,
-        added_at: 0,
+        added_at: None,
     }
 }
 

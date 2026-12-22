@@ -463,8 +463,8 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         title: episode.title.clone().into(),
         // Some do not tell when they came out.
         by: match episode.published_at {
-            ..=0 => LinkText::new("date"),
-            at => LinkText::new("date").text(calendar.date(at)),
+            Some(at) => LinkText::new("date").text(calendar.date(at)),
+            None => LinkText::new("date"),
         },
         end: End::Text(clock(episode.duration).into()),
         blocked: (episodes::price(episode).zip(episodes::blocked(episode, cx)))

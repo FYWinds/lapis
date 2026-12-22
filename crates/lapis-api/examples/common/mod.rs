@@ -5,17 +5,15 @@ use std::{
     env, io,
     io::Write,
     path::PathBuf,
-    pin::pin,
     process::{Command, ExitCode},
     sync::{
-        Arc, OnceLock,
+        OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    task::{Context, Poll, Wake, Waker},
-    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub use futures_lite::future::block_on as wait;
 use lapis_api::{Api, Config, Proxy, SignServer, SignerConfig, Upkeep};
 use lapis_model::{Answer, ErrorKind};
 
@@ -124,23 +122,6 @@ pub fn confirm() -> Outcome<()> {
         return Err("no answer".into());
     }
     Ok(())
-}
-
-pub fn wait<T>(answer: impl Future<Output = T>) -> T {
-    struct Unpark(thread::Thread);
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(Unpark(thread::current())));
-    let mut answer = pin!(answer);
-    loop {
-        match answer.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => thread::park(),
-        }
-    }
 }
 
 struct Stderr;

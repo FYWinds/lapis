@@ -345,7 +345,7 @@ impl ChartPage {
                 this.turn_to(Tab::Songs, cx);
                 this.listing.toggle_picking(cx);
             });
-            header = header.action(Listing::pick_button(pick));
+            header = header.action(listing::pick_button(pick));
         }
         let thing = self.thing(cx);
         header.action(DropdownMenu::new(

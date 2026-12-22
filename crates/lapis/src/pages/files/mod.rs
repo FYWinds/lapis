@@ -8,6 +8,7 @@ mod drop;
 mod folders;
 mod groups;
 mod halves;
+mod list;
 mod local;
 mod matching;
 mod part;
@@ -17,13 +18,12 @@ mod transfers;
 mod trouble;
 
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_ui::{ActiveTheme, Icon, IconName, ListHeader, MenuTrigger, motion};
+use lapis_ui::{ActiveTheme, Icon, IconName, ListHeader, MenuTrigger};
 
 pub use self::cloud::CloudPage;
 pub use self::groups::{downloads_source, local_source};
@@ -32,10 +32,6 @@ pub use self::part::PartPage;
 use crate::navigator;
 use crate::outside::{self, Wanted};
 use crate::route::Route;
-
-/// How long what is in a tab takes to come up, and from how far below.
-const COME: Duration = Duration::from_millis(360);
-const BELOW: f32 = 6.;
 
 /// The last part of a path, or all of it for the root of a disk.
 pub fn name_of(path: &Path) -> String {
@@ -85,25 +81,6 @@ fn choose_paths(
 
 fn go_to_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
-}
-
-/// What came up in place of something else a moment ago, still on its way.
-fn coming(
-    body: gpui::Div,
-    since: Option<Instant>,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let come = since.map_or(1., |at| {
-        motion::since(at, COME, motion::EMPHASIZED_OUT, window, cx)
-    });
-    if come >= 1. {
-        return body.into_any_element();
-    }
-    body.relative()
-        .top(px(BELOW * (1. - come)))
-        .opacity(come)
-        .into_any_element()
 }
 
 /// A square with an icon, for what has no picture.

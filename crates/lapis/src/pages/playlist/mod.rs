@@ -539,7 +539,7 @@ impl PlaylistPage {
                 .on_click(cx.listener(|this, _, _, cx| this.subscribe(cx)))
         });
         let pick = (!is_empty).then(|| {
-            Listing::pick_button(cx.listener(|this, _, _, cx| {
+            listing::pick_button(cx.listener(|this, _, _, cx| {
                 this.turn_to(Tab::Songs, cx);
                 this.listing.toggle_picking(cx);
             }))
