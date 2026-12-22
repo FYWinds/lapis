@@ -9,7 +9,7 @@ use crate::{
     client::Client,
     params::Params,
     records::{
-        albums::AlbumRecord,
+        albums::{AlbumRecord, summaries},
         artists::ArtistRecord,
         json::{List, loose, text},
         pages,
@@ -75,7 +75,7 @@ impl Client {
         self: Arc<Self>,
         from: Option<Cursor>,
     ) -> Result<Page<AlbumSummary>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new(
             "/api/album/sublist",
@@ -85,16 +85,8 @@ impl Client {
                 .with("total", true),
         );
         let reply: AlbumsReply = self.ask(&request).await?;
-        let received = reply.data.received();
-        let albums = reply.data.usable(request.label())?;
-        let albums = albums.into_iter().map(AlbumRecord::into_summary).collect();
-        Ok(pages::page(
-            albums,
-            offset,
-            received,
-            reply.has_more,
-            reply.count,
-        ))
+        let (more, total) = (reply.has_more, reply.count);
+        pages::page(reply.data, offset, more, total, request.label(), summaries)
     }
 
     pub(super) async fn set_album_saved(self: Arc<Self>, id: AlbumId, saved: bool) -> Result<()> {
@@ -111,7 +103,7 @@ impl Client {
         self: Arc<Self>,
         from: Option<Cursor>,
     ) -> Result<Page<ArtistSummary>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let cursor = from.as_ref().map_or("0", Cursor::as_str);
         let page = Wanted {
             size: ARTISTS_PER_PAGE,

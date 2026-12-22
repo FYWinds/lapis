@@ -251,7 +251,11 @@ impl Core {
         };
         let duration = sound
             .duration
-            .or_else(|| self.detail(entry.track).map(|detail| detail.duration))
+            .or_else(|| {
+                self.knowledge
+                    .detail(entry.track)
+                    .map(|detail| detail.duration)
+            })
             .or_else(|| self.plays(load))
             .unwrap_or_default();
         let report = is_known.then(|| PlayReport {

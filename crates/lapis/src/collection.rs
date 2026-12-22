@@ -580,7 +580,7 @@ impl Collected for Person {
     }
 
     fn key() -> CacheKey<Vec<Self>> {
-        CacheKey::other("followed-people")
+        CacheKey::followed_users()
     }
 
     fn ask(backend: &dyn Backend, me: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {

@@ -1,16 +1,13 @@
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window,
-    prelude::*, px,
+    App, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, prelude::*, px,
 };
 
-use crate::menu::MenuTrigger;
+use crate::press::{Manner, manner};
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName, component_meta,
 };
 
 static META: ComponentMeta = component_meta!("Chip");
-
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// A tag one can choose, or that is chosen and can be taken off.
 #[derive(IntoElement)]
@@ -22,9 +19,7 @@ pub struct Chip {
     cover: Option<CoverArt>,
     chosen: bool,
     removable: bool,
-    disabled: bool,
-    held: bool,
-    on_click: Option<ClickHandler>,
+    manner: Manner,
     usage: ComponentUse,
 }
 
@@ -39,9 +34,7 @@ impl Chip {
             cover: None,
             chosen: false,
             removable: false,
-            disabled: false,
-            held: false,
-            on_click: None,
+            manner: Manner::default(),
             usage: ComponentUse::new(&META),
         }
     }
@@ -74,38 +67,16 @@ impl Chip {
         self
     }
 
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Box::new(handler));
-        self
-    }
-}
-
-impl MenuTrigger for Chip {
-    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        Chip::on_click(self, handler)
-    }
-
-    fn showing(mut self, showing: bool) -> Self {
-        self.held = showing;
-        self
-    }
+    manner!();
 }
 
 impl RenderOnce for Chip {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (pressed, text, accent) = (theme.pressed, theme.text, theme.accent);
         let chosen = self.chosen;
         let cover = (self.cover).map(|art| Cover::new(art, px(20.)).radius(px(10.)));
-        let mut chip = gpui_base::Button::new(self.id)
+        let chip = gpui_base::Button::new(self.id.clone())
             .flex_none()
             .h(px(28.))
             .px(px(12.))
@@ -117,7 +88,6 @@ impl RenderOnce for Chip {
             .rounded_full()
             .text_size(theme.text_small)
             .whitespace_nowrap()
-            .disabled(self.disabled)
             .styles(|styles| styles.disabled(|style| style.opacity(0.4)))
             .map(|chip| {
                 if chosen {
@@ -125,8 +95,12 @@ impl RenderOnce for Chip {
                         .text_color(accent)
                         .font_weight(FontWeight::MEDIUM)
                 } else {
-                    chip.bg(if self.held { pressed } else { theme.hover })
-                        .text_color(theme.text_secondary)
+                    chip.bg(if self.manner.held {
+                        pressed
+                    } else {
+                        theme.hover
+                    })
+                    .text_color(theme.text_secondary)
                 }
             })
             // Without one while it is chosen, it would not notice that the
@@ -158,9 +132,7 @@ impl RenderOnce for Chip {
                 self.removable
                     .then(|| Icon::new(IconName::X).size(px(12.)).color(accent)),
             );
-        if let Some(on_click) = self.on_click {
-            chip = chip.on_click(on_click);
-        }
+        let chip = self.manner.apply(&self.id, chip, None, px(14.), window, cx);
         let label = self.label;
         self.usage
             .props(|| format!("chosen={chosen}"))

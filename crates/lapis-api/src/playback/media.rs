@@ -14,7 +14,7 @@ use crate::{
     params::{Params, id_list},
     records::{
         access::{is_special, quality_name, quality_named, quality_to_ask},
-        files::{container, encrypted, quality_of_rate},
+        files::{container, encrypted},
         json::{Code, lax, loose},
     },
     refusal,
@@ -109,7 +109,7 @@ impl Client {
             fee: record.fee,
             right_source: record.right_source,
         };
-        self.state().known.songs.entry(song).or_default().terms = Some(terms);
+        self.state().catalogue.songs.entry(song).or_default().terms = Some(terms);
         let code = record.code();
         if code != refusal::OK {
             let message = record.message.as_deref();
@@ -127,7 +127,7 @@ impl Client {
         let is_made_up_for = matches!(asked, Quality::JyEffect | Quality::JyMaster)
             && media.quality == Quality::Lossless;
         let mut state = self.state();
-        state.known.songs.entry(song).or_default().asked = is_made_up_for.then_some(asked);
+        state.catalogue.songs.entry(song).or_default().asked = is_made_up_for.then_some(asked);
         Ok(media)
     }
 
@@ -154,24 +154,19 @@ impl Client {
 
     /// Which special qualities a song has.
     async fn flags(self: &Arc<Self>, song: SongId) -> Result<i64> {
-        let epoch = {
-            let state = self.state();
-            if let Some(flags) = state.known.songs.get(&song).and_then(|song| song.flags) {
-                return Ok(flags);
-            }
-            state.epoch
-        };
+        let known = self.state().catalogue.songs.get(&song).copied();
+        if let Some(flags) = known.and_then(|song| song.flags) {
+            return Ok(flags);
+        }
         let privileges = self.privileges([song.0]).await?.items;
         let flags = privileges
             .iter()
             .find(|privilege| privilege.id == song.0)
             .map_or(0, |privilege| privilege.flag);
         let mut state = self.state();
-        if state.epoch == epoch {
-            state.known.note(&privileges);
-            // Also when there was no word of it: once is enough.
-            state.known.songs.entry(song).or_default().flags = Some(flags);
-        }
+        state.catalogue.note(&privileges);
+        // Also when there was no word of it: once is enough.
+        state.catalogue.songs.entry(song).or_default().flags = Some(flags);
         Ok(flags)
     }
 }
@@ -211,7 +206,7 @@ impl MediaRecord {
             quality: match self.level.as_deref() {
                 Some(level) => quality_named(level).unwrap_or(asked),
                 // Seen with episodes.
-                None => quality_of_rate(self.br).unwrap_or(asked),
+                None => Quality::of_rate(self.br).unwrap_or(asked),
             },
             container: self.container.as_deref().map(container),
             size: self.size,

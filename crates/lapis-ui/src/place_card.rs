@@ -3,15 +3,17 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, Pixels, RenderOnce,
-    SharedString, Window, black, div, prelude::*, px, relative, white,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
+    div, prelude::*, px, relative,
 };
 
 use crate::floating;
+use crate::marks::{self, Marks};
+use crate::play_cover::PlayCover;
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
-    Icon, IconButton, IconName, Levels, LinkText, Menu, Move, Moved, Skeleton, component_meta,
-    format, tipped,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu,
+    IconButton, IconName, LikeButton, LinkText, Menu, Move, Moved, Skeleton, component_meta,
+    format,
 };
 
 static META: ComponentMeta = component_meta!("PlaceCard");
@@ -19,6 +21,7 @@ static META: ComponentMeta = component_meta!("PlaceCard");
 const GROUP: &str = "place-card";
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type LikeHandler = Box<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
 /// How large it is.
@@ -60,12 +63,12 @@ pub struct PlaceCard {
     cover: CoverArt,
     title: SharedString,
     artists: LinkText,
-    marks: Vec<(Badge, Option<SharedString>)>,
+    marks: Marks,
     blocked: Option<SharedString>,
     playing: Option<bool>,
     moved: Option<Move>,
     liked: bool,
-    like: Option<ClickHandler>,
+    like: Option<(Option<SharedString>, LikeHandler)>,
     menu: Option<MenuBuilder>,
     on_play: Option<ClickHandler>,
     usage: ComponentUse,
@@ -137,13 +140,15 @@ impl PlaceCard {
         self
     }
 
+    /// With `locked` the heart only says that.
     pub fn on_like(
         mut self,
         liked: bool,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        locked: Option<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.liked = liked;
-        self.like = Some(Rc::new(handler));
+        self.like = Some((locked, Box::new(handler)));
         self
     }
 
@@ -211,51 +216,12 @@ impl RenderOnce for PlaceCard {
                 .tag(card.child(cover).child(words).into_any_element());
         }
 
-        let over = || {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius_md)
-                .bg(black().opacity(0.45))
-        };
-        let (icon, tip) = match (&self.blocked, self.playing) {
-            (Some(why), _) => (IconName::Ban, why.clone()),
-            (None, Some(true)) => (IconName::PauseFilled, "暂停".into()),
-            _ => (IconName::PlayFilled, "播放".into()),
-        };
-        let play = self.on_play.clone().map(|on_play| {
-            over()
-                .id("play")
-                .invisible()
-                .group_hover(GROUP, |style| style.visible())
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_play(event, window, cx);
-                })
-                .child(tipped(
-                    "play-tip",
-                    tip,
-                    Icon::new(icon).size(px(20.)).color(white()),
-                ))
-        });
-        let levels = self.playing.map(|moving| {
-            over()
-                .group_hover(GROUP, |style| style.invisible())
-                .child(Levels::new(px(18.), white(), moving))
-        });
-        let is_greyed = self.blocked.is_some();
-        let picture = Cover::new(self.cover, side).radius(theme.radius_md);
-        let cover = div()
-            .relative()
-            .flex_none()
-            .child(div().when(is_greyed, |it| it.opacity(0.4)).child(picture))
-            .children(levels)
-            .children(play);
+        let blocked = self.blocked.as_ref();
+        let is_greyed = blocked.is_some();
+        let radius = theme.radius_md;
+        let cover = PlayCover::new(self.cover, side, radius, GROUP, blocked, self.playing)
+            .signs(20., 18.)
+            .on_play(self.on_play.clone());
 
         // Both show under the pointer; a heart that is given always does.
         let quiet = |shown: bool, button: gpui::AnyElement| {
@@ -267,18 +233,14 @@ impl RenderOnce for PlaceCard {
                 })
                 .child(button)
         };
-        let like = self.like.map(|like| {
-            let (icon, tip) = if self.liked {
-                (IconName::HeartFilled, "取消喜欢")
-            } else {
-                (IconName::Heart, "喜欢")
-            };
-            let button = IconButton::new("like", icon)
-                .size(px(28.))
-                .icon_size(px(15.))
-                .tooltip(tip)
-                .when(self.liked, |button| button.color(theme.accent))
-                .on_click(move |event, window, cx| like(event, window, cx));
+        let like = self.like.map(|(locked, like)| {
+            let button = LikeButton::new("like", 0, self.liked, move |window, cx| {
+                like(window, cx);
+                None
+            })
+            .size(px(28.))
+            .color(theme.text_secondary)
+            .locked(locked);
             quiet(self.liked, button.into_any_element())
         });
         let has_more = matches!(size, PlaceSize::First | PlaceSize::Other);
@@ -313,13 +275,6 @@ impl RenderOnce for PlaceCard {
             .child(div().flex_1())
             .children(like)
             .children(more);
-        let marks = self.marks.into_iter().enumerate();
-        let marks: Vec<_> = marks
-            .map(|(index, (mark, tip))| match tip {
-                Some(tip) => tipped(("mark", index), tip, mark).into_any_element(),
-                None => mark.into_any_element(),
-            })
-            .collect();
         let ink = match self.playing {
             _ if is_greyed => theme.text_tertiary,
             Some(_) => theme.accent,
@@ -355,7 +310,7 @@ impl RenderOnce for PlaceCard {
                     .gap(px(5.))
                     .text_size(theme.text_small)
                     .text_color(theme.text_secondary)
-                    .children(marks)
+                    .children(marks::draw(self.marks, false, cx))
                     .child(div().min_w_0().truncate().child(self.artists)),
             );
         let hover = theme.ink(0.07);

@@ -443,7 +443,9 @@ impl ChartPage {
                 .moved(moved(rank, last))
                 .playing(playing)
                 .blocked(blocked)
-                .on_like(liked, move |_, _, cx| song_actions::like(id, !liked, cx))
+                .on_like(liked, account::locked(Act::Like, cx), move |_, cx| {
+                    song_actions::like(id, !liked, cx);
+                })
                 .menu(move |_, cx| things::song_menu(&of_menu, id, cx))
                 .on_play(move |_, _, cx| {
                     list.update(cx, |list, cx| list.play_track(track, cx));

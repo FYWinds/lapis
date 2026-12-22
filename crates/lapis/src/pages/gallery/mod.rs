@@ -13,9 +13,9 @@ use gpui_base::{Presence, Spring, spring};
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Badge, BadgeTone, BarState, Button, ButtonVariant, ColorScheme,
     ComponentMeta, ComponentUse, Cover, FloatRegion, Glass, GlassButton, Icon, IconButton,
-    IconName, InputState, LikeButton, Liking, Link, Menu, MenuItem, ModeButton, MorphStyle,
-    NavItem, NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented,
-    Slider, SliderState, Toggle, TrackRow, component_meta, motion,
+    IconName, InputState, LikeButton, Link, Menu, MenuItem, ModeButton, MorphStyle, NavItem,
+    NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented, Slider,
+    SliderState, Toggle, TrackRow, component_meta, motion,
 };
 
 use crate::navigator::{Headline, Page};
@@ -534,8 +534,7 @@ impl Render for GalleryPage {
         .style(MorphStyle::ALL[self.motion])
         .over(&self.region);
         let (sought, played, hearts) = (this.clone(), this.clone(), this.clone());
-        let liking = if self.liked { Liking::Yes } else { Liking::No };
-        let like = LikeButton::new("gallery-like", 7, liking, move |_, cx| {
+        let like = LikeButton::new("gallery-like", 7, self.liked, move |_, cx| {
             let _ = hearts.update(cx, |this, cx| {
                 this.liked = !this.liked;
                 cx.notify();

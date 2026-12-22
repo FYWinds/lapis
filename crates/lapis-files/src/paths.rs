@@ -142,26 +142,23 @@ pub(crate) fn storage(error: impl std::fmt::Display) -> Error {
 
 /// Puts files into the recycle bin and says which ones did not go, and why.
 /// What is not there counts as gone.
-pub(crate) fn recycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
-    let gone = |path: PathBuf| {
-        if !path.exists() {
-            return None;
-        }
-        let result = bin::put(&path);
-        result.err().map(|error| (path, error))
+pub(crate) fn recycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
+    let gone = |(key, path): (K, PathBuf)| {
+        let result = path.exists().then(|| bin::put(&path));
+        result?.err().map(|error| (key, error))
     };
-    paths.into_iter().filter_map(gone).collect()
+    files.into_iter().filter_map(gone).collect()
 }
 
 /// Takes files out of the recycle bin again, the one that was put there last if
 /// there are several, and says which ones did not come, and why.
-pub(crate) fn unrecycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+pub(crate) fn unrecycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
     let (mut wanted, mut failed) = (Vec::new(), Vec::new());
-    for path in paths.into_iter().filter(|path| !path.exists()) {
+    for (key, path) in files.into_iter().filter(|(_, path)| !path.exists()) {
         // Its directory may have become empty and been removed.
         match path.parent().map_or(Ok(()), fs::create_dir_all) {
-            Ok(()) => wanted.push(path),
-            Err(error) => failed.push((path, storage(error))),
+            Ok(()) => wanted.push((key, path)),
+            Err(error) => failed.push((key, storage(error))),
         }
     }
     if !wanted.is_empty() {
@@ -181,15 +178,13 @@ mod real_bin {
         trash::delete(path).map_err(storage)
     }
 
-    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+    pub fn take<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
         let mut items = match trash::os_limited::list() {
             Ok(items) => items,
             Err(error) => {
                 let error = storage(error);
-                return paths
-                    .into_iter()
-                    .map(|path| (path, error.clone()))
-                    .collect();
+                let failed = files.into_iter().map(|(key, _)| (key, error.clone()));
+                return failed.collect();
             }
         };
         items.sort_by_key(|item| item.time_deleted);
@@ -197,13 +192,13 @@ mod real_bin {
             .into_iter()
             .map(|item| (key(&item.original_path()), item))
             .collect();
-        let take = |path: PathBuf| {
+        let take = |(of, path): (K, PathBuf)| {
             let item = last.remove(&key(&path)).ok_or_else(not_in_the_bin);
             // One by one: a failure ends the whole call.
             let taken = item.and_then(|i| trash::os_limited::restore_all([i]).map_err(storage));
-            taken.err().map(|error| (path, error))
+            taken.err().map(|error| (of, error))
         };
-        paths.into_iter().filter_map(take).collect()
+        files.into_iter().filter_map(take).collect()
     }
 }
 
@@ -226,20 +221,22 @@ mod bin {
         Ok(())
     }
 
-    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
-        let take = |path: PathBuf| {
+    pub fn take<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
+        let take = |(of, path): (K, PathBuf)| {
             let bytes = FILES.lock().unwrap().remove(&key(&path));
             let taken = bytes
                 .ok_or_else(not_in_the_bin)
                 .and_then(|bytes| fs::write(&path, bytes).map_err(storage));
-            taken.err().map(|error| (path, error))
+            taken.err().map(|error| (of, error))
         };
-        paths.into_iter().filter_map(take).collect()
+        files.into_iter().filter_map(take).collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::Foundation::ERROR_NOT_SAME_DEVICE;
+
     use super::*;
 
     #[test]
@@ -273,9 +270,9 @@ mod tests {
         real_bin::put(&path).unwrap();
         assert!(!path.exists());
         let other = dir.path().join("other");
-        let failed = real_bin::take(vec![other.clone(), path.clone()]);
+        let failed = real_bin::take(vec![("other", other), ("it", path.clone())]);
         assert_eq!(fs::read(&path).unwrap(), b"content");
-        assert_eq!((failed.len(), &failed[0].0), (1, &other));
+        assert_eq!((failed.len(), failed[0].0), (1, "other"));
     }
 
     #[test]
@@ -284,10 +281,11 @@ mod tests {
         let files = ["a", "b", "c"].map(|name| dir.path().join(name));
         fs::write(&files[0], "a").unwrap();
         fs::write(&files[2], "c").unwrap();
-        assert!(recycle(files.to_vec()).is_empty());
-        let failed = unrecycle(files.to_vec());
+        let named: Vec<_> = files.iter().cloned().enumerate().collect();
+        assert!(recycle(named.clone()).is_empty());
+        let failed = unrecycle(named);
         assert!(files[0].exists() && files[2].exists());
-        assert_eq!((failed.len(), &failed[0].0), (1, &files[1]));
+        assert_eq!((failed.len(), failed[0].0), (1, 1));
         assert_eq!(failed[0].1.kind, ErrorKind::NotFound);
     }
 
@@ -303,8 +301,7 @@ mod tests {
 
     #[test]
     fn a_move_to_another_disk_is_told_apart() {
-        const NOT_SAME_DEVICE: i32 = 17;
-        let error = io::Error::from_raw_os_error(NOT_SAME_DEVICE);
+        let error = io::Error::from_raw_os_error(ERROR_NOT_SAME_DEVICE as i32);
         assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
         let dir = tempfile::tempdir().unwrap();
         assert!(is_same_disk(dir.path(), &dir.path().join("not/there")));
