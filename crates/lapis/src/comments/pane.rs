@@ -69,6 +69,12 @@ impl CommentsPane {
         }
     }
 
+    /// How many there are about the current track, once they were loaded here.
+    pub fn count(&self, cx: &App) -> Option<u64> {
+        let comments = self.comments.read(cx);
+        comments.count().filter(|_| comments.thread == thread(cx))
+    }
+
     /// How wide the place for it is.
     pub fn set_width(&mut self, width: Pixels) {
         self.width = width;

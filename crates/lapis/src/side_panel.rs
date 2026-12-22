@@ -404,7 +404,7 @@ impl SidePanel {
                 Some(thumb.size(px(28.)).into_any_element())
             });
         let trouble = now::trouble(cx);
-        let count = now::comments(self.comments);
+        let count = now::comments(self.comment_count(cx));
         let comments = {
             let theme = cx.theme();
             let (hover, clear) = (theme.hover, theme.text);
@@ -534,7 +534,7 @@ impl SidePanel {
         let mut tabs = vec![
             (Tab::Lyrics, words, SharedString::default()),
             (Tab::Queue, "播放队列", queued),
-            (Tab::Comments, "评论", now::comments(self.comments)),
+            (Tab::Comments, "评论", now::comments(self.comment_count(cx))),
         ];
         if bare {
             tabs.remove(0);
@@ -563,12 +563,20 @@ impl SidePanel {
         pane.read(cx).comments().clone()
     }
 
+    /// The list knows best, as the user may have added to it.
+    fn comment_count(&self, cx: &App) -> Option<u64> {
+        let listed = self.written.as_ref().and_then(|pane| pane.read(cx).count(cx));
+        listed.or(self.comments)
+    }
+
     fn written(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommentsPane> {
-        let make = || {
-            let comments = cx.new(|cx| Comments::empty(window, cx));
-            cx.new(|cx| CommentsPane::new(comments, comments::Surface::Panel, cx))
-        };
-        self.written.get_or_insert_with(make).clone()
+        if let Some(pane) = &self.written {
+            return pane.clone();
+        }
+        let comments = cx.new(|cx| Comments::empty(window, cx));
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        let pane = cx.new(|cx| CommentsPane::new(comments, comments::Surface::Panel, cx));
+        self.written.insert(pane).clone()
     }
 
     fn pane(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
