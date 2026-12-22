@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
@@ -15,8 +15,8 @@ use lapis_ui::{IconName, Toast, toast};
 
 use crate::now::quality_name;
 use crate::services::services;
-use crate::song_list::{Entry, File};
-use crate::words;
+use crate::song_list::{Entry, File, Moves};
+use crate::{days, words};
 
 /// A song that is still the same need not be made again.
 type Made = HashMap<FileId, (Arc<LocalSong>, Arc<Song>)>;
@@ -59,8 +59,8 @@ pub struct Shelf {
 
 /// Which of the lists is another one now.
 pub enum Renewed {
-    /// `true` while a scan adds to it.
-    Songs(bool),
+    /// They jump to their places while a scan adds to them.
+    Songs(Moves),
     Downloads,
 }
 
@@ -77,11 +77,6 @@ pub fn shelf(cx: &mut App) -> Entity<Shelf> {
     let shelf = cx.new(Shelf::new);
     cx.set_global(Installed(shelf.clone()));
     shelf
-}
-
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |time| time.as_millis() as i64)
 }
 
 pub fn format_name(format: Format) -> &'static str {
@@ -259,7 +254,11 @@ impl Shelf {
                 }
                 this.is_ready = is_loaded;
                 this.tell_player(cx);
-                cx.emit(Renewed::Songs(this.local.scan.is_some()));
+                let moves = match this.local.scan {
+                    Some(_) => Moves::Jump,
+                    None => Moves::Slide,
+                };
+                cx.emit(Renewed::Songs(moves));
                 cx.notify();
                 if this.is_stale {
                     this.make(cx);
@@ -317,7 +316,7 @@ impl Shelf {
             last: last(songs.all()).max(last(songs.away())),
             count: songs.all().len(),
             first,
-            since: now(),
+            since: days::stamp(),
             began: false,
         });
     }

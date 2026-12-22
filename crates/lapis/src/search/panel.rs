@@ -9,10 +9,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Effect, Entity, Focusable as _, FontWeight, HighlightStyle,
-    IntoElement, KeyDownEvent, LinearMask, MaskStop, MouseButton, MouseMoveEvent, Pixels, Render,
-    Role, ScrollHandle, SharedString, StyledText, Task, Window, canvas, div, point, prelude::*, px,
-    with_effect,
+    AnyElement, App, Bounds, Context, Effect, Entity, Focusable as _, FontWeight, IntoElement,
+    KeyDownEvent, LinearMask, MaskStop, MouseButton, MouseMoveEvent, Pixels, Render, Role,
+    ScrollHandle, SharedString, Task, Window, canvas, div, point, prelude::*, px, with_effect,
 };
 use gpui_base::input::{Delete, InputAccessibility, InputEvent, InputState, MoveLeft, MoveRight};
 use lapis_model::{
@@ -30,6 +29,7 @@ use crate::cards;
 use crate::navigator::{self, Navigator};
 use crate::route::Route;
 use crate::services::services;
+use crate::song_marks::{marked, names};
 use crate::things::Thing;
 
 const ID: &str = "search-panel";
@@ -1138,20 +1138,6 @@ fn in_next_line(places: &[Bounds<Pixels>], at: usize, down: bool) -> Option<usiz
         })
 }
 
-/// What was typed stands out from what it could become.
-fn marked(
-    words: impl Into<SharedString>,
-    hits: Vec<std::ops::Range<usize>>,
-    cx: &App,
-) -> StyledText {
-    let hit = HighlightStyle {
-        color: Some(cx.theme().text),
-        font_weight: Some(FontWeight::SEMIBOLD),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(words).with_highlights(hits.into_iter().map(|at| (at, hit)))
-}
-
 /// Long words are cut before the hit, so that it is in sight.
 fn nearby(word: &Suggestion) -> (String, Vec<std::ops::Range<usize>>) {
     let words = &*word.words;
@@ -1206,8 +1192,7 @@ fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool
             (name, details, true)
         }
         BestMatch::Album(album) => {
-            let names: Vec<&str> = album.artists.iter().map(|it| &*it.name).collect();
-            let details = format!("专辑 · {}", names.join(" / "));
+            let details = format!("专辑 · {}", names(&album.artists));
             (album.title.clone().into(), details.into(), false)
         }
         BestMatch::Playlist(playlist) => {

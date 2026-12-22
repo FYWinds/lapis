@@ -23,6 +23,7 @@ use crate::{
     artwork,
     controls::volume_slider,
     now::{self, Now},
+    playback::Playback,
     seams,
     services::services,
     transport::{self, Back, Buttons, VOLUME_STEP},
@@ -346,8 +347,7 @@ impl TrayMenu {
                 .disabled(idle)
                 .act(|_, cx| {
                     let playback = services(cx).playback.clone();
-                    let next = playback.read(cx).next_mode(cx);
-                    playback.update(cx, |playback, cx| playback.choose_mode(next, false, cx));
+                    playback.update(cx, Playback::turn_mode);
                     None
                 })
         };

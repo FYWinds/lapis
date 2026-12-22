@@ -19,6 +19,7 @@ use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, InputState, Spinner, Tex
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button};
+use crate::days;
 use crate::outside::{self, Wanted};
 use crate::services::services;
 
@@ -129,7 +130,7 @@ impl Content {
         let works = |status| matches!(status, SigningStatus::Working(_));
         if works(status) && !works(before) && !self.is_asking {
             self.found = Some(Found {
-                at: now(),
+                at: days::stamp(),
                 took: None,
             });
         }
@@ -219,7 +220,7 @@ impl Content {
                 match answer {
                     Ok(SigningStatus::Working(_)) => {
                         this.found = Some(Found {
-                            at: now(),
+                            at: days::stamp(),
                             took: Some(took),
                         });
                     }
@@ -349,10 +350,6 @@ impl Content {
             },
         }
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 struct Card {

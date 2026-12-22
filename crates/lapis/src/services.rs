@@ -24,7 +24,7 @@ use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
     collection::{self, Collection},
-    desktop,
+    days, desktop,
     engine::{Change, Changed, Engine, Notice},
     episodes::Episodes,
     keys,
@@ -260,7 +260,7 @@ fn note_seen(cx: &mut App) {
             .profile()
             .cache(CacheKey::account_seen(), ()),
     );
-    let now = jiff::Timestamp::now().as_millisecond();
+    let now = days::stamp();
     library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
 }
 

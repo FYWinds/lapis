@@ -316,6 +316,13 @@ enum Status {
     Failed(usize),
 }
 
+/// How rows come to their new places.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    Jump,
+    Slide,
+}
+
 const NOWHERE: u32 = u32::MAX;
 
 fn index(entries: &[Entry]) -> HashMap<Track, u32> {
@@ -386,7 +393,7 @@ impl SongList {
         };
         keys::listen(cx);
         this.count(cx);
-        this.arrange(false, true, cx);
+        this.arrange(Moves::Jump, cx);
         if this.order.len() <= SHORT {
             this.fill(cx);
         }
@@ -407,29 +414,29 @@ impl SongList {
         self.at = at;
         self.picks_changed(cx);
         self.count(cx);
-        self.arrange(false, true, cx);
+        self.arrange(Moves::Jump, cx);
         if self.order.len() <= SHORT || self.needs_songs() {
             self.fill(cx);
         }
     }
 
-    /// Other rows, for a list that others add to and take from. With `sliding`
-    /// those that go fade, and the rest move to their new places. While the
-    /// top of the list is out of sight, what one looks at stays where it is.
-    pub fn renew(&mut self, entries: Arc<[Entry]>, sliding: bool, cx: &mut Context<Self>) {
+    /// Other rows, for a list that others add to and take from. If they slide,
+    /// those that go fade first. While the top of the list is out of sight, what
+    /// one looks at stays where it is.
+    pub fn renew(&mut self, entries: Arc<[Entry]>, moves: Moves, cx: &mut Context<Self>) {
         if let Some((coming, _)) = &mut self.coming {
             *coming = entries;
             return;
         }
         let at = index(&entries);
         let goes = |entry: &u32| !at.contains_key(&self.entries[*entry as usize].track);
-        let going: HashSet<u32> = if sliding {
+        let going: HashSet<u32> = if moves == Moves::Slide {
             self.view.iter().copied().filter(goes).collect()
         } else {
             HashSet::new()
         };
         if going.is_empty() {
-            return self.take_in(entries, at, sliding, cx);
+            return self.take_in(entries, at, moves, cx);
         }
         self.leaving = Some(Leaving {
             entries: going,
@@ -443,7 +450,7 @@ impl SongList {
                     // This one, which must not be dropped while it runs.
                     task.detach();
                     let at = index(&entries);
-                    this.take_in(entries, at, true, cx);
+                    this.take_in(entries, at, Moves::Slide, cx);
                 }
             });
         });
@@ -455,7 +462,7 @@ impl SongList {
         &mut self,
         entries: Arc<[Entry]>,
         at: HashMap<Track, u32>,
-        sliding: bool,
+        moves: Moves,
         cx: &mut Context<Self>,
     ) {
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
@@ -490,7 +497,7 @@ impl SongList {
         self.at = at;
         self.picks_changed(cx);
         self.count(cx);
-        self.arrange(sliding, false, cx);
+        self.arrange_soon(moves, cx);
     }
 
     /// More of the list itself is to come, up to so many. `None` once it is all
@@ -720,7 +727,7 @@ impl SongList {
     }
 
     fn look_again(&mut self, cx: &mut Context<Self>) {
-        self.arrange(false, false, cx);
+        self.arrange_soon(Moves::Jump, cx);
         if self.needs_songs() {
             self.fill(cx);
         }
@@ -749,9 +756,18 @@ impl SongList {
         }
     }
 
-    /// Works out what is on screen. `sliding`: rows go to their new places
-    /// rather than being there. `now`: even if that holds up the interface.
-    fn arrange(&mut self, sliding: bool, now: bool, cx: &mut Context<Self>) {
+    /// Works out what is on screen, even if that holds up the interface.
+    fn arrange(&mut self, moves: Moves, cx: &mut Context<Self>) {
+        let is_quick = !self.needs_songs();
+        self.work_out(moves, is_quick, cx);
+    }
+
+    /// The same, but a long list takes its time in the background.
+    fn arrange_soon(&mut self, moves: Moves, cx: &mut Context<Self>) {
+        self.work_out(moves, false, cx);
+    }
+
+    fn work_out(&mut self, moves: Moves, at_once: bool, cx: &mut Context<Self>) {
         self.is_stale = false;
         self.is_apart = self.spec.apart > 0 && self.is_plain() && !self.is_picking;
         let count = self.order.len();
@@ -771,20 +787,20 @@ impl SongList {
             headings: self.spec.headings.as_ref().map(|(headed, _)| *headed),
             apart: if self.is_apart { self.spec.apart } else { 0 },
         };
-        if count <= AT_ONCE || (now && !self.needs_songs()) {
+        if at_once || count <= AT_ONCE {
             self.arranging = None;
             let answer = question.answer();
-            self.arranged(answer, sliding, cx);
+            self.arranged(answer, moves, cx);
             return;
         }
         let work = cx.background_spawn(async move { question.answer() });
         self.arranging = Some(cx.spawn(async move |this, cx| {
             let answer = work.await;
-            let _ = this.update(cx, |this, cx| this.arranged(answer, sliding, cx));
+            let _ = this.update(cx, |this, cx| this.arranged(answer, moves, cx));
         }));
     }
 
-    fn arranged(&mut self, answer: Answer, sliding: bool, cx: &mut Context<Self>) {
+    fn arranged(&mut self, answer: Answer, moves: Moves, cx: &mut Context<Self>) {
         let mut rows = vec![NOWHERE; self.entries.len()];
         for (&entry, row) in answer.view.iter().zip(0..) {
             rows[entry as usize] = row;
@@ -796,7 +812,7 @@ impl SongList {
         if shift != 0. {
             self.scroll.shift_rows(shift);
         }
-        self.slide = sliding.then(|| {
+        self.slide = (moves == Moves::Slide).then(|| {
             let came = |(&entry, row): (&u32, usize)| {
                 let old = self.rows.get(entry as usize).copied().unwrap_or(NOWHERE);
                 if old == NOWHERE {
@@ -831,7 +847,7 @@ impl SongList {
         let run = match taking_out.run {
             TakingOutRun::AtOnce(run) => run,
             TakingOutRun::Asks(ask) => {
-                let picks = self.picks_of(&entries, cx);
+                let picks = self.picks_of(&entries, cx).collect();
                 return cx.defer(move |cx| ask(picks, cx));
             }
         };
@@ -859,7 +875,7 @@ impl SongList {
                 if let Some(leaving) = this.leaving.take() {
                     leaving.then.detach();
                 }
-                this.arrange(true, true, cx);
+                this.arrange(Moves::Slide, cx);
             });
         });
         let mut leaving = gone.entries.clone();
@@ -895,7 +911,7 @@ impl SongList {
                     (exchange.is_new, exchange.since) = (true, Instant::now());
                 }
                 this.count(cx);
-                this.arrange(false, true, cx);
+                this.arrange(Moves::Jump, cx);
                 cx.notify();
             });
         });
@@ -913,7 +929,7 @@ impl SongList {
         self.leaving = None;
         self.order = order::restored(&self.order, &gone.before, &gone.entries).into();
         self.count(cx);
-        self.arrange(true, true, cx);
+        self.arrange(Moves::Slide, cx);
         cx.notify();
     }
 
@@ -922,14 +938,14 @@ impl SongList {
         let stays = |entry: &u32| !gone.entries.contains(entry);
         self.order = self.order.iter().copied().filter(stays).collect();
         self.count(cx);
-        self.arrange(true, true, cx);
+        self.arrange(Moves::Slide, cx);
     }
 
     /// Undoes what a drag did.
     pub fn move_back(&mut self, moved: &Moved, cx: &mut Context<Self>) {
         let none = HashSet::new();
         self.order = order::restored(&self.order, &moved.before, &none).into();
-        self.arrange(true, true, cx);
+        self.arrange(Moves::Slide, cx);
     }
 
     fn drop_at(&mut self, entries: &HashSet<u32>, gap: usize, cx: &mut Context<Self>) {
@@ -945,7 +961,7 @@ impl SongList {
             back: self.ids_of(&before),
             before,
         };
-        self.arrange(true, true, cx);
+        self.arrange(Moves::Slide, cx);
         let this = cx.entity().downgrade();
         cx.defer(move |cx| on_order(this, moved, cx));
     }
@@ -1056,7 +1072,7 @@ impl SongList {
     pub fn play_shuffled(&self, cx: &mut App) {
         let playback = services(cx).playback.clone();
         playback.update(cx, |playback, cx| {
-            playback.choose_mode(PlayMode::Shuffle, true, cx);
+            playback.choose_mode(PlayMode::Shuffle, cx);
         });
         self.start(self.playable(), None, cx);
     }
@@ -1081,7 +1097,7 @@ impl SongList {
             self.batched = self.picked.len();
         }
         if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
-            self.arrange(false, true, cx);
+            self.arrange(Moves::Jump, cx);
         }
         // Others change their picks while they are not on screen.
         if self.has_bar != batch {
@@ -1178,10 +1194,14 @@ impl SongList {
 
     /// What is picked, from the top down, as far as it is known.
     fn picks(&self, cx: &App) -> Vec<Pick> {
-        self.picks_of(&self.picked, cx)
+        self.picks_of(&self.picked, cx).collect()
     }
 
-    fn picks_of(&self, entries: &HashSet<u32>, cx: &App) -> Vec<Pick> {
+    fn picks_of<'a>(
+        &'a self,
+        entries: &'a HashSet<u32>,
+        cx: &'a App,
+    ) -> impl Iterator<Item = Pick> + 'a {
         (self.view.iter())
             .filter(|entry| entries.contains(entry))
             .filter_map(|&entry| {
@@ -1192,7 +1212,6 @@ impl SongList {
                     podcast: given.podcast,
                 })
             })
-            .collect()
     }
 
     /// Plays only what is picked, from the first that can be.
@@ -1323,7 +1342,7 @@ impl Render for SongList {
         self.follow_pages(cx);
         // Rows that go elsewhere under a hand that drags along would be lost.
         if self.is_stale && !self.scroll.is_dragged() {
-            self.arrange(false, false, cx);
+            self.arrange_soon(Moves::Jump, cx);
         }
         let status = self.status_line(window, cx);
         let list = div().id("song-list").children(status);

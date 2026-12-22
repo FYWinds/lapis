@@ -36,7 +36,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::Pick;
 use crate::song_list::{
-    BatchAct, Entry, File, ListSpec, SongList, Sorting, TakingOut, TakingOutRun,
+    BatchAct, Entry, File, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun,
 };
 use crate::{account, login, words};
 
@@ -330,13 +330,13 @@ impl CloudPage {
         self.space = Some(answer.space);
         self.total = answer.page.total.map(|total| total as usize);
         self.next = answer.page.next;
-        self.show(files, false, cx);
+        self.show(files, Moves::Jump, cx);
         if std::mem::take(&mut self.shows_playing) {
             self.all.read(cx).show_playing(cx);
         }
     }
 
-    fn show(&mut self, files: Vec<Arc<CloudFile>>, sliding: bool, cx: &mut Context<Self>) {
+    fn show(&mut self, files: Vec<Arc<CloudFile>>, moves: Moves, cx: &mut Context<Self>) {
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| {
             songs.add(files.iter().map(|file| file.song.clone()), cx);
@@ -346,9 +346,9 @@ impl CloudPage {
         let all: Arc<[Entry]> = files.iter().map(|file| entry(file)).collect();
         let unmatched = files.iter().filter(|file| !file.matched);
         let unmatched: Arc<[Entry]> = unmatched.map(|file| entry(file)).collect();
-        self.all.update(cx, |list, cx| list.renew(all, sliding, cx));
+        self.all.update(cx, |list, cx| list.renew(all, moves, cx));
         self.unmatched
-            .update(cx, |list, cx| list.renew(unmatched, sliding, cx));
+            .update(cx, |list, cx| list.renew(unmatched, moves, cx));
         self.files = Load::ready(files);
         cx.notify();
     }
@@ -404,7 +404,7 @@ impl CloudPage {
             if let Some(total) = &mut self.total {
                 *total = total.saturating_sub(gone_files.len());
             }
-            self.show(files, true, cx);
+            self.show(files, Moves::Slide, cx);
         }
         let said = match (gone.len(), title) {
             (0, _) => None,
@@ -482,7 +482,7 @@ impl CloudPage {
             }
         }
         if self.files.value().is_some() {
-            self.show(files, true, cx);
+            self.show(files, Moves::Slide, cx);
         }
         match &*there {
             [] => {}

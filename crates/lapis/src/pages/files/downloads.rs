@@ -34,7 +34,7 @@ use crate::services::services;
 use crate::settings::{self, Section};
 use crate::song_actions::Pick;
 use crate::song_list::{
-    BatchAct, ListSpec, SongList, Sorting, TakingOut, TakingOutRun, count_found,
+    BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun, count_found,
 };
 
 /// With less room than this one should look for another folder.
@@ -208,9 +208,9 @@ impl Downloads {
             (shelf.downloaded().clone(), shelf.episodes().clone())
         };
         self.songs
-            .update(cx, |list, cx| list.renew(songs, true, cx));
+            .update(cx, |list, cx| list.renew(songs, Moves::Slide, cx));
         self.episodes
-            .update(cx, |list, cx| list.renew(episodes, true, cx));
+            .update(cx, |list, cx| list.renew(episodes, Moves::Slide, cx));
         self.measure(cx);
     }
 

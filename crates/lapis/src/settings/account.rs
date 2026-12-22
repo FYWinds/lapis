@@ -23,7 +23,7 @@ use super::{Question, Shows, ask, close, is_open};
 use crate::account::{avatar, membership};
 use crate::route::Route;
 use crate::services::{refresh_account, services};
-use crate::{login, navigator, words};
+use crate::{days, login, navigator, words};
 
 /// How long a device takes to go.
 const GOES: Duration = Duration::from_millis(300);
@@ -123,7 +123,7 @@ impl Content {
                 match answer {
                     Ok(devices) => {
                         this.list.known = Some(devices);
-                        this.list.at = now();
+                        this.list.at = days::stamp();
                         this.list.error = None;
                     }
                     Err(error) => {
@@ -172,7 +172,7 @@ impl Content {
                 this.going = None;
                 if let Some(devices) = &mut this.list.known {
                     devices.list.retain(|it| it.key != device.key);
-                    this.list.at = now();
+                    this.list.at = days::stamp();
                 }
                 let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
                 toast(cx, gone);
@@ -361,10 +361,6 @@ impl Content {
             .tools(tools)
             .item(item.flush().words(words))
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 fn name(device: &Device) -> SharedString {

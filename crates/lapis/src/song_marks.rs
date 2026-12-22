@@ -1,10 +1,11 @@
 //! What is said about a song beside its name, wherever songs are listed.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::SharedString;
+use gpui::{App, FontWeight, HighlightStyle, SharedString, StyledText};
 use lapis_model::{AlbumRef, ArtistRef, Block, Playability, Quality, Song, Tag};
-use lapis_ui::{Badge, BadgeTone, LinkText};
+use lapis_ui::{ActiveTheme, Badge, BadgeTone, LinkText};
 
 use crate::route::Route;
 use crate::{navigator, words};
@@ -35,9 +36,22 @@ pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
 }
 
 /// The same in plain words.
-pub fn names(artists: &[ArtistRef]) -> String {
+pub fn names(artists: &[ArtistRef]) -> SharedString {
+    if let [one] = artists {
+        return one.name.clone().into();
+    }
     let names: Vec<&str> = artists.iter().map(|artist| &*artist.name).collect();
-    names.join(" / ")
+    names.join(" / ").into()
+}
+
+/// A line in which what was looked for stands out.
+pub fn marked(line: impl Into<SharedString>, hits: Vec<Range<usize>>, cx: &App) -> StyledText {
+    let hit = HighlightStyle {
+        color: Some(cx.theme().text),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(line).with_highlights(hits.into_iter().map(|at| (at, hit)))
 }
 
 /// What keeps a song from playing, in a word.

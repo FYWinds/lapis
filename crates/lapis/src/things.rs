@@ -270,7 +270,7 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
             let playback = services(cx).playback.clone();
             playback.update(cx, |playback, cx| {
                 if shuffled {
-                    playback.choose_mode(PlayMode::Shuffle, true, cx);
+                    playback.choose_mode(PlayMode::Shuffle, cx);
                 }
                 playback.play_list(contents.list, None, contents.source, cx);
             });

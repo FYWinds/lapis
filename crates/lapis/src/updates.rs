@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
-use crate::{seams, services::services};
+use crate::{days, seams, services::services};
 
 #[cfg_attr(
     not(feature = "devtools"),
@@ -94,7 +94,7 @@ impl Updates {
                 Err(()) => Stage::Failed,
             };
             let _ = this.update(cx, |this, cx| {
-                this.asked_at = Some(jiff::Timestamp::now().as_millisecond());
+                this.asked_at = Some(days::stamp());
                 this.show(stage, cx);
             });
         }));

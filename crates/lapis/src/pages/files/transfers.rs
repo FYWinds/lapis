@@ -966,7 +966,7 @@ impl Carrier for DownloadCarrier {
                 ),
                 Item::Episode(episode) => (
                     episode.title.clone(),
-                    episode.podcast.title.to_string(),
+                    episode.podcast.title.clone().into(),
                     (crate::episodes::picture(episode).clone(), episode.id.0),
                     episode.duration,
                 ),
@@ -978,7 +978,7 @@ impl Carrier for DownloadCarrier {
             Line {
                 id: job.id.0,
                 title: title.into(),
-                about: about.into(),
+                about,
                 picture: Some(picture),
                 size,
                 state: LineState::of(&job.state, |failure| LineState::Failed {

@@ -1,17 +1,11 @@
 //! One row: what it says about its song, and what a click on it does.
 
-use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{
-    App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, SharedString, StyledText,
-    Window,
-};
+use gpui::{App, ClickEvent, ElementId, Entity, SharedString, Window};
 use lapis_model::{ArtistId, ArtistRef, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{
-    ActiveTheme, Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, TrackRow, motion,
-};
+use lapis_ui::{Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, TrackRow, motion};
 
 use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::services::services;
@@ -115,7 +109,7 @@ pub(super) fn draw(
         row = row.cell(TrackColumn::Device, Cell::Sign(icon, name));
     }
     if let Some((line, hits)) = given.line {
-        row = row.under(matched(line, hits, cx));
+        row = row.under(song_marks::marked(line, hits, cx));
     }
     if let Some((since, is_new)) = exchange {
         row = row.coming(if is_new {
@@ -218,16 +212,6 @@ fn of_song(
         }
     }
     row
-}
-
-/// A line of text in which what was looked for stands out.
-fn matched(line: SharedString, hits: Vec<Range<usize>>, cx: &App) -> StyledText {
-    let hit = HighlightStyle {
-        color: Some(cx.theme().text),
-        font_weight: Some(FontWeight::SEMIBOLD),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(line).with_highlights(hits.into_iter().map(|hit_at| (hit_at, hit)))
 }
 
 fn guests(song: &Song, hosts: &[ArtistId]) -> LinkText {

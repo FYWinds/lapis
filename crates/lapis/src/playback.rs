@@ -507,9 +507,20 @@ impl Playback {
         }
     }
 
-    /// Goes on in this mode. The one with recommendations waits a moment for
-    /// the user to go past it, unless that is `at_once`.
-    pub fn choose_mode(&mut self, mode: PlayMode, at_once: bool, cx: &mut Context<Self>) {
+    /// Goes on in this mode.
+    pub fn choose_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
+        self.choose_mode_after(Duration::ZERO, mode, cx);
+    }
+
+    /// Goes on in the one after the current mode. The one with recommendations
+    /// waits a moment for the user to go past it.
+    pub fn turn_mode(&mut self, cx: &mut Context<Self>) -> PlayMode {
+        let next = self.next_mode(cx);
+        self.choose_mode_after(HEART_WAITS, next, cx);
+        next
+    }
+
+    fn choose_mode_after(&mut self, wait: Duration, mode: PlayMode, cx: &mut Context<Self>) {
         cx.notify();
         if mode != PlayMode::Heartbeat {
             self.choosing = Task::ready(());
@@ -522,8 +533,8 @@ impl Playback {
         }
         self.chosen = Some(mode);
         self.choosing = cx.spawn(async move |this, cx| {
-            if !at_once {
-                cx.background_executor().timer(HEART_WAITS).await;
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
             }
             let _ = this.update(cx, |this, cx| {
                 let services = services(cx);
@@ -532,7 +543,7 @@ impl Playback {
                     .map(|id| songs.candidate(id))
                     .collect();
                 if !services.engine.player().start_heartbeat(liked) {
-                    this.choose_mode(PlayMode::LoopAll, true, cx);
+                    this.choose_mode(PlayMode::LoopAll, cx);
                 }
             });
         });

@@ -188,7 +188,7 @@ impl Local {
     }
 
     fn renewed(&mut self, shelf: Entity<Shelf>, event: &Renewed, cx: &mut Context<Self>) {
-        let Renewed::Songs(scanning) = event else {
+        let &Renewed::Songs(moves) = event else {
             return;
         };
         let (entries, state) = {
@@ -196,10 +196,10 @@ impl Local {
             (shelf.songs().clone(), shelf.local().clone())
         };
         self.list
-            .update(cx, |list, cx| list.renew(entries, !scanning, cx));
+            .update(cx, |list, cx| list.renew(entries, moves, cx));
         self.trouble = Trouble::new(&state.songs);
         self.covers = folders::covers(&state);
-        if self.tab == Tab::Trouble && self.trouble.count() == 0 && !scanning {
+        if self.tab == Tab::Trouble && self.trouble.count() == 0 && state.scan.is_none() {
             // What is said then stays until one goes elsewhere.
             self.open.clear();
         }
