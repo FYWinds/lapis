@@ -419,7 +419,10 @@ impl Playback {
         self.looking = cx.spawn(async move |this, cx| {
             let known = match own {
                 Some(song) => Some(song),
-                None => kept.await.ok().and_then(|songs| songs.into_iter().next()),
+                None => {
+                    let kept = kept.await.unwrap_or_default().into_iter().next();
+                    kept.map(|song| song.value)
+                }
             };
             // What is known here says nothing about whether it still plays, so
             // the service is asked in any case.

@@ -12,6 +12,7 @@ use lapis_model::{
     PodcastId, Scene, Song, Track,
 };
 use lapis_player::queue::{Candidate, Source};
+use lapis_store::{Cached, Profile, Reply};
 use lapis_ui::format::{Calendar, length};
 use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast};
 
@@ -35,6 +36,19 @@ impl Stocked for Episode {
 
     fn ask(backend: &dyn Backend, ids: Vec<EpisodeId>) -> Answer<Vec<Self>> {
         backend.episodes(ids)
+    }
+
+    fn kept(profile: &Profile, ids: Vec<EpisodeId>) -> Reply<Vec<Cached<Self>>> {
+        profile.cached_episodes(ids)
+    }
+
+    fn keep(profile: &Profile, episodes: Vec<Self>) -> Reply<()> {
+        profile.cache_episodes(episodes)
+    }
+
+    /// They are corrected for a while after they come out.
+    fn lasts(&self) -> Duration {
+        Duration::from_secs(24 * 60 * 60)
     }
 }
 

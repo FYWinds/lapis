@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, IntoElement, Render, Window, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, Render, Task, Window, div,
+    prelude::*, px,
 };
 use lapis_model::{
-    Artwork, ChartGroup, LastRank, Playability, Playlist, PlaylistId, PlaylistKind, SongId, Thread,
-    Track,
+    Artwork, ChartGroup, LastRank, Phase, Playability, Playlist, PlaylistId, PlaylistKind, SongId,
+    Thread, Track,
 };
 use lapis_ui::format::{self, thousands};
 use lapis_ui::{
@@ -25,7 +26,7 @@ use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::Asked;
 use crate::data::library::LibraryEvent;
-use crate::data::{artwork, days};
+use crate::data::{ahead, artwork, days};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -90,6 +91,8 @@ pub struct ChartPage {
     id: PlaylistId,
     asked: Entity<Asked<Arc<Playlist>>>,
     chart: Option<Arc<Playlist>>,
+    /// Getting the songs that are not on screen.
+    completing: Task<()>,
     /// The list of all charts, which knows how often this one changes.
     charts: Entity<Asked<Vec<ChartGroup>>>,
     listing: Listing,
@@ -136,6 +139,7 @@ impl ChartPage {
             id,
             asked: common::ask(|cx| Asked::playlist(id, cx), Self::look, cx),
             chart: None,
+            completing: Task::ready(()),
             charts,
             listing: Listing::new(&scroll).searched("在榜单里找", window, cx),
             moves: Moves::default(),
@@ -150,8 +154,14 @@ impl ChartPage {
     }
 
     fn look(&mut self, cx: &mut Context<Self>) {
-        self.chart = self.asked.read(cx).value().cloned();
+        let before = self.chart.take();
+        let asked = self.asked.read(cx);
+        self.chart = asked.value().cloned();
+        let is_ready = *asked.load().phase() == Phase::Ready;
         if let Some(chart) = self.chart.clone() {
+            if is_ready && before.is_none_or(|before| !Arc::ptr_eq(&before, &chart)) {
+                self.completing = ahead::complete(&chart, cx);
+            }
             self.show(&chart, cx);
         }
         cx.notify();

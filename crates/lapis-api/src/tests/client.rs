@@ -4,8 +4,8 @@ use std::{sync::PoisonError, thread, time::Duration};
 
 use lapis_device::Identity;
 use lapis_model::{
-    Accounts, Artwork, Block, Catalog, Container, ErrorKind, Library, LoginStep, Membership,
-    Playability, PlaylistId, PlaylistKind, Quality, Scene, SongId, Sound, Tag,
+    Accounts, Catalog, Container, ErrorKind, Library, LoginStep, Membership, PlaylistId,
+    PlaylistKind, Quality, Scene, SongId, Sound,
 };
 use serde_json::json;
 
@@ -128,27 +128,9 @@ fn from_a_code_to_an_address() {
         [(1, Some(1000)), (2, Some(900)), (3, None), (4, Some(700))]
     );
 
-    // The third song is unreadable: it is missing, its neighbours are not.
-    let [first, second] = &liked.songs[..] else {
-        panic!("{} songs", liked.songs.len());
-    };
-    assert_eq!(&*first.title, "First");
-    assert_eq!(first.subtitle.as_deref(), Some("Erstes"));
-    assert_eq!(first.duration, Duration::from_millis(61_000));
-    assert_eq!(first.access.play, Playability::Playable);
-    assert_eq!(first.access.tag, Some(Tag::Vip));
-    assert_eq!(first.access.best, Some(Quality::HiRes));
-    assert!(matches!(&first.album.artwork, Artwork::Remote(url) if url.ends_with("1.jpg")));
-    assert_eq!(
-        second.access.play,
-        Playability::Blocked(Block::NoCopyright),
-        "privileges belong to songs by number"
-    );
-    assert!(second.access.greyed);
-
     let foreign = block_on(api.playlist(PlaylistId(12))).expect("a playlist");
     assert_eq!(foreign.summary.kind, PlaylistKind::Subscribed);
-    assert!(foreign.songs.is_empty() && foreign.entries.len() == 2);
+    assert_eq!(foreign.entries.len(), 2);
 
     let songs = block_on(api.songs(vec![SongId(4)])).expect("songs");
     assert_eq!(&*songs[0].title, "uploaded");
@@ -198,7 +180,7 @@ fn from_a_code_to_an_address() {
     );
     assert_eq!(
         seen[9].business(),
-        json!({"id": "10", "n": "500", "s": "0", "newStyle": "true", "trialMode": "43", "checkToken": ""})
+        json!({"id": "10", "n": "0", "newStyle": "true", "checkToken": ""})
     );
     let key = seen[10].params["cache_key"].as_str().expect("a key");
     let query: String = crate::params::escape(key).collect();

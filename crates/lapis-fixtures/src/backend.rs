@@ -787,12 +787,9 @@ impl Catalog for FakeBackend {
         });
         let playlist = playlist
             .map(|playlist| self.with_hearts(playlist))
-            .map(|mut it| {
-                // The service sends songs with the lists of the account only.
-                if !matches!(it.summary.kind, PlaylistKind::Liked | PlaylistKind::Own) {
-                    it.songs = Vec::new();
-                }
-                it
+            .map(|it| Playlist {
+                songs: Vec::new(),
+                ..it
             });
         // Those of others can be seen by anybody.
         let is_public = playlist

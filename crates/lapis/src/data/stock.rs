@@ -1,5 +1,6 @@
 //! What the catalogue has under a number, filled in as somebody shows it: the
-//! songs and the episodes seen since the last sign-in.
+//! songs and the episodes seen since the last sign-in. What was seen before that
+//! is on the disk, and the service is only asked for what is not or is old.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -8,16 +9,22 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, EntityId, Task};
 use lapis_model::{Answer, Backend, Result};
+use lapis_store::{Cached, Profile, Reply};
 
 use crate::services::services;
 
 /// One of them.
-pub trait Item: Sized + 'static {
-    type Id: Copy + Eq + Hash + 'static;
+pub trait Item: Clone + Send + Sync + 'static {
+    type Id: Copy + Eq + Hash + Send + 'static;
 
     fn id(&self) -> Self::Id;
     /// The ones that are gone are left out.
     fn ask(backend: &dyn Backend, ids: Vec<Self::Id>) -> Answer<Vec<Self>>;
+    /// The ones that are on the disk.
+    fn kept(profile: &Profile, ids: Vec<Self::Id>) -> Reply<Vec<Cached<Self>>>;
+    fn keep(profile: &Profile, items: Vec<Self>) -> Reply<()>;
+    /// For how long the service need not be asked about one that is.
+    fn lasts(&self) -> Duration;
     /// Tells others about new ones.
     fn tell(_: &[Arc<Self>], _: &App) {}
 }
@@ -187,8 +194,11 @@ impl<T: Item> Stock<T> {
         ids.into_iter().collect()
     }
 
-    /// Asks for what is not on screen: for a list that needs all of its own. The question goes on when the task is dropped.
-    pub fn fetch(&mut self, ids: Vec<T::Id>, cx: &mut Context<Self>) -> Task<()> {
+    /// Asks for what is not on screen: for a list that needs all of its own.
+    /// Ones that are known are asked for again if they are old. The question
+    /// goes on when the task is dropped.
+    pub fn fetch(&mut self, mut ids: Vec<T::Id>, cx: &mut Context<Self>) -> Task<()> {
+        ids.retain(|id| !self.asked.contains(id));
         self.request(ids, false, cx)
     }
 
@@ -199,27 +209,40 @@ impl<T: Item> Stock<T> {
 
     fn request(&mut self, ids: Vec<T::Id>, on_screen: bool, cx: &mut Context<Self>) -> Task<()> {
         self.asked.extend(&ids);
-        let answer = services(cx).ask(|it| T::ask(&**it, ids.clone()));
         let era = services(cx).era();
+        // Somebody else may be signed in when the answer is there.
+        let profile = services(cx).engine.profile();
+        let kept = T::kept(&profile, ids.clone());
         let (done, finished) = async_channel::bounded::<()>(1);
         cx.spawn(async move |this, cx| {
-            let answer = answer.await;
+            let kept = kept.await.unwrap_or_else(|error| {
+                log::warn!("what is known already cannot be read: {error}");
+                Vec::new()
+            });
+            let asked = this.update(cx, |this, cx| {
+                if services(cx).era() != era {
+                    return None;
+                }
+                let ids = this.recall(ids, kept, cx);
+                if ids.is_empty() {
+                    return None;
+                }
+                let answer = services(cx).ask(|it| T::ask(&**it, ids.clone()));
+                Some((answer, ids))
+            });
+            if let Ok(Some((answer, ids))) = asked {
+                let answer = answer.await;
+                let _ = this.update(cx, |this, cx| {
+                    if services(cx).era() == era {
+                        this.answered(&ids, answer, &profile, cx);
+                    }
+                });
+            }
             let _ = this.update(cx, |this, cx| {
                 if on_screen {
                     this.open -= 1;
                 }
-                if services(cx).era() != era {
-                    return;
-                }
-                let answer = answer.map(shared);
-                if let Ok(items) = &answer {
-                    T::tell(items, cx);
-                }
-                if let Some(after) = this.settle(&ids, answer) {
-                    this.try_later(after, cx);
-                }
                 this.wait(cx);
-                cx.notify();
             });
             drop(done);
         })
@@ -228,6 +251,53 @@ impl<T: Item> Stock<T> {
             // Never sent anything: it only ends.
             let _ = finished.recv().await;
         })
+    }
+
+    /// Takes over what was on the disk. Gives what the service has to be asked
+    /// about all the same.
+    fn recall(
+        &mut self,
+        mut ids: Vec<T::Id>,
+        kept: Vec<Cached<T>>,
+        cx: &mut Context<Self>,
+    ) -> Vec<T::Id> {
+        let is_good = |item: &&Cached<T>| item.is_within(item.value.lasts());
+        let good: HashSet<T::Id> = (kept.iter().filter(is_good))
+            .map(|item| item.value.id())
+            .collect();
+        let new: Vec<Arc<T>> = (kept.into_iter().map(|item| item.value))
+            .filter(|item| self.item(item.id()).is_none())
+            .map(Arc::new)
+            .collect();
+        if !new.is_empty() {
+            T::tell(&new, cx);
+            self.keep(new);
+            cx.notify();
+        }
+        ids.retain(|id| !good.contains(id));
+        self.asked.retain(|id| !good.contains(id));
+        ids
+    }
+
+    fn answered(
+        &mut self,
+        ids: &[T::Id],
+        answer: Result<Vec<T>>,
+        profile: &Profile,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(items) = &answer {
+            // It is written whether or not anybody waits.
+            drop(T::keep(profile, items.clone()));
+        }
+        let answer = answer.map(shared);
+        if let Ok(items) = &answer {
+            T::tell(items, cx);
+        }
+        if let Some(after) = self.settle(ids, answer) {
+            self.try_later(after, cx);
+        }
+        cx.notify();
     }
 
     /// Takes over an answer. Without one it says when to ask again, if anybody
@@ -368,5 +438,73 @@ mod tests {
         assert!(songs.item(wanted[0]).is_some());
         assert!(songs.needed.is_empty());
         assert_eq!(asked(&mut songs), []);
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod window_tests {
+    use gpui::TestAppContext;
+    use lapis_fixtures::Scene;
+    use lapis_model::{Song, SongId};
+
+    use super::*;
+    use crate::made_up::{self, until};
+
+    fn renamed(id: SongId) -> Song {
+        let mut song = lapis_fixtures::picks(id, 1).songs.remove(0);
+        song.title = "kept".into();
+        song
+    }
+
+    #[gpui::test]
+    fn what_is_on_the_disk_needs_no_network(cx: &mut TestAppContext) {
+        let _world = made_up::start_in(Scene::Offline, cx);
+        let songs = cx.read(|cx| services(cx).songs.clone());
+        let profile = cx.read(|cx| services(cx).engine.profile());
+        let kept = renamed(SongId(100_000));
+        let (here, other) = (kept.id, SongId(100_001));
+        drop(profile.cache_songs(vec![kept]));
+        songs
+            .update(cx, |songs, cx| songs.fetch(vec![here, other], cx))
+            .detach();
+        until(cx, "an answer", |cx| songs.read(cx).get(other).is_some());
+        songs.read_with(cx, |songs, _| {
+            assert!(songs.item(here).is_some());
+            assert!(matches!(songs.get(other), Some(Known::Failed)));
+        });
+    }
+
+    #[gpui::test]
+    fn the_service_is_asked_about_what_is_new_or_old(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let songs = cx.read(|cx| services(cx).songs.clone());
+        let profile = cx.read(|cx| services(cx).engine.profile());
+        let kept = renamed(SongId(100_000));
+        let (here, other) = (kept.id, SongId(100_001));
+        let title = |songs: &Stock<Song>, id| songs.item(id).map(|song| song.title.clone());
+        drop(profile.cache_songs(vec![kept.clone()]));
+        songs
+            .update(cx, |songs, cx| songs.fetch(vec![here, other], cx))
+            .detach();
+        until(cx, "the other one", |cx| {
+            songs.read(cx).item(other).is_some()
+        });
+        songs.read_with(cx, |songs, _| {
+            assert_eq!(title(songs, here).as_deref(), Some("kept"));
+            assert!(songs.asked.is_empty());
+        });
+        // It is on the disk now, too.
+        let both = futures_lite::future::block_on(profile.cached_songs(vec![here, other]));
+        assert_eq!(both.expect("the disk works").len(), 2);
+
+        songs.update(cx, |songs, cx| {
+            songs.known.clear();
+            let old = Cached {
+                value: kept,
+                saved_at: 0,
+            };
+            assert_eq!(songs.recall(vec![here], vec![old], cx), [here]);
+            assert_eq!(title(songs, here).as_deref(), Some("kept"));
+        });
     }
 }

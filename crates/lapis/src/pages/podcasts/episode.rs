@@ -149,7 +149,7 @@ impl EpisodePage {
                 && let Some(episode) = kept.await.ok().and_then(|kept| kept.into_iter().next())
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.show(episode, cx);
+                    this.show(episode.value, cx);
                     this.episode.begin();
                 });
             }

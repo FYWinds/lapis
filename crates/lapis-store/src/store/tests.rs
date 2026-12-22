@@ -405,7 +405,9 @@ fn a_playlist_is_there_before_the_service_answers() {
     assert_eq!(cached.value, fresh);
     assert_eq!(get(profile.cached_playlist(PlaylistId(2))), None);
     let ids = [8, 5, 3].map(SongId).to_vec();
-    assert_eq!(get(profile.cached_songs(ids)), [song(8), song(3)]);
+    let songs = get(profile.cached_songs(ids));
+    let songs: Vec<_> = songs.into_iter().map(|song| song.value).collect();
+    assert_eq!(songs, [song(8), song(3)]);
 
     get(profile.cache(CacheKey::new("page"), "text"));
     let page = get(profile.cached(CacheKey::<String>::new("page"))).unwrap();

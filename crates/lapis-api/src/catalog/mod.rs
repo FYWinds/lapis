@@ -66,8 +66,6 @@ const SONG_REQUESTS_AT_ONCE: usize = 4;
 #[derive(Deserialize)]
 struct PlaylistReply {
     playlist: PlaylistRecord,
-    #[serde(default)]
-    privileges: List<Privilege>,
 }
 
 #[derive(Deserialize)]
@@ -107,24 +105,21 @@ impl Client {
             _ => (kind, answer),
         };
 
-        let PlaylistReply {
-            mut playlist,
-            privileges,
-        } = reply;
+        let mut playlist = reply.playlist;
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         if own && !playlist.is_whole() {
             let detail = "a playlist of the account cannot be read as a whole";
             return Err(Error::new(ErrorKind::Protocol, detail));
         }
-        let tracks = std::mem::take(&mut playlist.tracks).usable(label)?;
         let entries = playlist.track_ids.take().unwrap_or_default();
         // A list that is shorter without a word would be taken for the whole.
         let entries = entries.complete(label)?;
-        let songs = self.songs_from(tracks, privileges);
-        Ok(playlist.into_playlist(kind, entries, songs))
+        Ok(playlist.into_playlist(kind, entries))
     }
 
-    /// The endpoint it was asked at, for the log, and its answer.
+    /// The endpoint it was asked at, for the log, and its answer. It has the
+    /// numbers of all songs but nothing about them: most are known already, and
+    /// that is by far the larger part.
     async fn playlist_as(
         self: &Arc<Self>,
         id: PlaylistId,
@@ -132,14 +127,10 @@ impl Client {
     ) -> Result<(&'static str, PlaylistReply)> {
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         let request = if own {
-            let mut params = Params::default()
+            let params = Params::default()
                 .with("id", id.to_string())
-                .with("n", SONGS_PER_REQUEST)
-                .with("s", 0)
+                .with("n", 0)
                 .with("newStyle", true);
-            if kind == PlaylistKind::Liked {
-                params = params.with("trialMode", scene_number(Scene::Liked));
-            }
             Request::new("/api/v6/playlist/detail", params)
         } else {
             let params = Params::default()

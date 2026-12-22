@@ -9,6 +9,8 @@ use lapis_model::{
 };
 use lapis_player::queue::Candidate;
 
+use lapis_store::{Cached, Profile, Reply};
+
 use crate::data::stock::{Item, Known, Stock};
 use crate::services::services;
 
@@ -23,6 +25,24 @@ impl Item for Song {
 
     fn ask(backend: &dyn Backend, ids: Vec<SongId>) -> Answer<Vec<Self>> {
         backend.songs(ids)
+    }
+
+    fn kept(profile: &Profile, ids: Vec<SongId>) -> Reply<Vec<Cached<Self>>> {
+        profile.cached_songs(ids)
+    }
+
+    fn keep(profile: &Profile, songs: Vec<Self>) -> Reply<()> {
+        profile.cache_songs(songs)
+    }
+
+    /// What a song is called stays. Whether it plays may change any time, and
+    /// one that turns out not to is noticed soon enough; but one that is grey
+    /// nobody tries.
+    fn lasts(&self) -> Duration {
+        match self.access.play {
+            Playability::Playable => Duration::from_secs(7 * 24 * 60 * 60),
+            _ => Duration::from_secs(60 * 60),
+        }
     }
 
     /// The player passes over the ones that turn out not to play.

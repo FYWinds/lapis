@@ -67,7 +67,7 @@ impl Store {
             database,
             cache: Database::open_cache(dir.as_ref().join("cache.db"), CACHE),
             clock: Arc::new(now),
-            cache_limit: 64 << 20,
+            cache_limit: 256 << 20,
         }
     }
 

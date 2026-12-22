@@ -22,6 +22,7 @@ use crate::app::{
 };
 use crate::data::charts::Charts;
 use crate::data::{
+    ahead,
     arrangement::Arrangement,
     artwork::ArtworkCache,
     collection::{self, Collection},
@@ -193,6 +194,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     searches.update(cx, History::follow);
     collection::watch(cx);
     charts.update(cx, Charts::recall);
+    ahead::start(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);

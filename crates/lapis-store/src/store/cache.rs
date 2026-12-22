@@ -4,7 +4,7 @@
 //! It is kept per account, because what may be played depends on that. Content
 //! in a form this version does not know counts as not there.
 
-use std::{marker::PhantomData, sync::Arc};
+use std::{marker::PhantomData, sync::Arc, time::Duration};
 
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
@@ -26,6 +26,15 @@ const NOTED: i64 = 60 * 60 * 1000;
 pub struct Cached<T> {
     pub value: T,
     pub saved_at: i64,
+}
+
+impl<T> Cached<T> {
+    /// Whether it was saved that long ago at most. Never when the clock was set
+    /// back since.
+    pub fn is_within(&self, age: Duration) -> bool {
+        let gone = super::now() - self.saved_at;
+        u64::try_from(gone).is_ok_and(|gone| Duration::from_millis(gone) <= age)
+    }
 }
 
 /// Names something in the cache and says what it is. Songs, episodes and
@@ -142,7 +151,7 @@ impl Profile {
 
     /// Like [`Catalog::songs`](lapis_model::Catalog::songs): in the order asked
     /// for, without the ones that are not there.
-    pub fn cached_songs(&self, ids: Vec<SongId>) -> Reply<Vec<Song>> {
+    pub fn cached_songs(&self, ids: Vec<SongId>) -> Reply<Vec<Cached<Song>>> {
         self.read_cache(move |cache| cache.get_all(ids.into_iter().map(song_key)))
     }
 
@@ -157,7 +166,7 @@ impl Profile {
     }
 
     /// Like [`Self::cached_songs`].
-    pub fn cached_episodes(&self, ids: Vec<EpisodeId>) -> Reply<Vec<Episode>> {
+    pub fn cached_episodes(&self, ids: Vec<EpisodeId>) -> Reply<Vec<Cached<Episode>>> {
         self.read_cache(move |cache| cache.get_all(ids.into_iter().map(episode_key)))
     }
 
@@ -178,8 +187,8 @@ impl Profile {
                 return Ok(None);
             };
             let entries = Arc::clone(&playlist.value.entries);
-            playlist.value.songs =
-                cache.get_all(entries.iter().map(|entry| song_key(entry.song)))?;
+            let songs = cache.get_all(entries.iter().map(|entry| song_key(entry.song)))?;
+            playlist.value.songs = songs.into_iter().map(|song| song.value).collect();
             Ok(Some(playlist))
         })
     }
@@ -321,10 +330,10 @@ impl Reader<'_> {
     fn get_all<T: DeserializeOwned>(
         &mut self,
         keys: impl Iterator<Item = String>,
-    ) -> rusqlite::Result<Vec<T>> {
+    ) -> rusqlite::Result<Vec<Cached<T>>> {
         let mut found = Vec::new();
         for key in keys {
-            found.extend(self.get(&key)?.map(|cached| cached.value));
+            found.extend(self.get(&key)?);
         }
         Ok(found)
     }

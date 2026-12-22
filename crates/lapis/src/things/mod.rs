@@ -19,10 +19,10 @@ use lapis_model::{
     Scene, Song, SongId, Track, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
-use lapis_store::{CacheKey, Pin};
+use lapis_store::{CacheKey, Cached, Pin, Reply};
 use lapis_ui::{IconName, Menu, MenuItem, toast};
 
-use crate::data::{arrangement, collection};
+use crate::data::{arrangement, collection, stock::Item as _};
 use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
@@ -136,6 +136,17 @@ impl Thing {
     }
 }
 
+/// What was kept will do when nothing better can be had.
+async fn or_kept<T>(answer: Result<T>, kept: Reply<Option<Cached<T>>>) -> Result<T> {
+    match answer {
+        Err(error) if !error.is_gone() => match kept.await {
+            Ok(Some(kept)) => Ok(kept.value),
+            _ => Err(error),
+        },
+        answer => answer,
+    }
+}
+
 /// Asks for everything that is in it.
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     let of_songs = |songs: Vec<Song>| Contents {
@@ -146,12 +157,21 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     match thing.kind {
         Kind::Playlist(id) | Kind::Chart(id) => {
             let answer = cx.update(|cx| services(cx).ask(|it| it.playlist(id)));
-            let playlist = answer.await?;
-            // What it is called is known later, too, when one goes on with it.
+            let answer = answer.await;
             let profile = cx.update(|cx| services(cx).engine.profile());
-            drop(profile.cache_playlist(playlist.clone()));
+            if let Ok(playlist) = &answer {
+                // What it is called is known later, too, when one goes on with it.
+                drop(profile.cache_playlist(playlist.clone()));
+            }
+            let playlist = or_kept(answer, profile.cached_playlist(id)).await?;
             let source = playback::source(&playlist.summary);
-            let known: Vec<_> = playlist.songs.into_iter().map(Arc::new).collect();
+            let known = playlist.entries.iter().map(|entry| entry.song).collect();
+            let known = profile.cached_songs(known).await.unwrap_or_default();
+            // Whether an old one that is grey plays by now, the player finds out.
+            let known = known
+                .into_iter()
+                .filter(|song| song.is_within(song.value.lasts()));
+            let known: Vec<_> = known.map(|song| Arc::new(song.value)).collect();
             let songs = cx.update(|cx| services(cx).songs.clone());
             let list = songs.update(cx, |songs, cx| {
                 songs.add(known.iter().cloned(), cx);
@@ -166,9 +186,12 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
         }
         Kind::Album(id) => {
             let answer = cx.update(|cx| services(cx).ask(|it| it.album(id)));
-            let album = answer.await?;
+            let answer = answer.await;
             let profile = cx.update(|cx| services(cx).engine.profile());
-            drop(profile.cache(CacheKey::album(id), album.clone()));
+            if let Ok(album) = &answer {
+                drop(profile.cache(CacheKey::album(id), album.clone()));
+            }
+            let album = or_kept(answer, profile.cached(CacheKey::album(id))).await?;
             Ok(of_songs(album.songs))
         }
         Kind::Artist(id) => {

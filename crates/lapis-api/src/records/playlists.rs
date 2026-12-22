@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use lapis_model::{
-    LastRank, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, Song, SongId, TrackEntry, UserId,
+    LastRank, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, SongId, TrackEntry, UserId,
 };
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -9,7 +9,6 @@ use serde_json::value::RawValue;
 use super::{
     json::{List, loose, moment, number, optional_number, text},
     pictures::picture,
-    songs::SongRecord,
     users::UserRecord,
 };
 use crate::client::Client;
@@ -66,9 +65,6 @@ pub struct PlaylistRecord {
     pub privacy: Option<u64>,
     #[serde(default, deserialize_with = "optional_number")]
     pub special_type: Option<u64>,
-    /// Some of the first ones.
-    #[serde(default)]
-    pub tracks: List<SongRecord>,
     /// Missing where it does not come by itself.
     #[serde(default)]
     pub track_ids: Option<List<TrackId>>,
@@ -144,13 +140,8 @@ impl PlaylistRecord {
         }
     }
 
-    /// `entries` and `songs` are its `track_ids` and `tracks`, taken out before.
-    pub fn into_playlist(
-        mut self,
-        kind: PlaylistKind,
-        entries: Vec<TrackId>,
-        songs: Vec<Song>,
-    ) -> Playlist {
+    /// `entries` are its `track_ids`, taken out before.
+    pub fn into_playlist(mut self, kind: PlaylistKind, entries: Vec<TrackId>) -> Playlist {
         let is_chart = self.special_type == Some(CHART);
         let tells = entries.iter().any(|track| track.lr.is_some());
         let entries: Arc<[TrackEntry]> = entries
@@ -181,7 +172,7 @@ impl PlaylistRecord {
                 ..self.into_summary(kind)
             },
             entries,
-            songs,
+            songs: Vec::new(),
         }
     }
 }
@@ -225,7 +216,7 @@ mod tests {
         assert_eq!(record.kind_in_list_of(UserId(7)), PlaylistKind::Own);
         assert_eq!(record.kind_in_list_of(UserId(8)), PlaylistKind::Subscribed);
         let entries = record.track_ids.take().unwrap_or_default().items;
-        let list = record.into_playlist(PlaylistKind::Own, entries, Vec::new());
+        let list = record.into_playlist(PlaylistKind::Own, entries);
         assert_eq!(list.summary.songs_changed_at, Some(5));
         assert!(list.summary.private && list.summary.song_count == Some(2));
         assert_eq!(
@@ -247,7 +238,7 @@ mod tests {
         )
         .expect("a record");
         let entries = record.track_ids.take().unwrap_or_default().items;
-        let list = record.into_playlist(PlaylistKind::Other, entries, Vec::new());
+        let list = record.into_playlist(PlaylistKind::Other, entries);
         let ranks: Vec<LastRank> = list.entries.iter().map(|entry| entry.last_rank).collect();
         assert_eq!(
             ranks,
@@ -265,7 +256,7 @@ mod tests {
         )
         .expect("a record");
         let entries = record.track_ids.take().unwrap_or_default().items;
-        let list = record.into_playlist(PlaylistKind::Other, entries, Vec::new());
+        let list = record.into_playlist(PlaylistKind::Other, entries);
         let mut entries = list.entries.iter();
         assert!(entries.all(|entry| entry.last_rank == LastRank::Unknown));
     }

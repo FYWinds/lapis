@@ -30,7 +30,7 @@ use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::Asked;
 use crate::data::library::{LibraryEvent, SongsChange};
-use crate::data::{arrangement, artwork};
+use crate::data::{ahead, arrangement, artwork};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -69,6 +69,8 @@ pub struct PlaylistPage {
     asked: Entity<Asked<Arc<Playlist>>>,
     /// What is shown of it.
     playlist: Option<Arc<Playlist>>,
+    /// Getting the songs that are not on screen.
+    completing: Task<()>,
     listing: Listing,
     comments: Option<Entity<Comments>>,
     often: Option<Entity<Often>>,
@@ -98,6 +100,7 @@ impl PlaylistPage {
             id,
             asked: common::ask(|cx| Asked::playlist(id, cx), Self::look, cx),
             playlist: None,
+            completing: Task::ready(()),
             listing: Listing::new(&scroll).searched("在歌单里找", window, cx),
             comments: None,
             often: None,
@@ -165,6 +168,9 @@ impl PlaylistPage {
     ) {
         if before.is_some_and(|before| Arc::ptr_eq(before, playlist)) {
             return;
+        }
+        if *self.asked.read(cx).load().phase() == Phase::Ready {
+            self.completing = ahead::complete(playlist, cx);
         }
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.add(playlist.songs.clone(), cx));

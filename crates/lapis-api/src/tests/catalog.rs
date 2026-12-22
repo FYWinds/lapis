@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use lapis_model::{
-    AlbumId, ArtistId, Block, Catalog, ErrorKind, FileTags, Lyrics, Playability, SongId,
+    AlbumId, ArtistId, Artwork, Block, Catalog, ErrorKind, FileTags, Lyrics, Playability, Quality,
+    SongId, Tag,
 };
 use serde_json::{Value, json};
 
@@ -14,7 +15,11 @@ use super::{
 
 pub fn serve(service: &Service) {
     service.on("/api/v6/playlist/detail", |request| {
-        let mut playlist = json!({
+        assert_eq!(
+            request.params["n"], "0",
+            "songs are asked for by themselves"
+        );
+        let playlist = json!({
             "id": 10, "name": "Liked", "userId": 7, "description": "", "tags": null,
             "createTime": 1, "updateTime": 2, "trackCount": 3, "cloudTrackCount": 1,
             "trackIds": [
@@ -22,22 +27,7 @@ pub fn serve(service: &Service) {
             ],
             "tracks": [],
         });
-        if request.params["n"] == "0" {
-            return Say::json(json!({"code": 200, "playlist": playlist, "privileges": []}));
-        }
-        playlist["tracks"] = json!([
-            {"id": 1, "name": "First", "tns": ["Erstes"], "alia": ["1st"], "dt": 61000,
-             "ar": [{"id": 5, "name": "A"}],
-             "al": {"id": 6, "name": "B", "picUrl": "https://p/1.jpg"}},
-            {"id": 2, "name": "Second", "ar": [], "al": {"id": 0, "name": null}, "dt": 1},
-            {"id": {"unexpected": true}, "name": "Third"},
-        ]);
-        let privileges = json!([
-            {"id": 2, "st": -200, "pl": 0},
-            {"id": 1, "fee": 1, "payed": 1, "pl": 320000, "maxBrLevel": "hires",
-             "freeTrialPrivilege": null},
-        ]);
-        Say::json(json!({"code": 200, "playlist": playlist, "privileges": privileges}))
+        Say::json(json!({"code": 200, "playlist": playlist, "privileges": []}))
     });
     service.on("/api/playlist/v4/detail", |_| {
         Say::json(json!({"code": 200, "playlist": {
@@ -75,6 +65,45 @@ fn songs(wanted: &str) -> Value {
         .collect();
     let privileges: Vec<Value> = ids.iter().map(|id| json!({"id": id, "pl": 1})).collect();
     json!({"code": 200, "songs": songs, "privileges": privileges})
+}
+
+#[test]
+fn a_song_is_read_with_what_the_account_may_do() {
+    let bench = Bench::signed_in();
+    let songs = json!([
+        {"id": 1, "name": "First", "tns": ["Erstes"], "alia": ["1st"], "dt": 61000,
+         "ar": [{"id": 5, "name": "A"}],
+         "al": {"id": 6, "name": "B", "picUrl": "https://p/1.jpg"}},
+        {"id": 2, "name": "Second", "ar": [], "al": {"id": 0, "name": null}, "dt": 1},
+        {"id": {"unexpected": true}, "name": "Third"},
+    ]);
+    let privileges = json!([
+        {"id": 2, "st": -200, "pl": 0},
+        {"id": 1, "fee": 1, "payed": 1, "pl": 320000, "maxBrLevel": "hires",
+         "freeTrialPrivilege": null},
+    ]);
+    let answer = json!({"code": 200, "songs": songs, "privileges": privileges});
+    bench.service.say("/api/v3/song/detail", Say::json(answer));
+
+    // The third song is unreadable: it is missing, its neighbours are not.
+    let ids = [1, 2, 3].map(SongId).to_vec();
+    let songs = block_on(bench.api.songs(ids)).expect("songs");
+    let [first, second] = &songs[..] else {
+        panic!("{} songs", songs.len());
+    };
+    assert_eq!(&*first.title, "First");
+    assert_eq!(first.subtitle.as_deref(), Some("Erstes"));
+    assert_eq!(first.duration, Duration::from_millis(61_000));
+    assert_eq!(first.access.play, Playability::Playable);
+    assert_eq!(first.access.tag, Some(Tag::Vip));
+    assert_eq!(first.access.best, Some(Quality::HiRes));
+    assert!(matches!(&first.album.artwork, Artwork::Remote(url) if url.ends_with("1.jpg")));
+    assert_eq!(
+        second.access.play,
+        Playability::Blocked(Block::NoCopyright),
+        "privileges belong to songs by number"
+    );
+    assert!(second.access.greyed);
 }
 
 #[test]

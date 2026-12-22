@@ -226,7 +226,7 @@ pub struct Playlist {
     /// of the list is final from the start, and rows fill in as
     /// [`Catalog::songs`] answers.
     pub entries: Arc<[TrackEntry]>,
-    /// The songs that came along with the playlist: some of its first ones.
+    /// The ones that are known already, in order. The service sends none along.
     #[serde(default)]
     pub songs: Vec<Song>,
 }
