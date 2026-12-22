@@ -18,12 +18,12 @@ use lapis_ui::{
 use super::super::common::{come, trouble};
 use super::super::pieces::{Pieces, end_row};
 use super::parts;
-use crate::account;
-use crate::asked::Asked;
-use crate::navigator::{self, Headline, Page};
-use crate::playback::Turned;
-use crate::route::{CategoryNumber, Route};
+use crate::data::asked::Asked;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::account;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::{CategoryNumber, Route};
 
 static META: ComponentMeta = component_meta!("PodcastCategoryPage");
 

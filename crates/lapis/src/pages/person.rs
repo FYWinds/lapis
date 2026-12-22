@@ -28,14 +28,17 @@ use lapis_ui::{
 
 use super::common;
 use super::listing::Listing;
-use crate::asked::{Answered, Asked};
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::playback::Turned;
+use crate::data::artwork;
+use crate::data::asked::{Answered, Asked};
+use crate::dialogs;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_actions::copy_link;
+use crate::shell::account;
+use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::song_list::{Entry, ListSpec};
 use crate::things::Thing;
-use crate::{account, artwork, cards, dialogs, people};
+use crate::things::song_actions::copy_link;
+use crate::things::{cards, people};
 
 static META: ComponentMeta = component_meta!("PersonPage");
 

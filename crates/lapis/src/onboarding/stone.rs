@@ -13,7 +13,7 @@ use image::RgbaImage;
 use lapis_ui::{ArcLight, motion};
 
 use super::{Place, timed};
-use crate::baking::finished;
+use crate::data::baking::finished;
 
 /// Drawn by a program once: layered noise for the clouds and the veins, flecks
 /// of pyrite, light from the upper right.

@@ -30,12 +30,12 @@ use lapis_ui::{
 use self::folders::Folders;
 use self::pictures::Pictures;
 use self::preview::Preview;
-use crate::account::avatar;
 use crate::login::{self, CodeLogin, SignedIn};
-use crate::route::Route;
 use crate::services::services;
 use crate::settings::{self, change, now};
-use crate::{installed, navigator};
+use crate::shell::account::avatar;
+use crate::shell::route::Route;
+use crate::shell::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Onboarding");
 

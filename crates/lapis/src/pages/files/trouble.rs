@@ -15,8 +15,8 @@ use lapis_ui::{
 use super::rows::{self, cannot_match, find_again, match_file, not_back, problem, title_of};
 use super::shelf::{Shelf, shelf};
 use super::{more_line, name_of, shown, tile, two_lines};
-use crate::artwork;
-use crate::outside::reveal;
+use crate::app::outside::reveal;
+use crate::data::artwork;
 use crate::services::services;
 use crate::words;
 

@@ -18,12 +18,14 @@ use lapis_ui::{
 };
 
 use self::edit::EditPlaylist;
-use crate::account::{self, Act};
-use crate::library::SongsChange;
+use crate::data::artwork;
+use crate::data::library::SongsChange;
 use crate::pages::files;
-use crate::route::Route;
 use crate::services::services;
-use crate::{artwork, navigator, words};
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::words;
 
 /// How long the name of a playlist may be.
 const LONGEST_NAME: usize = 40;

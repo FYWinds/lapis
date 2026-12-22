@@ -10,10 +10,11 @@ use lapis_store::{ListProgress, UnfinishedEpisode};
 use lapis_ui::format::length;
 
 use super::data::HomeData;
-use crate::charts;
+use crate::data::charts;
 use crate::services::services;
+use crate::shell::route::Route;
+use crate::things::episodes;
 use crate::things::{self, Kind, Summary, Thing};
-use crate::{episodes, route::Route};
 
 #[derive(Clone)]
 pub enum What {

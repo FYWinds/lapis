@@ -16,10 +16,10 @@ use lapis_ui::{
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, pictures, quiet_button, segments};
 use super::{Shows, art, close};
-use crate::controls;
 use crate::lyrics::family;
-use crate::playback::Turned;
 use crate::player::{self, Door};
+use crate::playing::controls;
+use crate::playing::playback::Turned;
 use crate::services::services;
 
 const ANIMATIONS: [(ModeAnimation, &str); 3] = [

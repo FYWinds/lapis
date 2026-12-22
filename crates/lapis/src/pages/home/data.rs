@@ -17,15 +17,15 @@ use lapis_model::{
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
 
-use crate::asked::Asked;
-use crate::charts::{self, Charts};
-use crate::days;
+use crate::data::asked::Asked;
+use crate::data::charts::{self, Charts};
+use crate::data::days;
 use crate::pages::files;
 use crate::pages::part::{Retry, Stand};
 use crate::seams;
 use crate::services::services;
-use crate::song_actions::Pick;
-use crate::song_rows::Group;
+use crate::things::song_actions::Pick;
+use crate::things::song_rows::Group;
 
 type Section = Entity<Asked<Option<HomeSection>>>;
 
@@ -507,7 +507,7 @@ impl HomeData {
         });
         let waiting = cx.subscribe(
             &section,
-            move |this, section, _: &crate::asked::Answered, cx| {
+            move |this, section, _: &crate::data::asked::Answered, cx| {
                 this.another.remove(&kind);
                 cx.notify();
                 let section = section.read(cx);

@@ -10,11 +10,11 @@ use lapis_ui::{ActiveTheme, IconName, SongRow, format::length, tipped};
 use super::super::places::Size;
 use super::parts::{Head, Shape, inside, pending, quiet, rows, sub};
 use super::{Drawn, Frame, drawn};
-use crate::days;
+use crate::data::days;
 use crate::pages::home::data::DAYS;
-use crate::route::Route;
 use crate::services::services;
-use crate::song_rows::Group;
+use crate::shell::route::Route;
+use crate::things::song_rows::Group;
 
 pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let head = Head::new("近 7 天", Some(Route::Recent));

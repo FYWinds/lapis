@@ -1,0 +1,911 @@
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, Render, ScrollHandle,
+    SharedString, Subscription, Window, WindowControlArea, deferred, div, prelude::*, px,
+};
+use gpui_base::{MotionReveal, spring, transition};
+use lapis_model::{PlaylistKind, PlaylistSummary};
+use lapis_store::{Pin, SidebarSection};
+use lapis_ui::{
+    ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
+    FadingEnd, Glass, Icon, IconName, Menu, MenuItem, NavItem, Skeleton, Slides, component_meta,
+    metrics, motion,
+};
+
+use crate::data::arrangement::{self, Arrangement};
+use crate::data::charts;
+use crate::playing::now::text_button;
+use crate::services::services;
+use crate::shell::installed;
+use crate::shell::navigator::{self, Navigator};
+use crate::shell::route::Route;
+use crate::things::{self, Thing};
+use crate::{dialogs, login, settings};
+
+static META: ComponentMeta = component_meta!("Sidebar");
+static SECTION: ComponentMeta = component_meta!("SidebarSection");
+
+const RADIUS: f32 = 18.;
+/// The end of the list that fades out.
+const FADE: f32 = 20.;
+
+const SECTIONS: [SidebarSection; 2] = [SidebarSection::Own, SidebarSection::Subscribed];
+
+/// What can be pinned besides what is there from the start, and playlists.
+const OFFERS: [Pin; 10] = [
+    Pin::Home,
+    Pin::Podcasts,
+    Pin::Liked,
+    Pin::Recent,
+    Pin::Collection,
+    Pin::Local,
+    Pin::Cloud,
+    Pin::Daily,
+    Pin::Roam,
+    Pin::Charts,
+];
+
+/// The parts of the sidebar whose rows can be moved, each within itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum List {
+    Pins,
+    Section(SidebarSection),
+}
+
+/// A row: where it leads, and what it is called.
+#[derive(Clone)]
+struct Entry {
+    pin: Pin,
+    route: Route,
+    icon: IconName,
+    name: SharedString,
+    /// The playlist it is, if it is one.
+    playlist: Option<PlaylistSummary>,
+}
+
+impl Entry {
+    fn playlist(playlist: &PlaylistSummary, cx: &App) -> Self {
+        Self {
+            pin: Pin::Playlist(playlist.id),
+            route: charts::playlist_route(playlist.id, cx),
+            icon: IconName::ListMusic,
+            name: playlist.title.clone().into(),
+            playlist: Some(playlist.clone()),
+        }
+    }
+
+    /// Something that is only known by its name.
+    fn named(pin: Pin, route: Route, icon: IconName, cx: &App) -> Option<Self> {
+        let name = services(cx).arrangement.read(cx).name(pin)?.clone();
+        Some(Self {
+            pin,
+            route,
+            icon,
+            name,
+            playlist: None,
+        })
+    }
+
+    fn key(&self) -> ElementId {
+        let (kind, number) = match self.pin {
+            Pin::Home => ("home", 0),
+            Pin::Podcasts => ("podcasts", 0),
+            Pin::Liked => ("liked", 0),
+            Pin::Recent => ("recent", 0),
+            Pin::Collection => ("collection", 0),
+            Pin::Local => ("local", 0),
+            Pin::Cloud => ("cloud", 0),
+            Pin::Daily => ("daily", 0),
+            Pin::Roam => ("roam", 0),
+            Pin::Charts => ("charts", 0),
+            Pin::Playlist(id) => ("playlist", id.0),
+            Pin::Chart(id) => ("chart", id.0),
+            Pin::Album(id) => ("album", id.0),
+            Pin::Artist(id) => ("artist", id.0),
+            Pin::Podcast(id) => ("podcast", id.0),
+        };
+        ElementId::from((kind, number))
+    }
+}
+
+fn title(section: SidebarSection) -> &'static str {
+    match section {
+        SidebarSection::Own => "创建的歌单",
+        SidebarSection::Subscribed => "收藏的歌单",
+    }
+}
+
+fn holds(section: SidebarSection, kind: PlaylistKind) -> bool {
+    match section {
+        SidebarSection::Own => kind == PlaylistKind::Own,
+        SidebarSection::Subscribed => kind == PlaylistKind::Subscribed,
+    }
+}
+
+fn named(section: SidebarSection, what: &'static str) -> ElementId {
+    ElementId::from((what, section as usize))
+}
+
+fn playlists(cx: &App) -> &[PlaylistSummary] {
+    let library = services(cx).library.read(cx);
+    library.playlists().value().map_or(&[], Vec::as_slice)
+}
+
+/// What a pin stands for. `None` for something there is no name for here.
+fn entry(pin: Pin, cx: &App) -> Option<Entry> {
+    let route = match pin {
+        Pin::Home => Route::Home,
+        Pin::Podcasts => Route::Podcasts,
+        Pin::Liked => {
+            let liked = playlists(cx)
+                .iter()
+                .find(|playlist| playlist.kind == PlaylistKind::Liked);
+            liked.map_or(Route::Liked, |liked| Route::Playlist(liked.id))
+        }
+        Pin::Recent => Route::Recent,
+        Pin::Collection => Route::Collection,
+        Pin::Local => Route::Local,
+        Pin::Cloud => Route::Cloud,
+        Pin::Daily => Route::Daily,
+        Pin::Roam => Route::Roam,
+        Pin::Charts => Route::Charts,
+        Pin::Playlist(id) => {
+            let own = playlists(cx).iter().find(|playlist| playlist.id == id);
+            return match own {
+                Some(playlist) => Some(Entry::playlist(playlist, cx)),
+                None => Entry::named(pin, Route::Playlist(id), IconName::ListMusic, cx),
+            };
+        }
+        Pin::Chart(id) => return Entry::named(pin, Route::Chart(id), IconName::Chart, cx),
+        Pin::Album(id) => return Entry::named(pin, Route::Album(id), IconName::Disc, cx),
+        Pin::Artist(id) => return Entry::named(pin, Route::Artist(id), IconName::MicVocal, cx),
+        Pin::Podcast(id) => return Entry::named(pin, Route::Podcast(id), IconName::Podcast, cx),
+    };
+    let page = if pin == Pin::Liked {
+        Route::Liked
+    } else {
+        route
+    };
+    let (icon, name) = page.place();
+    Some(Entry {
+        pin,
+        route,
+        icon,
+        name: name.into(),
+        playlist: None,
+    })
+}
+
+/// The glass column at the left: the brand, what the user pinned there, the
+/// account's playlists, and in development builds the tools.
+pub struct Sidebar {
+    navigator: Entity<Navigator>,
+    arrangement: Entity<Arrangement>,
+    editing: bool,
+    slides: Slides,
+    scroll: ScrollHandle,
+    carry: Carry<(List, Pin)>,
+    /// Counts what was carried, so that rows that stepped aside for one do not
+    /// remember it at the next.
+    carried: usize,
+    _watching: [Subscription; 3],
+}
+
+/// Lets the user choose what is in the sidebar, and in which order.
+pub fn edit(cx: &mut App) {
+    installed::with(cx, |this: &mut Sidebar, cx| this.edit(true, cx));
+}
+
+impl Sidebar {
+    pub fn new(navigator: Entity<Navigator>, cx: &mut Context<Self>) -> Self {
+        installed::set(cx);
+        let (library, arrangement) = {
+            let services = services(cx);
+            (services.library.clone(), services.arrangement.clone())
+        };
+        Self {
+            _watching: [
+                cx.observe(&navigator, |_, _, cx| cx.notify()),
+                cx.observe(&library, |_, _, cx| cx.notify()),
+                // Whoever changes it, the rows glide.
+                cx.observe(&arrangement, |this, _, cx| {
+                    this.slides.begin();
+                    cx.notify();
+                }),
+            ],
+            navigator,
+            arrangement,
+            editing: false,
+            slides: Slides::default(),
+            scroll: ScrollHandle::new(),
+            carry: Carry::default(),
+            carried: 0,
+        }
+    }
+
+    fn pins(&self, cx: &App) -> Vec<Entry> {
+        let pins = &self.arrangement.read(cx).layout().pins;
+        pins.iter().filter_map(|&pin| entry(pin, cx)).collect()
+    }
+
+    /// The playlists of a section in the order they are shown.
+    fn list(&self, section: SidebarSection, cx: &App) -> Vec<Entry> {
+        let layout = self.arrangement.read(cx).layout();
+        let mut list: Vec<_> = playlists(cx)
+            .iter()
+            .filter(|playlist| holds(section, playlist.kind))
+            .filter(|playlist| !layout.pins.contains(&Pin::Playlist(playlist.id)))
+            .collect();
+        list.sort_by_key(|playlist| {
+            let at = layout.playlists.iter().position(|&id| id == playlist.id);
+            at.unwrap_or(usize::MAX)
+        });
+        list.into_iter().map(|it| Entry::playlist(it, cx)).collect()
+    }
+
+    fn entries(&self, list: List, cx: &App) -> Vec<Entry> {
+        match list {
+            List::Pins => self.pins(cx),
+            List::Section(section) => self.list(section, cx),
+        }
+    }
+
+    /// Moves a row of a list by some places.
+    fn move_by(&mut self, list: List, pin: Pin, by: isize, cx: &mut Context<Self>) {
+        let mut order: Vec<Pin> = (self.entries(list, cx).iter())
+            .map(|entry| entry.pin)
+            .collect();
+        let Some(from) = order.iter().position(|&other| other == pin) else {
+            return;
+        };
+        let to = from.saturating_add_signed(by).min(order.len() - 1);
+        // Rows that stepped aside go on from where they are.
+        self.slides.begin();
+        cx.notify();
+        if to == from {
+            return;
+        }
+        order.remove(from);
+        order.insert(to, pin);
+        self.arrangement.update(cx, |arrangement, cx| match list {
+            List::Pins => arrangement.change(
+                |layout| {
+                    // What has no row here stays, behind the others.
+                    let mut rest = std::mem::take(&mut layout.pins);
+                    rest.retain(|pin| !order.contains(pin));
+                    layout.pins = order;
+                    layout.pins.append(&mut rest);
+                },
+                cx,
+            ),
+            List::Section(_) => {
+                let ids = order.into_iter().filter_map(|pin| match pin {
+                    Pin::Playlist(id) => Some(id),
+                    _ => None,
+                });
+                arrangement.order_playlists(ids.collect(), cx);
+            }
+        });
+    }
+
+    fn edit(&mut self, editing: bool, cx: &mut Context<Self>) {
+        self.slides.begin();
+        self.editing = editing;
+        self.scroll.set_offset(Default::default());
+        cx.notify();
+    }
+
+    /// The row that stands for the page on screen: its own, or that of the page
+    /// it belongs to.
+    fn selected(&self, rows: &[Entry], cx: &App) -> Option<Pin> {
+        let mut route = Some(self.navigator.read(cx).current().route);
+        while let Some(at) = route {
+            if let Some(entry) = rows.iter().find(|entry| entry.route == at) {
+                return Some(entry.pin);
+            }
+            route = at.parent();
+        }
+        None
+    }
+
+    /// The rows of a list, one of which may be in the user's hand.
+    fn rows(
+        &self,
+        list: List,
+        entries: &[Entry],
+        selected: Option<Pin>,
+        low: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let height = if low { 34. } else { NavItem::HEIGHT };
+        let carried = self.carry.carried().filter(|it| it.what.0 == list);
+        let hand = carried.and_then(|carried| {
+            let from = entries
+                .iter()
+                .position(|entry| entry.pin == carried.what.1)?;
+            let away = (carried.now.y - carried.from.y).as_f32();
+            let last = entries.len() as isize - 1;
+            let to = (from as isize + (away / height).round() as isize).clamp(0, last);
+            Some((from, to as usize, away))
+        });
+        let count = entries.len();
+        entries
+            .iter()
+            .enumerate()
+            .map(|(at, entry)| {
+                let aside = match hand {
+                    Some((from, _, away)) if from == at => away,
+                    // The others make room for it.
+                    Some((from, to, _)) if (from + 1..=to).contains(&at) => -height,
+                    Some((from, to, _)) if (to..from).contains(&at) => height,
+                    _ => 0.,
+                };
+                let lifted = hand.is_some_and(|(from, ..)| from == at);
+                let aside = if lifted {
+                    aside
+                } else if hand.is_some() {
+                    let id = ElementId::from((entry.key(), "aside"));
+                    let id = ElementId::from((id, self.carried.to_string()));
+                    spring(id, aside, motion::quick(), window, cx)
+                } else {
+                    0.
+                };
+                let row = self.row(
+                    list,
+                    entry,
+                    (at, count),
+                    (selected == Some(entry.pin), low, lifted),
+                    window,
+                    cx,
+                );
+                let row = if lifted {
+                    deferred(row).with_priority(1).into_any_element()
+                } else {
+                    row
+                };
+                self.slides
+                    .row(entry.key(), px(aside), row, window, cx)
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn row(
+        &self,
+        list: List,
+        entry: &Entry,
+        (at, count): (usize, usize),
+        (selected, low, lifted): (bool, bool, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu_id = ElementId::from((entry.key(), "menu"));
+        let is_pin = list == List::Pins;
+        let (route, pin) = (entry.route, entry.pin);
+        let (clicked, pressed) = (self.carry.clone(), self.carry.clone());
+        let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
+            .low(low)
+            .within(&self.scroll)
+            .grip(self.editing && is_pin)
+            .lifted(lifted)
+            .selected(selected)
+            .held(ContextMenu::is_open(menu_id.clone(), window, cx))
+            .on_click(move |_, _, cx| {
+                if !clicked.is_spent() {
+                    navigator::go(route, cx);
+                }
+            });
+        let name = entry.name.clone();
+        let item = match (self.editing, is_pin) {
+            // Without the way home one could get lost.
+            (true, true) if pin != Pin::Home => {
+                item.tool(IconName::Minus, "从侧栏取消", move |_, cx| {
+                    arrangement::pin(pin, false, name.clone(), cx);
+                })
+            }
+            (true, false) => item.tool(IconName::Plus, "钉到侧栏", move |_, cx| {
+                arrangement::pin(pin, true, name.clone(), cx);
+            }),
+            _ => item,
+        };
+        let item = div()
+            .id(ElementId::from((entry.key(), "hold")))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, _| {
+                    this.carried += 1;
+                    pressed.press((list, pin), event.position);
+                }),
+            )
+            .child(item);
+        let this = cx.entity();
+        let entry = entry.clone();
+        ContextMenu::new(menu_id, item, move |_, cx| {
+            menu(&this, list, &entry, (at, count), cx)
+        })
+        .into_any_element()
+    }
+
+    /// Something that could be pinned.
+    fn offer(&self, pin: Pin, low: bool, window: &mut Window, cx: &App) -> Option<AnyElement> {
+        let entry = entry(pin, cx)?;
+        let (route, name) = (entry.route, entry.name.clone());
+        let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
+            .low(low)
+            .within(&self.scroll)
+            .on_click(move |_, _, cx| navigator::go(route, cx))
+            .tool(IconName::Plus, "钉到侧栏", move |_, cx| {
+                arrangement::pin(pin, true, name.clone(), cx);
+            });
+        let item = item.into_any_element();
+        let row = self.slides.row(entry.key(), px(0.), item, window, cx);
+        Some(row.into_any_element())
+    }
+
+    fn heading(&self, text: &'static str, cx: &App) -> gpui::Div {
+        let theme = cx.theme();
+        div()
+            .h(px(30.))
+            .mt(px(8.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .flex()
+            .items_center()
+            .text_size(theme.text_caption)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_tertiary)
+            .child(text)
+    }
+
+    fn section(
+        &self,
+        section: SidebarSection,
+        open: f32,
+        selected: Option<Pin>,
+        low: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let entries = self.list(section, cx);
+        // One's own can be empty and still get a first one.
+        if entries.is_empty() && section == SidebarSection::Subscribed {
+            return None;
+        }
+        let folded = self.arrangement.read(cx).is_folded(section);
+        let shown = transition(
+            named(section, "shown"),
+            if folded { 0. } else { 1. },
+            motion::fade(),
+            window,
+            cx,
+        );
+        let rows = self.rows(List::Section(section), &entries, selected, low, window, cx);
+        let theme = cx.theme();
+        let secondary = theme.text_on_glass;
+        let toggle = div()
+            .id(named(section, "fold"))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .hover(move |style| style.text_color(secondary))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.arrangement.update(cx, |arrangement, cx| {
+                    arrangement.change(
+                        |layout| match layout.folded.iter().position(|&it| it == section) {
+                            Some(at) => drop(layout.folded.remove(at)),
+                            None => layout.folded.push(section),
+                        },
+                        cx,
+                    );
+                });
+            }))
+            .child(title(section))
+            // Points down when open and right when folded; out only where it
+            // says something.
+            .child(
+                div()
+                    .when(!folded, |arrow| {
+                        arrow
+                            .opacity(0.)
+                            .group_hover(title(section), |style| style.opacity(1.))
+                    })
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(px(13.))
+                            .turn(-0.25 * (1. - open)),
+                    ),
+            );
+        let new = (section == SidebarSection::Own).then(|| {
+            div()
+                .opacity(0.)
+                .group_hover(title(section), |style| style.opacity(1.))
+                .child(
+                    BarButton::new("new-playlist", IconName::Plus)
+                        .size(px(24.))
+                        .icon_size(px(14.))
+                        .tooltip("新建歌单")
+                        .act(|_, cx| {
+                            dialogs::new_playlist(cx);
+                            None
+                        }),
+                )
+        });
+        let heading = self
+            .heading("", cx)
+            .group(title(section))
+            .child(toggle)
+            .children(new);
+        // The reveal lays its child out on its own: without a width the column
+        // would shrink to its longest title.
+        let items = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .opacity(shown)
+            .children(rows);
+        let items = MotionReveal::new(named(section, "items"), open, items.into_any_element());
+        let block = div().child(heading).child(items);
+        Some(ComponentUse::new(&SECTION).tag(block).into_any_element())
+    }
+
+    /// What is there only while the sidebar is being edited: above the pins and
+    /// below them.
+    fn editor(
+        &self,
+        low: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Vec<AnyElement>) {
+        let theme = cx.theme();
+        let head = div()
+            .h(px(34.))
+            .pl(px(10.))
+            .pr(px(2.))
+            .flex()
+            .items_center()
+            .text_size(theme.text_small)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(div().flex_1().child("编辑侧栏"))
+            .child(
+                Button::new("done-editing", "完成")
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
+            );
+        let (is_changed, spare) = {
+            let layout = self.arrangement.read(cx).layout();
+            let usual = lapis_store::Layout::default().pins;
+            let spare: Vec<Pin> = (OFFERS.into_iter())
+                .filter(|pin| !layout.pins.contains(pin))
+                .collect();
+            (layout.pins != usual, spare)
+        };
+        let mut below = Vec::new();
+        if !spare.is_empty() {
+            below.push(self.heading("可以钉上来", cx).into_any_element());
+        }
+        below.extend(
+            spare
+                .into_iter()
+                .filter_map(|pin| self.offer(pin, low, window, cx)),
+        );
+        let arrangement = self.arrangement.clone();
+        let restore = is_changed.then(|| {
+            text_button("restore-pins", "恢复默认", cx, move |_, cx| {
+                arrangement.update(cx, |arrangement, cx| {
+                    let usual = lapis_store::Layout::default().pins;
+                    arrangement.change(|layout| layout.pins = usual, cx);
+                });
+            })
+        });
+        let theme = cx.theme();
+        let note = div()
+            .px(px(10.))
+            .pt(px(2.))
+            .pb(px(8.))
+            .text_size(theme.text_caption)
+            .line_height(gpui::relative(1.5))
+            .text_color(theme.text_tertiary)
+            .child("拖动调整顺序。歌单也能钉上来，专辑、歌手和播客在它们的菜单里钉。")
+            .children(restore.map(|restore| div().flex().ml(px(-4.)).child(restore)));
+        below.push(note.into_any_element());
+        (head.into_any_element(), below)
+    }
+
+    /// What stands in the place of the playlists while there are none.
+    fn without_playlists(&self, cx: &App) -> Option<AnyElement> {
+        let library = services(cx).library.read(cx);
+        let theme = cx.theme();
+        if library.user().is_none() {
+            let note = div()
+                .mt(px(14.))
+                .mx(px(2.))
+                .px(px(12.))
+                .py(px(14.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(10.))
+                .rounded(theme.radius_lg)
+                .bg(theme.ink(0.05))
+                .text_size(theme.text_small)
+                .line_height(gpui::relative(1.5))
+                .text_color(theme.text_on_glass)
+                .child("登录后，你的歌单和收藏会出现在这里。")
+                .child(
+                    Button::new("sidebar-login", "登录")
+                        .variant(ButtonVariant::Primary)
+                        .small()
+                        .on_click(|_, _, cx| login::open(cx)),
+                );
+            return Some(note.into_any_element());
+        }
+        if library.playlists().value().is_some() {
+            return None;
+        }
+        if library.playlists().error().is_some() {
+            let note = div()
+                .mt(px(14.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .text_size(theme.text_small)
+                .text_color(theme.text_on_glass)
+                .child("没能取到歌单")
+                .child(text_button("ask-playlists", "重试", cx, |_, cx| {
+                    let library = services(cx).library.clone();
+                    library.update(cx, |library, cx| library.reload(cx));
+                }));
+            return Some(note.into_any_element());
+        }
+        let rows = [112., 76., 96., 64., 104.].map(|width| {
+            div()
+                .h(px(NavItem::HEIGHT))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(Skeleton::new().size(px(17.)).rounded(px(5.)))
+                .child(Skeleton::bar(px(width), px(9.)))
+        });
+        let block = div().mt(px(38.)).children(rows);
+        Some(block.into_any_element())
+    }
+
+    /// The part that scrolls.
+    fn lists(&self, low: bool, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let pins = self.pins(cx);
+        let mut all = pins.clone();
+        for section in SECTIONS {
+            all.extend(self.list(section, cx));
+        }
+        let selected = self.selected(&all, cx);
+
+        let mut lists = Vec::new();
+        let (head, below) = match self.editing.then(|| self.editor(low, window, cx)) {
+            Some((head, below)) => (Some(head), below),
+            None => (None, Vec::new()),
+        };
+        lists.extend(head);
+        lists.extend(self.rows(List::Pins, &pins, selected, low, window, cx));
+        lists.extend(below);
+        if let Some(instead) = self.without_playlists(cx) {
+            lists.push(instead);
+            return lists;
+        }
+        for section in SECTIONS {
+            let folded = self.arrangement.read(cx).is_folded(section);
+            let open = spring(
+                named(section, "open"),
+                if folded { 0. } else { 1. },
+                motion::smooth(),
+                window,
+                cx,
+            );
+            lists.extend(self.section(section, open, selected, low, window, cx));
+        }
+        lists
+    }
+}
+
+/// The way to pin something to the sidebar or take it off, for a menu. `None`
+/// for what has no name here.
+pub fn pin_item(pin: Pin, cx: &App) -> Option<MenuItem> {
+    Some(arrangement::pin_item(pin, entry(pin, cx)?.name, cx))
+}
+
+/// What can be done with a row.
+fn menu(
+    this: &Entity<Sidebar>,
+    list: List,
+    entry: &Entry,
+    (at, count): (usize, usize),
+    cx: &App,
+) -> Menu {
+    let is_pinned = services(cx).arrangement.read(cx).is_pinned(entry.pin);
+    let pin = entry.pin;
+    let mut menu = Menu::new();
+    if let Some(playlist) = &entry.playlist {
+        let thing = Thing::from(playlist);
+        let play = MenuItem::new("播放")
+            .icon(IconName::Play)
+            .disabled(playlist.song_count == Some(0))
+            .on_select(move |_, cx| things::play_anew(&thing, false, cx));
+        menu = menu.item(play).separator();
+    }
+    if let Some(item) = pin_item(pin, cx).filter(|_| pin != Pin::Home) {
+        menu = menu.item(item);
+    }
+    if is_pinned {
+        let step = |label: &'static str, icon: IconName, by: isize, disabled: bool| {
+            let this = this.clone();
+            MenuItem::new(label)
+                .icon(icon)
+                .disabled(disabled)
+                .on_select(move |_, cx| {
+                    this.update(cx, |this, cx| this.move_by(list, pin, by, cx));
+                })
+        };
+        menu = menu
+            .item(step("上移", IconName::ArrowUp, -1, at == 0))
+            .item(step("下移", IconName::ArrowDown, 1, at + 1 == count));
+    }
+    let edited = this.clone();
+    menu = menu.item(
+        MenuItem::new("编辑侧栏")
+            .icon(IconName::Sliders)
+            .on_select(move |_, cx| edited.update(cx, |this, cx| this.edit(true, cx))),
+    );
+    let Some(playlist) = &entry.playlist else {
+        return menu;
+    };
+    let (id, title) = (playlist.id, playlist.title.clone());
+    let last = match playlist.kind {
+        PlaylistKind::Own => MenuItem::new("删除歌单")
+            .icon(IconName::Trash)
+            .danger()
+            .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),
+        PlaylistKind::Subscribed => MenuItem::new("取消收藏")
+            .icon(IconName::HeartOff)
+            .on_select(move |_, cx| dialogs::unsubscribe(id, cx)),
+        PlaylistKind::Liked | PlaylistKind::Other => return menu,
+    };
+    menu.separator().item(last)
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let low = window.viewport_size().height < px(metrics::LOW);
+        let lists = self.lists(low, window, cx);
+        let this = cx.entity().downgrade();
+        let watch = self.carry.watch(px(5.), move |carried, _, cx| {
+            let height = if low { 34. } else { NavItem::HEIGHT };
+            let away = (carried.now.y - carried.from.y).as_f32();
+            let by = (away / height).round() as isize;
+            let (list, pin) = carried.what;
+            let _ = this.update(cx, |this, cx| {
+                // Beyond the ends is at the end.
+                let count = this.entries(list, cx).len() as isize;
+                this.move_by(list, pin, by.clamp(-count, count), cx);
+            });
+        });
+
+        let theme = cx.theme();
+        let brand = div()
+            .id("brand")
+            .relative()
+            .flex_none()
+            .h(px(44.))
+            .pl(px(16.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .size(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(theme.radius_md)
+                    .bg(theme.accent)
+                    .child(
+                        Icon::new(IconName::AudioLines)
+                            .size(px(15.))
+                            .color(theme.on_accent),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(theme.text_emphasis)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("lapis"),
+            )
+            .child(
+                div().occlude().child(
+                    BarButton::new("open-settings", IconName::Settings)
+                        .size(px(28.))
+                        .tooltip("设置")
+                        .act(|_, cx| {
+                            settings::open(cx);
+                            None
+                        }),
+                ),
+            );
+        let list = div()
+            .id("lists")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(10.))
+            .pt(px(4.))
+            .pb(px(12.))
+            .child(self.slides.top())
+            .children(lists);
+        let sidebar = div()
+            .id("sidebar")
+            .occlude()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .font(theme.font())
+            .text_size(theme.text_body)
+            .text_color(theme.text)
+            .child(Glass::large(px(RADIUS)).pane(cx))
+            .child(brand)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(FadingEnd::new(px(FADE), list)),
+            )
+            .child(watch);
+        #[cfg(feature = "devtools")]
+        let sidebar = {
+            let route = self.navigator.read(cx).current().route;
+            let theme = cx.theme();
+            let title = div()
+                .h(px(30.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .text_size(theme.text_caption)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_tertiary)
+                .child("开发构建");
+            sidebar.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .px(px(10.))
+                    .border_t_1()
+                    .border_color(theme.divider)
+                    // A low window has room for the icons only.
+                    .map(|tools| {
+                        if low {
+                            tools.py(px(4.)).flex().items_center().child(title.flex_1())
+                        } else {
+                            tools.pb(px(8.)).child(title.mt(px(8.)))
+                        }
+                    })
+                    .child(
+                        div().when(low, |item| item.w(px(34.))).child(
+                            NavItem::new("gallery", IconName::LayoutGrid, "组件与动画")
+                                .low(low)
+                                .bare(low)
+                                .selected(route == Route::Gallery)
+                                .on_click(|_, _, cx| navigator::go(Route::Gallery, cx)),
+                        ),
+                    )
+                    .child(lapis_devtools::sidebar_controls(low, cx)),
+            )
+        };
+        ComponentUse::new(&META).tag(sidebar)
+    }
+}

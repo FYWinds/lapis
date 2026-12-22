@@ -32,13 +32,10 @@ use super::{
     geometry::{Edges, contains},
     window::{Handle, cursor, later, popup},
 };
-use crate::{
-    controls::Controls,
-    lyrics::{Island, LyricsView, Metrics},
-    queue_pane::QueuePane,
-    seams,
-    services::services,
-};
+use crate::lyrics::{Island, LyricsView, Metrics};
+use crate::playing::{controls::Controls, queue_pane::QueuePane};
+use crate::seams;
+use crate::services::services;
 
 /// How long the card takes to come, and to go.
 const COME: Duration = Duration::from_millis(300);

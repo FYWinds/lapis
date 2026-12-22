@@ -21,12 +21,12 @@ use super::{
     names::{DIRECTIONS, SECOND_LINES, alignments},
     place::{self, STRIP, Tools},
 };
-use crate::{
-    lyrics::CurrentLyrics,
+use crate::lyrics::CurrentLyrics;
+use crate::playing::{
     now::Now,
-    services::services,
     transport::{self, Back, Buttons},
 };
+use crate::services::services;
 
 const APPEAR: Duration = Duration::from_millis(150);
 const TIP_DELAY: Duration = Duration::from_millis(520);

@@ -13,8 +13,8 @@ use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{IconName, Menu, MenuItem, Toast, toast};
 
-use crate::song_actions::{self, Pick};
 use crate::song_list::Start;
+use crate::things::song_actions::{self, Pick};
 use crate::words;
 
 pub use self::cloud::{CloudKind, FindCloud, cloud_format, download_cloud};
@@ -154,7 +154,7 @@ fn sealed_note(format: String, sealed: bool) -> String {
 }
 
 fn named(title: &str, artists: &[lapis_model::ArtistRef]) -> String {
-    match crate::song_marks::names(artists) {
+    match crate::things::song_marks::names(artists) {
         artists if artists.is_empty() => title.to_owned(),
         artists => format!("{title} - {artists}"),
     }

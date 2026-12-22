@@ -11,8 +11,8 @@ use lapis_model::Artwork;
 use lapis_store::settings::{Home, PageStyle};
 use lapis_ui::{ActiveTheme, ColorScheme, CoverArt, Palette};
 
-use crate::artwork;
-use crate::now::Now;
+use crate::data::artwork;
+use crate::playing::now::Now;
 use crate::services::services;
 
 fn bar(width: f32, height: f32, color: Hsla) -> Div {

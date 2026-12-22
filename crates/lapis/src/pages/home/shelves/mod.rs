@@ -27,16 +27,17 @@ use self::rows::column;
 use super::arrange::Arrange;
 use super::data::HomeData;
 use super::spines::Spines;
-use crate::account;
-use crate::navigator;
+use crate::dialogs;
 use crate::pages::part::Stand;
-use crate::playback::Turned;
-use crate::roaming;
-use crate::route::Route;
+use crate::playing::playback::Turned;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::song_marks;
+use crate::shell::account;
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::cards;
+use crate::things::song_marks;
 use crate::things::{self, Kind, Thing};
-use crate::{cards, dialogs};
 
 pub fn icon(shelf: HomeShelf) -> IconName {
     match shelf {

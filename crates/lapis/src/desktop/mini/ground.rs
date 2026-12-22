@@ -8,11 +8,9 @@ use gpui::{Context, RenderImage};
 use image::{RgbaImage, imageops, imageops::FilterType};
 use lapis_ui::Palette;
 
-use crate::{
-    baking::{Baked, Bakery, bgra, finished, tune},
-    now::Now,
-    services::services,
-};
+use crate::data::baking::{Baked, Bakery, bgra, finished, tune};
+use crate::playing::now::Now;
+use crate::services::services;
 
 /// How long one takes to turn into the next.
 pub const TURN: Duration = Duration::from_millis(700);

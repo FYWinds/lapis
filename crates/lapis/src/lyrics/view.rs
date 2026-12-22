@@ -25,7 +25,8 @@ use super::{
     spring::{Pull, Spring, approach},
     states,
 };
-use crate::{playback::Playback, services::services};
+use crate::playing::playback::Playback;
+use crate::services::services;
 
 /// How far a singing line and a scrolled one swing, and how fast.
 const SINGING: Pull = Pull(150., 0.8);

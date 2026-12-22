@@ -18,7 +18,7 @@ use crate::desktop::lyrics::{
     ink::{self, Ink},
     names::{DIRECTIONS, SECOND_LINES, alignments},
 };
-use crate::now::Now;
+use crate::playing::now::Now;
 
 pub struct Content {
     size: Slide,
@@ -288,7 +288,7 @@ impl Shows for Content {
         let keys = shortcuts
             .get(Action::DesktopLyrics, Reach::Global)
             .filter(|_| shortcuts.global_enabled)
-            .map(|keys| format!("随时可以按 {} 开关", crate::keys::written(keys)));
+            .map(|keys| format!("随时可以按 {} 开关", crate::app::keys::written(keys)));
         let shown = Item::switch(
             "desktop-shown",
             "显示桌面歌词",

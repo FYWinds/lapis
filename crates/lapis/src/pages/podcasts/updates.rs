@@ -22,13 +22,13 @@ use lapis_ui::{
 use super::super::common::{come, signed_out, trouble};
 use super::super::pieces::{Pieces, at_end, end_row};
 use super::parts;
-use crate::episodes::{self, Group};
-use crate::listened::Heard;
-use crate::navigator::{Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::data::listened::Heard;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::{account, navigator};
+use crate::shell::navigator::{Headline, Page};
+use crate::shell::route::Route;
+use crate::shell::{account, navigator};
+use crate::things::episodes::{self, Group};
 
 static META: ComponentMeta = component_meta!("PodcastUpdatesPage");
 

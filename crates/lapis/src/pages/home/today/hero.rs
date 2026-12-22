@@ -18,15 +18,16 @@ use lapis_ui::{
 };
 
 use super::{Today, Turning};
-use crate::charts;
+use crate::data::charts;
+use crate::data::{artwork, days};
 use crate::pages::home::data::HomeData;
 use crate::pages::home::item::Play;
 use crate::pages::part::{Stand, again};
-use crate::route::Route;
 use crate::services::services;
-use crate::song_marks;
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::song_marks;
 use crate::things::{self, Kind, Summary, Thing};
-use crate::{artwork, days, navigator};
 
 /// How long the pile takes to move.
 const STEP: Duration = Duration::from_millis(420);

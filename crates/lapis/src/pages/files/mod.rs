@@ -29,9 +29,9 @@ pub use self::cloud::CloudPage;
 pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
-use crate::navigator;
-use crate::outside::{self, Wanted};
-use crate::route::Route;
+use crate::app::outside::{self, Wanted};
+use crate::shell::navigator;
+use crate::shell::route::Route;
 
 /// The last part of a path, or all of it for the root of a disk.
 pub fn name_of(path: &Path) -> String {

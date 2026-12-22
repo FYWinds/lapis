@@ -13,10 +13,12 @@ use lapis_ui::{
     motion, page_width, toast,
 };
 
-use crate::asked::{Asked, Stale};
 use crate::comments::Comments;
-use crate::route::Route;
-use crate::{artwork, login, navigator, words};
+use crate::data::artwork;
+use crate::data::asked::{Asked, Stale};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::{login, words};
 
 /// How long what is in a tab takes to come up, and from how far below.
 const COME: Duration = Duration::from_millis(360);

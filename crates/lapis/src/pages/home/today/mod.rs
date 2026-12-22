@@ -29,9 +29,12 @@ use self::hero::Pile;
 use self::places::{Form, Places};
 use self::tiles::{Frame, Tile};
 use super::data::HomeData;
-use crate::now::Now;
+use crate::data::{arrangement, days};
+use crate::dialogs;
+use crate::playing::now::Now;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::{account, arrangement, days, dialogs, navigator, roaming};
+use crate::shell::{account, navigator};
 
 /// How long tiles take to where they go.
 const GLIDE: Duration = Duration::from_millis(300);

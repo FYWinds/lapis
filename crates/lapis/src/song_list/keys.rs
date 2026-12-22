@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use gpui::{App, Context, Global, KeyContext, KeyDownEvent, Subscription, WeakEntity, Window};
 
 use super::{SongList, row};
-use crate::{desktop, keys::SHELL, navigator, player, settings};
+use crate::app::keys::SHELL;
+use crate::shell::navigator;
+use crate::{desktop, player, settings};
 
 /// The lists there are, for the keys that work outside of them.
 struct Lists {

@@ -9,7 +9,7 @@ use lapis_ui::{
     PageScroll,
 };
 
-use crate::navigator::{Action, Headline};
+use crate::shell::navigator::{Action, Headline};
 use crate::song_list::{Entry, ListSpec, SongList};
 
 /// There is no list before there are songs for it.

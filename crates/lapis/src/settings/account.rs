@@ -20,12 +20,14 @@ use lapis_ui::{
 use super::item::{Group, Item};
 use super::parts::{busy, button, quiet_button};
 use super::{Shows, close, is_open};
-use crate::account::{avatar, membership};
+use crate::app::session;
+use crate::data::days;
 use crate::dialogs::{Question, ask};
-use crate::route::Route;
 use crate::services::services;
-use crate::session;
-use crate::{days, login, navigator, words};
+use crate::shell::account::{avatar, membership};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::{login, words};
 
 /// How long a device takes to go.
 const GOES: Duration = Duration::from_millis(300);

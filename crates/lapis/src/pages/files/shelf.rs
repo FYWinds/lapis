@@ -13,10 +13,11 @@ use lapis_model::{Block, ErrorKind, FileId, FolderId, Playability, Quality, Song
 use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, toast};
 
-use crate::now::quality_name;
+use crate::data::days;
+use crate::playing::now::quality_name;
 use crate::services::services;
 use crate::song_list::{Entry, File, Moves};
-use crate::{days, words};
+use crate::words;
 
 /// A song that is still the same need not be made again.
 type Made = HashMap<FileId, (Arc<LocalSong>, Arc<Song>)>;

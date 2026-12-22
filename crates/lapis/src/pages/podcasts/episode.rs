@@ -24,18 +24,21 @@ use lapis_ui::{
 
 use super::super::common::{come, comments, owner, section, stale, trouble};
 use super::parts;
-use crate::account::{self, Act};
 use crate::comments::Comments;
-use crate::controls::{Controls, sleep_menu, sleep_text};
-use crate::episodes::{self, Group};
-use crate::introduction::Introduction;
-use crate::listened::Heard;
-use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
-use crate::route::Route;
+use crate::data::artwork;
+use crate::data::listened::Heard;
+use crate::login;
+use crate::playing::controls::{Controls, sleep_menu, sleep_text};
+use crate::playing::introduction::Introduction;
+use crate::playing::{now, transport};
 use crate::services::services;
-use crate::song_actions::next_words;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::navigator::{Action, HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
+use crate::things::episodes::{self, Group};
+use crate::things::song_actions::next_words;
 use crate::things::{self, Thing};
-use crate::{artwork, login, navigator, now, transport};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 

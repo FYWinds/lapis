@@ -25,14 +25,17 @@ use lapis_ui::{
 };
 
 use super::common;
-use crate::navigator::{self, Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::data::collection;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::account;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::sort_by_name;
-use crate::song_marks::names;
+use crate::things::song_marks::names;
 use crate::things::{self, Thing};
-use crate::{account, cards, collection, episodes, words};
+use crate::things::{cards, episodes};
+use crate::words;
 
 static META: ComponentMeta = component_meta!("CollectionPage");
 

@@ -19,10 +19,11 @@ use super::groups;
 use super::rows::leave_folder;
 use super::shelf::{Shelf, shelf};
 use super::{choose_paths, name_of, shown, tile};
-use crate::outside::{Wanted, open_folder};
-use crate::route::Route;
+use crate::app::outside::{Wanted, open_folder};
+use crate::data::artwork;
 use crate::services::services;
-use crate::{artwork, navigator};
+use crate::shell::navigator;
+use crate::shell::route::Route;
 
 /// The pictures of a few albums that are in each folder.
 pub type Covers = HashMap<FolderId, Vec<(Artwork, u64)>>;

@@ -15,13 +15,13 @@ use lapis_ui::{
 use super::super::item::{Body, End, Item, Line, Play, Slot};
 use super::Covers;
 use super::sizes::Sizes;
-use crate::account;
-use crate::arrangement;
-use crate::navigator;
-use crate::roaming;
+use crate::data::arrangement;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::song_marks;
+use crate::shell::account;
+use crate::shell::navigator;
 use crate::things;
+use crate::things::song_marks;
 
 /// How long a song that takes the place of another while roaming takes.
 const SWAP: Duration = Duration::from_millis(420);

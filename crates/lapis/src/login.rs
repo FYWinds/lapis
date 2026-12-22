@@ -2,6 +2,7 @@
 //! and the question before signing out.
 
 mod code;
+mod qr_code;
 
 use gpui::{
     App, ClickEvent, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
@@ -14,9 +15,9 @@ use lapis_ui::{
 };
 
 pub use self::code::{CodeLogin, SignedIn, link};
+use crate::app::session;
 use crate::engine::Change;
-use crate::installed;
-use crate::session;
+use crate::shell::installed;
 
 static META: ComponentMeta = component_meta!("Login");
 

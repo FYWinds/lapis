@@ -13,7 +13,7 @@ use lapis_ui::{ActiveTheme, Badge, Cover, Dialog, Icon, IconName, motion};
 
 use super::Today;
 use super::tiles::KINDS;
-use crate::artwork;
+use crate::data::artwork;
 use crate::pages::home::data::HomeData;
 use crate::services::services;
 

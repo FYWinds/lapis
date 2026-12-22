@@ -18,22 +18,22 @@ use super::parts::{
     rows, small, song_tile, sub,
 };
 use super::{Drawn, Frame, drawn, playlist_title};
-use crate::artwork;
-use crate::days;
-use crate::navigator;
+use crate::data::artwork;
+use crate::data::days;
 use crate::pages::home::data::chart_entry;
 use crate::pages::home::data::ranked;
 use crate::pages::home::item::Play;
 use crate::pages::part::Stand;
-use crate::route::Route;
 use crate::services::services;
-use crate::song_marks;
-use crate::song_rows::Group;
-use crate::song_rows::moved;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::things;
 use crate::things::Kind;
 use crate::things::Summary;
 use crate::things::Thing;
+use crate::things::song_marks;
+use crate::things::song_rows::Group;
+use crate::things::song_rows::moved;
 use crate::words;
 
 /// Songs that are there as a whole.

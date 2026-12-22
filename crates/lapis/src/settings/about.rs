@@ -19,10 +19,10 @@ use lapis_ui::{
 use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button};
 use super::{Shows, turned};
-use crate::outside;
+use crate::app::outside;
+use crate::app::updates::{Release, Stage, updates};
 use crate::seams;
 use crate::services::services;
-use crate::updates::{Release, Stage, updates};
 
 /// The height of a project in the list.
 const ROW: f32 = 44.;

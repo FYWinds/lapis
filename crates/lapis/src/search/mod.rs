@@ -11,9 +11,9 @@ use lapis_model::SearchQuery;
 
 pub use self::history::History;
 pub use self::panel::SearchPanel;
-use crate::navigator;
-use crate::route::Route;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 
 /// What was searched for since the start. The name of a page has to be small,
 /// so it holds a place in here.

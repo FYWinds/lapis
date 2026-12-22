@@ -17,13 +17,10 @@ use lapis_model::Track;
 use lapis_player::queue::Entry;
 use lapis_store::Settings;
 
-use crate::{
-    engine::{Change, Source},
-    navigator,
-    route::Route,
-    services::{self, Services, services},
-    song_list,
-};
+use crate::engine::{Change, Source};
+use crate::services::{self, Services, services};
+use crate::shell::{navigator, route::Route};
+use crate::song_list;
 
 /// How a value is remembered and what the panel calls it.
 type Named<T> = (T, &'static str, &'static str);
@@ -183,8 +180,8 @@ fn offer_scenes(cx: &mut App) {
                 services::reload(cx);
                 navigator::restart(None, cx);
             }
-            Some(account) => crate::session::change(Change::SignedIn(account), cx),
-            None => crate::session::change(Change::Ended(Default::default()), cx),
+            Some(account) => crate::app::session::change(Change::SignedIn(account), cx),
+            None => crate::app::session::change(Change::Ended(Default::default()), cx),
         }
     };
     let choice = Choice::of(

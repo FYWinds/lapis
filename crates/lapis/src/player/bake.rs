@@ -10,7 +10,7 @@ use image::{
 };
 use lapis_ui::Palette;
 
-use crate::baking::{Baked, finished, tune};
+use crate::data::baking::{Baked, finished, tune};
 
 /// Behind the page with the cover beside the lyrics.
 const DRIFT: u32 = 160;

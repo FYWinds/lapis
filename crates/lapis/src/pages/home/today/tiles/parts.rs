@@ -13,13 +13,13 @@ use lapis_ui::{
 use super::super::Today;
 use super::super::places::Size;
 use super::{Drawn, Frame, GROUP, drawn};
-use crate::artwork;
-use crate::navigator;
+use crate::data::artwork;
 use crate::pages::home::item::Play;
 use crate::pages::part::Retry;
-use crate::route::Route;
-use crate::song_marks;
-use crate::song_rows::Group;
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::song_marks;
+use crate::things::song_rows::Group;
 
 pub(super) struct Head {
     title: SharedString,

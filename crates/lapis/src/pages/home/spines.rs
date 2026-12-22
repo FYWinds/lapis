@@ -27,14 +27,14 @@ use lapis_ui::{
 };
 
 use super::spring::Spring;
-use crate::account::{self, Act};
-use crate::artwork;
+use crate::data::artwork;
 use crate::dialogs;
-use crate::playback::Turned;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_actions;
-use crate::song_marks;
-use crate::song_rows::Group;
+use crate::shell::account::{self, Act};
+use crate::things::song_actions;
+use crate::things::song_marks;
+use crate::things::song_rows::Group;
 use crate::words;
 
 /// Of the springs, all critically damped.

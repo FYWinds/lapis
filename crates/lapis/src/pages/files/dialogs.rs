@@ -17,8 +17,8 @@ use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconN
 use super::download_folder::{self, Choice};
 use super::matching::Matching;
 use super::shown;
-use crate::navigator;
-use crate::outside::reveal;
+use crate::app::outside::reveal;
+use crate::shell::navigator;
 
 type Then = Rc<dyn Fn(bool, &mut App)>;
 

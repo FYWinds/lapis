@@ -15,7 +15,7 @@ use super::super::item::Slot;
 use super::Covers;
 use super::sizes::{GAP, Sizes};
 use super::words::{menu, tertiary, waiting_rows};
-use crate::artwork;
+use crate::data::artwork;
 
 /// How far below the covers their shadows reach.
 const SHADOW: f32 = 64.;

@@ -10,13 +10,13 @@ use super::super::Period;
 use super::super::places::Size;
 use super::parts::{Head, Shape, Small, failed, inside, pending, quiet};
 use super::{Drawn, Frame, drawn};
-use crate::account;
-use crate::artwork;
-use crate::episodes;
+use crate::data::artwork;
 use crate::pages::home::going;
 use crate::pages::home::going::Left;
 use crate::pages::part::Stand;
-use crate::route::Route;
+use crate::shell::account;
+use crate::shell::route::Route;
+use crate::things::episodes;
 
 /// How far something was heard, around the button that goes on with it.
 fn ring(

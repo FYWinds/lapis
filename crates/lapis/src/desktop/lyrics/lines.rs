@@ -23,15 +23,12 @@ use super::{
     place::{self, FIRST_HEIGHT, INSET, SECOND_HEIGHT},
     scene::{Light, Row, Scene},
 };
-use crate::{
-    artwork,
-    desktop::geometry::Edges,
-    lyrics::{CurrentLyrics, GapKind, Moment},
-    now::Now,
-    playback::Playback,
-    seams,
-    services::services,
-};
+use crate::data::artwork;
+use crate::desktop::geometry::Edges;
+use crate::lyrics::{CurrentLyrics, GapKind, Moment};
+use crate::playing::{now::Now, playback::Playback};
+use crate::seams;
+use crate::services::services;
 
 const TURN: Duration = Duration::from_millis(420);
 /// The second line comes so much later.

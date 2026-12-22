@@ -18,7 +18,8 @@ pub use self::{
     states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
     view::{FocusPoint, LyricsView, Metrics, family},
 };
-use crate::{playback::Playback, services::services};
+use crate::playing::playback::Playback;
+use crate::services::services;
 
 /// Going back to a song just heard must not ask again.
 const KEPT: usize = 24;

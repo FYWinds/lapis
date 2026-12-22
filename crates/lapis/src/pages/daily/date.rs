@@ -15,7 +15,7 @@ use gpui::{
 use lapis_model::{Artwork, Song};
 use lapis_ui::{ActiveTheme, format};
 
-use crate::artwork;
+use crate::data::artwork;
 
 /// So many covers, in three rows.
 const COVERS: usize = 12;

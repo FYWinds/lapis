@@ -18,12 +18,14 @@ use lapis_ui::{
 
 use super::data::{HomeData, section};
 use super::item;
+use crate::login;
 use crate::pages::part::{Stand, failed, rise};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_rows::Group;
-use crate::{account, cards, login, navigator};
+use crate::shell::route::Route;
+use crate::shell::{account, navigator};
+use crate::things::cards;
+use crate::things::song_rows::Group;
 
 /// Rows of cards on a page that has more to say.
 const ROWS: usize = 2;
@@ -298,7 +300,10 @@ impl Below {
                 return None;
             }
             let episodes = episodes.into_iter().take(6).map(Arc::new);
-            let group = crate::episodes::Group::new(episodes, crate::episodes::mixed("播客"));
+            let group = crate::things::episodes::Group::new(
+                episodes,
+                crate::things::episodes::mixed("播客"),
+            );
             let count = group.episodes.len();
             let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
                 cards::episode(&group, at, CardShape::Row, width, window, cx).into_any_element()

@@ -1,72 +1,29 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod account;
-mod arrangement;
-mod artwork;
-mod asked;
-mod baking;
-mod cards;
-mod charts;
-mod collection;
+mod app;
 mod comments;
-mod controls;
-mod days;
+mod data;
 mod desktop;
 #[cfg(feature = "devtools")]
 mod dev;
 mod dialogs;
 mod engine;
-mod episode_view;
-mod episodes;
-mod installed;
-mod introduction;
-mod keys;
-mod library;
-mod listened;
 mod login;
-mod logs;
-mod looks;
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]
 mod made_up;
-mod main_window;
-mod navigator;
-mod network;
-mod now;
-mod now_bar;
 mod onboarding;
-mod outside;
 mod pages;
-mod people;
-mod playback;
 mod player;
-mod qr_code;
-mod queue_pane;
-mod roaming;
-mod route;
+mod playing;
 #[cfg(not(feature = "devtools"))]
 mod seams;
 mod search;
 mod services;
-mod session;
 mod settings;
 mod shell;
-mod side_panel;
-mod sidebar;
-mod song_actions;
 mod song_list;
-mod song_marks;
-mod song_rows;
-mod songs;
-mod stock;
-mod switch;
-mod tag_picker;
 mod things;
-mod thumbs;
-mod top_bar;
-mod track_menu;
-mod transport;
-mod updates;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -77,10 +34,11 @@ use gpui::{
 };
 use gpui_base::Root;
 
+use app::main_window::MainWindow;
+use app::{keys, logs, looks};
 #[cfg(feature = "devtools")]
 use dev::seams;
 use engine::{Engine, Ground, Source, Taken, instance};
-use main_window::MainWindow;
 
 fn main() {
     let source = seams::source();

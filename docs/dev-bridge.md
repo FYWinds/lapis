@@ -52,7 +52,7 @@ An item, of which a request has 1 to 20:
 {
   "comment": "the developer's words",
   "components": [
-    {"name":"TrackRow","defined":"crates/lapis-ui/src/track_row.rs:41:5","used":"crates/lapis/src/pages/playlist.rs:120:17","props":"index=3"}
+    {"name":"TrackRow","defined":"crates/lapis-ui/src/track_row.rs:41:5","used":"crates/lapis/src/pages/playlist/mod.rs:120:17","props":"index=3"}
   ],
   "element": {"source":"crates/lapis-ui/src/track_row.rs:57:14","id_path":"playlist/tracks/3","bounds":[240,180,800,48]},
   "text": "text visible in the region",

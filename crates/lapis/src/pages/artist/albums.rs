@@ -11,7 +11,7 @@ use lapis_ui::{
 
 use super::super::pieces::{self};
 use super::{ArtistPage, failed};
-use crate::cards;
+use crate::things::cards;
 use crate::words;
 
 /// This close to its end more of the list of albums is asked for.

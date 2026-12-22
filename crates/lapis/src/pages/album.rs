@@ -26,16 +26,19 @@ use lapis_ui::{
 
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
-use crate::account::{self, Act};
-use crate::asked::Asked;
 use crate::comments::Comments;
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::data::asked::Asked;
+use crate::data::{artwork, collection};
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, song_actions, song_marks, words};
+use crate::things::{cards, song_actions, song_marks};
+use crate::words;
 
 static META: ComponentMeta = component_meta!("AlbumPage");
 

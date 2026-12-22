@@ -18,7 +18,7 @@ use lapis_ui::{
     Slider, SliderState, Toggle, TrackColumn, TrackRow, component_meta, motion,
 };
 
-use crate::navigator::{Headline, Page};
+use crate::shell::navigator::{Headline, Page};
 
 static META: ComponentMeta = component_meta!("GalleryPage");
 

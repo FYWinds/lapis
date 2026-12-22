@@ -26,11 +26,11 @@ use self::data::HomeData;
 pub use self::data::Past;
 use self::shelves::Shelves;
 use self::today::Today;
-use crate::navigator;
-use crate::navigator::{Headline, Page};
 use crate::pages::common;
-use crate::route::Route;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::navigator::{Headline, Page};
+use crate::shell::route::Route;
 
 static META: ComponentMeta = component_meta!("HomePage");
 

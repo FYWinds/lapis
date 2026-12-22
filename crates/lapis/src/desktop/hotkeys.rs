@@ -14,13 +14,13 @@ use windows::Win32::{
 };
 
 use super::{Desktop, window::Handle};
-use crate::{
-    keys::{self, on_layout},
+use crate::app::keys::{self, on_layout};
+use crate::playing::{
     now::{self, Now},
-    seams,
-    services::services,
     transport::{self, VOLUME_STEP},
 };
+use crate::seams;
+use crate::services::services;
 
 /// Those that do more the longer they are held.
 const REPEATED: [Action; 2] = [Action::VolumeUp, Action::VolumeDown];

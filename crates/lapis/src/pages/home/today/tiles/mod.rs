@@ -22,8 +22,8 @@ use super::{Period, Today};
 use crate::login;
 use crate::pages::home::data::HomeData;
 use crate::pages::part::Stand;
-use crate::route::Route;
 use crate::services::services;
+use crate::shell::route::Route;
 
 use self::parts::{Head, Shape, failed, inside, pending, quiet, sub};
 

@@ -5,14 +5,14 @@ use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary};
 use lapis_store::CacheKey;
 use lapis_ui::{Button, Card, CardShape, EpisodeRow, IconName, LinkText};
 
-use crate::account::{self, Act};
-use crate::asked::Asked;
-use crate::cards;
-use crate::collection;
-use crate::episodes;
-use crate::navigator;
-use crate::route::Route;
+use crate::data::asked::Asked;
+use crate::data::collection;
 use crate::services::services;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::cards;
+use crate::things::episodes;
 use crate::things::{self, Thing};
 
 pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<PodcastCategory>> {

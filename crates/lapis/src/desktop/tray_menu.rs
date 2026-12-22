@@ -21,15 +21,15 @@ use super::{
     system::menu_place,
     window::{Handle, later, popup, work_area},
 };
-use crate::{
-    artwork,
+use crate::data::artwork;
+use crate::playing::{
     controls::volume_slider,
     now::{self, Now},
     playback::Playback,
-    seams,
-    services::services,
     transport::{self, Back, Buttons, VOLUME_STEP},
 };
+use crate::seams;
+use crate::services::services;
 
 const WIDTH: f32 = 296.;
 const EDGE: f32 = 6.;

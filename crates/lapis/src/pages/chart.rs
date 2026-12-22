@@ -22,19 +22,22 @@ use lapis_ui::{
 
 use super::common;
 use super::listing::{self, Listing};
-use crate::account::{self, Act};
-use crate::asked::Asked;
 use crate::comments::Comments;
-use crate::library::LibraryEvent;
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::playback::{self, Turned};
-use crate::route::Route;
+use crate::data::asked::Asked;
+use crate::data::library::LibraryEvent;
+use crate::data::{artwork, days};
+use crate::playing::playback::{self, Turned};
 use crate::services::services;
-use crate::song_actions;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, ListSpec, SongList};
-use crate::song_rows::moved;
+use crate::things::song_actions;
+use crate::things::song_marks;
+use crate::things::song_rows::moved;
 use crate::things::{self, Thing};
-use crate::{artwork, days, dialogs, navigator, song_marks, words};
+use crate::{dialogs, words};
 
 static META: ComponentMeta = component_meta!("ChartPage");
 

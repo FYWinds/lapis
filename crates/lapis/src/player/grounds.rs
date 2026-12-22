@@ -24,12 +24,12 @@ use super::{
     bake::{Backdrops, STRIP_WIDTH},
     geometry::{Geometry, Rect, STRIP},
 };
-use crate::{
-    artwork, baking,
+use crate::data::{artwork, baking};
+use crate::playing::{
     now::Now,
     playback::{Playback, Turned},
-    services::services,
 };
+use crate::services::services;
 
 const CROSS: Duration = Duration::from_millis(1400);
 const PICTURE_CROSS: Duration = Duration::from_millis(760);

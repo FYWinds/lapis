@@ -27,19 +27,21 @@ use lapis_ui::{
 use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
-use crate::account::{self, Act};
-use crate::asked::Asked;
 use crate::comments::Comments;
-use crate::library::{LibraryEvent, SongsChange};
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::playback::{self, Turned};
-use crate::route::Route;
+use crate::data::asked::Asked;
+use crate::data::library::{LibraryEvent, SongsChange};
+use crate::data::{arrangement, artwork};
+use crate::playing::playback::{self, Turned};
 use crate::services::services;
-use crate::song_actions;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, TakingOutRun};
-use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
+use crate::things::song_actions;
+use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::things::{self, Thing};
-use crate::{arrangement, artwork, dialogs, navigator, search, words};
+use crate::{dialogs, search, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
@@ -109,7 +111,7 @@ impl PlaylistPage {
 
     fn library_changed(
         &mut self,
-        _: Entity<crate::library::Library>,
+        _: Entity<crate::data::library::Library>,
         event: &LibraryEvent,
         cx: &mut Context<Self>,
     ) {

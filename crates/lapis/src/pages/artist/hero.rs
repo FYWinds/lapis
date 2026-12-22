@@ -11,10 +11,10 @@ use lapis_ui::{
 
 use super::photo::Shape;
 use super::{ArtistPage, TWO_COLUMNS, Tab, is_empty, photo};
-use crate::account;
-use crate::account::Act;
-use crate::collection;
+use crate::data::collection;
 use crate::services::services;
+use crate::shell::account;
+use crate::shell::account::Act;
 use crate::things;
 use crate::things::Thing;
 

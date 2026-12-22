@@ -25,12 +25,12 @@ use lapis_ui::{
 };
 
 use super::{History, hits};
-use crate::cards;
-use crate::navigator::{self, Navigator};
-use crate::route::Route;
 use crate::services::services;
-use crate::song_marks::{marked, names};
+use crate::shell::navigator::{self, Navigator};
+use crate::shell::route::Route;
 use crate::things::Thing;
+use crate::things::cards;
+use crate::things::song_marks::{marked, names};
 
 const ID: &str = "search-panel";
 const ELSEWHERE: &str = "去本地与下载里找";

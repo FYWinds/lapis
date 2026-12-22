@@ -16,12 +16,12 @@ use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{choose_paths, matching, name_of, shown};
 use super::{Off, bitrate, day, did, first_items, icon_item, named, no_match, sealed_note};
-use crate::account;
+use crate::app::outside::{Wanted, reveal};
 use crate::dialogs::{Question, ask};
-use crate::outside::{Wanted, reveal};
 use crate::services::services;
-use crate::song_actions::Pick;
+use crate::shell::account;
 use crate::song_list::{Drawn, Kind, Start};
+use crate::things::song_actions::Pick;
 use crate::words;
 
 /// Above this a file that was found is probably another song.

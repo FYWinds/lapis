@@ -16,7 +16,7 @@ use image::{Rgba as Pixel, RgbaImage};
 use lapis_model::{Artwork, Error, ErrorKind};
 use lapis_ui::motion;
 
-use crate::artwork;
+use crate::data::artwork;
 
 /// No photo is drawn larger, so no more of it is kept.
 const WIDEST: u32 = 2_000;

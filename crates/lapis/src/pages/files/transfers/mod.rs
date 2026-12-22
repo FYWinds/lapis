@@ -22,7 +22,7 @@ use lapis_ui::{
 };
 
 use super::{more_line, tile};
-use crate::artwork;
+use crate::data::artwork;
 use crate::services::services;
 
 pub use self::downloads::{DownloadCarrier, choose_folder};

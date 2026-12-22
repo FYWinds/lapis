@@ -9,7 +9,7 @@ use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, toast};
 
 use super::{dialogs, shown};
-use crate::outside::{self, Wanted};
+use crate::app::outside::{self, Wanted};
 use crate::services::services;
 use crate::settings;
 

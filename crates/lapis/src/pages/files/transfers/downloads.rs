@@ -12,9 +12,10 @@ use lapis_ui::{IconName, Toast, ToastTone, toast};
 use super::super::shelf::guess_size;
 use super::super::{disk_of, download_folder};
 use super::{Carrier, Fix, Line, LineState, Stuck};
+use crate::data::artwork;
+use crate::login;
 use crate::services::services;
-use crate::song_marks::names;
-use crate::{artwork, login};
+use crate::things::song_marks::names;
 
 pub struct DownloadCarrier;
 
@@ -139,7 +140,10 @@ impl Carrier for DownloadCarrier {
                 Item::Cloud(file) => (names(&file.song.artists), picture(&file.song)),
                 Item::Episode(episode) => (
                     episode.podcast.title.clone().into(),
-                    (crate::episodes::picture(episode).clone(), episode.id.0),
+                    (
+                        crate::things::episodes::picture(episode).clone(),
+                        episode.id.0,
+                    ),
                 ),
             };
             let size = match &*job.item {

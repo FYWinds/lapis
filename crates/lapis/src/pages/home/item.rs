@@ -10,13 +10,17 @@ use lapis_ui::format::{Calendar, clock, count, length, thousands};
 use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
-use crate::asked::Asked;
+use crate::data::asked::Asked;
+use crate::data::{artwork, days};
 use crate::pages::part::Stand;
-use crate::route::Route;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::song_rows::Group;
+use crate::shell::route::Route;
+use crate::shell::{account, navigator};
+use crate::things::song_rows::Group;
 use crate::things::{self, Kind, Thing};
-use crate::{account, artwork, days, episodes, navigator, roaming, song_marks, words};
+use crate::things::{episodes, song_marks};
+use crate::words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -380,7 +384,7 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         lines = ranked(whole)
             .take(12)
             .map(|(rank, last, song)| Line {
-                end: End::Moved(crate::song_rows::moved(rank, last)),
+                end: End::Moved(crate::things::song_rows::moved(rank, last)),
                 ..song_line(song)
             })
             .collect();

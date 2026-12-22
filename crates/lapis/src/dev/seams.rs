@@ -17,7 +17,11 @@ use super::{
     MadeUp,
     machine::{Releases, pretend},
 };
-use crate::{engine::Source, pages::HomePast, route::Route, services::services, updates::Release};
+use crate::app::updates::Release;
+use crate::engine::Source;
+use crate::pages::HomePast;
+use crate::services::services;
+use crate::shell::route::Route;
 
 pub use super::{init, source};
 

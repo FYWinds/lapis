@@ -16,9 +16,10 @@ use lapis_ui::{
 };
 
 use super::{name_of, shelf};
+use crate::data::artwork;
 use crate::services::services;
-use crate::song_marks::names;
-use crate::{artwork, words};
+use crate::things::song_marks::names;
+use crate::words;
 
 /// After the last key, before the service is asked.
 const PAUSE: Duration = Duration::from_millis(300);

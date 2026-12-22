@@ -16,15 +16,18 @@ use lapis_ui::{
     page_width, tipped, toast,
 };
 
-use crate::account::{self, Act};
-use crate::navigator::{Headline, Page};
-use crate::network::Back;
+use crate::app::network::Back;
+use crate::data::artwork;
+use crate::dialogs;
 use crate::pages::common;
-use crate::playback::Turned;
-use crate::roaming::{self, Way};
+use crate::playing::playback::Turned;
+use crate::playing::roaming::{self, Way};
 use crate::services::services;
-use crate::song_actions::{self, Pick};
-use crate::{artwork, dialogs, side_panel, song_marks};
+use crate::shell::account::{self, Act};
+use crate::shell::navigator::{Headline, Page};
+use crate::shell::side_panel;
+use crate::things::song_actions::{self, Pick};
+use crate::things::song_marks;
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
@@ -517,7 +520,7 @@ impl RoamPage {
         let more = DropdownMenu::new(
             "more",
             IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
-            crate::track_menu::current,
+            crate::playing::track_menu::current,
         );
         row.child(dislike)
             .child(like)

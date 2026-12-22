@@ -17,12 +17,12 @@ use lapis_ui::{
 
 use super::super::common::{come, section, trouble};
 use super::parts;
-use crate::asked::Asked;
-use crate::episodes::{self, Group};
-use crate::listened::Heard;
-use crate::navigator::{Headline, Page};
-use crate::playback::Turned;
+use crate::data::asked::Asked;
+use crate::data::listened::Heard;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::navigator::{Headline, Page};
+use crate::things::episodes::{self, Group};
 
 static META: ComponentMeta = component_meta!("PodcastChartPage");
 
@@ -70,7 +70,7 @@ impl ChartPage {
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
             .detach();
-        if crate::account::is_signed_in(cx) {
+        if crate::shell::account::is_signed_in(cx) {
             collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
         }
         Self {

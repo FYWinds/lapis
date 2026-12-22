@@ -8,12 +8,12 @@ use lapis_player::queue::Candidate;
 use lapis_ui::TrackColumn;
 
 use super::{SONGS, SearchPage, source};
-use crate::episodes as podcast_episodes;
 use crate::search::Term;
 use crate::search::hits;
 use crate::services::services;
 use crate::song_list::Entry;
 use crate::song_list::ListSpec;
+use crate::things::episodes as podcast_episodes;
 
 impl SearchPage {
     pub(super) fn list_songs(&mut self, term: Term, cx: &mut Context<Self>) {

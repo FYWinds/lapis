@@ -42,13 +42,13 @@ use self::{
     toast::Press,
     window::Handle,
 };
-use crate::{
-    artwork,
+use crate::data::artwork;
+use crate::playing::{
     now::{self, Now},
-    seams,
-    services::services,
     transport::{self, Back, Buttons},
 };
+use crate::seams;
+use crate::services::services;
 
 /// What the system reports, from wherever.
 #[derive(Debug, Clone, Copy)]

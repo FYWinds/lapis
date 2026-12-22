@@ -16,8 +16,8 @@ use super::blend::Blend;
 use super::fade_art;
 use super::item::{Field, Group, Item, setting};
 use super::parts::{self, Framing, Picture, Slide, pictures, value};
-use crate::now;
-use crate::playback::QUALITIES;
+use crate::playing::now;
+use crate::playing::playback::QUALITIES;
 use crate::services::services;
 
 /// How long the drawing takes to follow.

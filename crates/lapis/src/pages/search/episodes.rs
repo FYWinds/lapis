@@ -11,12 +11,12 @@ use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, count};
 use lapis_ui::{Cell, Menu, TrackColumn, TrackRow};
 
-use crate::episodes;
-use crate::navigator;
-use crate::route::Route;
 use crate::services::services;
-use crate::song_actions::Pick;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::song_list::{Drawn, Kind, Start};
+use crate::things::episodes;
+use crate::things::song_actions::Pick;
 
 /// Keeps what the rows need besides what songs have.
 #[derive(Clone)]

@@ -24,15 +24,16 @@ use super::common;
 use super::listing::{self, Listing};
 use super::part;
 use super::search::Episodes;
-use crate::asked::{Answered, Asked};
-use crate::navigator::{self, Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::data::asked::{Answered, Asked};
+use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::settings;
+use crate::shell::account;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, Group, Headed, ListSpec};
 use crate::things::Thing;
-use crate::{account, cards, episodes, song_marks};
+use crate::things::{cards, episodes, song_marks};
 
 static META: ComponentMeta = component_meta!("RecentPage");
 

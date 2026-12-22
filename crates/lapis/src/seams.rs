@@ -9,7 +9,10 @@ use lapis_experiments::{Experiments, registry};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
 
-use crate::{engine::Source, pages::HomePast, route::Route, updates::Release};
+use crate::app::updates::Release;
+use crate::engine::Source;
+use crate::pages::HomePast;
+use crate::shell::route::Route;
 
 pub fn source() -> Source {
     Source::Service

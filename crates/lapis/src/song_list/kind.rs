@@ -9,10 +9,11 @@ use lapis_model::{Song, SongId, Track};
 use lapis_ui::{IconName, Menu, TrackRow};
 
 use super::SongList;
-use crate::account::{self, Act};
+use crate::dialogs;
 use crate::services::services;
-use crate::song_actions::{Pick, like};
-use crate::{dialogs, song_marks};
+use crate::shell::account::{self, Act};
+use crate::things::song_actions::{Pick, like};
+use crate::things::song_marks;
 
 /// Starts what a menu is about.
 pub type Start = Rc<dyn Fn(&mut App)>;

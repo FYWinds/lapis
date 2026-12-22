@@ -13,9 +13,11 @@ use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem};
 
 use super::name_of;
 use super::shelf::shelf;
-use crate::route::Route;
+use crate::data::artwork;
 use crate::services::services;
-use crate::{artwork, navigator, song_actions};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::song_actions;
 
 /// A number for a key, the same in every run.
 pub fn key_of(key: &str) -> u64 {
@@ -160,7 +162,7 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     menu.item(
         MenuItem::new("在资源管理器里打开")
             .icon(IconName::FolderOpen)
-            .on_select(move |_, cx| crate::outside::reveal(&path, cx)),
+            .on_select(move |_, cx| crate::app::outside::reveal(&path, cx)),
     )
 }
 

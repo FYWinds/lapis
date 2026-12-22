@@ -26,12 +26,13 @@ use lapis_ui::{
 
 pub use pane::{CommentsPane, Surface};
 
-use crate::account::{self, Act};
-use crate::library::Library;
-use crate::route::Route;
+use crate::data::library::Library;
+use crate::data::switch::{self, Switch, Telling};
 use crate::services::services;
-use crate::switch::{self, Switch, Telling};
-use crate::{login, navigator, words};
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::{login, words};
 
 /// Longer texts are folded to so many lines.
 const FOLDED: usize = 5;

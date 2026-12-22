@@ -24,16 +24,16 @@ use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
 use super::{Meter, PlaceButton, disk_of, download_folder, name_of, shown};
-use crate::navigator;
-use crate::outside::open_folder;
+use crate::app::outside::open_folder;
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::settings::{self, Section};
-use crate::song_actions::Pick;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::song_list::{BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun};
+use crate::things::song_actions::Pick;
 
 /// With less room than this one should look for another folder.
 const LOW: u64 = 1024 * 1024 * 1024;

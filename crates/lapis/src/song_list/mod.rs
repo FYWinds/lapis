@@ -39,11 +39,13 @@ pub use self::keys::is_elsewhere;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
 pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
-use crate::playback::Turned;
+use crate::data::artwork;
+use crate::data::stock::Known;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_actions::Pick;
-use crate::stock::Known;
-use crate::{artwork, navigator, words};
+use crate::shell::navigator;
+use crate::things::song_actions::Pick;
+use crate::words;
 
 /// From so many songs on it matters when one was added, also in a narrow list.
 const MANY: usize = 200;

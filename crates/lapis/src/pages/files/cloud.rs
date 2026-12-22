@@ -28,21 +28,22 @@ use super::list::CLOUD;
 use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
 use super::transfers::{Transfers, UploadCarrier, uploads};
 use super::{Meter, PlaceButton, choose_paths, name_of};
+use crate::app::network::Back;
+use crate::app::outside::Wanted;
 use crate::dialogs::{self, Question};
-use crate::navigator::{self, Headline, Page};
-use crate::network::Back;
-use crate::outside::Wanted;
 use crate::pages::common::{self, come};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::pages::pieces::rest_failed;
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_actions::Pick;
+use crate::shell::account;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{
     BatchAct, Entry, File, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun,
 };
-use crate::{account, login, words};
+use crate::things::song_actions::Pick;
+use crate::{login, words};
 
 static META: ComponentMeta = component_meta!("CloudPage");
 

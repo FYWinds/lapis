@@ -17,14 +17,14 @@ use super::Shelves;
 use super::parts::{
     chart_column, chart_loading, preview, resume_card, seed_card, talk, talk_loading,
 };
-use crate::artwork;
-use crate::cards;
-use crate::days;
-use crate::navigator;
+use crate::data::artwork;
+use crate::data::days;
 use crate::pages::part::Stand;
-use crate::route::Route;
-use crate::song_rows::Group;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::things::Thing;
+use crate::things::cards;
+use crate::things::song_rows::Group;
 
 pub(super) const SEED: f32 = 176.;
 

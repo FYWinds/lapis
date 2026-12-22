@@ -17,7 +17,10 @@ use super::{
     Desktop, Event, Shown,
     toast::{Press, Toast, Toasts},
 };
-use crate::{artwork, navigator, now::Now, route::Route, services::services};
+use crate::data::artwork;
+use crate::playing::now::Now;
+use crate::services::services;
+use crate::shell::{navigator, route::Route};
 
 /// One name for all that the system keeps for lapis. A development build must
 /// not write over what an installed one has told it.

@@ -11,10 +11,12 @@ use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, IconName, Skeleton, metrics,
 };
 
-use crate::account::{self, Act};
-use crate::song_marks::names;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::things::cards;
+use crate::things::song_marks::names;
 use crate::things::{self, Thing};
-use crate::{cards, navigator, words};
+use crate::words;
 
 /// Beside the songs it is this wide.
 pub const WIDTH: f32 = 320.;

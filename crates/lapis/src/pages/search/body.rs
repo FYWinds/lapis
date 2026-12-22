@@ -20,12 +20,12 @@ use super::super::listing::Listing;
 use super::super::pieces::Pieces;
 use super::found::Found;
 use super::{SONGS, SearchPage, Tab, best, source};
-use crate::cards;
-use crate::episodes as podcast_episodes;
-use crate::navigator;
-use crate::people;
-use crate::route::Route;
 use crate::search;
+use crate::shell::navigator;
+use crate::shell::route::Route;
+use crate::things::cards;
+use crate::things::episodes as podcast_episodes;
+use crate::things::people;
 
 /// From this width on the best match is beside the songs.
 const BESIDE: f32 = 800.;

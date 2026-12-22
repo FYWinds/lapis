@@ -11,8 +11,8 @@ use lapis_ui::{ActiveTheme, IconName, Toast, focus, focus_ring, toast};
 use super::Shows;
 use super::item::{Group, Item, Setting, setting};
 use super::parts::{self};
+use crate::app::keys::{Pressed, caps, pressed, written};
 use crate::desktop::hotkeys;
-use crate::keys::{Pressed, caps, pressed, written};
 
 /// How wide the keys are, in the window and everywhere.
 const COLUMN: f32 = 148.;

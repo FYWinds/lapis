@@ -16,12 +16,12 @@ use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{name_of, shown};
 use super::{Off, bitrate, day, did, first_items, icon_item, named, sealed_note};
-use crate::episodes;
-use crate::now::{self, quality_name};
-use crate::outside::reveal;
+use crate::app::outside::reveal;
+use crate::playing::now::{self, quality_name};
 use crate::services::services;
-use crate::song_actions::Pick;
 use crate::song_list::{Drawn, Kind, Start};
+use crate::things::episodes;
+use crate::things::song_actions::Pick;
 use crate::words;
 
 /// What a new download of a file may come in.

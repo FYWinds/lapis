@@ -3,11 +3,11 @@ use lapis_model::{Phase, PlaylistKind};
 use lapis_ui::{PageFrame, PageHeader, PageScroll};
 
 use super::common;
-use crate::{
-    library::Library,
+use crate::data::library::Library;
+use crate::services::services;
+use crate::shell::{
     navigator::{self, Headline, Page},
     route::Route,
-    services::services,
 };
 
 /// The way to the liked songs, which cannot be named before the playlists are

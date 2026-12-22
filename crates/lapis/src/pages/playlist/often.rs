@@ -11,10 +11,11 @@ use lapis_model::{ArtistId, Artwork};
 use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, Cover, Shelf, metrics};
 
-use crate::route::Route;
+use crate::data::artwork;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::song_list::{Knowledge, SongList};
-use crate::{artwork, navigator};
 
 /// So many artists are named, and only those with more than one song.
 const ARTISTS: usize = 10;

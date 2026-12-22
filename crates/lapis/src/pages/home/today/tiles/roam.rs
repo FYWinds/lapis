@@ -10,12 +10,12 @@ use super::parts::{
     Head, Shape, Small, Wide, about, failed, inside, name, over_button, pending, play_button,
 };
 use super::{Drawn, Frame, drawn};
-use crate::artwork;
+use crate::data::artwork;
 use crate::pages::home::item::Play;
-use crate::roaming;
-use crate::route::Route;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::song_actions;
+use crate::shell::route::Route;
+use crate::things::song_actions;
 
 fn tool(id: &'static str, icon: IconName, tip: &'static str, frame: &Frame) -> IconButton {
     let (side, sign) = match frame.size {

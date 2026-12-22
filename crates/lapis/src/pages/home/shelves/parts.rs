@@ -16,19 +16,19 @@ use super::super::below::set_source;
 use super::super::data::{HomeData, chart_entry, ranked};
 use super::super::going::{Left, What};
 use super::rows::SEED;
-use crate::artwork;
-use crate::cards;
-use crate::episodes;
-use crate::navigator;
-use crate::route::Route;
+use crate::data::artwork;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::song_list::Start;
-use crate::song_marks;
-use crate::song_rows::Group;
-use crate::song_rows::moved;
 use crate::things;
 use crate::things::Kind;
 use crate::things::Thing;
+use crate::things::cards;
+use crate::things::episodes;
+use crate::things::song_marks;
+use crate::things::song_rows::Group;
+use crate::things::song_rows::moved;
 
 /// Places of a chart in its column.
 const PLACES: usize = 5;

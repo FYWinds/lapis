@@ -25,15 +25,15 @@ use super::{
     geometry::{Column, Geometry, Rect},
     grounds::{Bakery, picture_glass, split_tone},
 };
-use crate::{
-    artwork,
+use crate::data::artwork;
+use crate::lyrics::{Lack, lack_chip, lack_stage};
+use crate::playing::{
     controls::{self, Controls, Fit},
-    lyrics::{Lack, lack_chip, lack_stage},
     now::{self, Now},
     playback::{Playback, Turned},
-    services::services,
     track_menu, transport,
 };
+use crate::services::services;
 
 /// How long the parts take to their places when lyrics come or go.
 const REARRANGE: Duration = Duration::from_millis(720);

@@ -9,7 +9,7 @@ use gpui::{
 use lapis_ui::{ActiveTheme, Cover, CoverArt};
 
 use super::SongList;
-use crate::artwork;
+use crate::data::artwork;
 
 /// How far the pointer goes before a press becomes a drag.
 const START: f32 = 6.;

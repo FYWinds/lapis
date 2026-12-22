@@ -32,11 +32,11 @@ use lapis_ui::{
 pub use self::episodes::Episodes;
 use self::found::Found;
 use super::common;
-use crate::navigator::{self, Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::search::{self, Term};
 use crate::services::services;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::Route;
 
 static META: ComponentMeta = component_meta!("SearchPage");
 

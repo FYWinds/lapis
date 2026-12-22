@@ -25,16 +25,20 @@ use lapis_ui::{
 };
 
 use self::date::Number;
-use crate::account::{self, Act};
-use crate::asked::Asked;
-use crate::navigator::{Headline, Page};
+use crate::data::asked::Asked;
+use crate::data::{arrangement, days};
 use crate::pages::common;
 use crate::pages::listing::{self, Listing};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
+use crate::playing::roaming;
 use crate::services::services;
+use crate::shell::account::{self, Act};
+use crate::shell::navigator;
+use crate::shell::navigator::{Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, ListSpec, Moves};
-use crate::{arrangement, days, dialogs, navigator, roaming, song_actions, words};
+use crate::things::song_actions;
+use crate::{dialogs, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
 

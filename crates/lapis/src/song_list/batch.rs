@@ -12,9 +12,9 @@ use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, motion};
 
 use super::{BatchAct, SongList};
-use crate::account::{self, Act};
 use crate::dialogs;
-use crate::song_actions::{self, Pick};
+use crate::shell::account::{self, Act};
+use crate::things::song_actions::{self, Pick};
 
 const UP: Duration = Duration::from_millis(300);
 const DOWN: Duration = Duration::from_millis(200);

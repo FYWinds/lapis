@@ -15,11 +15,11 @@ use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Icon, IconName, Spinner, focus, focus_ring, motion,
 };
 
-use crate::account::avatar;
+use crate::app::session;
 use crate::engine::Change;
-use crate::qr_code::QrCode;
+use crate::login::qr_code::QrCode;
 use crate::services::services;
-use crate::session;
+use crate::shell::account::avatar;
 
 /// The square with the code.
 const CARD: f32 = 208.;

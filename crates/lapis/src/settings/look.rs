@@ -7,9 +7,9 @@ use lapis_ui::IconName;
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
-use crate::looks;
-use crate::route::Route;
-use crate::{navigator, sidebar};
+use crate::app::looks;
+use crate::shell::route::Route;
+use crate::shell::{navigator, sidebar};
 
 pub struct Content;
 

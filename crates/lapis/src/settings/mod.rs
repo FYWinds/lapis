@@ -50,7 +50,7 @@ pub use self::player::style_name;
 use self::put_back::{reset_all, usual};
 use self::search::Hit;
 use crate::services::services;
-use crate::{installed, navigator};
+use crate::shell::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Settings");
 

@@ -23,16 +23,16 @@ use super::{
     ground::{Paper, TURN},
     has_queue, menu,
 };
-use crate::{
-    artwork,
+use crate::app::keys::{self, Like, ToggleQueue};
+use crate::data::artwork;
+use crate::lyrics::{Metrics, lack_tag};
+use crate::playing::{
     controls::{self, Fit},
-    keys::{self, Like, ToggleQueue},
-    lyrics::{Metrics, lack_tag},
     now::{self, Now},
-    seams,
-    services::services,
     transport,
 };
+use crate::seams;
+use crate::services::services;
 
 /// What was on the card goes sooner than the new comes.
 const OUT: Duration = Duration::from_millis(200);

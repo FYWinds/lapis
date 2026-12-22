@@ -19,9 +19,9 @@ use super::drop::{DropZone, Offer};
 use super::groups::{DOWNLOADS, LOCAL};
 use super::local::Local;
 use super::shelf::shelf;
-use crate::navigator::{self, Headline, Page};
 use crate::pages::listing::headline;
-use crate::route::Route;
+use crate::shell::navigator::{self, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, count_found};
 
 static META: ComponentMeta = component_meta!("FilesPage");

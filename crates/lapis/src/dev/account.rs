@@ -38,7 +38,7 @@ pub fn offer(cx: &mut App) {
             |level, cx| {
                 made_up(cx).set_membership(level);
                 if let (true, Some(account)) = (has_services(cx), made_up(cx).me()) {
-                    crate::session::change(Change::Refreshed(account), cx);
+                    crate::app::session::change(Change::Refreshed(account), cx);
                 }
             },
         ),

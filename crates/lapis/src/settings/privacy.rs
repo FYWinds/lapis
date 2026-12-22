@@ -6,11 +6,11 @@ use lapis_ui::{ActiveTheme, Icon, IconName, Toggle};
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, value};
+use crate::app::session;
 use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
 use crate::services::services;
-use crate::session;
 
 pub struct Content;
 

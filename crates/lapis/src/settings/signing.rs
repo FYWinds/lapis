@@ -19,8 +19,8 @@ use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, InputState, Spinner, Tex
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button};
-use crate::days;
-use crate::outside::{self, Wanted};
+use crate::app::outside::{self, Wanted};
+use crate::data::days;
 use crate::services::services;
 
 /// When somebody was found who signs, and how long that took if the user waited

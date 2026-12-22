@@ -13,14 +13,16 @@ use lapis_ui::{
 };
 
 use super::common;
-use crate::asked::Asked;
-use crate::charts::{Charts, all};
-use crate::navigator::{Headline, Page};
-use crate::playback::Turned;
+use crate::data::artwork;
+use crate::data::asked::Asked;
+use crate::data::charts::{Charts, all};
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_rows::moved;
+use crate::shell::navigator;
+use crate::shell::navigator::{Headline, Page};
+use crate::things::song_rows::moved;
 use crate::things::{self, Thing};
-use crate::{artwork, cards, navigator, song_rows};
+use crate::things::{cards, song_rows};
 
 static META: ComponentMeta = component_meta!("ChartsPage");
 

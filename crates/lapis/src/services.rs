@@ -15,29 +15,28 @@ use lapis_model::{Answer, Backend, Track};
 use lapis_store::Settings;
 use lapis_ui::{Toast, ToastTone, toast};
 
-use crate::charts::Charts;
-use crate::{
+use crate::app::{
+    keys, looks,
+    network::{Back, Network},
+    session, updates,
+};
+use crate::data::charts::Charts;
+use crate::data::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
     collection::{self, Collection},
-    desktop,
-    engine::{Change, Engine, Notice},
-    episodes::Episodes,
-    keys,
     library::Library,
     listened::Listened,
-    looks,
-    lyrics::CurrentLyrics,
-    network::{Back, Network},
-    pages::files::download_folder,
-    playback::Playback,
-    roaming,
-    search::History,
-    session,
     songs::Songs,
     thumbs::Thumbs,
-    updates,
 };
+use crate::desktop;
+use crate::engine::{Change, Engine, Notice};
+use crate::lyrics::CurrentLyrics;
+use crate::pages::files::download_folder;
+use crate::playing::{playback::Playback, roaming};
+use crate::search::History;
+use crate::things::episodes::Episodes;
 
 /// The engine, to be used at once. Whoever held on to it when the program ends
 /// would keep it from ending in order.
@@ -332,7 +331,7 @@ mod tests {
     use lapis_model::EpisodeId;
 
     use super::*;
-    use crate::asked::Asked;
+    use crate::data::asked::Asked;
     use crate::made_up;
     use lapis_fixtures::Scene;
 

@@ -27,17 +27,18 @@ use lapis_ui::{
 
 use super::super::common::{come, comments, owner, section, stale, trouble};
 use super::parts;
-use crate::asked::or_kept;
 use crate::comments::Comments;
-use crate::episodes;
-use crate::listened::Heard;
-use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
-use crate::playback::Turned;
+use crate::data::artwork;
+use crate::data::asked::or_kept;
+use crate::data::listened::Heard;
+use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::song_actions::{Pick, next_words};
+use crate::shell::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, Moves, SongList, Start};
+use crate::things::episodes;
+use crate::things::song_actions::{Pick, next_words};
 use crate::things::{self, Thing};
-use crate::{artwork, words};
+use crate::words;
 
 static META: ComponentMeta = component_meta!("PodcastPage");
 

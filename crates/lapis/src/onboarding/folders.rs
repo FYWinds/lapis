@@ -20,9 +20,10 @@ use lapis_ui::{
 };
 
 use super::{Place, Tour, text, title};
-use crate::outside::{self, Wanted};
+use crate::app::outside::{self, Wanted};
+use crate::data::artwork;
 use crate::services::services;
-use crate::{artwork, words};
+use crate::words;
 
 const COLUMNS: usize = 4;
 const CELLS: usize = 12;

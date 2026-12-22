@@ -31,21 +31,19 @@ use self::{
     stage::{Plan, Stage},
     travel::Travel,
 };
-use crate::{
-    artwork,
-    comments::{self, CommentsPane},
+use crate::comments::{self, CommentsPane};
+use crate::data::artwork;
+use crate::lyrics::{CurrentLyrics, FocusPoint, Island, Lack, LyricsView};
+use crate::playing::{
     controls::Controls,
     episode_view::{self, EpisodeView},
-    installed,
-    lyrics::{CurrentLyrics, FocusPoint, Island, Lack, LyricsView},
-    navigator::Navigator,
     now::{self, Now},
     now_bar::NowBar,
     playback::Playback,
     queue_pane::QueuePane,
-    services::services,
-    side_panel::SidePanel,
 };
+use crate::services::services;
+use crate::shell::{installed, navigator::Navigator, side_panel::SidePanel};
 
 const OPEN: Duration = Duration::from_millis(560);
 const SWITCH: Duration = Duration::from_millis(600);

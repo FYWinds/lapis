@@ -25,12 +25,12 @@ use super::list::{self, LIBRARY};
 use super::name_of;
 use super::shelf::{Renewed, Shelf, shelf};
 use super::trouble::{self, Part, Trouble};
-use crate::navigator;
 use crate::pages::common::come;
 use crate::pages::listing::{pick_button, play_button, shuffle_button};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::song_list::{SongList, sort_by_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

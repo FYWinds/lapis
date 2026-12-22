@@ -12,8 +12,8 @@ use lapis_ui::{Badge, Cell, IconName, Menu, TrackColumn, TrackRow};
 
 use super::super::dialogs::{self, Facts};
 use super::{bitrate, day, first_items, icon_item, named, no_match};
-use crate::song_actions::{self, Pick};
 use crate::song_list::{Drawn, Kind, Start};
+use crate::things::song_actions::{self, Pick};
 
 /// Finds the file of a song that is in the drive.
 pub type FindCloud = Rc<dyn Fn(SongId, &App) -> Option<Arc<CloudFile>>>;

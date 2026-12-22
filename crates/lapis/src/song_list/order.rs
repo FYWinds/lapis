@@ -111,7 +111,7 @@ impl From<&Episode> for Entry {
             album: AlbumRef {
                 id: None,
                 name: episode.podcast.title.clone(),
-                artwork: crate::episodes::picture(episode).clone(),
+                artwork: crate::things::episodes::picture(episode).clone(),
             },
             duration: episode.duration,
             disc: 0,

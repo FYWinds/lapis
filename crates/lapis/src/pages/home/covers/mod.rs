@@ -25,12 +25,13 @@ use self::turning::{Release, Turning};
 use super::below::Below;
 use super::data::HomeData;
 use super::item::{self, Item, Slot};
-use crate::account;
-use crate::playback::Turned;
-use crate::roaming;
+use crate::data::artwork;
+use crate::playing::playback::Turned;
+use crate::playing::roaming;
 use crate::services::services;
+use crate::shell::account;
+use crate::shell::navigator;
 use crate::song_list::is_elsewhere;
-use crate::{artwork, navigator};
 
 /// How long the colours take then.
 const TINT: Duration = Duration::from_millis(600);

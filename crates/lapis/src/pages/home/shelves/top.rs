@@ -15,18 +15,18 @@ use lapis_ui::{
 use super::super::spines::Spines;
 use super::parts::two;
 use super::{Shelves, is_renewable, shown};
-use crate::account;
-use crate::arrangement;
-use crate::artwork;
-use crate::days;
+use crate::data::arrangement;
+use crate::data::artwork;
+use crate::data::days;
 use crate::login;
-use crate::navigator;
 use crate::pages::part::Stand;
-use crate::roaming;
-use crate::route::Route;
+use crate::playing::roaming;
 use crate::services::services;
-use crate::song_rows::Group;
+use crate::shell::account;
+use crate::shell::navigator;
+use crate::shell::route::Route;
 use crate::things::Thing;
+use crate::things::song_rows::Group;
 
 /// How many of today's songs stand on top.
 const LEAD: usize = 30;

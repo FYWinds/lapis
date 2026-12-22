@@ -7,8 +7,8 @@ use lapis_ui::{Card, CardShape, LinkText, Section, Shelf, format::Calendar, metr
 
 use super::super::part::Stand;
 use super::{ArtistPage, HOT, TWO_COLUMNS, Tab, failed, pending_shelf};
-use crate::cards;
-use crate::song_marks;
+use crate::things::cards;
+use crate::things::song_marks;
 use crate::words;
 
 /// Albums of so many days are marked as new.

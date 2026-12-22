@@ -7,11 +7,9 @@ use lapis_model::{ErrorKind, Phase, PlayState, Track};
 use lapis_store::settings::SecondLine;
 use lapis_ui::TimedWord;
 
-use crate::{
-    lyrics::{GapKind, Lack, Moment, Sheet, timed},
-    now::{self, Now},
-    services::services,
-};
+use crate::lyrics::{GapKind, Lack, Moment, Sheet, timed};
+use crate::playing::now::{self, Now};
+use crate::services::services;
 
 /// How a line is lit.
 #[derive(Debug, Clone, PartialEq)]

@@ -6,15 +6,12 @@ use lapis_store::settings::MiniView;
 use lapis_ui::{IconName, Menu, MenuItem};
 
 use super::{Mini, has_queue};
-use crate::{
-    account::needs_account,
-    desktop,
-    dialogs::{self, Kept},
-    navigator,
-    route::Route,
-    services::services,
-    side_panel, song_actions, transport, words,
-};
+use crate::dialogs::{self, Kept};
+use crate::playing::transport;
+use crate::services::services;
+use crate::shell::{account::needs_account, navigator, route::Route, side_panel};
+use crate::things::song_actions;
+use crate::{desktop, words};
 
 type This = WeakEntity<Mini>;
 
@@ -107,7 +104,7 @@ fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
         }))
     });
     let item = needs_account(MenuItem::new("收藏到歌单").icon(IconName::ListPlus), cx);
-    if crate::account::is_signed_in(cx) {
+    if crate::shell::account::is_signed_in(cx) {
         item.submenu(menu)
     } else {
         item

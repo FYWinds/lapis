@@ -34,14 +34,15 @@ use super::common::{self, Facts};
 use super::listing::Listing;
 use super::part::{self};
 use super::pieces::{self, AnyPieces, Pieces};
-use crate::asked::Asked;
-use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::data::artwork;
+use crate::data::asked::Asked;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::navigator;
+use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, ListSpec, Sorting};
-use crate::song_rows::Group;
-use crate::{artwork, navigator};
+use crate::things::song_rows::Group;
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 

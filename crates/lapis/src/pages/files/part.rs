@@ -18,13 +18,13 @@ use super::groups::{self, Opened, opened, page_of};
 use super::list::{LIBRARY, library};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::shown;
-use crate::artwork;
-use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
-use crate::outside::open_folder;
+use crate::app::outside::open_folder;
+use crate::data::artwork;
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
-use crate::playback::Turned;
-use crate::route::Route;
+use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::shell::navigator::{self, HEADLINE_COVER, Headline, Page};
+use crate::shell::route::Route;
 use crate::song_list::{Entry, Moves, SongList};
 
 static META: ComponentMeta = component_meta!("LocalPartPage");

@@ -15,10 +15,11 @@ use lapis_ui::{
 };
 
 use super::reopen;
-use crate::outside::{self, Wanted};
+use crate::app::outside::{self, Wanted};
+use crate::data::artwork;
 use crate::services::services;
-use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
-use crate::{artwork, words};
+use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
+use crate::words;
 
 const LONGEST_NAME: usize = 60;
 const LONGEST_DESCRIPTION: usize = 1000;

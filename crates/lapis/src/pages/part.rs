@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnyElement, App, Div, Entity, SharedString, Window, div, prelude::*, px};
 use lapis_ui::{Button, IconName, Message, Section, metrics, motion};
 
-use crate::asked::Asked;
+use crate::data::asked::Asked;
 
 /// How long an answer somebody waited for takes to come up, and from how far
 /// below.
