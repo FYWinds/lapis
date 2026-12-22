@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lapis_model::{Origin, Playability, Scene, Song, SongId, Track};
+use lapis_model::{Origin, Playability, PodcastId, Scene, Song, SongId, Track};
 use serde::{Deserialize, Serialize};
 
 /// The list something was played from, as the interface names it and leads back
@@ -13,6 +13,16 @@ pub struct Source {
     pub scene: Scene,
 }
 
+impl Source {
+    /// The podcast a track from here belongs to, if that is what this is.
+    pub(super) fn podcast(&self, track: Track) -> Option<PodcastId> {
+        match (track, &self.origin) {
+            (Track::Episode(_), Origin::Podcast(podcast)) => Some(*podcast),
+            _ => None,
+        }
+    }
+}
+
 /// A track on its way into the queue, with what is known about playing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
@@ -20,11 +30,18 @@ pub struct Candidate {
     /// `None` while the details of the song are not loaded. It counts as
     /// playable until [`Queue::update`](super::Queue::update) says otherwise.
     pub play: Option<Playability>,
+    /// Of an episode, if it is known. There is no need for it when the
+    /// [source](Source) is the podcast.
+    pub podcast: Option<PodcastId>,
 }
 
 impl From<Track> for Candidate {
     fn from(track: Track) -> Self {
-        Self { track, play: None }
+        Self {
+            track,
+            play: None,
+            podcast: None,
+        }
     }
 }
 
@@ -39,6 +56,7 @@ impl From<&Song> for Candidate {
         Self {
             track: Track::Song(song.id),
             play: Some(song.access.play),
+            podcast: None,
         }
     }
 }
@@ -55,4 +73,6 @@ pub struct Entry<'a> {
     pub alg: Option<&'a Arc<str>>,
     /// The list it is from was started as a whole, not by picking a track.
     pub whole_list: bool,
+    /// Of an episode, as far as it is known.
+    pub podcast: Option<PodcastId>,
 }

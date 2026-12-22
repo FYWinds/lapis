@@ -118,6 +118,32 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 }
 
 #[test]
+fn a_song_from_the_line_counts_for_where_it_was_added_from() {
+    let rig = Setup {
+        settings: Settings {
+            adding: Adding::Line,
+            ..Settings::default()
+        },
+        ..Setup::default()
+    }
+    .start();
+    rig.sell(1..=3, 60.0);
+    let list = [1, 2].map(|id| SongId(id).into());
+    rig.player.play(list, None, album()).unwrap();
+    rig.until_playing();
+    rig.player.play_next([SongId(3).into()], source());
+    rig.player.next();
+    rig.until_playing();
+    rig.player.next();
+    rig.until_playing();
+    let [_, _, added, _, back] = rig.reports(5);
+    assert_eq!((added.track, added.event), (track(3), PlayEvent::Started));
+    assert_eq!((added.origin, added.whole_list), (source().origin, false));
+    assert_eq!((back.track, back.event), (track(2), PlayEvent::Started));
+    assert_eq!((back.origin, back.whole_list), (album().origin, true));
+}
+
+#[test]
 fn a_playlist_counts_once_each_time_it_is_started() {
     let rig = Rig::with_songs(2..=4);
     let counted = || rig.backend.0.get().counted.clone();

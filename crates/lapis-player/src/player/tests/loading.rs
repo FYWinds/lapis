@@ -199,7 +199,7 @@ fn the_latest_answers_are_used_again_while_they_are_good() {
     assert_eq!(rig.backend.0.get().media(), [1, 2]);
     // Twenty minutes later the addresses are old.
     rig.clock.pass(Duration::from_secs(1200));
-    rig.player.clear_upcoming();
+    rig.player.clear(Section::List);
     rig.play([2]);
     rig.backend
         .0

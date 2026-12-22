@@ -35,7 +35,7 @@ use crate::{
     clock::Clock,
     download::{Download, Loader, storage},
     fetch::{Bad, Fetcher, Kind, Question, Sound},
-    queue::{Candidate, Queue, Refused, Source, Step},
+    queue::{Adding, Candidate, Queue, Refused, Source, Step},
 };
 
 /// What all songs are brought to, in LUFS.
@@ -434,10 +434,10 @@ impl Core {
         let tracks = tracks.into_iter();
         let tracks = tracks.map(|track| judged(details, files, track));
         let queue = Arc::make_mut(&mut self.queue);
-        let step = if next {
-            queue.play_next(tracks, source)
-        } else {
-            queue.play_last(tracks, source)
+        let step = match (next, self.settings.adding) {
+            (true, Adding::Next) => queue.play_next(tracks, source),
+            (true, Adding::Line) => queue.line_up(tracks, source),
+            (false, _) => queue.play_last(tracks, source),
         };
         self.obey(step, true);
         self.plan();
@@ -453,7 +453,10 @@ impl Core {
         for (track, song) in songs {
             let play = Some(song.access.play);
             let play = playable(&self.fetcher.files, track, play);
-            known.push(Candidate { track, play });
+            known.push(Candidate {
+                play,
+                ..track.into()
+            });
             self.know(track, song);
         }
         self.queue().update(known);
@@ -617,6 +620,10 @@ impl Core {
     pub fn set_fade(&mut self, fade: Fade) {
         self.settings.fade = fade;
         self.plan();
+    }
+
+    pub fn set_adding(&mut self, adding: Adding) {
+        self.settings.adding = adding;
     }
 
     pub fn set_podcast_speed(&mut self, speed: f32) {
@@ -1154,8 +1161,12 @@ impl Core {
                     && (one.id.0 != 0 || one.name == other.name && !one.name.is_empty())
             }
             _ => {
+                // Then the list tells, for what is of the list.
                 let source = self.queue.source();
+                let current = self.queue.current().and_then(|current| current.source);
                 source.is_some_and(|source| matches!(source.origin, Origin::Album(_)))
+                    && current == source
+                    && self.queue.line().next().is_none()
             }
         }
     }

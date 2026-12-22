@@ -92,7 +92,7 @@ fn shuffled_previous_leads_through_what_really_played() {
     for step in 0..11 {
         let next = upcoming(&queue);
         if step == 4 {
-            let _ = queue.jump(song(next[2]));
+            let _ = queue.jump(Section::List, song(next[2]));
         } else {
             let _ = queue.next(0);
         }
@@ -121,7 +121,7 @@ fn next_after_previous_leads_back() {
 #[test]
 fn shuffling_remembers_what_played_before_it() {
     let mut queue = playing(PlayMode::LoopAll, 1..=9, 2);
-    let _ = queue.jump(song(7));
+    let _ = queue.jump(Section::List, song(7));
     queue.set_mode(PlayMode::Shuffle);
     assert_eq!(now(&queue), 7);
     assert_eq!(queue.previous(), play(3));
@@ -132,7 +132,7 @@ fn shuffling_remembers_what_played_before_it() {
 fn a_picked_song_leaves_the_rest_of_the_round_to_come() {
     let mut queue = playing(PlayMode::Shuffle, 1..=6, 0);
     let mut next = upcoming(&queue);
-    assert_eq!(queue.jump(song(next[3])), play(next[3]));
+    assert_eq!(queue.jump(Section::List, song(next[3])), play(next[3]));
     next.remove(3);
     assert_eq!(upcoming(&queue), next);
 }
@@ -212,7 +212,7 @@ fn a_song_that_played_starts_the_count_of_failures_anew() {
         |queue| queue.finished(),
         |queue| queue.next(0),
         |queue| queue.previous(),
-        |queue| queue.jump(song(3)),
+        |queue| queue.jump(Section::List, song(3)),
     ];
     for act in acts {
         let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
@@ -240,9 +240,9 @@ fn nothing_happens_in_an_empty_queue() {
         assert_eq!(queue.previous(), Step::Stay);
         assert_eq!(queue.finished(), Step::Stay);
         assert_eq!(queue.failed(), Step::Stay);
-        assert_eq!(queue.jump(song(1)), Step::Stay);
+        assert_eq!(queue.jump(Section::List, song(1)), Step::Stay);
         assert_eq!((queue.following(), queue.preceding()), (None, None));
-        queue.clear_upcoming();
+        queue.clear(Section::List);
         assert_eq!(queue.start_heartbeat(candidates([1])), None);
     }
 }
@@ -344,7 +344,7 @@ fn an_answer_nobody_waits_for_changes_nothing() {
         |queue| {
             let _ = queue.play(candidates([7, 8]), None, playlist(2));
         },
-        |queue| queue.clear(),
+        |queue| queue.reset(),
     ];
     for act in acts {
         let mut queue = playing(PlayMode::LoopAll, 1..=4, 1);
@@ -383,7 +383,7 @@ fn leaving_the_heartbeat_mode_returns_to_the_old_queue_after_the_current_song() 
     let mut queue = playing(PlayMode::Sequence, 1..=9, 3);
     let seed = queue.start_heartbeat(candidates([50])).unwrap();
     let _ = queue.finish_heartbeat(seed, picks([101, 7, 102]));
-    let _ = queue.jump(song(7));
+    let _ = queue.jump(Section::List, song(7));
     queue.leave_heartbeat();
     assert_eq!((now(&queue), upcoming(&queue)), (7, vec![8, 9]));
     assert_eq!(queue.lineup.list.len(), 9);

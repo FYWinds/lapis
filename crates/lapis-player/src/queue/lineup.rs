@@ -7,7 +7,7 @@ use fastrand::Rng;
 use lapis_model::{Block, PlayMode, Track};
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Source, save};
+use super::{Entry, Source, line::Added, save};
 
 /// Tracks in a queue that turned out not to play.
 pub(super) type Blocked = HashMap<Track, Block>;
@@ -62,10 +62,19 @@ pub(super) struct Lineup {
     /// Started without picking a track.
     #[serde(default)]
     pub whole: bool,
+    /// The source as it was when it was started, also what could not play or
+    /// was taken out since. Empty if the user put `list` together.
+    #[serde(default)]
+    pub origin: Arc<[Track]>,
     /// In the order of the source, whatever the play mode.
     pub list: Vec<Track>,
-    /// The current track in `list`. Means nothing while that is empty.
+    /// The current track in `list`. Means nothing while that is empty, or while
+    /// `next` is set.
     pub at: usize,
+    /// Set while something else plays that the user put in between: where in
+    /// `list` it goes on then.
+    #[serde(default)]
+    pub next: Option<usize>,
     /// Only when shuffled: what is left of this round, in the order it will
     /// play. Never holds the current track.
     pub rest: VecDeque<Track>,
@@ -74,21 +83,80 @@ pub(super) struct Lineup {
 }
 
 impl Lineup {
+    /// `None` as well while something else plays.
     pub fn current(&self) -> Option<Track> {
+        if self.next.is_some() {
+            return None;
+        }
         self.list.get(self.at).copied()
+    }
+
+    /// Which track of the source the current one is, and how many there are.
+    pub fn place(&self) -> Option<(u32, u32)> {
+        let current = self.current()?;
+        let note = self.notes.get(&current);
+        if note.is_some_and(|note| note.source.is_some()) {
+            return None;
+        }
+        let at = self.origin.iter().position(|track| *track == current)?;
+        Some((at.try_into().ok()?, self.origin.len().try_into().ok()?))
+    }
+
+    /// Something else plays. The current track has had its turn.
+    pub fn leave(&mut self) {
+        let after = (self.at + 1).min(self.list.len());
+        self.next.get_or_insert(after);
+    }
+
+    /// The same, but the current track comes again after that.
+    pub fn step_aside(&mut self, order: Order) {
+        if let Some(current) = self.current() {
+            self.next = Some(self.at);
+            if order == Order::Shuffle {
+                self.rest.push_front(current);
+            }
+        }
+    }
+
+    /// The list in two parts: what comes before the place it stands at, and
+    /// after.
+    fn halves(&self) -> (&[Track], &[Track]) {
+        let (until, from) = match self.next {
+            Some(next) => (next, next),
+            None => (self.at, self.at + 1),
+        };
+        let before = self.list.get(..until).unwrap_or_default();
+        (before, self.list.get(from..).unwrap_or_default())
+    }
+
+    /// What comes after the place it stands at in the list.
+    pub fn ahead(&self) -> &[Track] {
+        self.halves().1
     }
 
     pub fn entry(&self, track: Track) -> Entry<'_> {
         let note = self.notes.get(&track);
+        let source = note.and_then(|note| note.source.as_deref());
+        let source = source.or(self.source.as_deref());
         Entry {
             track,
-            source: note
-                .and_then(|note| note.source.as_deref())
-                .or(self.source.as_deref()),
+            source,
             recommended: note.is_some_and(|note| note.recommended),
             alg: note.and_then(|note| note.alg.as_ref()),
             whole_list: self.whole && note.is_none_or(|note| note.source.is_none()),
+            podcast: source.and_then(|source| source.podcast(track)),
         }
+    }
+
+    /// One of the tracks as one the user puts in line.
+    pub fn added(&self, track: Track) -> Option<Added> {
+        let note = self.notes.get(&track).cloned().unwrap_or_default();
+        Some(Added {
+            track,
+            source: note.source.or_else(|| self.source.clone())?,
+            recommended: note.recommended,
+            alg: note.alg,
+        })
     }
 
     /// What plays after the current track, the current one left out.
@@ -97,10 +165,10 @@ impl Lineup {
         order: Order,
         blocked: &'a Blocked,
     ) -> impl Iterator<Item = Track> + 'a {
-        let after = self.list.get(self.at + 1..).unwrap_or_default();
+        let (before, after) = self.halves();
         let (first, then) = match order {
             Order::Sequence => (after, [].as_slice()),
-            Order::LoopAll | Order::LoopOne => (after, &self.list[..self.at]),
+            Order::LoopAll | Order::LoopOne => (after, before),
             Order::Shuffle => self.rest.as_slices(),
         };
         first
@@ -113,9 +181,9 @@ impl Lineup {
     /// The nearest track before the current one in the list, from the other end
     /// if the list goes round.
     pub fn before(&self, wraps: bool, blocked: &Blocked) -> Option<Track> {
-        let after = self.list.get(self.at + 1..).unwrap_or_default();
+        let (before, after) = self.halves();
         let wrapped = if wraps { after } else { &[] };
-        let before = self.list[..self.at].iter().rev();
+        let before = before.iter().rev();
         before
             .chain(wrapped.iter().rev())
             .copied()
@@ -127,6 +195,7 @@ impl Lineup {
     pub fn go(&mut self, track: Track) {
         if let Some(at) = self.position(track) {
             self.at = at;
+            self.next = None;
             if let Some(at) = self.rest.iter().position(|other| *other == track) {
                 self.rest.remove(at);
             }
@@ -156,7 +225,8 @@ impl Lineup {
         self.take_out(&moved);
         let new = tracks.iter().map(|(track, _)| *track);
         let end = self.list.len();
-        let at = if next { (self.at + 1).min(end) } else { end };
+        let behind = self.next.unwrap_or(self.at + 1);
+        let at = if next { behind.min(end) } else { end };
         self.list.splice(at..at, new.clone());
         if order == Order::Shuffle {
             if next {
@@ -171,7 +241,11 @@ impl Lineup {
     /// The current track must not be among them.
     pub fn take_out(&mut self, tracks: &HashSet<Track>) {
         let stays = |track: &Track| !tracks.contains(track);
-        self.at = self.list[..self.at].iter().filter(|t| stays(t)).count();
+        let left = |until: usize| {
+            let before = self.list.iter().take(until);
+            before.filter(|track| stays(track)).count()
+        };
+        (self.at, self.next) = (left(self.at), self.next.map(left));
         self.list.retain(stays);
         self.rest.retain(stays);
         self.notes.retain(|track, _| stays(track));
@@ -196,13 +270,26 @@ impl Lineup {
             self.rest.insert(at.map_or(0, |at| at + 1), track);
             return;
         }
-        let current = self.current();
-        self.list.retain(|other| *other != track);
-        let at = front.or(current).and_then(|front| self.position(front));
-        self.list.insert(at.map_or(0, |at| at + 1), track);
-        self.at = current
-            .and_then(|current| self.position(current))
-            .unwrap_or(0);
+        let Some(from) = self.position(track) else {
+            return;
+        };
+        self.list.remove(from);
+        // Taken as the place of the current track, or the one it goes on at.
+        let mut stands = self.next.unwrap_or(self.at);
+        stands -= usize::from(from < stands);
+        let first = stands + usize::from(self.next.is_none());
+        let behind = front.and_then(|front| self.position(front));
+        let to = behind.map_or(first.min(self.list.len()), |at| at + 1);
+        self.list.insert(to, track);
+        // Behind the last one of a round it is at the end of that, not at the
+        // beginning of the next.
+        if behind.is_some() && to <= stands {
+            stands += 1;
+        }
+        match &mut self.next {
+            Some(next) => *next = stands,
+            None => self.at = stands,
+        }
     }
 
     /// Puts another track in the place of one. The new one leaves the place it
@@ -213,6 +300,9 @@ impl Lineup {
         }
         if self.current() == Some(new) {
             return self.take_out(&HashSet::from([old]));
+        }
+        if let Some(at) = self.origin.iter().position(|track| *track == old) {
+            Arc::make_mut(&mut self.origin)[at] = new;
         }
         let mut note = self.notes.remove(&new).unwrap_or_default();
         self.take_out(&HashSet::from([new]));
@@ -234,6 +324,7 @@ impl Lineup {
         let current = self.current();
         self.list.retain(|track| Some(*track) == current);
         self.at = 0;
+        self.next = self.next.map(|_| 0);
         self.rest.clear();
         self.notes.retain(|track, _| Some(*track) == current);
     }
@@ -244,8 +335,11 @@ impl Lineup {
 
     /// Makes a saved lineup consistent, whatever happened to the file.
     pub fn repair(&mut self) {
-        let current = self.current();
+        let current = self.list.get(self.at).copied();
         let mut seen = HashSet::with_capacity(self.list.len());
+        let before = self.list.iter().take(self.next.unwrap_or(0));
+        let next = before.copied().collect::<HashSet<_>>().len();
+        self.next = self.next.map(|_| next);
         self.list.retain(|track| seen.insert(*track));
         self.at = current
             .and_then(|current| self.position(current))

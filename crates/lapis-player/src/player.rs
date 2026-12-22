@@ -28,7 +28,7 @@ use crate::{
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
-    queue::{Candidate, Queue, Refused, Source},
+    queue::{Adding, Candidate, Queue, Refused, Section, Source},
 };
 
 /// Told about everything that was heard, once it is over or the account
@@ -84,6 +84,8 @@ pub struct Settings {
     /// Of episodes, from [`MIN_SPEED`](crate::MIN_SPEED) to
     /// [`MAX_SPEED`](crate::MAX_SPEED). Songs are never faster or slower.
     pub podcast_speed: f32,
+    /// What [`Player::play_next`] does.
+    pub adding: Adding,
 }
 
 impl Default for Settings {
@@ -96,6 +98,7 @@ impl Default for Settings {
             fade: Fade::default(),
             device: None,
             podcast_speed: 1.0,
+            adding: Adding::default(),
         }
     }
 }
@@ -390,9 +393,9 @@ impl Player {
         self.shared.update(|core| core.step(Queue::previous));
     }
 
-    /// Goes to a track that is in the queue.
-    pub fn jump(&self, track: Track) {
-        let step = |queue: &mut Queue| queue.jump(track);
+    /// Goes to a track that is in the queue; see [`Queue::jump`].
+    pub fn jump(&self, section: Section, track: Track) {
+        let step = |queue: &mut Queue| queue.jump(section, track);
         self.shared.update(|core| core.step(step));
     }
 
@@ -411,31 +414,34 @@ impl Player {
 
     // Changing the queue.
 
-    /// See [`Queue::play_next`].
+    /// As [`Settings::adding`] says: right after the current track, as in
+    /// [`Queue::play_next`], or at the end of the line, as in [`Queue::line_up`].
     pub fn play_next(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
         self.shared.update(|core| core.add(tracks, source, true));
     }
 
-    /// See [`Queue::play_last`].
+    /// At the end of the list, whatever [`Settings::adding`] says; see
+    /// [`Queue::play_last`].
     pub fn play_last(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
         self.shared.update(|core| core.add(tracks, source, false));
     }
 
     /// See [`Queue::remove`].
-    pub fn remove(&self, tracks: impl IntoIterator<Item = Track>) {
-        let edit = |queue: &mut Queue| queue.remove(tracks);
+    pub fn remove(&self, section: Section, tracks: impl IntoIterator<Item = Track>) {
+        let edit = |queue: &mut Queue| queue.remove(section, tracks);
         self.shared.update(|core| core.edit(edit));
     }
 
     /// See [`Queue::move_upcoming`].
-    pub fn move_upcoming(&self, track: Track, to: usize) {
-        let edit = |queue: &mut Queue| queue.move_upcoming(track, to);
+    pub fn move_upcoming(&self, from: Section, track: Track, to: Section, place: usize) {
+        let edit = |queue: &mut Queue| queue.move_upcoming(from, track, to, place);
         self.shared.update(|core| core.edit(edit));
     }
 
-    /// See [`Queue::clear_upcoming`].
-    pub fn clear_upcoming(&self) {
-        self.shared.update(|core| core.edit(Queue::clear_upcoming));
+    /// See [`Queue::clear`].
+    pub fn clear(&self, section: Section) {
+        self.shared
+            .update(|core| core.edit(|queue| queue.clear(section)));
     }
 
     /// See [`Queue::set_mode`].
@@ -614,6 +620,10 @@ impl Player {
 
     pub fn set_fade(&self, fade: Fade) {
         self.shared.update(|core| core.set_fade(fade));
+    }
+
+    pub fn set_adding(&self, adding: Adding) {
+        self.shared.update(|core| core.set_adding(adding));
     }
 
     /// Of episodes, now and from now on; see [`Settings::podcast_speed`].

@@ -101,13 +101,13 @@ fn adding_to_an_empty_queue_plays_the_first() {
 #[test]
 fn removing_leaves_the_current_song() {
     let mut queue = playing(PlayMode::LoopAll, 1..=6, 3);
-    queue.remove([song(1), song(4), song(5), song(77)]);
+    queue.remove(Section::List, [song(1), song(4), song(5), song(77)]);
     assert_eq!((now(&queue), upcoming(&queue)), (4, vec![6, 2, 3]));
     assert_eq!(queue.next(0), play(6));
 
     let mut queue = playing(PlayMode::Shuffle, 1..=6, 3);
     let next = upcoming(&queue);
-    queue.remove([song(next[0]), song(next[2])]);
+    queue.remove(Section::List, [song(next[0]), song(next[2])]);
     assert_eq!(upcoming(&queue), [next[1], next[3], next[4]]);
 }
 
@@ -119,7 +119,7 @@ fn a_dragged_song_lands_where_it_was_dropped() {
         for from in 0..before.len() {
             for to in 0..before.len() + 2 {
                 let mut queue = queue.clone();
-                queue.move_upcoming(song(before[from]), to);
+                queue.move_upcoming(Section::List, song(before[from]), Section::List, to);
                 let mut expected = before.clone();
                 let id = expected.remove(from);
                 expected.insert(to.min(expected.len()), id);
@@ -134,9 +134,9 @@ fn a_dragged_song_lands_where_it_was_dropped() {
 fn only_what_is_coming_can_be_dragged() {
     let mut queue = playing(PlayMode::Sequence, 1..=5, 2);
     let before = queue.clone();
-    queue.move_upcoming(song(1), 0);
-    queue.move_upcoming(song(3), 1);
-    queue.move_upcoming(song(99), 1);
+    queue.move_upcoming(Section::List, song(1), Section::List, 0);
+    queue.move_upcoming(Section::List, song(3), Section::List, 1);
+    queue.move_upcoming(Section::List, song(99), Section::List, 1);
     assert_eq!(queue, before);
 }
 
@@ -145,9 +145,9 @@ fn dragging_counts_only_the_songs_one_can_see() {
     let mut queue = playing(PlayMode::Sequence, 1..=6, 0);
     queue.update([judged(2, BLOCKED), judged(4, BLOCKED)]);
     assert_eq!(upcoming(&queue), [3, 5, 6]);
-    queue.move_upcoming(song(6), 1);
+    queue.move_upcoming(Section::List, song(6), Section::List, 1);
     assert_eq!(upcoming(&queue), [3, 6, 5]);
-    queue.move_upcoming(song(5), 0);
+    queue.move_upcoming(Section::List, song(5), Section::List, 0);
     assert_eq!(upcoming(&queue), [5, 3, 6]);
 }
 
@@ -155,7 +155,7 @@ fn dragging_counts_only_the_songs_one_can_see() {
 fn dragging_while_shuffled_keeps_the_order_of_the_list() {
     let mut queue = playing(PlayMode::Shuffle, 1..=5, 0);
     let last = upcoming(&queue)[3];
-    queue.move_upcoming(song(last), 0);
+    queue.move_upcoming(Section::List, song(last), Section::List, 0);
     assert_eq!(upcoming(&queue)[0], last);
     queue.set_mode(PlayMode::Sequence);
     assert_eq!(upcoming(&queue), [2, 3, 4, 5]);
@@ -167,7 +167,7 @@ fn clearing_leaves_only_what_plays() {
         let mut queue = playing(mode, 1..=5, 0);
         let _ = queue.next(0);
         let current = now(&queue);
-        queue.clear_upcoming();
+        queue.clear(Section::List);
         assert_eq!((now(&queue), upcoming(&queue)), (current, vec![]));
         assert_eq!(queue.preceding(), None);
     }
@@ -212,7 +212,7 @@ fn episodes_play_in_order_to_the_end_whatever_the_mode() {
         assert_eq!(upcoming(&queue), [2, 1]);
         assert_eq!(queue.finished(), Step::Play(episode(2)));
         assert_eq!(queue.previous(), Step::Play(episode(3)));
-        let _ = queue.jump(episode(1));
+        let _ = queue.jump(Section::List, episode(1));
         assert_eq!(queue.finished(), Step::Stop(Stop::End));
         // The mode is still there for the next songs.
         assert_eq!(queue.mode(), mode);
@@ -228,4 +228,82 @@ fn an_episode_among_songs_is_not_repeated() {
     assert_eq!(queue.following(), Some(song(2)));
     assert_eq!(queue.finished(), play(2));
     assert_eq!(queue.finished(), play(2));
+}
+
+#[test]
+fn the_place_is_that_in_the_list_as_it_was_given() {
+    let mut queue = Queue::new(1);
+    queue.set_mode(PlayMode::Sequence);
+    let mut list = candidates(1..=6);
+    list[1] = judged(2, BLOCKED);
+    list.push(SongId(3).into());
+    let _ = queue.play(list, Some(2), playlist(1));
+    assert_eq!(queue.place(), Some((2, 7)));
+    queue.remove(Section::List, [song(1), song(4)]);
+    let _ = queue.play_next(candidates([11, 6]), playlist(1));
+    let _ = queue.line_up(candidates([5]), playlist(1));
+    // The user added all of these, also the ones from the same list.
+    for id in [5, 11, 6] {
+        assert_eq!(queue.next(0), play(id));
+        assert_eq!(queue.place(), None);
+    }
+    assert_eq!(queue.next(0), play(5));
+    assert_eq!(queue.place(), Some((4, 7)));
+    let _ = queue.replace(song(5), SongId(50));
+    assert_eq!(queue.place(), Some((4, 7)));
+
+    let json = serde_json::to_string(&queue).unwrap();
+    let mut loaded: Queue = serde_json::from_str(&json).unwrap();
+    assert_eq!(loaded.place(), Some((4, 7)));
+
+    // Songs of the heartbeat mode have none, and the list keeps its places.
+    let seed = loaded.start_heartbeat(candidates([50])).unwrap();
+    let _ = loaded.finish_heartbeat(seed, picks([101]));
+    assert_eq!(loaded.next(0), play(101));
+    assert_eq!(loaded.place(), None);
+    loaded.leave_heartbeat();
+    assert_eq!(loaded.jump(Section::List, song(3)), play(3));
+    assert_eq!(loaded.place(), Some((2, 7)));
+    let _ = loaded.start_roam(vec![]);
+    let _ = loaded.restock(picks(21..=23), 0);
+    assert_eq!(loaded.place(), None);
+
+    // A queue the user puts together is no list to come back to.
+    let mut queue = Queue::new(1);
+    let _ = queue.play_next(candidates([1]), playlist(1));
+    assert_eq!(queue.place(), None);
+}
+
+#[test]
+fn an_episode_knows_its_podcast() {
+    let of = |id: u64, podcast| Candidate {
+        podcast: Some(PodcastId(podcast)),
+        ..episode(id).into()
+    };
+    let podcast = |entry: Option<Entry<'_>>| entry.unwrap().podcast;
+    let mut queue = Queue::new(1);
+    let _ = queue.play([of(1, 7), episode(2).into()], None, playlist(1));
+    let _ = queue.line_up([of(3, 8)], playlist(2));
+    assert_eq!(podcast(queue.current()), Some(PodcastId(7)));
+    assert_eq!(podcast(queue.line().next()), Some(PodcastId(8)));
+    assert_eq!(podcast(queue.upcoming().next()), None);
+
+    let json = serde_json::to_string(&queue).unwrap();
+    let mut queue: Queue = serde_json::from_str(&json).unwrap();
+    // The one in line is still known with another list, whose source tells
+    // about its own episodes, but not about songs.
+    let source = Source {
+        origin: Origin::Podcast(PodcastId(9)),
+        ..playlist(1)
+    };
+    let list = [episode(4).into(), SongId(5).into()];
+    let _ = queue.play(list, None, source);
+    assert_eq!(podcast(queue.current()), Some(PodcastId(9)));
+    assert_eq!(podcast(queue.line().next()), Some(PodcastId(8)));
+    assert_eq!(podcast(queue.upcoming().next()), None);
+    let _ = queue.next(0);
+    assert!(queue.is_from_line());
+    assert_eq!(podcast(queue.current()), Some(PodcastId(8)));
+    let _ = queue.next(0);
+    assert!(!queue.is_from_line());
 }

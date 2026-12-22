@@ -70,6 +70,10 @@ impl Roam {
             recommended: false,
             alg: song.alg.as_ref(),
             whole_list: false,
+            podcast: song
+                .source
+                .as_ref()
+                .and_then(|source| source.podcast(song.track)),
         })
     }
 
@@ -130,11 +134,12 @@ impl Roam {
     }
 
     /// Whether a press counts, and if so the next one is measured from it.
-    pub(super) fn press(&mut self, now: i64) -> bool {
+    /// `ready` if what comes next does not depend on more songs.
+    pub(super) fn press(&mut self, now: i64, ready: bool) -> bool {
         let too_soon = self
             .pressed_at
             .is_some_and(|last| (0..TOO_SOON).contains(&now.saturating_sub(last)));
-        if too_soon || self.is_waiting() {
+        if too_soon || self.is_waiting() && !ready {
             return false;
         }
         self.pressed_at = Some(now);
@@ -152,6 +157,13 @@ impl Roam {
 
     pub(super) fn leave(&mut self) {
         self.waiting = None;
+    }
+
+    /// Something else plays that was put in while there was nothing.
+    pub(super) fn is_helped_out(&mut self) {
+        if self.is_exhausted() {
+            self.waiting = Some(Waiting::Current);
+        }
     }
 
     pub(super) fn advance(&mut self, blocked: &Blocked) -> Step {
@@ -228,14 +240,13 @@ impl Roam {
     }
 
     /// `goes` is asked about its own songs that would have come.
-    pub(super) fn dislike(&mut self, blocked: &Blocked, goes: impl Fn(Track) -> bool) -> Step {
+    pub(super) fn dislike(&mut self, goes: impl Fn(Track) -> bool) {
         // It stays in the list, behind: were it gone, it could be taken in
         // again with the next answer.
         self.disliked = self.track();
         let ahead = self.songs.split_off((self.at + 1).min(self.songs.len()));
         let stays = |song: &Stopover| song.source.is_some() || !goes(song.track);
         self.songs.extend(ahead.into_iter().filter(stays));
-        self.advance(blocked)
     }
 
     /// Goes back to the song disliked last.
