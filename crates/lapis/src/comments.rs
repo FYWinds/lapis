@@ -13,7 +13,7 @@ use gpui::{
     KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
     TextRun, Window, div, point, prelude::*, px, relative,
 };
-use gpui_base::Easing;
+
 use gpui_base::input::Input;
 use lapis_model::{
     Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread, UserId,
@@ -32,7 +32,7 @@ use crate::library::Library;
 use crate::route::Route;
 use crate::services::services;
 use crate::switch::{self, Switch, Telling};
-use crate::{login, navigator, network, words};
+use crate::{login, navigator, words};
 
 /// Longer texts are folded to so many lines.
 const FOLDED: usize = 5;
@@ -182,11 +182,10 @@ impl Comments {
         };
         self.lane(order).items.begin();
         cx.notify();
-        let answer = services(cx).backend().comments(thread, order, None);
+        let answer = services(cx).ask(|it| it.comments(thread, order, None));
         self.asking[order as usize] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 let answer = answer.map(|comments| {
                     this.count = comments.count;
                     this.lane(order).next = comments.page.next;
@@ -227,11 +226,10 @@ impl Comments {
         let (Some(from), Some(thread)) = (lane.next.clone(), thread) else {
             return;
         };
-        let answer = services(cx).backend().comments(thread, order, Some(from));
+        let answer = services(cx).ask(|it| it.comments(thread, order, Some(from)));
         let more = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 let lane = this.lane(order);
                 lane.more.take().into_iter().for_each(Task::detach);
                 match answer {
@@ -286,16 +284,14 @@ impl Comments {
         };
         self.sending = true;
         cx.notify();
-        let backend = services(cx).backend();
-        let answer = match &self.answering {
-            Some((comment, _)) => backend.reply_to_comment(thread, *comment, text),
-            None => backend.add_comment(thread, text),
-        };
+        let answer = services(cx).ask(|it| match &self.answering {
+            Some((comment, _)) => it.reply_to_comment(thread, *comment, text),
+            None => it.add_comment(thread, text),
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
-                network::heard(&answer, cx);
                 match answer {
                     Ok(comment) => {
                         this.input
@@ -329,11 +325,10 @@ impl Comments {
         let (Some(id), Some(thread)) = (self.deleting, self.thread) else {
             return;
         };
-        let answer = services(cx).backend().delete_comment(thread, id);
+        let answer = services(cx).ask(|it| it.delete_comment(thread, id));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 match answer {
                     Ok(()) => {
                         for lane in [&mut this.hot, &mut this.latest] {
@@ -518,15 +513,7 @@ impl Comments {
             .map(|(_, at)| motion::since(at, ENTER, motion::EMPHASIZED_OUT, window, cx));
         let scale = (self.popped)
             .filter(|(popped, _)| *popped == id)
-            .map_or(1., |(_, at)| {
-                let done = motion::since(at, POP, Easing::Linear, window, cx);
-                let ease = |part: f32| Easing::EaseOut.sample(part);
-                if done < 0.5 {
-                    0.82 + 0.34 * ease(done * 2.)
-                } else {
-                    1.16 - 0.16 * ease(done * 2. - 1.)
-                }
-            });
+            .map_or(1., |(_, at)| motion::pop(at, window, cx));
         let theme = cx.theme();
         let person = author.id;
         let go = move |_: &mut Window, cx: &mut App| {
@@ -866,7 +853,6 @@ enum Body {
     List(Div),
 }
 
-const POP: std::time::Duration = std::time::Duration::from_millis(320);
 const ENTER: std::time::Duration = std::time::Duration::from_millis(360);
 
 #[derive(Clone)]
@@ -900,9 +886,7 @@ impl Switch for LikedComment {
     }
 
     fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
-        services(cx)
-            .backend()
-            .set_comment_liked(self.0, self.1, liked)
+        services(cx).ask(|it| it.set_comment_liked(self.0, self.1, liked))
     }
 
     fn refused(&self, liked: bool, error: Error, _: &mut Comments, cx: &mut Context<Comments>) {

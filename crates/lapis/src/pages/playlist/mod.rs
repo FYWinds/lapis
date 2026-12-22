@@ -38,7 +38,7 @@ use crate::song_actions;
 use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, TakingOutRun};
 use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::things::{self, Thing};
-use crate::{arrangement, artwork, dialogs, navigator, network, search, words};
+use crate::{arrangement, artwork, dialogs, navigator, search, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
@@ -145,7 +145,7 @@ impl PlaylistPage {
         let services = services(cx);
         let kept = (self.playlist.value().is_none())
             .then(|| services.engine.profile().cached_playlist(self.id));
-        let answer = services.backend().playlist(self.id);
+        let answer = services.ask(|it| it.playlist(self.id));
         self.asking = cx.spawn(async move |this, cx| {
             let answer = common::ask(kept, answer, |playlist| {
                 let _ = this.update(cx, |this, cx| {
@@ -159,7 +159,6 @@ impl PlaylistPage {
     }
 
     fn loaded(&mut self, answer: lapis_model::Result<Playlist>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         match answer {
             Ok(playlist) => {
                 let kept = services(cx)
@@ -644,7 +643,7 @@ impl PlaylistPage {
         cx.subscribe(&picker, |this, _, _: &PickedTags, cx| this.tags_changed(cx))
             .detach();
         let entries = (self.playlist.value()).map(|it| it.entries.clone());
-        let answer = (services(cx).backend()).song_tags(entries.unwrap_or_default());
+        let answer = services(cx).ask(|it| it.song_tags(entries.unwrap_or_default()));
         let asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {

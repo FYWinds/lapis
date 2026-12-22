@@ -201,9 +201,9 @@ impl Core {
     }
 
     pub fn start_heartbeat(&mut self, liked: impl IntoIterator<Item = Candidate>) -> bool {
-        let (details, files) = (&self.details, &self.fetcher.files);
+        let knowledge = &self.knowledge;
         let liked = liked.into_iter();
-        let liked = liked.map(|song| judged(details, files, song));
+        let liked = liked.map(|song| knowledge.judge(song));
         let queue = Arc::make_mut(&mut self.queue);
         let Some(seed) = queue.start_heartbeat(liked) else {
             return false;
@@ -227,14 +227,11 @@ impl Core {
             Err(error) => return (None, Some(error)),
         };
         for song in songs {
-            self.know(Track::Song(song.id), &song);
+            self.knowledge.learn(Track::Song(song.id), &song);
             self.picked.insert(song.id, song);
         }
         for pick in &mut picks {
-            let track = Track::Song(pick.song);
-            let detail = self.details.get(&track);
-            let play = pick.play.or(detail.map(|detail| detail.play));
-            pick.play = playable(&self.fetcher.files, track, play);
+            pick.play = self.knowledge.judge((&*pick).into()).play;
         }
         (Some(picks), None)
     }

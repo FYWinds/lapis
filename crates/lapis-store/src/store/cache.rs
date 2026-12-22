@@ -8,13 +8,14 @@ use std::{marker::PhantomData, sync::Arc};
 
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
-    EpisodeId, HomeKind, HomeSection, Lyrics, Page, Playlist, PlaylistId, PlaylistSummary, Podcast,
-    PodcastId, PodcastSummary, Song, SongId,
+    EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played, Playlist, PlaylistId,
+    PlaylistSummary, Podcast, PodcastCategory, PodcastId, PodcastSummary, Song, SongId, UserId,
+    UserProfile,
 };
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use super::{Profile, give_back};
+use super::{Pin, Profile, give_back};
 use crate::Reply;
 
 /// Looking at something is noted this often, in milliseconds: often enough for
@@ -30,22 +31,63 @@ pub struct Cached<T> {
 /// Names something in the cache and says what it is. Songs, episodes and
 /// playlists have no keys but methods of their own.
 pub struct CacheKey<T> {
-    name: String,
+    pub(super) name: String,
     of: PhantomData<fn() -> T>,
 }
 
 impl<T> CacheKey<T> {
-    fn new(name: impl Into<String>) -> Self {
+    pub(super) fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             of: PhantomData,
         }
     }
+}
 
-    /// For what is not listed here.
-    pub fn other(name: &str) -> Self {
-        Self::new(format!("other/{name}"))
-    }
+macro_rules! keys {
+    ($($(#[$doc:meta])* $key:ident($($id:ident: $of:ty)?) -> $what:ty = $name:literal;)*) => {
+        $(impl CacheKey<$what> {
+            $(#[$doc])*
+            pub fn $key($($id: $of)?) -> Self {
+                Self::new(format!($name))
+            }
+        })*
+    };
+}
+
+keys! {
+    daily_songs() -> Vec<DailySong> = "daily_songs";
+    charts() -> Vec<ChartGroup> = "charts";
+    album(id: AlbumId) -> Album = "album/{id}";
+    artist(id: ArtistId) -> Artist = "artist/{id}";
+    lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
+
+    podcast(id: PodcastId) -> Podcast = "podcast/{id}";
+    /// The first page, the latest episode first.
+    podcast_episodes(id: PodcastId) -> Page<Episode> = "podcast_episodes/{id}";
+    /// The first page.
+    podcast_updates() -> Page<Episode> = "podcast_updates";
+    podcast_categories() -> Vec<PodcastCategory> = "podcast_categories";
+    top_podcasts() -> Vec<PodcastSummary> = "top_podcasts";
+    top_episodes() -> Vec<Episode> = "top_episodes";
+
+    my_playlists() -> Vec<PlaylistSummary> = "my_playlists";
+    liked_songs() -> Vec<SongId> = "liked_songs";
+    saved_albums() -> Vec<AlbumSummary> = "saved_albums";
+    followed_artists() -> Vec<ArtistSummary> = "followed_artists";
+    followed_users() -> Vec<Person> = "followed_users";
+    my_podcasts() -> Vec<PodcastSummary> = "my_podcasts";
+
+    recent_songs() -> Vec<Played<Song>> = "recent_songs";
+    recent_playlists() -> Vec<Played<PlaylistSummary>> = "recent_playlists";
+    recent_albums() -> Vec<Played<AlbumSummary>> = "recent_albums";
+    recent_podcasts() -> Vec<Played<PodcastSummary>> = "recent_podcasts";
+    recent_episodes() -> Vec<Played<Episode>> = "recent_episodes";
+
+    user(id: UserId) -> UserProfile = "user/{id}";
+    user_playlists(id: UserId) -> Vec<PlaylistSummary> = "user_playlists/{id}";
+    /// When the service last said who is signed in.
+    account_seen() -> () = "account_seen";
 }
 
 impl CacheKey<Option<HomeSection>> {
@@ -66,76 +108,17 @@ impl CacheKey<Option<HomeSection>> {
     }
 }
 
-impl CacheKey<Vec<DailySong>> {
-    pub fn daily_songs() -> Self {
-        Self::new("daily_songs")
-    }
-}
-
-impl CacheKey<Vec<ChartGroup>> {
-    pub fn charts() -> Self {
-        Self::new("charts")
-    }
-}
-
-impl CacheKey<Album> {
-    pub fn album(id: AlbumId) -> Self {
-        Self::new(album_key(id))
-    }
-}
-
-impl CacheKey<Artist> {
-    pub fn artist(id: ArtistId) -> Self {
-        Self::new(format!("artist/{id}"))
-    }
-}
-
-impl CacheKey<Podcast> {
-    pub fn podcast(id: PodcastId) -> Self {
-        Self::new(podcast_key(id))
-    }
-}
-
-impl CacheKey<Page<Episode>> {
-    /// The first page, the latest episode first.
-    pub fn podcast_episodes(id: PodcastId) -> Self {
-        Self::new(format!("podcast_episodes/{id}"))
-    }
-}
-
-impl CacheKey<Lyrics> {
-    pub fn lyrics(song: SongId) -> Self {
-        Self::new(format!("lyrics/{song}"))
-    }
-}
-
-impl CacheKey<Vec<PlaylistSummary>> {
-    pub fn my_playlists() -> Self {
-        Self::new("my_playlists")
-    }
-}
-
-impl CacheKey<Vec<SongId>> {
-    pub fn liked_songs() -> Self {
-        Self::new("liked_songs")
-    }
-}
-
-impl CacheKey<Vec<AlbumSummary>> {
-    pub fn saved_albums() -> Self {
-        Self::new("saved_albums")
-    }
-}
-
-impl CacheKey<Vec<ArtistSummary>> {
-    pub fn followed_artists() -> Self {
-        Self::new("followed_artists")
-    }
-}
-
-impl CacheKey<Vec<PodcastSummary>> {
-    pub fn my_podcasts() -> Self {
-        Self::new("my_podcasts")
+impl CacheKey<String> {
+    /// What a pinned thing is called. The places of the app have their names.
+    pub fn pin_name(pin: Pin) -> Option<Self> {
+        let name = match pin {
+            Pin::Playlist(id) | Pin::Chart(id) => format!("name/playlist/{id}"),
+            Pin::Album(id) => format!("name/album/{id}"),
+            Pin::Artist(id) => format!("name/artist/{id}"),
+            Pin::Podcast(id) => format!("name/podcast/{id}"),
+            _ => return None,
+        };
+        Some(Self::new(name))
     }
 }
 
@@ -275,14 +258,6 @@ fn song_key(id: SongId) -> String {
 
 pub(super) fn episode_key(id: EpisodeId) -> String {
     format!("episode/{id}")
-}
-
-pub(super) fn album_key(id: AlbumId) -> String {
-    format!("album/{id}")
-}
-
-pub(super) fn podcast_key(id: PodcastId) -> String {
-    format!("podcast/{id}")
 }
 
 pub(super) fn playlist_key(id: PlaylistId) -> String {

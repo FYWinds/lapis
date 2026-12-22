@@ -110,6 +110,15 @@ fn next_number(window: &Window, cx: &mut App) -> usize {
     floats.tips
 }
 
+/// What is said in this window.
+#[cfg(test)]
+pub(crate) fn tip_text(window: &Window, cx: &App) -> Option<SharedString> {
+    shown_in(window, cx)?
+        .tip
+        .as_ref()
+        .map(|tip| tip.text.clone())
+}
+
 /// Shows a tooltip at once: at a point the pointer is choosing, such as a time
 /// on the progress rim, until [`hide_tip`].
 pub fn point_tip(

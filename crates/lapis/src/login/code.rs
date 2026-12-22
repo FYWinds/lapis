@@ -150,7 +150,9 @@ impl CodeLogin {
 
     /// Returns when it is decided, one way or the other.
     async fn follow(this: &WeakEntity<Self>, cx: &mut AsyncApp) -> Result<(), Error> {
-        let code = cx.update(|cx| services(cx).backend().login_code()).await?;
+        let code = cx
+            .update(|cx| services(cx).ask(|it| it.login_code()))
+            .await?;
         let content = code.content.clone();
         let drawn = cx.background_spawn(async move { QrCode::new(&content) });
         let drawn = drawn
@@ -162,7 +164,7 @@ impl CodeLogin {
         });
         let mut scanned = false;
         loop {
-            let step = cx.update(|cx| services(cx).backend().login_step(&code));
+            let step = cx.update(|cx| services(cx).ask(|it| it.login_step(&code)));
             let stage = match step.await? {
                 LoginStep::Waiting => continue,
                 LoginStep::Scanned { name, avatar } => {

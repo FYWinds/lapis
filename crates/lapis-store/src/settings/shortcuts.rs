@@ -26,7 +26,7 @@ macro_rules! actions {
                     Reach::App => app,
                     Reach::Global => global,
                 };
-                text.parse().ok()
+                (!text.is_empty()).then(|| text.parse().expect("one of the table above"))
             }
         }
 

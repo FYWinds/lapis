@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lapis_model::{Album, AlbumId, AlbumKind, AlbumRef, AlbumStats, AlbumSummary, Song};
+use lapis_model::{Album, AlbumId, AlbumKind, AlbumStats, AlbumSummary, Song};
 use serde::Deserialize;
 
 use super::{
@@ -36,14 +36,6 @@ pub struct AlbumRecord {
 }
 
 impl AlbumRecord {
-    pub fn into_ref(self) -> AlbumRef {
-        AlbumRef {
-            id: AlbumId::nonzero(self.id),
-            name: self.name.unwrap_or_default(),
-            artwork: picture(self.pic_url),
-        }
-    }
-
     pub fn into_summary(self) -> AlbumSummary {
         self.into_album(Vec::new(), None).summary
     }
@@ -70,6 +62,12 @@ impl AlbumRecord {
             stats,
         }
     }
+}
+
+/// Without those that have no page.
+pub fn summaries(albums: Vec<AlbumRecord>) -> Vec<AlbumSummary> {
+    let albums = albums.into_iter().filter(|album| album.id != 0);
+    albums.map(AlbumRecord::into_summary).collect()
 }
 
 fn kind(words: Arc<str>) -> AlbumKind {

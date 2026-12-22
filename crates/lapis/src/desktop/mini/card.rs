@@ -411,7 +411,7 @@ impl Mini {
             .child(still(is_idle, controls.back(&fit, cx)))
             .child(self.play("mini-play", about, 48., 22., cx))
             .child(still(is_idle, controls::forward(&fit, cx)))
-            .child(kept(controls.volume(&fit, cx)))
+            .child(kept(controls.volume(&fit)))
     }
 
     // --------------------------------------------------------------- shapes
@@ -481,7 +481,7 @@ impl Mini {
                 .child(still(is_idle, controls.back(&fit, cx)))
                 .child(self.play("strip-play", about, 36., 17., cx))
                 .child(still(is_idle, controls::forward(&fit, cx)))
-                .child(kept(controls.volume(&fit, cx)))
+                .child(kept(controls.volume(&fit)))
                 .child(rule)
                 .child(self.sizes("strip-sizes", sizes, cx))
                 .child(self.close_button("strip-close", 30., cx));

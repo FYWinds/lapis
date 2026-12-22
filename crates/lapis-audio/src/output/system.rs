@@ -22,13 +22,15 @@ fn failure(error: &dyn std::error::Error) -> OutputError {
 }
 
 impl Host for SystemHost {
-    fn devices(&mut self) -> Vec<Device> {
-        self.endpoints.list().unwrap_or_default()
+    fn devices(&mut self) -> Result<Vec<Device>, OutputError> {
+        self.endpoints.list().map_err(|error| failure(&error))
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
-        // Without it changes are still noticed when the stream breaks.
-        let _ = self.endpoints.watch(changed);
+        if let Err(error) = self.endpoints.watch(changed) {
+            // Changes are still noticed when the stream breaks.
+            log::warn!("no word of changes to the outputs: {error}");
+        }
     }
 
     fn open(
@@ -68,8 +70,13 @@ impl Host for SystemHost {
             renderer.render(out, channels, latency);
         };
         let failed = move |error: cpal::Error| match error.kind() {
-            ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged => {}
-            _ => lost(),
+            ErrorKind::Xrun | ErrorKind::DeviceChanged => {}
+            // It plays, but a busy computer may interrupt it.
+            ErrorKind::RealtimeDenied => log::warn!("no priority for the sound: {error}"),
+            _ => {
+                log::warn!("the output broke: {error}");
+                lost();
+            }
         };
         let stream = device
             .build_output_stream(config, render, failed, None)

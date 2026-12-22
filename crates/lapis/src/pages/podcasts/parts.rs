@@ -18,18 +18,19 @@ use crate::services::services;
 use crate::things::{self, Thing};
 
 pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<PodcastCategory>> {
-    let key = || CacheKey::other("podcast_categories");
-    Asked::new(key, |service| service.podcast_categories(), cx)
+    Asked::new(
+        CacheKey::podcast_categories,
+        |service| service.podcast_categories(),
+        cx,
+    )
 }
 
 pub fn top_podcasts(cx: &mut Context<Asked<Vec<PodcastSummary>>>) -> Asked<Vec<PodcastSummary>> {
-    let key = || CacheKey::other("top_podcasts");
-    Asked::new(key, |service| service.top_podcasts(), cx)
+    Asked::new(CacheKey::top_podcasts, |service| service.top_podcasts(), cx)
 }
 
 pub fn top_episodes(cx: &mut Context<Asked<Vec<Episode>>>) -> Asked<Vec<Episode>> {
-    let key = || CacheKey::other("top_episodes");
-    Asked::new(key, |service| service.top_episodes(), cx)
+    Asked::new(CacheKey::top_episodes, |service| service.top_episodes(), cx)
 }
 
 /// A card that says what a podcast is about. `fresh` is how many episodes came

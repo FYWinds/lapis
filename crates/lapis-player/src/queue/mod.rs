@@ -694,6 +694,11 @@ impl Queue {
         }
     }
 
+    /// The tracks that are passed over.
+    pub fn blocked(&self) -> impl Iterator<Item = Track> {
+        self.blocked.keys().copied()
+    }
+
     /// What became known about playing some tracks. Blocked ones stay in the
     /// queue but do not come up, until they are said to be playable. The
     /// current one is not left: that is what [`Queue::failed`] is for.

@@ -304,7 +304,7 @@ impl Stage {
             .child(controls.back(large, cx))
             .child(disc)
             .child(controls::forward(large, cx))
-            .child(controls.volume(fit, cx))
+            .child(controls.volume(fit))
     }
 
     fn seek(&self, now: &Now, cx: &App) -> SeekBar {

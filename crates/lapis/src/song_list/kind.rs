@@ -3,7 +3,6 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{App, Entity};
 use lapis_model::{Song, SongId, Track};
@@ -50,10 +49,8 @@ impl Drawn<'_> {
     /// The heart of the song this is in the catalogue.
     pub fn heart(&self, row: TrackRow, id: SongId, cx: &App) -> TrackRow {
         let liked = services(cx).library.read(cx).is_liked(id);
-        let (list, entry) = (self.list.clone(), self.entry);
         row.liked(liked)
-            .on_like(account::locked(Act::Like, cx), move |_, _, cx| {
-                list.update(cx, |list, _| list.popped = Some((entry, Instant::now())));
+            .on_like(account::locked(Act::Like, cx), move |_, cx| {
                 like(id, !liked, cx);
             })
     }

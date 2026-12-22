@@ -527,6 +527,16 @@ impl FakeBackend {
         }
     }
 
+    /// What the service has whatever else goes wrong, as long as there is a
+    /// network.
+    fn always<T: Send + 'static>(&self, delay: u64, answer: T) -> Answer<T> {
+        let is_offline = self.scene() == Scene::Offline;
+        after(delay, move || match is_offline {
+            true => Err(failed(ErrorKind::Offline)),
+            false => Ok(answer),
+        })
+    }
+
     /// The answer to a change that worked or did not.
     fn change(&self) -> Answer<()> {
         let failure = self.scene().failure();
@@ -691,7 +701,7 @@ impl Library for FakeBackend {
     }
 
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>> {
-        after(200, || Ok(playlists::tags()))
+        self.always(200, playlists::tags())
     }
 
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
@@ -856,6 +866,9 @@ impl Catalog for FakeBackend {
     }
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        if self.scene() == Scene::Offline {
+            return after(400, || Err(failed(ErrorKind::Offline)));
+        }
         verses(self.state().verses, song)
     }
 
@@ -1123,7 +1136,7 @@ impl Recommendations for FakeBackend {
     fn dislike_reasons(&self, _: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
         match met {
             MetIn::Daily => self.suggest(false, |_| Ok(catalogue::reasons())),
-            MetIn::Roam => after(200, || Ok(catalogue::reasons())),
+            MetIn::Roam => self.always(200, catalogue::reasons()),
         }
     }
 
@@ -1223,11 +1236,7 @@ impl Social for FakeBackend {
             reactions.liked = true;
             reactions.like_count += 1;
         }
-        let is_offline = self.scene() == Scene::Offline;
-        after(250, move || match is_offline {
-            true => Err(failed(ErrorKind::Offline)),
-            false => Ok(reactions),
-        })
+        self.always(250, reactions)
     }
 
     fn user(&self, id: UserId) -> Answer<UserProfile> {

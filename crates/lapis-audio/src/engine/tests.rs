@@ -34,6 +34,8 @@ struct Desk {
     /// Listing the devices waits for this, and says so.
     gate: Mutex<()>,
     held: AtomicBool,
+    /// It does not tell which devices there are.
+    is_mute: AtomicBool,
 }
 
 #[derive(Default)]
@@ -71,15 +73,15 @@ fn take(count: &AtomicU32) -> bool {
 }
 
 impl Host for DeskHost {
-    fn devices(&mut self) -> Vec<Device> {
+    fn devices(&mut self) -> Result<Vec<Device>, OutputError> {
         self.0.held.store(true, Ordering::Relaxed);
         drop(self.0.gate.lock().unwrap());
+        if self.0.is_mute.load(Ordering::Relaxed) {
+            return Err(OutputError("no answer".into()));
+        }
         let state = self.0.state.lock().unwrap();
-        state
-            .devices
-            .iter()
-            .map(|(device, _)| device.clone())
-            .collect()
+        let devices = state.devices.iter();
+        Ok(devices.map(|(device, _)| device.clone()).collect())
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
@@ -624,6 +626,19 @@ fn the_default_device_is_followed() {
     assert!(rig.engine.devices().is_empty());
     rig.change_devices(|devices| devices.push((device("speakers", true), RATE)));
     output("speakers");
+    rig.until_finished(1);
+}
+
+#[test]
+fn a_system_that_cannot_tell_its_devices_has_those_from_before() {
+    let samples = tone(TONE, RATE, 0.5, 0, RATE as usize);
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, wav(RATE, &samples)), None);
+    rig.until_started(1);
+    rig.desk.is_mute.store(true, Ordering::Relaxed);
+    // Until it was asked.
+    drop(rig.hold());
+    assert_eq!(rig.engine.devices(), [device("speakers", true)]);
     rig.until_finished(1);
 }
 
