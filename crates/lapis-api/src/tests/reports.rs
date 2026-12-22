@@ -10,7 +10,7 @@ use std::{
 use flate2::{Compression, write::GzEncoder};
 use lapis_model::{
     Accounts, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, Playback, PlaylistId, Quality,
-    Scene, SongId, Track, Trial,
+    RankingSpan, Scene, SongId, Track, Trial,
 };
 use serde_json::{Value, json};
 
@@ -384,7 +384,10 @@ fn every_place_has_its_name() {
             ["circulation", "", "", "track"],
         ),
         (
-            from(Scene::Elsewhere, Origin::Ranking(lapis_model::UserId(7))),
+            from(
+                Scene::Elsewhere,
+                Origin::Ranking(lapis_model::UserId(7), RankingSpan::Week),
+            ),
             ["circulation", "", "", "track"],
         ),
         (
