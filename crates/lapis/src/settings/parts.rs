@@ -10,6 +10,7 @@ use lapis_ui::{
     SliderEvent, SliderState, Spinner, Toggle, focus,
 };
 
+use super::item::{Field, Item};
 use crate::services::services;
 
 /// Changes the settings. Who goes by them hears of it.
@@ -22,23 +23,29 @@ pub fn now(cx: &App) -> std::sync::Arc<Settings> {
     services(cx).engine.preferences().get()
 }
 
-pub fn switch(id: &'static str, on: bool, set: fn(&mut Settings, bool)) -> Toggle {
-    Toggle::new(id, on).on_change(move |on, _, cx| change(cx, |settings| set(settings, on)))
+fn set<T>(cx: &App, field: Field<T>, value: T) {
+    change(cx, |settings| (field.set)(settings, value));
+}
+
+pub fn switch(id: &'static str, field: Field<bool>, cx: &App) -> Toggle {
+    let is_on = *(field.get)(&now(cx));
+    Toggle::new(id, is_on).on_change(move |on, _, cx| set(cx, field, on))
 }
 
 /// One of a few.
 pub fn segments<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: &[(T, &'static str)],
-    now: T,
-    set: fn(&mut Settings, T),
+    field: Field<T>,
+    cx: &App,
 ) -> Segmented {
+    let now = *(field.get)(&now(cx));
     let values: Vec<T> = choices.iter().map(|it| it.0).collect();
     let chosen = values.iter().position(|it| *it == now);
     Segmented::new(id, chosen.unwrap_or(usize::MAX))
         .snug()
         .items(choices.iter().map(|it| it.1))
-        .on_change(move |index, _, cx| change(cx, |settings| set(settings, values[index])))
+        .on_change(move |index, _, cx| set(cx, field, values[index]))
 }
 
 /// One of many.
@@ -46,24 +53,22 @@ pub fn pick<T: Clone + PartialEq + 'static>(
     id: &'static str,
     width: f32,
     choices: impl IntoIterator<Item = (T, SelectOption)>,
-    now: &T,
-    set: fn(&mut Settings, T),
+    field: Field<T>,
+    cx: &App,
 ) -> Select {
     let (values, options): (Vec<T>, Vec<_>) = choices.into_iter().unzip();
-    let chosen = values.iter().position(|it| it == now);
+    let now = now(cx);
+    let chosen = values.iter().position(|it| it == (field.get)(&now));
     Select::new(id, chosen.unwrap_or(usize::MAX))
         .width(px(width))
         .options(options)
-        .on_change(move |index, _, cx| {
-            let value = values[index].clone();
-            change(cx, |settings| set(settings, value));
-        })
+        .on_change(move |index, _, cx| set(cx, field, values[index].clone()))
 }
 
 /// A number between two others. The owner keeps it.
 pub struct Slide {
     state: Entity<SliderState>,
-    get: fn(&Settings) -> f32,
+    field: Field<u8>,
     marks: &'static [f32],
     _following: Subscription,
 }
@@ -72,11 +77,10 @@ impl Slide {
     pub fn new<T: 'static>(
         (min, max, step): (f32, f32, f32),
         marks: &'static [f32],
-        get: fn(&Settings) -> f32,
-        set: fn(&mut Settings, f32),
+        field: Field<u8>,
         cx: &mut Context<T>,
     ) -> Self {
-        let value = get(&now(cx));
+        let value = f32::from(*(field.get)(&now(cx)));
         let state = cx.new(|_| {
             SliderState::new()
                 .min(min)
@@ -86,27 +90,26 @@ impl Slide {
         });
         let following = cx.subscribe(&state, move |_, _, event: &SliderEvent, cx| {
             let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
-            let value = value.end();
-            if get(&now(cx)) != value {
-                change(cx, |settings| set(settings, value));
+            let value = value.end() as u8;
+            if *(field.get)(&now(cx)) != value {
+                set(cx, field, value);
             }
             cx.notify();
         });
         Self {
             state,
-            get,
+            field,
             marks,
             _following: following,
         }
     }
 
-    /// `label` says the value.
-    pub fn draw(&self, label: impl Into<SharedString>) -> super::item::Draw {
-        let (state, get, marks) = (self.state.clone(), self.get, self.marks);
-        let label = label.into();
-        Box::new(move |window, cx| {
+    /// `said` is the value in words.
+    pub fn item(&self, id: &'static str, label: &'static str, said: String) -> Item {
+        let (state, field, marks) = (self.state.clone(), self.field, self.marks);
+        let draw = move |window: &mut Window, cx: &mut App| {
             // It may have been changed somewhere else.
-            let value = get(&now(cx));
+            let value = f32::from(*(field.get)(&now(cx)));
             if state.read(cx).value().end() != value {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
             }
@@ -128,10 +131,10 @@ impl Slide {
                         .text_right()
                         .text_size(theme.text_small)
                         .text_color(theme.text_secondary)
-                        .child(label),
+                        .child(said),
                 )
-                .into_any_element()
-        })
+        };
+        Item::row(id, label, draw).of(field)
     }
 }
 
@@ -229,8 +232,7 @@ pub fn pictures<T: Copy + PartialEq + 'static>(
     id: &'static str,
     framing: Framing,
     choices: impl IntoIterator<Item = Picture<T>>,
-    now: T,
-    set: fn(&mut Settings, T),
+    field: Field<T>,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -238,8 +240,8 @@ pub fn pictures<T: Copy + PartialEq + 'static>(
         id,
         framing,
         choices,
-        now,
-        move |value, _, cx| change(cx, |settings| set(settings, value)),
+        *(field.get)(&now(cx)),
+        move |value, _, cx| set(cx, field, value),
         window,
         cx,
     )
@@ -369,13 +371,13 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
 pub fn dots<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: impl IntoIterator<Item = (T, SharedString, gpui::Hsla)>,
-    now: T,
+    field: Field<T>,
     // The ring around the chosen one, where its own colour could not be seen.
     ring: Option<gpui::Hsla>,
-    set: fn(&mut Settings, T),
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    let now = *(field.get)(&now(cx));
     let dots: Vec<_> = choices
         .into_iter()
         .enumerate()
@@ -402,7 +404,7 @@ pub fn dots<T: Copy + PartialEq + 'static>(
                 .when(value == now, |dot| {
                     dot.border_2().border_color(ring.unwrap_or(color))
                 })
-                .on_click(move |_, _, cx| change(cx, |settings| set(settings, value)))
+                .on_click(move |_, _, cx| set(cx, field, value))
                 .child(
                     div()
                         .size(px(18.))
