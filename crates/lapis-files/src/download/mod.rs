@@ -79,7 +79,7 @@ pub struct DownloadsConfig {
 pub struct DownloadSettings {
     /// Unfinished files are in here, too, in a directory of their own.
     pub folder: PathBuf,
-    /// How many are loaded at the same time, from 1 to 5.
+    /// How many are loaded at the same time, at least one.
     pub at_once: usize,
     pub file_name: FileName,
     pub subfolders: Subfolders,
