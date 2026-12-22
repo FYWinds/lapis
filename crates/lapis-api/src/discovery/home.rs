@@ -1,0 +1,488 @@
+//! The sections of the home page.
+//!
+//! Most come from one endpoint that has them as blocks: a block has cards, and
+//! a card has resources, which are the things to show.
+
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+use lapis_model::{
+    AlbumId, AlbumSummary, Error, ErrorKind, Feature, FeatureTarget, HomeContent, HomeKind,
+    HomeSection, PlaylistCard, PlaylistId, PodcastSummary, Result, Song,
+};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{sync::oneshot, time::sleep};
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+
+use crate::{
+    client::Client,
+    params::Params,
+    records::{
+        access::Privilege,
+        artists::{ArtistRecord, artist_refs},
+        json::{List, loose, optional_number, text},
+        pictures::picture,
+        podcasts::{EpisodeRecord, PodcastRecord},
+        songs::EitherSong,
+    },
+    transport::Request,
+};
+
+const BLOCKS: &str = "/api/homepage/block/page";
+const PODCASTS: usize = 12;
+
+/// How long the first section asked for waits for others. A page asks for all of
+/// its sections at once.
+const GATHERING: Duration = Duration::from_millis(20);
+
+/// Sections asked for at about the same time, to be had with one request.
+#[derive(Default)]
+pub struct Waiting(Mutex<Vec<Asked>>);
+
+struct Asked {
+    code: &'static str,
+    answer: oneshot::Sender<Result<Option<Block>>>,
+}
+
+impl Waiting {
+    fn list(&self) -> MutexGuard<'_, Vec<Asked>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[derive(Deserialize)]
+struct BlocksReply {
+    data: Blocks,
+}
+
+#[derive(Deserialize)]
+struct Blocks {
+    #[serde(default)]
+    blocks: List<Block>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Block {
+    block_code: String,
+    #[serde(default, deserialize_with = "loose")]
+    ui_element: Look,
+    #[serde(default)]
+    creatives: List<Card>,
+}
+
+#[derive(Deserialize)]
+struct Card {
+    #[serde(default)]
+    resources: List<Resource>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Resource {
+    resource_type: String,
+    #[serde(default, deserialize_with = "optional_number")]
+    resource_id: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    ui_element: Look,
+    #[serde(default, deserialize_with = "loose")]
+    resource_ext_info: Details,
+}
+
+/// How a block or a resource is to be shown.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Look {
+    #[serde(default, deserialize_with = "loose")]
+    main_title: Title,
+    #[serde(default, deserialize_with = "loose")]
+    sub_title: Title,
+    #[serde(default, deserialize_with = "loose")]
+    image: Image,
+}
+
+#[derive(Default, Deserialize)]
+struct Title {
+    title: Option<Arc<str>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Image {
+    image_url: Option<Arc<str>>,
+}
+
+/// What a resource is; which of it is there depends on its type.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Details {
+    #[serde(default, deserialize_with = "loose")]
+    song: Option<EitherSong>,
+    #[serde(default, deserialize_with = "loose")]
+    song_data: Option<EitherSong>,
+    #[serde(default, deserialize_with = "loose")]
+    song_privilege: Option<Privilege>,
+    #[serde(default, deserialize_with = "loose")]
+    artists: List<ArtistRecord>,
+    #[serde(default, deserialize_with = "loose")]
+    play_count: u64,
+    #[serde(default, deserialize_with = "loose")]
+    dj_program: Option<EpisodeRecord>,
+    #[serde(default, deserialize_with = "loose")]
+    song_datas: List<EitherSong>,
+}
+
+impl Details {
+    fn into_song(self) -> Option<EitherSong> {
+        self.song.or(self.song_data)
+    }
+}
+
+#[derive(Deserialize)]
+struct TodayReply {
+    data: TodayData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TodayData {
+    #[serde(default, deserialize_with = "loose")]
+    block_title: Arc<str>,
+    #[serde(default)]
+    items: List<TodayItem>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TodayItem {
+    resource_type: String,
+    #[serde(default, deserialize_with = "optional_number")]
+    resource_id: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
+    title: Arc<str>,
+    #[serde(default, deserialize_with = "loose")]
+    sub_title: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
+    reason: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
+    cover_url: Option<Arc<str>>,
+    /// Tells kinds of the same type apart.
+    #[serde(default, deserialize_with = "loose")]
+    sub_resource_type: Option<String>,
+    /// Songs of its own are mostly told by their numbers; this is the one that
+    /// plays first.
+    #[serde(default, deserialize_with = "loose")]
+    first_song_play_info: Option<Details>,
+}
+
+impl TodayItem {
+    /// `None` for a kind this client does not know.
+    fn target(&self) -> Option<FeatureTarget> {
+        Some(match self.resource_type.as_str() {
+            // The others are lists of one style, which are nothing by themselves.
+            "dailySongs" if self.sub_resource_type.as_deref() == Some("dailySong") => {
+                FeatureTarget::Daily
+            }
+            "fm" => FeatureTarget::Roam,
+            "playList" => FeatureTarget::Playlist(PlaylistId(self.resource_id?)),
+            "toplist" => FeatureTarget::Chart(PlaylistId(self.resource_id?)),
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct PodcastsReply {
+    data: PodcastsData,
+}
+
+#[derive(Deserialize)]
+struct PodcastsData {
+    #[serde(default, deserialize_with = "loose")]
+    title: Arc<str>,
+    #[serde(default, rename = "recommendVoiceVOS")]
+    podcasts: List<PodcastRecord>,
+}
+
+/// Takes the resources of some types out. Those that lack what `read` needs count
+/// as unreadable.
+fn take<T>(
+    resources: &mut Vec<Resource>,
+    is_wanted: impl Fn(&str) -> bool,
+    mut read: impl FnMut(Resource) -> Option<T>,
+) -> List<T> {
+    let mut list = List::default();
+    for resource in resources.extract_if(.., |resource| is_wanted(&resource.resource_type)) {
+        match read(resource) {
+            Some(item) => list.items.push(item),
+            None => list.skipped += 1,
+        }
+    }
+    list
+}
+
+fn playlist_card(resource: Resource) -> Option<PlaylistCard> {
+    Some(PlaylistCard {
+        id: PlaylistId(resource.resource_id?),
+        title: text(resource.ui_element.main_title.title)?,
+        artwork: picture(resource.ui_element.image.image_url),
+        play_count: resource.resource_ext_info.play_count,
+    })
+}
+
+fn album_card(resource: Resource) -> Option<AlbumSummary> {
+    Some(AlbumSummary {
+        id: AlbumId(resource.resource_id?),
+        title: text(resource.ui_element.main_title.title)?,
+        artwork: picture(resource.ui_element.image.image_url),
+        artists: artist_refs(resource.resource_ext_info.artists).into(),
+        kind: None,
+        released_at: None,
+    })
+}
+
+impl Client {
+    pub async fn home_section(self: Arc<Self>, kind: HomeKind) -> Result<Option<HomeSection>> {
+        let section = match kind {
+            HomeKind::Today => self.today().await?,
+            HomeKind::Podcasts => self.podcasts_for_home().await?,
+            HomeKind::Playlists => self.block(kind, "HOMEPAGE_BLOCK_PLAYLIST_RCMD").await?,
+            HomeKind::SimilarSongs => self.block(kind, "HOMEPAGE_BLOCK_RED_SIMILAR_SONG").await?,
+            HomeKind::StyleSongs => self.block(kind, "HOMEPAGE_BLOCK_STYLE_RCMD").await?,
+            // The service spells it like this.
+            HomeKind::MemberSongs => self.block(kind, "HOMPAGE_BLOCK_VIP_RCMD").await?,
+            HomeKind::NewReleases => {
+                let code = "HOMEPAGE_BLOCK_NEW_ALBUM_NEW_SONG";
+                self.block(kind, code).await?
+            }
+            HomeKind::MusicEpisodes => {
+                let code = "HOMEPAGE_MUSIC_PODCAST_RCMD_BLOCK";
+                self.block(kind, code).await?
+            }
+        };
+        Ok(section.filter(|section| !is_empty(&section.content)))
+    }
+
+    async fn block(
+        self: &Arc<Self>,
+        kind: HomeKind,
+        code: &'static str,
+    ) -> Result<Option<HomeSection>> {
+        let Some(block) = self.waited_block(code).await? else {
+            return Ok(None);
+        };
+        let mut resources = List {
+            items: Vec::new(),
+            skipped: block.creatives.skipped,
+        };
+        for card in block.creatives.items {
+            resources.skipped += card.resources.skipped;
+            resources.items.extend(card.resources.items);
+        }
+        let mut resources = resources.usable(BLOCKS)?;
+
+        let content = match kind {
+            HomeKind::Playlists => HomeContent::Playlists(
+                take(&mut resources, |kind| kind == "list", playlist_card).usable(BLOCKS)?,
+            ),
+            HomeKind::MusicEpisodes => {
+                let episodes = take(
+                    &mut resources,
+                    |kind| kind == "voice",
+                    |resource| {
+                        let details = resource.resource_ext_info;
+                        let songs = self.songs_from(details.song_datas.items, List::default());
+                        Some((details.dj_program?, songs))
+                    },
+                );
+                let episodes = episodes.usable(BLOCKS)?.into_iter();
+                let episodes = episodes.map(|(episode, songs)| episode.into_episode(songs));
+                HomeContent::Episodes(episodes.collect())
+            }
+            HomeKind::NewReleases => {
+                let songs = self.songs_among(&mut resources);
+                let albums = take(
+                    &mut resources,
+                    |kind| kind == "album" || kind == "digitalAlbum",
+                    album_card,
+                )
+                .usable(BLOCKS);
+                match (songs, albums) {
+                    (Err(error), Err(_)) => return Err(error),
+                    (songs, albums) => HomeContent::Releases {
+                        songs: songs.unwrap_or_default(),
+                        albums: albums.unwrap_or_default(),
+                    },
+                }
+            }
+            _ => HomeContent::Songs(self.songs_among(&mut resources)?),
+        };
+        let look = block.ui_element;
+        let title = text(look.main_title.title).or(text(look.sub_title.title));
+        Ok(Some(HomeSection {
+            title: title.unwrap_or_default(),
+            content,
+        }))
+    }
+
+    async fn waited_block(self: &Arc<Self>, code: &'static str) -> Result<Option<Block>> {
+        let (answer, waiting) = oneshot::channel();
+        let count = {
+            let mut list = self.home.list();
+            // Whoever asks for the same one again wants another batch of it.
+            if list.iter().any(|asked| asked.code == code) {
+                0
+            } else {
+                list.push(Asked { code, answer });
+                list.len()
+            }
+        };
+        match count {
+            0 => return Ok(self.blocks(&[code]).await?.pop()),
+            1 => {
+                // A task of its own: the others need it even if the first one
+                // gives up.
+                tokio::spawn(self.clone().answer_waiting());
+            }
+            _ => {}
+        }
+        waiting.await.unwrap_or_else(|_| {
+            let detail = format!("{BLOCKS}: given up before its answer");
+            Err(Error::new(ErrorKind::Server, detail))
+        })
+    }
+
+    async fn answer_waiting(self: Arc<Self>) {
+        sleep(GATHERING).await;
+        let list = std::mem::take(&mut *self.home.list());
+        let codes: Vec<_> = list.iter().map(|asked| asked.code).collect();
+        let mut blocks = self.blocks(&codes).await;
+        for asked in list {
+            let block = match &mut blocks {
+                Ok(blocks) => Ok(blocks
+                    .iter()
+                    .position(|block| block.block_code == asked.code)
+                    .map(|at| blocks.swap_remove(at))),
+                Err(error) => Err(error.clone()),
+            };
+            // Nobody may be waiting any more.
+            let _ = asked.answer.send(block);
+        }
+    }
+
+    /// Those of the blocks that the service has for this account.
+    async fn blocks(self: &Arc<Self>, codes: &[&str]) -> Result<Vec<Block>> {
+        let place = json!({"offset": 0, "blockCodeOrderList": codes});
+        let request = Request::new(
+            BLOCKS,
+            Params::default()
+                .with("cursor", place.to_string())
+                // Would name the experiments this account takes part in.
+                .with("extInfo", r#"{"abInfo":{}}"#)
+                .with("newStyle", true),
+        );
+        let mut blocks = self
+            .ask::<BlocksReply>(&request)
+            .await?
+            .data
+            .blocks
+            .usable(BLOCKS)?;
+        blocks.retain(|block| codes.contains(&block.block_code.as_str()));
+        Ok(blocks)
+    }
+
+    fn songs_among(&self, resources: &mut Vec<Resource>) -> Result<Vec<Song>> {
+        let mut privileges = List::default();
+        let songs = take(
+            resources,
+            |kind| kind == "song",
+            |resource| {
+                let mut details = resource.resource_ext_info;
+                privileges.items.extend(details.song_privilege.take());
+                details.into_song()
+            },
+        );
+        Ok(self.songs_from(songs.usable(BLOCKS)?, privileges))
+    }
+
+    async fn today(self: &Arc<Self>) -> Result<Option<HomeSection>> {
+        self.state().signed_in()?;
+        let request = Request::new(
+            "/api/pc/daily/rcmd/block",
+            Params::default().with("clientTime", local_time()),
+        );
+        let data = self.ask::<TodayReply>(&request).await?.data;
+        let features = data
+            .items
+            .usable(request.label())?
+            .into_iter()
+            .filter_map(|item| self.feature(item))
+            .collect();
+        Ok(Some(HomeSection {
+            title: data.block_title,
+            content: HomeContent::Features(features),
+        }))
+    }
+
+    fn feature(&self, item: TodayItem) -> Option<Feature> {
+        let target = item.target()?;
+        let mut privileges = List::default();
+        let first = item.first_song_play_info.and_then(|mut details| {
+            privileges.items.extend(details.song_privilege.take());
+            details.into_song()
+        });
+        Some(Feature {
+            target,
+            title: item.title,
+            subtitle: text(item.sub_title),
+            reason: text(item.reason),
+            artwork: picture(item.cover_url),
+            songs: self.songs_from(first.into_iter().collect(), privileges),
+        })
+    }
+
+    async fn podcasts_for_home(self: &Arc<Self>) -> Result<Option<HomeSection>> {
+        let request = Request::new(
+            "/api/pc/voicelist/rcmd/list",
+            Params::default().with("limit", PODCASTS),
+        );
+        let data = self.ask::<PodcastsReply>(&request).await?.data;
+        let podcasts: Vec<PodcastSummary> = data
+            .podcasts
+            .usable(request.label())?
+            .into_iter()
+            .map(PodcastRecord::into_summary)
+            .filter(|podcast| !podcast.title.is_empty())
+            .collect();
+        Ok(Some(HomeSection {
+            title: data.title,
+            content: HomeContent::Podcasts(podcasts),
+        }))
+    }
+}
+
+fn is_empty(content: &HomeContent) -> bool {
+    match content {
+        HomeContent::Features(items) => items.is_empty(),
+        HomeContent::Playlists(items) => items.is_empty(),
+        HomeContent::Songs(items) => items.is_empty(),
+        HomeContent::Releases { songs, albums } => songs.is_empty() && albums.is_empty(),
+        HomeContent::Episodes(items) => items.is_empty(),
+        HomeContent::Podcasts(items) => items.is_empty(),
+    }
+}
+
+/// Like `2026-01-31 08:05:09`, by the clock on the wall: the service picks what
+/// fits the time of the day.
+fn local_time() -> String {
+    let mut now = Default::default();
+    // SAFETY: it only writes to what it is given.
+    unsafe { GetLocalTime(&mut now) };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+    )
+}
