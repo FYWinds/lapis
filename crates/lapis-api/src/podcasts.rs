@@ -19,7 +19,7 @@ use crate::{
     client::{Client, aside},
     params::Params,
     records::{
-        json::{List, digits, loose, number, some_of},
+        json::{List, digits, loose, some_of},
         pages,
         podcasts::{EpisodeRecord, PodcastRecord},
         songs::{AnySong, EitherSong},
@@ -198,8 +198,8 @@ struct Categories {
 
 #[derive(Deserialize)]
 struct CategoryRecord {
-    #[serde(deserialize_with = "number")]
-    id: u64,
+    #[serde(deserialize_with = "digits")]
+    id: Arc<str>,
     name: Arc<str>,
     #[serde(default, rename = "subCategoryVO")]
     parts: List<PartRecord>,
@@ -207,19 +207,9 @@ struct CategoryRecord {
 
 #[derive(Deserialize)]
 struct PartRecord {
-    /// As the service writes it, which can be with zeros in front.
     #[serde(deserialize_with = "digits")]
-    id: String,
+    id: Arc<str>,
     name: Arc<str>,
-}
-
-impl PartRecord {
-    /// `None` for what a number cannot say. The part that stands for all of a
-    /// category is like that; it is had by leaving the part out.
-    fn number(&self) -> Option<u64> {
-        let number: u64 = self.id.parse().ok()?;
-        (number.to_string() == self.id).then_some(number)
-    }
 }
 
 #[derive(Deserialize)]
@@ -505,11 +495,9 @@ impl Client {
                     .readable(CATEGORIES)
                     .0
                     .into_iter()
-                    .filter_map(|part| {
-                        Some(PodcastSubcategory {
-                            id: PodcastCategoryId(part.number()?),
-                            name: part.name,
-                        })
+                    .map(|part| PodcastSubcategory {
+                        id: PodcastCategoryId(part.id),
+                        name: part.name,
                     })
                     .collect(),
             })
@@ -525,11 +513,11 @@ impl Client {
         // The part stands in the cursor: whoever asks for all of a category need
         // not look it up again.
         let (part, place) = match from.as_ref().map(|from| from.as_str().split_once('/')) {
-            Some(Some((part, place))) => (part.to_owned(), Some(place)),
+            Some(Some((part, place))) => (part.into(), Some(place)),
             Some(None) => return Err(pages::foreign()),
             None => match part {
-                Some(part) => (part.to_string(), None),
-                None => (self.whole_of(category).await?, None),
+                Some(part) => (part.0, None),
+                None => (self.whole_of(&category).await?, None),
             },
         };
         let request = Request::new(
@@ -537,8 +525,8 @@ impl Client {
             Params::default()
                 .with("cursor", place.unwrap_or_default())
                 .with("limit", PODCASTS_PER_PAGE)
-                .with("parentId", category.to_string())
-                .with("subId", part.as_str()),
+                .with("parentId", &*category.0)
+                .with("subId", &*part),
         );
         let reply: Data<PodcastsOfCategory> = self.ask(&request).await?;
         let PodcastsOfCategory { radio_list, page } = reply.data;
@@ -555,7 +543,7 @@ impl Client {
 
     /// The part that stands for all of a category. The service wants one named,
     /// and puts this one first.
-    async fn whole_of(self: &Arc<Self>, category: PodcastCategoryId) -> Result<String> {
+    async fn whole_of(self: &Arc<Self>, category: &PodcastCategoryId) -> Result<Arc<str>> {
         self.category_records()
             .await?
             .into_iter()

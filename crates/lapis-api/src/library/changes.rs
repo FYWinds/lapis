@@ -22,13 +22,6 @@ use crate::{
 
 const PUBLIC: u64 = 0;
 
-/// The detail of the error with which [`Library::order_playlist`] turns down an
-/// order that does not have the songs of the playlist: it was changed
-/// elsewhere, or not all of it was known. It has to be read again first.
-///
-/// [`Library::order_playlist`]: lapis_model::Library::order_playlist
-pub const PLAYLIST_CHANGED: &str = "the playlist has other songs by now";
-
 const PHONE_NEEDED: i64 = 521;
 const IN_IT_ALREADY: i64 = 502;
 
@@ -219,7 +212,8 @@ impl Client {
         there.sort_unstable();
         wanted.sort_unstable();
         if there != wanted {
-            return Err(Error::new(ErrorKind::Refused, PLAYLIST_CHANGED));
+            let detail = "the playlist has other songs by now";
+            return Err(Error::new(ErrorKind::Outdated, detail));
         }
         self.change_tracks(epoch, id, "update", songs).await
     }

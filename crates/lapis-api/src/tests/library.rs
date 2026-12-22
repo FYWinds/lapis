@@ -12,8 +12,6 @@ use lapis_model::{
 };
 use serde_json::json;
 
-use crate::PLAYLIST_CHANGED;
-
 use super::{
     Bench, block_on,
     server::{Listener, Say, Service},
@@ -587,10 +585,7 @@ fn an_order_has_to_have_every_song() {
     let three = || json!([{"id": 1}, {"id": 2}, {"id": 3}]);
     for songs in [&[3, 1][..], &[3, 2, 1, 4], &[3, 2, 2], &[]] {
         let error = order(three(), songs).expect_err("not all of them");
-        assert_eq!(
-            (error.kind, &*error.detail),
-            (ErrorKind::Refused, PLAYLIST_CHANGED)
-        );
+        assert_eq!(error.kind, ErrorKind::Outdated);
     }
     for there in [json!([{"id": 1}, {"id": "?"}]), json!(null)] {
         let error = order(there, &[1]).expect_err("nobody can tell");

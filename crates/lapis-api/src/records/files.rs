@@ -16,6 +16,7 @@ pub fn container(ending: &str) -> Container {
         "mp3" => Container::Mp3,
         "m4a" => Container::M4a,
         "flac" => Container::Flac,
+        "wav" => Container::Wav,
         _ => Container::Other,
     }
 }

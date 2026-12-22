@@ -198,14 +198,14 @@ pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Erro
     optional_number(deserializer)?.ok_or_else(|| D::Error::custom("not a number"))
 }
 
-/// The same, but as it was written.
-pub fn digits<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+/// The same, but as it was written: with the zeros in front.
+pub fn digits<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
     let text = match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::String(text) => text,
         other => other.to_string(),
     };
     if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) {
-        Ok(text)
+        Ok(text.into())
     } else {
         Err(D::Error::custom("not a number"))
     }

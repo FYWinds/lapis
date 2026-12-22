@@ -1,8 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
-    Episode, EpisodeId, EpisodeLabel, EpisodeMark, Podcast, PodcastCategoryId, PodcastFee,
-    PodcastId, PodcastRef, PodcastSummary, Song, SongId, UserId, UserRef,
+    Episode, EpisodeId, EpisodeLabel, EpisodeMark, Podcast, PodcastFee, PodcastId, PodcastRef,
+    PodcastSummary, Song, SongId, UserId, UserRef,
 };
 use serde::Deserialize;
 
@@ -225,7 +225,7 @@ impl EpisodeRecord {
             brand: brand.unwrap_or_default(),
             serial: self.serial_num,
             podcast_description: words(radio.map(|radio| &radio.desc)),
-            category: PodcastCategoryId(radio.map_or(0, |radio| radio.category_id)),
+            category: radio.map_or(0, |radio| radio.category_id),
             category_name: words(radio.map(|radio| &radio.category)),
             podcast_fee: radio.map_or(0, |radio| radio.radio_fee_type),
             podcast_fee_scope: radio.map_or(0, |radio| radio.fee_scope),
@@ -411,7 +411,7 @@ mod tests {
         let label = read.label().expect("a label");
         assert_eq!((label.sound, label.serial), (SongId(3), 1700000000123));
         assert_eq!((&*label.brand, &*label.podcast_description), ("b", "d"));
-        assert_eq!((label.category.0, &*label.category_name), (8, "k"));
+        assert_eq!((label.category, &*label.category_name), (8, "k"));
         assert_eq!((label.podcast_fee, label.podcast_fee_scope), (1, 0));
 
         let read = read.into_episode(Vec::new());

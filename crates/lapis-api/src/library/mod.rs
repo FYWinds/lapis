@@ -1,6 +1,6 @@
 //! What the account collected and what it played.
 
-pub mod changes;
+mod changes;
 mod covers;
 mod recent;
 mod saved;

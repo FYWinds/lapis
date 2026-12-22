@@ -1266,16 +1266,16 @@ fn steps() -> Vec<Step> {
         Some(wait(api.podcast_categories()).map(|categories| {
             let all: Vec<_> = categories.iter().collect();
             let mut look = Look::at(all.len());
-            look.tally(&all, "with number 0", |category| category.id.0 == 0);
+
             look.tally(&all, "without a name", |category| category.name.is_empty());
             look.tally(&all, "without parts", |category| category.parts.is_empty());
-            found.category = all.first().map(|category| category.id);
+            found.category = all.first().map(|category| category.id.clone());
             look
         }))
     });
     step("podcasts_in", &["podcast_categories"], |api, found| {
-        let category = found.category?;
-        paged(|from| api.podcasts_in(category, None, from))
+        let category = found.category.as_ref()?;
+        paged(|from| api.podcasts_in(category.clone(), None, from))
     });
 
     step("cloud_files", &[], |api, found| {

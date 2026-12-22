@@ -263,46 +263,47 @@ fn categories_lead_to_their_podcasts() {
     let bench = Bench::new();
     let list = "/api/dj/radio/category/list";
     let reply = json!({"code": 200, "data": {"parentCategoryVoList": [
-        {"id": "10", "name": "a", "coverUrl": "p", "desc": "d",
+        {"id": "0010", "name": "a", "coverUrl": "p", "desc": "d",
          "subCategoryVO": [{"id": "000", "name": "all"}, {"id": "11", "name": "b"}, {"id": "?"}]},
         {"id": 12, "name": "c", "subCategoryVO": null}]}});
     bench.service.say(list, Say::json(reply));
     let categories = block_on(bench.api.podcast_categories()).expect("categories");
     assert_eq!(categories.len(), 2);
-    assert_eq!(categories[0].parts.len(), 1);
-    // The one for all is no part.
-    assert_eq!(categories[0].parts[0].id, PodcastCategoryId(11));
+    // The zeros belong to them.
+    assert_eq!(&*categories[0].id.0, "0010");
+    let parts: Vec<&str> = categories[0].parts.iter().map(|part| &*part.id.0).collect();
+    assert_eq!(parts, ["000", "11"]);
 
     let path = "/api/dj/radio/category/radio/list";
     let reply = json!({"code": 200, "data": {"page": {"cursor": "20", "more": true},
         "radioList": [{"id": "1", "name": "Podcast", "creatorName": "host", "score": "9.5",
             "programCount": 3, "radioType": "podcast", "lastProgram": {"id": 5, "createTime": 6}}]}});
     bench.service.say(path, Say::json(reply));
-    let ask = |category, part: Option<u64>, from| {
-        let part = part.map(PodcastCategoryId);
+    let ask = |category: &str, part: Option<&str>, from| {
+        let part = part.map(|part| PodcastCategoryId(part.into()));
         block_on(
             bench
                 .api
-                .podcasts_in(PodcastCategoryId(category), part, from),
+                .podcasts_in(PodcastCategoryId(category.into()), part, from),
         )
     };
-    let first = ask(10, Some(13), None).expect("podcasts");
-    let expected = json!({"cursor": "", "limit": "20", "parentId": "10", "subId": "13"});
+    let first = ask("0010", Some("013"), None).expect("podcasts");
+    let expected = json!({"cursor": "", "limit": "20", "parentId": "0010", "subId": "013"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert_eq!(first.items[0].id, PodcastId(1));
 
     // All of them go by the name of the first part, as it is written.
     let listed = bench.service.count(list);
-    let first = ask(10, None, None).expect("podcasts");
+    let first = ask("0010", None, None).expect("podcasts");
     assert_eq!(bench.service.last(path).params["subId"], "000");
-    let second = ask(10, None, first.next).expect("podcasts");
-    let expected = json!({"cursor": "20", "limit": "20", "parentId": "10", "subId": "000"});
+    let second = ask("0010", None, first.next).expect("podcasts");
+    let expected = json!({"cursor": "20", "limit": "20", "parentId": "0010", "subId": "000"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert_eq!(bench.service.count(list), listed + 1);
     // The same place again would never end.
     assert_eq!(second.next, None);
 
-    for category in [12, 99] {
+    for category in ["12", "10"] {
         let error = ask(category, None, None).expect_err("no part to ask for");
         assert_eq!(error.kind, ErrorKind::NotFound);
     }

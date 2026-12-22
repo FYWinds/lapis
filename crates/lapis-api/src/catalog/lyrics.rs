@@ -111,7 +111,8 @@ impl LyricsReply {
                 TOLERANCE,
             )
         };
-        if lines.is_empty() {
+        let timed = !lines.is_empty();
+        if !timed {
             // Nobody has said when they are sung.
             lines.extend(untimed_text(&self.lrc.lyric).map(|text| LyricLine {
                 start: Duration::ZERO,
@@ -139,6 +140,7 @@ impl LyricsReply {
         }
         Lyrics::Written(LyricSheet {
             credits: credits.into(),
+            timed,
             lines: lines.into(),
         })
     }
@@ -508,7 +510,7 @@ mod tests {
             .map(|line| (millis(line), &*line.text))
             .collect();
         assert_eq!(lines, [(0, "第一行"), (0, "第二行")]);
-        assert_eq!(sheet.credits.len(), 1);
+        assert_eq!((sheet.credits.len(), sheet.timed), (1, false));
 
         let nothing = from_text("[ti:示例]\n[00:01.00]\n".to_owned());
         assert_eq!(nothing, Lyrics::Missing);
