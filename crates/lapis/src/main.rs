@@ -13,6 +13,8 @@ mod engine;
 mod episodes;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod introduction;
 mod keys;
 mod library;
 mod listened;
