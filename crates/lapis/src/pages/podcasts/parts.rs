@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Window, div, prelude::*, px};
 use lapis_model::{Episode, Error, ErrorKind, PodcastSummary, Thread};
-use lapis_ui::{
-    Button, IconName, Message, PageRoom, Tabs, Toast, ToastTone, metrics, motion, toast,
-};
+use lapis_ui::{Button, IconName, Message, Tabs, Toast, ToastTone, metrics, motion, toast};
 
 use crate::account::{self, Act};
 use crate::collection;
@@ -101,11 +99,6 @@ pub fn comments<P: 'static>(
         .pt(px(4.))
         .px(px(metrics::GUTTER))
         .child(comments)
-}
-
-/// Of the page, with what is left and right of its content.
-pub fn page_room(window: &Window, cx: &App) -> gpui::Pixels {
-    window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right
 }
 
 /// What stands in for a page without its content.

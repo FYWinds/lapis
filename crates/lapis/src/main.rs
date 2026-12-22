@@ -253,6 +253,10 @@ fn offer_choices(source: &Source, cx: &mut App) {
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
+    lapis_devtools::set_open(cx, |page, cx| {
+        let route = Route::from_id(page);
+        route.map(|route| navigator::go(route, cx)).is_some()
+    });
     lapis_devtools::offer(
         cx,
         Choice {

@@ -36,6 +36,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(|cx| podcasts::PodcastPage::new(id, free, window, cx));
             OpenPage::new(route, page, cx)
         }
+        Route::Episode(id) => {
+            let page = cx.new(|cx| podcasts::EpisodePage::new(id, cx));
+            OpenPage::new(route, page, cx)
+        }
         #[cfg(feature = "devtools")]
         Route::Gallery => {
             let page = cx.new(|cx| gallery::GalleryPage::new(window, cx));

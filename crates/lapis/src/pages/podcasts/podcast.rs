@@ -22,7 +22,7 @@ use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse,
     CoverArt, DropdownMenu, FindField, IconButton, IconName, InputState, Menu, MenuItem, Message,
     PageFrame, PageHeader, PageScroll, Select, SelectOption, Spinner, Tabs, TrackColumn, TrackRow,
-    TrackTable, component_meta, metrics, text_width,
+    TrackTable, component_meta, metrics, page_width, text_width,
 };
 
 use super::parts;
@@ -1183,7 +1183,7 @@ impl Render for PodcastPage {
                         let body = match self.tab {
                             Tab::Episodes => self.list(&podcast, cx),
                             Tab::Comments => {
-                                let room = parts::page_room(window, cx);
+                                let room = page_width(window, cx);
                                 let thread = Thread::Podcast(self.id);
                                 parts::comments(&mut self.comments, thread, room, window, cx)
                             }
