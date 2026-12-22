@@ -389,8 +389,7 @@ impl Placement {
             x: card.left as f32,
             y: card.top as f32,
         };
-        let preferences = services(cx).engine.preferences();
-        preferences.update(|settings| settings.remembered.mini_player = Some(place));
+        crate::settings::change(cx, |settings| settings.remembered.mini_player = Some(place));
         set_mini_place(Some(card), cx);
     }
 
@@ -512,8 +511,9 @@ impl Placement {
             Some(Grip::Stretching { drag, .. }) => {
                 if drag.moves() {
                     let (shape, size) = (self.layout.shape, self.frame.size);
-                    let preferences = services(cx).engine.preferences();
-                    preferences.update(|settings| shape.remember(size, &mut settings.remembered));
+                    crate::settings::change(cx, |settings| {
+                        shape.remember(size, &mut settings.remembered)
+                    });
                 }
                 self.settle(scale, cx);
                 LetGo::Changed

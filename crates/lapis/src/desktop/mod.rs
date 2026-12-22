@@ -290,9 +290,9 @@ fn once(
     cx: &mut App,
     then: impl FnOnce(&mut App) + 'static,
 ) {
-    let preferences = services(cx).engine.preferences();
-    if !*told(&mut preferences.get().remembered.clone()) {
-        preferences.update(|settings| *told(&mut settings.remembered) = true);
+    let mut remembered = services(cx).settings.read(cx).remembered.clone();
+    if !*told(&mut remembered) {
+        crate::settings::change(cx, |settings| *told(&mut settings.remembered) = true);
         cx.defer(then);
     }
 }

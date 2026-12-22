@@ -59,6 +59,19 @@ fn draws<E: IntoElement>(build: impl FnOnce(&mut Window, &mut App) -> E + 'stati
     Box::new(|window, cx| build(window, cx).into_any_element())
 }
 
+/// How an item fills its part of the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// Its name, and a control at the end.
+    Line,
+    /// The same for one of many that are read as a table.
+    LowLine,
+    /// It draws everything itself.
+    Block,
+    /// That without room around it.
+    Flush,
+}
+
 pub struct Item {
     /// What the search and whoever else leads to.
     pub id: SharedString,
@@ -67,17 +80,12 @@ pub struct Item {
     /// Other words it is found by.
     pub words: &'static str,
     pub draw: Draw,
-    /// It draws all of its room itself, instead of a control at the end of a
-    /// line with the label.
-    pub is_block: bool,
-    pub is_flush: bool,
-    /// One of many that are read as a table.
-    pub is_low: bool,
+    pub form: Form,
     /// Not found by the search: it has nothing to change.
     pub is_silent: bool,
     pub is_dim: bool,
-    /// The hint says what is wrong.
-    pub is_bad: bool,
+    /// What is wrong, in place of the hint.
+    pub trouble: Option<SharedString>,
     pub settings: Vec<Rc<dyn Setting>>,
     /// Going back to the beginning takes more than changing the setting. It is
     /// left alone then when all of them are put back together.
@@ -97,12 +105,10 @@ impl Item {
             hint: SharedString::default(),
             words: "",
             draw: draws(control),
-            is_block: false,
-            is_flush: false,
-            is_low: false,
+            form: Form::Line,
             is_silent: false,
             is_dim: false,
-            is_bad: false,
+            trouble: None,
             settings: Vec::new(),
             undo: None,
         }
@@ -147,7 +153,7 @@ impl Item {
         content: impl FnOnce(&mut Window, &mut App) -> E + 'static,
     ) -> Self {
         Self {
-            is_block: true,
+            form: Form::Block,
             ..Self::row(id, label, content)
         }
     }
@@ -177,13 +183,13 @@ impl Item {
 
     /// A block without room around it.
     pub fn flush(mut self) -> Self {
-        self.is_flush = true;
+        self.form = Form::Flush;
         self
     }
 
     /// A line that takes less room.
     pub fn low(mut self) -> Self {
-        self.is_low = true;
+        self.form = Form::LowLine;
         self
     }
 
@@ -198,13 +204,15 @@ impl Item {
         self
     }
 
-    /// What is wrong, if anything is. It takes the place of the hint.
+    /// What is wrong, if anything is.
     pub fn bad(mut self, why: Option<impl Into<SharedString>>) -> Self {
-        if let Some(why) = why {
-            self.hint = why.into();
-            self.is_bad = true;
-        }
+        self.trouble = why.map(Into::into);
         self
+    }
+
+    /// What stands under the name.
+    pub fn about(&self) -> &SharedString {
+        self.trouble.as_ref().unwrap_or(&self.hint)
     }
 
     pub fn is_changed(&self, now: &Settings, usual: &Settings) -> bool {

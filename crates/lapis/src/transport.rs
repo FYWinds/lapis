@@ -165,24 +165,23 @@ fn jump(by: Duration, back: bool, cx: &App) {
 }
 
 /// Sets how fast podcasts play.
-pub fn set_speed(speed: f32, cx: &App) {
-    let preferences = services(cx).engine.preferences();
-    if (preferences.get().remembered.podcast_speed - speed).abs() > 0.001 {
-        preferences.update(|settings| settings.remembered.podcast_speed = speed);
+pub fn set_speed(speed: f32, cx: &mut App) {
+    let now = services(cx).settings.read(cx).remembered.podcast_speed;
+    if (now - speed).abs() > 0.001 {
+        crate::settings::change(cx, |settings| settings.remembered.podcast_speed = speed);
     }
 }
 
 /// Podcasts go on at the next speed there is.
-pub fn next_speed(cx: &App) {
+pub fn next_speed(cx: &mut App) {
     let speed = services(cx).settings.read(cx).remembered.podcast_speed;
     let faster = SPEEDS.iter().find(|it| **it > speed + 0.001);
     set_speed(*faster.unwrap_or(&SPEEDS[0]), cx);
 }
 
 /// Makes it louder or quieter by some percent.
-pub fn turn_volume(by: i16, cx: &App) {
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| {
+pub fn turn_volume(by: i16, cx: &mut App) {
+    crate::settings::change(cx, |settings| {
         let volume = i16::from(settings.remembered.volume) + by;
         settings.remembered.volume = volume.clamp(0, 100) as u8;
         settings.remembered.muted = false;
@@ -190,10 +189,9 @@ pub fn turn_volume(by: i16, cx: &App) {
 }
 
 /// Shows the lyrics on the desktop or hides them, and says which.
-pub fn toggle_desktop_lyrics(cx: &App) -> &'static str {
-    let preferences = services(cx).engine.preferences();
-    let shown = !preferences.get().desktop_lyrics.shown;
-    preferences.update(|settings| settings.desktop_lyrics.shown = shown);
+pub fn toggle_desktop_lyrics(cx: &mut App) -> &'static str {
+    let shown = !services(cx).settings.read(cx).desktop_lyrics.shown;
+    crate::settings::change(cx, |settings| settings.desktop_lyrics.shown = shown);
     if shown {
         "桌面歌词已打开"
     } else {

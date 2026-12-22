@@ -13,7 +13,7 @@ use lapis_store::settings::{DesktopAlignment, LyricColor, LyricDirection, Second
 use lapis_ui::{ActiveTheme, Icon, IconName, LyricStyle, LyricText, Palette, Segmented, motion};
 
 use super::{
-    DesktopLyrics,
+    DesktopLyrics, change,
     hover::Shown,
     ink::{self, Ground, Ink},
     place::{self, STRIP, Tools},
@@ -306,11 +306,11 @@ impl ToolsView {
                 } else {
                     size.saturating_sub(STEP).max(place::SMALLEST)
                 };
-                desk.read(cx).change(|look| look.size = size, cx);
+                change(cx, |look| look.size = size);
                 self.flash(key, format!("字号 {size}").into(), window, cx);
             }
-            Key::Lock => desk.read(cx).change(|look| look.locked = true, cx),
-            Key::Close => desk.read(cx).change(|look| look.shown = false, cx),
+            Key::Lock => change(cx, |look| look.locked = true),
+            Key::Close => change(cx, |look| look.shown = false),
             Key::Colors | Key::Lines => {}
         }
     }
@@ -459,9 +459,7 @@ impl ToolsView {
                     .size_full()
                     .rounded_full()
                     .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.desk.read(cx).change(|look| look.locked = false, cx);
-                    }))
+                    .on_click(|_, _, cx| change(cx, |look| look.locked = false))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -526,9 +524,7 @@ impl ToolsView {
                     .when(color != chosen, |cell| {
                         cell.hover(move |style| style.bg(hover))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.desk.read(cx).change(|look| look.color = color, cx);
-                    }))
+                    .on_click(move |_, _, cx| change(cx, |look| look.color = color))
                     .child(swatch(color, cover, cx))
                     .child(ink::name(color))
             })
@@ -574,17 +570,14 @@ impl ToolsView {
                 if is_vertical { "靠下" } else { "居右" },
             ),
         ];
-        let desk = self.desk.clone();
-        let second = chooser("second", &SECONDS, second, {
-            let desk = desk.clone();
-            move |second, cx| desk.read(cx).change(|look| look.second_line = second, cx)
+        let second = chooser("second", &SECONDS, second, |second, cx| {
+            change(cx, |look| look.second_line = second);
         });
-        let direction = chooser("direction", &DIRECTIONS, direction, {
-            let desk = desk.clone();
-            move |direction, cx| desk.read(cx).change(|look| look.direction = direction, cx)
+        let direction = chooser("direction", &DIRECTIONS, direction, |direction, cx| {
+            change(cx, |look| look.direction = direction);
         });
         let alignment = chooser("alignment", &alignments, alignment, move |alignment, cx| {
-            desk.read(cx).change(|look| look.alignment = alignment, cx);
+            change(cx, |look| look.alignment = alignment);
         });
         let theme = cx.theme();
         let row = |name: &'static str, control: Segmented| {

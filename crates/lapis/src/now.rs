@@ -369,8 +369,7 @@ fn quality_menu(cx: &App) -> Menu {
             .chosen(quality == chosen)
             .disabled(needs > has)
             .on_select(move |_, cx| {
-                let preferences = services(cx).engine.preferences();
-                preferences.update(|settings| settings.sound.quality = quality);
+                crate::settings::change(cx, |settings| settings.sound.quality = quality);
             });
         menu.item(match needs {
             Membership::Vip if needs > has => item.hint("VIP"),

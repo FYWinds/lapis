@@ -273,8 +273,7 @@ impl Transfers {
 
     fn fold(&mut self, cx: &mut Context<Self>) {
         let folded = !Self::is_folded(cx);
-        let preferences = services(cx).engine.preferences();
-        preferences.update(|settings| settings.remembered.transfers_folded = folded);
+        crate::settings::change(cx, |settings| settings.remembered.transfers_folded = folded);
         self.folded = Some(Instant::now());
         cx.notify();
     }

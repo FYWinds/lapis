@@ -118,6 +118,10 @@ pub struct DesktopLyrics {
     trimming: Task<()>,
 }
 
+fn change(cx: &mut App, change: impl FnOnce(&mut settings::DesktopLyrics)) {
+    crate::settings::change(cx, |settings| change(&mut settings.desktop_lyrics));
+}
+
 impl DesktopLyrics {
     fn new(cx: &mut Context<Self>) -> Self {
         let (playback, lyrics, settings) = {
@@ -181,15 +185,9 @@ impl DesktopLyrics {
         self.look.second_line != SecondLine::None
     }
 
-    fn change(&self, change: impl FnOnce(&mut settings::DesktopLyrics), cx: &App) {
-        let preferences = services(cx).engine.preferences();
-        preferences.update(|settings| change(&mut settings.desktop_lyrics));
-    }
-
     /// Takes the settings over.
     fn apply(&mut self, cx: &mut Context<Self>) {
-        // The latest: what was changed here must not come back as it was.
-        let now = services(cx).engine.preferences().get();
+        let now = services(cx).settings.read(cx).clone();
         let mut look = now.desktop_lyrics.clone();
         if self.hold.is_some() {
             look.size = self.look.size;
@@ -678,7 +676,7 @@ impl DesktopLyrics {
         let place = place::place_of(self.text, is_vertical, self.scale);
         self.places[usize::from(is_vertical)] = Some(place.clone());
         let size = self.look.size;
-        services(cx).engine.preferences().update(|settings| {
+        crate::settings::change(cx, |settings| {
             settings.desktop_lyrics.size = size;
             let remembered = &mut settings.remembered;
             if is_vertical {

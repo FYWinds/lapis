@@ -13,12 +13,7 @@ use lapis_ui::{
     IconName, Menu, MenuItem,
 };
 
-use crate::{
-    artwork, login, navigator,
-    route::Route,
-    services::{self, services},
-    settings,
-};
+use crate::{artwork, login, navigator, route::Route, services::services, settings};
 
 /// What only somebody who is signed in can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,8 +173,5 @@ fn set_appearance(mode: AppearanceMode, cx: &mut App) {
         AppearanceMode::Dark => Theme::Dark,
         AppearanceMode::Light => Theme::Light,
     };
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| settings.appearance.theme = theme);
-    // The menu is drawn again before anybody is told of the change.
-    services::apply_looks(cx);
+    crate::settings::change(cx, |settings| settings.appearance.theme = theme);
 }

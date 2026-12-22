@@ -9,6 +9,7 @@ mod about;
 mod account;
 mod art;
 mod blend;
+mod card;
 mod desktop;
 mod eq_plot;
 mod equalizer;
@@ -19,6 +20,8 @@ mod look;
 mod parts;
 mod player;
 mod privacy;
+mod put_back;
+mod search;
 mod signing;
 mod sound;
 mod storage;
@@ -26,27 +29,26 @@ mod system;
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, Focusable as _, FontWeight,
-    Global, IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription,
-    Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, FontWeight, Global, IntoElement,
+    KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, div,
+    prelude::*, px, with_effect,
 };
-use gpui_base::{Easing, Scrollbar};
-use lapis_store::Settings;
+use gpui_base::Scrollbar;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconButton, IconName,
-    InputState, Overlay, TextField, Toast, component_meta, focus, focus_ring, motion, tipped,
-    toast,
+    InputState, Overlay, TextField, component_meta, focus, focus_ring, motion, tipped,
 };
 
 pub use self::equalizer::name as equalizer_name;
-use self::item::{Group, Item};
+use self::item::Group;
 pub use self::look::home_name;
 pub use self::parts::{change, now};
 pub use self::player::style_name;
+use self::put_back::{reset_all, usual};
+use self::search::Hit;
 use crate::navigator;
 use crate::services::services;
 
@@ -293,14 +295,6 @@ struct Jump {
     _over: Task<()>,
 }
 
-/// What the search has found.
-#[derive(Clone)]
-struct Hit {
-    section: Section,
-    item: SharedString,
-    label: SharedString,
-}
-
 /// Lies over the shell, and shows nothing while it is closed.
 pub struct SettingsLayer {
     is_open: bool,
@@ -434,62 +428,6 @@ impl SettingsLayer {
         cx.notify();
     }
 
-    fn typed(&self, cx: &App) -> SharedString {
-        self.find.read(cx).value()
-    }
-
-    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.typed(cx);
-        // The field tells of its cursor as well.
-        if query == self.query {
-            return;
-        }
-        self.hits = self.found(&query, window, cx);
-        self.query = query;
-        self.active = 0;
-        self.hits_scroll.set_offset(gpui::point(px(0.), px(0.)));
-        cx.notify();
-    }
-
-    fn found(&self, query: &str, window: &mut Window, cx: &mut App) -> Vec<Hit> {
-        let words: Vec<_> = query
-            .split_whitespace()
-            .map(plain)
-            .filter(|word| !word.is_empty())
-            .collect();
-        if words.is_empty() {
-            return Vec::new();
-        }
-        let mut hits = Vec::new();
-        for (section, held) in Section::ALL.iter().zip(&self.contents) {
-            for group in held.content.all_groups(window, cx) {
-                for item in group.items.iter().filter(|item| !item.is_silent) {
-                    if let Some(rank) = rank(&words, *section, &group.title, item) {
-                        hits.push((
-                            rank,
-                            Hit {
-                                section: *section,
-                                item: item.id.clone(),
-                                label: item.label.clone(),
-                            },
-                        ));
-                    }
-                }
-            }
-        }
-        // Stable: equally good ones stay in the order of the sections.
-        hits.sort_by_key(|(rank, _)| *rank);
-        hits.into_iter().map(|(_, hit)| hit).collect()
-    }
-
-    fn take_hit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hit) = self.hits.get(index).cloned() else {
-            return;
-        };
-        self.active = index;
-        self.show(hit.section, Some(hit.item), window, cx);
-    }
-
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if (self.content(self.section)).is_some_and(|content| content.takes_keys(cx)) {
             return;
@@ -530,39 +468,6 @@ impl SettingsLayer {
         });
         self.search(window, cx);
         true
-    }
-
-    /// Puts everything back that `among` lets through, and offers to undo that.
-    /// Returns how many items were changed.
-    fn put_back(
-        &self,
-        among: impl Fn(Section) -> bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<(usize, PutBack)> {
-        let (now, usual) = (parts::now(cx), Settings::default());
-        let mut back = PutBack {
-            before: now.clone(),
-            settings: Vec::new(),
-        };
-        let mut count = 0;
-        for (section, held) in Section::ALL.iter().zip(&self.contents) {
-            if !among(*section) {
-                continue;
-            }
-            for group in held.content.all_groups(window, cx) {
-                for item in group.items {
-                    if item.undo.is_none() && item.is_changed(&now, &usual) {
-                        count += 1;
-                        back.settings.extend(item.settings);
-                    }
-                }
-            }
-        }
-        (count > 0).then(|| {
-            back.take_from(&usual, cx);
-            (count, back)
-        })
     }
 
     fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -694,56 +599,6 @@ impl SettingsLayer {
         row.into_any_element()
     }
 
-    fn hit_row(&self, index: usize, hit: &Hit, query: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let hover = theme.hover;
-        let found = matched(&hit.label, query.trim());
-        let label = match found {
-            None => div().child(hit.label.clone()),
-            Some(found) => div()
-                .flex()
-                .child(hit.label[..found.start].to_owned())
-                .child(
-                    div()
-                        .text_color(theme.text)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(hit.label[found.clone()].to_owned()),
-                )
-                .child(hit.label[found.end..].to_owned()),
-        };
-        div()
-            .id(("settings-hit", index))
-            .px(px(10.))
-            .py(px(7.))
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .rounded(theme.radius_md)
-            .cursor_pointer()
-            .map(|row| {
-                if index == self.active {
-                    row.bg(theme.pressed)
-                } else {
-                    row.hover(move |style| style.bg(hover))
-                }
-            })
-            // The search keeps the keyboard, so that the arrows go on.
-            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                window.prevent_default();
-            })
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.take_hit(index, window, cx);
-            }))
-            .child(label.text_color(theme.text_secondary).whitespace_nowrap())
-            .child(
-                div()
-                    .text_size(theme.text_caption)
-                    .text_color(theme.text_tertiary)
-                    .child(hit.section.name()),
-            )
-            .into_any_element()
-    }
-
     fn head(&self, is_changed: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let section = self.section;
@@ -800,292 +655,20 @@ impl SettingsLayer {
             )
     }
 
-    fn group(
-        &self,
-        index: usize,
-        group: Group,
-        now: &Settings,
-        usual: &Settings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let is_headed = !group.title.is_empty() || group.tools.is_some();
-        let headed = is_headed.then(|| {
-            div()
-                .min_h(px(28.))
-                .mb(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(group.title.clone()),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(theme.text_small)
-                        .text_color(theme.text_tertiary)
-                        .child(group.note.clone()),
-                )
-                .children(group.tools)
-        });
-        let (radius, card) = (theme.radius_lg, theme.ink(0.04));
-        let has_head = group.head.is_some();
-        let items: Vec<_> = group
-            .items
-            .into_iter()
-            .enumerate()
-            .map(|(at, item)| self.item(item, at > 0 || has_head, now, usual, window, cx))
-            .collect();
-        div()
-            .flex_none()
-            .when(index > 0, |group| {
-                group.mt(px(if is_headed { 24. } else { 14. }))
-            })
-            .children(headed)
-            .child(
-                div()
-                    .rounded(radius)
-                    .bg(card)
-                    .overflow_hidden()
-                    .children(group.head)
-                    .children(items),
-            )
-    }
-
-    fn item(
-        &self,
-        item: Item,
-        has_line: bool,
-        now: &Settings,
-        usual: &Settings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let is_changed = item.is_changed(now, usual);
-        let lit = self
-            .jump
-            .as_ref()
-            .filter(|jump| jump.item == item.id)
-            .map(|jump| self.lit(jump, window, cx));
-        let undo = (is_changed && !item.is_block).then(|| self.undo(&item));
-        let holds = window
-            .use_keyed_state(
-                SharedString::from(format!("holds-{}", item.id)),
-                cx,
-                |_, cx| cx.focus_handle(),
-            )
-            .read(cx)
-            .clone();
-        let reveal =
-            (self.tabbed.get() && holds.contains_focused(window, cx)).then(|| self.reveal(cx));
-        let content = (item.draw)(window, cx);
-        let theme = cx.theme();
-        let row = ElementId::from(SharedString::from(format!("setting-{}", item.id)));
-        let content = if item.is_block {
-            div()
-                .when(!item.is_flush, |block| block.p(px(16.)))
-                .child(content)
-                .into_any_element()
-        } else {
-            div()
-                .min_h(px(if item.is_low { 46. } else { 50. }))
-                .px(px(16.))
-                .py(px(if item.is_low { 6. } else { 8. }))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .mr(px(8.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(item.label.clone()),
-                        )
-                        .when(!item.hint.is_empty(), |words| {
-                            words.child(
-                                div()
-                                    .line_height(gpui::relative(1.45))
-                                    .text_size(theme.text_small)
-                                    .text_color(if item.is_bad {
-                                        theme.danger
-                                    } else {
-                                        theme.text_tertiary
-                                    })
-                                    .child(item.hint.clone()),
-                            )
-                        }),
-                )
-                .children(undo)
-                .child(content)
-                .into_any_element()
-        };
-        div()
-            .id(row)
-            .group("setting")
-            .relative()
-            .track_focus(&holds)
-            .children(has_line.then(|| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(16.))
-                    .right(px(16.))
-                    .h(px(1.))
-                    .bg(theme.divider)
-            }))
-            .child(
-                div()
-                    .when(item.is_dim, |content| {
-                        // The keyboard still comes by, but presses nothing.
-                        content.opacity(0.4).capture_key_down(|event, _, cx| {
-                            if !matches!(event.keystroke.key.as_str(), "tab" | "escape") {
-                                cx.stop_propagation();
-                            }
-                        })
-                    })
-                    .child(content)
-                    .when(item.is_dim, |content| {
-                        // Over the controls, so that none of them is pressed. The
-                        // wheel still scrolls the page.
-                        let cover = div().absolute().inset_0();
-                        content.child(cover.block_mouse_except_scroll())
-                    }),
-            )
-            .children(lit)
-            .children(reveal)
-    }
-
-    /// Scrolls until what it lies on can be seen.
-    fn reveal(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const AROUND: f32 = 12.;
-        let (scroll, tabbed, this) = (self.scroll.clone(), self.tabbed.clone(), cx.weak_entity());
-        canvas(
-            move |bounds: Bounds<Pixels>, window, _| {
-                if !tabbed.replace(false) {
-                    return;
-                }
-                let view = scroll.bounds();
-                let above = (view.top() + px(AROUND) - bounds.top()).max(px(0.));
-                let below = (bounds.bottom() + px(AROUND) - view.bottom()).max(px(0.));
-                let by = if above > px(0.) { above } else { -below };
-                if by == px(0.) {
-                    return;
-                }
-                let mut offset = scroll.offset();
-                offset.y = (offset.y + by).clamp(-scroll.max_offset().y, px(0.));
-                scroll.set_offset(offset);
-                window.on_next_frame(move |_, cx| {
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                });
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
-    }
-
-    /// Shows up under the pointer, before the control.
-    fn undo(&self, item: &Item) -> impl IntoElement + use<> {
-        let (settings, undo) = (item.settings.clone(), item.undo.clone());
-        let button = IconButton::new(
-            SharedString::from(format!("undo-{}", item.id)),
-            IconName::Undo,
-        )
-        .size(px(28.))
-        .icon_size(px(14.))
-        .tooltip("恢复默认")
-        .on_click(move |_, window, cx| match &undo {
-            Some(undo) => undo(window, cx),
-            None => parts::change(cx, |now| {
-                let usual = Settings::default();
-                for setting in &settings {
-                    setting.copy(&usual, now);
-                }
-            }),
-        });
-        div()
-            .flex_none()
-            .opacity(0.)
-            .group_hover("setting", |style| style.opacity(1.))
-            .child(button)
-    }
-
-    /// Brings what was looked for into view, and lights it up for a while.
-    fn lit(&self, jump: &Jump, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // It stays for a good half of the time, then it goes faster and faster.
-        const STAYS: f32 = 0.55;
-        let gone = if !jump.is_lit {
-            1.
-        } else if cx.reduce_motion() {
-            0.
-        } else {
-            motion::since(jump.since, LIT, Easing::Linear, window, cx)
-        };
-        let gone = Easing::EaseIn.sample(((gone - STAYS) / (1. - STAYS)).max(0.));
-        let theme = cx.theme();
-        let (scroll, is_there) = (self.scroll.clone(), jump.is_there.clone());
-        let this = cx.weak_entity();
-        div()
-            .absolute()
-            .inset_0()
-            .opacity(1. - gone)
-            .bg(theme.accent_soft)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(3.))
-                    .bg(theme.accent),
-            )
-            .child(
-                canvas(
-                    move |bounds: Bounds<Pixels>, window, _| {
-                        if is_there.replace(true) {
-                            return;
-                        }
-                        let view = scroll.bounds();
-                        let off = bounds.center().y - view.center().y;
-                        let mut offset = scroll.offset();
-                        offset.y = (offset.y - off).clamp(-scroll.max_offset().y, px(0.));
-                        scroll.set_offset(offset);
-                        // What is drawn now is where it was.
-                        window.on_next_frame(move |_, cx| {
-                            let _ = this.update(cx, |_, cx| cx.notify());
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .size_full(),
-            )
-            .into_any_element()
-    }
-
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
         let groups = match self.content(self.section) {
             Some(content) => content.groups(window, cx),
             None => Vec::new(),
         };
-        let (now, usual) = (parts::now(cx), Settings::default());
+        let now = parts::now(cx);
         let is_changed = groups
             .iter()
             .flat_map(|group| &group.items)
-            .any(|item| item.undo.is_none() && item.is_changed(&now, &usual));
+            .any(|item| item.undo.is_none() && item.is_changed(&now, usual()));
         let groups: Vec<_> = groups
             .into_iter()
             .enumerate()
-            .map(|(index, group)| self.group(index, group, &now, &usual, window, cx))
+            .map(|(index, group)| self.group(index, group, &now, window, cx))
             .collect();
         let arrived = self.since.map_or(1., |since| {
             let length = Duration::from_millis(220);
@@ -1123,45 +706,6 @@ impl SettingsLayer {
             .into_any_element();
         (body, is_changed)
     }
-}
-
-/// Settings that were put back to the beginning, and what they were.
-struct PutBack {
-    before: Arc<Settings>,
-    settings: Vec<Rc<dyn item::Setting>>,
-}
-
-impl PutBack {
-    fn take_from(&self, from: &Settings, cx: &App) {
-        parts::change(cx, |settings| {
-            for setting in &self.settings {
-                setting.copy(from, settings);
-            }
-        });
-    }
-
-    fn offer(self, words: String, cx: &mut App) {
-        let undone = Toast::new(words)
-            .icon(IconName::Undo)
-            .action("撤销", move |_, cx| {
-                self.take_from(&self.before.clone(), cx)
-            });
-        toast(cx, undone);
-    }
-}
-
-/// Puts back everything there is to choose in the settings but who somebody is
-/// and where the signing service is.
-fn reset_all(cx: &mut App) {
-    with_layer(cx, |this, window, cx| {
-        let put_back = this.put_back(|it| it != Section::Signing, window, cx);
-        match put_back {
-            Some((count, back)) => back.offer(format!("{count} 项设置已恢复默认"), cx),
-            None => {
-                toast(cx, Toast::new("已经都是默认的"));
-            }
-        }
-    });
 }
 
 impl Render for SettingsLayer {
@@ -1218,89 +762,5 @@ impl Render for SettingsLayer {
         ComponentUse::new(&META)
             .props(|| format!("open={is_open} section={section:?}"))
             .tag(root)
-    }
-}
-
-/// Without what one might type differently.
-fn plain(text: &str) -> String {
-    let left_out = |letter: &char| !letter.is_whitespace() && !matches!(letter, '、' | '，');
-    text.chars()
-        .filter(left_out)
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// How well an item fits what is searched for; less is better.
-fn rank(words: &[String], section: Section, group: &str, item: &Item) -> Option<u8> {
-    let label = plain(&item.label);
-    let rest = plain(&format!(
-        "{} {group} {} {}",
-        section.name(),
-        item.words,
-        item.hint
-    ));
-    let fits = |word: &String| label.contains(word) || rest.contains(word);
-    let first = words.first()?;
-    if !words.iter().all(fits) {
-        return None;
-    }
-    Some(if label.starts_with(first) {
-        0
-    } else if label.contains(first) {
-        1
-    } else if plain(item.words).contains(first) {
-        2
-    } else {
-        3
-    })
-}
-
-/// Where `query` is in `label`, whatever the case.
-fn matched(label: &str, query: &str) -> Option<std::ops::Range<usize>> {
-    if query.is_empty() {
-        return None;
-    }
-    label.char_indices().find_map(|(start, _)| {
-        let mut rest = label[start..].char_indices();
-        for wanted in query.chars() {
-            let (_, letter) = rest.next()?;
-            if !letter.to_lowercase().eq(wanted.to_lowercase()) {
-                return None;
-            }
-        }
-        let end = rest.next().map_or(label.len(), |(at, _)| start + at);
-        Some(start..end)
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn item(label: &'static str, words: &'static str) -> Item {
-        Item::row(label, label, |_, _| div()).words(words)
-    }
-
-    #[test]
-    fn the_name_counts_more_than_what_else_it_is_called() {
-        let rank = |query: &str, item: &Item| {
-            let words: Vec<_> = query.split_whitespace().map(plain).collect();
-            super::rank(&words, Section::Look, "", item)
-        };
-        let theme = item("深色、浅色", "主题 夜间 模式");
-        assert_eq!(rank("深色浅色", &theme), Some(0));
-        assert_eq!(rank("浅色", &theme), Some(1));
-        assert_eq!(rank("夜间", &theme), Some(2));
-        // Every word has to be somewhere, the name of the section included.
-        assert_eq!(rank("外观 夜间", &theme), Some(3));
-        assert_eq!(rank("夜间 字体", &theme), None);
-    }
-
-    #[test]
-    fn what_was_found_is_marked_whatever_its_case() {
-        assert_eq!(matched("Hi-Res 音质", "hi-res"), Some(0..6));
-        assert_eq!(matched("显示桌面歌词", "歌词"), Some(12..18));
-        assert_eq!(matched("主色", "颜色"), None);
-        assert_eq!(matched("主色", ""), None);
     }
 }

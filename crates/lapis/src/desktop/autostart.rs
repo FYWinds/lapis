@@ -116,8 +116,7 @@ pub fn is_turned_off(cx: &App) -> bool {
 }
 
 fn is_wanted(cx: &App) -> bool {
-    let settings = services(cx).engine.preferences().get();
-    settings.system.autostart
+    services(cx).settings.read(cx).system.autostart
 }
 
 /// Has the system do what the setting says.
@@ -184,8 +183,7 @@ async fn learn(has_failed: bool, cx: &mut AsyncApp) {
         });
         let wanted = is_wanted(cx);
         if wanted != is_on && (has_failed || wanted == was_on) {
-            let preferences = services(cx).engine.preferences();
-            preferences.update(|settings| settings.system.autostart = is_on);
+            crate::settings::change(cx, |settings| settings.system.autostart = is_on);
         }
     });
 }

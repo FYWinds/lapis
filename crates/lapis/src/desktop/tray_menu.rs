@@ -196,14 +196,13 @@ impl TrayMenu {
     }
 
     fn choose(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
-        let preferences = services(cx).engine.preferences();
         match item {
             Item::Lyrics => {
                 transport::toggle_desktop_lyrics(cx);
                 return;
             }
             Item::Lock => {
-                preferences.update(|settings| {
+                crate::settings::change(cx, |settings| {
                     settings.desktop_lyrics.locked = !settings.desktop_lyrics.locked;
                 });
                 return;
@@ -443,8 +442,7 @@ impl TrayMenu {
                     .size(px(32.))
                     .icon_size(px(17.))
                     .act(move |_, cx| {
-                        let preferences = services(cx).engine.preferences();
-                        preferences.update(|settings| settings.remembered.muted = !muted);
+                        crate::settings::change(cx, |settings| settings.remembered.muted = !muted);
                         None
                     }),
             )

@@ -90,10 +90,7 @@ pub fn toggle(cx: &mut App) {
 /// Opens the mini player. One that is open changes to this view and comes to
 /// the front.
 pub fn open(view: MiniView, cx: &mut App) {
-    let preferences = services(cx).engine.preferences();
-    if preferences.get().mini_player.view != view {
-        preferences.update(|settings| settings.mini_player.view = view);
-    }
+    crate::settings::change(cx, |settings| settings.mini_player.view = view);
     if cx.try_global::<Desktop>().is_none() {
         return;
     }
@@ -381,8 +378,7 @@ impl Mini {
 
     /// The same, for good.
     fn choose(&mut self, view: MiniView, window: &mut Window, cx: &mut Context<Self>) {
-        let preferences = services(cx).engine.preferences();
-        preferences.update(|settings| settings.mini_player.view = view);
+        crate::settings::change(cx, |settings| settings.mini_player.view = view);
         self.show(view, window, cx);
     }
 

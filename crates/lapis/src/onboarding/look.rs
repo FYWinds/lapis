@@ -155,6 +155,6 @@ fn row(cards: impl IntoIterator<Item = impl IntoElement>) -> Div {
     div().flex_none().flex().gap(px(GAP)).children(cards)
 }
 
-fn set_theme(theme: Theme, cx: &gpui::App) {
+fn set_theme(theme: Theme, cx: &mut gpui::App) {
     change(cx, |settings| settings.appearance.theme = theme);
 }

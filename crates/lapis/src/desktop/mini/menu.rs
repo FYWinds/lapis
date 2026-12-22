@@ -167,8 +167,7 @@ pub fn all(this: &This, cx: &App) -> Menu {
         })
         .hint(if on_top { "开" } else { "关" })
         .on_select(move |_, cx| {
-            let preferences = services(cx).engine.preferences();
-            preferences.update(|settings| settings.mini_player.on_top = !on_top);
+            crate::settings::change(cx, |settings| settings.mini_player.on_top = !on_top);
         });
     let lyrics = MenuItem::new(if lyrics {
         "关闭桌面歌词"
