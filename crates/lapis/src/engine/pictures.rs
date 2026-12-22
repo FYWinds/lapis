@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io,
+    io, iter,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{
@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use blocking::unblock;
+use blocking::{Task, unblock};
 use bytes::{Bytes, BytesMut};
 use lapis_api::Proxy;
 use lapis_model::{Answer, Error, ErrorKind, Result};
@@ -34,8 +34,8 @@ pub type Fetch = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
 /// How wide a picture is asked for, in pixels. Few sizes, so that a list and a
 /// window on another screen can do with what is there already.
 const SIDES: [u32; 5] = [100, 200, 400, 800, 1_200];
-/// Bytes on the disk.
-const LIMIT: u64 = 500_000_000;
+/// Stands for the picture as it was uploaded, however large that is.
+const WHOLE: u32 = u32::MAX;
 /// The time of a file says when it was last used, but not to the second.
 const USED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// No picture is this large, in bytes.
@@ -47,6 +47,15 @@ const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// encryption.
 const DOMAIN: &str = ".music.126.net";
 
+/// What the disk has of a picture.
+pub struct OnDisk {
+    pub file: Bytes,
+    /// The size it is kept in.
+    pub side: u32,
+    /// Whether the network has nothing better for what was asked for.
+    pub is_enough: bool,
+}
+
 /// Loads pictures, and keeps the ones for the interface.
 #[derive(Clone)]
 pub struct Pictures {
@@ -56,8 +65,9 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    /// Keeps files in `dir`, which holds nothing else.
-    pub fn new(dir: PathBuf, proxy: &settings::Proxy) -> io::Result<Self> {
+    /// Keeps files in `dir`, which holds nothing else, and no more than `limit`
+    /// bytes of them.
+    pub fn new(dir: PathBuf, limit: u64, proxy: &settings::Proxy) -> io::Result<Self> {
         let web = Arc::new(Web::new(proxy)?);
         let fetch = {
             let web = web.clone();
@@ -65,16 +75,16 @@ impl Pictures {
         };
         Ok(Self {
             web: Some(web),
-            ..Self::from(fetch, dir)
+            ..Self::from(fetch, dir, limit)
         })
     }
 
     /// The same with pictures that come from somewhere else.
-    pub fn from(fetch: Fetch, dir: PathBuf) -> Self {
+    pub fn from(fetch: Fetch, dir: PathBuf, limit: u64) -> Self {
         Self {
             fetch,
             web: None,
-            shelf: Arc::new(Shelf::new(dir, LIMIT)),
+            shelf: Arc::new(Shelf::new(dir, limit)),
         }
     }
 
@@ -86,38 +96,64 @@ impl Pictures {
     /// The picture at an address, at least so many pixels wide if there is one
     /// as large.
     pub fn get(&self, address: &str, pixels: u32) -> Answer<Bytes> {
-        self.load(sized(address, pixels).into())
+        self.load(address, side(address, pixels))
     }
 
-    /// The same if it is on the disk already.
-    pub fn kept_file(
+    /// The same if it is on the disk already, or else the largest smaller one
+    /// that is and has more than `above` pixels.
+    pub fn on_disk(
         &self,
         address: &str,
         pixels: u32,
-    ) -> impl Future<Output = Option<Bytes>> + Send + use<> {
-        let shelf = self.shelf.clone();
-        let path = shelf.path(&sized(address, pixels));
-        unblock(move || shelf.read(&path))
+        above: u32,
+    ) -> impl Future<Output = Option<OnDisk>> + Send + use<> {
+        let (shelf, address) = (self.shelf.clone(), address.to_owned());
+        unblock(move || {
+            let wanted = side(&address, pixels);
+            let smaller = sides(&address).iter().rev().copied();
+            let smaller = smaller.filter(|side| *side < wanted && *side > above);
+            let (file, side) = shelf.find(&address, enough(&address, wanted).chain(smaller))?;
+            Some(OnDisk {
+                file,
+                side,
+                is_enough: side >= wanted,
+            })
+        })
+    }
+
+    /// The picture in whatever size is on the disk, and as from [`Self::get`]
+    /// when there is none.
+    pub fn any(&self, address: &str, pixels: u32) -> Answer<Bytes> {
+        let kept = self.on_disk(address, pixels, 0);
+        let get = self.get(address, pixels);
+        Box::pin(async move {
+            match kept.await {
+                Some(kept) => Ok(kept.file),
+                None => get.await,
+            }
+        })
     }
 
     /// The picture as it was uploaded, for one that is not shown as a square:
     /// the smaller sizes are.
     pub fn whole(&self, address: &str) -> Answer<Bytes> {
-        self.load(address.into())
+        self.load(address, WHOLE)
     }
 
-    fn load(&self, address: Arc<str>) -> Answer<Bytes> {
+    fn load(&self, address: &str, side: u32) -> Answer<Bytes> {
         let (fetch, shelf) = (self.fetch.clone(), self.shelf.clone());
+        let address = address.to_owned();
         Box::pin(async move {
-            let path = shelf.path(&address);
+            let exact = sized(&address, side);
             let kept = {
-                let (shelf, path) = (shelf.clone(), path.clone());
-                unblock(move || shelf.read(&path)).await
+                let shelf = shelf.clone();
+                unblock(move || shelf.find(&address, enough(&address, side))).await
             };
-            if let Some(kept) = kept {
+            if let Some((kept, _)) = kept {
                 return Ok(kept);
             }
-            let file = fetch(address).await?;
+            let path = shelf.path(&exact);
+            let file = fetch(exact.into()).await?;
             let keep = file.clone();
             // Nobody has to wait for the disk.
             unblock(move || shelf.put(&path, &keep)).detach();
@@ -126,15 +162,27 @@ impl Pictures {
     }
 
     /// What was given for this address and size is no picture.
-    pub fn forget(&self, address: &str, pixels: u32) {
-        let path = self.shelf.path(&sized(address, pixels));
-        unblock(move || fs::remove_file(path)).detach();
+    pub fn forget(&self, address: &str, pixels: u32) -> Task<()> {
+        let path = self.shelf.path(&sized(address, side(address, pixels)));
+        unblock(move || {
+            // It may not have been kept.
+            let _ = fs::remove_file(path);
+        })
     }
 
-    /// How many bytes the kept ones have.
+    /// Bytes on the disk. What is too much is removed now, whether or not
+    /// anybody waits for that.
+    pub fn set_limit(&self, limit: u64) {
+        if self.shelf.limit.swap(limit, Ordering::Relaxed) != limit {
+            let shelf = self.shelf.clone();
+            unblock(move || shelf.fit()).detach();
+        }
+    }
+
+    /// How many bytes the kept ones have, once they are within the limit.
     pub fn kept(&self) -> impl Future<Output = u64> + Send + use<> {
         let shelf = self.shelf.clone();
-        unblock(move || shelf.size())
+        unblock(move || shelf.fit())
     }
 
     /// Removes the kept ones. Gives the bytes that are left.
@@ -142,7 +190,7 @@ impl Pictures {
         let shelf = self.shelf.clone();
         unblock(move || {
             shelf.clear();
-            shelf.size()
+            shelf.fit()
         })
     }
 
@@ -162,14 +210,34 @@ impl Pictures {
     }
 }
 
-/// The address of a picture in the smallest size that will do. The service
-/// makes them on demand.
-fn sized(address: &str, pixels: u32) -> String {
-    if !address.starts_with("http") {
+/// The sizes a picture is asked for in.
+fn sides(address: &str) -> &'static [u32] {
+    if address.starts_with("http") {
+        &SIDES
+    } else {
+        &[WHOLE]
+    }
+}
+
+/// The smallest size that will do, or the largest there is.
+fn side(address: &str, pixels: u32) -> u32 {
+    let sides = sides(address);
+    let enough = sides.iter().copied().find(|&side| side >= pixels);
+    enough.unwrap_or(sides[sides.len() - 1])
+}
+
+/// This size and all larger ones.
+fn enough(address: &str, side: u32) -> impl Iterator<Item = u32> {
+    let larger = sides(address).iter().copied();
+    iter::once(side).chain(larger.filter(move |&other| other > side))
+}
+
+/// The address of a picture in one of its sizes. The service makes them on
+/// demand.
+fn sized(address: &str, side: u32) -> String {
+    if side == WHOLE {
         return address.to_owned();
     }
-    let side = SIDES.into_iter().find(|&side| side >= pixels);
-    let side = side.unwrap_or(SIDES[SIDES.len() - 1]);
     let join = if address.contains('?') { '&' } else { '?' };
     format!("{address}{join}param={side}y{side}")
 }
@@ -179,7 +247,7 @@ fn sized(address: &str, pixels: u32) -> String {
 struct Shelf {
     dir: PathBuf,
     /// Bytes.
-    limit: u64,
+    limit: AtomicU64,
     /// `None` before anybody has looked.
     used: Mutex<Option<u64>>,
 }
@@ -191,7 +259,7 @@ impl Shelf {
     fn new(dir: PathBuf, limit: u64) -> Self {
         Self {
             dir,
-            limit,
+            limit: AtomicU64::new(limit),
             used: Mutex::new(None),
         }
     }
@@ -205,6 +273,11 @@ impl Shelf {
         let content = fs::read(path).ok().filter(|content| !content.is_empty())?;
         let _ = touch(path);
         Some(content.into())
+    }
+
+    /// The first of these sizes that is there, and which that is.
+    fn find(&self, address: &str, mut sides: impl Iterator<Item = u32>) -> Option<(Bytes, u32)> {
+        sides.find_map(|side| Some((self.read(&self.path(&sized(address, side)))?, side)))
     }
 
     fn put(&self, path: &Path, content: &[u8]) {
@@ -223,22 +296,20 @@ impl Shelf {
                 let _ = fs::remove_file(&unfinished);
             })?;
         let mut used = lock(&self.used);
-        let now = match *used {
-            Some(before) => before + content.len() as u64,
-            None => self.files()?.iter().map(|file| file.size).sum(),
+        let now = used.map(|before| before + content.len() as u64);
+        *used = match now {
+            Some(now) if now <= self.limit.load(Ordering::Relaxed) => Some(now),
+            _ => Some(self.make_room()?),
         };
-        *used = Some(if now > self.limit {
-            self.make_room()?
-        } else {
-            now
-        });
         Ok(())
     }
 
-    fn size(&self) -> u64 {
+    /// Brings all of them within the limit. Returns how much is left.
+    fn fit(&self) -> u64 {
+        let mut used = lock(&self.used);
         // There is no directory before there is a picture.
-        let files = self.files().unwrap_or_default();
-        files.iter().map(|file| file.size).sum()
+        *used = self.make_room().ok();
+        used.unwrap_or(0)
     }
 
     fn clear(&self) {
@@ -264,14 +335,19 @@ impl Shelf {
             .collect()
     }
 
-    /// Returns how much is left. That is a good deal less than the limit, so it
-    /// does not happen for every new picture.
+    /// Counts all of them, and removes some if that is too much. Returns how
+    /// much is left. That is a good deal less than the limit then, so it does
+    /// not happen for every new picture.
     fn make_room(&self) -> io::Result<u64> {
+        let limit = self.limit.load(Ordering::Relaxed);
         let mut files = self.files()?;
-        files.sort_unstable_by_key(|file| file.used);
         let mut left = files.iter().map(|file| file.size).sum();
+        if left <= limit {
+            return Ok(left);
+        }
+        files.sort_unstable_by_key(|file| file.used);
         for file in files {
-            if left <= self.limit / 5 * 4 {
+            if left <= limit / 5 * 4 {
                 break;
             }
             // One that is being read stays for now.
@@ -557,20 +633,46 @@ mod tests {
     const MISSING: &str =
         "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone";
 
+    /// A file is written after the answer.
+    fn wait_for_disk(pictures: &Pictures, address: &str, side: u32) {
+        let path = pictures.shelf.path(&sized(address, side));
+        while !path.exists() {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_picture_is_loaded_once_for_sizes_close_to_each_other() -> Outcome {
         let dir = tempfile::tempdir()?;
         let (server, asked) = server(vec![PICTURE])?;
-        let pictures = Pictures::new(dir.path().join("pictures"), &direct())?;
+        let pictures = Pictures::new(dir.path().join("pictures"), u64::MAX, &direct())?;
         let address = format!("{server}/a.jpg");
         assert_eq!(block_on(pictures.get(&address, 128))?, "picture");
         assert_eq!(asked.recv()?, "/a.jpg?param=200y200");
-        // It is written after the answer.
-        let path = pictures.shelf.path(&sized(&address, 128));
-        while !path.exists() {
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_disk(&pictures, &address, 200);
         assert_eq!(block_on(pictures.get(&address, 160))?, "picture");
+        Ok(())
+    }
+
+    #[test]
+    fn a_larger_picture_on_the_disk_is_good_enough() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let (server, asked) = server(vec![PICTURE])?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
+        let address = format!("{server}/a.jpg");
+        block_on(pictures.get(&address, 400))?;
+        assert_eq!(asked.recv()?, "/a.jpg?param=400y400");
+        wait_for_disk(&pictures, &address, 400);
+        // The server is gone by now.
+        assert_eq!(block_on(pictures.get(&address, 90))?, "picture");
+        let kept = |pixels, above| block_on(pictures.on_disk(&address, pixels, above));
+        assert!(kept(90, 0).is_some_and(|kept| kept.is_enough));
+
+        // A smaller one is something to show, but no answer.
+        assert!(kept(800, 0).is_some_and(|kept| !kept.is_enough && kept.side == 400));
+        assert!(kept(800, 400).is_none(), "no better than what is there");
+        assert!(block_on(pictures.get(&address, 800)).is_err());
+        assert_eq!(block_on(pictures.any(&address, 800))?, "picture");
         Ok(())
     }
 
@@ -578,7 +680,7 @@ mod tests {
     fn what_is_no_picture_is_not_kept() -> Outcome {
         let dir = tempfile::tempdir()?;
         let (server, _asked) = server(vec![MISSING, PICTURE])?;
-        let pictures = Pictures::new(dir.path().to_path_buf(), &direct())?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
         let address = format!("{server}/a.jpg");
         let error = block_on(pictures.get(&address, 100)).expect_err("a missing picture");
         assert_eq!(error.kind, ErrorKind::NotFound);
@@ -593,7 +695,7 @@ mod tests {
         const BUSY: &str = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let dir = tempfile::tempdir()?;
         let (server, _asked) = server(vec![HALF, BUSY, PICTURE])?;
-        let pictures = Pictures::new(dir.path().to_path_buf(), &direct())?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
         let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
         let error = get("secret.jpg").expect_err("half a picture");
         assert_eq!(error.kind, ErrorKind::Offline);
@@ -623,7 +725,7 @@ mod tests {
                 held.push(line);
             }
         });
-        let pictures = Pictures::new(dir.path().to_path_buf(), &direct())?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &direct())?;
         let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
         assert_eq!(get("a")?, "picture");
         pictures.reconnect();
@@ -653,7 +755,7 @@ mod tests {
             mode: ProxyMode::Custom,
             ..Default::default()
         };
-        let pictures = Pictures::new(dir.path().to_path_buf(), &half)?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), u64::MAX, &half)?;
         let error = block_on(pictures.get(&server, 100)).expect_err("no proxy");
         assert_eq!(error.kind, ErrorKind::Offline);
         assert!(asked.try_recv().is_err(), "it went without the proxy");
@@ -681,9 +783,31 @@ mod tests {
     }
 
     #[test]
+    fn a_lower_limit_applies_at_once() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let nobody: Fetch = Arc::new(|_| Box::pin(async { Ok(Bytes::new()) }));
+        let pictures = Pictures::from(nobody, dir.path().to_path_buf(), u64::MAX);
+        let day = Duration::from_secs(24 * 60 * 60);
+        let paths = ["a", "b", "c"].map(|name| pictures.shelf.path(name));
+        for (path, age) in paths.iter().zip([1, 3, 2]) {
+            pictures.shelf.try_put(path, &[1; 30])?;
+            let file = File::options().write(true).open(path)?;
+            file.set_modified(SystemTime::now() - day * age)?;
+        }
+        assert_eq!(block_on(pictures.kept()), 90);
+        pictures.set_limit(80);
+        assert_eq!(block_on(pictures.kept()), 60);
+        let there = paths.map(|path| path.exists());
+        assert_eq!(there, [true, false, true]);
+        Ok(())
+    }
+
+    #[test]
     fn a_size_is_added_to_the_address() {
+        let sized = |address, pixels| sized(address, side(address, pixels));
         assert_eq!(sized("http://a/b.jpg", 1), "http://a/b.jpg?param=100y100");
         assert_eq!(sized("http://a/b?c=d", 401), "http://a/b?c=d&param=800y800");
         assert_eq!(sized("http://a/b", 9_000), "http://a/b?param=1200y1200");
+        assert_eq!(sized("made-up:1", 100), "made-up:1");
     }
 }

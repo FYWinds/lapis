@@ -88,7 +88,10 @@ fn unusual() -> Settings {
             at_once: 5,
             lyrics: false,
         },
-        cache: Cache { limit_gb: 0 },
+        cache: Cache {
+            limit_gb: 0,
+            pictures_gb: 5,
+        },
         shortcuts: Shortcuts::default(),
         system: System {
             autostart: true,

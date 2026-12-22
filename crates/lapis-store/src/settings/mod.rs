@@ -459,10 +459,11 @@ choice! {
 }
 
 group! {
-    /// Of the songs that were played.
+    /// What is kept only to be there faster. Zero for no limit.
     Cache {
-        /// Zero for no limit.
+        /// Of the songs that were played.
         limit_gb: u32 = 5;
+        pictures_gb: u32 = 1;
     }
 }
 

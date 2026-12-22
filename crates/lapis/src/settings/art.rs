@@ -115,8 +115,8 @@ pub fn both_windows(width: f32, cx: &App) -> Div {
 /// A picture that fills what it is in, or what stands in for it.
 fn picture(art: &CoverArt, cx: &App) -> AnyElement {
     let (from, to) = match art {
-        CoverArt::Picture(picture) => {
-            return img(picture.clone())
+        CoverArt::Picture { image, .. } => {
+            return img(image.clone())
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element();
@@ -156,7 +156,7 @@ fn blurred(art: &CoverArt, by: f32, cx: &App) -> impl IntoElement + use<> {
 /// The cover of what plays.
 fn playing(cx: &App) -> CoverArt {
     let picture = Now::get(cx).and_then(|now| artwork::held(&now.artwork, cx));
-    picture.map_or(CoverArt::Loading, CoverArt::Picture)
+    picture.unwrap_or_default()
 }
 
 /// The page of the current song, with its cover.
@@ -329,7 +329,7 @@ impl Covers {
             .collect();
         let pictures = artworks.iter().filter_map(|it| artwork::held(it, cx));
         let made_up = (0..).map(CoverArt::Seed);
-        let covers = pictures.map(CoverArt::Picture).chain(made_up);
+        let covers = pictures.chain(made_up);
         Self(covers.take(22).collect())
     }
 

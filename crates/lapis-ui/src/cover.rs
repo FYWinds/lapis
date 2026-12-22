@@ -23,17 +23,21 @@ pub enum CoverArt {
     Sign(IconName),
     /// Decoded, and best as large as it is drawn: nothing smooths it when it
     /// is scaled down.
-    Picture(Arc<RenderImage>),
+    Picture {
+        image: Arc<RenderImage>,
+        /// Tells it from other pictures, and is the same in every size.
+        of: u64,
+    },
 }
 
 impl CoverArt {
-    /// Whether both are the very same picture.
-    pub(crate) fn is(&self, other: &Self) -> bool {
+    /// Whether both show the same, if maybe in another size.
+    pub fn is(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Loading, Self::Loading) => true,
             (Self::Seed(one), Self::Seed(other)) => one == other,
             (Self::Sign(one), Self::Sign(other)) => one == other,
-            (Self::Picture(one), Self::Picture(other)) => Arc::ptr_eq(one, other),
+            (Self::Picture { of: one, .. }, Self::Picture { of: other, .. }) => one == other,
             _ => false,
         }
     }
@@ -122,9 +126,9 @@ impl RenderOnce for Cover {
                     .size((self.size * 0.34).clamp(px(14.), px(56.)))
                     .color(theme.text_tertiary),
             ),
-            CoverArt::Picture(picture) => cover
+            CoverArt::Picture { image, .. } => cover
                 .child(
-                    img(ImageSource::Render(picture))
+                    img(ImageSource::Render(image))
                         .size_full()
                         .rounded_l(radius)
                         .rounded_r(end)

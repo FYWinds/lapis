@@ -133,7 +133,7 @@ fn offline(again: impl Fn(&mut Window, &mut App) + 'static) -> Message {
 pub fn owner(header: PageHeader, user: &UserRef, window: &mut Window, cx: &mut App) -> PageHeader {
     let id = user.id;
     let picture = match artwork::cover(&user.avatar, id.0, px(20.), window, cx) {
-        CoverArt::Picture(picture) => Some(picture.into()),
+        CoverArt::Picture { image, .. } => Some(image.into()),
         _ => None,
     };
     header.owner(user.name.clone(), picture, move |_, _, cx| {

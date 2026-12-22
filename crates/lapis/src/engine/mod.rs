@@ -261,12 +261,13 @@ impl Engine {
         let store = Store::new(database.clone(), dir);
 
         let kept_pictures = dir.join("pictures");
+        let pictures_limit = settings::cache_limit(settings.cache.pictures_gb);
         let backend: Arc<dyn Backend>;
         let connection: Arc<dyn Connection>;
         let pictures = match &source {
             #[cfg(any(test, feature = "devtools"))]
             Source::MadeUp { backend: fake, .. } => {
-                let pictures = Pictures::from(fake.pictures(), kept_pictures);
+                let pictures = Pictures::from(fake.pictures(), kept_pictures, pictures_limit);
                 backend = fake.clone();
                 connection = fake.clone();
                 drop(connection.set_signer(settings::signer(&settings.signing)));
@@ -288,7 +289,7 @@ impl Engine {
                 );
                 backend = api.clone();
                 connection = api;
-                Pictures::new(kept_pictures, &settings.proxy).map_err(failed)?
+                Pictures::new(kept_pictures, pictures_limit, &settings.proxy).map_err(failed)?
             }
         };
         let account = backend.account().await?;
@@ -321,7 +322,7 @@ impl Engine {
             listener: account.as_ref().map(listener),
             cache: Some(CacheConfig {
                 dir: dir.join("audio"),
-                limit: settings::cache_limit(&settings.cache),
+                limit: settings::cache_limit(settings.cache.limit_gb),
             }),
             files: Some(Arc::new(Files {
                 library: local.clone(),

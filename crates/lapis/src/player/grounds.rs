@@ -430,13 +430,10 @@ impl Render for PictureGround {
         let height = geometry.height;
         if let Some(now) = Now::get(cx) {
             let art = artwork::cover(&now.artwork, now.seed, px(height * 1.06), window, cx);
-            let is_new = match (&art, &self.art.0) {
-                (CoverArt::Loading, _) => false,
-                (CoverArt::Seed(one), CoverArt::Seed(other)) => one != other,
-                (CoverArt::Picture(one), CoverArt::Picture(other)) => !Arc::ptr_eq(one, other),
-                _ => true,
-            };
-            if is_new {
+            if self.art.0.is(&art) {
+                // Maybe in a better size, which is nothing new to see.
+                self.art.0 = art;
+            } else if !matches!(art, CoverArt::Loading) {
                 self.art.1 = std::mem::replace(&mut self.art.0, art);
                 self.turned = Some(Instant::now());
             }

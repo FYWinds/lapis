@@ -13,7 +13,7 @@ use lapis_ui::Palette;
 
 use crate::data::artwork;
 
-/// The side of the cover that is asked for.
+/// The side of the cover that is asked for when there is none on the disk.
 const ASKED: u32 = 300;
 
 /// What is made of one cover. All of it takes a while.
@@ -69,7 +69,7 @@ impl<T: Baked> Bakery<T> {
             .map_or(Palette::NEUTRAL, |(_, seed)| Palette::from_seed(*seed));
         let file = of
             .as_ref()
-            .map(|(artwork, _)| artwork::file(artwork, ASKED, cx));
+            .map(|(artwork, _)| artwork::any_file(artwork, ASKED, cx));
         self.of = Some(of);
         let baked = cx.background_spawn(async move {
             let file = match file {

@@ -35,7 +35,7 @@ pub struct Content {
     /// `None` before it was measured, and an error if there is no such disk.
     space: Option<Result<Space, ()>>,
     cached: Option<Cached>,
-    limit: u32,
+    limits: (u32, u32),
     is_clearing: bool,
     /// What was left the last time all of it was removed: a song that plays.
     stayed: Option<u64>,
@@ -64,15 +64,15 @@ impl Content {
             while watch.changed().await && this.update(cx, follow).is_ok() {}
         });
         let watching = cx.observe(&settings, |this, _, cx| {
-            let limit = parts::now(cx).cache.limit_gb;
-            if std::mem::replace(&mut this.limit, limit) != limit {
+            let limits = limits(cx);
+            if std::mem::replace(&mut this.limits, limits) != limits {
                 this.measure(cx);
             }
         });
         Self {
             space: None,
             cached: None,
-            limit: parts::now(cx).cache.limit_gb,
+            limits: limits(cx),
             is_clearing: false,
             stayed: None,
             elsewhere: 0,
@@ -224,6 +224,12 @@ impl Content {
         });
         Some(block.silent())
     }
+}
+
+/// How much the songs in the cache may take, and the pictures.
+fn limits(cx: &App) -> (u32, u32) {
+    let settings = parts::now(cx);
+    (settings.cache.limit_gb, settings.cache.pictures_gb)
 }
 
 fn title(file: &Downloaded) -> SharedString {
@@ -542,17 +548,23 @@ impl Shows for Content {
         )
         .words("lrc 歌词文件");
 
-        let choices = [1, 2, 5, 10, 0].map(|limit| {
+        let choice = |limit: u32| {
             let label = match limit {
                 0 => "不限".to_owned(),
                 limit => format!("{limit} GB"),
             };
             (limit, SelectOption::new(label))
-        });
+        };
         let field = setting!(cache.limit_gb);
-        let most = Item::pick("cache-limit", "最多占用", field, 100., choices)
+        let choices = [1, 2, 5, 10, 0].map(choice);
+        let songs = Item::pick("cache-limit", "歌曲最多占用", field, 100., choices)
             .hint("满了先删最久没听的")
-            .words("缓存 上限 大小");
+            .words("缓存 上限 大小 音乐");
+        let field = setting!(cache.pictures_gb);
+        let choices = [1, 2, 5, 0].map(choice);
+        let pictures = Item::pick("pictures-limit", "图片最多占用", field, 100., choices)
+            .hint("满了先删最久没看的")
+            .words("缓存 上限 大小 封面 头像");
         let (is_clearing, stayed) = (self.is_clearing, self.stayed);
         let this = cx.weak_entity();
         let clean = Item::row("clear-cache", "清理缓存", move |_, cx| {
@@ -599,7 +611,7 @@ impl Shows for Content {
                 .item(subfolders)
                 .item(at_once)
                 .item(lyrics),
-            Group::titled("缓存").item(most).item(clean),
+            Group::titled("缓存").item(songs).item(pictures).item(clean),
         ]
     }
 }

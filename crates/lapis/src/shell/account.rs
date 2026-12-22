@@ -82,7 +82,7 @@ pub fn membership(level: Membership) -> Option<Badge> {
 pub fn avatar(user: &UserRef, size: f32, window: &mut Window, cx: &mut App) -> Avatar {
     let avatar = Avatar::new(px(size)).name(user.name.clone());
     match artwork::cover(&user.avatar, user.id.0, px(size), window, cx) {
-        CoverArt::Picture(picture) => avatar.image(picture),
+        CoverArt::Picture { image, .. } => avatar.image(image),
         _ => avatar,
     }
 }
