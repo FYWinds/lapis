@@ -277,7 +277,7 @@ impl Tour {
         };
         let stone = cx.background_spawn(async { stone::load() });
         let pictures = cx.background_spawn(async { Pictures::draw() });
-        let mut changed = services(cx).engine.watch_local();
+        let mut changed = services(cx).engine.local().watch();
         cx.on_release(|this, cx| this.let_go(cx)).detach();
         Self {
             again,

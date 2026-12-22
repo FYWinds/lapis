@@ -38,9 +38,7 @@ use lapis_files::{
     DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
     UPLOADS_SCHEMA, Uploads, UploadsConfig,
 };
-use lapis_model::{
-    Account, Answer, Backend, Error, ErrorKind, FileId, LyricSheet, Result, Song, UserId,
-};
+use lapis_model::{Account, Backend, Error, ErrorKind, FileId, Result, Song, UserId};
 use lapis_player::{
     CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
 };
@@ -166,8 +164,6 @@ pub struct Engine {
     downloads: Arc<Downloads>,
     local: Arc<Library>,
     backend: Arc<dyn Backend>,
-    /// What only the service itself has. Nobody else holds on to it.
-    api: Option<Arc<Api>>,
     connection: Arc<dyn Connection>,
     pictures: Arc<Pictures>,
     account: Mutex<Option<Account>>,
@@ -266,14 +262,14 @@ impl Engine {
         let kept_pictures = dir.join("pictures");
         let backend: Arc<dyn Backend>;
         let connection: Arc<dyn Connection>;
-        let (api, pictures) = match &source {
+        let pictures = match &source {
             #[cfg(any(test, feature = "devtools"))]
             Source::MadeUp { backend: fake, .. } => {
                 let pictures = Pictures::from(fake.pictures(), kept_pictures);
                 backend = fake.clone();
                 connection = fake.clone();
                 drop(connection.set_signer(settings::signer(&settings.signing)));
-                (None, pictures)
+                pictures
             }
             _ => {
                 let api = Arc::new(
@@ -289,10 +285,9 @@ impl Engine {
                     })
                     .map_err(failed)?,
                 );
-                let pictures = Pictures::new(kept_pictures, &settings.proxy).map_err(failed)?;
                 backend = api.clone();
-                connection = api.clone();
-                (Some(api), pictures)
+                connection = api;
+                Pictures::new(kept_pictures, &settings.proxy).map_err(failed)?
             }
         };
         let account = backend.account().await?;
@@ -346,7 +341,6 @@ impl Engine {
             downloads,
             local,
             backend,
-            api,
             connection,
             pictures: Arc::new(pictures),
             profile,
@@ -458,29 +452,10 @@ impl Engine {
         self.local.state().songs.get(song).map(|local| local.song())
     }
 
-    /// The cover of a song in the music library of this machine.
-    pub fn local_cover(&self, song: FileId) -> Answer<Option<Vec<u8>>> {
-        self.local.cover(song)
-    }
-
-    /// The lyrics that lie beside a song on this machine.
-    pub fn local_lyrics(&self, song: FileId) -> Answer<Option<LyricSheet>> {
-        self.local.lyrics(song)
-    }
-
     /// The records of who is signed in now. Not to be kept: it stays with that
     /// account.
     pub fn profile(&self) -> Profile {
         lock(&self.profile).clone()
-    }
-
-    /// Tells of changes to the music library of this machine.
-    pub fn watch_local(&self) -> Watch {
-        self.local.watch()
-    }
-
-    pub fn watch_settings(&self) -> Watch {
-        self.preferences().watch()
     }
 
     fn open_uploads(&self, account: UserId) {

@@ -74,7 +74,7 @@ impl ProxyServer {
     }
 
     /// In the form everybody understands who makes connections.
-    fn url(&self) -> String {
+    pub fn url(&self) -> String {
         let scheme = match self.protocol {
             ProxyProtocol::Http => "http",
             ProxyProtocol::Socks5 => "socks5h",

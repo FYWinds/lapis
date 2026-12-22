@@ -609,3 +609,56 @@ impl Playback {
         }
     }
 }
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{App, TestAppContext};
+    use lapis_fixtures::Scene as Situation;
+
+    use super::*;
+    use crate::made_up::{self, until};
+
+    fn play(track: Track, cx: &mut TestAppContext) {
+        let source = Source {
+            origin: Origin::Other,
+            name: "list".into(),
+            scene: Scene::Elsewhere,
+        };
+        let track = Candidate {
+            track,
+            play: None,
+            podcast: None,
+        };
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        playback.update(cx, |playback, cx| {
+            playback.play_list(vec![track], Some(0), source, cx);
+        });
+    }
+
+    #[gpui::test]
+    fn details_of_one_kind_do_not_outlast_a_track_of_another(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        let song = |cx: &App| playback.read(cx).song().map(|song| song.id);
+        let (first, second) = (SongId(100_001), SongId(100_002));
+
+        play(Track::Song(first), cx);
+        until(cx, "the first song", |cx| song(cx) == Some(first));
+
+        world.backend.set_scene(Situation::Offline);
+        let episode = Track::Episode(EpisodeId(1));
+        play(episode, cx);
+        until(cx, "an episode", |cx| {
+            playback.read(cx).track() == Some(episode)
+        });
+        assert_eq!(cx.read(song), None);
+        until(cx, "that it is lost", |cx| {
+            playback.read(cx).has_lost_episode()
+        });
+
+        world.backend.set_scene(Situation::Usual);
+        play(Track::Song(second), cx);
+        until(cx, "the second song", |cx| song(cx) == Some(second));
+        assert!(!cx.read(|cx| playback.read(cx).has_lost_episode()));
+    }
+}

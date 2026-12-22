@@ -97,6 +97,10 @@ impl Default for Upkeep {
 
 /// What the service has beside its content.
 pub trait Connection: Send + Sync {
+    /// Another way out from the next request on. What is under way goes on as it
+    /// began. Fails when the system has no TLS to give.
+    fn set_proxy(&self, proxy: Proxy) -> io::Result<()>;
+
     /// Whether the music service can be reached through a proxy, without using
     /// it for anything else. Says nothing about the user.
     fn try_proxy(&self, proxy: Proxy) -> Answer<()>;
@@ -155,13 +159,6 @@ impl Api {
         })
     }
 
-    /// Another way out from the next request on. What is under way goes on as it
-    /// began. Fails when the system has no TLS to give.
-    pub fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
-        let _runtime = self.runtime().enter();
-        self.client.set_proxy(proxy)
-    }
-
     /// How it goes with telling the service what was played.
     pub fn reports_status(&self) -> ReportsStatus {
         self.client.reports_status()
@@ -194,6 +191,11 @@ impl Api {
 }
 
 impl Connection for Api {
+    fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
+        let _runtime = self.runtime().enter();
+        self.client.set_proxy(proxy)
+    }
+
     fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
         self.run(async move |client: Arc<Client>| client.try_proxy(proxy).await)
     }

@@ -171,7 +171,7 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     match artwork {
         Artwork::Remote(address) => engine.pictures().get(address, pixels),
         Artwork::File(id) => {
-            let cover = engine.local_cover(*id);
+            let cover = engine.local().cover(*id);
             Box::pin(async move {
                 let cover = cover.await?;
                 cover
