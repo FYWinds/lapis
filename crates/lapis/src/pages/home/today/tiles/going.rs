@@ -16,6 +16,7 @@ use crate::pages::home::going::Left;
 use crate::pages::part::Stand;
 use crate::shell::account;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 use crate::things::episodes;
 
 /// How far something was heard, around the button that goes on with it.
@@ -29,7 +30,7 @@ fn ring(
     cx: &App,
 ) -> AnyElement {
     let (icon, tip) = match playing {
-        Some(true) => (IconName::PauseFilled, "暂停"),
+        Some(true) => (IconName::PauseFilled, common::pause()),
         _ => (IconName::PlayFilled, tip),
     };
     let text = cx.theme().text;
@@ -179,8 +180,8 @@ pub(super) fn resume(period: Period, frame: &Frame, window: &mut Window, cx: &mu
         return pending(Shape::Rows, frame);
     };
     let Some(first) = all.first() else {
-        let head = Head::new("继续听", to);
-        let text = "没有放到一半的";
+        let head = Head::new(text::resume(), to);
+        let text = text::resume_none();
         return drawn(quiet(head, IconName::History, text, None, frame, cx), None);
     };
     let playing = all.iter().find_map(|left| left.playing(cx));
@@ -191,7 +192,7 @@ pub(super) fn resume(period: Period, frame: &Frame, window: &mut Window, cx: &mu
             first.part,
             32.,
             first.playing(cx),
-            "接着听",
+            text::go_on(),
             move |cx| left.toggle(cx),
             cx,
         );
@@ -200,7 +201,7 @@ pub(super) fn resume(period: Period, frame: &Frame, window: &mut Window, cx: &mu
             open: to,
             name: first.title(),
             to: None,
-            about: format!("接着听 · {}", first.short()).into(),
+            about: format!("{} · {}", text::go_on(), first.short()).into(),
             lit: false,
             buttons: vec![button],
         };
@@ -214,20 +215,20 @@ pub(super) fn resume(period: Period, frame: &Frame, window: &mut Window, cx: &mu
             cover: artwork::cover(&artwork, seed, go_cover(frame), window, cx),
             title: left.title(),
             note: if is_away {
-                "没有下载".into()
+                text::not_downloaded().into()
             } else {
                 left.note(cx).into()
             },
             part: left.part,
             playing: left.playing(cx),
-            tip: "接着听",
+            tip: text::go_on(),
             is_away,
             act: Rc::new(move |cx| left.toggle(cx)),
         };
         go.draw(at, frame, cx)
     });
     let rows: Vec<_> = rows.collect();
-    let head = Head::new("继续听", to).playing(playing);
+    let head = Head::new(text::resume(), to).playing(playing);
     let body = inside()
         .child(head.draw(frame, cx))
         .child(go_list(rows, frame));
@@ -244,15 +245,15 @@ pub(super) fn podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
         Stand::There(page, _) => page.items.into_iter().map(Arc::new).collect(),
         Stand::Coming => return pending(Shape::Rows, frame),
         Stand::Failed(retry) => {
-            return failed(Head::new("播客更新", to), retry, frame, cx);
+            return failed(Head::new(text::podcast_updates(), to), retry, frame, cx);
         }
     };
     if news.is_empty() {
         return suggested_podcasts(frame, window, cx);
     }
-    let group = episodes::Group::new(news, episodes::mixed("播客更新"));
-    let first = format!("{} 新一期", group.episodes[0].podcast.title);
-    some_episodes("播客更新", first, &group, frame, window, cx)
+    let group = episodes::Group::new(news, episodes::mixed(text::podcast_updates()));
+    let first = text::new_episode(&group.episodes[0].podcast.title);
+    some_episodes(text::podcast_updates(), first, &group, frame, window, cx)
 }
 
 fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
@@ -261,19 +262,19 @@ fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn
     let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));
     match Stand::of(&asked, cx) {
         Stand::Coming => return pending(Shape::Rows, frame),
-        Stand::Failed(retry) => return failed(Head::new("播客", to), retry, frame, cx),
+        Stand::Failed(retry) => return failed(Head::new(text::podcasts(), to), retry, frame, cx),
         Stand::There(..) => {}
     }
     let picks = frame.data.read(cx).picks(cx);
     if picks.is_empty() {
-        let head = Head::new("播客", to);
-        let text = "订阅的播客有了新一期，会在这里";
+        let head = Head::new(text::podcasts(), to);
+        let text = text::podcasts_none();
         return drawn(quiet(head, IconName::Podcast, text, None, frame, cx), None);
     }
     let picks = picks.iter().cloned().map(Arc::new);
-    let group = episodes::Group::new(picks, episodes::mixed("推荐的播客"));
+    let group = episodes::Group::new(picks, episodes::mixed(text::podcast_picks()));
     let first = group.episodes[0].podcast.title.to_string();
-    some_episodes("播客", first, &group, frame, window, cx)
+    some_episodes(text::podcasts(), first, &group, frame, window, cx)
 }
 
 /// `about` is what a small one says of the first.
@@ -294,7 +295,7 @@ fn some_episodes(
             0.,
             32.,
             episodes::playing(first.id, cx),
-            "播放",
+            common::play(),
             move |cx| pressed.play(0, cx),
             cx,
         );
@@ -320,7 +321,7 @@ fn some_episodes(
                 note: episodes::of_podcast(episode).into(),
                 part: 0.,
                 playing: episodes::playing(episode.id, cx),
-                tip: "播放",
+                tip: common::play(),
                 is_away: false,
                 act: Rc::new(move |cx| pressed.play(at, cx)),
             };

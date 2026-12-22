@@ -26,6 +26,7 @@ use crate::pages::part::{Stand, again};
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 use crate::things::song_marks;
 use crate::things::{self, Kind, Summary, Thing};
 
@@ -177,7 +178,7 @@ fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) 
     let mut songs = Vec::new();
     if let Some(whole) = &whole {
         let count = whole.entries.len();
-        facts = format!("{} 首", thousands(count));
+        facts = common::songs(thousands(count));
         let known = services(cx).songs.clone();
         if count <= SUMMED {
             let ids: Vec<SongId> = whole.entries.iter().map(|entry| entry.song).collect();
@@ -214,11 +215,15 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
             return Stand::There(Vec::new(), None);
         }
         let sum = songs.iter().map(|song| song.duration).sum();
-        let facts = format!("{} 首 · {}", thousands(songs.len()), length(sum));
+        let facts = format!(
+            "{} · {}",
+            common::songs(thousands(songs.len())),
+            length(sum)
+        );
         let all = vec![Choice {
-            title: "没有网络，听下载好的".into(),
-            why: "这些歌都在这台电脑上".into(),
-            from: "下载好的歌".into(),
+            title: text::offline().into(),
+            why: text::offline_why().into(),
+            from: common::downloads().into(),
             route: Route::Downloads,
             play: Play::Group(group),
             songs,
@@ -251,7 +256,7 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
         lists.extend(cards.map(|card| Offer {
             id: card.id,
             title: card.title.clone(),
-            why: Some("按你平常听的挑的".into()),
+            why: Some(text::playlist_pick_why().into()),
             from: None,
             artwork: card.artwork.clone(),
         }));
@@ -266,8 +271,8 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
         };
         lists.push(Offer {
             id: chart.id,
-            title: "先听听大家在听什么".into(),
-            why: Some("多听几首、点几颗红心，之后这里会按你的口味换".into()),
+            title: text::popular().into(),
+            why: Some(text::popular_why().into()),
             from: Some(chart.title),
             artwork: chart.artwork,
         });
@@ -281,11 +286,12 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
 /// When playing stops by itself, as a time of the day.
 fn stops(cx: &App) -> Option<String> {
     match services(cx).playback.read(cx).snapshot().timer? {
-        Timer::TrackEnd => Some("播完这首停".to_owned()),
+        Timer::TrackEnd => Some(text::stops_after_song().to_owned()),
         Timer::At(at) => {
             let rest = at.saturating_duration_since(Instant::now());
             let then = days::now().checked_add(rest).ok()?.time();
-            Some(format!("{:02}:{:02} 停", then.hour(), then.minute()))
+            let time = format_args!("{:02}:{:02}", then.hour(), then.minute());
+            Some(text::stops_at(time))
         }
     }
 }
@@ -295,19 +301,20 @@ fn sleep_menu(cx: &App) -> Menu {
     let menu = SLEEPS.into_iter().fold(Menu::new(), |menu, minutes| {
         let time = Duration::from_secs(minutes * 60);
         menu.item(
-            MenuItem::new(format!("{minutes} 分钟后停"))
+            MenuItem::new(text::stop_in(minutes))
                 .chosen(false)
                 .on_select(move |_, cx| services(cx).engine.player().stop_in(time)),
         )
     });
     let menu = menu.item(
-        MenuItem::new("播完这首停")
+        MenuItem::new(text::stop_after_song())
             .chosen(timer == Some(Timer::TrackEnd))
             .on_select(|_, cx| services(cx).engine.player().stop_after_track()),
     );
     match timer {
         Some(_) => menu.separator().item(
-            MenuItem::new("不停").on_select(|_, cx| services(cx).engine.player().cancel_timer()),
+            MenuItem::new(text::stop_never())
+                .on_select(|_, cx| services(cx).engine.player().cancel_timer()),
         ),
         None => menu,
     }
@@ -414,12 +421,12 @@ impl Today {
             }
             Stand::Coming => return (pending(body, &sizes, cx), None),
             Stand::There(..) => {
-                Message::new(IconName::WifiOff, "没有网络").text("下载过的歌会在这里")
+                Message::new(IconName::WifiOff, common::no_network()).text(text::no_network_hint())
             }
-            Stand::Failed(retry) => Message::new(IconName::CircleAlert, "推荐没能加载出来")
-                .text("其他格子还能用")
+            Stand::Failed(retry) => Message::new(IconName::CircleAlert, text::not_loaded())
+                .text(text::not_loaded_hint())
                 .action(
-                    Button::new("retry-today", "重试")
+                    Button::new("retry-today", common::retry())
                         .icon(IconName::RotateCw)
                         .on_click(move |_, _, cx| retry(cx)),
                 ),
@@ -472,9 +479,9 @@ impl Today {
         let (icon, say) = (
             self.period.icon(),
             if playing.is_some() {
-                "正在放"
+                text::now_playing()
             } else {
-                "现在听"
+                text::listen_now()
             },
         );
         let above = div()
@@ -523,13 +530,13 @@ impl Today {
             )
             .child(div().flex_none().child(choice.facts.clone()));
         let (sign, label) = match playing {
-            Some(true) => (IconName::PauseFilled, "暂停"),
-            Some(false) => (IconName::PlayFilled, "继续"),
-            None => (IconName::PlayFilled, "播放"),
+            Some(true) => (IconName::PauseFilled, common::pause()),
+            Some(false) => (IconName::PlayFilled, common::resume()),
+            None => (IconName::PlayFilled, common::play()),
         };
         let play = choice.play.clone();
         let other = (count > 1).then(|| {
-            Button::new("today-other", "换一个")
+            Button::new("today-other", text::another())
                 .icon(IconName::RefreshCw)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.turn(Turning::Words, |this, _| this.shown += 1, cx);
@@ -540,7 +547,7 @@ impl Today {
         let timer = self.period.is_night().then(|| {
             let button = IconButton::new("today-timer-button", IconName::Timer)
                 .icon_size(px(17.))
-                .tooltip("定时停止")
+                .tooltip(text::sleep())
                 .when(is_set, |button| button.color(accent));
             DropdownMenu::new("today-timer", button, |_, cx| sleep_menu(cx))
         });
@@ -737,7 +744,7 @@ impl Today {
             let target = if is_front || leaves {
                 target.into_any_element()
             } else {
-                let tip = format!("从《{}》开始", song.title);
+                let tip = text::from_song(&song.title);
                 tipped(("today-tip", id.0), tip, target).into_any_element()
             };
             let menu = move |_: &mut Window, cx: &mut App| match &play {

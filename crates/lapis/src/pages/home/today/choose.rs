@@ -16,6 +16,7 @@ use super::tiles::KINDS;
 use crate::data::artwork;
 use crate::pages::home::data::HomeData;
 use crate::services::services;
+use crate::text::{common, home_today as text};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -89,8 +90,8 @@ impl Choose {
                         .bg(theme.ink(0.08))
                         .child(Icon::new(icon).size(px(17.)).color(theme.text_secondary))
                         .into_any_element(),
-                    title: title.into(),
-                    hint: hint.into(),
+                    title: title().into(),
+                    hint: hint().into(),
                     leads: match tile {
                         HomeTile::TopChart => Err(Step::Charts),
                         HomeTile::Playlist(_) => Err(Step::Playlists),
@@ -109,7 +110,7 @@ impl Choose {
                     picture: cover(&playlist.artwork, playlist.id.0, cx),
                     title: playlist.title.clone().into(),
                     hint: match playlist.song_count {
-                        Some(count) => format!("{} 首", thousands(count as usize)).into(),
+                        Some(count) => common::songs(thousands(count as usize)).into(),
                         None => "".into(),
                     },
                     leads: Ok(HomeTile::Playlist(playlist.id)),
@@ -203,7 +204,7 @@ impl Render for Choose {
                 .when(is_same_kind, |row| {
                     row.child(Icon::new(IconName::Check).size(px(15.)).color(accent))
                 })
-                .when(is_there, |row| row.child(Badge::new("互换")))
+                .when(is_there, |row| row.child(Badge::new(text::trade())))
                 .when(leads.is_err(), |row| {
                     let sign = Icon::new(IconName::ChevronRight).size(px(15.));
                     row.child(sign.color(tertiary))
@@ -212,9 +213,9 @@ impl Render for Choose {
         let rows: Vec<_> = rows.collect();
         let back = (self.step != Step::Kinds).then(|| {
             let title = if self.step == Step::Charts {
-                "哪个榜"
+                text::choose_chart()
             } else {
-                "哪个歌单"
+                text::choose_playlist()
             };
             div()
                 .id("back")
@@ -243,7 +244,7 @@ impl Render for Choose {
             .child(div().mx(px(-8.)).flex().flex_wrap().children(rows));
         let this = cx.entity();
         Dialog::new("choose-tile", self.is_open)
-            .title("这一格放什么")
+            .title(text::choose())
             .width(px(560.))
             .child(body)
             .on_close(move |_: &mut Window, cx: &mut App| {

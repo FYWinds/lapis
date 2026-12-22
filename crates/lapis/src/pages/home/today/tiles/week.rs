@@ -14,10 +14,11 @@ use crate::data::days;
 use crate::pages::home::data::DAYS;
 use crate::services::services;
 use crate::shell::route::Route;
+use crate::text::home_today as text;
 use crate::things::song_rows::Group;
 
 pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
-    let head = Head::new("近 7 天", Some(Route::Recent));
+    let head = Head::new(text::week(), Some(Route::Recent));
     let data = frame.data.read(cx);
     let Some(past) = &data.past else {
         return pending(Shape::Rows, frame);
@@ -25,7 +26,7 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let (before, now) = past.days.split_at(DAYS - 7);
     let (sum, sum_before): (Duration, Duration) = (now.iter().sum(), before.iter().sum());
     if sum < Duration::from_secs(60) {
-        let text = "这几天还没听歌";
+        let text = text::week_none();
         return drawn(quiet(head, IconName::Chart, text, None, frame, cx), None);
     }
     let most = now.iter().max().copied().unwrap_or_default();
@@ -48,21 +49,21 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         .text_size(theme.text_small)
         .text_color(theme.text_secondary)
         .when(minutes >= 60, |total| {
-            total.child(number(minutes / 60)).child("小时")
+            total.child(number(minutes / 60)).child(text::week_hours())
         })
         .when(minutes % 60 > 0 || minutes < 60, |total| {
-            total.child(number(minutes % 60)).child("分")
+            total
+                .child(number(minutes % 60))
+                .child(text::week_minutes())
         });
     let change = {
-        let (more, by) = if sum >= sum_before {
-            ("多", sum - sum_before)
-        } else {
-            ("少", sum_before - sum)
-        };
+        let by = sum.abs_diff(sum_before);
         if by < Duration::from_secs(60) {
-            "和前 7 天一样多".to_owned()
+            text::week_same().to_owned()
+        } else if sum > sum_before {
+            text::week_more(length(by))
         } else {
-            format!("比前 7 天{more} {}", length(by))
+            text::week_less(length(by))
         }
     };
     let today = days::now().date().weekday().to_monday_zero_offset() as usize;
@@ -77,9 +78,9 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         let is_today = at == 6;
         let day = days::WEEKDAYS[(today + 1 + at) % 7];
         let tip = if is_today {
-            format!("今天 {}", length(*time))
+            text::week_today(length(*time))
         } else {
-            format!("周{day} {}", length(*time))
+            text::week_day(day, length(*time))
         };
         let part = time.as_secs_f32() / most.as_secs_f32().max(1.);
         let (ink, over) = if is_today {
@@ -100,7 +101,11 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
                 .text_size(px(10.))
                 .line_height(relative(1.2))
                 .text_color(theme.text_tertiary)
-                .child(if is_today { "今" } else { day })
+                .child(if is_today {
+                    text::week_today_short()
+                } else {
+                    day
+                })
         });
         let column = div()
             .group("bar")
@@ -160,7 +165,7 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             let (songs, times): (Vec<Arc<Song>>, Vec<u32>) = songs.unzip();
             let source = Source {
                 origin: Origin::Other,
-                name: "近 7 天听得最多".into(),
+                name: text::week_most().into(),
                 scene: Scene::Elsewhere,
             };
             let upper = div()
@@ -175,7 +180,7 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             let group = Group::new(songs, source);
             let playing = group.playing(cx);
             let head = head.playing(playing).draw(frame, cx);
-            let edit = |at: usize, row: SongRow| row.end(format!("{} 次", times[at]));
+            let edit = |at: usize, row: SongRow| row.end(text::times(times[at]));
             let rows =
                 (!group.picks.is_empty()).then(|| rows(&group, frame, 112., edit, window, cx));
             let body = inside().child(head).child(upper).children(rows);

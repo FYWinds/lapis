@@ -35,6 +35,7 @@ use crate::playing::now::Now;
 use crate::playing::roaming;
 use crate::services::services;
 use crate::shell::{account, navigator};
+use crate::text::{common, home_today as text};
 
 /// How long tiles take to where they go.
 const GLIDE: Duration = Duration::from_millis(300);
@@ -65,10 +66,10 @@ impl Period {
 
     fn hello(self) -> &'static str {
         match self {
-            Self::Morning => "早上好",
-            Self::Day => "下午好",
-            Self::Evening => "晚上好",
-            Self::Night => "夜深了",
+            Self::Morning => text::morning(),
+            Self::Day => text::day(),
+            Self::Evening => text::evening(),
+            Self::Night => text::night(),
         }
     }
 
@@ -387,10 +388,10 @@ impl Today {
         set(tile)(self, cx);
         let name = tiles::sign(Tile::Own(tile), self.data.read(cx), cx).1;
         let this = cx.entity().downgrade();
-        let said = Toast::new(format!("已换成「{name}」")).icon(IconName::Check);
+        let said = Toast::new(text::replaced(name)).icon(IconName::Check);
         toast(
             cx,
-            said.action("撤销", move |_, cx| {
+            said.action(common::undo(), move |_, cx| {
                 let _ = this.update(cx, |this, cx| set(was)(this, cx));
             }),
         );
@@ -408,10 +409,10 @@ impl Today {
         };
         set(Layout::default().tiles)(self, cx);
         let this = cx.entity().downgrade();
-        let said = Toast::new("已恢复默认的格子").icon(IconName::Undo);
+        let said = Toast::new(text::arrange_reset()).icon(IconName::Undo);
         toast(
             cx,
-            said.action("撤销", move |_, cx| {
+            said.action(common::undo(), move |_, cx| {
                 let _ = this.update(cx, |this, cx| set(before)(this, cx));
             }),
         );
@@ -435,7 +436,7 @@ impl Today {
         let mut menu = Menu::new();
         if let Some(route) = route {
             menu = menu.item(
-                MenuItem::new("打开")
+                MenuItem::new(common::open())
                     .icon(IconName::ArrowRight)
                     .on_select(move |_, cx| navigator::go(route, cx)),
             );
@@ -449,14 +450,14 @@ impl Today {
         let (choose, edit) = (today.clone(), today.clone());
         menu.separator()
             .item(
-                MenuItem::new("换成别的")
+                MenuItem::new(text::replace())
                     .icon(IconName::SquarePen)
                     .on_select(move |_, cx| {
                         choose.update(cx, |today, cx| today.choose(slot, cx));
                     }),
             )
             .item(
-                MenuItem::new("整理格子")
+                MenuItem::new(text::arrange())
                     .icon(IconName::LayoutGrid)
                     .on_select(move |_, cx| edit.update(cx, |today, cx| today.edit(true, cx))),
             )
@@ -498,11 +499,11 @@ impl Today {
         let library = services(cx).library.read(cx);
         let name = library.user().map(|account| account.user.name.clone());
         let (title, note): (SharedString, SharedString) = if self.is_editing {
-            ("整理格子".into(), "拖到另一格上互换，点一下换内容".into())
+            (text::arrange().into(), text::arrange_hint().into())
         } else {
             let hello = self.period.hello();
             let hello = match name {
-                Some(name) => format!("{hello}，{name}"),
+                Some(name) => text::hello_to(hello, name),
                 None => hello.to_owned(),
             };
             let today = days::now().date();
@@ -537,19 +538,19 @@ impl Today {
             );
         if self.is_editing {
             let reset = is_changed.then(|| {
-                Button::new("grid-reset", "恢复默认")
+                Button::new("grid-reset", common::reset())
                     .variant(ButtonVariant::Ghost)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.reset(cx)))
             });
             return line.children(reset).child(
-                Button::new("grid-done", "完成")
+                Button::new("grid-done", text::arrange_done())
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
             );
         }
         let edit = (!is_fixed).then(|| {
-            Button::new("grid-edit", "整理")
+            Button::new("grid-edit", text::arrange_short())
                 .icon(IconName::LayoutGrid)
                 .variant(ButtonVariant::Ghost)
                 .small()

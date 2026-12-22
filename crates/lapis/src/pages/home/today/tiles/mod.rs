@@ -24,6 +24,7 @@ use crate::pages::home::data::HomeData;
 use crate::pages::part::Stand;
 use crate::services::services;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 
 use self::parts::{Head, Shape, failed, inside, pending, quiet, sub};
 
@@ -41,61 +42,58 @@ pub enum Tile {
     Kept(AlbumId),
 }
 
+type Text = fn() -> &'static str;
+
 /// The kinds one can choose from, what each is called and what is said of it.
-pub const KINDS: [(HomeTile, IconName, &str, &str); 9] = [
+pub const KINDS: [(HomeTile, IconName, Text, Text); 9] = [
     (
         HomeTile::Daily,
         IconName::CalendarDays,
-        "每日推荐",
-        "每天 30 首",
+        common::daily,
+        text::daily_hint,
     ),
     (
         HomeTile::Roam,
         IconName::Radio,
-        "私人漫游",
-        "一首接一首，不合适就跳过",
+        common::roaming,
+        text::roaming_hint,
     ),
     (
         HomeTile::Resume,
         IconName::History,
-        "继续听",
-        "没放完的专辑、歌单和播客",
+        text::resume,
+        text::resume_hint,
     ),
     (
         HomeTile::TopChart,
         IconName::Trophy,
-        "榜单第一名",
-        "谁升到了第一",
+        text::top_chart,
+        text::top_chart_hint,
     ),
     (
         HomeTile::NewReleases,
         IconName::Disc,
-        "今天发行",
-        "今天出的新专辑",
+        text::new_today,
+        text::new_today_hint,
     ),
-    (
-        HomeTile::Week,
-        IconName::Chart,
-        "近 7 天",
-        "听了多久，哪天听得最多",
-    ),
+    (HomeTile::Week, IconName::Chart, text::week, text::week_hint),
     (
         HomeTile::Podcasts,
         IconName::Podcast,
-        "播客更新",
-        "订阅的播客出的新一期",
+        text::podcast_updates,
+        text::podcast_updates_hint,
     ),
     (
         HomeTile::Playlist(PlaylistId(0)),
         IconName::ListMusic,
-        "一个歌单",
-        "把常听的歌单放在这里",
+        text::one_playlist,
+        text::one_playlist_hint,
     ),
     (
         HomeTile::Local,
         IconName::HardDrive,
-        "本地音乐",
-        "这台电脑上的歌",
+        common::local_music,
+        text::local_hint,
     ),
 ];
 
@@ -108,19 +106,21 @@ pub fn sign(tile: Tile, data: &HomeData, cx: &App) -> (IconName, SharedString) {
     match tile {
         Tile::Own(HomeTile::Playlist(id)) => {
             let title = playlist_title(id, data, cx);
-            (IconName::ListMusic, named(title, "歌单"))
+            (IconName::ListMusic, named(title, common::playlist()))
         }
         Tile::Own(HomeTile::Chart(id)) => {
             let title = playlist_title(id, data, cx);
-            (IconName::Trophy, named(title, "榜单"))
+            (IconName::Trophy, named(title, common::chart()))
         }
         Tile::Own(tile) => {
             let kind = KINDS.iter().find(|kind| kind.0 == tile);
-            kind.map_or((IconName::Disc, "".into()), |kind| (kind.1, kind.2.into()))
+            kind.map_or((IconName::Disc, "".into()), |kind| {
+                (kind.1, (kind.2)().into())
+            })
         }
-        Tile::SignIn => (IconName::CircleUser, "登录".into()),
-        Tile::Downloads => (IconName::Download, "下载好的歌".into()),
-        Tile::Kept(_) => (IconName::Disc, "专辑".into()),
+        Tile::SignIn => (IconName::CircleUser, common::sign_in().into()),
+        Tile::Downloads => (IconName::Download, common::downloads().into()),
+        Tile::Kept(_) => (IconName::Disc, common::album().into()),
     }
 }
 
@@ -198,14 +198,14 @@ pub fn draw(tile: Tile, period: Period, frame: &Frame, window: &mut Window, cx: 
         Tile::Own(HomeTile::NewReleases) => songs::releases(frame, window, cx),
         Tile::Own(HomeTile::TopChart) => {
             let charts = frame.data.update(cx, |data, cx| data.charts(cx));
-            let head = Head::new("榜单第一名", Some(Route::Charts));
+            let head = Head::new(text::top_chart(), Some(Route::Charts));
             match Stand::of(&charts, cx) {
                 Stand::Coming => pending(Shape::Songs, frame),
                 Stand::Failed(retry) => failed(head, retry, frame, cx),
                 Stand::There(..) => match top_chart(frame.data.read(cx), cx) {
                     Some(id) => songs::chart(id, frame, window, cx),
                     None => {
-                        let text = "现在没有榜单";
+                        let text = text::top_chart_none();
                         let icon = IconName::Trophy;
                         drawn(quiet(head, icon, text, None, frame, cx), None)
                     }
@@ -227,19 +227,18 @@ pub fn draw(tile: Tile, period: Period, frame: &Frame, window: &mut Window, cx: 
 }
 
 fn sign_in(cx: &App) -> Drawn {
-    let words = "每日推荐、私人漫游、没放完的专辑和播客";
     let body = inside()
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .line_height(relative(1.4))
-                .child("登录后，这里会变成你的"),
+                .child(text::signed_out()),
         )
-        .child(sub(cx).mt(px(4.)).child(words))
+        .child(sub(cx).mt(px(4.)).child(text::signed_out_hint()))
         .child(div().flex_1())
         .child(
             div().flex().child(
-                Button::new("home-login", "登录")
+                Button::new("home-login", common::sign_in())
                     .small()
                     .variant(ButtonVariant::Secondary)
                     .on_click(|_, _, cx| login::open(cx)),

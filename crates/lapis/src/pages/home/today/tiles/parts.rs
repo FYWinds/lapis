@@ -18,6 +18,7 @@ use crate::pages::home::item::Play;
 use crate::pages::part::Retry;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 use crate::things::song_marks;
 use crate::things::song_rows::Group;
 
@@ -150,7 +151,7 @@ impl RenderOnce for More {
         let button = IconButton::new("more-button", IconName::Ellipsis)
             .size(px(28.))
             .icon_size(px(15.))
-            .tooltip("更多");
+            .tooltip(common::more());
         div()
             .when(!is_open, |more| {
                 more.invisible().group_hover(GROUP, |style| style.visible())
@@ -513,7 +514,7 @@ pub(super) fn quiet(
 ) -> AnyElement {
     let theme = cx.theme();
     let retry = retry.map(|retry| {
-        Button::new("tile-retry", "重试")
+        Button::new("tile-retry", common::retry())
             .small()
             .on_click(move |_, _, cx| retry(cx))
     });
@@ -543,11 +544,14 @@ pub(super) fn quiet(
 pub(super) fn failed(head: Head, retry: Retry, frame: &Frame, cx: &App) -> Drawn {
     if frame.offline {
         let icon = IconName::WifiOff;
-        return drawn(quiet(head, icon, "连上网才有", None, frame, cx), None);
+        return drawn(
+            quiet(head, icon, text::needs_network(), None, frame, cx),
+            None,
+        );
     }
     let icon = IconName::CircleAlert;
     drawn(
-        quiet(head, icon, "没能加载出来", Some(retry), frame, cx),
+        quiet(head, icon, common::not_loaded(), Some(retry), frame, cx),
         None,
     )
 }

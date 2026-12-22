@@ -38,7 +38,7 @@ use crate::shell::navigator::{Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, ListSpec, Moves};
 use crate::things::song_actions;
-use crate::{dialogs, words};
+use crate::{dialogs, text, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
 
@@ -138,7 +138,7 @@ impl DailyPage {
             row.reason(reason.ok().flatten().map(Into::into)).choice(
                 "dislike",
                 IconName::ThumbsDown,
-                "不喜欢，换一首",
+                text::daily::exchange(),
                 None,
                 move |_, cx| {
                     page.update(cx, |page, cx| page.choose_reason(song, cx))
@@ -155,7 +155,7 @@ impl DailyPage {
                 .update(cx, |page, cx| page.choose_reason(song, cx))
                 .ok()?;
             Some(
-                MenuItem::new("不喜欢，换一首")
+                MenuItem::new(text::daily::exchange())
                     .icon(IconName::ThumbsDown)
                     .submenu(menu),
             )
@@ -195,19 +195,19 @@ impl DailyPage {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(Some(new)) => {
-                    let said = format!("换成了《{}》", new.song.title);
+                    let said = text::daily::exchange_done(&new.song.title);
                     this.exchange(&old, new.clone(), cx);
                     let said = Toast::new(said).icon(IconName::RefreshCw);
                     this.offer_undo(said, old, Some(new), reason, cx);
                 }
                 Ok(None) => {
-                    let said = format!("拿掉了《{}》", old.song.title);
+                    let said = text::daily::exchange_removed(&old.song.title);
                     this.take_out(old.song.id, cx);
                     let said = Toast::new(said).icon(IconName::ThumbsDown);
                     this.offer_undo(said, old, None, reason, cx);
                 }
                 Err(error) => {
-                    toast(cx, words::failed("没能换一首", &error));
+                    toast(cx, words::failed(text::daily::exchange_failed(), &error));
                 }
             });
         })
@@ -239,13 +239,13 @@ impl DailyPage {
                         });
                     }
                     Err(error) => {
-                        toast(cx, words::failed("没能撤销", &error));
+                        toast(cx, words::failed(text::common::not_undone(), &error));
                     }
                 });
             })
             .detach();
         };
-        toast(cx, said.action("撤销", back));
+        toast(cx, said.action(text::common::undo(), back));
     }
 
     /// One song takes the place of another here, in what is kept of today, and
@@ -302,7 +302,7 @@ impl DailyPage {
     // What the header offers.
 
     fn name(&self) -> String {
-        format!("{}的推荐", days::date(self.day))
+        text::daily::playlist_name(days::date(self.day))
     }
 
     /// The playlist they were saved to today.
@@ -324,9 +324,13 @@ impl DailyPage {
     fn menu(this: &Entity<Self>, cx: &App) -> Menu {
         let (pick, all, keep) = (this.clone(), this.clone(), this.clone());
         Menu::new()
-            .item(arrangement::pin_item(Pin::Daily, "每日推荐".into(), cx))
+            .item(arrangement::pin_item(
+                Pin::Daily,
+                text::common::daily().into(),
+                cx,
+            ))
             .item(
-                MenuItem::new("多选")
+                MenuItem::new(text::common::select_many())
                     .icon(IconName::ListChecks)
                     .on_select(move |_, cx| {
                         let page = pick.clone();
@@ -334,7 +338,7 @@ impl DailyPage {
                     }),
             )
             .item(
-                MenuItem::new("下载全部")
+                MenuItem::new(text::daily::download_all())
                     .icon(IconName::Download)
                     .on_select(move |_, cx| {
                         let songs = all.read(cx).songs.iter();
@@ -346,12 +350,15 @@ impl DailyPage {
                     }),
             )
             .item(
-                account::needs_account(MenuItem::new("加到已有的歌单").icon(IconName::ListEnd), cx)
-                    .on_select(move |_, cx| {
-                        let songs = keep.read(cx).songs.iter();
-                        let songs = songs.map(|daily| daily.song.id).collect();
-                        dialogs::collect(songs, cx);
-                    }),
+                account::needs_account(
+                    MenuItem::new(text::daily::add_to_playlist()).icon(IconName::ListEnd),
+                    cx,
+                )
+                .on_select(move |_, cx| {
+                    let songs = keep.read(cx).songs.iter();
+                    let songs = songs.map(|daily| daily.song.id).collect();
+                    dialogs::collect(songs, cx);
+                }),
             )
     }
 
@@ -395,10 +402,9 @@ impl DailyPage {
             .text_size(theme.text_emphasis)
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_secondary)
-            .child(format!(
-                "{} 月，{}",
+            .child(text::daily::month(
                 self.day.month(),
-                days::weekday(self.day)
+                days::weekday(self.day),
             ));
         let title = div()
             .relative()
@@ -406,7 +412,7 @@ impl DailyPage {
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
             .child(self.scroll.title_marker())
-            .child("每日推荐");
+            .child(text::common::daily());
         let words = div()
             .flex_1()
             .min_w_0()
@@ -422,8 +428,8 @@ impl DailyPage {
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .child(format!(
-                    "{} 首 · {}",
-                    self.songs.len(),
+                    "{} · {}",
+                    text::common::songs(self.songs.len()),
                     format::length(length)
                 ));
             words.child(facts).child(self.actions(narrow, cx))
@@ -463,8 +469,8 @@ impl DailyPage {
 
     fn actions(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (save, mark) = match self.saved(cx) {
-            Some(_) => ("已存成歌单", IconName::Check),
-            None => ("存成歌单", IconName::ListPlus),
+            Some(_) => (text::daily::save_done(), IconName::Check),
+            None => (text::daily::save(), IconName::ListPlus),
         };
         let this = cx.entity();
         let pick = (!narrow).then(|| {
@@ -487,7 +493,7 @@ impl DailyPage {
             .children(pick)
             .child(DropdownMenu::new(
                 "more",
-                IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+                IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
                 move |_, cx| Self::menu(&this, cx),
             ))
     }
@@ -495,7 +501,7 @@ impl DailyPage {
     /// In place of the list.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(common::signed_out("每天三十首，按你听过的歌来挑").block());
+            return Some(common::signed_out(text::daily::signed_out()).block());
         }
         let load = self.daily.read(cx).load();
         let daily = self.daily.clone();
@@ -504,10 +510,10 @@ impl DailyPage {
         };
         if load.value().is_some_and(Vec::is_empty) {
             return Some(
-                Message::new(IconName::CalendarDays, "今天的推荐还没有来")
-                    .text("过一会儿再看，或者先随便听听")
+                Message::new(IconName::CalendarDays, text::daily::not_yet())
+                    .text(text::daily::not_yet_hint())
                     .action(
-                        Button::new("roam", "去私人漫游")
+                        Button::new("roam", text::daily::go_roaming())
                             .icon(IconName::Radio)
                             .variant(ButtonVariant::Primary)
                             .on_click(|_, _, cx| navigator::go(Route::Roam, cx)),
@@ -543,7 +549,12 @@ impl Page for DailyPage {
         let this = this.read(cx);
         let songs = this.listing.songs().filter(|_| !this.songs.is_empty());
         let cover = CoverArt::default();
-        Some(listing::headline("每日推荐", cover, songs.cloned(), cx))
+        Some(listing::headline(
+            text::common::daily(),
+            cover,
+            songs.cloned(),
+            cx,
+        ))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
