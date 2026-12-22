@@ -205,6 +205,25 @@ fn the_kind_of_roaming_changes_behind_the_current_song() {
 }
 
 #[test]
+fn an_answer_that_comes_while_something_else_is_asked_counts_for_nothing() {
+    let rig = Rig::roaming();
+    rig.until_next_is(2);
+    rig.player.next();
+    rig.until_next_is(3);
+    let mut core = rig.player.shared.core();
+    rig.answer(picks(4..=6));
+    // Time for it to come as far as it can.
+    thread::sleep(Duration::from_millis(100));
+    core.start_roam(vec![SongId(8)]);
+    drop(core);
+    rig.backend.0.until("the question", |shop| {
+        shop.calls.contains(&Call::Roam(vec![8]))
+    });
+    rig.answer(picks(7..=9));
+    rig.until_next_is(7);
+}
+
+#[test]
 fn another_kind_of_roaming_is_another_try() {
     let rig = Rig::with_songs(1..=9);
     rig.answer(picks(1..=3));

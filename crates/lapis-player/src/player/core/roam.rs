@@ -29,18 +29,17 @@ impl Core {
 
     pub(super) fn ask_for_songs(&mut self) {
         let like = self.queue.roam().like();
-        if self.asking.as_ref().is_some_and(|(asked, _)| asked == like) {
+        if self.jobs.contains_key(&Errand::Songs) && self.asked_like == like {
             return;
         }
         // An answer to another question is of no use any more.
         let (like, backend) = (like.to_vec(), self.fetcher.backend.clone());
-        let asked = like.clone();
+        self.asked_like.clone_from(&like);
         let work = async move { backend.roam(like).await };
-        self.asking = Some((asked, self.spawn(work, Self::restocked)));
+        self.later(Errand::Songs, work, Self::restocked);
     }
 
     fn restocked(&mut self, answer: Result<Picks>) {
-        self.asking = None;
         let (picks, error) = self.take_in(answer);
         let now = self.clock.wall();
         let was_roaming = self.queue.is_roaming();
@@ -207,14 +206,13 @@ impl Core {
         };
         let backend = self.fetcher.backend.clone();
         let work = async move { backend.heartbeat(seed.song).await };
-        self.heartbeat = Some(self.spawn(work, move |core, answer| {
-            core.heartbeat = None;
+        self.later(Errand::Heartbeat, work, move |core, answer| {
             let (picks, error) = core.take_in(answer);
             if core.queue().finish_heartbeat(seed, picks) == Heartbeat::Failed {
                 core.set_back(SetbackKind::Heartbeat, error.unwrap_or_else(nothing));
             }
             core.plan();
-        }));
+        });
         true
     }
 
