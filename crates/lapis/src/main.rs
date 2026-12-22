@@ -190,6 +190,7 @@ fn source() -> Source {
     }
     let dir = std::env::var_os("LAPIS_DEV_DIR").map(std::path::PathBuf::from);
     let backend = Arc::<fixtures::FakeBackend>::default();
+    fixtures::set_past(true);
     // For what is only seen before anything was kept.
     if let Ok(scene) = std::env::var("LAPIS_DEV_SCENE")
         && let Some((scene, ..)) = fixtures::Scene::ALL.iter().find(|it| it.1 == scene)
@@ -311,6 +312,50 @@ fn offer_choices(source: &Source, cx: &mut App) {
     lapis_devtools::offer(
         cx,
         Choice {
+            id: "home",
+            title: "首页的样子",
+            note: "改的是设置里的那一项",
+            options: vec![("covers", "封面"), ("today", "今天"), ("shelves", "货架")],
+            current: Box::new(|cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let home = services::services(cx).settings.read(cx).appearance.home;
+                HOMES.iter().position(|it| *it == home).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| settings.appearance.home = HOMES[index]);
+                }
+            }),
+        },
+    );
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "hour",
+            title: "现在几点",
+            note: "首页的问候和推荐跟着它变，回到首页时才换",
+            options: vec![
+                ("clock", "看钟"),
+                ("8", "8:40"),
+                ("14", "14:40"),
+                ("21", "21:40"),
+                ("1", "1:40"),
+            ],
+            current: Box::new(|_| {
+                let hour = days::HOUR.load(std::sync::atomic::Ordering::Relaxed);
+                HOURS.iter().position(|it| *it == hour).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, _| {
+                days::HOUR.store(HOURS[index], std::sync::atomic::Ordering::Relaxed);
+            }),
+        },
+    );
+    lapis_devtools::offer(
+        cx,
+        Choice {
             id: "play-next",
             title: "下一首播放",
             note: "改的是设置里的那一项，设置页还没做",
@@ -332,6 +377,15 @@ fn offer_choices(source: &Source, cx: &mut App) {
         },
     );
 }
+
+#[cfg(feature = "devtools")]
+const HOMES: [lapis_store::settings::Home; 3] = {
+    use lapis_store::settings::Home;
+    [Home::Cover, Home::Today, Home::Shelves]
+};
+
+#[cfg(feature = "devtools")]
+const HOURS: [i32; 5] = [i32::MAX, 8, 14, 21, 1];
 
 /// What a script that works the window wants to know about it.
 #[cfg(feature = "devtools")]

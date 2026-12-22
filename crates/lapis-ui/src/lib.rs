@@ -100,6 +100,7 @@ pub use experiments::{ActiveExperiments, ExperimentsExt};
 pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
+pub use floating::is_open as menu_is_open;
 pub use floating::{
     FloatLayer, FloatRegion, TipAnchor, close as close_menu, open_menu, refresh_menu,
 };

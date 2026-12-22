@@ -1,0 +1,849 @@
+//! The home page about today: one large tile that says what to listen to now,
+//! and seven others that play right there. What stands in each is the user's
+//! choice, and where; how the places lie is not.
+
+mod choose;
+mod hero;
+mod places;
+mod tiles;
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext as _, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
+};
+use lapis_model::{DislikeReason, HomeKind, SongId};
+use lapis_store::{HomeTile, Layout};
+use lapis_ui::{
+    ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, ProgressLine,
+    Toast, metrics, motion, page_width, refresh_menu, toast,
+};
+
+use self::choose::Choose;
+use self::hero::Pile;
+use self::places::{Form, Places};
+use self::tiles::{Frame, Tile};
+use super::data::HomeData;
+use super::item;
+use crate::asked::Asked;
+use crate::now::Now;
+use crate::playback::Turned;
+use crate::services::services;
+use crate::{account, arrangement, days, dialogs, navigator, roaming};
+
+/// How long tiles take to where they go.
+const GLIDE: Duration = Duration::from_millis(300);
+/// How long something takes to go before something else comes, and that.
+const GO: Duration = Duration::from_millis(120);
+const COME: Duration = Duration::from_millis(360);
+/// Farther than this it is carried, and not pressed.
+const CARRY: f32 = 5.;
+
+/// Which part of the day it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    Morning,
+    Day,
+    Evening,
+    Night,
+}
+
+impl Period {
+    fn now() -> Self {
+        match days::now().hour() {
+            5..11 => Self::Morning,
+            11..18 => Self::Day,
+            18..23 => Self::Evening,
+            _ => Self::Night,
+        }
+    }
+
+    fn hello(self) -> &'static str {
+        match self {
+            Self::Morning => "早上好",
+            Self::Day => "下午好",
+            Self::Evening => "晚上好",
+            Self::Night => "夜深了",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Morning => IconName::Sunrise,
+            Self::Day => IconName::Sun,
+            Self::Evening => IconName::Moon,
+            Self::Night => IconName::Star,
+        }
+    }
+
+    fn is_night(self) -> bool {
+        self == Self::Night
+    }
+
+    /// When people rather listen to somebody talk.
+    fn is_quiet(self) -> bool {
+        matches!(self, Self::Morning | Self::Night)
+    }
+}
+
+/// What gives way to something else in its place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Turning {
+    /// What is said in the large tile.
+    Words,
+    All,
+    Tile(usize),
+}
+
+struct Turn {
+    since: Instant,
+    /// The old one is gone.
+    is_new: bool,
+    _then: Task<()>,
+}
+
+/// What glides when the places change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Piece {
+    Hero,
+    Tile(Tile),
+}
+
+/// A tile in the hand.
+struct Held {
+    slot: usize,
+    from: Point<Pixels>,
+    now: Point<Pixels>,
+    is_carried: bool,
+    /// The one it is over.
+    over: Option<usize>,
+}
+
+pub struct Today {
+    data: Entity<HomeData>,
+    period: Period,
+    /// Which of the things to listen to now the large tile shows, counted on.
+    shown: usize,
+    /// The one of them that plays.
+    playing: Option<usize>,
+    pile: Pile,
+    /// The cover under the pointer.
+    over: Option<SongId>,
+    release: usize,
+    is_editing: bool,
+    held: Option<Held>,
+    /// It was carried, and this click is only the end of that.
+    was_carried: bool,
+    form: Option<Form>,
+    seen: HashMap<Piece, Point<Pixels>>,
+    before: Option<(HashMap<Piece, Point<Pixels>>, Instant)>,
+    turns: HashMap<Turning, Turn>,
+    area: Rc<Cell<Bounds<Pixels>>>,
+    reasons: Option<(SongId, Entity<Asked<Vec<DislikeReason>>>)>,
+    _keys: Subscription,
+}
+
+impl Today {
+    pub fn new(data: Entity<HomeData>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&data, |_, _, cx| cx.notify()).detach();
+        let (playback, network, songs, library, arrangement) = {
+            let services = services(cx);
+            (
+                services.playback.clone(),
+                services.network.clone(),
+                services.songs.clone(),
+                services.library.clone(),
+                services.arrangement.clone(),
+            )
+        };
+        cx.observe(&playback, |_, _, cx| {
+            roaming::know(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
+        cx.observe(&network, |_, _, cx| cx.notify()).detach();
+        cx.observe(&songs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        cx.observe(&arrangement, |_, _, cx| cx.notify()).detach();
+        // Escape stops arranging before it does anything else.
+        let this = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            let key = &event.keystroke;
+            if key.key != "escape"
+                || key.modifiers.modified()
+                || crate::song_list::is_elsewhere(window)
+            {
+                return;
+            }
+            let stopped = this.update(cx, |this, cx| {
+                let was = this.is_editing;
+                this.edit(false, cx);
+                was
+            });
+            if stopped.unwrap_or(false) {
+                cx.stop_propagation();
+            }
+        });
+        roaming::prepare(cx);
+        roaming::know(cx);
+        Self {
+            data,
+            period: Period::now(),
+            shown: 0,
+            playing: None,
+            pile: Pile::default(),
+            over: None,
+            release: 0,
+            is_editing: false,
+            held: None,
+            was_carried: false,
+            form: None,
+            seen: HashMap::new(),
+            before: None,
+            turns: HashMap::new(),
+            area: Rc::default(),
+            reasons: None,
+            _keys: keys,
+        }
+    }
+
+    /// Somebody comes back to the page: it may be another part of the day.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.edit(false, cx);
+        let now = Period::now();
+        if self.period != now {
+            (self.period, self.shown) = (now, 0);
+            // The service has something else in front at another time.
+            let today = self
+                .data
+                .update(cx, |data, cx| data.section(HomeKind::Today, cx));
+            today.update(cx, |today, cx| today.again(cx));
+        }
+        cx.notify();
+    }
+
+    /// What can be wrong with the song it roams at.
+    fn reasons(
+        &mut self,
+        song: SongId,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asked<Vec<DislikeReason>>> {
+        if let Some((known, reasons)) = &self.reasons
+            && *known == song
+        {
+            return reasons.clone();
+        }
+        let reasons = roaming::dislike_reasons(song, cx);
+        cx.observe(&reasons, |_, _, cx| {
+            cx.defer(|cx| navigator::in_window(cx, refresh_menu));
+        })
+        .detach();
+        self.reasons = Some((song, reasons.clone()));
+        reasons
+    }
+
+    /// Has the old one go, changes it, and has the new one come.
+    fn turn(
+        &mut self,
+        which: Turning,
+        change: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let then = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(motion::paced(GO)).await;
+            let _ = this.update(cx, |this, cx| {
+                change(this, cx);
+                if let Some(turn) = this.turns.get_mut(&which) {
+                    (turn.is_new, turn.since) = (true, Instant::now());
+                }
+                cx.notify();
+            });
+            cx.background_executor().timer(motion::paced(COME)).await;
+            let _ = this.update(cx, |this, _| {
+                if let Some(turn) = this.turns.remove(&which) {
+                    turn._then.detach();
+                }
+            });
+        });
+        self.turns.insert(
+            which,
+            Turn {
+                since: Instant::now(),
+                is_new: false,
+                _then: then,
+            },
+        );
+        cx.notify();
+    }
+
+    /// How much of something is seen, and how far below its place.
+    fn turning(&self, which: Turning, window: &mut Window, cx: &App) -> (f32, f32) {
+        match self.turns.get(&which) {
+            None => (1., 0.),
+            Some(turn) if turn.is_new => {
+                let come = motion::since(turn.since, COME, motion::EMPHASIZED_OUT, window, cx);
+                (come, 6. * (1. - come))
+            }
+            Some(turn) => {
+                let gone = motion::since(turn.since, GO, gpui_base::Easing::Linear, window, cx);
+                (1. - gone, 0.)
+            }
+        }
+    }
+
+    fn next_release(&mut self, slot: usize, cx: &mut Context<Self>) {
+        self.turn(Turning::Tile(slot), |this, _| this.release += 1, cx);
+    }
+
+    // The user's own arrangement.
+
+    fn is_fixed(cx: &App) -> bool {
+        !account::is_signed_in(cx) || services(cx).network.read(cx).is_offline()
+    }
+
+    /// What stands in the seven places.
+    fn tiles(&self, cx: &App) -> [Tile; 7] {
+        let own = services(cx).arrangement.read(cx).layout().tiles;
+        if !account::is_signed_in(cx) && !services(cx).network.read(cx).is_offline() {
+            let cards = self.data.read(cx).cards(cx);
+            let list = |at: usize, other: HomeTile| {
+                // The large tile has the first three.
+                let card = cards.get(at + 3);
+                Tile::Own(card.map_or(other, |card| HomeTile::Playlist(card.id)))
+            };
+            return [
+                Tile::Own(HomeTile::TopChart),
+                list(0, HomeTile::Local),
+                Tile::Own(HomeTile::NewReleases),
+                Tile::SignIn,
+                Tile::Own(HomeTile::Podcasts),
+                list(1, HomeTile::Week),
+                list(2, HomeTile::Resume),
+            ];
+        }
+        if !services(cx).network.read(cx).is_offline() {
+            return own.map(Tile::Own);
+        }
+        // What needs the network lends its place to what is here.
+        let mut albums: Vec<_> = Vec::new();
+        for song in item::downloaded(cx) {
+            if song.album.id.0 != 0 && !albums.contains(&song.album.id) {
+                albums.push(song.album.id);
+            }
+        }
+        let mut spare = vec![Tile::Downloads];
+        if !own.contains(&HomeTile::Local) {
+            spare.insert(0, Tile::Own(HomeTile::Local));
+        }
+        spare.extend(albums.into_iter().map(Tile::Kept));
+        let mut spare = spare.into_iter();
+        own.map(|tile| match tile {
+            HomeTile::Resume | HomeTile::Week | HomeTile::Local => Tile::Own(tile),
+            _ => spare.next().unwrap_or(Tile::Own(tile)),
+        })
+    }
+
+    fn edit(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.is_editing != on && !(on && Self::is_fixed(cx)) {
+            (self.is_editing, self.held) = (on, None);
+            cx.notify();
+        }
+    }
+
+    /// Everything goes to its new place from where it is now.
+    fn glide(&mut self) {
+        self.before = Some((self.seen.clone(), Instant::now()));
+    }
+
+    fn save(change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        let arrangement = services(cx).arrangement.clone();
+        arrangement.update(cx, |arrangement, cx| arrangement.change(change, cx));
+    }
+
+    fn trade(&mut self, one: usize, other: usize, cx: &mut Context<Self>) {
+        self.glide();
+        Self::save(|layout| layout.tiles.swap(one, other), cx);
+        cx.notify();
+    }
+
+    /// Puts something into a place. What stands on the page already trades
+    /// places.
+    fn put(&mut self, slot: usize, tile: HomeTile, cx: &mut Context<Self>) {
+        let tiles = services(cx).arrangement.read(cx).layout().tiles;
+        let was = tiles[slot];
+        if tile == was {
+            return;
+        }
+        if let Some(there) = tiles.iter().position(|other| *other == tile) {
+            return self.trade(slot, there, cx);
+        }
+        let set = move |tile: HomeTile| {
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                let change = move |_: &mut Self, cx: &mut Context<Self>| {
+                    Self::save(|layout| layout.tiles[slot] = tile, cx);
+                };
+                this.turn(Turning::Tile(slot), change, cx);
+            }
+        };
+        set(tile)(self, cx);
+        let name = tiles::sign(Tile::Own(tile), self.data.read(cx), cx).1;
+        let this = cx.entity().downgrade();
+        let said = Toast::new(format!("已换成「{name}」")).icon(IconName::Check);
+        toast(
+            cx,
+            said.action("撤销", move |_, cx| {
+                let _ = this.update(cx, |this, cx| set(was)(this, cx));
+            }),
+        );
+    }
+
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        let before = services(cx).arrangement.read(cx).layout().tiles;
+        let set = |tiles: [HomeTile; 7]| {
+            move |this: &mut Self, cx: &mut Context<Self>| {
+                let change = move |_: &mut Self, cx: &mut Context<Self>| {
+                    Self::save(|layout| layout.tiles = tiles, cx);
+                };
+                this.turn(Turning::All, change, cx);
+            }
+        };
+        set(Layout::default().tiles)(self, cx);
+        let this = cx.entity().downgrade();
+        let said = Toast::new("已恢复默认的格子").icon(IconName::Undo);
+        toast(
+            cx,
+            said.action("撤销", move |_, cx| {
+                let _ = this.update(cx, |this, cx| set(before)(this, cx));
+            }),
+        );
+    }
+
+    fn choose(&self, slot: usize, cx: &mut Context<Self>) {
+        let (this, data) = (cx.entity().downgrade(), self.data.clone());
+        let choose = cx.new(|cx| Choose::new(this, data, slot, cx));
+        dialogs::mount(choose, cx);
+    }
+
+    /// What can be done with a tile.
+    fn menu(this: &WeakEntity<Self>, slot: usize, cx: &mut App) -> Menu {
+        let Some(today) = this.upgrade() else {
+            return Menu::new();
+        };
+        let page = today.read(cx);
+        let tile = page.tiles(cx)[slot];
+        let data = page.data.read(cx);
+        let ((route, pin), name) = (tiles::leads(tile, data, cx), tiles::sign(tile, data, cx).1);
+        let mut menu = Menu::new();
+        if let Some(route) = route {
+            menu = menu.item(
+                MenuItem::new("打开")
+                    .icon(IconName::ArrowRight)
+                    .on_select(move |_, cx| navigator::go(route, cx)),
+            );
+        }
+        if let Some(pin) = pin {
+            menu = menu.item(arrangement::pin_item(pin, name, cx));
+        }
+        if Self::is_fixed(cx) {
+            return menu;
+        }
+        let (choose, edit) = (today.clone(), today.clone());
+        menu.separator()
+            .item(
+                MenuItem::new("换成别的")
+                    .icon(IconName::SquarePen)
+                    .on_select(move |_, cx| {
+                        choose.update(cx, |today, cx| today.choose(slot, cx));
+                    }),
+            )
+            .item(
+                MenuItem::new("整理格子")
+                    .icon(IconName::LayoutGrid)
+                    .on_select(move |_, cx| edit.update(cx, |today, cx| today.edit(true, cx))),
+            )
+    }
+
+    // Carrying.
+
+    fn moved(&mut self, event: &MouseMoveEvent, places: Places, cx: &mut Context<Self>) {
+        let origin = self.area.get().origin;
+        let Some(held) = &mut self.held else { return };
+        held.now = event.position;
+        let away = held.now - held.from;
+        held.is_carried |= away.x.as_f32().hypot(away.y.as_f32()) >= CARRY;
+        if held.is_carried {
+            let at = event.position - origin;
+            held.over =
+                (0..7).find(|&slot| slot != held.slot && places.bounds(slot + 1).contains(&at));
+            cx.notify();
+        }
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.held.take() else { return };
+        self.was_carried = held.is_carried;
+        if !held.is_carried {
+            return;
+        }
+        match held.over {
+            Some(over) => self.trade(held.slot, over, cx),
+            None => self.glide(),
+        }
+        cx.notify();
+    }
+
+    // Drawing.
+
+    fn top(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_fixed = Self::is_fixed(cx);
+        let library = services(cx).library.read(cx);
+        let name = library.user().map(|account| account.user.name.clone());
+        let (title, note): (SharedString, SharedString) = if self.is_editing {
+            ("整理格子".into(), "拖到另一格上互换，点一下换内容".into())
+        } else {
+            let hello = self.period.hello();
+            let hello = match name {
+                Some(name) => format!("{hello}，{name}"),
+                None => hello.to_owned(),
+            };
+            let today = days::now().date();
+            let day = format!("{} {}", days::date(today), days::weekday(today));
+            (hello.into(), day.into())
+        };
+        let is_changed =
+            services(cx).arrangement.read(cx).layout().tiles != Layout::default().tiles;
+        let theme = cx.theme();
+        let line = div()
+            .h(px(40.))
+            .mb(px(4.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme.text_section)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .whitespace_nowrap()
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.text_small)
+                    .text_color(theme.text_tertiary)
+                    .child(note),
+            );
+        if self.is_editing {
+            let reset = is_changed.then(|| {
+                Button::new("grid-reset", "恢复默认")
+                    .variant(ButtonVariant::Ghost)
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.reset(cx)))
+            });
+            return line.children(reset).child(
+                Button::new("grid-done", "完成")
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
+            );
+        }
+        let edit = (!is_fixed).then(|| {
+            Button::new("grid-edit", "整理")
+                .icon(IconName::LayoutGrid)
+                .variant(ButtonVariant::Ghost)
+                .small()
+                .on_click(cx.listener(|this, _, _, cx| this.edit(true, cx)))
+        });
+        line.children(edit.map(|edit| div().mr(px(-12.)).child(edit)))
+    }
+
+    /// Where a piece is seen now, on the way to its place.
+    fn place(
+        &mut self,
+        piece: Piece,
+        to: Point<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> Point<Pixels> {
+        let from =
+            (self.before.as_ref()).and_then(|(before, since)| Some((*before.get(&piece)?, *since)));
+        let seen = match from {
+            Some((from, since)) => {
+                let done = motion::since(since, GLIDE, motion::EMPHASIZED_OUT, window, cx);
+                to + (from - to) * (1. - done)
+            }
+            None => to,
+        };
+        self.seen.insert(piece, seen);
+        seen
+    }
+
+    /// What lies over a tile while the tiles are arranged.
+    fn cover(&self, slot: usize, tile: Tile, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (icon, name) = tiles::sign(tile, self.data.read(cx), cx);
+        let is_target = (self.held.as_ref()).is_some_and(|held| held.over == Some(slot));
+        let is_carried = (self.held.as_ref()).is_some_and(|it| it.slot == slot && it.is_carried);
+        let theme = cx.theme();
+        let hover = theme.window.opacity(0.25);
+        let pill = div()
+            .max_w_full()
+            .h(px(32.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .rounded(px(16.))
+            .bg(theme.floating)
+            .shadow(theme.shadow_raised())
+            .child(Icon::new(icon).size(px(15.)).color(theme.text_secondary))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme.text_small)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            );
+        div()
+            .id(("arrange", slot))
+            .absolute()
+            .inset_0()
+            .occlude()
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(theme.radius_lg)
+            .bg(theme.window.opacity(0.45))
+            .map(|cover| {
+                if is_target {
+                    cover.border_2().border_color(theme.accent)
+                } else {
+                    cover.border_1().border_color(theme.border_strong)
+                }
+            })
+            .hover(move |style| style.bg(hover))
+            .cursor(if is_carried {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.was_carried = false;
+                    this.held = Some(Held {
+                        slot,
+                        from: event.position,
+                        now: event.position,
+                        is_carried: false,
+                        over: None,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !std::mem::take(&mut this.was_carried) {
+                    this.choose(slot, cx);
+                }
+            }))
+            .child(pill)
+    }
+}
+
+impl Render for Today {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = page_width(window, cx).as_f32() - 2. * metrics::GUTTER;
+        let places = Places::of(width, window.viewport_size().height.as_f32());
+        if self
+            .form
+            .replace(places.form)
+            .is_some_and(|form| form != places.form)
+        {
+            self.glide();
+        }
+        if (self.before.as_ref())
+            .is_some_and(|(_, since)| motion::passed(*since) >= GLIDE.as_secs_f32())
+        {
+            self.before = None;
+        }
+        self.seen.clear();
+        let offline = services(cx).network.read(cx).is_offline();
+        let is_fixed = Self::is_fixed(cx);
+        if is_fixed {
+            self.is_editing = false;
+        }
+        if !account::is_signed_in(cx) {
+            // They stand where one's own would.
+            let kind = HomeKind::Playlists;
+            self.data.update(cx, |data, cx| data.section(kind, cx));
+        }
+        let progress = Now::get(cx).map(|now| now.progress(cx));
+        let tiles = self.tiles(cx);
+        let today = cx.entity().downgrade();
+
+        let bounds = places.bounds(0);
+        let at = self.place(Piece::Hero, bounds.origin, window, cx);
+        let (w, h) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
+        let (hero, playing) = self.hero(w, h, window, cx);
+        let line = |playing: Option<bool>| {
+            let progress = progress.filter(|_| playing.is_some());
+            let radius = px(12.);
+            progress.map(|progress| {
+                div()
+                    .absolute()
+                    .left(radius / 2.)
+                    .right(radius / 2.)
+                    .bottom_0()
+                    .child(ProgressLine(progress))
+            })
+        };
+        let theme = cx.theme();
+        let radius = theme.radius_lg;
+        let (ground, lit) = (theme.ink(0.045), theme.ink(0.085));
+        let hero = div()
+            .relative()
+            .w(px(w))
+            .h(px(h))
+            .overflow_hidden()
+            .rounded(radius)
+            .bg(if playing.is_some() { lit } else { ground })
+            .child(hero)
+            .children(line(playing))
+            .when(self.is_editing, |hero| {
+                hero.child(div().absolute().inset_0().occlude())
+            });
+        // It fades as a whole, and is not to be arranged.
+        let faded = if self.is_editing { 0.4 } else { 1. };
+        let hero = gpui::with_effect(hero, gpui::Effect::new().opacity(faded));
+
+        let mut carried = None;
+        let mut shown = Vec::with_capacity(tiles.len());
+        for (slot, tile) in tiles.into_iter().enumerate() {
+            let bounds = places.bounds(slot + 1);
+            let mut at = self.place(Piece::Tile(tile), bounds.origin, window, cx);
+            let hand = self
+                .held
+                .as_ref()
+                .filter(|held| held.slot == slot && held.is_carried)
+                .map(|held| held.now - held.from);
+            if let Some(by) = hand {
+                at += by;
+                self.seen.insert(Piece::Tile(tile), at);
+            }
+            let frame = Frame {
+                size: places::size_of(slot),
+                w: bounds.size.width.as_f32(),
+                h: bounds.size.height.as_f32(),
+                slot,
+                data: self.data.clone(),
+                today: today.clone(),
+                offline,
+                release: self.release,
+            };
+            // It is asked about this page, which is being drawn.
+            let drawn = tiles::draw(tile, self.period, &frame, window, cx);
+            let (opacity, below) = self.turning(Turning::Tile(slot), window, cx);
+            let theme = cx.theme();
+            let ground = match (hand, drawn.playing) {
+                (Some(_), _) => theme.over_window(0.09),
+                (_, Some(_)) => lit,
+                _ => ground,
+            };
+            let shadow = hand.map(|_| theme.shadow_floating());
+            let face = div()
+                .group(tiles::GROUP)
+                .relative()
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .overflow_hidden()
+                .rounded(radius)
+                .bg(ground)
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(below))
+                        .size_full()
+                        .opacity(opacity)
+                        .child(drawn.inside),
+                )
+                .children(line(drawn.playing));
+            let face = if self.is_editing {
+                face.child(self.cover(slot, tile, cx)).into_any_element()
+            } else if tile == Tile::SignIn {
+                face.into_any_element()
+            } else {
+                let today = today.clone();
+                ContextMenu::new(("tile-context", slot), face, move |_, cx| {
+                    Self::menu(&today, slot, cx)
+                })
+                .into_any_element()
+            };
+            let face = match shadow {
+                Some(shadow) => gpui::with_effect(
+                    div().rounded(radius).shadow(shadow).child(face),
+                    gpui::Effect::new().scale(0.97),
+                )
+                .into_any_element(),
+                None => face,
+            };
+            let placed = div().absolute().left(at.x).top(at.y).child(face);
+            if hand.is_some() {
+                carried = Some(placed);
+            } else {
+                shown.push(placed);
+            }
+        }
+
+        let (this, area) = (cx.entity(), self.area.clone());
+        let follows = self.held.is_some();
+        let follow = canvas(
+            move |bounds, _, _| area.set(bounds),
+            move |_, (), window: &mut Window, _: &mut App| {
+                if !follows {
+                    return;
+                }
+                let moving = this.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase.capture() {
+                        moving.update(cx, |this, cx| this.moved(event, places, cx));
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() && event.button == MouseButton::Left {
+                        this.update(cx, |this, cx| this.let_go(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
+        let (opacity, below) = self.turning(Turning::All, window, cx);
+        let grid = div()
+            .relative()
+            .top(px(below))
+            .opacity(opacity)
+            .w_full()
+            .h(px(places.height()))
+            .child(follow)
+            .child(div().absolute().left(at.x).top(at.y).child(hero))
+            .children(shown)
+            .children(carried);
+        div()
+            .px(px(metrics::GUTTER))
+            .pb(px(4.))
+            .child(self.top(cx))
+            .child(grid)
+    }
+}

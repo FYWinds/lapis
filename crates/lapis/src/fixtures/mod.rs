@@ -24,6 +24,8 @@ pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
 #[cfg(feature = "devtools")]
 pub use files::Traffic;
+#[cfg(feature = "devtools")]
+pub use home::{past, set_past};
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use podcasts::episode;

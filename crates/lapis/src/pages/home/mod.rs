@@ -5,7 +5,9 @@
 pub(super) mod below;
 mod covers;
 mod data;
+mod going;
 mod item;
+mod today;
 
 use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*};
 use lapis_model::HomeKind;
@@ -17,6 +19,7 @@ use lapis_ui::{
 
 use self::covers::Covers;
 use self::data::HomeData;
+use self::today::Today;
 use crate::navigator;
 use crate::navigator::{Headline, Page};
 use crate::pages;
@@ -27,6 +30,7 @@ static META: ComponentMeta = component_meta!("HomePage");
 
 enum Form {
     Covers(Entity<Covers>),
+    Today(Entity<Today>),
 }
 
 pub struct HomePage {
@@ -50,6 +54,17 @@ impl HomePage {
         })
         .detach();
         cx.observe(&data, |_, _, cx| cx.notify()).detach();
+        if let Some(navigator) = navigator::installed(cx) {
+            let mut was_here = true;
+            cx.observe(&navigator, move |this: &mut Self, navigator, cx| {
+                let is_here = navigator.read(cx).current().scroll == this.scroll;
+                if is_here && !was_here {
+                    this.come_back(cx);
+                }
+                was_here = is_here;
+            })
+            .detach();
+        }
         let which = settings.read(cx).appearance.home;
         let scroll = PageScroll::new();
         Self {
@@ -60,13 +75,25 @@ impl HomePage {
         }
     }
 
+    /// Something was heard meanwhile, and it may be later in the day.
+    fn come_back(&mut self, cx: &mut Context<Self>) {
+        self.data.update(cx, |data, cx| data.look_back(cx));
+        match &self.form {
+            Form::Today(today) => today.update(cx, |today, cx| today.look_again(cx)),
+            Form::Covers(_) => {}
+        }
+    }
+
     fn form(
         which: Home,
         data: &Entity<HomeData>,
         scroll: &PageScroll,
         cx: &mut Context<Self>,
     ) -> Form {
-        let _ = which;
+        if which == Home::Today {
+            let today = cx.new(|cx| Today::new(data.clone(), cx));
+            return Form::Today(today);
+        }
         let covers = cx.new(|cx| Covers::new(data.clone(), scroll.clone(), cx));
         cx.observe(&covers, |_, _, cx| cx.notify()).detach();
         Form::Covers(covers)
@@ -74,7 +101,9 @@ impl HomePage {
 
     /// In place of all of it, where there is nothing to be shown.
     fn instead(&self, cx: &App) -> Option<Message> {
-        if services(cx).network.read(cx).is_offline() {
+        // Its tiles say each for itself how it is, and some need nobody.
+        let speaks = matches!(self.form, Form::Today(_));
+        if speaks || services(cx).network.read(cx).is_offline() {
             return None;
         }
         let kinds = [
@@ -145,6 +174,7 @@ impl Render for HomePage {
                     })
                     .child(covers.clone())
             }
+            Form::Today(today) => frame.child(today.clone()),
         };
         usage.tag(div().size_full().child(frame))
     }
