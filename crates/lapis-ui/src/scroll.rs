@@ -223,7 +223,13 @@ impl PageScroll {
         if moved.abs() < 0.5 {
             return px(0.);
         }
-        self.set(offset + moved);
+        self.carry(moved);
+        px(moved)
+    }
+
+    /// Scrolls together with what moved, also where one is led to.
+    fn carry(&self, moved: f32) {
+        self.set(self.offset().as_f32() + moved);
         let glide = self.0.glide.get().map(|glide| match glide {
             Glide::Wheel { to, at } => Glide::Wheel { to: to + moved, at },
             Glide::Led { from, to, since } => Glide::Led {
@@ -233,7 +239,22 @@ impl PageScroll {
             },
         });
         self.0.glide.set(glide);
-        px(moved)
+    }
+
+    /// The first row one sees while the ones before it are out of sight.
+    /// `None` as long as the top of the list shows.
+    pub fn first_row(&self) -> Option<usize> {
+        let span = self.0.rows.get()?;
+        let under = self.offset().as_f32() - span.offset_of(0);
+        (under >= span.row).then_some((under / span.row) as usize)
+    }
+
+    /// So many rows more are above the ones one looks at, or fewer: goes on
+    /// looking at the same ones.
+    pub fn shift_rows(&self, rows: f32) {
+        if let Some(span) = self.0.rows.get() {
+            self.carry(rows * span.row);
+        }
     }
 
     /// Where a row begins in the window, as last drawn.

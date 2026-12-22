@@ -8,6 +8,7 @@
 mod batch;
 mod drag;
 mod keys;
+mod kind;
 mod order;
 mod row;
 
@@ -33,8 +34,9 @@ use lapis_ui::{
 };
 
 use self::drag::Drag;
+pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, Sorting};
+pub use self::order::{Entry, File, Sorting};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -68,6 +70,7 @@ const AHEAD: usize = 6;
 type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
 type TakeOut = Rc<dyn Fn(WeakEntity<SongList>, Rc<Gone>, &mut App)>;
 type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
+type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 
 /// What makes the list of one page different from those of others.
 #[derive(Clone)]
@@ -83,6 +86,12 @@ pub struct ListSpec {
     pub taking_out: Option<TakingOut>,
     /// Told when rows were dragged to other places. Without it they cannot be.
     pub on_order: Option<Ordered>,
+    /// For rows that are not just songs of the catalogue.
+    pub kind: Option<Rc<dyn Kind>>,
+    /// What the bar for several rows offers, besides taking them out.
+    pub batch: Vec<BatchAct>,
+    /// What the rows are called, and what they are counted in.
+    pub noun: (&'static str, &'static str),
 }
 
 impl ListSpec {
@@ -102,6 +111,14 @@ impl ListSpec {
             labels: Vec::new(),
             taking_out: None,
             on_order: None,
+            kind: None,
+            batch: vec![
+                BatchAct::Play,
+                BatchAct::Next,
+                BatchAct::Keep,
+                BatchAct::Download,
+            ],
+            noun: ("歌曲", "首"),
         }
     }
 }
@@ -112,9 +129,17 @@ pub struct TakingOut {
     /// What it is called in the menu of a row, and on the bar for several.
     pub label: &'static str,
     pub short: &'static str,
+    pub run: TakingOutRun,
+}
+
+#[derive(Clone)]
+pub enum TakingOutRun {
     /// Called once the rows are on their way out; it has to tell whoever keeps
     /// the list, and to [put them back](SongList::put_back) if that fails.
-    pub run: TakeOut,
+    AtOnce(TakeOut),
+    /// Called with what is to go. The rows stay until the list is
+    /// [renewed](SongList::renew) without them.
+    Asks(Ask),
 }
 
 /// Rows that were taken out of a list.
@@ -197,6 +222,10 @@ pub struct SongList {
     cursor: Option<u32>,
     popped: Option<(u32, Instant)>,
     leaving: Option<Leaving>,
+    /// The rows there will be once those that go have faded.
+    coming: Option<(Arc<[Entry]>, Task<()>)>,
+    /// An entry that is to stay where it is on screen, and the row it was in.
+    held: Option<(u32, usize)>,
     slide: Option<Slide>,
     drag: Option<Drag>,
     focus: FocusHandle,
@@ -259,6 +288,8 @@ impl SongList {
             cursor: None,
             popped: None,
             leaving: None,
+            coming: None,
+            held: None,
             slide: None,
             drag: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -304,6 +335,84 @@ impl SongList {
         }
     }
 
+    /// Other rows, for a list that others add to and take from. With `sliding`
+    /// those that go fade, and the rest move to their new places. While the
+    /// top of the list is out of sight, what one looks at stays where it is.
+    pub fn renew(&mut self, entries: Arc<[Entry]>, sliding: bool, cx: &mut Context<Self>) {
+        if let Some((coming, _)) = &mut self.coming {
+            *coming = entries;
+            return;
+        }
+        let at = index(&entries);
+        let goes = |entry: &u32| !at.contains_key(&self.entries[*entry as usize].track);
+        let going: HashSet<u32> = if sliding {
+            self.view.iter().copied().filter(goes).collect()
+        } else {
+            HashSet::new()
+        };
+        if going.is_empty() {
+            return self.take_in(entries, at, sliding, cx);
+        }
+        self.leaving = Some(Leaving {
+            entries: going,
+            since: Instant::now(),
+            then: Task::ready(()),
+        });
+        let faded = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FADE).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((entries, task)) = this.coming.take() {
+                    // This one, which must not be dropped while it runs.
+                    task.detach();
+                    let at = index(&entries);
+                    this.take_in(entries, at, true, cx);
+                }
+            });
+        });
+        self.coming = Some((entries, faded));
+        cx.notify();
+    }
+
+    fn take_in(
+        &mut self,
+        entries: Arc<[Entry]>,
+        at: HashMap<Track, u32>,
+        sliding: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
+        let picked = self.picked.iter().filter_map(moved).collect();
+        let anchor = self.anchor.as_ref().and_then(moved);
+        let cursor = self.cursor.as_ref().and_then(moved);
+        let first = self
+            .scroll
+            .first_row()
+            .filter(|_| !self.scroll.is_dragged());
+        let held = first.and_then(|first| {
+            let rows = self.view.iter().enumerate().skip(first);
+            rows.filter_map(|(row, entry)| Some((moved(entry)?, row)))
+                .next()
+        });
+        let mut rows = vec![NOWHERE; entries.len()];
+        for (old, &row) in (0..).zip(&self.rows) {
+            if let Some(new) = moved(&old) {
+                rows[new as usize] = row;
+            }
+        }
+        // Until the new rows are in order the old ones show.
+        self.view = self.view.iter().filter_map(moved).collect();
+        (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
+        (self.popped, self.leaving, self.slide, self.drag) = (None, None, None, None);
+        self.rows = rows;
+        self.held = held;
+        self.order = (0..entries.len() as u32).collect();
+        self.entries = entries;
+        self.at = at;
+        self.picks_changed(cx);
+        self.count(cx);
+        self.arrange(sliding, false, cx);
+    }
+
     // What is in it.
 
     /// How many songs there are, found or not.
@@ -344,7 +453,8 @@ impl SongList {
 
     fn song<'a>(&'a self, entry: u32, cx: &'a App) -> Option<&'a Arc<Song>> {
         let entry = &self.entries[entry as usize];
-        if let Track::Song(id) = entry.track
+        if self.spec.kind.is_none()
+            && let Track::Song(id) = entry.track
             && let Some(song) = services(cx).songs.read(cx).song(id)
         {
             return Some(song);
@@ -358,8 +468,8 @@ impl SongList {
         for &entry in &*self.order {
             let entry = &self.entries[entry as usize];
             let looked_up = match entry.track {
-                Track::Song(id) => songs.get(id),
-                Track::Episode(_) | Track::File(_) => None,
+                Track::Song(id) if self.spec.kind.is_none() => songs.get(id),
+                _ => None,
             };
             let song = match (looked_up, &entry.song) {
                 (Some(Known::Song(song)), _) | (_, Some(song)) => song,
@@ -542,13 +652,20 @@ impl SongList {
         for (&entry, row) in answer.view.iter().zip(0..) {
             rows[entry as usize] = row;
         }
+        // What came in above the row that is held moves the page along.
+        let shift = (self.held.take())
+            .filter(|(entry, _)| rows[*entry as usize] != NOWHERE)
+            .map_or(0., |(entry, row)| rows[entry as usize] as f32 - row as f32);
+        if shift != 0. {
+            self.scroll.shift_rows(shift);
+        }
         self.slide = sliding.then(|| {
             let came = |(&entry, row): (&u32, usize)| {
                 let old = self.rows.get(entry as usize).copied().unwrap_or(NOWHERE);
                 if old == NOWHERE {
                     return 0.;
                 }
-                (old as f32 - row as f32).clamp(-FARTHEST, FARTHEST)
+                (old as f32 + shift - row as f32).clamp(-FARTHEST, FARTHEST)
             };
             Slide {
                 since: Instant::now(),
@@ -572,6 +689,13 @@ impl SongList {
     fn take_out(&mut self, entries: HashSet<u32>, cx: &mut Context<Self>) {
         let Some(taking_out) = self.spec.taking_out.clone().filter(|_| !entries.is_empty()) else {
             return;
+        };
+        let run = match taking_out.run {
+            TakingOutRun::AtOnce(run) => run,
+            TakingOutRun::Asks(ask) => {
+                let picks = self.picks_of(&entries, cx);
+                return cx.defer(move |cx| ask(picks, cx));
+            }
         };
         let before = self.order.clone();
         let out: Vec<u32> = (self.view.iter().copied())
@@ -612,7 +736,7 @@ impl SongList {
         cx.notify();
         let this = cx.entity().downgrade();
         // The page looks into the list, which is being changed here.
-        cx.defer(move |cx| (taking_out.run)(this, gone, cx));
+        cx.defer(move |cx| run(this, gone, cx));
     }
 
     /// Rows that were taken out come back to where they were.
@@ -709,6 +833,11 @@ impl SongList {
         if playback.track() == Some(candidate.track) {
             return playback.toggle(cx);
         }
+        if let Some(kind) = self.spec.kind.clone()
+            && kind.stops(candidate.track, cx)
+        {
+            return;
+        }
         if let Some(Playability::Blocked(why)) = candidate.play {
             return toast(cx, Toast::new(words::blocked(why)).icon(IconName::Ban));
         }
@@ -720,7 +849,7 @@ impl SongList {
     /// Plays the list as a whole, or goes on with it.
     pub fn play_all(&self, cx: &mut App) {
         let playback = services(cx).playback.read(cx);
-        if playback.is_from(self.spec.source.origin) && playback.track().is_some() {
+        if playback.is_from_list(&self.spec.source) && playback.track().is_some() {
             playback.toggle(cx);
         } else {
             self.start(&self.view, None, cx);
@@ -834,8 +963,12 @@ impl SongList {
 
     /// What is picked, from the top down, as far as it is known.
     fn picks(&self, cx: &App) -> Vec<Pick> {
+        self.picks_of(&self.picked, cx)
+    }
+
+    fn picks_of(&self, entries: &HashSet<u32>, cx: &App) -> Vec<Pick> {
         (self.view.iter())
-            .filter(|entry| self.picked.contains(entry))
+            .filter(|entry| entries.contains(entry))
             .filter_map(|&entry| {
                 Some(Pick {
                     track: self.entries[entry as usize].track,

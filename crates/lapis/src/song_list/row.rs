@@ -1,24 +1,30 @@
 //! One row: what it says about its song, and what a click on it does.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui::{App, ClickEvent, ElementId, Entity, SharedString, Window};
 use lapis_model::{Block, Playability, Quality, Song, Tag, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
 use lapis_ui::{Badge, BadgeTone, IconName, Menu, MenuItem, TrackRow, motion};
 
-use super::{FADE, SongList};
-use crate::account::{self, Act};
+use super::{Drawn, FADE, SongList, Start};
 use crate::route::Route;
 use crate::services::services;
-use crate::song_actions::{self, like};
+use crate::song_actions;
 use crate::songs::Known;
-use crate::{artwork, dialogs, navigator, words};
+use crate::{artwork, navigator, words};
 
-/// The id of a row, which stays with the song.
-pub(super) fn id(entry: u32) -> ElementId {
-    ("track", entry as usize).into()
+/// The id of a row, which stays with the song. Where rows come and go by
+/// themselves the number of the entry does not.
+pub(super) fn id(list: &SongList, entry: u32) -> ElementId {
+    if list.spec.kind.is_none() {
+        return ("track", entry as usize).into();
+    }
+    match list.entries[entry as usize].track {
+        Track::Song(id) => ("song", id.0).into(),
+        Track::Episode(id) => ("episode", id.0).into(),
+        Track::File(id) => ("file", id.0).into(),
+    }
 }
 
 pub(super) fn draw(
@@ -34,6 +40,7 @@ pub(super) fn draw(
         return TrackRow::loading(("row", at), at);
     };
     let given = this.entries[entry as usize].clone();
+    let id = id(this, entry);
     let song = this.song(entry, cx).cloned();
     let scroll = this.scroll.clone();
     let selected = this.picked.contains(&entry);
@@ -53,9 +60,9 @@ pub(super) fn draw(
                 Track::Episode(_) | Track::File(_) => None,
             };
             match known {
-                Some(Known::Gone) => TrackRow::missing(id(entry), at, "这首歌不在了"),
-                Some(Known::Failed) => TrackRow::missing(id(entry), at, "没能加载出来，点一下重试"),
-                _ => TrackRow::loading(id(entry), at),
+                Some(Known::Gone) => TrackRow::missing(id, at, "这首歌不在了"),
+                Some(Known::Failed) => TrackRow::missing(id, at, "没能加载出来，点一下重试"),
+                _ => TrackRow::loading(id, at),
             }
         }
     };
@@ -102,7 +109,9 @@ fn of_song(
     window: &mut Window,
     cx: &mut App,
 ) -> TrackRow {
-    let track = list.read(cx).entries[entry as usize].track;
+    let this = list.read(cx);
+    let (track, kind) = (this.entries[entry as usize].track, this.spec.kind.clone());
+    let id = id(this, entry);
     let cover = artwork::cover(
         &song.album.artwork,
         song.album.id.0,
@@ -110,21 +119,12 @@ fn of_song(
         window,
         cx,
     );
-    let mut row = TrackRow::new(id(entry), at)
+    let mut row = TrackRow::new(id, at)
         .cover(cover)
         .title(song.title.clone())
         .alias(song.subtitle.clone())
         .duration(clock(song.duration))
         .in_cloud(song.in_cloud);
-    for artist in &*song.artists {
-        let (id, name) = (artist.id, artist.name.clone());
-        // Names of files on this machine lead nowhere.
-        row = if id.0 == 0 {
-            row.artist_text(name)
-        } else {
-            row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx))
-        };
-    }
     let album = song.album.id;
     row = if album.0 == 0 {
         row.album(song.album.name.clone())
@@ -133,8 +133,11 @@ fn of_song(
             navigator::go(Route::Album(album), cx);
         })
     };
-    for (mark, tip) in marks(song) {
-        row = row.mark(mark, tip);
+    if kind.is_none() {
+        row = artists(row, song);
+        for (mark, tip) in marks(song) {
+            row = row.mark(mark, tip);
+        }
     }
     if let Playability::Blocked(why) = song.access.play {
         row = row.greyed(true).blocked(words::blocked(why));
@@ -147,24 +150,19 @@ fn of_song(
     }
     let play = list.clone();
     row = row.on_play(move |_, _, cx| play.update(cx, |list, cx| list.play(entry, cx)));
+    let drawn = Drawn {
+        list,
+        entry,
+        track,
+        song,
+    };
+    if let Some(kind) = kind {
+        return kind.dress(row, &drawn, cx);
+    }
 
     let plays = song.access.play == Playability::Playable;
     if let Track::Song(id) = track {
-        let liked = services.library.read(cx).is_liked(id);
-        let pop = list.clone();
-        row = row
-            .liked(liked)
-            .on_like(account::locked(Act::Like, cx), move |_, _, cx| {
-                pop.update(cx, |list, _| list.popped = Some((entry, Instant::now())));
-                like(id, !liked, cx);
-            })
-            .act(
-                "keep",
-                IconName::ListPlus,
-                "收藏到歌单",
-                account::locked(Act::Keep, cx),
-                move |_, _, cx| dialogs::collect(vec![id], cx),
-            );
+        row = drawn.keep(drawn.heart(row, id, cx), id, cx);
         if plays {
             let song = song.clone();
             row = row.act(
@@ -179,6 +177,18 @@ fn of_song(
     row
 }
 
+pub(super) fn artists(row: TrackRow, song: &Song) -> TrackRow {
+    song.artists.iter().fold(row, |row, artist| {
+        let (id, name) = (artist.id, artist.name.clone());
+        // Names of files on this machine lead nowhere.
+        if id.0 == 0 {
+            row.artist_text(name)
+        } else {
+            row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx))
+        }
+    })
+}
+
 /// The menu of a row, or of everything that is picked if it is among that.
 pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     list.update(cx, |list, cx| {
@@ -190,6 +200,7 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     let picks = this.picks(cx);
     let source = this.spec.source.clone();
     let taking_out = this.spec.taking_out.clone();
+    let kind = this.spec.kind.clone();
     let one = this.picked.len() == 1;
     let menu = if picks.is_empty() {
         Menu::new()
@@ -204,7 +215,14 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
                 }
             });
         };
-        song_actions::menu(picks, source, play, cx).separator()
+        match kind {
+            Some(kind) => {
+                let start: Start = std::rc::Rc::new(play);
+                kind.menu(picks, start, cx)
+            }
+            None => song_actions::menu(picks, source, play, cx),
+        }
+        .separator()
     };
     let menu = match taking_out {
         Some(taking_out) => {

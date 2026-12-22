@@ -140,7 +140,7 @@ impl SongList {
         cx.stop_propagation();
         self.cursor = Some(entry);
         let this = cx.entity();
-        let id = (row::id(entry), "context");
+        let id = (row::id(self, entry), "context");
         window.defer(cx, move |window, cx| {
             let menu = move |_: &mut Window, cx: &mut App| row::menu(&this, entry, cx);
             lapis_ui::open_menu(id, bounds, menu, window, cx);

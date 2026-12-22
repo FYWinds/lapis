@@ -34,7 +34,7 @@ use crate::playback::{self, Turned};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions;
-use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut};
+use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, TakingOutRun};
 use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::{arrangement, artwork, dialogs, navigator, network, words};
 
@@ -283,9 +283,9 @@ impl PlaylistPage {
                     icon: IconName::Trash,
                     label: "从歌单移除",
                     short: "移除",
-                    run: Rc::new(move |list, gone, cx| {
+                    run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = removing.update(cx, |page, cx| page.remove(list, gone, cx));
-                    }),
+                    })),
                 });
                 spec.on_order = Some(Rc::new(move |list, moved, cx| {
                     let _ = page.update(cx, |page, cx| page.order(list, moved, cx));
@@ -296,9 +296,9 @@ impl PlaylistPage {
                     icon: IconName::HeartOff,
                     label: "取消喜欢",
                     short: "取消喜欢",
-                    run: Rc::new(move |list, gone, cx| {
+                    run: TakingOutRun::AtOnce(Rc::new(move |list, gone, cx| {
                         let _ = page.update(cx, |page, cx| page.unlike(list, gone, cx));
-                    }),
+                    })),
                 });
             }
             PlaylistKind::Subscribed | PlaylistKind::Other => {}
