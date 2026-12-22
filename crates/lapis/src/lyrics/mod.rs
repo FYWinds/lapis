@@ -15,7 +15,7 @@ use lapis_model::{Answer, FileId, Load, Lyrics, Phase, SongId, Track};
 pub use self::{
     island::Island,
     sheet::{Gap, GapKind, Moment, Sheet, Words},
-    states::{Lack, lack_chip, lack_row, lack_stage},
+    states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
     view::{FocusPoint, LyricsView, Metrics},
 };
 use crate::{network, playback::Playback, services::services};

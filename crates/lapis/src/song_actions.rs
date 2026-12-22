@@ -146,10 +146,16 @@ fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>
         .action("查看", |_, cx| navigator::go(Route::Local, cx))
 }
 
-/// Puts the address of something on the web into the clipboard.
-pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
+/// Puts the address of something on the web into the clipboard, for who says so
+/// by other means than [`copy_link`].
+pub fn put_link(kind: &str, id: u64, cx: &App) {
     let address = format!("https://music.163.com/{kind}?id={id}");
     cx.write_to_clipboard(ClipboardItem::new_string(address));
+}
+
+/// Puts the address of something on the web into the clipboard.
+pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
+    put_link(kind, id, cx);
     let copied = Toast::new(format!("已复制「{title}」的链接"));
     toast(cx, copied.icon(IconName::Link));
 }

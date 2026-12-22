@@ -7,10 +7,14 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{
-            CreateRectRgn, CreateSolidBrush, DeleteObject, GetMonitorInfoW, HMONITOR,
-            MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
-            SetWindowRgn,
+        Graphics::{
+            Dwm::DwmFlush,
+            Gdi::{
+                CombineRgn, CreateRectRgn, CreateSolidBrush, DeleteObject, GetMonitorInfoW,
+                HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+                MonitorFromWindow, RDW_INVALIDATE, RDW_UPDATENOW, RGN_OR, RedrawWindow,
+                SetWindowRgn,
+            },
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -21,8 +25,8 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
                 GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-                HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, LWA_ALPHA,
-                MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
+                HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible,
+                LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
                 SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
                 SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
@@ -70,6 +74,11 @@ impl Handle {
         }
     }
 
+    /// Whether it is on the desktop, if only behind others.
+    pub fn is_shown(self) -> bool {
+        unsafe { IsWindowVisible(self.0).as_bool() && !IsIconic(self.0).as_bool() }
+    }
+
     pub fn hide(self) {
         _ = unsafe { ShowWindow(self.0, SW_HIDE) };
     }
@@ -106,11 +115,6 @@ impl Handle {
         }
     }
 
-    #[cfg(feature = "devtools")]
-    pub fn is_shown(self) -> bool {
-        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.0).as_bool() }
-    }
-
     pub fn rect(self) -> RECT {
         let mut rect = RECT::default();
         // Fails only for a window that is gone, which covers nothing.
@@ -124,15 +128,23 @@ impl Handle {
         unsafe { SetWindowPos(self.0, None, at.x, at.y, size.x, size.y, flags) }
     }
 
+    /// The same together with what the window is to show there: both are in the
+    /// next picture of the screen, if drawing takes less than one.
+    pub fn place_drawn(self, at: POINT, size: POINT) -> Result<()> {
+        unsafe {
+            // Without it there is less time, and that is all.
+            let _ = DwmFlush();
+            let _ = RedrawWindow(Some(self.0), None, None, RDW_INVALIDATE | RDW_UPDATENOW);
+        }
+        self.place(at, size)
+    }
+
     /// Keeps clicks from giving it the focus. The style alone does not: gpui
     /// answers `WM_MOUSEACTIVATE` with `MA_ACTIVATE`.
     pub fn never_activate(self) -> Result<()> {
-        self.change_style(WS_EX_NOACTIVATE | WS_EX_LAYERED, true);
-        unsafe {
-            // A layered window shows nothing until it has an opacity.
-            SetLayeredWindowAttributes(self.0, COLORREF(0), 255, LWA_ALPHA)?;
-            SetWindowSubclass(self.0, Some(quiet_proc), SUBCLASS, 0).ok()
-        }
+        self.change_style(WS_EX_NOACTIVATE, true);
+        self.make_layered()?;
+        unsafe { SetWindowSubclass(self.0, Some(quiet_proc), SUBCLASS, 0).ok() }
     }
 
     /// Takes away the frame that gpui's popups have: around a transparent
@@ -147,6 +159,14 @@ impl Handle {
             SetWindowLongPtrW(self.0, GWL_STYLE, bare);
             SetWindowPos(self.0, None, 0, 0, 0, 0, flags)
         }
+    }
+
+    /// Has the system put the window together from layers, which
+    /// [`Self::set_click_through`] needs.
+    pub fn make_layered(self) -> Result<()> {
+        self.change_style(WS_EX_LAYERED, true);
+        // It shows nothing until it has an opacity.
+        unsafe { SetLayeredWindowAttributes(self.0, COLORREF(0), 255, LWA_ALPHA) }
     }
 
     /// Lets the pointer through to whatever is below, or not. Only after
@@ -188,6 +208,25 @@ impl Handle {
                 if let Some(region) = region {
                     _ = DeleteObject(region.into());
                 }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// The same with several parts, for what hangs together loosely.
+    pub fn set_parts(self, parts: &[RECT]) -> Result<()> {
+        unsafe {
+            let all = CreateRectRgn(0, 0, 0, 0);
+            for part in parts {
+                let part = CreateRectRgn(part.left, part.top, part.right, part.bottom);
+                CombineRgn(Some(all), Some(all), Some(part), RGN_OR);
+                _ = DeleteObject(part.into());
+            }
+            // The window owns the region from here on, unless this fails.
+            if SetWindowRgn(self.0, Some(all), false) == 0 {
+                let error = Error::from_thread();
+                _ = DeleteObject(all.into());
                 return Err(error);
             }
         }

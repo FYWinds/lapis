@@ -13,7 +13,7 @@ use gpui_base::transition;
 use crate::Spinner;
 use crate::bar_button::tipped;
 use crate::rim::ProgressRim;
-use crate::seek_bar::{Dragged, Naming, Progress, SeekBar};
+use crate::seek_bar::{Dragged, Naming, Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverArt, FloatRegion, Glass, Icon,
@@ -373,17 +373,18 @@ fn play_button(
 #[derive(IntoElement)]
 pub struct PlayDisc {
     look: Disc,
-    playing: bool,
+    playing: Option<bool>,
     state: BarState,
     act: Act,
 }
 
 impl PlayDisc {
-    /// `ink` is the colour of what is behind it.
+    /// `ink` is the colour of what is behind it. `None` for `playing`: nothing
+    /// to play.
     pub fn new(
         size: Pixels,
         ink: Hsla,
-        playing: bool,
+        playing: Option<bool>,
         state: BarState,
         act: impl Fn(&mut Window, &mut App) + 'static,
         cx: &App,
@@ -403,6 +404,11 @@ impl PlayDisc {
             act: Rc::new(act),
         }
     }
+
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.look.icon = size.as_f32();
+        self
+    }
 }
 
 impl RenderOnce for PlayDisc {
@@ -411,8 +417,8 @@ impl RenderOnce for PlayDisc {
         let has_failed = matches!(self.state, BarState::Failed(_));
         play_button(
             self.look,
-            Some(self.playing),
-            is_loading && self.playing,
+            self.playing,
+            is_loading && self.playing == Some(true),
             has_failed,
             Some(self.act),
             window,
@@ -540,21 +546,7 @@ fn seeker(
     dragged: &Dragged,
     naming: Option<Naming>,
     on_seek: SeekHandler,
-    cx: &App,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let at = dragged
-        .get()
-        .map_or(progress.at, |fraction| progress.length.mul_f32(fraction));
-    let time = |time: Duration| {
-        div()
-            .flex_none()
-            .min_w(px(28.))
-            .text_size(theme.text_caption)
-            .text_color(theme.text_on_glass)
-            .font_features(format::tabular())
-            .child(format::clock(time))
-    };
     let bar = SeekBar::new("seek", progress, move |to, window, cx| {
         on_seek(to, window, cx);
     })
@@ -568,10 +560,7 @@ fn seeker(
         .pl(px(12.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .child(time(at))
-        .child(div().flex_1().min_w_0().max_w(px(360.)).child(bar))
-        .child(time(progress.length))
+        .child(SeekLine::new(bar).widest(px(360.)))
 }
 
 impl RenderOnce for PlayerBar {
@@ -615,7 +604,7 @@ impl RenderOnce for PlayerBar {
             let (on_seek, naming) = (self.on_seek.clone(), self.naming.clone());
             let seeker = on_seek
                 .filter(|_| beside > 0.)
-                .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek, cx));
+                .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek));
             let about = (beside < 1.).then(|| about(now, window, cx));
             div()
                 .relative()

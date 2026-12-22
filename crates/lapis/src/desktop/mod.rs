@@ -8,6 +8,7 @@ pub mod hotkeys;
 mod icon;
 pub mod lyrics;
 mod media;
+pub mod mini;
 mod notices;
 mod system;
 mod taskbar;
@@ -32,7 +33,7 @@ use self::{
     system::{SystemEvent, SystemWindow},
     taskbar::{Button, Taskbar},
     toast::Press,
-    window::{Handle, later},
+    window::Handle,
 };
 use crate::{
     artwork,
@@ -256,26 +257,40 @@ pub fn start(cx: &mut App) {
 
 fn hide(cx: &mut App) {
     let handle = cx.global::<Desktop>().handle;
-    later(cx, move || handle.hide());
-    // Once is enough: whoever knows it does not want to read it every time.
-    let profile = services(cx).engine.profile();
-    let told = profile.cached(CacheKey::<bool>::other("told-of-tray"));
     cx.spawn(async move |cx| {
-        if !matches!(told.await, Ok(None)) {
-            return;
-        }
-        drop(profile.cache(CacheKey::other("told-of-tray"), true));
-        cx.update(|cx| {
-            let said = (cx.global::<Desktop>().running.as_ref()).map(|running| {
-                let text = "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。";
-                running.system.say("lapis 还在这里", text)
-            });
-            if let Some(Err(error)) = said {
-                log::warn!("the system does not say that lapis goes on: {error}");
-            }
-        });
+        handle.hide();
+        cx.update(tell_player);
     })
     .detach();
+    once("told-of-tray", cx, |cx| {
+        say(
+            "lapis 还在这里",
+            "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。",
+            cx,
+        );
+    });
+}
+
+/// Does something the first time only: whoever has read it does not want to
+/// read it every time.
+fn once(what: &'static str, cx: &App, then: impl FnOnce(&mut App) + 'static) {
+    let profile = services(cx).engine.profile();
+    let told = profile.cached(CacheKey::<bool>::other(what));
+    cx.spawn(async move |cx| {
+        if matches!(told.await, Ok(None)) {
+            drop(profile.cache(CacheKey::other(what), true));
+            cx.update(then);
+        }
+    })
+    .detach();
+}
+
+/// Has the system say something, for when there is no window to do it.
+fn say(title: &str, text: &str, cx: &App) {
+    let running = cx.global::<Desktop>().running.as_ref();
+    if let Some(Err(error)) = running.map(|running| running.system.say(title, text)) {
+        log::warn!("the system does not say {title}: {error}");
+    }
 }
 
 /// Brings the main window up, wherever it is.
@@ -286,8 +301,33 @@ pub fn show_main(cx: &App) {
     let to_front = true;
     if let Some(desktop) = cx.try_global::<Desktop>() {
         let handle = desktop.handle;
-        later(cx, move || handle.show(to_front));
+        cx.spawn(async move |cx| {
+            handle.show(to_front);
+            cx.update(tell_player);
+        })
+        .detach();
     }
+}
+
+/// Tells the player which windows there are, which goes into its reports. Call
+/// when one of them comes, goes, or gets the focus.
+pub fn tell_player(cx: &mut App) {
+    // Not while one of them may be in the middle of something.
+    cx.defer(|cx| {
+        let Some(desktop) = cx.try_global::<Desktop>() else {
+            return;
+        };
+        let (main, handle) = (desktop.main, desktop.handle);
+        let mini = mini::window(cx);
+        let mut is_active = |window: AnyWindowHandle| {
+            let active = window.update(cx, |_, window, _| window.is_window_active());
+            active.unwrap_or(false)
+        };
+        let is_focused = is_active(main) || mini.is_some_and(&mut is_active);
+        let is_alone = mini.is_some() && !handle.is_shown();
+        let player = services(cx).engine.player();
+        player.set_window(is_focused, is_alone);
+    });
 }
 
 fn handle(event: Event, cx: &mut App) {

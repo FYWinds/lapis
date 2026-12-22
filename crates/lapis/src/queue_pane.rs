@@ -74,10 +74,12 @@ struct Plan {
     height: f32,
     /// What tracks are counted in.
     unit: &'static str,
+    /// It begins with what is to come.
+    is_brief: bool,
 }
 
 impl Plan {
-    fn new(queue: Arc<Queue>) -> Self {
+    fn new(queue: Arc<Queue>, is_brief: bool) -> Self {
         let tracks = |entries: &mut dyn Iterator<Item = Entry<'_>>| -> Vec<Track> {
             entries.map(|entry| entry.track).collect()
         };
@@ -96,15 +98,23 @@ impl Plan {
             at += height;
             at
         };
-        put(Line::Title, 34., &mut fixed);
+        if !is_brief {
+            put(Line::Title, 34., &mut fixed);
+        }
         if queue.heartbeat().is_some() {
             put(Line::Heart, 4. + 38., &mut fixed);
         }
-        put(Line::Now, 33., &mut fixed);
-        put(Line::Current, ROW, &mut fixed);
+        if !is_brief {
+            put(Line::Now, 33., &mut fixed);
+            put(Line::Current, ROW, &mut fixed);
+        }
         let mut starts = [0.; 2];
         // The headings are taller while they have a button.
-        let heading = if line.is_empty() { 34. } else { 38. };
+        let heading = if line.is_empty() && !is_brief {
+            34.
+        } else {
+            38.
+        };
         if !line.is_empty() {
             starts[0] = put(Line::Heading(Section::Line), heading, &mut fixed);
             put(
@@ -135,6 +145,7 @@ impl Plan {
             starts,
             height: at + BOTTOM,
             unit: if only_episodes { "期" } else { "首" },
+            is_brief,
             queue,
         }
     }
@@ -258,7 +269,7 @@ impl QueuePane {
                 cx.observe(&songs, |_, _, cx| cx.notify()),
             ],
             playback,
-            plan: Plan::new(queue),
+            plan: Plan::new(queue, false),
             episodes: HashMap::new(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -275,6 +286,12 @@ impl QueuePane {
         }
     }
 
+    /// For below something that says what plays: only what is to come.
+    pub fn brief(mut self) -> Self {
+        self.plan = Plan::new(self.plan.queue.clone(), true);
+        self
+    }
+
     /// How many tracks are to come, for the tab.
     pub fn count(&self) -> usize {
         self.plan.count()
@@ -283,7 +300,7 @@ impl QueuePane {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let queue = &self.playback.read(cx).snapshot().queue;
         if !Arc::ptr_eq(queue, &self.plan.queue) {
-            let plan = Plan::new(queue.clone());
+            let plan = Plan::new(queue.clone(), self.plan.is_brief);
             // Other things than the rows change as well, also while they move.
             let moved = plan.line != self.plan.line || plan.list != self.plan.list;
             self.plan = plan;
@@ -551,7 +568,7 @@ impl QueuePane {
                         None => "接下来".to_owned(),
                     },
                 };
-                let clear = split.then(|| {
+                let clear = (split || self.plan.is_brief).then(|| {
                     let id = match section {
                         Section::Line => "clear-line",
                         Section::List => "clear-list",
@@ -898,7 +915,7 @@ impl Render for QueuePane {
             if next >= from && y <= to {
                 let height = match line {
                     Line::Now => 33.,
-                    Line::Heading(_) if !self.plan.line.is_empty() => 38.,
+                    Line::Heading(_) if !self.plan.line.is_empty() || self.plan.is_brief => 38.,
                     Line::Heading(_) | Line::End => 34.,
                     Line::Current => ROW,
                     Line::Title => 34.,
@@ -1042,7 +1059,7 @@ mod tests {
         let mut queue = Queue::new(1);
         let _ = queue.play(candidates(list), Some(0), source());
         let _ = queue.line_up(candidates(line), source());
-        Plan::new(Arc::new(queue))
+        Plan::new(Arc::new(queue), false)
     }
 
     #[test]

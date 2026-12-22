@@ -286,7 +286,14 @@ impl Stage {
             _ => BarState::Sounding,
         };
         let toggle = |_: &mut Window, cx: &mut App| services(cx).playback.read(cx).toggle(cx);
-        PlayDisc::new(px(size), ink, playback.is_playing(), state, toggle, cx)
+        PlayDisc::new(
+            px(size),
+            ink,
+            Some(playback.is_playing()),
+            state,
+            toggle,
+            cx,
+        )
     }
 
     fn transport(&self, disc: PlayDisc, fit: &Fit, large: &Fit, cx: &App) -> Div {

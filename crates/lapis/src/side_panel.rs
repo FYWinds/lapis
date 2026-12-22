@@ -92,6 +92,19 @@ pub fn show_queue(cx: &mut App) {
     }
 }
 
+/// Opens the comments on what plays.
+pub fn show_comments(cx: &mut App) {
+    if let Some(Shown(panel)) = cx.try_global() {
+        let _ = panel.clone().update(cx, |panel, cx| {
+            if panel.playback.read(cx).track().is_some() {
+                panel.go_to(Tab::Comments, cx);
+                panel.open = true;
+                cx.notify();
+            }
+        });
+    }
+}
+
 impl SidePanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (playback, lyrics, library, artwork, thumbs) = {

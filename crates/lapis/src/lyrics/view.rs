@@ -289,7 +289,13 @@ impl LyricsView {
         self.metrics = metrics;
     }
 
-    /// Is at a place as if it had been there all along, for who begins to show
+    /// Is there as if it had been all along, for who begins to show it.
+    pub fn settle(&mut self) {
+        self.snaps = true;
+        self.scrolled = None;
+    }
+
+    /// The same at a place it has not been drawn at yet, for who begins to show
     /// it and has to know where the current line will be.
     pub fn prepare(&mut self, at: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         self.origin = at.origin;

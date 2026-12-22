@@ -71,6 +71,7 @@ mod theme;
 mod tip;
 mod toast;
 mod toggle;
+mod toned;
 mod track_row;
 mod unveil;
 mod window_controls;
@@ -99,7 +100,8 @@ pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::{
-    FloatLayer, FloatRegion, TipAnchor, close as close_menu, hide_tip, open_menu, point_tip,
+    FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, hide_tip, is_anything_open,
+    open_menu, point_tip,
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
@@ -128,7 +130,7 @@ pub use room::PageRoom;
 pub use scrim::Scrim;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
 pub use section::Section;
-pub use seek_bar::{Progress, SeekBar};
+pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;
 pub use select::{Select, SelectOption};
 pub use shelf::Shelf;
@@ -137,7 +139,7 @@ pub use skeleton::Skeleton;
 pub use slides::Slides;
 pub use song_row::{Move, Moved, SongRow};
 pub use spinner::Spinner;
-pub use swap::{CoverSwap, Swapped, swap};
+pub use swap::{CoverSwap, Swapped, swap, swapped};
 pub use tabs::Tabs;
 pub use takeover::Takeover;
 pub use theme::{
@@ -147,6 +149,7 @@ pub use theme::{
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
+pub use toned::Toned;
 pub use track_row::{Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};

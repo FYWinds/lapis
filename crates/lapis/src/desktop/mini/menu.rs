@@ -1,0 +1,205 @@
+//! What can be done with the mini player and with what plays on it.
+
+use gpui::{App, WeakEntity, Window};
+use lapis_model::Track;
+use lapis_store::settings::MiniView;
+use lapis_ui::{IconName, Menu, MenuItem};
+
+use super::{Mini, has_queue};
+use crate::{
+    account::needs_account,
+    desktop,
+    dialogs::{self, Kept},
+    navigator, now_bar,
+    route::Route,
+    services::services,
+    side_panel, song_actions, words,
+};
+
+type This = WeakEntity<Mini>;
+
+fn does(
+    this: &This,
+    act: impl Fn(&mut Mini, &mut Window, &mut gpui::Context<Mini>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let this = this.clone();
+    move |window, cx| {
+        let _ = this.update(cx, |this, cx| act(this, window, cx));
+    }
+}
+
+/// The sizes, with a tick at the one it has.
+pub fn sizes(this: &This, cx: &App) -> Menu {
+    let seen = this
+        .read_with(cx, |this, cx| Mini::seen(this.view, cx))
+        .ok();
+    let views = [
+        (MiniView::Bar, "一条", IconName::Minus),
+        (MiniView::Cover, "封面", IconName::Image),
+        (MiniView::Lyrics, "封面和歌词", IconName::AlignStart),
+        (MiniView::Queue, "封面和播放队列", IconName::ListMusic),
+    ];
+    views
+        .into_iter()
+        .filter(|(view, ..)| *view != MiniView::Queue || has_queue(cx))
+        .fold(Menu::new(), |menu, (view, name, icon)| {
+            let choose = does(this, move |this, window, cx| this.choose(view, window, cx));
+            menu.item(
+                MenuItem::new(name)
+                    .icon(icon)
+                    .chosen(seen == Some(view))
+                    .on_select(choose),
+            )
+        })
+}
+
+/// Leads to a page in the main window.
+fn page(name: &'static str, icon: IconName, route: Option<Route>) -> MenuItem {
+    let item = MenuItem::new(name).icon(icon).disabled(route.is_none());
+    match route {
+        Some(route) => item.on_select(move |_, cx| {
+            desktop::show_main(cx);
+            navigator::go(route, cx);
+        }),
+        None => item,
+    }
+}
+
+fn comments() -> MenuItem {
+    MenuItem::new("评论")
+        .icon(IconName::MessageCircle)
+        .on_select(|_, cx| {
+            desktop::show_main(cx);
+            side_panel::show_comments(cx);
+        })
+}
+
+fn link(this: &This, kind: &'static str, id: u64) -> MenuItem {
+    let copy = does(this, move |this, _, cx| {
+        song_actions::put_link(kind, id, cx);
+        this.say(IconName::Link, "已复制链接", cx);
+    });
+    MenuItem::new("复制链接")
+        .icon(IconName::Link)
+        .disabled(id == 0)
+        .on_select(copy)
+}
+
+/// Puts what plays into one of the user's playlists.
+fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
+    let library = services(cx).library.read(cx);
+    let menu = library.own_playlists().fold(Menu::new(), |menu, playlist| {
+        let (id, title) = (playlist.id, playlist.title.clone());
+        let this = this.clone();
+        menu.item(MenuItem::new(title.clone()).on_select(move |_, cx| {
+            let (this, title) = (this.clone(), title.clone());
+            dialogs::keep(id, vec![song], cx, move |kept, cx| {
+                let (icon, said) = match kept {
+                    Kept::Yes => (IconName::Check, format!("已收藏到「{title}」")),
+                    Kept::Already => (IconName::Check, format!("已经在「{title}」里了")),
+                    Kept::No(error) => {
+                        let why = words::trouble(&error);
+                        (IconName::CircleAlert, format!("没能收藏，{why}"))
+                    }
+                };
+                let _ = this.update(cx, |this, cx| this.say(icon, said, cx));
+            });
+        }))
+    });
+    let item = needs_account(MenuItem::new("收藏到歌单").icon(IconName::ListPlus), cx);
+    if crate::account::is_signed_in(cx) {
+        item.submenu(menu)
+    } else {
+        item
+    }
+}
+
+/// About what plays.
+fn about(this: &This, menu: Menu, cx: &App) -> Menu {
+    let playback = services(cx).playback.read(cx);
+    let view = MenuItem::new("在主窗口里看").icon(IconName::AppWindow);
+    let menu = match (playback.track(), playback.song(), playback.episode()) {
+        (Some(Track::Episode(id)), _, episode) => {
+            let podcast = episode.map(|episode| Route::Podcast(episode.podcast.id));
+            menu.item(link(this, "program", id.0)).item(
+                view.submenu(
+                    Menu::new()
+                        .item(page("节目", IconName::AudioLines, Some(Route::Episode(id))))
+                        .item(page("播客", IconName::Podcast, podcast))
+                        .item(comments()),
+                ),
+            )
+        }
+        (Some(track), Some(song), _) => {
+            let menu = match track {
+                Track::Song(id) => menu.item(keep(this, id, cx)).item(link(this, "song", id.0)),
+                _ => menu,
+            };
+            let album = (song.album.id.0 != 0).then_some(Route::Album(song.album.id));
+            let artists = MenuItem::new("歌手").icon(IconName::MicVocal);
+            let artists = match &*song.artists {
+                [] => artists.disabled(true),
+                [one, ..] => {
+                    let route = (one.id.0 != 0).then_some(Route::Artist(one.id));
+                    page("歌手", IconName::MicVocal, route)
+                }
+            };
+            menu.item(
+                view.submenu(
+                    Menu::new()
+                        .item(page("专辑", IconName::Album, album))
+                        .item(artists)
+                        .item(comments()),
+                ),
+            )
+        }
+        _ => return menu,
+    };
+    menu.separator()
+}
+
+/// All of it.
+pub fn all(this: &This, cx: &App) -> Menu {
+    let settings = services(cx).settings.read(cx);
+    let on_top = settings.mini_player.on_top;
+    let lyrics = settings.desktop_lyrics.shown;
+    let pin = MenuItem::new("一直在最前")
+        .icon(if on_top {
+            IconName::Pin
+        } else {
+            IconName::PinOff
+        })
+        .hint(if on_top { "开" } else { "关" })
+        .on_select(move |_, cx| {
+            let preferences = services(cx).engine.preferences();
+            preferences.update(|settings| settings.mini_player.on_top = !on_top);
+        });
+    let lyrics = MenuItem::new(if lyrics {
+        "关闭桌面歌词"
+    } else {
+        "打开桌面歌词"
+    })
+    .icon(IconName::Captions)
+    .on_select(|_, cx| {
+        now_bar::toggle_desktop_lyrics(cx);
+    });
+    about(this, Menu::new(), cx)
+        .item(
+            MenuItem::new("大小")
+                .icon(IconName::PictureInPicture)
+                .submenu(sizes(this, cx)),
+        )
+        .item(pin)
+        .item(lyrics)
+        .separator()
+        .item(
+            MenuItem::new("回主窗口")
+                .icon(IconName::Maximize)
+                .on_select(does(this, Mini::go_to_main)),
+        )
+        .item(
+            MenuItem::new("关闭迷你播放器")
+                .icon(IconName::X)
+                .on_select(does(this, Mini::close)),
+        )
+}
