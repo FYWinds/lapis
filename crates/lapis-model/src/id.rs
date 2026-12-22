@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +33,18 @@ ids! {
     /// A song in the music library of this machine, or a part of a file that
     /// holds several. Nobody else knows it.
     FileId,
-    /// Of a podcast category, or of one of the parts it is divided into.
-    PodcastCategoryId,
     CommentId,
+}
+
+/// Of a podcast category, or of one of the parts it is divided into. Not a
+/// number, though it is made of digits: some begin with zeros, and the service
+/// does not know them without.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PodcastCategoryId(pub Arc<str>);
+
+impl fmt::Display for PodcastCategoryId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }

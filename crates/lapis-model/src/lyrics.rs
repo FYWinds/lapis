@@ -14,6 +14,8 @@ pub enum Lyrics {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LyricSheet {
     pub credits: Arc<[LyricCredit]>,
+    /// Without, the lines have no times: nothing can follow the music.
+    pub timed: bool,
     /// In the order they are sung, none of them empty.
     pub lines: Arc<[LyricLine]>,
 }
