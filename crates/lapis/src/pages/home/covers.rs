@@ -213,11 +213,9 @@ pub struct Covers {
     changed: Option<Instant>,
     deck: Rc<Cell<Bounds<Pixels>>>,
     stage: Rc<Cell<Bounds<Pixels>>>,
-    reasons: Option<(lapis_model::SongId, Reasons)>,
+    reasons: Option<(lapis_model::SongId, roaming::Reasons)>,
     _watching: Vec<Subscription>,
 }
-
-type Reasons = Entity<crate::asked::Asked<Vec<lapis_model::DislikeReason>>>;
 
 impl Covers {
     pub fn new(data: Entity<HomeData>, scroll: PageScroll, cx: &mut Context<Self>) -> Self {
@@ -1447,6 +1445,11 @@ fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
         (Play::Group(group), _) => {
             let group = group.clone();
             ContextMenu::new(("line-menu", at), line, move |_, cx| group.menu(at, cx))
+                .into_any_element()
+        }
+        (Play::Episodes(group), _) => {
+            let group = group.clone();
+            ContextMenu::new(("line-menu", at), line, move |_, cx| group.menu(at + 1, cx))
                 .into_any_element()
         }
         (Play::Thing(thing), Track::Song(id)) => {
