@@ -69,7 +69,7 @@ impl EditPlaylist {
                 .default_value(text)
         });
         let tags = cx.new(|_| TagPicker::new(playlist.tags.to_vec(), MOST_TAGS));
-        let groups = services(cx).backend().playlist_tags();
+        let groups = services(cx).ask(|it| it.playlist_tags());
         let picker = tags.downgrade();
         cx.spawn(async move |_, cx| match groups.await {
             Ok(groups) => {

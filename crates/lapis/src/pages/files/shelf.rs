@@ -12,14 +12,14 @@ use lapis_files::{
     Downloaded, DownloadsState, FileState, FolderId, Format, Item, LibraryState, LocalSong,
     MoveState,
 };
-use lapis_model::{Block, Catalog, ErrorKind, FileId, Playability, Quality, Song, Track};
+use lapis_model::{Block, ErrorKind, FileId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 
 use crate::now::quality_name;
 use crate::services::services;
 use crate::song_list::{Entry, File};
-use crate::{network, words};
+use crate::words;
 
 /// A song that is still the same need not be made again.
 type Made = HashMap<FileId, (Arc<LocalSong>, Arc<Song>)>;
@@ -423,8 +423,7 @@ impl Shelf {
             return;
         }
         let engine = &services(cx).engine;
-        let catalog: Arc<dyn Catalog> = engine.backend().clone();
-        let answer = engine.local().identify(catalog, songs);
+        let answer = engine.ask(|it| engine.local().identify(it.clone(), songs));
         let count = songs.len();
         let asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -432,7 +431,6 @@ impl Shelf {
                 if let Some(naming) = this.naming.take() {
                     naming._asking.detach();
                 }
-                network::heard(&answer, cx);
                 let said = match answer {
                     Ok(known) if known == count => Toast::new(format!("匹配上 {known} 个")),
                     Ok(known) => Toast::new(format!(

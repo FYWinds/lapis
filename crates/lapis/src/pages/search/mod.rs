@@ -40,7 +40,7 @@ use crate::route::Route;
 use crate::search::{self, Term, hits};
 use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList};
-use crate::{cards, network, people};
+use crate::{cards, people};
 
 static META: ComponentMeta = component_meta!("SearchPage");
 
@@ -306,7 +306,7 @@ impl SearchPage {
                 let query = query.clone();
                 let pieces = cx.new(|_| {
                     Pieces::new($key, move |from, cx| {
-                        services(cx).backend().$ask(query.clone(), from)
+                        services(cx).ask(|it| it.$ask(query.clone(), from))
                     })
                 });
                 cx.observe(&pieces, move |this: &mut Self, _, cx| this.came(term, cx))
@@ -352,11 +352,10 @@ impl SearchPage {
             return;
         }
         found.overview.begin();
-        let answer = services(cx).backend().search(term.query());
+        let answer = services(cx).ask(|it| it.search(term.query()));
         found.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await.map(Arc::new);
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 if let Ok(overview) = &answer {
                     this.want_collected(overview, cx);
                     if overview.order.is_empty() {
@@ -390,7 +389,7 @@ impl SearchPage {
             return;
         }
         self.hot.begin();
-        let answer = services(cx).backend().hot_searches();
+        let answer = services(cx).ask(|it| it.hot_searches());
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
