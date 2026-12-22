@@ -9,7 +9,7 @@ use lapis_model::{
 };
 
 use super::{
-    LOG, block_on, config, eventually,
+    LOG, PATIENCE, block_on, config, eventually,
     server::{Listener, Say, Seen},
     tuning,
 };
@@ -65,10 +65,19 @@ struct Hosts {
 
 impl Hosts {
     fn start(handler: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> Self {
+        Self::with_silence(PATIENCE, handler)
+    }
+
+    /// Given up after so much silence.
+    fn with_silence(
+        silence: Duration,
+        handler: impl Fn(&Seen) -> Say + Send + Sync + 'static,
+    ) -> Self {
         let listener = Arc::new(Listener::start(handler));
         let port = listener.base.rsplit(':').next().expect("a port");
         let mut tuning = tuning("http://127.0.0.1:1");
         tuning.files = Some(port.parse().expect("a number"));
+        tuning.silence = silence;
         let dir = tempfile::tempdir().expect("a directory");
         Self {
             api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
@@ -239,45 +248,47 @@ fn less_and_more_than_promised_are_errors() {
 }
 
 const BIG: u64 = 16 << 20;
+/// Longer than a busy machine keeps still.
+const SILENCE: Duration = Duration::from_secs(2);
 
 #[test]
 fn a_slow_reader_is_not_a_slow_network() {
-    let hosts = Hosts::start(|_| part(0..BIG, BIG));
+    let hosts = Hosts::with_silence(SILENCE, |_| part(0..BIG, BIG));
     let mut stream = block_on(hosts.api.audio(request(BIG, 0..BIG))).expect("a stream");
     let mut bytes = 0;
-    let mut pauses = 0;
+    let mut paused = false;
     while let Some(piece) = block_on(stream.next()) {
         bytes += piece.expect("no error").len() as u64;
-        // Longer than a network may take, several times on the way.
-        if bytes > (pauses + 1) * BIG / 5 {
-            pauses += 1;
-            std::thread::sleep(Duration::from_millis(300));
+        // Longer than a network may take.
+        if bytes > BIG / 5 && !paused {
+            paused = true;
+            std::thread::sleep(SILENCE + SILENCE / 2);
         }
     }
-    assert_eq!((bytes, pauses), (BIG, 4));
+    assert_eq!((bytes, paused), (BIG, true));
 }
 
 /// Ten pieces with a pause behind each.
-fn drip(pause: u64) -> Say {
+fn drip(pause: Duration) -> Say {
     Say::Part {
         range: "bytes 0-9/1000".to_owned(),
         length: 10,
         pieces: file(0..10).chunks(1).map(<[u8]>::to_vec).collect(),
-        pause: Duration::from_millis(pause),
+        pause,
     }
 }
 
 #[test]
 fn a_trickle_is_not_given_up() {
     // Longer than the silence allowed as a whole, but never silent for long.
-    let hosts = Hosts::start(|_| drip(50));
+    let hosts = Hosts::with_silence(SILENCE, |_| drip(SILENCE / 8));
     let mut stream = block_on(hosts.api.audio(request(SIZE, 0..10))).expect("a stream");
     assert_eq!(read(&mut stream), (file(0..10), None));
 }
 
 #[test]
 fn silence_is_given_up() {
-    let hosts = Hosts::start(|_| drip(1000));
+    let hosts = Hosts::with_silence(SILENCE, |_| drip(PATIENCE));
     let mut stream = block_on(hosts.api.audio(request(SIZE, 0..10))).expect("a stream");
     assert_eq!(read(&mut stream), (file(0..1), Some(ErrorKind::Offline)));
 }

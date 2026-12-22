@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::{
     Bench, STILL, block_on, eventually, identity, open,
     server::{Listener, Say, Service},
+    tuning,
 };
 use crate::{SignServer, SignerConfig, SignerKind, SigningStatus, SigningTrouble, signer::Signer};
 
@@ -394,7 +395,7 @@ fn real_backends_speak_the_contract() {
     for (config, is_library) in [(library, true), (server, false)] {
         let dir = tempfile::tempdir().expect("a directory");
         let path = runtime.block_on(async {
-            let (signer, describe) = Signer::connect(&config, dir.path())
+            let (signer, describe) = Signer::connect(&config, dir.path(), tuning("").signer)
                 .await
                 .expect("a backend");
             assert_eq!(matches!(signer, Signer::Library(_)), is_library);

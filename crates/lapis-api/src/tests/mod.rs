@@ -34,7 +34,7 @@ use lapis_model::{Accounts, LoginStep, MediaRequest, Quality, Scene, SongId, Tra
 use server::{Listener, Service};
 
 use crate::{
-    Api, Config, Proxy, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS,
+    Api, Config, Proxy, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS, signer,
 };
 
 /// Part of everything that must not show up in logs and errors.
@@ -58,8 +58,12 @@ fn block_on<T>(mut answer: impl Future<Output = T> + Unpin) -> T {
     }
 }
 
+/// What does happen may take this long on a machine that has a lot else to do.
+/// Only a failing test waits for it.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    let limit = Instant::now() + Duration::from_secs(10);
+    let limit = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < limit, "never happened: {what}");
         thread::sleep(Duration::from_millis(5));
@@ -99,16 +103,21 @@ fn tuning(base: &str) -> Tuning {
     Tuning {
         base: base.to_owned(),
         machine: identity,
-        connect_timeout: Duration::from_secs(5),
-        // Enough for a machine that has a lot else to do.
-        read_timeout: Duration::from_secs(5),
+        connect_timeout: PATIENCE,
+        // An unanswered request outlasts whoever waits for its end.
+        read_timeout: 2 * PATIENCE,
+        signer: signer::Patience {
+            describe: PATIENCE,
+            call: PATIENCE,
+        },
+        membership_limit: PATIENCE,
         gathering: Duration::from_millis(20),
         poll_interval: Duration::from_millis(20),
         refresh_delay: Duration::ZERO,
-        silence: Duration::from_millis(200),
+        silence: PATIENCE,
         host_pause: Duration::from_millis(1),
         logs: base.to_owned(),
-        logs_connect: Duration::from_secs(5),
+        logs_connect: PATIENCE,
         report_pause: Duration::from_millis(20),
         files: None,
     }
@@ -194,11 +203,13 @@ impl Bench {
         Self::tuned(|tuning| tuning.files = Some(port))
     }
 
-    /// Soon gives up a service that is silent.
-    fn impatient() -> Self {
-        let bench = Self::tuned(|tuning| tuning.read_timeout = Duration::from_millis(300));
-        bench.sign_in();
-        bench
+    /// Goes on as somebody who soon gives up a service that is silent.
+    fn lose_patience(&mut self) {
+        let tuning = Tuning {
+            read_timeout: Duration::from_secs(1),
+            ..tuning(&self.service.base)
+        };
+        self.api = Api::with_tuning(config(self.dir.path()), tuning).expect("an API");
     }
 
     fn signed_in() -> Self {

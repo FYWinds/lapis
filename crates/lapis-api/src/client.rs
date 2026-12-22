@@ -32,7 +32,7 @@ use crate::{
     params::Params,
     playback::Reports,
     refusal,
-    signer::{Signer, SignerConfig},
+    signer::{Patience, Signer, SignerConfig},
     signing::{Board, SigningTrouble},
     store::{self, Saved, SavedKey, Store},
     transport::{Device, Reply, Request, Route, Transport},
@@ -63,6 +63,10 @@ pub struct Tuning {
     pub connect_timeout: Duration,
     /// Without a single byte; an answer may take longer as a whole.
     pub read_timeout: Duration,
+    pub signer: Patience,
+    /// For finding out which kind of member the account is. Nobody should wait
+    /// for long to be signed in because of this.
+    pub membership_limit: Duration,
     /// How long the first section of the home page asked for waits for others. A
     /// page asks for all of its sections at once.
     pub gathering: Duration,
@@ -93,6 +97,11 @@ impl Default for Tuning {
             machine: Identity::from_machine,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(15),
+            signer: Patience {
+                describe: Duration::from_secs(3),
+                call: Duration::from_millis(1500),
+            },
+            membership_limit: Duration::from_secs(5),
             gathering: Duration::from_millis(20),
             poll_interval: Duration::from_secs(1),
             refresh_delay: Duration::from_secs(3),
@@ -356,7 +365,7 @@ impl Client {
                 let state = self.state();
                 (state.signer.clone(), state.device.clone())
             };
-            let connected = Signer::connect(&config, &self.data_dir).await;
+            let connected = Signer::connect(&config, &self.data_dir, self.tuning.signer).await;
 
             let (engine, news) = {
                 let mut state = self.state();
