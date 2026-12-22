@@ -1,6 +1,6 @@
 //! Signed requests, and what happens when they cannot be.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 use lapis_model::{Catalog, Library, SongId};
 use lapis_signer_api::{
@@ -26,17 +26,26 @@ pub fn serve(service: &Service) {
 struct PretendSigner {
     listener: Listener,
     alive: Arc<Mutex<bool>>,
+    /// The operation whose answers are kept back for now.
+    held: Arc<(Mutex<Option<&'static str>>, Condvar)>,
 }
 
 impl PretendSigner {
     fn start() -> Self {
         let alive = Arc::new(Mutex::new(true));
         let lives = alive.clone();
+        let held = Arc::new((Mutex::new(None), Condvar::new()));
+        let holds = held.clone();
         let listener = Listener::start(move |request| {
             assert_eq!(request.header("authorization"), "Bearer token");
             if !*lives.lock().expect("a switch") {
                 return Say::Status(500);
             }
+            let (operation, released) = &*holds;
+            let is_held =
+                |held: &mut Option<_>| held.is_some_and(|it| request.target.ends_with(it));
+            let turn = operation.lock().expect("a switch");
+            drop(released.wait_while(turn, is_held).expect("a switch"));
             let input: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let output = match request.target.as_str() {
                 "/below/v1/describe" => json!({
@@ -79,7 +88,11 @@ impl PretendSigner {
             };
             Say::Bytes(output.to_string().into_bytes())
         });
-        Self { listener, alive }
+        Self {
+            listener,
+            alive,
+            held,
+        }
     }
 
     fn config(&self) -> SignerConfig {
@@ -98,6 +111,11 @@ impl PretendSigner {
 
     fn revive(&self) {
         *self.alive.lock().expect("a switch") = true;
+    }
+
+    fn hold(&self, operation: Option<&'static str>) {
+        *self.held.0.lock().expect("a switch") = operation;
+        self.held.1.notify_all();
     }
 
     fn calls(&self, operation: &str) -> usize {
@@ -255,6 +273,38 @@ fn another_signer_takes_over_at_once() {
     assert_eq!(trouble(set(missing)), unsuitable);
     assert!(!is_signed());
     assert_eq!(set(SignerConfig::default()), SigningStatus::NotSetUp);
+}
+
+#[test]
+fn the_next_signer_starts_without_the_key_of_the_last() {
+    let mut bench = Bench::signed_in();
+    let (last, next) = (PretendSigner::start(), PretendSigner::start());
+    last.hold(Some("open-key-response"));
+    bench.reopen(last.config(), STILL);
+    let songs = || block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
+    songs();
+    eventually("a key is asked for", || {
+        last.calls("open-key-response") == 1
+    });
+
+    // It arrives while the next one is being looked for.
+    next.hold(Some("describe"));
+    let answer = bench.api.set_signer(next.config());
+    eventually("the next one is found", || next.calls("describe") == 1);
+    assert_eq!(bench.api.signing(), SigningStatus::Connecting);
+    last.hold(None);
+    eventually("the last one still signs", || {
+        songs();
+        let song = bench.service.last("/api/v3/song/detail");
+        song.target.starts_with("/xeapi/")
+    });
+
+    next.hold(None);
+    block_on(answer).expect("a status");
+    eventually("it asks for a key of its own", || {
+        bench.service.count("/api/key") == 2
+    });
+    assert_eq!(bench.service.last("/api/key").params["known"], "false");
 }
 
 #[test]
