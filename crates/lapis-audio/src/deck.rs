@@ -13,7 +13,7 @@ use rtrb::Producer;
 use crate::{
     Error, Format, Part,
     decode::{Decoder, sample_at},
-    render::{End, Feed},
+    render::{End, Feed, Shared},
     resample::Resampler,
     source::{ByteSource, Interrupt, SourceReader},
 };
@@ -32,6 +32,7 @@ pub(crate) struct Job {
     pub rate: u32,
     pub ring: Producer<f32>,
     pub feed: Arc<Feed>,
+    pub shared: Arc<Shared>,
     /// The track before, to go on from without a seam.
     pub after: Option<Arc<Seam>>,
 }
@@ -152,6 +153,11 @@ impl Deck {
         };
         self.mailbox.interrupt.raise();
         drop(orders);
+        self.thread.unpark();
+    }
+
+    /// Makes the deck look again at how long it can wait.
+    pub fn hurry(&self) {
         self.thread.unpark();
     }
 
@@ -305,15 +311,20 @@ fn write(mailbox: &Mailbox, job: &mut Job, samples: &[f32]) -> Result<(), Stop> 
         }
         // Paused, the ring stays full; the engine closes the output soon, and
         // then this waits without a timer.
-        pause(mailbox, job, RING / 4)?;
+        pause(mailbox, job, lasts(job, RING / 4))?;
     }
+}
+
+/// How long it takes to play what takes `time` at normal speed.
+fn lasts(job: &Job, time: Duration) -> Duration {
+    time.div_f32(job.shared.speed())
 }
 
 /// Waits until only the last bit is left in the ring.
 fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
     loop {
         let frames = (job.ring.buffer().capacity() - job.ring.slots()) as u64 / 2;
-        let buffered = Duration::from_secs(frames) / job.rate;
+        let buffered = lasts(job, Duration::from_secs(frames) / job.rate);
         let Some(wait) = buffered
             .checked_sub(HAND_OVER)
             .filter(|wait| !wait.is_zero())
@@ -369,6 +380,7 @@ mod tests {
         })
         .unwrap();
         assert!(events.recv().unwrap());
+        let shared = Arc::new(Shared::new());
         for round in 0..20_000 {
             let start = |serial| {
                 let (ring, samples) = rtrb::RingBuffer::new(2 * 8000);
@@ -378,6 +390,7 @@ mod tests {
                     rate: 8000,
                     ring,
                     feed: Arc::new(Feed::new()),
+                    shared: shared.clone(),
                     after: None,
                 });
                 samples

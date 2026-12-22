@@ -30,6 +30,7 @@ const COMMANDS: &str = "p             pause or go on
 s <seconds>   go to a position
 n             next file
 v <0..1>      volume
+x <0.5..3>    speed
 e <Hz> <dB>   turn a band of the equalizer up or down
 d             list the devices
 d <number>    play on one of them; 0 follows the default
@@ -170,6 +171,11 @@ fn main() {
                 if let Some(track) = player.track(next) {
                     paused = false;
                     engine.play(track, player.crossfade);
+                }
+            }
+            Some("x") => {
+                if let Some(speed) = number(&mut words) {
+                    engine.set_speed(speed);
                 }
             }
             Some("v") => {

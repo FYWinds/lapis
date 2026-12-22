@@ -200,8 +200,9 @@ impl Core {
     }
 
     pub fn start_heartbeat(&mut self, liked: impl IntoIterator<Item = Candidate>) -> bool {
-        let details = &self.details;
-        let liked = liked.into_iter().map(|song| judged(details, song));
+        let (details, files) = (&self.details, &self.fetcher.files);
+        let liked = liked.into_iter();
+        let liked = liked.map(|song| judged(details, files, song));
         let queue = Arc::make_mut(&mut self.queue);
         let Some(seed) = queue.start_heartbeat(liked) else {
             return false;
@@ -230,8 +231,10 @@ impl Core {
             self.picked.insert(song.id, song);
         }
         for pick in &mut picks {
-            let detail = self.details.get(&Track::Song(pick.song));
-            pick.play = pick.play.or(detail.map(|detail| detail.play));
+            let track = Track::Song(pick.song);
+            let detail = self.details.get(&track);
+            let play = pick.play.or(detail.map(|detail| detail.play));
+            pick.play = playable(&self.fetcher.files, track, play);
         }
         (Some(picks), None)
     }

@@ -372,11 +372,107 @@ fn episodes_play_from_where_they_were_left() {
 }
 
 #[test]
+fn only_episodes_play_at_another_speed() {
+    let rig = Rig::with_songs(1..=3);
+    let episode = |id| Track::Episode(EpisodeId(id));
+    rig.player.set_mode(PlayMode::Sequence);
+    rig.player.set_podcast_speed(f32::NAN);
+    assert_eq!(rig.player.snapshot().settings.podcast_speed, 1.0);
+    rig.player.set_podcast_speed(2.0);
+    let list = [episode(1), episode(2), track(3)].map(Candidate::from);
+    rig.player.play(list, Some(0), source()).unwrap();
+    assert_eq!(rig.player.snapshot().speed, 2.0);
+    rig.until_next_is(2);
+    rig.desk.allow(Duration::from_secs(60));
+    rig.until_state(PlayState::Paused);
+    assert_eq!((rig.song(), rig.player.snapshot().speed), (3, 1.0));
+    rig.desk.until_silent();
+    let heard = rig.desk.heard();
+    assert_eq!(songs(&heard), [1, 2, 3]);
+    // Two episodes of two seconds at twice the speed, and a song.
+    let of = |song| heard.iter().filter(|s| is_level(**s, song)).count() as f64;
+    let seconds = [1, 2, 3].map(|song| of(song) / f64::from(RATE));
+    for (seconds, expected) in seconds.iter().zip([1.0, 1.0, 2.0]) {
+        assert!((seconds - expected).abs() < 0.1, "{seconds:?}");
+    }
+}
+
+#[test]
+fn it_stops_after_the_track_and_goes_on_with_the_next() {
+    let rig = Rig::with_songs(1..=2);
+    rig.play(1..=2);
+    // Also when the next one was made ready before.
+    rig.until_next_is(2);
+    rig.player.stop_after_track();
+    let snapshot = rig.player.snapshot();
+    assert_eq!(snapshot.timer, Some(Timer::TrackEnd));
+    rig.desk.allow(Duration::from_secs(60));
+    rig.until_state(PlayState::Paused);
+    assert_eq!((rig.song(), rig.player.snapshot().timer), (2, None));
+    rig.desk.until_silent();
+    assert_eq!(songs(&rig.desk.heard()), [1]);
+    rig.desk.forbid();
+
+    rig.player.resume();
+    rig.hear(1.0);
+    assert_eq!(songs(&rig.desk.heard()), [1, 2]);
+    // Taken back, one follows the other as before.
+    rig.player.stop_after_track();
+    rig.player.cancel_timer();
+    rig.until_next_is(1);
+}
+
+#[test]
+fn it_stops_after_some_time() {
+    let rig = Rig::with_songs(1..=2);
+    let minute = Duration::from_secs(60);
+    rig.play(1..=2);
+    rig.until_playing();
+    rig.player.stop_in(minute);
+    rig.player.stop_in(2 * minute);
+    let at = rig.clock.now() + 2 * minute;
+    assert_eq!(rig.player.snapshot().timer, Some(Timer::At(at)));
+    rig.clock.pass(minute);
+    rig.until_playing();
+    rig.clock.pass(minute);
+    rig.until_state(PlayState::Paused);
+    assert_eq!(rig.player.snapshot().timer, None);
+    // It rings once.
+    rig.player.resume();
+    rig.player.stop_in(minute);
+    rig.player.cancel_timer();
+    rig.clock.pass(minute);
+    rig.until_playing();
+    rig.player.stop_in(Duration::MAX);
+    assert_eq!(rig.player.snapshot().timer, None);
+}
+
+#[test]
+fn each_account_has_its_own_queue() {
+    let rig = Rig::with_songs(1..=4);
+    rig.play(1..=2);
+    rig.hear(1.0);
+    let left = rig.switch_to(None);
+    assert!(left.at >= Duration::from_millis(500), "{:?}", left.at);
+    rig.play([3]);
+    rig.until_playing();
+    let queue = Queue::clone(&left.queue);
+    let other = rig.player.switch_account(None, queue, left.at);
+    assert_eq!(number(other.queue.current().unwrap().track), 3);
+    let snapshot = rig.player.snapshot();
+    assert_eq!((snapshot.state, rig.song()), (PlayState::Paused, 1));
+    assert_eq!(rig.player.position().at, left.at);
+    rig.player.resume();
+    rig.until_playing();
+    assert!(rig.player.position().at >= left.at);
+}
+
+#[test]
 fn clearing_forgets_everything_and_watchers_learn_of_the_end() {
     let rig = Rig::with_songs(1..=2);
     rig.play(1..=2);
     rig.hear(0.1);
-    rig.player.clear();
+    rig.switch_to(None);
     let snapshot = rig.player.snapshot();
     assert_eq!((snapshot.state, snapshot.stream), (PlayState::Empty, None));
     rig.until("silence", |core| core.engine_is_silent());

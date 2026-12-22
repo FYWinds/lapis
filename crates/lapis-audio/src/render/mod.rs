@@ -5,6 +5,7 @@ mod clock;
 mod equalizer;
 mod fade;
 mod limiter;
+mod tempo;
 mod voice;
 
 use std::{
@@ -23,11 +24,13 @@ use self::{
     equalizer::Filters,
     fade::{Fade, Ramp},
     limiter::Limiter,
+    tempo::Tempo,
     voice::Lengths,
 };
 pub use self::{
     equalizer::{BAND_FREQUENCIES, BANDS, Equalizer, MAX_BAND_GAIN},
     fade::Curve,
+    tempo::{MAX_SPEED, MIN_SPEED},
 };
 
 /// Frames mixed at a time.
@@ -112,6 +115,7 @@ pub struct Renderer {
     /// what to do.
     broken: bool,
     fading: [Option<Voice>; FADING],
+    tempo: Tempo,
     /// Zero when paused.
     transport: Ramp,
     volume: Ramp,
@@ -130,6 +134,7 @@ impl Renderer {
             next: None,
             broken: false,
             fading: Default::default(),
+            tempo: Tempo::new(rate),
             transport: Ramp::at(1.0),
             volume: Ramp::at(shared.volume()),
             filters: Filters::new(rate, equalizer),
@@ -169,13 +174,18 @@ impl Renderer {
 
         // Only what moved: while nothing plays, the last position stays.
         if let Some(voice) = &self.current
-            && before != Some((voice.serial, voice.played()))
             && voice.played() > 0
+            && (before != Some((voice.serial, voice.played()))
+                // It may live on what was taken from the voice earlier.
+                || !self.tempo.is_idle() && !self.is_halted() && voice.is_flowing())
         {
+            let speed = self.tempo.speed();
+            let late = self.tempo.pending() + f64::from(self.limiter.delay()) * f64::from(speed);
             let length = (out.len() / channels) as u64 * 1_000_000_000 / u64::from(self.rate);
             self.shared.clock().write(
                 voice.serial,
-                voice.position(self.rate, self.limiter.delay()),
+                voice.position(self.rate, late),
+                speed,
                 latency.as_nanos() as i64 + length as i64,
             );
         }
@@ -190,6 +200,7 @@ impl Renderer {
     /// Outputs that do not run in real time go by this.
     pub fn is_ready(&mut self, frames: usize) -> bool {
         self.obey();
+        let frames = self.tempo.intake(frames);
         // The next one may itself be waiting for the current one to get close to
         // its end.
         let next = self.next.as_ref().filter(|next| {
@@ -233,7 +244,7 @@ impl Renderer {
 
     fn block(&mut self, out: &mut [f32]) {
         if !self.is_halted() {
-            self.mix(out);
+            self.play(out);
             if self.transport.left() > 0 {
                 scale(out, &mut self.transport);
             }
@@ -245,6 +256,27 @@ impl Renderer {
         }
         scale(out, &mut self.volume);
         self.limiter.process(out);
+    }
+
+    /// Mixes as much as it takes to fill `out` at the speed that is set.
+    fn play(&mut self, out: &mut [f32]) {
+        let mut rest = out;
+        while !rest.is_empty() {
+            if self.tempo.is_idle() {
+                self.mix(rest);
+                return;
+            }
+            let missing = self.tempo.missing().min(BLOCK);
+            if missing > 0 {
+                let mut input = [0.0; 2 * BLOCK];
+                let input = &mut input[..2 * missing];
+                self.mix(input);
+                self.tempo.write(input);
+            } else {
+                let frames = self.tempo.read(rest);
+                rest = &mut rest[2 * frames..];
+            }
+        }
     }
 
     fn mix(&mut self, out: &mut [f32]) {
@@ -370,6 +402,7 @@ impl Renderer {
     }
 
     fn obey(&mut self) {
+        self.tempo.set_speed(self.shared.speed());
         while let Ok(command) = self.lines.commands.pop() {
             match command {
                 Command::Cut(voice) => self.cut(voice),

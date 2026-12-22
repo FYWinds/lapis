@@ -9,7 +9,7 @@ use std::{
     ops::Range,
     sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_channel::Sender;
@@ -31,6 +31,21 @@ use crate::{
     queue::{Candidate, Queue, Refused, Source},
 };
 
+/// Told about everything that was heard, once it is over or the account
+/// changes. Is called by whoever makes that happen, and has to return at once.
+pub type OnHeard = Box<dyn Fn(Heard) + Send + Sync>;
+
+/// Something that was heard, whether or not the service is told of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    /// A file of the library that is a song of the catalogue is told as that.
+    pub track: Track,
+    /// Time with sound. At twice the speed that is half of what was played.
+    pub listened: Duration,
+    /// Of the whole track. Zero when unknown.
+    pub duration: Duration,
+}
+
 pub struct Config {
     pub backend: Arc<dyn Playback>,
     /// As in [`Player::set_listener`]. Before the account is known, the one of
@@ -38,8 +53,11 @@ pub struct Config {
     pub listener: Option<Listener>,
     /// Without one, files are kept in memory while they are played.
     pub cache: Option<CacheConfig>,
-    /// Without it, a [`Track::File`] does not play.
+    /// Without it, a [`Track::File`] does not play, and what was downloaded is
+    /// loaded again.
     pub files: Option<Arc<dyn LocalFiles>>,
+    /// For statistics that are kept on this machine.
+    pub on_heard: Option<OnHeard>,
     /// A new one, or one that was saved. That is paused.
     pub queue: Queue,
     /// Where in its current track to go on.
@@ -63,6 +81,9 @@ pub struct Settings {
     pub fade: Fade,
     /// The device to play on whenever it is there; `None` follows the system.
     pub device: Option<DeviceId>,
+    /// Of episodes, from [`MIN_SPEED`](crate::MIN_SPEED) to
+    /// [`MAX_SPEED`](crate::MAX_SPEED). Songs are never faster or slower.
+    pub podcast_speed: f32,
 }
 
 impl Default for Settings {
@@ -74,6 +95,7 @@ impl Default for Settings {
             equalizer: Equalizer::default(),
             fade: Fade::default(),
             device: None,
+            podcast_speed: 1.0,
         }
     }
 }
@@ -125,6 +147,27 @@ pub struct Snapshot {
     pub devices: Arc<[Device]>,
     /// The device that is played on.
     pub output: Option<Device>,
+    /// How fast the current track plays. Positions and lengths do not depend on
+    /// it.
+    pub speed: f32,
+    pub timer: Option<Timer>,
+}
+
+/// When playing pauses by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Timer {
+    /// At the end of the track that plays then. The next one is ready to be
+    /// played.
+    TrackEnd,
+    At(Instant),
+}
+
+/// What played before another account came.
+#[derive(Debug, Clone)]
+pub struct Left {
+    pub queue: Arc<Queue>,
+    /// In its current track.
+    pub at: Duration,
 }
 
 /// Something the user asked for that did not work out, while playing goes on
@@ -153,6 +196,7 @@ impl PartialEq for Snapshot {
             && self.state == other.state
             && self.setback == other.setback
             && self.stream == other.stream
+            && self.timer == other.timer
             && self.settings == other.settings
             && self.devices == other.devices
             && self.output == other.output
@@ -176,10 +220,13 @@ pub struct Player {
     /// Closed to end the thread.
     running: Sender<()>,
     thread: Option<JoinHandle<()>>,
+    executor: Arc<Executor<'static>>,
+    cache: Option<Arc<Cache>>,
 }
 
 struct Shared {
     core: Mutex<Core>,
+    on_heard: Option<OnHeard>,
     signal: Signal,
 }
 
@@ -190,11 +237,14 @@ impl Shared {
 
     /// Does something and tells everybody if that made a difference.
     fn update<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
-        let (result, changed) = {
+        let (result, changed, heard) = {
             let mut core = self.core();
             let result = work(&mut core);
-            (result, core.settle())
+            (result, core.settle(), core.take_heard())
         };
+        if let Some(on_heard) = &self.on_heard {
+            heard.into_iter().for_each(on_heard);
+        }
         if changed {
             self.signal.notify();
         }
@@ -250,7 +300,7 @@ impl Player {
         let fetcher = Fetcher {
             backend: config.backend,
             clock: clock.clone(),
-            cache,
+            cache: cache.clone(),
             recent: Arc::new(Recent::default()),
             files: config.files,
         };
@@ -267,6 +317,7 @@ impl Player {
                 config.settings,
                 (reports, unreported),
             )),
+            on_heard: config.on_heard,
             signal: Signal::new(),
         });
 
@@ -282,21 +333,24 @@ impl Player {
         executor.spawn(listen).detach();
 
         let (running, stopped) = async_channel::bounded::<()>(1);
+        let runner = executor.clone();
         let failure = |error: io::Error| OutputError(error.to_string().into());
         let thread = thread::Builder::new()
             .name("lapis-player".into())
             .spawn(move || {
                 // Ends with an error when the player closes its end.
-                let _ = block_on(executor.run(stopped.recv()));
+                let _ = block_on(runner.run(stopped.recv()));
                 // What was played before that must not be lost.
                 let done = future::or(reporting, clock.sleep(PARTING));
-                block_on(executor.run(done));
+                block_on(runner.run(done));
             })
             .map_err(failure)?;
         Ok(Self {
             shared,
             running,
             thread: Some(thread),
+            executor,
+            cache,
         })
     }
 
@@ -468,18 +522,75 @@ impl Player {
         self.shared.update(|core| core.set_window(focused, mini));
     }
 
-    /// Stops and forgets everything that has to do with the account, also what
-    /// was played and not reported yet. [`Player::set_listener`] tells who
-    /// comes next.
-    pub fn clear(&self) {
-        self.shared.update(Core::clear);
+    /// Puts what plays aside for another account, or nobody, and gets out what
+    /// that one had: its queue, paused at `from`. Nothing of the account that
+    /// was there stays, also not what was played and not reported yet. What was
+    /// heard is told before this returns. Gives back what is to be saved.
+    pub fn switch_account(&self, listener: Option<Listener>, queue: Queue, from: Duration) -> Left {
+        self.shared
+            .update(|core| core.switch_account(listener, queue, from))
     }
 
-    /// Who is signed in, and with what membership. To be told whenever either
-    /// changes: files in the cache that somebody else was given are not played.
-    /// The current track goes on.
+    /// Who is signed in, and with what membership, when the current track is to
+    /// go on: the membership is another one, or somebody signs in who can take
+    /// over the queue. Files in the cache that somebody else was given are not
+    /// played.
     pub fn set_listener(&self, listener: Option<Listener>) {
         self.shared.update(|core| core.set_listener(listener));
+    }
+
+    /// Pauses at the end of the current track.
+    pub fn stop_after_track(&self) {
+        self.shared.update(|core| core.set_timer(Timer::TrackEnd));
+    }
+
+    /// Pauses after some time, whether or not it plays until then.
+    pub fn stop_in(&self, time: Duration) {
+        self.shared.update(|core| core.stop_in(time));
+    }
+
+    pub fn cancel_timer(&self) {
+        self.shared.update(Core::cancel_timer);
+    }
+
+    // The cache.
+
+    /// How many bytes the complete files in the cache have. Can be awaited on
+    /// any executor, like the other two.
+    pub fn cache_size(&self) -> impl Future<Output = u64> + Send + use<> {
+        self.with_cache(Cache::size)
+    }
+
+    /// Removes everything from the cache but what plays, whether or not anybody
+    /// waits for that. Gives the size that is left.
+    pub fn clear_cache(&self) -> impl Future<Output = u64> + Send + use<> {
+        self.with_cache(Cache::clear)
+    }
+
+    /// Bytes, as [`CacheConfig::limit`]. Removes what is too much, whether or
+    /// not anybody waits for that. Gives the size that is left.
+    pub fn set_cache_limit(&self, limit: u64) -> impl Future<Output = u64> + Send + use<> {
+        if let Some(cache) = &self.cache {
+            cache.set_limit(limit);
+        }
+        self.with_cache(|cache| {
+            cache.prepare();
+            cache.size()
+        })
+    }
+
+    fn with_cache(&self, work: fn(&Cache) -> u64) -> impl Future<Output = u64> + Send + use<> {
+        let (sender, answer) = async_channel::bounded(1);
+        if let Some(cache) = self.cache.clone() {
+            let work = async move {
+                let size = unblock(move || work(&cache)).await;
+                // Fails when nobody waits.
+                let _ = sender.try_send(size);
+            };
+            self.executor.spawn(work).detach();
+        }
+        // Without a cache, and without a player, there is nothing in it.
+        async move { answer.recv().await.unwrap_or(0) }
     }
 
     // Settings.
@@ -505,6 +616,11 @@ impl Player {
         self.shared.update(|core| core.set_fade(fade));
     }
 
+    /// Of episodes, now and from now on; see [`Settings::podcast_speed`].
+    pub fn set_podcast_speed(&self, speed: f32) {
+        self.shared.update(|core| core.set_podcast_speed(speed));
+    }
+
     pub fn select_device(&self, device: Option<DeviceId>) {
         self.shared.update(|core| core.select_device(device));
     }
@@ -512,7 +628,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.shared.core().quit();
+        self.shared.update(Core::quit);
         self.running.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

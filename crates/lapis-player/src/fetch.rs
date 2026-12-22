@@ -9,11 +9,11 @@ use std::{
 use blocking::unblock;
 use lapis_audio::{ByteSource, Loudness, Part};
 use lapis_model::{
-    Error, ErrorKind, FileId, Media, MediaRequest, Playback, Quality, Result, SongId, Track, Trial,
+    Error, ErrorKind, FileId, Media, MediaRequest, Playback, Quality, Result, Track, Trial,
 };
 
 use crate::{
-    Listener, LocalFiles,
+    Listener, LocalFile, LocalFiles,
     cache::{Asked, Cache, Entry, Hit, Meta, length},
     clock::Clock,
     data::Data,
@@ -114,8 +114,15 @@ pub(crate) struct Sound {
 pub(crate) enum Kind {
     Cached(Arc<Entry>),
     Download(Arc<Download>),
-    /// Of the user's own. With the song it is in the catalogue.
-    File(Option<SongId>),
+    /// On this machine. With what the service knows it as, if it does.
+    File(Option<Track>),
+}
+
+/// A file that turned out not to play.
+pub(crate) enum Bad {
+    Cached(Arc<Entry>),
+    /// The user's, so it stays, but is of no use for now.
+    Downloaded(Track),
 }
 
 impl Sound {
@@ -133,6 +140,22 @@ impl Sound {
             source: Arc::new(hit.source),
             part: Part::default(),
             kind: Kind::Cached(hit.entry),
+        }
+    }
+
+    fn local(file: LocalFile, known: Option<Track>) -> Self {
+        Self {
+            stream: Stream {
+                quality: file.quality.unwrap_or_else(|| nearest(file.bitrate)),
+                bitrate: file.bitrate,
+                trial: None,
+            },
+            size: file.source.size(),
+            duration: file.duration,
+            loudness: loudness(file.gain, file.peak),
+            source: file.source,
+            part: file.part,
+            kind: Kind::File(known),
         }
     }
 
@@ -177,19 +200,22 @@ impl Fetcher {
             return Err(Error::new(ErrorKind::NotFound, error));
         };
         let file = unblock(move || files.open(id)).await?;
-        Ok(Sound {
-            stream: Stream {
-                quality: nearest(file.bitrate),
-                bitrate: file.bitrate,
-                trial: None,
-            },
-            size: file.source.size(),
-            duration: file.duration,
-            loudness: loudness(file.gain, file.peak),
-            source: file.source,
-            part: file.part,
-            kind: Kind::File(file.song),
-        })
+        let known = file.song.map(Track::Song);
+        Ok(Sound::local(file, known))
+    }
+
+    async fn downloaded(&self, track: Track) -> Option<Sound> {
+        let files = self.files.clone()?;
+        if !files.has_download(track) {
+            return None;
+        }
+        match unblock(move || files.open_download(track)).await {
+            Ok(file) => Some(Sound::local(file, Some(track))),
+            Err(error) => {
+                log::warn!("a downloaded file does not open: {error}");
+                None
+            }
+        }
     }
 
     /// Finds the sound of a track. With a loader, that has to run for it to be
@@ -199,20 +225,28 @@ impl Fetcher {
         &self,
         question: Question,
         duration: Option<Duration>,
-        bad: Option<Arc<Entry>>,
+        bad: Option<Bad>,
     ) -> Result<(Sound, Option<Loader>)> {
         let now = self.clock.wall();
         let Question { request, by } = question;
         let MediaRequest { track, quality, .. } = request;
-        if let Some(bad) = bad {
-            self.disk(move |cache| {
-                cache.remove(&bad);
-                None
-            })
-            .await;
+        let mut spoilt = false;
+        match bad {
+            Some(Bad::Cached(entry)) => {
+                self.disk(move |cache| {
+                    cache.remove(&entry);
+                    None
+                })
+                .await;
+            }
+            Some(Bad::Downloaded(bad)) => spoilt = bad == track,
+            None => {}
         }
         if let Track::File(id) = track {
             return Ok((self.file(id).await?, None));
+        }
+        if !spoilt && let Some(sound) = self.downloaded(track).await {
+            return Ok((sound, None));
         }
 
         let media = match self.recent.get(&question, self.clock.now()) {

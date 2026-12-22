@@ -110,7 +110,7 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     assert_eq!((added.origin, added.whole_list), (source().origin, false));
 
     // Leaving is not going to another song.
-    rig.player.clear();
+    rig.switch_to(None);
     rig.play([9]);
     rig.until_playing();
     let [start] = rig.reports(12);
@@ -222,7 +222,7 @@ fn what_one_account_played_is_not_reported_for_the_next() {
         // The first one is on its way, two more wait behind it.
         rig.reports::<1>(1);
         if clears {
-            rig.player.clear();
+            rig.switch_to(None);
         }
         let listener = Listener {
             user: UserId(2),

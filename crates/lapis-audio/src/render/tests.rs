@@ -365,3 +365,279 @@ fn fewer_and_more_channels() {
         assert!(out.iter().all(|sample| sample.abs() <= 0.5));
     }
 }
+
+const SPEEDS: [f32; 7] = [0.5, 0.75, 0.95, 1.1, 1.5, 2.0, 3.0];
+
+/// Runs everything through the change of speed, and tells how long the longest
+/// block took.
+fn at_speed(samples: &[f32], speed: f32, rate: u32) -> (Vec<f32>, Duration) {
+    let mut tempo = Tempo::new(rate);
+    tempo.set_speed(speed);
+    let mut out = vec![0.0; (samples.len() as f64 / 2.0 / f64::from(speed)) as usize * 2];
+    let mut input = samples.chunks(2);
+    let mut longest = Duration::ZERO;
+    for block in out.chunks_mut(rate as usize / 100 * 2) {
+        let start = std::time::Instant::now();
+        let mut done = 0;
+        while done < block.len() {
+            for _ in 0..tempo.missing() {
+                tempo.write(input.next().unwrap_or(&[0.0; 2]));
+            }
+            done += 2 * tempo.read(&mut block[done..]);
+        }
+        longest = longest.max(start.elapsed());
+    }
+    (out, longest)
+}
+
+/// The tone in each tenth of a second.
+fn tenths(samples: &[f64], frequency: f64) -> Vec<crate::testing::Tone> {
+    let (tenths, _) = samples.as_chunks::<{ RATE as usize / 10 }>();
+    tenths
+        .iter()
+        .map(|part| fit(part, frequency, RATE))
+        .collect()
+}
+
+#[test]
+fn a_tone_keeps_its_pitch_and_its_level_at_every_speed() {
+    for speed in SPEEDS {
+        for pitch in [60.0, 220.0, 1000.0, 3000.0] {
+            let (out, _) = at_speed(&tone(pitch, RATE, 0.5, 0, 4 * RATE as usize), speed, RATE);
+            // Without the end, where it goes over into silence.
+            let out = &left(&out)[..out.len() / 2 - RATE as usize / 10];
+            for part in tenths(out, pitch) {
+                let line = format!("{pitch} Hz at {speed}: {part:?}");
+                assert!((part.amplitude - 0.5).abs() < 0.02, "{line}");
+                // Jumps by whole samples turn the phase of a high tone a bit.
+                assert!(
+                    part.rest < if pitch > 2000.0 { 0.1 } else { 0.05 },
+                    "{line}"
+                );
+            }
+        }
+    }
+}
+
+/// Something like a voice: a buzz whose pitch glides, through three resonances
+/// of a vowel, in syllables of 0.15 s, four a second.
+fn speech(frames: usize) -> Vec<f32> {
+    let rate = f64::from(RATE);
+    let mut phase = 0.0;
+    let mut state = [[0.0f64; 2]; 3];
+    let mut out = Vec::new();
+    for n in 0..frames {
+        let time = n as f64 / rate;
+        let pitch = 140.0 + 30.0 * (2.0 * time).sin();
+        phase += pitch / rate;
+        let mut pulse = 0.0;
+        if phase >= 1.0 {
+            phase -= 1.0;
+            pulse = 1.0;
+        }
+        let mut sample = 0.0;
+        for (state, frequency) in state.iter_mut().zip([700.0, 1200.0, 2600.0]) {
+            let radius = (-std::f64::consts::PI * 100.0 / rate).exp();
+            let turn = (std::f64::consts::TAU * frequency / rate).cos();
+            let next = pulse + 2.0 * radius * turn * state[0] - radius * radius * state[1];
+            *state = [next, state[0]];
+            sample += next * 0.02;
+        }
+        let syllable = (time * 4.0).fract() / 4.0;
+        let loud = (syllable.min(0.15 - syllable) / 0.01).clamp(0.0, 1.0);
+        out.extend([(sample * loud) as f32; 2]);
+    }
+    out
+}
+
+/// The pitch around `at`, from how far apart the signal repeats itself.
+fn pitch(samples: &[f64], at: usize) -> f64 {
+    let part = &samples[at - 1200..at + 1200];
+    let likeness = |lag: &usize| -> f64 {
+        let product = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+        let (a, b) = (&part[*lag..], &part[..part.len() - lag]);
+        product(a, b) / (product(a, a) * product(b, b)).sqrt()
+    };
+    // From 100 to 200 Hz, which leaves out the multiples of a period.
+    let lag = (240..480).max_by(|a, b| likeness(a).total_cmp(&likeness(b)));
+    f64::from(RATE) / lag.unwrap() as f64
+}
+
+#[test]
+fn speech_keeps_its_pitch_and_its_rhythm() {
+    let input = speech(6 * RATE as usize);
+    for speed in SPEEDS {
+        let (out, _) = at_speed(&input, speed, RATE);
+        let out = left(&out);
+        let place = |time: f64| (time / f64::from(speed) * f64::from(RATE)) as usize;
+        let loud = |time: f64| rms(&out[place(time) - 240..place(time) + 240]);
+        let mut worst: f64 = 0.0;
+        for syllable in 1..23 {
+            let time = f64::from(syllable) / 4.0;
+            // In the middle of a syllable, and somewhere in the pause.
+            assert!(loud(time + 0.075) > 0.02, "{syllable} at {speed}");
+            let pause = (0..50).map(|n| place(time + 0.15 + f64::from(n) / 500.0));
+            let quietest = pause
+                .map(|at| rms(&out[at - 48..at + 48]))
+                .fold(1.0, f64::min);
+            assert!(quietest < 0.002, "{syllable} at {speed}: {quietest}");
+            // At three times the speed a syllable is too short to measure.
+            if speed <= 2.0 {
+                let middle = time + 0.075;
+                let at = (middle / f64::from(speed) * f64::from(RATE)) as usize;
+                let expected = 140.0 + 30.0 * (2.0 * middle).sin();
+                worst = worst.max((pitch(&out, at) / expected - 1.0).abs());
+            }
+        }
+        assert!(worst < 0.05, "{worst} at {speed}");
+    }
+}
+
+#[test]
+fn music_keeps_its_notes_and_its_beat() {
+    const CHORD: [f64; 4] = [110.0, 277.18, 329.63, 880.0];
+    let frames = 6 * RATE as usize;
+    let mut input = vec![0.0; 2 * frames];
+    for note in CHORD {
+        for (sum, sample) in input.iter_mut().zip(tone(note, RATE, 0.1, 0, frames)) {
+            *sum += sample;
+        }
+    }
+    let chord = input.clone();
+    // Something like a hi-hat, twice a second.
+    for (n, frame) in input.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let time = (n % (RATE as usize / 2)) as f64 / f64::from(RATE);
+        let tick = 0.5 * (-time * 40.0).exp() * (time * 6000.0 * std::f64::consts::TAU).sin();
+        *frame = frame.map(|sample| sample + tick as f32);
+    }
+    for speed in SPEEDS {
+        let out = left(&at_speed(&chord, speed, RATE).0);
+        let out = &out[..out.len() - RATE as usize / 10];
+        for note in CHORD {
+            let level = |tones: &[crate::testing::Tone]| {
+                let sum: f64 = tones.iter().map(|tone| tone.amplitude.powi(2)).sum();
+                db((sum / tones.len() as f64).sqrt() / 0.1)
+            };
+            let level = level(&tenths(out, note));
+            println!("at {speed} the note of {note} Hz changes by {level:+.1} dB");
+            // So fast, the pieces are too short to agree on every note.
+            assert!(level.abs() < if speed > 2.0 { 3.0 } else { 1.0 });
+        }
+
+        let out = left(&at_speed(&input, speed, RATE).0);
+        let edge: Vec<f64> = out.windows(3).map(|w| w[0] - 2.0 * w[1] + w[2]).collect();
+        // At high speed the start of a beat can fall into what is left out, but
+        // never all of it.
+        for beat in 1..11 {
+            let expected = f64::from(beat) * 0.5 / f64::from(speed);
+            let from = ((expected - 0.08) * f64::from(RATE)) as usize;
+            let near = &edge[from..from + RATE as usize * 16 / 100];
+            // Slow, it can be there twice; the first one counts.
+            let loudest = near.iter().copied().fold(0.0, f64::max);
+            let start = near.iter().position(|bend| *bend > loudest / 2.0);
+            let off = start.unwrap() as f64 / f64::from(RATE) - 0.08;
+            assert!(loudest > 0.03, "no beat {beat} at {speed}");
+            let most = 0.03 / f64::from(speed.min(1.0));
+            assert!(off.abs() < most, "beat {beat} at {speed} is off by {off}");
+        }
+    }
+}
+
+/// What the renderer plays while the speed changes every tenth of a second.
+fn with_speeds(samples: &[f32], speeds: &[f32]) -> (Bench, Vec<f32>) {
+    let mut bench = Bench::new();
+    let voice = bench.voice(1, samples);
+    bench.send(Command::Cut(Some(voice)));
+    let mut out = Vec::new();
+    for &speed in speeds {
+        bench.renderer.shared.set_speed(speed);
+        let mut part = vec![0.0; 2 * RATE as usize / 10];
+        for block in part.chunks_mut(960) {
+            bench.renderer.render(block, 2, Duration::ZERO);
+        }
+        out.extend(part);
+    }
+    let delay = bench.renderer.limiter.delay() as usize;
+    out.drain(..2 * delay);
+    (bench, out)
+}
+
+#[test]
+fn changing_the_speed_makes_no_click_and_no_gap() {
+    let speeds = [
+        1.0, 2.0, 0.5, 3.0, 1.0, 0.5, 1.0, 1.5, 1.6, 1.7, 1.0, 3.0, 0.5,
+    ];
+    let step = std::f64::consts::TAU * 440.0 / f64::from(RATE);
+    let input = tone(440.0, RATE, 0.5, 0, 5 * RATE as usize);
+    let (_, out) = with_speeds(&input, &speeds);
+    let rough = roughness(&left(&out)) / (0.5 * step * step);
+    assert!(rough < 1.2, "{rough}");
+    for part in left(&out).as_chunks::<480>().0 {
+        assert!((rms(part) * 2f64.sqrt() - 0.5).abs() < 0.05);
+    }
+}
+
+#[test]
+fn normal_speed_is_the_very_same_samples_before_and_after() {
+    // Every sample tells its place.
+    let frames = 2 * RATE as usize;
+    let place = |n: usize| 0.1 + n as f32 / (2 * frames) as f32;
+    let input: Vec<f32> = (0..frames).flat_map(|n| [place(n); 2]).collect();
+    let tenth = 2 * RATE as usize / 10;
+    let (mut bench, mut out) = with_speeds(&input, &[1.0, 2.0, 2.0, 1.0, 0.5, 0.5, 1.0, 1.0]);
+    out.extend(bench.render(0));
+    assert_eq!(out[..tenth - 1000], input[..tenth - 1000]);
+
+    // Once back, it goes on without a hole, and in the end past the detour.
+    assert!(bench.renderer.tempo.is_idle());
+    let tail = &out[out.len() - tenth..];
+    let start = input.iter().position(|sample| *sample == tail[0]).unwrap();
+    assert_eq!(*tail, input[start..start + tenth]);
+    // 0.1 s each at 1, 2, 2, 1, 0.5, 0.5 and 1 before it.
+    let expected = 8 * RATE as usize / 10;
+    assert!(
+        (start / 2).abs_diff(expected) < RATE as usize / 25,
+        "{start}"
+    );
+}
+
+#[test]
+fn the_position_is_what_is_heard_at_every_speed() {
+    let frames = 4 * RATE as usize;
+    let input: Vec<f32> = (0..frames)
+        .flat_map(|n| [0.1 + 0.8 * n as f32 / frames as f32; 2])
+        .collect();
+    for speed in SPEEDS {
+        let (bench, out) = with_speeds(&input, &[speed; 10]);
+        let (serial, position) = bench.renderer.shared.clock().read();
+        assert_eq!(serial, 1);
+        let position = position as f64 / 1e9;
+        // The clock has gone on by up to a block since.
+        let even = f64::from(speed) - f64::from(speed) * 0.0015;
+        assert!(
+            (position - even).abs() < 0.04 * f64::from(speed),
+            "{position}"
+        );
+        let last = f64::from(out[out.len() - 1]);
+        let heard = (last - 0.1) / 0.8 * frames as f64 / f64::from(RATE);
+        println!("at {speed}: {position:.3} s, heard {heard:.3} s");
+        assert!((position - heard).abs() < 0.08, "{position} {heard}");
+    }
+}
+
+#[test]
+#[ignore = "measures and checks nothing"]
+fn what_the_change_of_speed_costs() {
+    for rate in [48_000, 192_000] {
+        let input = tone(220.0, rate, 0.5, 0, 30 * rate as usize);
+        for speed in SPEEDS {
+            let start = std::time::Instant::now();
+            let (out, longest) = at_speed(&input, speed, rate);
+            let share = start.elapsed().as_secs_f64() * f64::from(rate) / (out.len() / 2) as f64;
+            println!(
+                "{rate} Hz at {speed}: {:.3} % of a core, up to {longest:?} for 10 ms",
+                100.0 * share
+            );
+        }
+    }
+}

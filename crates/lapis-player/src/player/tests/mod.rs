@@ -29,6 +29,8 @@ struct Rig {
     desk: Arc<Desk>,
     backend: TestBackend,
     clock: Arc<TestClock>,
+    /// What the statistics were told.
+    heard: Arc<Mutex<Vec<Heard>>>,
 }
 
 struct Setup {
@@ -69,11 +71,14 @@ impl Setup {
     fn start(self) -> Rig {
         let clock = TestClock::new();
         let desk = Desk::new(&self.devices);
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let told = heard.clone();
         let config = Config {
             backend: Arc::new(self.backend.clone()),
             listener: self.listener,
             cache: self.cache,
             files: self.files,
+            on_heard: Some(Box::new(move |heard| told.lock().unwrap().push(heard))),
             queue: self.queue,
             from: self.from,
             settings: self.settings,
@@ -88,6 +93,7 @@ impl Setup {
             desk,
             backend: self.backend,
             clock,
+            heard,
         }
     }
 }
@@ -110,6 +116,12 @@ impl Rig {
     fn play(&self, songs: impl IntoIterator<Item = u64>) {
         let songs = songs.into_iter().map(|id| SongId(id).into());
         self.player.play(songs, Some(0), source()).unwrap();
+    }
+
+    /// Puts another account in place, with nothing to play.
+    fn switch_to(&self, listener: Option<Listener>) -> Left {
+        let empty = Queue::new(1);
+        self.player.switch_account(listener, empty, Duration::ZERO)
     }
 
     /// Waits until something is true of the player. Everything it can be true

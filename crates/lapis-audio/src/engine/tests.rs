@@ -744,8 +744,9 @@ fn nothing_of_the_next_track_is_heard_after_one_that_breaks_off() {
         source.fail();
         let (error, at) = failed(&rig, 1);
         assert!(matches!(error, Error::Source(_)));
+        // Up to a packet is missing, and a block is still on its way.
         assert!(
-            at.abs_diff(Duration::from_secs(1)) < Duration::from_millis(30),
+            at.abs_diff(Duration::from_secs(1)) < Duration::from_millis(45),
             "{at:?}"
         );
         rig.until_state(State::Stopped);
@@ -1005,4 +1006,81 @@ fn a_file_that_does_not_tell_its_length_is_crossed_over_from_in_full() {
     rig.until_finished(2);
     let seconds = rig.heard().len() as f64 / 2.0 / 44_100.0;
     assert!((seconds - 11.0).abs() < 0.15, "{seconds} s");
+}
+
+#[test]
+fn tracks_join_without_a_seam_at_every_speed() {
+    let frames = RATE as usize;
+    let whole = tone(TONE, RATE, 0.5, 0, 2 * frames);
+    let (first, second) = whole.split_at(2 * frames);
+    thread::scope(|scope| {
+        for speed in [0.5, 1.5, 3.0] {
+            scope.spawn(move || {
+                let rig = Rig::new(&[("speakers", RATE)]);
+                // As fast as a real device, so that waiting for data shows.
+                rig.desk.impatient.store(true, Ordering::Relaxed);
+                rig.engine.set_speed(speed);
+                rig.engine.play(track(1, wav(RATE, first)), None);
+                rig.engine
+                    .set_next(Some((track(2, wav(RATE, second)), None)));
+                rig.until_finished(1);
+                rig.until_started(2);
+                rig.until_finished(2);
+                // The last of it was mixed ahead of time.
+                rig.listen(Duration::from_millis(150));
+                let heard = rig.heard();
+                let seconds = heard.len() as f32 / 2.0 / RATE as f32;
+                assert!((seconds - 2.0 / speed).abs() < 0.06, "{seconds} at {speed}");
+                // At the end it may fade over into the silence.
+                let heard = left(&heard[..heard.len() - 2 * 2400]);
+                for (index, part) in heard.as_chunks::<480>().0.iter().enumerate() {
+                    let level = rms(part) * 2f64.sqrt();
+                    let line = format!("{level} after {index} hundredths at {speed}");
+                    assert!((level - 0.5).abs() < 0.05, "{line}");
+                }
+                assert_eq!(rig.engine.stats().starved, 0);
+            });
+        }
+    });
+}
+
+#[test]
+fn speeding_up_does_not_run_dry() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.impatient.store(true, Ordering::Relaxed);
+    let file = |seconds| wav(RATE, &tone(TONE, RATE, 0.5, 0, seconds * RATE as usize));
+    rig.engine.play(track(1, file(8)), None);
+    rig.engine.set_next(Some((track(2, file(1)), None)));
+    rig.until_started(1);
+    // The decoder has filled the ring and sleeps by now.
+    rig.listen(Duration::from_millis(300));
+    rig.engine.set_speed(3.0);
+    rig.until_finished(1);
+    rig.until_finished(2);
+    assert_eq!(rig.engine.stats().starved, 0);
+}
+
+#[test]
+fn a_crossfade_works_at_another_speed() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    let crossfade = Crossfade {
+        duration: Duration::from_secs(1),
+        curve: Curve::EqualPower,
+    };
+    let file = |frequency| wav(RATE, &tone(frequency, RATE, 0.4, 0, 3 * RATE as usize));
+    rig.engine.set_speed(2.0);
+    rig.engine.play(track(1, file(1000.0)), None);
+    rig.engine
+        .set_next(Some((track(2, file(1700.0)), Some(crossfade))));
+    rig.until_finished(1);
+    rig.until_finished(2);
+    // The last of it was mixed ahead of time.
+    rig.listen(Duration::from_millis(150));
+    let heard = left(&rig.heard());
+    let seconds = heard.len() as f64 / f64::from(RATE);
+    assert!((seconds - 2.5).abs() < 0.06, "{seconds}");
+    for (index, window) in heard.as_chunks::<960>().0.iter().enumerate() {
+        let power = rms(window) * 2f64.sqrt() / 0.4;
+        assert!((power - 1.0).abs() < 0.2, "{power} after {index} fiftieths");
+    }
 }

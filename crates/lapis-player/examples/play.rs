@@ -20,9 +20,8 @@ use std::{
 };
 
 use futures_lite::{StreamExt, future::block_on};
-use lapis_api::{Api, Config as ApiConfig, SignServer, SignerConfig, Upkeep, saved_identity};
+use lapis_api::{Api, Config as ApiConfig, Proxy, SignServer, SignerConfig, Upkeep};
 use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError};
-use lapis_device::Identity;
 use lapis_model::{
     Accounts, Answer, AudioRequest, AudioStream, Catalog, DislikeReason, Download, Error,
     ErrorKind, Library, Media, MediaRequest, Origin, Picks, PlayReport, PlayState, Playback,
@@ -124,6 +123,7 @@ fn run(options: &Options) -> Outcome<()> {
             .cache
             .then(|| CacheConfig::new(options.data.join("audio"))),
         files: None,
+        on_heard: None,
         queue: Queue::new(seed()),
         from: Duration::ZERO,
         settings: Settings {
@@ -445,7 +445,8 @@ fn open(options: &Options) -> io::Result<Api> {
         token: env::var("LAPIS_SIGN_TOKEN").unwrap_or_default(),
     });
     Api::new(ApiConfig {
-        identity: saved_identity(&options.data, Identity::from_machine)?,
+        random_device: false,
+        proxy: Proxy::System,
         data_dir: options.data.clone(),
         signer: SignerConfig {
             library: env::var_os("LAPIS_SIGN_LIBRARY").map(PathBuf::from),

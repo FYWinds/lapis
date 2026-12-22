@@ -1,7 +1,9 @@
 use std::{fs, path::PathBuf};
 
 use lapis_audio::{FileSource, Part};
-use lapis_model::{Error, FileId, PlayEnd, PlayEvent, Result};
+use lapis_model::{
+    Block, Error, FileId, Membership, PlayEnd, PlayEvent, Playability, Result, UserId,
+};
 
 use super::*;
 use crate::LocalFile;
@@ -11,28 +13,63 @@ use crate::LocalFile;
 struct Folder {
     dir: TempDir,
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
+    downloads: Vec<(u64, &'static str)>,
 }
 
 impl Folder {
+    fn new(songs: Vec<(u64, &'static str, Part, Option<SongId>)>) -> Self {
+        Self {
+            dir: tempfile::tempdir().unwrap(),
+            songs,
+            downloads: Vec::new(),
+        }
+    }
+
     fn path(&self, name: &str) -> PathBuf {
         self.dir.path().join(name)
     }
+
+    fn load(&self, name: &str) -> Result<LocalFile> {
+        let source = FileSource::open(self.path(name)).map_err(|_| gone())?;
+        Ok(LocalFile {
+            source: Arc::new(source),
+            part: Part::default(),
+            duration: None,
+            bitrate: 3_072_000,
+            quality: None,
+            gain: None,
+            peak: None,
+            song: None,
+        })
+    }
+}
+
+fn gone() -> Error {
+    Error::new(ErrorKind::NotFound, "no such file")
 }
 
 impl LocalFiles for Folder {
     fn open(&self, id: FileId) -> Result<LocalFile> {
-        let gone = || Error::new(ErrorKind::NotFound, "no such file");
         let song = self.songs.iter().find(|song| song.0 == id.0);
         let (_, name, part, song) = *song.ok_or_else(gone)?;
-        let source = FileSource::open(self.path(name)).map_err(|_| gone())?;
         Ok(LocalFile {
-            source: Arc::new(source),
             part,
-            duration: None,
-            bitrate: 3_072_000,
-            gain: None,
-            peak: None,
             song,
+            ..self.load(name)?
+        })
+    }
+
+    fn has_download(&self, track: Track) -> bool {
+        self.downloads.iter().any(|(id, _)| *id == number(track))
+    }
+
+    fn open_download(&self, track: Track) -> Result<LocalFile> {
+        let mut downloads = self.downloads.iter();
+        let download = downloads.find(|(id, _)| *id == number(track));
+        let (_, name) = download.ok_or_else(gone)?;
+        Ok(LocalFile {
+            quality: Some(Quality::Higher),
+            ..self.load(name)?
         })
     }
 }
@@ -64,31 +101,28 @@ fn files_of_the_user_play_without_the_service() {
     let half = 44 + SECOND as usize;
     both.truncate(half);
     both.extend(&wav(level(6), RATE, 1.0)[44..]);
-    let folder = Folder {
-        dir: tempfile::tempdir().unwrap(),
-        songs: vec![
-            (
-                1,
-                "both.wav",
-                Part {
-                    start: Duration::ZERO,
-                    end: Some(Duration::from_secs(1)),
-                },
-                Some(SongId(55)),
-            ),
-            (
-                2,
-                "both.wav",
-                Part {
-                    start: Duration::from_secs(1),
-                    end: None,
-                },
-                None,
-            ),
-            (3, "gone.wav", Part::default(), Some(SongId(57))),
-            (4, "last.wav", Part::default(), None),
-        ],
-    };
+    let folder = Folder::new(vec![
+        (
+            1,
+            "both.wav",
+            Part {
+                start: Duration::ZERO,
+                end: Some(Duration::from_secs(1)),
+            },
+            Some(SongId(55)),
+        ),
+        (
+            2,
+            "both.wav",
+            Part {
+                start: Duration::from_secs(1),
+                end: None,
+            },
+            None,
+        ),
+        (3, "gone.wav", Part::default(), Some(SongId(57))),
+        (4, "last.wav", Part::default(), None),
+    ]);
     fs::write(folder.path("both.wav"), both).unwrap();
     fs::write(folder.path("last.wav"), wav(level(7), RATE, 1.0)).unwrap();
     let rig = rig(folder);
@@ -135,13 +169,115 @@ fn files_of_the_user_play_without_the_service() {
 }
 
 #[test]
+fn what_was_downloaded_plays_from_there() {
+    let folder = Folder {
+        downloads: vec![(1, "1.wav"), (2, "spoilt.wav"), (3, "gone.wav")],
+        ..Folder::new(Vec::new())
+    };
+    fs::write(folder.path("1.wav"), wav(level(7), RATE, 1.0)).unwrap();
+    fs::write(folder.path("spoilt.wav"), [1; 5000]).unwrap();
+    let rig = rig(folder);
+    rig.sell(1..=4, 1.0);
+    rig.player.set_mode(PlayMode::Sequence);
+    // The service would not give the first one, and not the last one either.
+    let list = (1..=4).map(|id| Candidate {
+        track: track(id),
+        play: match id {
+            1 | 4 => Some(Playability::Blocked(Block::DownloadOnly)),
+            _ => None,
+        },
+    });
+    rig.player.play(list, Some(0), source()).unwrap();
+    rig.until_playing();
+    let stream = rig.player.snapshot().stream.unwrap();
+    assert_eq!(stream.quality, Quality::Higher);
+    // There is nothing better on this machine, and no reason to say so.
+    rig.player.set_quality(Quality::HiRes);
+    rig.until("the same file", |core| !core.is_switching());
+
+    // The files that are of no use are loaded.
+    rig.until_next_is(2);
+    rig.until("the song is loaded instead", |core| core.is_next_open());
+    rig.desk.allow(Duration::from_secs(60));
+    rig.until_state(PlayState::Paused);
+    assert_eq!(rig.song(), 3);
+    rig.desk.until_silent();
+    assert_eq!(songs(&rig.desk.heard()), [7, 2, 3]);
+    // Twice if the other quality was wanted after that.
+    let mut asked = rig.backend.0.get().media();
+    asked.dedup();
+    assert_eq!(asked, [2, 3]);
+
+    rig.backend
+        .0
+        .until("the reports", |shop| shop.reports.len() >= 6);
+    let reports = rig.backend.0.get().reports.clone();
+    let started = reports.iter().filter(|r| r.event == PlayEvent::Started);
+    let started: Vec<_> = started.map(|r| (r.track, r.from_file)).collect();
+    assert_eq!(
+        started,
+        [(track(1), true), (track(2), false), (track(3), false)]
+    );
+}
+
+#[test]
+fn everything_heard_is_told_to_the_statistics() {
+    let second = Duration::from_secs(1);
+    let folder = Folder::new(vec![
+        (1, "1.wav", Part::default(), None),
+        (2, "2.wav", Part::default(), Some(SongId(55))),
+    ]);
+    for song in 1..=2 {
+        let path = folder.path(&format!("{song}.wav"));
+        fs::write(path, wav(level(song), RATE, 2.0)).unwrap();
+    }
+    let rig = rig(folder);
+    rig.sell([3], 2.0);
+    let heard = rig.heard.clone();
+    let told = |track, seconds| Heard {
+        track,
+        listened: seconds * second,
+        duration: 2 * second,
+    };
+    let list = [file(1).into(), file(2).into(), track(3).into()];
+    rig.player.play(list, Some(0), library()).unwrap();
+    rig.until_playing();
+    rig.clock.pass(second);
+    rig.player.next();
+    rig.until_playing();
+    rig.clock.pass(2 * second);
+    rig.player.next();
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [told(file(1), 1), told(track(55), 2)]
+    );
+
+    // In another quality it is still the same play.
+    rig.until_playing();
+    rig.clock.pass(3 * second);
+    rig.player.set_quality(Quality::HiRes);
+    rig.until("the answer", |core| !core.is_switching());
+    rig.clock.pass(second);
+    // Whoever signs in takes over the rest.
+    let listener = Listener {
+        user: UserId(1),
+        membership: Membership::None,
+    };
+    rig.player.set_listener(Some(listener));
+    assert_eq!(heard.lock().unwrap()[2..], [told(track(3), 4)]);
+    rig.clock.pass(5 * second);
+    let backend = rig.backend.clone();
+    let reports = backend.0.get().reports.len();
+    drop(rig);
+    assert_eq!(heard.lock().unwrap()[3..], [told(track(3), 5)]);
+    assert_eq!(backend.0.get().reports.len(), reports);
+}
+
+#[test]
 fn files_of_one_album_do_not_fade_over() {
     for names in [["one", "one"], ["one", "other"], ["", ""]] {
         let whole = Part::default();
-        let folder = Folder {
-            dir: tempfile::tempdir().unwrap(),
-            songs: vec![(1, "1.wav", whole, None), (2, "2.wav", whole, None)],
-        };
+        let folder = Folder::new(vec![(1, "1.wav", whole, None), (2, "2.wav", whole, None)]);
         for song in 1..=2 {
             let path = folder.path(&format!("{song}.wav"));
             fs::write(path, wav(level(song), RATE, 2.0)).unwrap();

@@ -17,7 +17,9 @@ use crate::{
     Stream,
     deck::{Deck, DeckEvent, Job, RING},
     output::SystemHost,
-    render::{Command, Entry, Feed, Lines, Next, Notice, Shared, Voice, amplitude},
+    render::{
+        Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Shared, Voice, amplitude,
+    },
 };
 
 /// Crossfades are at most this long.
@@ -215,6 +217,8 @@ enum Message {
     Seek(Duration),
     Equalizer(Equalizer),
     Normalize(Option<f32>),
+    /// It has changed.
+    Speed,
     Select(Option<DeviceId>),
     Deck(u64, DeckEvent),
     DevicesChanged,
@@ -331,6 +335,15 @@ impl Engine {
     pub fn set_volume(&self, volume: f32) {
         let volume = if volume.is_nan() { 0.0 } else { volume };
         self.shared.set_volume(volume.clamp(0.0, 1.0));
+    }
+
+    /// How fast all tracks play, from [`MIN_SPEED`] to [`MAX_SPEED`], at the
+    /// same pitch. It stays when the track changes. Positions, durations and
+    /// the lengths of crossfades are still those of normal speed.
+    pub fn set_speed(&self, speed: f32) {
+        let speed = if speed.is_nan() { 1.0 } else { speed };
+        self.shared.set_speed(speed.clamp(MIN_SPEED, MAX_SPEED));
+        self.send(Message::Speed);
     }
 
     pub fn set_equalizer(&self, equalizer: Equalizer) {
@@ -535,6 +548,12 @@ impl Control {
                 self.command(Command::Equalizer(equalizer));
             }
             Message::Normalize(target) => self.normalize(target),
+            Message::Speed => {
+                let tracks = self.current.iter().chain(&self.next).chain(&self.leaving);
+                for loaded in tracks {
+                    loaded.deck.hurry();
+                }
+            }
             Message::Select(device) => {
                 self.chosen = device;
                 self.follow_devices();
@@ -853,6 +872,7 @@ impl Control {
             rate,
             ring,
             feed: feed.clone(),
+            shared: self.shared.clone(),
             after,
         });
         Voice::new(

@@ -25,7 +25,9 @@ pub use engine::{
 };
 pub use error::{Error, Result, Unsupported};
 pub use output::{Device, DeviceId, Host, MakeRenderer, OutputError, Stream};
-pub use render::{BAND_FREQUENCIES, BANDS, Curve, Equalizer, MAX_BAND_GAIN, Renderer};
+pub use render::{
+    BAND_FREQUENCIES, BANDS, Curve, Equalizer, MAX_BAND_GAIN, MAX_SPEED, MIN_SPEED, Renderer,
+};
 pub use source::{ByteSource, FileSource};
 
 #[cfg(test)]

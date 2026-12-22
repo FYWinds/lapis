@@ -27,5 +27,4 @@ serde_json.workspace = true
 bytes = "1"
 futures-core = "0.3"
 lapis-api.workspace = true
-lapis-device.workspace = true
 tempfile = "3.27.0"

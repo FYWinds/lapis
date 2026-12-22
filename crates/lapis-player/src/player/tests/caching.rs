@@ -43,6 +43,8 @@ fn a_cached_song_plays_without_a_question_and_offline() {
     let heard = rig.desk.heard();
     let expected = level(1) * 10f32.powf((-14.0 - (-18.0 + 10.0206)) / 20.0);
     assert!((heard[1000] - expected).abs() < 1e-3, "{}", heard[1000]);
+    // Before that, the length is an estimate.
+    rig.until_open();
     let position = rig.player.position();
     assert_eq!(position.buffered, Duration::ZERO..Duration::from_secs(2));
 
@@ -93,8 +95,7 @@ fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
 
     // The same file with other rights.
     for (user, membership) in [(1, Membership::None), (2, Membership::Vip)] {
-        rig.player.clear();
-        rig.player.set_listener(listener(user, membership));
+        rig.switch_to(listener(user, membership));
         rig.play([1]);
         rig.until("the cached file", |core| core.is_cached());
     }
@@ -107,20 +108,17 @@ fn another_account_asks_for_itself_but_does_not_load_the_file_again() {
         end: Duration::from_secs(2),
     };
     backend.change(|shop| shop.trial = Some(trial));
-    rig.player.clear();
-    rig.player.set_listener(listener(3, Membership::None));
+    rig.switch_to(listener(3, Membership::None));
     rig.play([1]);
     rig.until_playing();
     assert_eq!(rig.player.snapshot().stream.unwrap().trial, Some(trial));
 
     // Nor does anybody offline who never had it.
     backend.change(|shop| shop.offline = true);
-    rig.player.clear();
-    rig.player.set_listener(listener(4, Membership::Svip));
+    rig.switch_to(listener(4, Membership::Svip));
     rig.play([1]);
     rig.until_failed(ErrorKind::Offline);
-    rig.player.clear();
-    rig.player.set_listener(listener(1, Membership::Vip));
+    rig.switch_to(listener(1, Membership::Vip));
     rig.play([1]);
     rig.until("the cached file", |core| core.is_cached());
 }
@@ -140,6 +138,44 @@ fn what_was_loaded_ahead_is_asked_for_again_when_the_membership_changes() {
     // The current one is not disturbed.
     rig.hear(0.5);
     assert_eq!(songs(&rig.desk.heard()), [1]);
+}
+
+#[test]
+fn the_cache_can_be_emptied_while_it_is_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = TestBackend::new();
+    let rig = Setup::cached(&backend, &dir).start();
+    rig.sell(1..=3, 2.0);
+    let one = wav(0.0, RATE, 2.0).len() as u64;
+    for song in 1..=3 {
+        rig.play([song]);
+        rig.until("the file is kept", |core| core.is_kept());
+    }
+    assert_eq!(block_on(rig.player.cache_size()), 3 * one);
+    // Decoders may hold on to the songs before for a moment.
+    let until = |size, left: &dyn Fn() -> u64| {
+        let start = std::time::Instant::now();
+        while left() != size {
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
+    };
+    until(2 * one, &|| block_on(rig.player.set_cache_limit(2 * one)));
+    // The one that plays stays.
+    until(one, &|| block_on(rig.player.clear_cache()));
+    assert_eq!(files(&dir, "audio").len(), 1);
+    assert_eq!(files(&dir, "json").len(), 1);
+    rig.hear(1.0);
+    assert!(rig.desk.has_heard(3));
+
+    // Nobody has to wait for it. What plays goes once something else is loaded.
+    drop(rig.player.set_cache_limit(0));
+    until(0, &|| {
+        rig.play([1]);
+        rig.play([2]);
+        block_on(rig.player.cache_size())
+    });
+    assert_eq!(files(&dir, "audio").len(), 0);
+    assert_eq!(block_on(Rig::with_songs([]).player.cache_size()), 0);
 }
 
 #[test]

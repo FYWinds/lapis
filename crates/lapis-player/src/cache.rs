@@ -172,7 +172,7 @@ impl Slot {
 
 pub(crate) struct Cache {
     dir: PathBuf,
-    limit: u64,
+    limit: AtomicU64,
     /// Read from the directory when it is first needed.
     slots: Mutex<Option<Vec<Slot>>>,
 }
@@ -181,15 +181,37 @@ impl Cache {
     pub fn new(config: CacheConfig) -> Self {
         Self {
             dir: config.dir,
-            limit: config.limit,
+            limit: config.limit.into(),
             slots: Mutex::new(None),
         }
     }
 
     /// Reads the directory, unless that was done, and removes what an earlier
-    /// run left unfinished.
+    /// run left unfinished, or is too much by now.
     pub fn prepare(&self) {
-        self.with(|_| ());
+        self.with(|slots| shrink(slots, self.limit()));
+    }
+
+    fn limit(&self) -> u64 {
+        self.limit.load(Ordering::Relaxed)
+    }
+
+    /// Takes effect with the next [`Cache::prepare`].
+    pub fn set_limit(&self, limit: u64) {
+        self.limit.store(limit, Ordering::Relaxed);
+    }
+
+    /// How many bytes the files have.
+    pub fn size(&self) -> u64 {
+        self.with(|slots| size(slots))
+    }
+
+    /// Removes all files but those that play. Tells how many bytes are left.
+    pub fn clear(&self) -> u64 {
+        self.with(|slots| {
+            shrink(slots, 0);
+            size(slots)
+        })
     }
 
     fn with<T>(&self, work: impl FnOnce(&mut Vec<Slot>) -> T) -> T {
@@ -250,7 +272,8 @@ impl Cache {
     /// Room for a file that is about to be loaded. In memory if the disk has
     /// none.
     pub fn part(&self, size: u64) -> io::Result<Data> {
-        // Not before unfinished files were cleared away.
+        // Not before unfinished files were cleared away, and what played when the
+        // cache was made smaller.
         self.prepare();
         // More than one player may use the same directory.
         static NUMBER: AtomicU64 = AtomicU64::new(0);
@@ -265,7 +288,7 @@ impl Cache {
     /// Takes a complete file in. `None` if it is not what it should be, or
     /// cannot be kept.
     pub fn keep(&self, data: &Data, meta: Meta, asked: Asked) -> io::Result<Option<Arc<Entry>>> {
-        if meta.size > self.limit || !data.is_file() {
+        if meta.size > self.limit() || !data.is_file() {
             return Ok(None);
         }
         if !data.digest()?.eq_ignore_ascii_case(&meta.md5) {
@@ -291,7 +314,7 @@ impl Cache {
                 asked,
                 used,
             });
-            self.evict(slots);
+            shrink(slots, self.limit());
             Ok(Some(entry))
         })
     }
@@ -303,19 +326,24 @@ impl Cache {
             delete(&entry.path);
         });
     }
+}
 
-    fn evict(&self, slots: &mut Vec<Slot>) {
-        let mut size: u64 = slots.iter().map(|slot| slot.entry.meta.size).sum();
-        slots.sort_by_key(|slot| slot.used);
-        slots.retain(|slot| {
-            if size <= self.limit || Arc::strong_count(&slot.entry) > 1 {
-                return true;
-            }
-            size -= slot.entry.meta.size;
-            delete(&slot.entry.path);
-            false
-        });
-    }
+fn size(slots: &[Slot]) -> u64 {
+    slots.iter().map(|slot| slot.entry.meta.size).sum()
+}
+
+/// Removes what was not used for longest, but nothing that plays.
+fn shrink(slots: &mut Vec<Slot>, limit: u64) {
+    let mut size = size(slots);
+    slots.sort_by_key(|slot| slot.used);
+    slots.retain(|slot| {
+        if size <= limit || Arc::strong_count(&slot.entry) > 1 {
+            return true;
+        }
+        size -= slot.entry.meta.size;
+        delete(&slot.entry.path);
+        false
+    });
 }
 
 /// A file in the cache, open to be played.

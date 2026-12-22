@@ -86,6 +86,10 @@ struct Sleeper {
 }
 
 impl TestClock {
+    pub fn now(&self) -> Instant {
+        self.start + self.state.get().passed
+    }
+
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             start: Instant::now(),
@@ -158,7 +162,7 @@ pub struct ClockHandle(pub Arc<TestClock>);
 
 impl Clock for ClockHandle {
     fn now(&self) -> Instant {
-        self.0.start + self.0.state.get().passed
+        self.0.now()
     }
 
     fn wall(&self) -> i64 {

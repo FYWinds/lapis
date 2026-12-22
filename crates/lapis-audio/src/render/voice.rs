@@ -173,12 +173,13 @@ impl Voice {
         (total != u64::MAX).then(|| total.saturating_sub(self.played))
     }
 
-    /// Position in the track of the next frame, in nanoseconds. Negative while
-    /// the end of the track before is still playing.
-    pub fn position(&self, rate: u32, late: u32) -> i64 {
+    /// Position in the track of the frame that is `late` frames before the next
+    /// one, in nanoseconds. Negative while the end of the track before is still
+    /// playing.
+    pub fn position(&self, rate: u32, late: f64) -> i64 {
         let lead = self.feed.lead.load(Ordering::Relaxed);
-        let frames = self.played as i64 - lead as i64 - i64::from(late);
-        self.start as i64 + frames * 1_000_000_000 / i64::from(rate)
+        let frames = (self.played as i64 - lead as i64) as f64 - late;
+        self.start as i64 + (frames * 1e9 / f64::from(rate)) as i64
     }
 
     /// Adds the next frames to `out` and tells how many there were. `spliced`
