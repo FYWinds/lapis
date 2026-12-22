@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lapis_model::{Origin, Playability, PodcastId, Scene, Song, SongId, Track};
+use lapis_model::{Origin, Pick, Playability, PodcastId, Scene, Song, SongId, Track};
 use serde::{Deserialize, Serialize};
 
 /// The list something was played from, as the interface names it and leads back
@@ -56,6 +56,16 @@ impl From<&Song> for Candidate {
         Self {
             track: Track::Song(song.id),
             play: Some(song.access.play),
+            podcast: None,
+        }
+    }
+}
+
+impl From<&Pick> for Candidate {
+    fn from(pick: &Pick) -> Self {
+        Self {
+            track: Track::Song(pick.song),
+            play: pick.play,
             podcast: None,
         }
     }

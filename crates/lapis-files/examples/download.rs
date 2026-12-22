@@ -33,9 +33,9 @@ use lapis_files::{
 };
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, AudioRequest, AudioStream, Catalog,
-    Cursor as Place, DislikeReason, Download, Error, ErrorKind, FileTags, Library, Lyrics, Media,
-    MediaRequest, Page, Picks, PlayReport, Playability, Playback, Playlist, PlaylistId,
-    PlaylistKind, Quality, Result, Roamed, Song, SongId, Tag, Track,
+    Cursor as Place, Download, Error, ErrorKind, FileTags, Library, Lyrics, Media, MediaRequest,
+    Page, Playability, Playlist, PlaylistId, PlaylistKind, Quality, Result, Song, SongId, Sound,
+    Tag, Track,
 };
 use lapis_store::Database;
 use lofty::{
@@ -148,7 +148,7 @@ fn run(options: &Options) -> Outcome<()> {
     let agent = picture_client()?;
     let downloads = Downloads::open(DownloadsConfig {
         database,
-        playback: service.clone(),
+        sound: service.clone(),
         catalog: service.clone(),
         // Only for the user's own files, of which there are none here.
         cloud: service.api.clone(),
@@ -592,7 +592,7 @@ fn note<T>(result: Result<T>) -> Result<T> {
     result
 }
 
-impl Playback for OneStrike {
+impl Sound for OneStrike {
     fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
         let answer = self.pass(|api| api.download(track, quality));
         let seen = self.seen.clone();
@@ -642,42 +642,6 @@ impl Playback for OneStrike {
     }
 
     fn media(&self, _: MediaRequest) -> Answer<Media> {
-        self.never()
-    }
-
-    fn heartbeat(&self, _: SongId) -> Answer<Picks> {
-        self.never()
-    }
-
-    fn roam(&self, _: Vec<SongId>) -> Answer<Picks> {
-        self.never()
-    }
-
-    fn skip_roamed(&self, _: Roamed, _: Duration) -> Answer<()> {
-        self.never()
-    }
-
-    fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        self.never()
-    }
-
-    fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
-        self.never()
-    }
-
-    fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
-        self.never()
-    }
-
-    fn report(&self, _: PlayReport) -> Answer<()> {
-        self.never()
-    }
-
-    fn count_playlist_play(&self, _: PlaylistId) -> Answer<()> {
-        self.never()
-    }
-
-    fn set_reporting(&self, _: bool) -> Answer<()> {
         self.never()
     }
 }

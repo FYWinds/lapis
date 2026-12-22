@@ -71,7 +71,10 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
     rig.player.resume();
     rig.listen(2 * SECOND);
     rig.player.set_mode(PlayMode::Sequence);
-    rig.player.set_window(false, true);
+    rig.player.set_window(Window {
+        focused: false,
+        mini: true,
+    });
     rig.player.next();
     let [end] = rig.reports(2);
     let expected = PlayReport {

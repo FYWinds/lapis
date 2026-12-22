@@ -9,8 +9,8 @@ use std::{
 
 use flate2::{Compression, write::GzEncoder};
 use lapis_model::{
-    Accounts, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, Playback, PlaylistId, Quality,
-    RankingSpan, Scene, SongId, Track, Trial,
+    Accounts, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, RankingSpan,
+    Reporting, Scene, SongId, Sound, Track, Trial,
 };
 use serde_json::{Value, json};
 

@@ -15,7 +15,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
     SharedString, Subscription, Window, black, canvas, div, hsla, point, prelude::*, px, relative,
 };
-use lapis_model::{HomeKind, Track};
+use lapis_model::{HomeKind, MetIn, Track};
 use lapis_ui::{
     ActiveTheme, Appearance, Badge, Button, ButtonVariant, ContextMenu, Cover, CoverArt, CoverSwap,
     DropdownMenu, Icon, IconButton, IconName, Levels, Menu, Moved, PageScroll, PlayButton, Rgb,
@@ -341,7 +341,7 @@ impl Covers {
         let is_on = roaming::is_on(services(cx).playback.read(cx));
         let song = roaming::song(cx).filter(|_| is_on);
         if self.reasons.as_ref().map(|(song, _)| *song) != song {
-            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, cx)));
+            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, MetIn::Roam, cx)));
         }
     }
 
