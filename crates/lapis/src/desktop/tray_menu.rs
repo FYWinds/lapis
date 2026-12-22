@@ -229,11 +229,7 @@ impl TrayMenu {
                 return;
             }
             Item::Mini => {
-                if mini::window(cx).is_some() {
-                    mini::close(cx);
-                } else {
-                    mini::open(preferences.get().mini_player.view, cx);
-                }
+                mini::toggle(cx);
                 return;
             }
             Item::Open => super::show_main(cx),

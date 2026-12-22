@@ -8,6 +8,7 @@ use lapis_player::queue::Section;
 use lapis_ui::{IconName, Menu, MenuItem};
 
 use crate::controls::sleep_menu;
+use crate::desktop::mini;
 use crate::navigator;
 use crate::now_bar::{player, queue};
 use crate::queue_pane::QueuePane;
@@ -61,7 +62,7 @@ fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> M
     }
 }
 
-/// Of the track that plays, also behind the three dots. For an episode it has
+/// Of the track that plays, also behind the three dots and at the player bar. For an episode it has
 /// the ways to the ones beside it, whose places the leaps took.
 pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     let playback = services(cx).playback.read(cx);
@@ -71,7 +72,10 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     let episode = playback.episode().cloned();
     if episode.is_none() {
         let sleep = MenuItem::new("定时关闭").icon(IconName::Timer);
-        return about(Menu::new(), track, None, cx).item(sleep.submenu(sleep_menu(cx)));
+        return about(Menu::new(), track, None, cx)
+            .item(sleep.submenu(sleep_menu(cx)))
+            .separator()
+            .item(mini_player(cx));
     }
     let menu = Menu::new()
         .item(
@@ -88,6 +92,18 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
         )
         .separator();
     about(menu, track, episode, cx)
+        .separator()
+        .item(mini_player(cx))
+}
+
+fn mini_player(cx: &App) -> MenuItem {
+    let label = match mini::window(cx) {
+        Some(_) => "关闭迷你播放器",
+        None => "打开迷你播放器",
+    };
+    MenuItem::new(label)
+        .icon(IconName::PictureInPicture)
+        .on_select(|_, cx| mini::toggle(cx))
 }
 
 /// Of a track that is to come.
