@@ -17,7 +17,7 @@ use lapis_ui::{
     MenuItem, Message, PageScroll, ProgressBar, Tabs, TrackColumn, metrics, tipped,
 };
 
-use super::groups::{self, DOWNLOADS, LOCAL};
+use super::groups;
 use super::halves::{Elsewhere, View};
 use super::list::DOWNLOADED;
 use super::rows::{DownloadKind, delete_downloads};
@@ -33,6 +33,7 @@ use crate::settings::{self, Section};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun};
+use crate::text::{common, files, files_downloads};
 use crate::things::song_actions::Pick;
 
 /// With less room than this one should look for another folder.
@@ -73,8 +74,8 @@ fn spec(tab: Tab) -> ListSpec {
     spec.kind = Some(Rc::new(DownloadKind { source }));
     spec.taking_out = Some(TakingOut {
         icon: IconName::Trash,
-        label: "删除…",
-        short: "删除",
+        label: files_downloads::delete(),
+        short: common::delete(),
         run: TakingOutRun::Asks(Rc::new(|picks: Vec<Pick>, cx| {
             let files = DownloadKind::files(&picks, cx);
             delete_downloads(files, cx);
@@ -83,7 +84,10 @@ fn spec(tab: Tab) -> ListSpec {
     match tab {
         Tab::Songs => {
             spec.columns = DOWNLOADED.columns();
-            spec.labels = vec![DOWNLOADED.label(), (TrackColumn::Format, "音质".into())];
+            spec.labels = vec![
+                DOWNLOADED.label(),
+                (TrackColumn::Format, common::quality().into()),
+            ];
             spec.batch = vec![BatchAct::Play, BatchAct::Next, BatchAct::Keep];
         }
         Tab::Episodes => {
@@ -100,8 +104,8 @@ fn spec(tab: Tab) -> ListSpec {
                 columns
             });
             spec.labels = vec![
-                (TrackColumn::Title, "节目".into()),
-                (TrackColumn::Album, "播客".into()),
+                (TrackColumn::Title, common::episode().into()),
+                (TrackColumn::Album, common::podcast().into()),
                 DOWNLOADED.label(),
             ];
             spec.batch = vec![BatchAct::Play, BatchAct::Next];
@@ -134,7 +138,7 @@ impl Downloads {
             .detach();
         cx.observe(&network, |this, _, cx| this.changed(cx))
             .detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在下载里找"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_downloads::find()));
         cx.observe(&find, |this, find, cx| {
             let words = find.read(cx).value();
             for list in [&this.songs, &this.episodes] {
@@ -156,7 +160,7 @@ impl Downloads {
             tab: Tab::Songs,
             turned: None,
             find,
-            elsewhere: cx.new(|_| Elsewhere::new(LOCAL)),
+            elsewhere: cx.new(|_| Elsewhere::new(common::local_music())),
             space: None,
             measured: PathBuf::new(),
             measuring: Task::ready(()),
@@ -269,23 +273,23 @@ impl Downloads {
         let largest = this.clone();
         Menu::new()
             .item(
-                MenuItem::new("在资源管理器里打开")
+                MenuItem::new(common::show_in_folder())
                     .icon(IconName::FolderOpen)
                     .on_select(move |_, cx| open_folder(folder.clone(), cx)),
             )
             .item(
-                MenuItem::new("换个下载文件夹…")
+                MenuItem::new(files_downloads::change_folder())
                     .icon(IconName::Folder)
                     .on_select(|_, cx| choose_folder(cx)),
             )
             .separator()
             .item(
-                MenuItem::new("从大到小看")
+                MenuItem::new(files::largest_first())
                     .icon(IconName::ArrowUpDown)
                     .on_select(move |_, cx| largest.update(cx, |this, cx| this.by_size(cx))),
             )
             .item(
-                MenuItem::new("下载设置")
+                MenuItem::new(files_downloads::settings())
                     .icon(IconName::Settings)
                     .on_select(|_, cx| settings::open_at(Section::Storage, "", cx)),
             )
@@ -301,7 +305,12 @@ impl Downloads {
         let is_low = is_full || space.free < LOW;
         let total = space.total.max(1) as f64;
         let taken = space.total.saturating_sub(space.free);
-        let left = if is_low { "只剩" } else { "还剩" };
+        let (disk, free) = (disk_of(disk), size(space.free));
+        let room = if is_low {
+            files_downloads::low_room(disk, free)
+        } else {
+            files_downloads::room(disk, free)
+        };
         let folder = state.folder.clone();
         let this = cx.entity();
         let place = DropdownMenu::new(
@@ -311,7 +320,7 @@ impl Downloads {
         );
         let meter = Meter {
             big: size(space.used).into(),
-            small: format!("{}{left} {}", disk_of(disk), size(space.free)).into(),
+            small: room.into(),
             used: (space.used as f64 / total) as f32,
             other: (taken.saturating_sub(space.used) as f64 / total) as f32,
             low: is_low.then_some(false),
@@ -321,8 +330,8 @@ impl Downloads {
     }
 
     fn header(&self, bare: bool, window: &Window, cx: &mut Context<Self>) -> ListHeader {
-        let header = ListHeader::new("header", &self.scroll, DOWNLOADS).other(
-            LOCAL,
+        let header = ListHeader::new("header", &self.scroll, files_downloads::title()).other(
+            common::local_music(),
             true,
             None,
             |_, _, cx| navigator::go(Route::Local, cx),
@@ -337,12 +346,12 @@ impl Downloads {
                 let shelf = self.shelf.read(cx);
                 (shelf.downloaded().len(), shelf.episodes().len())
             };
-            header = header.fact(format!("{} 首歌", thousands(songs)));
+            header = header.fact(files_downloads::songs(thousands(songs)));
             if songs > 0 {
                 header = header.fact(length(self.songs.read(cx).known().length));
             }
             if episodes > 0 {
-                header = header.fact(format!("{} 期播客", thousands(episodes)));
+                header = header.fact(files_downloads::episodes(thousands(episodes)));
             }
         } else {
             let bar = lapis_ui::Skeleton::new().w(px(160.)).h(px(10.));
@@ -372,7 +381,10 @@ impl Downloads {
             (shelf.downloaded().len(), shelf.episodes().len())
         };
         let mut row = Tabs::new("tabs", self.tab)
-            .items([(Tab::Songs, "歌曲"), (Tab::Episodes, "播客")])
+            .items([
+                (Tab::Songs, common::song()),
+                (Tab::Episodes, common::podcast()),
+            ])
             .divider(true);
         if songs > 0 {
             row = row.count(Tab::Songs, thousands(songs));
@@ -418,12 +430,13 @@ impl Downloads {
                     return None;
                 }
                 let count = thousands(files.len());
-                acts.push(small("take-along", "搬过来").on_click(move |_, _, cx| {
+                let label = files_downloads::left_behind_move();
+                acts.push(small("take-along", label).on_click(move |_, _, cx| {
                     (services(cx).engine.downloads()).move_files(files.clone());
                 }));
                 (
-                    format!("有 {count} 个文件还在以前的下载文件夹里"),
-                    Some("照样能放，也可以搬到现在的文件夹".into()),
+                    files_downloads::left_behind(count),
+                    Some(files_downloads::left_behind_hint().into()),
                 )
             }
             Some(moving) => {
@@ -434,37 +447,40 @@ impl Downloads {
                     MoveState::Running => {
                         bar = Some((part, false));
                         acts.push(
-                            small("pause-move", "暂停").on_click(downloads(|it| it.pause_move())),
+                            small("pause-move", common::pause())
+                                .on_click(downloads(|it| it.pause_move())),
                         );
                         acts.push(
-                            small("cancel-move", "不搬了")
+                            small("cancel-move", files_downloads::stop_moving())
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         let left = thousands(moving.left);
-                        (format!("正在搬过来，还有 {left} 个文件"), Some(of.into()))
+                        (files_downloads::moving(left), Some(of.into()))
                     }
                     MoveState::Paused => {
                         bar = Some((part, true));
                         acts.push(
-                            small("resume-move", "继续").on_click(downloads(|it| it.resume_move())),
+                            small("resume-move", common::resume())
+                                .on_click(downloads(|it| it.resume_move())),
                         );
                         acts.push(
-                            small("cancel-move", "不搬了")
+                            small("cancel-move", files_downloads::stop_moving())
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         let left = thousands(moving.left);
-                        (format!("先不搬了，还有 {left} 个文件"), Some(of.into()))
+                        (files_downloads::move_paused(left), Some(of.into()))
                     }
                     MoveState::Stopped(failure) => {
                         acts.push(
-                            small("retry-move", "重试").on_click(downloads(|it| it.resume_move())),
+                            small("retry-move", common::retry())
+                                .on_click(downloads(|it| it.resume_move())),
                         );
                         acts.push(
-                            small("cancel-move", "不搬了")
+                            small("cancel-move", files_downloads::stop_moving())
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         (
-                            format!("还有 {} 个文件没搬过来", thousands(moving.left)),
+                            files_downloads::move_stopped(thousands(moving.left)),
                             Some(download_folder::trouble(failure).into()),
                         )
                     }
@@ -472,14 +488,17 @@ impl Downloads {
                         let (_, failure) = moving.failed.first()?;
                         let files: Vec<DownloadId> =
                             moving.failed.iter().map(|(id, _)| *id).collect();
-                        acts.push(small("retry-move", "重试").on_click(move |_, _, cx| {
-                            (services(cx).engine.downloads()).move_files(files.clone());
-                        }));
+                        acts.push(small("retry-move", common::retry()).on_click(
+                            move |_, _, cx| {
+                                (services(cx).engine.downloads()).move_files(files.clone());
+                            },
+                        ));
                         acts.push(
-                            small("end-move", "知道了").on_click(downloads(|it| it.cancel_move())),
+                            small("end-move", files_downloads::understood())
+                                .on_click(downloads(|it| it.cancel_move())),
                         );
                         (
-                            format!("有 {} 个文件没搬过来", thousands(moving.failed.len())),
+                            files_downloads::move_failed(thousands(moving.failed.len())),
                             Some(download_folder::trouble(failure).into()),
                         )
                     }
@@ -535,20 +554,19 @@ impl Downloads {
             };
             let is_coming = state.jobs.iter().any(is_coming);
             let message = match self.tab {
-                Tab::Songs => {
-                    Message::new(IconName::Download, "还没有下载好的歌").text(if is_coming {
-                        "下载完的会出现在这里"
+                Tab::Songs => Message::new(IconName::Download, files_downloads::no_songs()).text(
+                    if is_coming {
+                        files_downloads::come_here()
                     } else {
-                        "在歌曲的菜单里选「下载」"
-                    })
-                }
-                Tab::Episodes => {
-                    Message::new(IconName::Podcast, "没有下载过播客").text(if is_coming {
-                        "下载完的会出现在这里"
+                        files_downloads::no_songs_hint()
+                    },
+                ),
+                Tab::Episodes => Message::new(IconName::Podcast, files_downloads::no_episodes())
+                    .text(if is_coming {
+                        files_downloads::come_here()
                     } else {
-                        "在节目的菜单里选「下载」"
-                    })
-                }
+                        files_downloads::no_episodes_hint()
+                    }),
             };
             return message.into_any_element();
         }
@@ -570,10 +588,10 @@ impl Downloads {
         let whole = if state.loaded && is_gone && !still_plays {
             let folder = shown(&state.folder);
             Some(
-                Message::new(IconName::FolderSearch, "下载文件夹打不开")
-                    .text(format!("找不到 {folder}，磁盘可能没有连接"))
+                Message::new(IconName::FolderSearch, files_downloads::no_folder())
+                    .text(files_downloads::no_folder_text(folder))
                     .action(
-                        Button::new("retry", "重试")
+                        Button::new("retry", common::retry())
                             .icon(IconName::RotateCw)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let downloads = services(cx).engine.downloads();
@@ -583,7 +601,7 @@ impl Downloads {
                             })),
                     )
                     .action(
-                        Button::new("choose", "换个文件夹")
+                        Button::new("choose", files_downloads::no_folder_change())
                             .icon(IconName::Folder)
                             .on_click(|_, _, cx| choose_folder(cx)),
                     ),
@@ -594,19 +612,19 @@ impl Downloads {
             && self.transfers.read(cx).is_empty()
         {
             Some(if state.opened == Opened::AsLeft {
-                Message::new(IconName::Download, "还没有下载过歌")
-                    .text("在歌曲的菜单里选「下载」，没有网络时也能听")
+                Message::new(IconName::Download, files_downloads::nothing_yet())
+                    .text(files_downloads::nothing_yet_text())
                     .action(
-                        Button::new("liked", "去我喜欢的音乐里挑")
+                        Button::new("liked", files_downloads::nothing_yet_to_liked())
                             .icon(IconName::Heart)
                             .on_click(|_, _, cx| navigator::go(Route::Liked, cx)),
                     )
             } else {
                 let folder = state.folder.clone();
-                Message::new(IconName::TriangleAlert, "下载的记录打不开")
-                    .text("以前下载的文件都还在下载文件夹里，没有变")
+                Message::new(IconName::TriangleAlert, files_downloads::no_records())
+                    .text(files_downloads::no_records_text())
                     .action(
-                        Button::new("open", "打开下载文件夹")
+                        Button::new("open", files_downloads::no_records_open())
                             .icon(IconName::FolderOpen)
                             .on_click(move |_, _, cx| open_folder(folder.clone(), cx)),
                     )

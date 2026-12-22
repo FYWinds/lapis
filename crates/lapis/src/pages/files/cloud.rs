@@ -34,7 +34,7 @@ use crate::app::network::Back;
 use crate::app::outside::Wanted;
 use crate::data::asked::or_kept;
 use crate::dialogs::{self, Question};
-use crate::pages::common::{self, come};
+use crate::pages::common::{come, failure};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::pages::pieces::{renewal_failed, rest_failed};
 use crate::playing::playback::Turned;
@@ -45,6 +45,7 @@ use crate::shell::route::Route;
 use crate::song_list::{
     BatchAct, Entry, File, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun,
 };
+use crate::text::{common, files, files_cloud};
 use crate::things::song_actions::Pick;
 use crate::{login, words};
 
@@ -56,8 +57,6 @@ const KEPT: usize = 200;
 /// Below this the drive counts as full, and as nearly full.
 const NOTHING: u64 = 5 * 1024 * 1024;
 const LITTLE: u64 = 2 * 1024 * 1024 * 1024;
-
-const SOUNDS: &str = "MP3、FLAC、WAV、M4A、OGG、APE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -99,7 +98,7 @@ pub struct CloudPage {
 pub fn source() -> Source {
     Source {
         origin: Origin::Cloud,
-        name: "云盘".into(),
+        name: common::cloud().into(),
         scene: Scene::Elsewhere,
     }
 }
@@ -151,7 +150,7 @@ fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec 
         BatchAct::Own {
             id: "download",
             icon: IconName::Download,
-            label: "下载",
+            label: common::download(),
             run: {
                 let known = known.clone();
                 Rc::new(move |picks, cx| {
@@ -168,8 +167,8 @@ fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec 
     });
     spec.taking_out = Some(TakingOut {
         icon: IconName::Trash,
-        label: "从云盘删除…",
-        short: "删除",
+        label: files_cloud::delete(),
+        short: common::delete(),
         run: {
             let known = known.clone();
             TakingOutRun::Asks(Rc::new(move |picks: Vec<Pick>, cx| {
@@ -192,19 +191,16 @@ fn files_of(picks: &[Pick], known: &Known) -> Vec<Arc<CloudFile>> {
 fn ask_to_delete(files: Vec<Arc<CloudFile>>, page: gpui::WeakEntity<CloudPage>, cx: &mut App) {
     let title = match &*files {
         [] => return,
-        [one] => format!("从云盘删除《{}》？", one.song.title),
-        many => format!("从云盘删除 {} 首歌？", thousands(many.len())),
+        [one] => files_cloud::ask_delete_one(&one.song.title),
+        many => files_cloud::ask_delete(thousands(many.len())),
     };
     let bytes = files.iter().map(|file| file.size).sum();
-    let text = format!(
-        "腾出 {}。删掉后找不回来，电脑里的文件不受影响。",
-        size(bytes)
-    );
+    let text = files_cloud::ask_delete_text(size(bytes));
     dialogs::ask(
         Question {
             title: title.into(),
             text: text.into(),
-            yes: "删除".into(),
+            yes: common::delete().into(),
             is_danger: true,
             then: Rc::new(move |cx| {
                 let _ = page.update(cx, |page, cx| page.delete(&files, cx));
@@ -266,7 +262,7 @@ impl CloudPage {
             }
         })
         .detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在云盘里找"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_cloud::find()));
         cx.observe(&find, |this, find, cx| {
             let words = find.read(cx).value();
             for list in [&this.all, &this.unmatched] {
@@ -470,7 +466,7 @@ impl CloudPage {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(stays) => this.deleted(ids, &stays, title.as_deref(), cx),
-                Err(error) => toast(cx, words::failed("没能从云盘删除", &error)),
+                Err(error) => toast(cx, words::failed(files_cloud::not_deleted(), &error)),
             });
         })
         .detach();
@@ -499,11 +495,10 @@ impl CloudPage {
         }
         let said = match (gone.len(), title) {
             (0, _) => None,
-            (1, Some(title)) => Some(format!("已删除《{title}》")),
-            (count, _) => Some(format!("已删除 {} 首歌", thousands(count))),
+            (1, Some(title)) => Some(files_cloud::deleted_one(title)),
+            (count, _) => Some(files_cloud::deleted(thousands(count))),
         };
-        let left = (!stays.is_empty())
-            .then(|| format!("有 {} 首没删掉，还在列表里", thousands(stays.len())));
+        let left = (!stays.is_empty()).then(|| files_cloud::some_stay(thousands(stays.len())));
         toast(
             cx,
             match (said, left) {
@@ -580,12 +575,12 @@ impl CloudPage {
             [] => {}
             [one] => toast(
                 cx,
-                Toast::new("云盘里已经有这个文件")
+                Toast::new(files_cloud::already_there())
                     .description(one.clone())
                     .icon(IconName::Cloud),
             ),
             many => {
-                let said = format!("有 {} 个文件云盘里已经有了", many.len());
+                let said = files_cloud::many_already_there(many.len());
                 toast(cx, Toast::new(said).icon(IconName::Cloud));
             }
         }
@@ -603,10 +598,9 @@ impl CloudPage {
             let capacity = self.space.map_or(0, |space| space.capacity);
             return dialogs::ask(
                 Question {
-                    title: "云盘满了".into(),
-                    text: format!("{} 都用完了，删掉一些才能再传。", capacity_words(capacity))
-                        .into(),
-                    yes: "从大到小看".into(),
+                    title: files_cloud::no_room().into(),
+                    text: files_cloud::no_room_text(capacity_words(capacity)).into(),
+                    yes: files::largest_first().into(),
                     is_danger: false,
                     then: Rc::new(move |cx| {
                         let _ = this.update(cx, |this, cx| this.largest(cx));
@@ -616,9 +610,14 @@ impl CloudPage {
             );
         }
         let this = cx.entity().downgrade();
-        choose_paths(Wanted::Files, "上传", cx, move |paths, cx| {
-            let _ = this.update(cx, |this, cx| this.send(paths, cx));
-        });
+        choose_paths(
+            Wanted::Files,
+            files_cloud::upload(),
+            cx,
+            move |paths, cx| {
+                let _ = this.update(cx, |this, cx| this.send(paths, cx));
+            },
+        );
     }
 
     fn dropped(&mut self, dragged: Dragged, cx: &mut Context<Self>) {
@@ -628,7 +627,7 @@ impl CloudPage {
         if files.is_empty() {
             return toast(
                 cx,
-                Toast::new("只能放歌，不能放文件夹").icon(IconName::Folder),
+                Toast::new(files_cloud::no_folders()).icon(IconName::Folder),
             );
         }
         self.send(files, cx);
@@ -642,11 +641,11 @@ impl CloudPage {
             let answer = answer.await;
             cx.update(|cx| match answer {
                 Ok(added) if added.already > 0 => {
-                    let said = format!("有 {} 个已经在上传了", added.already);
+                    let said = files_cloud::already_uploading(added.already);
                     toast(cx, Toast::new(said).icon(IconName::CloudUpload));
                 }
                 Ok(_) => {}
-                Err(error) => toast(cx, words::failed("没能上传", &error)),
+                Err(error) => toast(cx, words::failed(files_cloud::not_uploaded(), &error)),
             });
         })
         .detach();
@@ -693,20 +692,20 @@ impl CloudPage {
         let left = self.room();
         let is_low = left < LITTLE;
         let big = match left {
-            _ if left < NOTHING => "满了".to_owned(),
-            _ if is_low => format!("只剩 {}", size(left)),
-            _ if space.used == 0 => "还没有用".to_owned(),
+            _ if left < NOTHING => files_cloud::full().to_owned(),
+            _ if is_low => files_cloud::left(size(left)),
+            _ if space.used == 0 => files_cloud::unused().to_owned(),
             _ => size(space.used),
         };
         let has_files = self.files.value().is_some_and(|files| !files.is_empty());
         let action = (is_low && has_files).then(|| {
-            PlaceButton::new("largest", IconName::ArrowUpDown, "从大到小看，删掉一些")
+            PlaceButton::new("largest", IconName::ArrowUpDown, files_cloud::make_room())
                 .on_click(cx.listener(|this, _, _, cx| this.largest(cx)))
                 .into_any_element()
         });
         let meter = Meter {
             big: big.into(),
-            small: format!("共 {}", capacity_words(space.capacity)).into(),
+            small: files_cloud::capacity(capacity_words(space.capacity)).into(),
             used: (space.used as f64 / space.capacity.max(1) as f64) as f32,
             other: 0.,
             low: is_low.then_some(true),
@@ -716,7 +715,7 @@ impl CloudPage {
     }
 
     fn header(&self, bare: bool, window: &Window, cx: &mut Context<Self>) -> ListHeader {
-        let header = ListHeader::new("header", &self.scroll, "云盘");
+        let header = ListHeader::new("header", &self.scroll, common::cloud());
         if bare {
             return header;
         }
@@ -724,7 +723,7 @@ impl CloudPage {
         let mut header = match files {
             Some(files) => {
                 let count = self.total.unwrap_or(files.len()).max(files.len());
-                let header = header.fact(format!("{} 首", thousands(count)));
+                let header = header.fact(common::songs(thousands(count)));
                 if files.is_empty() || !self.is_whole() {
                     header
                 } else {
@@ -748,7 +747,7 @@ impl CloudPage {
             .action(play_button(list, cx).disabled(is_empty))
             .action(shuffle_button(list, cx).disabled(is_empty))
             .action(
-                Button::new("upload", "上传")
+                Button::new("upload", files_cloud::upload())
                     .icon(IconName::CloudUpload)
                     .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
             )
@@ -765,7 +764,10 @@ impl CloudPage {
         let count = self.total.unwrap_or(files).max(files);
         let unmatched = self.unmatched.read(cx).len();
         let mut row = Tabs::new("tabs", self.tab)
-            .items([(Tab::All, "全部"), (Tab::Unmatched, "没匹配上")])
+            .items([
+                (Tab::All, common::all()),
+                (Tab::Unmatched, files_cloud::unmatched()),
+            ])
             .divider(true);
         if count > 0 {
             row = row.count(Tab::All, thousands(count));
@@ -799,11 +801,7 @@ impl CloudPage {
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .child(Spinner::new(px(13.), theme.text_tertiary))
-                .child(format!(
-                    "正在取其余的文件，{} / {}",
-                    thousands(there),
-                    thousands(all)
-                ))
+                .child(files_cloud::fetching_rest(thousands(there), thousands(all)))
                 .into_any_element(),
         )
     }
@@ -838,9 +836,9 @@ impl CloudPage {
             Tab::Unmatched if !self.is_whole() => {
                 return CLOUD.pending(&self.scroll);
             }
-            Tab::Unmatched => Message::new(IconName::CircleCheck, "都匹配上了")
-                .text("新传的文件对不上线上的歌时，会放在这里"),
-            Tab::All => Message::new(IconName::Cloud, "传完的歌会出现在这里"),
+            Tab::Unmatched => Message::new(IconName::CircleCheck, files_cloud::unmatched_none())
+                .text(files_cloud::unmatched_none_text()),
+            Tab::All => Message::new(IconName::Cloud, files_cloud::uploads_come_here()),
         };
         message.into_any_element()
     }
@@ -859,14 +857,14 @@ fn offer(dragged: &Dragged) -> Offer {
     if dragged.iter().any(|(_, is_folder)| !is_folder) {
         Offer {
             icon: IconName::CloudUpload,
-            title: "松手上传".into(),
-            text: SOUNDS.into(),
+            title: files_cloud::drop().into(),
+            text: files_cloud::drop_formats().into(),
         }
     } else {
         Offer {
             icon: IconName::Folder,
-            title: "只能放歌".into(),
-            text: "文件夹要打开，把里面的文件拖进来".into(),
+            title: files_cloud::only_songs().into(),
+            text: files_cloud::only_songs_text().into(),
         }
     }
 }
@@ -880,7 +878,7 @@ impl Page for CloudPage {
         let list = this.read(cx).all.clone();
         let list = (!list.read(cx).is_empty()).then_some(list);
         let cover = CoverArt::Sign(IconName::Cloud);
-        Some(headline("云盘", cover, list, cx))
+        Some(headline(common::cloud(), cover, list, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -899,10 +897,10 @@ impl Render for CloudPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new("cloud", &self.scroll);
         if !account::is_signed_in(cx) {
-            let message = Message::new(IconName::Cloud, "登录后使用云盘")
-                .text("把自己的歌传上去，换一台电脑也能听")
+            let message = Message::new(IconName::Cloud, files_cloud::signed_out())
+                .text(files_cloud::signed_out_text())
                 .action(
-                    Button::new("sign-in", "登录")
+                    Button::new("sign-in", common::sign_in())
                         .icon(IconName::User)
                         .variant(ButtonVariant::Primary)
                         .on_click(|_, _, cx| login::open(cx)),
@@ -918,19 +916,19 @@ impl Render for CloudPage {
                 let _ = this.update(cx, |this, cx| this.load(cx));
             };
             let message = if error.kind == ErrorKind::Offline {
-                Message::new(IconName::WifiOff, "没有网络")
-                    .text("云盘里的歌要联网才能听，下载好的和本地的还能放")
+                Message::new(IconName::WifiOff, common::no_network())
+                    .text(files_cloud::offline_text())
                     .action(
-                        Button::new("local", "去本地与下载")
+                        Button::new("local", files_cloud::to_local())
                             .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
                     )
                     .action(
-                        Button::new("retry", "重试")
+                        Button::new("retry", common::retry())
                             .icon(IconName::RotateCw)
                             .on_click(move |_, window, cx| retry(window, cx)),
                     )
             } else {
-                common::failure(&error, retry)
+                failure(&error, retry)
             };
             let frame = frame
                 .child(self.header(true, window, cx))
@@ -942,10 +940,10 @@ impl Render for CloudPage {
             self.files.value().is_some_and(Vec::is_empty) && self.transfers.read(cx).is_empty();
         let mut frame = frame.child(header);
         if is_empty {
-            let message = Message::new(IconName::CloudUpload, "云盘还是空的")
-                .text("把自己的歌拖进来，换一台电脑也能听")
+            let message = Message::new(IconName::CloudUpload, files_cloud::empty())
+                .text(files_cloud::empty_text())
                 .action(
-                    Button::new("choose", "选择文件")
+                    Button::new("choose", files_cloud::empty_choose())
                         .icon(IconName::Plus)
                         .variant(ButtonVariant::Primary)
                         .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),

@@ -32,6 +32,7 @@ pub use self::part::PartPage;
 use crate::app::outside::{self, Wanted};
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::files;
 
 /// The last part of a path, or all of it for the root of a disk.
 pub fn name_of(path: &Path) -> String {
@@ -59,7 +60,7 @@ pub fn disk(path: &Path) -> Option<char> {
 
 /// The disk of a path in words: `D 盘`.
 fn disk_of(path: &Path) -> String {
-    disk(path).map_or("磁盘".to_owned(), |letter| format!("{letter} 盘"))
+    disk(path).map_or_else(|| files::unknown_disk().to_owned(), files::disk)
 }
 
 /// Has the user choose, and calls `then` unless nothing was chosen.
