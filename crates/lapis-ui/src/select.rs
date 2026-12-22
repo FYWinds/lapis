@@ -70,6 +70,7 @@ pub struct Select {
     options: Vec<SelectOption>,
     selected: usize,
     disabled: bool,
+    quiet: bool,
     on_change: Option<ChangeHandler>,
     usage: ComponentUse,
 }
@@ -82,6 +83,7 @@ impl Select {
             options: Vec::new(),
             selected,
             disabled: false,
+            quiet: false,
             on_change: None,
             usage: ComponentUse::new(&META),
         }
@@ -94,6 +96,12 @@ impl Select {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Lower and without a ground, to stand at the end of a row of tabs.
+    pub fn quiet(mut self) -> Self {
+        self.quiet = true;
         self
     }
 
@@ -179,7 +187,9 @@ impl RenderOnce for Select {
         let presence = Presence::new((self.id.clone(), "list"), is_open)
             .transition(motion::fade())
             .sample(window, cx);
-        let ring = focus_ring(&focus, cx.theme().radius_md, window, cx);
+        let quiet = self.quiet;
+        let radius = if quiet { px(14.) } else { cx.theme().radius_md };
+        let ring = focus_ring(&focus, radius, window, cx);
         let viewport = window.viewport_size();
 
         let options: Rc<[SelectOption]> = self.options.into();
@@ -213,23 +223,46 @@ impl RenderOnce for Select {
             .relative()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .h(px(32.))
-            .pl(px(12.))
-            .pr(px(8.))
-            .rounded(theme.radius_md)
-            .text_size(theme.text_body)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text)
-            .bg(theme.ink(if is_open { 0.12 } else { 0.07 }))
+            .rounded(radius)
+            .map(|trigger| {
+                if quiet {
+                    trigger
+                        .gap(px(4.))
+                        .h(px(28.))
+                        .pl(px(10.))
+                        .pr(px(6.))
+                        .text_size(theme.text_small)
+                        .text_color(if is_open {
+                            theme.text
+                        } else {
+                            theme.text_secondary
+                        })
+                        .when(is_open, |trigger| trigger.bg(theme.hover))
+                } else {
+                    trigger
+                        .gap(px(8.))
+                        .h(px(32.))
+                        .pl(px(12.))
+                        .pr(px(8.))
+                        .text_size(theme.text_body)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .bg(theme.ink(if is_open { 0.12 } else { 0.07 }))
+                }
+            })
             .children(ring)
             .when(disabled, |trigger| trigger.opacity(0.4))
             .when(!disabled, |trigger| {
-                let (pressed, active) = (theme.ink(0.12), theme.border_strong);
+                let (pressed, active) = if quiet {
+                    (theme.hover, theme.pressed)
+                } else {
+                    (theme.ink(0.12), theme.border_strong)
+                };
+                let text = theme.text;
                 let state = state.clone();
                 trigger
                     .cursor_pointer()
-                    .hover(move |style| style.bg(pressed))
+                    .hover(move |style| style.bg(pressed).text_color(text))
                     .active(move |style| style.bg(active))
                     .on_click(move |_, window, cx| {
                         if state.read(cx).open {
@@ -241,24 +274,31 @@ impl RenderOnce for Select {
             })
             .child(
                 // As wide as the longest label, so choosing does not resize it.
+                // Without a ground that would only look like a gap.
                 div()
                     .flex_1()
                     .flex()
                     .flex_col()
                     .whitespace_nowrap()
                     .children(current.clone())
-                    .child(
-                        div()
-                            .h(px(0.))
-                            .overflow_hidden()
-                            .invisible()
-                            .children(options.iter().map(|option| option.label.clone())),
-                    ),
+                    .when(!quiet, |label| {
+                        label.child(
+                            div()
+                                .h(px(0.))
+                                .overflow_hidden()
+                                .invisible()
+                                .children(options.iter().map(|option| option.label.clone())),
+                        )
+                    }),
             )
             .child(
-                Icon::new(IconName::ChevronsUpDown)
-                    .size(px(13.))
-                    .color(theme.text_secondary),
+                Icon::new(if quiet {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronsUpDown
+                })
+                .size(px(13.))
+                .color(theme.text_secondary),
             )
             .child(
                 canvas(
