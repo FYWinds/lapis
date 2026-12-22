@@ -99,12 +99,10 @@ impl Library {
 }
 
 fn titles(state: &LibraryState) -> Vec<String> {
-    let mut songs = state.songs.all().to_vec();
-    sort_songs(&mut songs, SongOrder::Title, false);
-    songs
-        .iter()
-        .map(|song| song.tags.title.to_string())
-        .collect()
+    let songs = state.songs.all().iter();
+    let mut titles: Vec<_> = songs.map(|song| song.tags.title.to_string()).collect();
+    titles.sort();
+    titles
 }
 
 fn by_title(state: &LibraryState, title: &str) -> Arc<LocalSong> {
@@ -168,7 +166,7 @@ fn songs_are_found_and_remembered() {
     assert_eq!(again.kind, ErrorKind::Duplicate);
 
     let state = library.settled();
-    assert_eq!(titles(&state), ["二", "录音 04", "三", "一"]);
+    assert_eq!(titles(&state), ["一", "三", "二", "录音 04"]);
     assert_eq!(state.songs.unplayable().len(), 2);
     let unnamed = state.songs.unnamed();
     assert_eq!(unnamed.len(), 1);
@@ -181,22 +179,18 @@ fn songs_are_found_and_remembered() {
     assert!(shown.scanned_at.is_some() && shown.duration.as_secs() > 270);
 
     // The songs of one directory are one album, in its order.
-    let mut albums = state.songs.albums().to_vec();
-    sort_groups(&mut albums, GroupOrder::Songs);
-    let songs = albums[0].songs.iter().map(|song| &*song.tags.title);
+    let albums = state.songs.albums();
+    assert_eq!(albums[0].name, "".into());
+    let songs = albums[1].songs.iter().map(|song| &*song.tags.title);
     assert_eq!(songs.collect::<Vec<_>>(), ["二", "一"]);
-    assert_eq!(albums.last().unwrap().name, "".into());
-    let mut artists = state.songs.artists().to_vec();
-    sort_groups(&mut artists, GroupOrder::Songs);
+    let artists = state.songs.artists();
     let counts: Vec<_> = artists.iter().map(|a| (&*a.name, a.songs.len())).collect();
-    assert_eq!(counts, [("歌手", 3), ("乙", 1), ("", 1)]);
+    assert_eq!(counts, [("", 1), ("乙", 1), ("歌手", 3)]);
     assert_eq!(
         artists[1].page,
         Some(Origin::Artist(lapis_model::ArtistId(2)))
     );
 
-    assert_eq!(find_songs(state.songs.all(), "歌手 乙").len(), 1);
-    assert_eq!(find_songs(state.songs.all(), "专辑").len(), 3);
     assert_eq!(find_groups(&artists, "手").len(), 1);
 
     // Short ones are only left out.
@@ -217,7 +211,7 @@ fn songs_are_found_and_remembered() {
     file.set_modified(meta.modified().unwrap()).unwrap();
     drop(file);
     let state = home.open(quiet()).settled();
-    assert_eq!(titles(&state), ["二", "录音 04", "三", "一"]);
+    assert_eq!(titles(&state), ["一", "三", "二", "录音 04"]);
     let after: Vec<_> = state.songs.all().iter().map(|song| song.id).collect();
     assert_eq!(after, ids);
 }
@@ -400,7 +394,7 @@ fn folders_can_be_inside_each_other_and_places_left_out() {
     assert_eq!(refused.kind, ErrorKind::Refused);
     let outer = block_on(library.add_folder(&music)).unwrap();
     let state = library.settled();
-    assert_eq!(titles(&state), ["甲", "乙"]);
+    assert_eq!(titles(&state), ["乙", "甲"]);
     let id = by_title(&state, "乙").id;
 
     let inner = block_on(library.add_folder(music.join("inner"))).unwrap();
@@ -413,7 +407,7 @@ fn folders_can_be_inside_each_other_and_places_left_out() {
     assert_eq!((song.folder, song.id), (outer, id));
 
     library.set_options(quiet());
-    assert_eq!(titles(&library.settled()), ["丙", "甲", "乙"]);
+    assert_eq!(titles(&library.settled()), ["丙", "乙", "甲"]);
 }
 
 #[test]
@@ -463,7 +457,7 @@ fn a_sheet_takes_the_place_of_its_file() {
     block_on(library.add_folder(&music)).unwrap();
     let state = library.settled();
     // The first is short, but a part of an album.
-    assert_eq!(titles(&state), ["二", "一"]);
+    assert_eq!(titles(&state), ["一", "二"]);
     let song = by_title(&state, "二");
     assert_eq!(
         (song.duration.unwrap().as_secs(), &*song.artist()),
@@ -524,7 +518,7 @@ fn the_audio_of_a_sheet_can_come_later() {
     library.until("the other song", |state| titles(state) == ["甲"]);
     home.put("disc.flac", &testing::flac(300));
     library.until("the songs of the sheet", |state| {
-        titles(state) == ["二", "甲", "一"]
+        titles(state) == ["一", "二", "甲"]
     });
 
     // It is there, but somebody is still writing it.
@@ -783,13 +777,6 @@ fn many_songs() {
     library.settled();
     time("start and look for changes", start);
     assert_eq!(state.songs.all().len(), COUNT);
-    let mut songs = state.songs.all().to_vec();
-    let start = Instant::now();
-    sort_songs(&mut songs, SongOrder::Title, false);
-    time("sort", start);
-    let start = Instant::now();
-    find_songs(&songs, "123");
-    time("find", start);
     let start = Instant::now();
     state.songs.albums();
     time("albums", start);

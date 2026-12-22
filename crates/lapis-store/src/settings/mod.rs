@@ -8,7 +8,7 @@ mod shortcuts;
 mod tests;
 mod value;
 
-use std::{mem, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use lapis_model::Quality;
 use toml_edit::{Array, DocumentMut, TableLike};
@@ -87,22 +87,6 @@ impl Settings {
         onto.write(&Self::default(), file.as_table_mut());
         self.write(base, file.as_table_mut());
         Self::read(file.as_table())
-    }
-
-    /// Everything as it was in the beginning, but for what nobody could guess
-    /// back or did not choose on a settings page: the signing service, the
-    /// user's own equalizer presets and folders, and [`Remembered`].
-    pub fn reset(&mut self) {
-        *self = Self {
-            signing: mem::take(&mut self.signing),
-            remembered: mem::take(&mut self.remembered),
-            library: mem::take(&mut self.library),
-            equalizer: Equalizer {
-                presets: mem::take(&mut self.equalizer.presets),
-                ..Equalizer::default()
-            },
-            ..Self::default()
-        };
     }
 }
 

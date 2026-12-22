@@ -646,8 +646,8 @@ impl Hub {
         self.wait_again(&[id]);
     }
 
-    pub fn cancel(self: &Rc<Self>, ids: Option<Vec<UploadId>>) {
-        let wanted: HashSet<_> = self.which(ids, |_| true).into_iter().collect();
+    pub fn cancel(self: &Rc<Self>, ids: Vec<UploadId>) {
+        let wanted: HashSet<_> = ids.into_iter().collect();
         let (mut gone, mut tasks) = (Vec::new(), Vec::new());
         {
             let mut guard = self.lists();
