@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lapis_model::{
-    AlbumSummary, ArtistSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, EpisodeId,
-    Feature, FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, Playability, Playlist,
+    AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, EpisodeId, Feature,
+    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, Playability, Playlist,
     PlaylistCard, PlaylistId, PlaylistKind, PlaylistSummary, PodcastFee, PodcastId, PodcastSummary,
     Song, SongId, TrackEntry, UserId, UserRef,
 };
@@ -248,6 +248,11 @@ pub fn playlist(id: PlaylistId, now: i64) -> Option<Playlist> {
     })
 }
 
+/// One of them, for whoever needs a playlist that can be opened.
+pub fn some_playlist(number: u64) -> PlaylistId {
+    PlaylistId(SUGGESTED + number % 400)
+}
+
 fn suggestion(id: PlaylistId) -> Option<PlaylistSummary> {
     let number = id.0.checked_sub(SUGGESTED).filter(|number| *number < 400)?;
     let dice = mix(number + 5);
@@ -418,11 +423,4 @@ pub fn section(kind: HomeKind) -> HomeSection {
 
 pub fn similar_songs(song: SongId) -> Vec<Song> {
     songs(song.0 + 17, 5)
-}
-
-pub fn similar_artists(artist: lapis_model::ArtistId) -> Vec<ArtistSummary> {
-    (1..=12)
-        .map(|step| lapis_model::ArtistId(1 + (artist.0 + step) % 18))
-        .map(|id| catalogue::artist(id).summary)
-        .collect()
 }
