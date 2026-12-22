@@ -399,7 +399,7 @@ impl Checked for Episode {
         });
         look.tally(items, "without a host", |episode| episode.host.is_none());
         look.tally(items, "from no time", |episode| {
-            is_no_time(episode.published_at)
+            episode.published_at.is_none_or(is_no_time)
         });
         look.note(items, "without their place", |episode| {
             episode.number.is_none()
@@ -519,7 +519,9 @@ impl Checked for CloudFile {
         look.tally(items, "without a file name", |file| file.name.is_empty());
         look.tally(items, "without a size", |file| file.size == 0);
         look.tally(items, "without a bit rate", |file| file.bitrate == 0);
-        look.tally(items, "added at no time", |file| is_no_time(file.added_at));
+        look.tally(items, "added at no time", |file| {
+            file.added_at.is_none_or(is_no_time)
+        });
         look.tally(items, "matched without an album", |file| {
             file.matched && file.song.album.id.is_none()
         });
@@ -844,7 +846,7 @@ fn steps() -> Vec<Step> {
                 device.kind == DeviceKind::Other
             });
             look.tally(&list, "used at no time", |device| {
-                is_no_time(device.last_active)
+                device.last_active.is_none_or(is_no_time)
             });
             look.note(&list, "without a place", |device| device.place.is_none());
             look

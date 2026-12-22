@@ -1817,7 +1817,7 @@ fn talk(
     let (played, opened) = (group.clone(), episode.clone());
     let about = episode.description.clone().unwrap_or_default();
     let long = (!episode.duration.is_zero()).then(|| length(episode.duration));
-    let ago = (episode.published_at > 0).then(|| calendar.ago(episode.published_at));
+    let ago = episode.published_at.map(|at| calendar.ago(at));
     let note: Vec<String> = long.into_iter().chain(ago).collect();
     let note = note.join(" · ");
     let theme = cx.theme();

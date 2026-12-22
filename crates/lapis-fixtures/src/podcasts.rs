@@ -615,11 +615,7 @@ fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
         },
         mark: mark(podcast, number),
         number: Some(number),
-        published_at: if is_bare {
-            0
-        } else {
-            published_at(podcast, number, now)
-        },
+        published_at: (!is_bare).then(|| published_at(podcast, number, now)),
         duration: Duration::from_secs(seconds),
         description: description(podcast, number).filter(|_| !is_bare),
         songs: Vec::new(),
