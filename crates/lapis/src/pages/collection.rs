@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::Easing;
 use gpui_base::input::InputState;
 use lapis_model::{
-    AlbumSummary, ArtistId, ArtistSummary, Episode, Error, ErrorKind, Load, Phase, PlaylistKind,
+    AlbumSummary, ArtistId, ArtistSummary, Episode, Error, Load, Phase, PlaylistKind,
     PlaylistSummary, PodcastSummary,
 };
 use lapis_store::Collected as Piece;
@@ -890,8 +890,7 @@ impl Render for CollectionPage {
                 .child(self.tabs(has_tools, cx))
                 .child(body)
         } else {
-            let nobody = Error::new(ErrorKind::SignedOut, "nobody is signed in");
-            frame.child(super::failure(&nobody, |_, _| {}))
+            frame.child(common::signed_out(common::SYNCED))
         };
         ComponentUse::new(&META).tag(page)
     }

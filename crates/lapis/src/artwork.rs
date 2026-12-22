@@ -13,7 +13,7 @@ use gpui::{
 };
 use image::imageops::FilterType;
 use lapis_model::{Answer, Artwork, Error, ErrorKind, FileId};
-use lapis_ui::{CoverArt, IconName, Palette};
+use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 
 use crate::services::services;
 
@@ -600,6 +600,11 @@ pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
         Artwork::None => (seed != 0).then(|| Palette::from_seed(seed)),
         _ => services(cx).artwork.read(cx).palettes.get(artwork).copied(),
     }
+}
+
+/// What a page about it is tinted with.
+pub fn tint(artwork: &Artwork, seed: u64, cx: &App) -> Option<Rgb> {
+    palette(artwork, seed, cx).map(|palette| palette.vibrant)
 }
 
 #[cfg(test)]

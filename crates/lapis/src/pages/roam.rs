@@ -18,11 +18,12 @@ use lapis_ui::{
 
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
+use crate::pages::common;
 use crate::roaming::{self, Way};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick};
-use crate::{artwork, dialogs, login, navigator, pages, side_panel, song_marks};
+use crate::{artwork, dialogs, navigator, side_panel, song_marks};
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
@@ -543,17 +544,7 @@ impl RoamPage {
     /// In place of a song, if there is a reason why there is none.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(
-                Message::new(IconName::CircleUser, "登录后才能看到")
-                    .text("漫游从你听过、喜欢过的歌开始")
-                    .page()
-                    .action(
-                        Button::new("sign-in", "登录")
-                            .icon(IconName::User)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(|_, _, cx| login::open(cx)),
-                    ),
-            );
+            return Some(common::signed_out("漫游从你听过、喜欢过的歌开始"));
         }
         if self.song.is_some() {
             return None;
@@ -568,10 +559,10 @@ impl RoamPage {
                 Message::new(IconName::Radio, "暂时没有可以漫游的歌")
                     .text("多听几首，或者过一会儿再来")
                     .page()
-                    .action(pages::retry(again)),
+                    .action(common::retry(again)),
             );
         }
-        Some(pages::failure(&error, again))
+        Some(common::failure(&error, again))
     }
 }
 

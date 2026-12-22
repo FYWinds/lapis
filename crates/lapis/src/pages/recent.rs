@@ -10,8 +10,7 @@ use gpui::{
 };
 use gpui_base::input::InputState;
 use lapis_model::{
-    AlbumSummary, Episode, Error, ErrorKind, Origin, Played, PlaylistSummary, PodcastSummary,
-    Scene, Song,
+    AlbumSummary, Episode, Origin, Played, PlaylistSummary, PodcastSummary, Scene, Song,
 };
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -640,8 +639,7 @@ impl Render for RecentPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new("recent", &self.scroll);
         if !account::is_signed_in(cx) {
-            let nobody = Error::new(ErrorKind::SignedOut, "nobody is signed in");
-            let page = frame.child(super::failure(&nobody, |_, _| {}));
+            let page = frame.child(common::signed_out(common::SYNCED));
             return ComponentUse::new(&META).tag(page);
         }
         let notice = (!is_reported(cx) && self.has_songs(cx)).then(|| {
