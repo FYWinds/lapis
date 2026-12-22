@@ -22,6 +22,7 @@ fn unusual() -> Settings {
         },
         now_playing: NowPlaying {
             style: PageStyle::Cover,
+            backdrop: Backdrop::Mesh,
             mode_animation: ModeAnimation::Draw,
         },
         lyrics: Lyrics {

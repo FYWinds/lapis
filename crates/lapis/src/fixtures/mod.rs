@@ -16,6 +16,7 @@ mod search;
 mod session;
 mod sound;
 mod talk;
+mod verses;
 mod world;
 
 pub use backend::{FakeBackend, Scene};
@@ -26,3 +27,5 @@ pub use podcasts::episode;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 pub use sound::Silence;
+#[cfg(feature = "devtools")]
+pub use verses::Verses;
