@@ -1,5 +1,8 @@
-//! What people wrote about something: a list that is part of whatever shows
-//! it and scrolls with that, and the line to write in.
+//! What people wrote about something, and the line to write in: a list that is
+//! part of whatever shows it and scrolls with that, or a [pane](CommentsPane)
+//! that scrolls by itself.
+
+mod pane;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -7,8 +10,8 @@ use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
-    KeyDownEvent, MouseButton, Pixels, Render, SharedString, Subscription, Task, TextRun, Window,
-    div, prelude::*, px, relative,
+    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    TextRun, Window, div, point, prelude::*, px, relative,
 };
 use gpui_base::Easing;
 use gpui_base::input::Input;
@@ -18,6 +21,8 @@ use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
     LinkText, Message, Segmented, Skeleton, Spinner, Toast, ToastTone, motion, tipped, toast,
 };
+
+pub use pane::{CommentsPane, Surface};
 
 use crate::account::{self, Act};
 use crate::route::Route;
@@ -39,7 +44,8 @@ struct Lane {
 }
 
 pub struct Comments {
-    thread: Thread,
+    /// `None` where there is nothing to write about.
+    thread: Option<Thread>,
     /// The most liked ones, and the newest.
     hot: Lane,
     latest: Lane,
@@ -57,11 +63,21 @@ pub struct Comments {
     is_asking_to_delete: bool,
     /// How wide the page has it.
     width: Pixels,
+    /// In a pane.
+    scroll: ScrollHandle,
     _watching: [Subscription; 2],
 }
 
 impl Comments {
     pub fn new(thread: Thread, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(window, cx);
+        this.thread = Some(thread);
+        this.load(CommentOrder::Hot, cx);
+        this
+    }
+
+    /// About nothing yet; see [`Self::turn_to`].
+    pub fn empty(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("说点什么"));
         input.update(cx, |input, cx| {
             input.set_validator(|text, _| text.chars().count() <= LONGEST, cx);
@@ -72,8 +88,8 @@ impl Comments {
             // Signing in changes what one can do here.
             cx.observe(&library, |_, _, cx| cx.notify()),
         ];
-        let mut this = Self {
-            thread,
+        Self {
+            thread: None,
             hot: Lane::default(),
             latest: Lane::default(),
             order: CommentOrder::Hot,
@@ -88,10 +104,32 @@ impl Comments {
             deleting: None,
             is_asking_to_delete: false,
             width: px(0.),
+            scroll: ScrollHandle::new(),
             _watching: watching,
-        };
-        this.load(CommentOrder::Hot, cx);
-        this
+        }
+    }
+
+    /// Goes on with what people wrote about something else, from the
+    /// beginning. What was typed and not sent stays, but answers nobody.
+    pub fn turn_to(&mut self, thread: Option<Thread>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.thread == thread {
+            return;
+        }
+        self.thread = thread;
+        // What was asked for is about the other one.
+        self.asking = [Task::ready(()), Task::ready(())];
+        (self.hot, self.latest) = (Lane::default(), Lane::default());
+        (self.order, self.count) = (CommentOrder::Hot, 0);
+        self.unfolded.clear();
+        (self.popped, self.fresh, self.deleting) = (None, None, None);
+        self.is_asking_to_delete = false;
+        self.stop_answering(window, cx);
+        self.to_top();
+        self.load(CommentOrder::Hot, cx);
+    }
+
+    fn to_top(&self) {
+        self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
     /// Lays texts out for a page that gives it so much room.
@@ -113,9 +151,12 @@ impl Comments {
     }
 
     fn load(&mut self, order: CommentOrder, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread else {
+            return;
+        };
         self.lane(order).items.begin();
         cx.notify();
-        let answer = services(cx).backend().comments(self.thread, order, None);
+        let answer = services(cx).backend().comments(thread, order, None);
         self.asking[order as usize] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -141,6 +182,9 @@ impl Comments {
     }
 
     fn show(&mut self, order: CommentOrder, cx: &mut Context<Self>) {
+        if self.order != order {
+            self.to_top();
+        }
         self.order = order;
         if matches!(self.lane(order).items.phase(), Phase::Idle) {
             self.load(order, cx);
@@ -154,7 +198,7 @@ impl Comments {
         if lane.more.is_some() {
             return;
         }
-        let Some(from) = lane.next.clone() else {
+        let (Some(from), Some(thread)) = (lane.next.clone(), thread) else {
             return;
         };
         let answer = services(cx).backend().comments(thread, order, Some(from));
@@ -191,6 +235,9 @@ impl Comments {
     }
 
     fn set_liked(&mut self, id: CommentId, liked: bool, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread else {
+            return;
+        };
         let set = move |liked: bool| {
             move |comment: &mut Comment| {
                 if comment.liked != liked {
@@ -206,9 +253,7 @@ impl Comments {
         self.alter(id, set(liked));
         self.popped = Some((id, Instant::now()));
         cx.notify();
-        let answer = services(cx)
-            .backend()
-            .set_comment_liked(self.thread, id, liked);
+        let answer = services(cx).backend().set_comment_liked(thread, id, liked);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -251,15 +296,15 @@ impl Comments {
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text: Arc<str> = self.input.read(cx).value().trim().into();
-        if text.is_empty() || self.sending {
+        let Some(thread) = self.thread.filter(|_| !text.is_empty() && !self.sending) else {
             return;
-        }
+        };
         self.sending = true;
         cx.notify();
         let backend = services(cx).backend();
         let answer = match &self.answering {
-            Some((comment, _)) => backend.reply_to_comment(self.thread, *comment, text),
-            None => backend.add_comment(self.thread, text),
+            Some((comment, _)) => backend.reply_to_comment(thread, *comment, text),
+            None => backend.add_comment(thread, text),
         };
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
@@ -271,6 +316,10 @@ impl Comments {
                         this.input
                             .update(cx, |input, cx| input.set_value("", window, cx));
                         this.stop_answering(window, cx);
+                        if this.thread != Some(thread) {
+                            return;
+                        }
+                        this.to_top();
                         this.fresh = Some((comment.id, Instant::now()));
                         this.count += 1;
                         this.order = CommentOrder::Latest;
@@ -292,10 +341,10 @@ impl Comments {
     fn delete(&mut self, cx: &mut Context<Self>) {
         self.is_asking_to_delete = false;
         cx.notify();
-        let Some(id) = self.deleting else {
+        let (Some(id), Some(thread)) = (self.deleting, self.thread) else {
             return;
         };
-        let answer = services(cx).backend().delete_comment(self.thread, id);
+        let answer = services(cx).backend().delete_comment(thread, id);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -307,7 +356,9 @@ impl Comments {
                                 items.retain(|comment| comment.id != id);
                             }
                         }
-                        this.count = this.count.saturating_sub(1);
+                        if this.thread == Some(thread) {
+                            this.count = this.count.saturating_sub(1);
+                        }
                         toast(cx, Toast::new("评论已删除").icon(IconName::Trash));
                     }
                     Err(error) => complain("没能删除评论", &error, cx),
@@ -395,15 +446,8 @@ impl Comments {
     }
 
     fn head(&self, cx: &mut Context<Self>) -> Div {
+        let orders = self.orders(cx);
         let theme = cx.theme();
-        let has_hot = (self.hot.items.value()).is_none_or(|items| !items.is_empty());
-        let orders: &[&str] = if has_hot {
-            &["热门", "最新"]
-        } else {
-            &["最新"]
-        };
-        let selected = if has_hot { self.order as usize } else { 0 };
-        let this = cx.entity();
         div()
             .min_h(px(40.))
             .flex()
@@ -415,16 +459,26 @@ impl Comments {
                     .text_color(theme.text_tertiary)
                     .child(format!("共 {} 条", thousands(self.count as usize))),
             )
-            .child(
-                Segmented::new("order", selected)
-                    .items(orders.iter().copied())
-                    .on_change(move |index, _, cx| {
-                        if has_hot {
-                            let order = [CommentOrder::Hot, CommentOrder::Latest][index];
-                            this.update(cx, |this, cx| this.show(order, cx));
-                        }
-                    }),
-            )
+            .child(orders)
+    }
+
+    fn orders(&self, cx: &mut Context<Self>) -> Segmented {
+        let has_hot = (self.hot.items.value()).is_none_or(|items| !items.is_empty());
+        let orders: &[&str] = if has_hot {
+            &["热门", "最新"]
+        } else {
+            &["最新"]
+        };
+        let selected = if has_hot { self.order as usize } else { 0 };
+        let this = cx.entity();
+        Segmented::new("order", selected)
+            .items(orders.iter().copied())
+            .on_change(move |index, _, cx| {
+                if has_hot {
+                    let order = [CommentOrder::Hot, CommentOrder::Latest][index];
+                    this.update(cx, |this, cx| this.show(order, cx));
+                }
+            })
     }
 
     /// Whether a text is longer than what is shown of it.
@@ -728,7 +782,7 @@ impl Comments {
             [0.3, 0.7, 0.],
             [0.36, 0.88, 0.52],
         ];
-        div().pt(px(40.)).children(WIDTHS.map(|widths| {
+        div().children(WIDTHS.map(|widths| {
             let bars = widths.into_iter().filter(|width| *width > 0.);
             let bar = |width| Skeleton::new().h(px(10.)).w(relative(width)).rounded_full();
             div()
@@ -748,6 +802,83 @@ impl Comments {
                 )
         }))
     }
+
+    fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> Body {
+        let lane = match self.order {
+            CommentOrder::Hot => &self.hot,
+            CommentOrder::Latest => &self.latest,
+        };
+        let Some(items) = lane.items.value() else {
+            return match lane.items.error() {
+                Some(error) => Body::Note(
+                    Message::new(IconName::CircleAlert, "评论没能加载出来")
+                        .text(words::trouble(error))
+                        .action(
+                            Button::new("retry", "重试")
+                                .icon(IconName::RotateCw)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let order = this.order;
+                                    this.load(order, cx);
+                                })),
+                        ),
+                ),
+                None => Body::Pending(Self::pending()),
+            };
+        };
+        if items.is_empty() {
+            let text = if account::is_signed_in(cx) {
+                "听完说两句吧，你可以写第一条"
+            } else {
+                "听完说两句吧，登录后可以写第一条"
+            };
+            return Body::Note(Message::new(IconName::MessageCircle, "还没有评论").text(text));
+        }
+        let calendar = Calendar::now();
+        let is_hot = self.order == CommentOrder::Hot;
+        let rows: Vec<_> = (items.iter().enumerate())
+            .map(|(at, comment)| self.comment(comment, at == 0, &calendar, window, cx))
+            .collect();
+        let end = self.end(lane, cx);
+        let theme = cx.theme();
+        let section = div()
+            .pt(px(10.))
+            .pb(px(4.))
+            .px(px(6.))
+            .text_size(theme.text_caption)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_tertiary)
+            .child(if is_hot {
+                "精彩评论"
+            } else {
+                "最新评论"
+            });
+        Body::List(div().child(section).children(rows).child(end))
+    }
+
+    /// Asks before one is deleted.
+    fn question(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (this, close) = (cx.entity(), cx.entity());
+        ConfirmDialog::new("delete-comment", self.is_asking_to_delete)
+            .title("删除这条评论？")
+            .description("删掉以后找不回来。")
+            .confirm_label("删除")
+            .danger(true)
+            .on_confirm(move |_, cx| this.update(cx, |this, cx| this.delete(cx)))
+            .on_close(move |_, cx| {
+                close.update(cx, |this, cx| {
+                    this.is_asking_to_delete = false;
+                    cx.notify();
+                });
+            })
+    }
+}
+
+/// What there is instead of the comments, or they themselves.
+enum Body {
+    /// Rows of the same shape.
+    Pending(Div),
+    Note(Message),
+    List(Div),
 }
 
 const POP: std::time::Duration = std::time::Duration::from_millis(320);
@@ -762,71 +893,11 @@ impl Render for Comments {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compose = self.compose(window, cx).mt(px(4.)).mb(px(10.));
         let page = div().child(compose);
-        let lane = match self.order {
-            CommentOrder::Hot => &self.hot,
-            CommentOrder::Latest => &self.latest,
+        let page = match self.body(window, cx) {
+            Body::Pending(rows) => page.child(rows.pt(px(40.))),
+            Body::Note(note) => page.child(note),
+            Body::List(list) => page.child(self.head(cx)).child(list.mx(px(-6.))),
         };
-        let Some(items) = lane.items.value() else {
-            return match lane.items.error() {
-                Some(error) => page.child(
-                    Message::new(IconName::CircleAlert, "评论没能加载出来")
-                        .text(words::trouble(error))
-                        .action(
-                            Button::new("retry", "重试")
-                                .icon(IconName::RotateCw)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let order = this.order;
-                                    this.load(order, cx);
-                                })),
-                        ),
-                ),
-                None => page.child(Self::pending()),
-            };
-        };
-        if items.is_empty() {
-            let text = if account::is_signed_in(cx) {
-                "听完说两句吧，你可以写第一条"
-            } else {
-                "听完说两句吧，登录后可以写第一条"
-            };
-            return page.child(Message::new(IconName::MessageCircle, "还没有评论").text(text));
-        }
-        let calendar = Calendar::now();
-        let is_hot = self.order == CommentOrder::Hot;
-        let rows: Vec<_> = (items.iter().enumerate())
-            .map(|(at, comment)| self.comment(comment, at == 0, &calendar, window, cx))
-            .collect();
-        let end = self.end(lane, cx);
-        let head = self.head(cx);
-        let theme = cx.theme();
-        let section = div()
-            .pt(px(10.))
-            .pb(px(4.))
-            .px(px(6.))
-            .text_size(theme.text_caption)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.text_tertiary)
-            .child(if is_hot {
-                "精彩评论"
-            } else {
-                "最新评论"
-            });
-        let (this, close) = (cx.entity(), cx.entity());
-        page.child(head)
-            .child(div().mx(px(-6.)).child(section).children(rows).child(end))
-            .child(
-                ConfirmDialog::new("delete-comment", self.is_asking_to_delete)
-                    .title("删除这条评论？")
-                    .description("删掉以后找不回来。")
-                    .confirm_label("删除")
-                    .danger(true)
-                    .on_confirm(move |_, cx| this.update(cx, |this, cx| this.delete(cx)))
-                    .on_close(move |_, cx| {
-                        close.update(cx, |this, cx| {
-                            this.is_asking_to_delete = false;
-                            cx.notify();
-                        });
-                    }),
-            )
+        page.child(self.question(cx))
     }
 }

@@ -10,6 +10,7 @@ mod controls;
 mod desktop;
 mod dialogs;
 mod engine;
+mod episode_view;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
