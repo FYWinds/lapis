@@ -2,21 +2,23 @@
 //! a song goes that is to be heard next.
 
 use gpui::{
-    App, Context, FontWeight, IntoElement, SharedString, Task, TextAlign, Window, div, prelude::*,
-    px, relative,
+    App, Context, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window, canvas,
+    div, prelude::*, px, relative,
 };
 use lapis_store::Settings;
 use lapis_store::settings::{
-    LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation, PageStyle, PlayNext,
+    Backdrop, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation, PageStyle, PlayNext,
 };
-use lapis_ui::{ActiveTheme, IconName, MorphIcon, SelectOption};
+use lapis_ui::{
+    ActiveTheme, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, MorphIcon, SelectOption,
+    TimedWord,
+};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, pick, pictures, quiet_button, segments, switch};
 use super::{Shows, art, close};
 use crate::controls;
-use crate::navigator;
-use crate::route::Route;
+use crate::player::{self, From};
 use crate::services::services;
 
 const ANIMATIONS: [(ModeAnimation, &str); 3] = [
@@ -123,8 +125,70 @@ const LINES: [Line; 2] = [
     },
 ];
 
+/// A line in the middle of being sung.
+fn sung(
+    line: &Line,
+    size: Pixels,
+    lyrics: &Lyrics,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let mut font = theme.font();
+    font.weight = FontWeight::BOLD;
+    if let Some(family) = family(lyrics.font) {
+        font.family = family.into();
+    }
+    let words = [
+        TimedWord {
+            text: 0..line.sung,
+            start: 0.,
+            end: 1.,
+        },
+        TimedWord {
+            text: line.sung..line.text.len(),
+            start: 1.,
+            end: 2.,
+        },
+    ];
+    let style = LyricStyle {
+        font,
+        size,
+        line_height: 1.28,
+        wrap: None,
+        vertical: false,
+    };
+    let text = LyricText::new(line.text, &words, &style, window);
+    let fill = LyricFill {
+        lit: theme.text,
+        unlit: theme.ink(0.4),
+        soft: size * 0.5,
+        sink: size * 0.045,
+        rise: 0.8,
+    };
+    let align = match lyrics.alignment {
+        LyricAlignment::Left => 0.,
+        LyricAlignment::Center => 0.5,
+        LyricAlignment::Right => 1.,
+    };
+    let height = text.size().height;
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let place = LyricPlace {
+                origin: bounds.origin,
+                room: bounds.size.width,
+                align,
+            };
+            text.paint_at(place, 1., &fill, window);
+        },
+    )
+    .w_full()
+    .h(height)
+}
+
 /// Two lines the way the lyrics will look.
-fn preview(lyrics: &Lyrics, cx: &App) -> impl IntoElement + use<> {
+fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let size = match lyrics.size {
         LyricSize::Small => 0.86,
@@ -142,14 +206,7 @@ fn preview(lyrics: &Lyrics, cx: &App) -> impl IntoElement + use<> {
                 .child(text)
         };
         let words = if is_sung && lyrics.word_by_word {
-            // One text, so that it is aligned as one.
-            let rest = gpui::HighlightStyle {
-                fade_out: Some(0.6),
-                ..Default::default()
-            };
-            let styled = gpui::StyledText::new(line.text)
-                .with_highlights([(line.sung..line.text.len(), rest)]);
-            styled.into_any_element()
+            sung(line, px(size), lyrics, window, cx).into_any_element()
         } else {
             SharedString::new_static(line.text).into_any_element()
         };
@@ -213,15 +270,31 @@ impl Shows for Content {
         let look = quiet_button("see-page", "打开看看", IconName::Maximize, |_, cx| {
             if services(cx).playback.read(cx).track().is_some() {
                 close(cx);
-                navigator::go(Route::NowPlaying, cx);
+                player::open(From::Bar, cx);
             }
         })
         .disabled(services(cx).playback.read(cx).track().is_none());
 
+        let backdrop = now.backdrop;
+        let backdrops = Item::row("page-backdrop", "流动背景", move |_, _| {
+            segments(
+                "page-backdrop",
+                &[(Backdrop::Clouds, "云雾"), (Backdrop::Mesh, "网格")],
+                backdrop,
+                |settings, backdrop| settings.now_playing.backdrop = backdrop,
+            )
+        })
+        .hint("只有“歌词为主”后面有")
+        .dim(style != PageStyle::Lyrics)
+        .words("全屏 背景 动画")
+        .of([setting!(now_playing.backdrop)]);
+
         let shown = lyrics.clone();
-        let previewed = Item::block("lyrics-preview", "", move |_, cx| preview(&shown, cx))
-            .flush()
-            .silent();
+        let previewed = Item::block("lyrics-preview", "", move |window, cx| {
+            preview(&shown, window, cx)
+        })
+        .flush()
+        .silent();
         let sizes = Item::row("lyric-size", "歌词字号", move |_, _| {
             segments(
                 "lyric-size",
@@ -360,7 +433,10 @@ impl Shows for Content {
         .of([setting!(now_playing.mode_animation)]);
 
         vec![
-            Group::titled("样式").tools(look).item(styles),
+            Group::titled("样式")
+                .tools(look)
+                .item(styles)
+                .item(backdrops),
             Group::titled("歌词")
                 .item(previewed)
                 .item(sizes)

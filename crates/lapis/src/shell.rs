@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, IntoElement, MouseButton,
-    MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, AnyView, App, Context, Div, Effect, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription,
+    Window, div, prelude::*, px, with_effect,
 };
 use gpui_base::{Easing, TextSelectionLayer, spring};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PLAYER_BAR, SIDEBAR, TOP_BAR};
@@ -12,6 +12,7 @@ use lapis_ui::{
     Wash, WindowControls, component_meta, motion,
 };
 
+use crate::desktop;
 use crate::dialogs;
 use crate::keys::{
     self, DesktopLyrics, FocusSearch, GoBack, GoForward, LeapBack, LeapOn, Like, Next, OpenPlayer,
@@ -20,9 +21,10 @@ use crate::keys::{
 use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now::Now;
-use crate::now_bar::{self, NowBar, player};
+use crate::now_bar::{self, NowBar};
 use crate::onboarding::Onboarding;
 use crate::playback::Turned;
+use crate::player::{self, PlayerPage, Sheet};
 use crate::route::Route;
 use crate::services::services;
 use crate::settings::{self, SettingsLayer};
@@ -47,6 +49,7 @@ pub struct Shell {
     top_bar: Entity<TopBar>,
     now_bar: Entity<NowBar>,
     panel: Entity<SidePanel>,
+    player: Entity<PlayerPage>,
     settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
     onboarding: Entity<Onboarding>,
@@ -73,9 +76,13 @@ impl Shell {
         let playback = services(cx).playback.clone();
         let artwork = services(cx).artwork.clone();
         let engine = &services(cx).engine;
-        engine.player().set_window(window.is_window_active(), false);
         engine.set_display_scale(window.scale_factor());
+        desktop::tell_player(cx);
         let panel = cx.new(SidePanel::new);
+        let now_bar = cx.new(|cx| NowBar::new(panel.clone(), window, cx));
+        let controls = now_bar.read(cx).controls().clone();
+        let player =
+            cx.new(|cx| PlayerPage::new(now_bar.clone(), panel.clone(), controls, window, cx));
         let page = navigator.read(cx);
         Self {
             page: (page.turns(), page.current().view.clone()),
@@ -84,7 +91,8 @@ impl Shell {
             room: PageRoom::get(cx),
             sidebar: cx.new(|cx| Sidebar::new(navigator.clone(), cx)),
             top_bar: cx.new(|cx| TopBar::new(navigator.clone(), window, cx)),
-            now_bar: cx.new(|cx| NowBar::new(panel.clone(), window, cx)),
+            now_bar,
+            player,
             _watching: [
                 // Without a focus no key would arrive anywhere.
                 cx.on_focus_lost(window, |this, window, cx| {
@@ -96,10 +104,7 @@ impl Shell {
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 // The colours of the playing cover arrive with the cover.
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
-                cx.observe_window_activation(window, |_, window, cx| {
-                    let is_active = window.is_window_active();
-                    services(cx).engine.player().set_window(is_active, false);
-                }),
+                cx.observe_window_activation(window, |_, _, cx| desktop::tell_player(cx)),
                 cx.observe_window_bounds(window, |_, window, cx| {
                     let scale = window.scale_factor();
                     services(cx).engine.set_display_scale(scale);
@@ -211,7 +216,74 @@ impl Shell {
         })
     }
 
+    /// Everything but the full page, which has come `covered` of its way over
+    /// it.
+    fn behind(&mut self, covered: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let panel = self.side_panel(window, cx);
+        let room = PageRoom::get(cx);
+        let still = std::mem::replace(&mut self.room, room) == room;
+        let page = self.page(still, window, cx);
+        if let Some(palette) = Self::palette(cx) {
+            self.palette = palette;
+        }
+        let theme = cx.theme();
+        let gap = px(FLOAT_GAP);
+        let behind = div()
+            .absolute()
+            .inset_0()
+            .child(Wash::new(self.palette))
+            .child(PageTint::new(&self.navigator.read(cx).current().scroll))
+            .child(part(1).absolute().inset_0().child(page))
+            .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
+            // After the page, so that it knows how far that is scrolled now.
+            .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
+            .child(
+                part(0)
+                    .absolute()
+                    .left(gap)
+                    .top(gap)
+                    .bottom(px(BAR_ROOM) + gap)
+                    .w(px(SIDEBAR))
+                    .child(kept(self.sidebar.clone(), cx)),
+            )
+            .child(
+                part(4)
+                    .absolute()
+                    .left(gap)
+                    .right(gap)
+                    .bottom(gap)
+                    .h(px(PLAYER_BAR))
+                    .child(kept(self.now_bar.clone(), cx)),
+            );
+        if covered <= 0. {
+            return behind.into_any_element();
+        }
+        let shade = gpui::black().opacity(0.5 * covered);
+        let behind = behind
+            .bg(theme.window)
+            .child(div().absolute().inset_0().bg(shade));
+        with_effect(behind, Effect::new().scale(1. - 0.035 * covered)).into_any_element()
+    }
+
     /// Jumps a little, further in a podcast.
+    /// To the page before or after; the full page is one to go back from.
+    fn go(&self, forward: bool, cx: &mut Context<Self>) {
+        let page = &self.player;
+        if page.read(cx).is_open() {
+            if !forward {
+                page.update(cx, PlayerPage::step_back);
+            }
+            return;
+        }
+        self.navigator.update(cx, |it, cx| {
+            if forward {
+                it.go_forward(cx);
+            } else {
+                it.go_back(cx);
+            }
+        });
+    }
+
     fn leap(&mut self, back: bool, cx: &mut Context<Self>) {
         let is_episode = services(cx).playback.read(cx).episode().is_some();
         let by = if is_episode {
@@ -259,16 +331,11 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        let panel = self.side_panel(window, cx);
-        let room = PageRoom::get(cx);
-        let still = std::mem::replace(&mut self.room, room) == room;
-        let page = self.page(still, window, cx);
-
-        if let Some(palette) = Self::palette(cx) {
-            self.palette = palette;
-        }
+        // Nothing of the rest is seen while the full page rests, so nothing of
+        // it is drawn.
+        let uncovered = self.player.read(cx).uncovered();
+        let behind = uncovered.map(|back| self.behind(back, window, cx));
         let theme = cx.theme();
-        let gap = px(FLOAT_GAP);
         let root = div()
             .id("shell")
             .relative()
@@ -281,19 +348,16 @@ impl Render for Shell {
             .text_color(theme.text)
             .text_size(theme.text_body)
             .font(theme.font())
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| {
-                this.navigator.update(cx, |it, cx| it.go_back(cx));
-            }))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| {
-                this.navigator.update(cx, |it, cx| it.go_forward(cx));
-            }))
+            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go(false, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go(true, cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                player::leave(cx);
                 this.top_bar
                     .update(cx, |top_bar, cx| top_bar.focus_search(window, cx));
             }))
             .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
-            .on_action(|_: &Previous, _, cx| player(cx).previous())
-            .on_action(|_: &Next, _, cx| player(cx).next())
+            .on_action(|_: &Previous, _, cx| now_bar::player(cx).previous())
+            .on_action(|_: &Next, _, cx| now_bar::player(cx).next())
             .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(keys::VOLUME_STEP, cx))
             .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-keys::VOLUME_STEP, cx))
             .on_action(cx.listener(|this, _: &Like, window, cx| {
@@ -302,13 +366,21 @@ impl Render for Shell {
             .on_action(|_: &DesktopLyrics, _, cx| {
                 now_bar::toggle_desktop_lyrics(cx);
             })
-            .on_action(|_: &OpenPlayer, _, cx| {
-                if services(cx).playback.read(cx).track().is_some() {
-                    navigator::go(Route::NowPlaying, cx);
+            .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
+            // Whoever is closer to the focus has had it before.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let page = &this.player;
+                if event.keystroke.key == "escape" && page.update(cx, PlayerPage::step_back) {
+                    cx.stop_propagation();
                 }
-            })
+            }))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
-                this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
+                let page = &this.player;
+                if page.read(cx).is_open() {
+                    page.update(cx, |page, cx| page.toggle_sheet(Sheet::Queue, cx));
+                } else {
+                    this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
+                }
             }))
             .on_action(|_: &OpenSettings, _, cx| settings::open(cx))
             .on_action(cx.listener(|this, _: &LeapBack, _, cx| this.leap(true, cx)))
@@ -317,35 +389,10 @@ impl Render for Shell {
                 let MouseButton::Navigate(direction) = event.button else {
                     return;
                 };
-                this.navigator.update(cx, |it, cx| match direction {
-                    NavigationDirection::Back => it.go_back(cx),
-                    NavigationDirection::Forward => it.go_forward(cx),
-                });
+                this.go(direction == NavigationDirection::Forward, cx);
             }))
-            .child(Wash::new(self.palette))
-            .child(PageTint::new(&self.navigator.read(cx).current().scroll))
-            .child(part(1).absolute().inset_0().child(page))
-            .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
-            // After the page, so that it knows how far that is scrolled now.
-            .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
-            .child(
-                part(0)
-                    .absolute()
-                    .left(gap)
-                    .top(gap)
-                    .bottom(px(BAR_ROOM) + gap)
-                    .w(px(SIDEBAR))
-                    .child(kept(self.sidebar.clone(), cx)),
-            )
-            .child(
-                part(4)
-                    .absolute()
-                    .left(gap)
-                    .right(gap)
-                    .bottom(gap)
-                    .h(px(PLAYER_BAR))
-                    .child(kept(self.now_bar.clone(), cx)),
-            )
+            .children(behind)
+            .child(self.player.clone())
             .child(self.settings.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())

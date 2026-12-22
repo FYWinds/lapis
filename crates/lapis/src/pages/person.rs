@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, Render,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Global, IntoElement,
+    Render, SharedString, Window, div, prelude::*, px,
 };
 use gpui_base::Easing;
 use gpui_base::input::InputState;
@@ -28,7 +28,7 @@ use lapis_ui::{
 
 use super::common;
 use crate::asked::{Answered, Asked};
-use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
+use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -85,13 +85,25 @@ pub struct PersonPage {
     /// others.
     unfolded: [Option<Instant>; 2],
     find: Entity<InputState>,
-    is_current: bool,
     scroll: PageScroll,
 }
+
+/// Who was signed in last, whose page is still their own after they left.
+struct Me(UserId);
+
+impl Global for Me {}
 
 fn is_signed_in_as(id: UserId, cx: &App) -> bool {
     let library = services(cx).library.read(cx);
     library.user().is_some_and(|me| me.user.id == id)
+}
+
+fn is_own(id: UserId, cx: &mut App) -> bool {
+    if is_signed_in_as(id, cx) {
+        cx.set_global(Me(id));
+        return true;
+    }
+    !account::is_signed_in(cx) && cx.try_global::<Me>().is_some_and(|me| me.0 == id)
 }
 
 impl PersonPage {
@@ -108,21 +120,15 @@ impl PersonPage {
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        if let Some(navigator) = navigator::installed(cx) {
-            cx.observe(&navigator, |this, navigator, cx| {
-                let is_current = navigator.read(cx).current().route == Route::Person(this.id);
-                let is_back = is_current && !this.is_current;
-                this.is_current = is_current;
-                // Whom one stopped following is gone from the list by then.
-                if is_back
-                    && this.is_mine
-                    && let Some(follows) = &this.follows
-                {
-                    follows.update(cx, |follows, cx| follows.again(cx));
-                }
-            })
-            .detach();
-        }
+        let back = |this: &mut Self, cx: &mut Context<Self>| {
+            // Whom one stopped following is gone from the list by then.
+            if this.is_mine
+                && let Some(follows) = &this.follows
+            {
+                follows.update(cx, |follows, cx| follows.again(cx));
+            }
+        };
+        common::on_return(Route::Person(id), back, cx);
         let profile = cx.new(|cx| {
             Asked::new(
                 move || CacheKey::other(&format!("user/{id}")),
@@ -143,7 +149,7 @@ impl PersonPage {
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
         Self {
             id,
-            is_mine: is_signed_in_as(id, cx),
+            is_mine: is_own(id, cx),
             profile,
             playlists,
             follows: None,
@@ -153,7 +159,6 @@ impl PersonPage {
             turned: None,
             unfolded: [None; 2],
             find,
-            is_current: true,
             scroll: PageScroll::new(),
         }
     }
@@ -284,7 +289,7 @@ impl PersonPage {
                 header = header.mark(badge);
             }
         } else if profile.is_member {
-            header = header.mark(Badge::new("会员").tone(BadgeTone::Accent));
+            header = header.mark(account::member());
         }
         if let Some(words) = &profile.verified_as {
             let badge = Badge::new(words.clone()).tone(BadgeTone::Gold).gives_way();

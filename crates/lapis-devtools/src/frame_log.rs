@@ -48,6 +48,10 @@ fn step(part: Part, start: Instant, before: Option<f32>, window: &mut Window) {
         }
         if now < 1. {
             step(part, start, Some(now), window);
+        } else {
+            // What is drawn from here on is drawn for something else, and the
+            // time before that was nobody's.
+            cx.global_mut::<DevTools>().frames.finish();
         }
     });
 }

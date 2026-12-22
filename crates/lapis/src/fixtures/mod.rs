@@ -11,6 +11,8 @@ mod devices;
 mod files;
 mod history;
 mod home;
+#[cfg(feature = "devtools")]
+mod past;
 mod people;
 mod pictures;
 mod playlists;
@@ -32,7 +34,7 @@ pub use connection::Signer;
 #[cfg(feature = "devtools")]
 pub use files::Traffic;
 #[cfg(feature = "devtools")]
-pub use home::{past, set_past};
+pub use past::{past, set_past};
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use podcasts::episode;

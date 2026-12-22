@@ -13,7 +13,7 @@ use gpui::{
 };
 use gpui_base::{Easing, spring, transition};
 
-use crate::palette::{MESH, MESH_ROWS, Palette};
+use crate::palette::Palette;
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, focus, format, motion,
 };
@@ -138,12 +138,7 @@ impl RenderOnce for Mist {
             let drifted = state.before + state.since.map_or(Duration::ZERO, |since| now - since);
             (shown, drifted)
         });
-        let luminance = shown
-            .mesh
-            .iter()
-            .map(|color| color.luminance())
-            .sum::<f32>()
-            / (MESH * MESH_ROWS) as f32;
+        let luminance = shown.luminance();
         let strength = if cx.theme().is_dark() {
             0.62 - 0.4 * luminance
         } else {

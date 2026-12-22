@@ -17,7 +17,6 @@ mod episode_view;
 mod episodes;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
-#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod introduction;
 mod keys;
 mod library;
@@ -36,6 +35,7 @@ mod outside;
 mod pages;
 mod people;
 mod playback;
+mod player;
 mod qr_code;
 mod queue_pane;
 mod roaming;
@@ -251,9 +251,12 @@ fn offer_choices(source: &Source, cx: &mut App) {
         },
     );
     if let Source::MadeUp { backend, .. } = source {
+        lapis_ui::clipboard::pretend(cx);
         offer_scenes(backend.clone(), cx);
         offer_verses(backend.clone(), cx);
         offer_places(cx);
+        offer_looks(cx);
+        offer_mini(cx);
         offer_sessions(backend, cx);
         offer_listened(cx);
         offer_outputs(backend, cx);
@@ -263,6 +266,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     }
     offer_tracks(cx);
     fixtures::offer(cx);
+    desktop::lyrics::dev::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
     lapis_devtools::set_open(cx, |page, cx| {
         let route = Route::from_id(page);
@@ -312,6 +316,27 @@ fn offer_choices(source: &Source, cx: &mut App) {
             }),
         },
     );
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "day",
+            title: "现在哪天",
+            note: "页面上写的多久前跟着它变，假数据里的时间不变",
+            options: vec![
+                ("today", "今天"),
+                ("tomorrow", "明天"),
+                ("next-week", "下周"),
+            ],
+            current: Box::new(|_| {
+                let ahead = lapis_ui::format::AHEAD.load(std::sync::atomic::Ordering::Relaxed);
+                DAYS.iter().position(|it| it * DAY == ahead).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, _| {
+                lapis_ui::format::AHEAD
+                    .store(DAYS[index] * DAY, std::sync::atomic::Ordering::Relaxed);
+            }),
+        },
+    );
 }
 
 #[cfg(feature = "devtools")]
@@ -322,6 +347,12 @@ const HOMES: [lapis_store::settings::Home; 3] = {
 
 #[cfg(feature = "devtools")]
 const HOURS: [i32; 5] = [i32::MAX, 8, 14, 21, 1];
+
+#[cfg(feature = "devtools")]
+const DAYS: [i64; 3] = [0, 1, 7];
+/// In milliseconds.
+#[cfg(feature = "devtools")]
+const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// What a script that works the window wants to know about it.
 #[cfg(feature = "devtools")]
@@ -349,8 +380,8 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let downloads = services.engine.downloads().state();
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n\
-         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
+         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -369,6 +400,8 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        lapis_devtools::drawn(cx),
+        lapis_ui::clipboard::read(cx),
         downloads.files().len(),
         downloads
             .jobs
@@ -379,6 +412,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.settings,
         snapshot.output.as_ref().map(|output| &output.name),
         song_list::report(cx),
+        desktop::lyrics::dev::report(cx),
     )
 }
 
@@ -400,6 +434,7 @@ fn offer_tracks(cx: &mut App) {
                 ("roam", "私人漫游"),
                 ("line", "手动加三首"),
                 ("bare", "没有封面的歌"),
+                ("long", "名字很长的歌"),
             ],
             current: Box::new(|_| 0),
             choose: Rc::new(|index, cx| {
@@ -443,6 +478,12 @@ fn offer_tracks(cx: &mut App) {
                         songs.retain(|song| song.album.artwork == lapis_model::Artwork::None);
                         let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
                         let _ = player.play(songs, None, source(Origin::Other, "没有封面"));
+                    }
+                    5 => {
+                        let mut songs = fixtures::picks(lapis_model::SongId(100_321), 400).songs;
+                        songs.retain(|song| song.title.chars().count() > 20);
+                        let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
+                        let _ = player.play(songs, None, source(Origin::Other, "名字很长"));
                     }
                     _ => {}
                 }
@@ -576,26 +617,6 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
     );
 }
 
-/// What is only seen once, or from the settings.
-#[cfg(feature = "devtools")]
-fn offer_first_start(cx: &mut App) {
-    lapis_devtools::offer(
-        cx,
-        lapis_devtools::Choice {
-            id: "first-start",
-            title: "首次启动",
-            note: "和设置里的是同一个",
-            options: vec![("none", "照旧"), ("again", "重新走一遍")],
-            current: Box::new(|cx| onboarding::is_open(cx).into()),
-            choose: Rc::new(|index, cx| {
-                if index == 1 && services::are_installed(cx) {
-                    onboarding::open_again(cx);
-                }
-            }),
-        },
-    );
-}
-
 /// What there is to sing along with.
 #[cfg(feature = "devtools")]
 fn offer_verses(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
@@ -659,6 +680,140 @@ fn offer_places(cx: &mut App) {
                 player.seek(place.min(last));
             }),
         },
+    );
+}
+
+/// A setting with a value for each option.
+#[cfg(feature = "devtools")]
+fn offer_setting<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    title: &'static str,
+    values: &'static [(&'static str, &'static str, T)],
+    get: fn(&lapis_store::Settings) -> T,
+    set: fn(&mut lapis_store::Settings, T),
+    cx: &mut App,
+) {
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id,
+            title,
+            note: "改的是设置里的那一项",
+            options: values.iter().map(|(id, name, _)| (*id, *name)).collect(),
+            current: Box::new(move |cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let now = get(services::services(cx).settings.read(cx));
+                values.iter().position(|it| it.2 == now).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| set(settings, values[index].2));
+                }
+            }),
+        },
+    );
+}
+
+/// What is only seen once, or from the settings.
+#[cfg(feature = "devtools")]
+fn offer_first_start(cx: &mut App) {
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "first-start",
+            title: "首次启动",
+            note: "和设置里的是同一个",
+            options: vec![("none", "照旧"), ("again", "重新走一遍")],
+            current: Box::new(|cx| onboarding::is_open(cx).into()),
+            choose: Rc::new(|index, cx| {
+                if index == 1 && services::are_installed(cx) {
+                    onboarding::open_again(cx);
+                }
+            }),
+        },
+    );
+}
+
+/// The mini player, in each of its shapes.
+#[cfg(feature = "devtools")]
+fn offer_mini(cx: &mut App) {
+    use lapis_store::settings::MiniView;
+
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "mini",
+            title: "迷你播放器",
+            note: "点一下就打开，或换成这个样子",
+            options: vec![
+                ("none", "照旧"),
+                ("bar", "一条"),
+                ("cover", "封面"),
+                ("lyrics", "封面和歌词"),
+                ("queue", "封面和队列"),
+            ],
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                let view = index.checked_sub(1).and_then(|at| MiniView::ALL.get(at));
+                if let Some(view) = view.filter(|_| services::are_installed(cx)) {
+                    desktop::mini::open(*view, cx);
+                }
+            }),
+        },
+    );
+}
+
+/// How the full page and the lyrics look.
+#[cfg(feature = "devtools")]
+fn offer_looks(cx: &mut App) {
+    use lapis_store::settings::{Backdrop, LyricFont, PageStyle};
+    offer_setting(
+        "page-style",
+        "播放页样式",
+        &[
+            ("split", "分栏", PageStyle::Split),
+            ("lyrics", "歌词为主", PageStyle::Lyrics),
+            ("cover", "封面铺满", PageStyle::Cover),
+        ],
+        |settings| settings.now_playing.style,
+        |settings, style| settings.now_playing.style = style,
+        cx,
+    );
+    offer_setting(
+        "backdrop",
+        "流动背景",
+        &[
+            ("clouds", "云雾", Backdrop::Clouds),
+            ("mesh", "网格", Backdrop::Mesh),
+        ],
+        |settings| settings.now_playing.backdrop,
+        |settings, backdrop| settings.now_playing.backdrop = backdrop,
+        cx,
+    );
+    offer_setting(
+        "lyric-font",
+        "歌词字体",
+        &[
+            ("interface", "跟界面一样", LyricFont::Interface),
+            ("song", "宋体", LyricFont::Song),
+            ("kai", "楷体", LyricFont::Kai),
+            ("fangsong", "仿宋", LyricFont::FangSong),
+            ("dengxian", "等线", LyricFont::DengXian),
+        ],
+        |settings| settings.lyrics.font,
+        |settings, font| settings.lyrics.font = font,
+        cx,
+    );
+    offer_setting(
+        "word-by-word",
+        "逐字跟唱",
+        &[("on", "开", true), ("off", "关", false)],
+        |settings| settings.lyrics.word_by_word,
+        |settings, on| settings.lyrics.word_by_word = on,
+        cx,
     );
 }
 

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, Playability, PlaylistId, PodcastId,
-    Quality, Result, Song, SongId,
+    Quality, RankingSpan, Result, Song, SongId, UserId,
 };
 
 /// Sound, songs for the queue, and telling the service what became of them.
@@ -84,6 +84,8 @@ pub enum Origin {
     Album(AlbumId),
     Artist(ArtistId),
     Podcast(PodcastId),
+    /// What a user listened to most.
+    Ranking(UserId, RankingSpan),
     /// Today's recommendations.
     Daily,
     Roam,

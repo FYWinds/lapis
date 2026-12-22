@@ -192,6 +192,7 @@ impl Core {
             | Origin::Album(_)
             | Origin::Artist(_)
             | Origin::Podcast(_)
+            | Origin::Ranking(..)
             | Origin::Daily
             | Origin::Roam
             | Origin::Recent

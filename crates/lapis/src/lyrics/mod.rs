@@ -14,9 +14,9 @@ use lapis_model::{Answer, FileId, Load, Lyrics, Phase, SongId, Track};
 
 pub use self::{
     island::Island,
-    sheet::{Gap, Moment, Sheet, Words},
-    states::{Lack, lack_row},
-    view::{LyricsView, Metrics},
+    sheet::{Gap, GapKind, Moment, Sheet, Words},
+    states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
+    view::{FocusPoint, LyricsView, Metrics},
 };
 use crate::{network, playback::Playback, services::services};
 
@@ -52,10 +52,6 @@ impl CurrentLyrics {
             kept: VecDeque::new(),
             asking: Task::ready(()),
         }
-    }
-
-    pub fn track(&self) -> Option<Track> {
-        self.track
     }
 
     /// `None` as long as nobody knows, and for what has no words to have.

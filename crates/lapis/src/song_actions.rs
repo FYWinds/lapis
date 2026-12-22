@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use gpui::{App, ClipboardItem};
+use gpui::App;
 use lapis_files::Item;
 use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, clipboard, toast};
 
 use crate::account::needs_account;
 use crate::route::Route;
@@ -183,10 +183,16 @@ fn downloading(
         .action("查看", |_, cx| navigator::go(Route::Downloads, cx))
 }
 
+/// Puts the address of something on the web into the clipboard, for who says so
+/// by other means than [`copy_link`].
+pub fn put_link(kind: &str, id: u64, cx: &mut App) {
+    let address = format!("https://music.163.com/{kind}?id={id}");
+    clipboard::write(address, cx);
+}
+
 /// Puts the address of something on the web into the clipboard.
 pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
-    let address = format!("https://music.163.com/{kind}?id={id}");
-    cx.write_to_clipboard(ClipboardItem::new_string(address));
+    put_link(kind, id, cx);
     let copied = Toast::new(format!("已复制「{title}」的链接"));
     toast(cx, copied.icon(IconName::Link));
 }

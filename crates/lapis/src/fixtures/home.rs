@@ -2,28 +2,23 @@
 //! songs and the charts.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lapis_model::{
-    AlbumId, AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, EpisodeId, Feature,
-    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, Origin, Playability, Playlist,
-    PlaylistCard, PlaylistId, PlaylistKind, PlaylistSummary, Song, SongId, Track, TrackEntry,
-    UserId, UserRef,
-};
-use lapis_store::{
-    EpisodeProgress, ListFace, ListProgress, ListSpot, SongPlays, UnfinishedEpisode,
+    AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, Feature, FeatureTarget,
+    HomeContent, HomeKind, HomeSection, LastRank, Playability, Playlist, PlaylistCard, PlaylistId,
+    PlaylistKind, PlaylistSummary, Song, SongId, TrackEntry, UserId, UserRef,
 };
 
 use super::backend::now;
 use super::catalogue::{self, mix, pick, picture};
-use super::{albums, podcasts};
+use super::podcasts;
 
 /// Charts are playlists with these numbers.
 const CHARTS: u64 = 500;
 /// And these are suggested.
-const SUGGESTED: u64 = 600;
-const DAY: i64 = 86_400_000;
+pub(super) const SUGGESTED: u64 = 600;
+pub(super) const DAY: i64 = 86_400_000;
 
 const NAMES: [(&str, &str, &str); 14] = [
     ("飙升榜", "每天更新", "官方榜"),
@@ -85,7 +80,7 @@ fn batch() -> u64 {
 }
 
 /// Songs that can be played, the same ones for the same number.
-fn songs(seed: u64, count: usize) -> Vec<Song> {
+pub(super) fn songs(seed: u64, count: usize) -> Vec<Song> {
     catalogue::picks(SongId(seed * 131 + 9), count as u64).songs
 }
 
@@ -396,112 +391,4 @@ pub fn section(kind: HomeKind) -> HomeSection {
 
 pub fn similar_songs(song: SongId) -> Vec<Song> {
     songs(song.0 + 17, 5)
-}
-
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has it")
-)]
-static HAS_PAST: AtomicBool = AtomicBool::new(false);
-
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has it")
-)]
-/// Whether something was heard before this run.
-pub fn set_past(has: bool) {
-    HAS_PAST.store(has, Ordering::Relaxed);
-}
-
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has it")
-)]
-/// What was left in the middle, how long was heard on each day, the songs heard
-/// most, and episodes left in the middle.
-type Past = (
-    Vec<ListProgress>,
-    [Duration; 14],
-    Vec<SongPlays>,
-    Vec<UnfinishedEpisode>,
-);
-
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has it")
-)]
-/// Two weeks somebody listened to music on this machine.
-pub fn past() -> Option<Past> {
-    if !HAS_PAST.load(Ordering::Relaxed) {
-        return None;
-    }
-    let now = now();
-    let list =
-        |origin, face: (Arc<str>, Artwork), song: SongId, index, count, hours: i64| ListProgress {
-            origin,
-            face: Some(ListFace {
-                title: face.0,
-                artwork: face.1,
-            }),
-            spot: ListSpot {
-                track: Track::Song(song),
-                index,
-                count,
-                position: Duration::from_secs(70),
-            },
-            at: now - hours * DAY / 24,
-        };
-    let album = |id: u64, index: u32, hours: i64| {
-        let album = albums::album(AlbumId(id), &albums::Kept::new(std::iter::empty()))
-            .expect("there are so many");
-        let (summary, count) = (album.summary, album.songs.len() as u32);
-        let index = index.min(count - 1);
-        let song = album.songs[index as usize].id;
-        let face = (summary.title, summary.artwork);
-        list(Origin::Album(summary.id), face, song, index, count, hours)
-    };
-    let some_list = |number: u64, index: u32, hours: i64| {
-        let id = PlaylistId(SUGGESTED + number);
-        let playlist = playlist(id, now).expect("there are so many");
-        let count = playlist.entries.len() as u32;
-        let index = index.min(count - 1);
-        let song = playlist.entries[index as usize].song;
-        let face = (playlist.summary.title, playlist.summary.artwork);
-        list(Origin::Playlist(id), face, song, index, count, hours)
-    };
-    let lists = vec![
-        album(12, 3, 1),
-        some_list(9, 22, 9),
-        album(31, 5, 30),
-        some_list(17, 9, 52),
-        album(8, 1, 70),
-        some_list(40, 6, 90),
-    ];
-    let minutes = [30, 74, 92, 20, 0, 131, 58, 52, 96, 41, 118, 164, 139, 76];
-    let days = minutes.map(|minutes| Duration::from_secs(minutes * 60 + 20));
-    let top = songs(70, 12).into_iter().enumerate();
-    let top = top
-        .map(|(at, song)| SongPlays {
-            song: song.id,
-            times: 14 - at as u32,
-            listened: song.duration * 5,
-        })
-        .collect();
-    let episodes = (0..).filter_map(|number| podcasts::episode(EpisodeId(120 + number * 37), now));
-    let heard = [0.42, 0.7, 0.18];
-    let unfinished = episodes
-        .zip(heard)
-        .enumerate()
-        .map(|(at, (episode, part))| UnfinishedEpisode {
-            progress: EpisodeProgress {
-                episode: episode.id,
-                podcast: episode.podcast.id,
-                position: episode.duration.mul_f32(part),
-                duration: episode.duration,
-                finished: false,
-                at: now - (4 + at as i64 * 26) * DAY / 24,
-            },
-            episode: Some(episode),
-        });
-    Some((lists, days, top, unfinished.collect()))
 }

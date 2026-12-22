@@ -17,7 +17,7 @@ use gpui_base::transition;
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, format, motion};
 
-static META: ComponentMeta = component_meta!("SeekLine");
+static META: ComponentMeta = component_meta!("ChapterLine");
 
 const HEIGHT: f32 = 20.;
 /// Between two parts.
@@ -37,7 +37,7 @@ pub struct Part {
 }
 
 #[derive(IntoElement)]
-pub struct SeekLine {
+pub struct ChapterLine {
     id: ElementId,
     at: Duration,
     length: Duration,
@@ -49,7 +49,7 @@ pub struct SeekLine {
     usage: ComponentUse,
 }
 
-impl SeekLine {
+impl ChapterLine {
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -97,7 +97,7 @@ fn part_of(at: Duration, length: Duration) -> f32 {
     }
 }
 
-impl RenderOnce for SeekLine {
+impl RenderOnce for ChapterLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (near, drag) = window
             .use_keyed_state(self.id.clone(), cx, |_, _| {

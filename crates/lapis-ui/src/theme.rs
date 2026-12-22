@@ -326,6 +326,40 @@ impl Theme {
         }
     }
 
+    /// For a surface made of a cover, blurred and tinted: what is laid over it
+    /// has to be firmer than on a page.
+    pub fn on_artwork(&self) -> Self {
+        Self {
+            hover: self.ink(0.1),
+            pressed: self.ink(0.16),
+            track: self.ink(0.2),
+            text_secondary: self.ink(0.72),
+            text_tertiary: self.ink(0.52),
+            text_on_glass: self.ink(0.72),
+            ..self.clone()
+        }
+    }
+
+    /// For what stands on a cover itself: white, whatever the interface is.
+    pub fn on_picture(&self) -> Self {
+        let looks = Looks {
+            mode: self.mode,
+            scheme: self.scheme,
+            text_scale: self.text_scale,
+        };
+        let dark = Self::new(looks, Appearance::Dark);
+        Self {
+            hover: dark.ink(0.16),
+            pressed: dark.ink(0.24),
+            track: dark.ink(0.32),
+            text: white(),
+            text_secondary: dark.ink(0.8),
+            text_tertiary: dark.ink(0.72),
+            text_on_glass: dark.ink(0.8),
+            ..dark
+        }
+    }
+
     /// The interface font with its fallbacks for scripts it lacks.
     pub fn font(&self) -> Font {
         Font {

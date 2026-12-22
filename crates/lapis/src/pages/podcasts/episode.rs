@@ -16,9 +16,9 @@ use lapis_model::{
 use lapis_store::{CacheKey, Cached};
 use lapis_ui::format::{Calendar, count, length};
 use lapis_ui::{
-    ActiveTheme, BarButton, Button, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt,
-    DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message, PageFrame,
-    PageHeader, PageScroll, Part, Popover, SeekLine, Skeleton, Tabs, component_meta, metrics,
+    ActiveTheme, BarButton, Button, ButtonVariant, ChapterLine, ComponentMeta, ComponentUse, Cover,
+    CoverArt, DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message,
+    PageFrame, PageHeader, PageScroll, Part, Popover, Skeleton, Tabs, component_meta, metrics,
     motion, page_width,
 };
 
@@ -486,7 +486,7 @@ impl EpisodePage {
         let speed = services.settings.read(cx).remembered.podcast_speed;
         let is_finished = services.listened.read(cx).is_finished(self.id, cx);
         let page = cx.entity().downgrade();
-        let line = SeekLine::new(
+        let line = ChapterLine::new(
             "line",
             self.at(episode, cx),
             episode.duration,

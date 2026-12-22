@@ -12,9 +12,12 @@ mod capsule_button;
 mod card;
 mod card_grid;
 mod carry;
+mod chapter_line;
 mod chart_card;
 mod checkbox;
 mod chip;
+pub mod clipboard;
+mod coast;
 mod columns;
 mod component;
 mod cover;
@@ -25,6 +28,7 @@ mod fading;
 mod field;
 mod find_field;
 mod floating;
+mod flow;
 pub mod focus;
 pub mod format;
 mod glass;
@@ -57,10 +61,10 @@ mod rim;
 mod ring;
 mod room;
 mod rows;
+mod scrim;
 mod scroll;
 mod section;
 mod seek_bar;
-mod seek_line;
 mod segmented;
 mod select;
 mod shelf;
@@ -76,6 +80,7 @@ mod theme;
 mod tip;
 mod toast;
 mod toggle;
+mod toned;
 mod track_row;
 mod unveil;
 mod window_controls;
@@ -89,9 +94,11 @@ pub use capsule_button::CapsuleButton;
 pub use card::Card;
 pub use card_grid::CardGrid;
 pub use carry::{Carried, Carry};
+pub use chapter_line::{ChapterLine, Part};
 pub use chart_card::ChartCard;
 pub use checkbox::Checkbox;
 pub use chip::Chip;
+pub use coast::Coast;
 pub use columns::{CardShape, Columns, page_width};
 #[cfg(feature = "devtools")]
 pub use component::{ComponentFrame, ComponentTag, TaggedComponent};
@@ -105,9 +112,10 @@ pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::is_open as menu_is_open;
 pub use floating::{
-    FloatLayer, FloatRegion, TipAnchor, close as close_menu, has_suggestions, hide_tip, open_menu,
-    open_suggestions, point_tip, refresh_menu,
+    FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, has_suggestions, hide_tip,
+    is_anything_open, open_menu, open_suggestions, point_tip, refresh_menu,
 };
+pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use heard_mark::HeardMark;
@@ -128,7 +136,8 @@ pub use palette::{Palette, Rgb, Tone};
 pub use place_card::{PlaceCard, PlaceSize};
 pub use play_button::PlayButton;
 pub use player_bar::{
-    BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
+    BarState, Link, Links, ModeButton, NowPlaying, PlayDisc, PlayerBar, Trouble, TroubleLine,
+    VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
@@ -137,10 +146,10 @@ pub use queue_row::{QueueEntry, QueueRow};
 pub use ring::ProgressRing;
 pub use room::PageRoom;
 pub use rows::{Headings, Rows, RowsRoom};
+pub use scrim::Scrim;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
 pub use section::Section;
-pub use seek_bar::{Progress, SeekBar};
-pub use seek_line::{Part, SeekLine};
+pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;
 pub use select::{Select, SelectOption};
 pub use shelf::Shelf;
@@ -149,7 +158,7 @@ pub use skeleton::Skeleton;
 pub use slides::Slides;
 pub use song_row::{Move, Moved, SongRow};
 pub use spinner::Spinner;
-pub use swap::CoverSwap;
+pub use swap::{CoverSwap, Swapped, swap, swapped};
 pub use tabs::Tabs;
 pub use takeover::Takeover;
 pub use theme::{
@@ -159,6 +168,7 @@ pub use theme::{
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
+pub use toned::Toned;
 pub use track_row::{Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
@@ -178,7 +188,9 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
 /// the background, so the first frame does not wait for them.
 pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
+    flow::prepare(window, cx);
     rim::prepare(window, cx);
+    scrim::prepare(window, cx);
     seek_bar::prepare(window, cx);
     progress_line::prepare(window, cx);
     side_panel::prepare(window, cx);

@@ -66,8 +66,13 @@ pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     }
 }
 
-/// The mark behind the name of the account. Of anybody else it is only known
-/// whether they are a member at all.
+/// The mark behind the name of anybody else: of them it is only known whether
+/// they are a member at all.
+pub fn member() -> Badge {
+    Badge::new("会员").tone(BadgeTone::Accent)
+}
+
+/// The mark behind the name of the account.
 pub fn membership(level: Membership) -> Option<Badge> {
     match level {
         Membership::None => None,

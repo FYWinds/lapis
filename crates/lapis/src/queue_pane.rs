@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,8 @@ use gpui_base::{Easing, transition};
 use lapis_model::{Episode, EpisodeId, SongId, Track};
 use lapis_player::queue::{Entry, Queue, Section};
 use lapis_ui::{
-    ActiveTheme, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName, QueueEntry,
-    QueueRow, format, motion,
+    ActiveTheme, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName,
+    QueueEntry, QueueRow, format, motion,
 };
 
 use crate::navigator;
@@ -73,10 +74,12 @@ struct Plan {
     height: f32,
     /// What tracks are counted in.
     unit: &'static str,
+    /// It begins with what is to come.
+    is_brief: bool,
 }
 
 impl Plan {
-    fn new(queue: Arc<Queue>) -> Self {
+    fn new(queue: Arc<Queue>, is_brief: bool) -> Self {
         let tracks = |entries: &mut dyn Iterator<Item = Entry<'_>>| -> Vec<Track> {
             entries.map(|entry| entry.track).collect()
         };
@@ -95,15 +98,23 @@ impl Plan {
             at += height;
             at
         };
-        put(Line::Title, 34., &mut fixed);
+        if !is_brief {
+            put(Line::Title, 34., &mut fixed);
+        }
         if queue.heartbeat().is_some() {
             put(Line::Heart, 4. + 38., &mut fixed);
         }
-        put(Line::Now, 33., &mut fixed);
-        put(Line::Current, ROW, &mut fixed);
+        if !is_brief {
+            put(Line::Now, 33., &mut fixed);
+            put(Line::Current, ROW, &mut fixed);
+        }
         let mut starts = [0.; 2];
         // The headings are taller while they have a button.
-        let heading = if line.is_empty() { 34. } else { 38. };
+        let heading = if line.is_empty() && !is_brief {
+            34.
+        } else {
+            38.
+        };
         if !line.is_empty() {
             starts[0] = put(Line::Heading(Section::Line), heading, &mut fixed);
             put(
@@ -134,6 +145,7 @@ impl Plan {
             starts,
             height: at + BOTTOM,
             unit: if only_episodes { "期" } else { "首" },
+            is_brief,
             queue,
         }
     }
@@ -211,6 +223,8 @@ struct Glide {
     since: Instant,
 }
 
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct QueuePane {
     playback: Entity<Playback>,
     plan: Plan,
@@ -231,10 +245,18 @@ pub struct QueuePane {
     rolling: Option<(f32, Instant)>,
     lit: Option<Instant>,
     removing: Task<()>,
+    /// Closes what the queue is shown in, if it has no other way.
+    close: Option<Close>,
     _watching: [Subscription; 2],
 }
 
 impl QueuePane {
+    /// Gives it a button at the top for closing what it is shown in.
+    pub fn closed_by(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close = Some(Rc::new(close));
+        self
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (playback, songs) = {
             let services = services(cx);
@@ -247,7 +269,7 @@ impl QueuePane {
                 cx.observe(&songs, |_, _, cx| cx.notify()),
             ],
             playback,
-            plan: Plan::new(queue),
+            plan: Plan::new(queue, false),
             episodes: HashMap::new(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -260,7 +282,14 @@ impl QueuePane {
             rolling: None,
             lit: None,
             removing: Task::ready(()),
+            close: None,
         }
+    }
+
+    /// For below something that says what plays: only what is to come.
+    pub fn brief(mut self) -> Self {
+        self.plan = Plan::new(self.plan.queue.clone(), true);
+        self
     }
 
     /// How many tracks are to come, for the tab.
@@ -271,7 +300,7 @@ impl QueuePane {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let queue = &self.playback.read(cx).snapshot().queue;
         if !Arc::ptr_eq(queue, &self.plan.queue) {
-            let plan = Plan::new(queue.clone());
+            let plan = Plan::new(queue.clone(), self.plan.is_brief);
             // Other things than the rows change as well, also while they move.
             let moved = plan.line != self.plan.line || plan.list != self.plan.list;
             self.plan = plan;
@@ -466,15 +495,10 @@ impl QueuePane {
                 let playing = playing.filter(|episode| episode.id == id).cloned();
                 let known = self.episodes.get(&id).cloned().flatten();
                 let episode = known.or(playing)?;
-                let day = self.calendar.date(episode.published_at);
-                let by = match episode.number {
-                    Some(number) => format!("第 {number} 期 · {day}"),
-                    None => day,
-                };
                 return Some(QueueEntry {
                     cover: artwork::cover(&episode.artwork, episode.id.0, size, window, cx),
                     title: episode.title.clone().into(),
-                    by: by.into(),
+                    by: now::issue(&episode, &self.calendar),
                     length: episode.duration,
                     recommended: false,
                 });
@@ -517,6 +541,16 @@ impl QueuePane {
                     })
                     .child(div().flex_1())
                     .children(clear)
+                    .children(self.close.clone().map(|close| {
+                        BarButton::new("close-queue", IconName::X)
+                            .size(px(28.))
+                            .icon_size(px(15.))
+                            .tooltip("关闭")
+                            .act(move |window, cx| {
+                                close(window, cx);
+                                None
+                            })
+                    }))
                     .into_any_element()
             }
             Line::Now => self.heading("正在播放".into(), None, cx),
@@ -534,7 +568,7 @@ impl QueuePane {
                         None => "接下来".to_owned(),
                     },
                 };
-                let clear = split.then(|| {
+                let clear = (split || self.plan.is_brief).then(|| {
                     let id = match section {
                         Section::Line => "clear-line",
                         Section::List => "clear-list",
@@ -881,7 +915,7 @@ impl Render for QueuePane {
             if next >= from && y <= to {
                 let height = match line {
                     Line::Now => 33.,
-                    Line::Heading(_) if !self.plan.line.is_empty() => 38.,
+                    Line::Heading(_) if !self.plan.line.is_empty() || self.plan.is_brief => 38.,
                     Line::Heading(_) | Line::End => 34.,
                     Line::Current => ROW,
                     Line::Title => 34.,
@@ -1025,7 +1059,7 @@ mod tests {
         let mut queue = Queue::new(1);
         let _ = queue.play(candidates(list), Some(0), source());
         let _ = queue.line_up(candidates(line), source());
-        Plan::new(Arc::new(queue))
+        Plan::new(Arc::new(queue), false)
     }
 
     #[test]

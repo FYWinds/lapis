@@ -247,11 +247,11 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
     }
     // Files that do not say are with those that do.
     let mut pages: HashMap<Origin, String> = (groups.iter())
-        .filter_map(|(key, group)| Some((group.page.clone()?, key.clone())))
+        .filter_map(|(key, group)| Some((group.page?, key.clone())))
         .collect();
     for (song, online) in only_online {
         let page = Origin::Album(online.album.id);
-        let key = pages.entry(page.clone()).or_insert_with(|| {
+        let key = pages.entry(page).or_insert_with(|| {
             // No name can begin like this.
             format!("\n{}", online.album.id.0)
         });

@@ -1,6 +1,8 @@
 use std::{error::Error, path::Path, thread, time::Instant};
 
-use lapis_model::{Origin, PlayMode, PlayState, PlaylistId, Scene, SessionEnd, SongId, Track};
+use lapis_model::{
+    EpisodeId, Origin, PlayMode, PlayState, PlaylistId, PodcastId, Scene, SessionEnd, SongId, Track,
+};
 use lapis_player::queue::{Candidate, Source as List};
 
 use super::*;
@@ -112,6 +114,64 @@ fn everything_is_there_at_the_next_start() -> Outcome {
     engine.keep_position();
     let lists = block_on(engine.profile().lists(5))?;
     assert_eq!(lists.first().map(|list| list.spot.index), Some(4));
+    Ok(())
+}
+
+#[test]
+fn an_episode_goes_on_where_it_was_left() -> Outcome {
+    const LEFT: Duration = Duration::from_secs(120);
+    let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {
+        let podcast = PodcastId(1);
+        let episode = Candidate {
+            track: Track::Episode(EpisodeId(10_122)),
+            play: None,
+            podcast: Some(podcast),
+        };
+        let source = List {
+            origin: Origin::Podcast(podcast),
+            name: "末班车不等人".into(),
+            scene: Scene::Elsewhere,
+        };
+        engine
+            .player()
+            .play([episode], None, source)
+            .map_err(|why| format!("{why:?}"))?;
+        until("the episode", || {
+            engine.player().snapshot().state == PlayState::Playing
+        });
+        Ok(engine.player().position().at)
+    };
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("nobody")?;
+    assert!(start(&engine)? < LEFT);
+    engine.player().seek(LEFT);
+    until("the place", || engine.player().position().at >= LEFT);
+    let spot = engine.episode_spot().ok_or("no episode")?;
+    play(&engine)?;
+    engine.leave_episode(&spot, None);
+    assert!(start(&engine)? >= LEFT);
+
+    // Nobody else goes on there.
+    backend.set_scene(fixtures::Scene::SomebodyElse);
+    let friend = backend.me().ok_or("nobody")?;
+    let _ = block_on(engine.change(Change::SignedIn(friend)));
+    // Late news about somebody who is no longer there.
+    engine.leave_episode(&spot, None);
+    assert!(start(&engine)? < LEFT);
+
+    // It is the current one again, does not play, and is left like that.
+    backend.set_scene(fixtures::Scene::Usual);
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    assert_eq!(engine.player().snapshot().state, PlayState::Paused);
+    play(&engine)?;
+    assert!(start(&engine)? >= LEFT);
+    Engine::close(engine);
+
+    let engine = open(dir.path(), &backend)?;
+    play(&engine)?;
+    assert!(start(&engine)? >= LEFT);
     Ok(())
 }
 

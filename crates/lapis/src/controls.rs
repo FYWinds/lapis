@@ -33,7 +33,7 @@ const SLEEPS: [u64; 4] = [15, 30, 45, 60];
 /// How the buttons look, and what opens from them stays clear of.
 pub struct Fit {
     /// Tells the buttons of one place from those of another.
-    place: &'static str,
+    pub place: &'static str,
     pub region: FloatRegion,
     pub button: Pixels,
     pub icon: Pixels,

@@ -1,4 +1,4 @@
-//! Works the main window from a script, for looking at states a person gets
+//! Works the windows from a script, for looking at states a person gets
 //! into with the pointer: hovering, dragging, the middle of an animation. The
 //! input goes into the window itself, so the pointer and the focus of whoever
 //! uses the computer stay where they are.
@@ -9,6 +9,8 @@
 //! milliseconds.
 //!
 //! ```text
+//! cursor X Y               where windows find the pointer when they look for it
+//!                          on the desktop, in physical pixels; `off` ends it
 //! move X Y                 with `ctrl` or `shift` after it, like all input
 //! down X Y [right]
 //! up X Y [right]
@@ -19,6 +21,8 @@
 //! pad X Y PIXELS
 //! key ctrl-a
 //! text WORDS
+//! compose LETTERS          what an input method has put together so far
+//! commit WORDS             and what became of it
 //! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
@@ -32,6 +36,8 @@
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
+//! on NAME                  the window that is worked from here on: `main`, or one
+//!                          that was given a name
 //! ```
 
 use std::fmt::Write as _;
@@ -75,11 +81,12 @@ pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
             // Renamed into place by whoever writes it, so it is complete.
             let _ = std::fs::remove_file(&script);
             let mut said = String::new();
+            let mut at = window;
             for line in text.lines().map(str::trim) {
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
-                if let Err(error) = run(line, &dir, window, &mut said, cx).await {
+                if let Err(error) = run(line, &dir, window, &mut at, &mut said, cx).await {
                     let _ = writeln!(said, "{line}: {error}");
                 }
             }
@@ -174,13 +181,22 @@ async fn send(
 async fn run(
     line: &str,
     dir: &Path,
-    window: AnyWindowHandle,
+    main: AnyWindowHandle,
+    at: &mut AnyWindowHandle,
     said: &mut String,
     cx: &mut AsyncApp,
 ) -> Outcome {
     let mut words = line.split_whitespace();
     let command = words.next().unwrap_or_default();
+    let window = *at;
     match command {
+        "cursor" => {
+            let at = match words.clone().next() {
+                Some("off") => None,
+                _ => Some((number(&mut words)? as i32, number(&mut words)? as i32)),
+            };
+            cx.update(|_| crate::CURSOR.set(at));
+        }
         "move" => {
             let at = place(&mut words)?;
             send(window, cx, [Manner::of(words).moved(at, false)]).await?;
@@ -297,6 +313,11 @@ async fn run(
                 press(window, key, cx)?;
             }
         }
+        #[cfg(windows)]
+        "compose" | "commit" => {
+            let words = line.split_once(' ').map_or("", |(_, words)| words.trim());
+            compose(window, words, line.starts_with("commit"), cx)?;
+        }
         "wait" => {
             let time = Duration::from_millis(number(&mut words)? as u64);
             cx.background_executor().timer(time).await;
@@ -348,6 +369,18 @@ async fn run(
             })
             .ok_or("no such choice")?;
         }
+        "on" => {
+            let name = words.next().ok_or("no name")?;
+            let named = cx.update(|cx| {
+                let windows = &cx.global::<DevTools>().windows;
+                let mut named = windows.iter().filter(|(own, _)| *own == name);
+                named.next_back().map(|(_, window)| *window)
+            });
+            *at = match name {
+                "main" => main,
+                _ => named.ok_or("no such window")?,
+            };
+        }
         "open" => {
             let page = words.next().ok_or("no page")?;
             let open = cx.update(|cx| {
@@ -364,7 +397,7 @@ async fn run(
             cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
         }
         "say" => {
-            let report = window.update(cx, |_, window, cx| {
+            let report = main.update(cx, |_, window, cx| {
                 let report = cx.global_mut::<DevTools>().report.take()?;
                 let text = report(window, cx);
                 cx.global_mut::<DevTools>().report = Some(report);
@@ -383,6 +416,46 @@ fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome 
         // A button is only pressed when the key comes up.
         window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke: key }), cx);
     })?;
+    Ok(())
+}
+
+/// Has Windows tell the window the same as when an input method is at work.
+#[cfg(windows)]
+fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncApp) -> Outcome {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows_sys::Win32::UI::Input::Ime::{
+        CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, ImmSetCompositionStringW,
+        NI_COMPOSITIONSTR, SCS_SETSTR,
+    };
+
+    let handle = window.update(cx, |_, window, _| {
+        HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
+    })?;
+    let Ok(RawWindowHandle::Win32(handle)) = handle else {
+        return Err("not a window of Windows".into());
+    };
+    let handle = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+    let words: Vec<u16> = words.encode_utf16().collect();
+    let length = (words.len() * 2) as u32;
+    // SAFETY: the window belongs to this thread and is still there. It is not
+    // borrowed now, since these calls come back to it before they return.
+    let taken = unsafe {
+        let context = ImmGetContext(handle);
+        if context.is_null() {
+            return Err("the window has no input method".into());
+        }
+        let words = words.as_ptr().cast();
+        let mut taken =
+            ImmSetCompositionStringW(context, SCS_SETSTR, words, length, std::ptr::null(), 0);
+        if is_done {
+            taken &= ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+        }
+        ImmReleaseContext(handle, context);
+        taken
+    };
+    if taken == 0 {
+        return Err("the input method did not take it".into());
+    }
     Ok(())
 }
 

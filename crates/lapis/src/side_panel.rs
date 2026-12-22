@@ -9,24 +9,22 @@ use gpui::{
 };
 use gpui_base::Easing;
 use lapis_model::Track;
-use lapis_player::queue::Source;
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, Glass, Icon,
-    IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta, motion,
+    ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
+    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta,
+    motion,
 };
 
 use crate::comments::{self, Comments, CommentsPane};
 use crate::episode_view::{self, EpisodeView};
-use crate::lyrics::{self, CurrentLyrics, Island, LyricsView, Metrics};
+use crate::lyrics::{self, CurrentLyrics, FocusPoint, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
-use crate::pages::files;
 use crate::playback::{Playback, Turned};
+use crate::player::{self, From};
 use crate::queue_pane::QueuePane;
-use crate::route::Route;
-use crate::search::Term;
 use crate::services::services;
-use crate::{artwork, navigator, things, track_menu};
+use crate::{artwork, track_menu};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -72,6 +70,14 @@ pub struct SidePanel {
     /// How high the head is, for the colours behind it.
     head: Pixels,
     asking: Task<()>,
+    /// Where it was drawn last, and its cover; that is not drawn while it is on
+    /// its way to the full page.
+    place: FloatRegion,
+    cover_place: FloatRegion,
+    is_away: bool,
+    /// How much of the lyrics is seen: on the way, those of the full page are
+    /// in their place.
+    verses_seen: f32,
     _watching: [Subscription; 5],
 }
 
@@ -79,22 +85,13 @@ struct Shown(WeakEntity<SidePanel>);
 
 impl Global for Shown {}
 
-/// Opens the queue, for what has no part in the window.
-pub fn show_queue(cx: &mut App) {
-    if let Some(Shown(panel)) = cx.try_global() {
-        let _ = panel.clone().update(cx, SidePanel::open_queue);
-    }
-}
-
-/// The same with what is said about the track that plays.
+/// Opens the comments on what plays.
 pub fn show_comments(cx: &mut App) {
     if let Some(Shown(panel)) = cx.try_global() {
         let _ = panel.clone().update(cx, |panel, cx| {
             if panel.playback.read(cx).track().is_some() {
-                if panel.open {
-                    panel.go_to(Tab::Comments, cx);
-                }
-                (panel.tab, panel.open) = (Tab::Comments, true);
+                panel.go_to(Tab::Comments, cx);
+                panel.open = true;
                 cx.notify();
             }
         });
@@ -129,6 +126,10 @@ impl SidePanel {
             palette: Palette::NEUTRAL,
             head: px(0.),
             asking: Task::ready(()),
+            place: FloatRegion::new(),
+            cover_place: FloatRegion::new(),
+            is_away: false,
+            verses_seen: 1.,
             _watching: [
                 cx.subscribe(&playback, |this, _, _: &Turned, cx| {
                     this.ask(cx);
@@ -159,6 +160,31 @@ impl SidePanel {
         self.open
     }
 
+    /// Where the panel and its cover were drawn last.
+    pub fn place(&self) -> Bounds<Pixels> {
+        self.place.bounds()
+    }
+
+    pub fn cover_place(&self) -> Bounds<Pixels> {
+        self.cover_place.bounds()
+    }
+
+    pub fn set_away(&mut self, is_away: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_away, is_away) != is_away {
+            cx.notify();
+        }
+    }
+
+    pub fn set_verses_seen(&mut self, seen: f32) {
+        self.verses_seen = seen;
+    }
+
+    /// Where the current line is, if there are lyrics to be seen.
+    pub fn focus_point(&self, cx: &App) -> Option<FocusPoint> {
+        let is_seen = self.tab(cx) == Tab::Lyrics && self.lyrics.read(cx).sheet().is_some();
+        is_seen.then(|| self.verses.read(cx).focus_point())
+    }
+
     /// The tab on screen.
     pub fn tab(&self, cx: &App) -> Tab {
         match self.tab {
@@ -173,12 +199,6 @@ impl SidePanel {
     }
 
     /// Opens at the queue, goes there from another tab, or closes.
-    fn open_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.shows_queue(cx) {
-            self.toggle_queue(cx);
-        }
-    }
-
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.shows_queue(cx) {
             self.open = false;
@@ -244,58 +264,8 @@ impl SidePanel {
     }
 
     fn header(&self, short: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let queue = self.playback.read(cx).snapshot().queue.clone();
-        let from = queue
-            .current()
-            .and_then(|entry| entry.source)
-            .map(|source| {
-                let kind = match source.origin {
-                    lapis_model::Origin::Playlist(_) => "歌单",
-                    lapis_model::Origin::Album(_) => "专辑",
-                    lapis_model::Origin::Artist(_) => "歌手",
-                    lapis_model::Origin::Podcast(_) => "播客",
-                    lapis_model::Origin::Search => "搜索",
-                    _ => "",
-                };
-                let name = match source.origin {
-                    lapis_model::Origin::Search => format!("「{}」", source.name).into(),
-                    _ => SharedString::from(source.name.clone()),
-                };
-                (kind, name, now_route(source, cx))
-            });
         let theme = cx.theme();
-        let from = if queue.is_roaming() {
-            Some(("", "私人漫游".into(), Some(Route::Roam)))
-        } else {
-            from
-        };
-        let source = if queue.is_from_line() {
-            div().child("你加到队列里的").into_any_element()
-        } else if let Some((kind, name, route)) = from {
-            let text = theme.text;
-            div()
-                .flex()
-                .min_w_0()
-                .child(div().flex_none().child(format!("来自{kind}")))
-                .child(
-                    div()
-                        .id("source")
-                        .ml(px(6.))
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(text)
-                        .child(name)
-                        .when_some(route, |name, route| {
-                            name.cursor_pointer()
-                                .hover(|style| style.underline())
-                                .on_click(move |_, _, cx| navigator::show_playing(route, cx))
-                        }),
-                )
-                .into_any_element()
-        } else {
-            div().into_any_element()
-        };
+        let source = now::source_line("panel-source", theme.text, cx);
         div()
             .h(px(if short { 40. } else { 44. }))
             .pl(px(20.))
@@ -309,14 +279,14 @@ impl SidePanel {
                     .min_w_0()
                     .text_size(theme.text_small)
                     .text_color(theme.text_secondary)
-                    .child(source),
+                    .children(source),
             )
             .child(
                 BarButton::new("expand", IconName::Maximize)
                     .icon_size(px(15.))
                     .tooltip("放大")
                     .act(|_, cx| {
-                        navigator::go(Route::NowPlaying, cx);
+                        player::open(From::Panel, cx);
                         None
                     }),
             )
@@ -358,7 +328,9 @@ impl SidePanel {
             .size(side)
             .rounded(radius)
             .shadow(theme.shadow_raised())
+            .when(self.is_away, |cover| cover.invisible())
             .on_click(|_, _, cx| services(cx).playback.read(cx).toggle(cx))
+            .child(self.cover_place.measure())
             .child(CoverSwap::new("panel-art", art, side, radius))
             .child(
                 div()
@@ -587,7 +559,7 @@ impl SidePanel {
     }
 
     /// The list knows best, as the user may have added to it.
-    fn comment_count(&self, cx: &App) -> Option<u64> {
+    pub fn comment_count(&self, cx: &App) -> Option<u64> {
         let listed = self
             .written
             .as_ref()
@@ -614,7 +586,12 @@ impl SidePanel {
             Tab::Lyrics => div()
                 .relative()
                 .size_full()
-                .child(self.verses.clone())
+                .child(
+                    div()
+                        .size_full()
+                        .opacity(self.verses_seen)
+                        .child(self.verses.clone()),
+                )
                 .child(
                     div()
                         .absolute()
@@ -630,24 +607,6 @@ impl SidePanel {
                 pane.into_any_element()
             }
         }
-    }
-}
-
-/// The page of what something was played from.
-fn now_route(source: &Source, cx: &mut App) -> Option<Route> {
-    use lapis_model::Origin;
-    match source.origin {
-        Origin::Local => Some(files::route_of(source, cx)),
-        Origin::Cloud => Some(Route::Cloud),
-        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
-        Origin::Album(id) => Some(Route::Album(id)),
-        Origin::Artist(id) => Some(Route::Artist(id)),
-        Origin::Podcast(id) => Some(Route::Podcast(id)),
-        Origin::Daily => Some(Route::Daily),
-        Origin::Roam => Some(Route::Roam),
-        Origin::Search => Some(Route::Search(Term::named(&source.name))),
-        Origin::Recent => Some(Route::Recent),
-        _ => None,
     }
 }
 
@@ -736,6 +695,7 @@ impl Render for SidePanel {
                     .shaded(if covers { 0.2 } else { 0. })
                     .pane(cx),
             )
+            .child(self.place.measure())
             .child(
                 div()
                     .absolute()

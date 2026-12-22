@@ -18,7 +18,6 @@ pub enum Surface {
     /// Under a tab that says what it is.
     Panel,
     /// By itself, with a title and a way to close it.
-    #[allow(dead_code, reason = "comes with the full page")]
     Sheet,
 }
 
@@ -81,13 +80,11 @@ impl CommentsPane {
     }
 
     /// What the button at the end of the head of a sheet does.
-    #[allow(dead_code, reason = "comes with the full page")]
     pub fn on_close(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.close = Some(Rc::new(close));
         self
     }
 
-    #[allow(dead_code, reason = "comes with the full page")]
     pub fn comments(&self) -> &Entity<Comments> {
         &self.comments
     }

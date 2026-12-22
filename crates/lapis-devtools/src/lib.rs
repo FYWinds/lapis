@@ -15,6 +15,8 @@ mod picker;
 mod remote;
 mod state;
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -67,11 +69,15 @@ pub(crate) struct DevTools {
     pub(crate) state: DevState,
     main_window: Option<AnyWindowHandle>,
     panel_window: Option<AnyWindowHandle>,
+    /// Those besides the main one that a script can work.
+    windows: Vec<(&'static str, AnyWindowHandle)>,
     pub(crate) picker: Option<Entity<picker::Picker>>,
     /// The pick tool's side panel is showing in the main window.
     pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
+    /// How often each window was drawn.
+    drawn: HashMap<AnyWindowHandle, u64>,
     pub(crate) report: Option<Report>,
     pub(crate) open: Option<fn(&str, &mut App) -> bool>,
 }
@@ -117,10 +123,12 @@ pub fn init(cx: &mut App, info: AppInfo) {
         dir,
         main_window: None,
         panel_window: None,
+        windows: Vec::new(),
         picker: None,
         picker_open: false,
         choices: Vec::new(),
         frames: frame_log::FrameLog::default(),
+        drawn: HashMap::new(),
         report: None,
         open: None,
     });
@@ -231,6 +239,13 @@ pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     remote::listen(window.window_handle(), cx);
 }
 
+/// Lets a script find another window by this name. Call while building it.
+pub fn name_window(name: &'static str, window: &Window, cx: &mut App) {
+    let windows = &mut cx.global_mut::<DevTools>().windows;
+    windows.retain(|(own, _)| *own != name);
+    windows.push((name, window.window_handle()));
+}
+
 /// Remembers the frame of the main window. Call when that closes.
 pub fn keep_frame(window: &Window, cx: &mut App) {
     let (bounds, maximized) = match window.window_bounds() {
@@ -260,6 +275,16 @@ pub fn is_in_background() -> bool {
     std::env::var_os("LAPIS_DEV_BACKGROUND").is_some()
 }
 
+thread_local! {
+    pub(crate) static CURSOR: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+}
+
+/// Where a script says that the pointer is on the desktop, for windows that
+/// look for it there. To be asked on the main thread.
+pub fn cursor() -> Option<(i32, i32)> {
+    CURSOR.get()
+}
+
 /// Adapts the options of the main window to the debug switches. With
 /// `LAPIS_DEV_BACKGROUND` set it opens behind the window in use, for a tool
 /// that looks at it while the user works on.
@@ -284,10 +309,29 @@ pub fn watches_components(cx: &App) -> bool {
 /// Call at the start of the render of a window's root view.
 pub fn begin_frame(window: &Window, cx: &mut App) {
     ComponentFrame::begin(window, cx);
+    count_frame(window, cx);
     let dev = cx.global_mut::<DevTools>();
-    if dev.main_window == Some(window.window_handle()) && dev.state.flag(FLAG_FRAME_LOG) {
+    let is_main = dev.main_window == Some(window.window_handle());
+    if is_main && dev.state.flag(FLAG_FRAME_LOG) {
         dev.frames.frame();
     }
+}
+
+/// Call when a window without components to look at is drawn.
+pub fn count_frame(window: &Window, cx: &mut App) {
+    let drawn = &mut cx.global_mut::<DevTools>().drawn;
+    *drawn.entry(window.window_handle()).or_default() += 1;
+}
+
+/// How often the main window was drawn so far, and those with a name.
+pub fn drawn(cx: &App) -> String {
+    let dev = cx.global::<DevTools>();
+    let of = |window: &AnyWindowHandle| dev.drawn.get(window).copied().unwrap_or(0);
+    let main = dev.main_window.as_ref().map_or(0, of).to_string();
+    let named = dev.windows.iter();
+    named.fold(main, |all, (name, window)| {
+        format!("{all} {name}={}", of(window))
+    })
 }
 
 /// What the development tools draw over the main window, if anything.

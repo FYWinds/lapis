@@ -7,6 +7,7 @@ use gpui::{
     WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use gpui_base::Root;
+use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, BarButton, Cover, CoverArt, Icon, IconName, ItemSwitch, Slider, SliderState,
     format,
@@ -14,7 +15,7 @@ use lapis_ui::{
 use windows::Win32::Foundation::POINT;
 
 use super::{
-    Desktop,
+    Desktop, mini,
     system::menu_place,
     window::{Handle, later, work_area},
 };
@@ -23,7 +24,6 @@ use crate::{
     now::{self, Now},
     now_bar,
     services::services,
-    side_panel,
 };
 
 const WIDTH: f32 = 296.;
@@ -42,6 +42,7 @@ const STEP: i16 = 5;
 enum Item {
     Lyrics,
     Lock,
+    Mini,
     Open,
     Settings,
     Quit,
@@ -54,12 +55,19 @@ fn items(cx: &App) -> &'static [Item] {
         &[
             Item::Lyrics,
             Item::Lock,
+            Item::Mini,
             Item::Open,
             Item::Settings,
             Item::Quit,
         ]
     } else {
-        &[Item::Lyrics, Item::Open, Item::Settings, Item::Quit]
+        &[
+            Item::Lyrics,
+            Item::Mini,
+            Item::Open,
+            Item::Settings,
+            Item::Quit,
+        ]
     }
 }
 
@@ -167,6 +175,7 @@ impl TrayMenu {
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&artwork, |_, _, cx| cx.notify()),
+            mini::observe(cx),
             cx.observe_in(&settings, window, |this, settings, window, cx| {
                 let level = f32::from(settings.read(cx).remembered.volume);
                 this.volume.update(cx, |state, cx| {
@@ -217,6 +226,14 @@ impl TrayMenu {
                 preferences.update(|settings| {
                     settings.desktop_lyrics.locked = !settings.desktop_lyrics.locked;
                 });
+                return;
+            }
+            Item::Mini => {
+                if mini::window(cx).is_some() {
+                    mini::close(cx);
+                } else {
+                    mini::open(preferences.get().mini_player.view, cx);
+                }
                 return;
             }
             Item::Open => super::show_main(cx),
@@ -382,7 +399,6 @@ impl TrayMenu {
             IconName::PlayFilled
         };
         let (rest, hover) = (theme.ink(0.1), theme.ink(0.16));
-        // The mini player's list, once there is one; until then the panel's.
         let shows_queue = !(idle || is_roaming || is_episode);
         div()
             .h(px(TRANSPORT))
@@ -422,8 +438,7 @@ impl TrayMenu {
             )
             .child(div().size(px(36.)).when(shows_queue, |place| {
                 place.child(button("tray-queue", IconName::ListMusic).act(|window, cx| {
-                    super::show_main(cx);
-                    side_panel::show_queue(cx);
+                    mini::open(MiniView::Queue, cx);
                     close(window, cx);
                     None
                 }))
@@ -486,6 +501,11 @@ impl TrayMenu {
         let (id, icon, label, switch) = match item {
             Item::Lyrics => ("lyrics", IconName::Captions, "桌面歌词", Some(lyrics.shown)),
             Item::Lock => ("lock", IconName::Lock, "锁定桌面歌词", Some(lyrics.locked)),
+            Item::Mini => {
+                let shown = mini::window(cx).is_some();
+                let icon = IconName::PictureInPicture;
+                ("mini", icon, "迷你播放器", Some(shown))
+            }
             Item::Open => ("open", IconName::AppWindow, "打开 lapis", None),
             Item::Settings => ("settings", IconName::Settings, "设置", None),
             Item::Quit => ("quit", IconName::Power, "退出", None),

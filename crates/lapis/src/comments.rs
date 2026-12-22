@@ -15,11 +15,12 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_base::input::Input;
-use lapis_model::{Comment, CommentId, CommentOrder, Cursor, Load, Membership, Phase, Thread};
+use lapis_model::{Comment, CommentId, CommentOrder, Cursor, Load, Phase, Thread};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
-    LinkText, Message, Segmented, Skeleton, Spinner, Toast, ToastTone, motion, tipped, toast,
+    LinkText, Message, Segmented, Skeleton, Spinner, Toast, ToastTone, clipboard, motion, tipped,
+    toast,
 };
 
 pub use pane::{CommentsPane, Surface};
@@ -415,7 +416,7 @@ impl Comments {
             })
             .child(account::avatar(&me.user, 28., window, cx))
             .child(
-                div()
+                clipboard::serve(div(), &self.input, cx)
                     .flex_1()
                     .min_w_0()
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
@@ -560,7 +561,7 @@ impl Comments {
                     .font_weight(FontWeight::MEDIUM)
                     .child(LinkText::new("name").link(author.name.clone(), go)),
             )
-            .children((comment.by_member.then_some(Membership::Vip)).and_then(account::membership));
+            .children(comment.by_member.then(account::member));
         let text = div()
             .line_height(relative(TEXT_LINE))
             .when(is_long && !is_open, |text| {
