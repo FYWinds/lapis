@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
 use lapis_model::{
-    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, PlayMode, PlayState, Quality,
-    Song, SongId, Track,
+    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
+    Quality, Song, SongId, Track,
 };
+use lapis_player::queue::Queue;
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
     Palette, Progress, QualityMark, Trouble, format,
@@ -207,6 +208,26 @@ impl Now {
             None => mark,
         }
     }
+}
+
+/// What the current track was started from: what kind of thing that is, what it
+/// is called, and its page. Not for what the user put into the queue.
+pub fn source(queue: &Queue) -> Option<(&'static str, SharedString, Option<Route>)> {
+    if queue.is_from_line() {
+        return None;
+    }
+    if queue.is_roaming() {
+        return Some(("", "私人漫游".into(), Some(Route::Roam)));
+    }
+    let source = queue.current()?.source?;
+    let (kind, route) = match source.origin {
+        Origin::Playlist(id) => ("歌单", Some(Route::Playlist(id))),
+        Origin::Album(id) => ("专辑", Some(Route::Album(id))),
+        Origin::Artist(id) => ("歌手", Some(Route::Artist(id))),
+        Origin::Podcast(id) => ("播客", Some(Route::Podcast(id))),
+        _ => ("", None),
+    };
+    Some((kind, source.name.clone().into(), route))
 }
 
 /// Likes a song or takes that back, and says which it was.

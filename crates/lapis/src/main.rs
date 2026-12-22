@@ -235,6 +235,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_scenes(backend.clone(), cx);
         offer_verses(backend.clone(), cx);
         offer_places(cx);
+        offer_mini(cx);
         offer_sessions(backend, cx);
     }
     offer_tracks(cx);
@@ -525,6 +526,35 @@ fn offer_places(cx: &mut App) {
                 let place = std::time::Duration::from_secs(PLACES[index].2);
                 let last = length.saturating_sub(std::time::Duration::from_secs(12));
                 player.seek(place.min(last));
+            }),
+        },
+    );
+}
+
+/// The mini player, in each of its shapes.
+#[cfg(feature = "devtools")]
+fn offer_mini(cx: &mut App) {
+    use lapis_store::settings::MiniView;
+
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "mini",
+            title: "迷你播放器",
+            note: "点一下就打开，或换成这个样子",
+            options: vec![
+                ("none", "照旧"),
+                ("bar", "一条"),
+                ("cover", "封面"),
+                ("lyrics", "封面和歌词"),
+                ("queue", "封面和队列"),
+            ],
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                let view = index.checked_sub(1).and_then(|at| MiniView::ALL.get(at));
+                if let Some(view) = view.filter(|_| services::are_installed(cx)) {
+                    desktop::mini::open(*view, cx);
+                }
             }),
         },
     );

@@ -12,6 +12,7 @@ use lapis_ui::{
     Wash, WindowControls, component_meta, motion,
 };
 
+use crate::desktop;
 use crate::dialogs;
 use crate::keys::{
     self, DesktopLyrics, FocusSearch, GoBack, GoForward, LeapBack, LeapOn, Like, Next, OpenPlayer,
@@ -69,8 +70,8 @@ impl Shell {
         let playback = services(cx).playback.clone();
         let artwork = services(cx).artwork.clone();
         let engine = &services(cx).engine;
-        engine.player().set_window(window.is_window_active(), false);
         engine.set_display_scale(window.scale_factor());
+        desktop::tell_player(cx);
         let panel = cx.new(SidePanel::new);
         let page = navigator.read(cx);
         Self {
@@ -92,10 +93,7 @@ impl Shell {
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 // The colours of the playing cover arrive with the cover.
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
-                cx.observe_window_activation(window, |_, window, cx| {
-                    let is_active = window.is_window_active();
-                    services(cx).engine.player().set_window(is_active, false);
-                }),
+                cx.observe_window_activation(window, |_, _, cx| desktop::tell_player(cx)),
                 cx.observe_window_bounds(window, |_, window, cx| {
                     let scale = window.scale_factor();
                     services(cx).engine.set_display_scale(scale);

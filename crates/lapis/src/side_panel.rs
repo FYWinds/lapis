@@ -78,6 +78,19 @@ pub fn show_queue(cx: &mut App) {
     }
 }
 
+/// Opens the comments on what plays.
+pub fn show_comments(cx: &mut App) {
+    if let Some(Shown(panel)) = cx.try_global() {
+        let _ = panel.clone().update(cx, |panel, cx| {
+            if panel.playback.read(cx).track().is_some() {
+                panel.go_to(Tab::Comments, cx);
+                panel.open = true;
+                cx.notify();
+            }
+        });
+    }
+}
+
 impl SidePanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (playback, lyrics, library, artwork) = {
@@ -218,25 +231,7 @@ impl SidePanel {
     fn header(&self, short: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let queue = self.playback.read(cx).snapshot().queue.clone();
         let theme = cx.theme();
-        let from = queue
-            .current()
-            .and_then(|entry| entry.source)
-            .map(|source| {
-                let kind = match source.origin {
-                    lapis_model::Origin::Playlist(_) => "歌单",
-                    lapis_model::Origin::Album(_) => "专辑",
-                    lapis_model::Origin::Artist(_) => "歌手",
-                    lapis_model::Origin::Podcast(_) => "播客",
-                    _ => "",
-                };
-                let name = SharedString::from(source.name.clone());
-                (kind, name, now_route(source.origin))
-            });
-        let from = if queue.is_roaming() {
-            Some(("", "私人漫游".into(), Some(Route::Roam)))
-        } else {
-            from
-        };
+        let from = now::source(&queue);
         let source = if queue.is_from_line() {
             div().child("你加到队列里的").into_any_element()
         } else if let Some((kind, name, route)) = from {
@@ -562,18 +557,6 @@ impl SidePanel {
                 .text("这一页还没做")
                 .into_any_element(),
         }
-    }
-}
-
-/// The page of what something was played from.
-fn now_route(origin: lapis_model::Origin) -> Option<Route> {
-    use lapis_model::Origin;
-    match origin {
-        Origin::Playlist(id) => Some(Route::Playlist(id)),
-        Origin::Album(id) => Some(Route::Album(id)),
-        Origin::Artist(id) => Some(Route::Artist(id)),
-        Origin::Podcast(id) => Some(Route::Podcast(id)),
-        _ => None,
     }
 }
 
