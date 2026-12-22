@@ -25,6 +25,8 @@ mod login;
 mod logs;
 #[allow(dead_code, reason = "comes with the full page")]
 mod lyrics;
+#[cfg(all(test, feature = "devtools"))]
+mod made_up;
 mod main_window;
 mod navigator;
 mod network;

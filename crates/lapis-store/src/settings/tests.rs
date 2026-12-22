@@ -258,3 +258,9 @@ fn a_chosen_shortcut_goes_before_the_default_of_another_action() {
     assert_eq!(keys(Action::Next, Reach::App), "Ctrl+Right");
     assert_eq!(keys(Action::PlayPause, Reach::Global), "Ctrl+Alt+P");
 }
+
+#[test]
+fn secrets_are_known_by_their_type() {
+    let secrets: Vec<_> = Settings::secrets().collect();
+    assert_eq!(secrets, [("proxy", "password"), ("signing", "token")]);
+}

@@ -499,6 +499,71 @@ fn a_sheet_takes_the_place_of_its_file() {
     assert_eq!(by_title(&state, "disc").state, FileState::Here);
 }
 
+const TWO_TRACKS: &str = "TITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n\
+    TRACK 01 AUDIO\nTITLE \"一\"\nINDEX 01 00:00:00\n\
+    TRACK 02 AUDIO\nTITLE \"二\"\nINDEX 01 00:20:00\n";
+
+/// Nobody else can read it meanwhile.
+fn seize(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = fs::File::options();
+    options.read(true).share_mode(0).open(path).unwrap()
+}
+
+#[test]
+fn the_audio_of_a_sheet_can_come_later() {
+    let mut home = Home::new();
+    let music = home.music();
+    home.open(LibraryOptions::default());
+    let library = home.library.as_ref().unwrap();
+    block_on(library.add_folder(&music)).unwrap();
+    library.settled();
+    home.put("disc.cue", TWO_TRACKS.as_bytes());
+    // Read after the sheet, or along with it.
+    home.put_song("a.mp3", &named("甲"));
+    library.until("the other song", |state| titles(state) == ["甲"]);
+    home.put("disc.flac", &testing::flac(300));
+    library.until("the songs of the sheet", |state| {
+        titles(state) == ["二", "甲", "一"]
+    });
+
+    // It is there, but somebody is still writing it.
+    let audio = home.put("new/disc.flac", b"");
+    let held = seize(&audio);
+    home.put("new/disc.cue", TWO_TRACKS.as_bytes());
+    home.put_song("new/b.mp3", &named("乙"));
+    library.until("the next song", |state| {
+        titles(state).contains(&"乙".into())
+    });
+    drop(held);
+    fs::write(&audio, testing::flac(300)).unwrap();
+    library.until("the songs of the second sheet", |state| {
+        state.songs.all().len() == 6
+    });
+}
+
+#[test]
+fn a_sheet_keeps_its_songs_while_the_audio_cannot_be_read() {
+    let mut home = Home::new();
+    let audio = home.put("disc.flac", &testing::flac(300));
+    home.put("disc.cue", TWO_TRACKS.as_bytes());
+    let music = home.music();
+    home.open(quiet());
+    let library = home.library.as_ref().unwrap();
+    block_on(library.add_folder(&music)).unwrap();
+    let ids = |state: &LibraryState| -> Vec<FileId> {
+        let songs = state.songs.all().iter();
+        songs.map(|song| song.id).collect()
+    };
+    let before = ids(&library.settled());
+    assert_eq!(before.len(), 2);
+    let held = seize(&audio);
+    home.put("disc.cue", format!("{TWO_TRACKS}\n").as_bytes());
+    assert_eq!(ids(&library.scanned()), before);
+    drop(held);
+    assert_eq!(ids(&library.scanned()), before);
+}
+
 #[test]
 fn songs_can_be_taken_off_the_list() {
     let mut home = Home::new();
