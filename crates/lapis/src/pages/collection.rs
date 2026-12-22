@@ -32,6 +32,7 @@ use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::sort_by_name;
+use crate::text;
 use crate::things::song_marks::names;
 use crate::things::{self, Thing};
 use crate::things::{cards, episodes};
@@ -39,7 +40,6 @@ use crate::words;
 
 static META: ComponentMeta = component_meta!("CollectionPage");
 
-const TITLE: &str = "收藏";
 /// How long a card takes to fade that is taken out, and the others to close
 /// the gap.
 const FADE: Duration = Duration::from_millis(140);
@@ -75,19 +75,19 @@ enum Order {
 impl Tab {
     fn label(self) -> &'static str {
         match self {
-            Self::Albums => "专辑",
-            Self::Artists => "歌手",
-            Self::Playlists => "歌单",
-            Self::Podcasts => "播客",
+            Self::Albums => text::common::album(),
+            Self::Artists => text::common::artist(),
+            Self::Playlists => text::common::playlist(),
+            Self::Podcasts => text::common::podcast(),
         }
     }
 
     fn find(self) -> &'static str {
         match self {
-            Self::Albums => "找专辑或歌手",
-            Self::Artists => "找歌手",
-            Self::Playlists => "找歌单",
-            Self::Podcasts => "找播客",
+            Self::Albums => text::collection::find_albums(),
+            Self::Artists => text::collection::find_artists(),
+            Self::Playlists => text::collection::find_playlists(),
+            Self::Podcasts => text::collection::find_podcasts(),
         }
     }
 
@@ -99,25 +99,26 @@ impl Tab {
     }
 
     /// The first one is what the tab starts with.
-    fn orders(self) -> &'static [(Order, &'static str)] {
+    fn orders(self) -> &'static [Order] {
         match self {
-            Self::Albums => &[
-                (Order::Lately, "最近收藏"),
-                (Order::Released, "发行时间"),
-                (Order::Artist, "歌手"),
-                (Order::Name, "名字"),
-            ],
-            Self::Artists => &[(Order::Lately, "最近关注"), (Order::Name, "名字")],
-            Self::Playlists => &[
-                (Order::Lately, "最近收藏"),
-                (Order::Updated, "最近更新"),
-                (Order::Name, "名字"),
-            ],
-            Self::Podcasts => &[
-                (Order::Updated, "最近更新"),
-                (Order::Lately, "最近订阅"),
-                (Order::Name, "名字"),
-            ],
+            Self::Albums => &[Order::Lately, Order::Released, Order::Artist, Order::Name],
+            Self::Artists => &[Order::Lately, Order::Name],
+            Self::Playlists => &[Order::Lately, Order::Updated, Order::Name],
+            Self::Podcasts => &[Order::Updated, Order::Lately, Order::Name],
+        }
+    }
+
+    fn order_label(self, order: Order) -> &'static str {
+        match order {
+            Order::Lately => match self {
+                Self::Albums | Self::Playlists => text::collection::lately_saved(),
+                Self::Artists => text::collection::lately_followed(),
+                Self::Podcasts => text::collection::lately_subscribed(),
+            },
+            Order::Released => text::collection::by_release(),
+            Order::Artist => text::common::artist(),
+            Order::Updated => text::collection::lately_updated(),
+            Order::Name => text::common::name(),
         }
     }
 
@@ -128,27 +129,27 @@ impl Tab {
         let (icon, title, text, way) = match self {
             Self::Albums => (
                 IconName::Disc,
-                "还没有收藏专辑",
-                "在专辑页点「收藏」，就会出现在这里",
-                to("看看新专辑", Route::Home),
+                text::collection::no_albums(),
+                text::collection::no_albums_hint(),
+                to(text::collection::no_albums_action(), Route::Home),
             ),
             Self::Artists => (
                 IconName::MicVocal,
-                "还没有关注歌手",
-                "关注之后，发了新歌会先出现在这里",
-                to("去首页看看", Route::Home),
+                text::collection::no_artists(),
+                text::collection::no_artists_hint(),
+                to(text::common::to_home(), Route::Home),
             ),
             Self::Playlists => (
                 IconName::ListMusic,
-                "还没有收藏歌单",
-                "收藏别人的歌单后，有新歌会在这里告诉你",
-                to("去首页看看", Route::Home),
+                text::collection::no_playlists(),
+                text::collection::no_playlists_hint(),
+                to(text::common::to_home(), Route::Home),
             ),
             Self::Podcasts => (
                 IconName::Podcast,
-                "还没有订阅播客",
-                "订阅之后，新节目会先出现在这里",
-                to("去看看播客", Route::Podcasts),
+                text::collection::no_podcasts(),
+                text::collection::no_podcasts_hint(),
+                to(text::collection::no_podcasts_action(), Route::Podcasts),
             ),
         };
         Message::new(icon, title).text(text).action(way)
@@ -224,19 +225,20 @@ impl Item {
             Self::Playlist(it) => {
                 let count = it
                     .song_count
-                    .map(|count| format!("{} 首", thousands(count as usize)));
+                    .map(|count| text::common::songs(thousands(count as usize)));
                 let owner = it.owner.as_ref().map(|owner| owner.name.to_string());
                 let parts: Vec<String> = [count, owner].into_iter().flatten().collect();
                 let card = cards::of(Thing::from(&**it), square, width, window, cx);
                 let card = card.details(parts.join(" · "));
                 match news {
-                    Some(0) => card.corner(None, "有更新"),
-                    Some(added) => card.corner(None, format!("新增 {added} 首")),
+                    Some(0) => card.corner(None, text::collection::changed()),
+                    Some(added) => card.corner(None, text::collection::added_songs(added)),
                     None => card,
                 }
             }
             Self::Podcast(it) => {
-                let updated = it.updated_at.map(|at| format!("{}更新", calendar.ago(at)));
+                let updated =
+                    (it.updated_at).map(|at| text::collection::updated_ago(calendar.ago(at)));
                 let updated = updated.map(SharedString::from);
                 let fresh = news.map_or(0, |added| added.max(1));
                 cards::podcast(it, updated, fresh, square, width, window, cx)
@@ -410,7 +412,7 @@ impl CollectionPage {
     }
 
     fn order(&self, tab: Tab) -> Order {
-        let first = tab.orders()[0].0;
+        let first = tab.orders()[0];
         self.orders.get(&tab).copied().unwrap_or(first)
     }
 
@@ -686,9 +688,10 @@ impl CollectionPage {
             }
         }
         if has_tools {
-            let orders = self.tab.orders();
-            let order = self.order(self.tab);
-            let selected = orders.iter().position(|(it, _)| *it == order);
+            let (tab, orders) = (self.tab, self.tab.orders());
+            let order = self.order(tab);
+            let selected = orders.iter().position(|it| *it == order);
+            let names = orders.iter().map(|it| tab.order_label(*it));
             let this = cx.entity();
             let tools = div()
                 .flex()
@@ -697,9 +700,9 @@ impl CollectionPage {
                 .child(
                     Select::new(("order", self.tab as usize), selected.unwrap_or(0))
                         .quiet()
-                        .options(orders.iter().map(|(_, name)| SelectOption::new(*name)))
+                        .options(names.map(SelectOption::new))
                         .on_change(move |index, _, cx| {
-                            this.update(cx, |this, cx| this.put_in_order(orders[index].0, cx));
+                            this.update(cx, |this, cx| this.put_in_order(orders[index], cx));
                         }),
                 )
                 .child(FindField::new(
@@ -745,7 +748,8 @@ impl CollectionPage {
                         })
                         .into_any_element()
                 });
-                let section = Section::new("releases", "新发行").child(shelf);
+                let section =
+                    Section::new("releases", text::collection::new_releases()).child(shelf);
                 Some(section.into_any_element())
             }
             Tab::Podcasts => {
@@ -760,7 +764,8 @@ impl CollectionPage {
                     _ => 1,
                 };
                 let calendar = Calendar::now();
-                let group = episodes::Group::new(news, episodes::mixed("新节目"));
+                let title = text::collection::new_episodes();
+                let group = episodes::Group::new(news, episodes::mixed(title));
                 let rows: Vec<_> = (0..group.episodes.len())
                     .map(|at| {
                         let episode = &group.episodes[at];
@@ -783,7 +788,7 @@ impl CollectionPage {
                     .grid_cols(columns)
                     .gap_x(px(20.))
                     .children(rows);
-                let section = Section::new("new-episodes", "新节目").child(rows);
+                let section = Section::new("new-episodes", title).child(rows);
                 Some(section.into_any_element())
             }
             Tab::Albums | Tab::Playlists => None,
@@ -840,7 +845,7 @@ impl CollectionPage {
                 let retry = move |_: &mut Window, cx: &mut App| {
                     let _ = this.update(cx, |this, cx| this.again(cx));
                 };
-                let gone = Message::new(IconName::Star, "没能加载出来");
+                let gone = Message::new(IconName::Star, text::common::not_loaded());
                 let trouble = common::trouble(&error, gone, retry);
                 return div().child(trouble.below(px(HEADER)));
             }
@@ -857,7 +862,8 @@ impl CollectionPage {
         });
         let news = self.news(window, cx);
         let content = if shown.items.is_empty() {
-            let none = Message::new(IconName::Search, "没有找到").text("换个词试试");
+            let none = Message::new(IconName::Search, text::common::nothing_found())
+                .text(text::common::try_other_words());
             none.into_any_element()
         } else {
             let grid = self.grid(shown, window, cx);
@@ -865,7 +871,7 @@ impl CollectionPage {
             grid.into_any_element()
         };
         if news.is_some() {
-            let all = Section::new("all", "全部").child(content);
+            let all = Section::new("all", text::common::all()).child(content);
             div().pt(px(6.)).children(news).child(all)
         } else {
             div().pt(px(10.)).pb(px(24.)).child(content)
@@ -884,7 +890,7 @@ impl Page for CollectionPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: TITLE.into(),
+            title: text::collection::title().into(),
             cover: CoverArt::Sign(IconName::Star),
             playing: false,
             play: None,
@@ -901,7 +907,11 @@ impl Render for CollectionPage {
             let body = self.body(window, cx);
             let body = common::come(body, self.turned, window, cx);
             frame
-                .child(ListHeader::new("header", &self.scroll, TITLE))
+                .child(ListHeader::new(
+                    "header",
+                    &self.scroll,
+                    text::collection::title(),
+                ))
                 .child(self.tabs(has_tools, cx))
                 .child(body)
         } else {

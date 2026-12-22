@@ -42,6 +42,7 @@ use crate::shell::navigator;
 use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, ListSpec, Sorting};
+use crate::text;
 use crate::things::song_rows::Group;
 
 static META: ComponentMeta = component_meta!("ArtistPage");
@@ -61,12 +62,14 @@ enum Tab {
     About,
 }
 
-const TABS: [(Tab, &str); 4] = [
-    (Tab::Home, "主页"),
-    (Tab::Songs, "歌曲"),
-    (Tab::Albums, "专辑"),
-    (Tab::About, "简介"),
-];
+fn tabs() -> [(Tab, &'static str); 4] {
+    [
+        (Tab::Home, text::artist::home()),
+        (Tab::Songs, text::common::song()),
+        (Tab::Albums, text::common::album()),
+        (Tab::About, text::artist::about()),
+    ]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SongOrder {
@@ -77,14 +80,18 @@ enum SongOrder {
     Name,
 }
 
-const SONG_ORDERS: [(SongOrder, &str); 4] = [
-    (SongOrder::Hot, "最热"),
-    (SongOrder::New, "最新"),
-    (SongOrder::Old, "最早"),
-    (SongOrder::Name, "歌名"),
-];
-
 impl SongOrder {
+    const ALL: [Self; 4] = [Self::Hot, Self::New, Self::Old, Self::Name];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hot => text::artist::hottest_first(),
+            Self::New => text::common::latest(),
+            Self::Old => text::artist::oldest_first(),
+            Self::Name => text::artist::by_title(),
+        }
+    }
+
     fn sorting(self) -> Option<Sorting> {
         let by = |by, from_end| Some(Sorting { by, from_end });
         match self {
@@ -156,7 +163,7 @@ impl ArtistPage {
             .detach();
         cx.observe(&albums, |_, _, cx| cx.notify()).detach();
         let tab = if albums_first { Tab::Albums } else { Tab::Home };
-        let mut listing = Listing::new(&scroll).searched("找歌或专辑", window, cx);
+        let mut listing = Listing::new(&scroll).searched(text::artist::find(), window, cx);
         listing.set_shown(tab == Tab::Songs, cx);
         albums.update(cx, |albums, cx| albums.more(cx));
         let similar = cx.new(|cx| artists::similar(id, cx));
@@ -343,7 +350,7 @@ impl ArtistPage {
         let albums = self.albums.read(cx).count();
         let albums = albums.unwrap_or(artist.summary.album_count as usize);
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .count(Tab::Songs, thousands(songs))
             .count(Tab::Albums, thousands(albums))
             .divider(true)
@@ -374,7 +381,7 @@ impl ArtistPage {
     }
 
     fn song_tools(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = (SONG_ORDERS.iter()).position(|(order, _)| *order == self.order);
+        let selected = (SongOrder::ALL.iter()).position(|order| *order == self.order);
         let this = cx.entity();
         div()
             .flex()
@@ -383,9 +390,9 @@ impl ArtistPage {
             .child(
                 Select::new("song-order", selected.unwrap_or(0))
                     .quiet()
-                    .options(SONG_ORDERS.map(|(_, name)| SelectOption::new(name)))
+                    .options(SongOrder::ALL.map(|order| SelectOption::new(order.label())))
                     .on_change(move |index, _, cx| {
-                        this.update(cx, |this, cx| this.put_in_order(SONG_ORDERS[index].0, cx));
+                        this.update(cx, |this, cx| this.put_in_order(SongOrder::ALL[index], cx));
                     }),
             )
             .children(self.listing.find_field())
@@ -410,32 +417,36 @@ impl ArtistPage {
         }
         let songs = self.songs.read(cx);
         if songs.error().is_some() {
-            return div().child(failed("歌曲", "songs", &self.songs));
+            return div().child(failed(text::common::song(), "songs", &self.songs));
         }
         if songs.is_whole() {
-            return div().child(Message::new(IconName::Music, "还没有歌"));
+            return div().child(Message::new(IconName::Music, text::artist::no_songs()));
         }
         div().child(pending_songs(&self.scroll))
     }
 
     fn about(&self, artist: &Artist, window: &Window, cx: &App) -> gpui::Div {
         let introduction = artist.introduction.clone();
-        let mut facts = Facts::new(Some(
-            introduction.map_or("还没有简介。".into(), SharedString::from),
-        ));
+        let mut facts = Facts::new(Some(introduction.map_or_else(
+            || text::artist::no_introduction().into(),
+            SharedString::from,
+        )));
         if !artist.aliases.is_empty() {
             let aliases: Vec<&str> = artist.aliases.iter().map(|alias| &**alias).collect();
-            facts = facts.fact("别名", aliases.join(" / "));
+            facts = facts.fact(text::artist::aliases(), aliases.join(" / "));
         }
         let albums = self.albums.read(cx);
         let count = albums.count();
         let count = count.unwrap_or(artist.summary.album_count as usize);
         facts = facts
             .fact(
-                "歌曲",
-                format!("{} 首", thousands(artist.song_count as usize)),
+                text::common::song(),
+                text::common::songs(thousands(artist.song_count as usize)),
             )
-            .fact("专辑", format!("{} 张", thousands(count)));
+            .fact(
+                text::common::album(),
+                text::artist::album_count(thousands(count)),
+            );
         let dated = albums.items.iter().filter(|it| it.released_at.is_some());
         if albums.is_whole()
             && let Some(first) = dated.min_by_key(|album| album.released_at)
@@ -446,8 +457,8 @@ impl ArtistPage {
                 .link(first.title.clone(), move |_, cx| {
                     navigator::go(Route::Album(id), cx);
                 })
-                .text(format!("，{}", year.unwrap_or_default()));
-            facts = facts.fact("最早的发行", link);
+                .text(text::artist::first_release_year(year.unwrap_or_default()));
+            facts = facts.fact(text::artist::first_release(), link);
         }
         div().child(facts.draw(window, cx))
     }
@@ -505,12 +516,15 @@ fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
         .children((0..HOT).map(SongRow::loading));
     div()
         .child(hero)
-        .child(common::section().child(Tabs::new("tabs", Tab::Home).items(TABS).divider(true)))
+        .child(common::section().child(Tabs::new("tabs", Tab::Home).items(tabs()).divider(true)))
         .child(
             div()
                 .pt(px(6.))
-                .child(Section::new("hot", "热门歌曲").child(songs))
-                .child(Section::new("albums", "专辑").child(pending_shelf(CardShape::Square))),
+                .child(Section::new("hot", text::artist::hot_songs()).child(songs))
+                .child(
+                    Section::new("albums", text::common::album())
+                        .child(pending_shelf(CardShape::Square)),
+                ),
         )
 }
 
@@ -579,8 +593,8 @@ impl Render for ArtistPage {
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.hero(&artist, window, cx));
                 if is_empty(&artist) {
-                    let none = Message::new(IconName::MicVocal, "还没有歌")
-                        .text("关注之后，发了新歌会出现在收藏里");
+                    let none = Message::new(IconName::MicVocal, text::artist::no_songs())
+                        .text(text::artist::no_songs_hint());
                     frame.child(none)
                 } else {
                     let frame = frame
@@ -591,8 +605,8 @@ impl Render for ArtistPage {
             }
             None => match self.asked.read(cx).load().phase() {
                 Phase::Failed(error) => {
-                    let gone = Message::new(IconName::MicVocal, "找不到这位歌手")
-                        .text("这个页面可能已经不在了");
+                    let gone = Message::new(IconName::MicVocal, text::artist::not_found())
+                        .text(text::artist::not_found_hint());
                     let this = cx.entity().downgrade();
                     let retry = move |_: &mut Window, cx: &mut App| {
                         let _ = this.update(cx, |this, cx| this.retry(cx));

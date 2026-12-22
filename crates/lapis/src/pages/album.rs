@@ -36,6 +36,7 @@ use crate::shell::navigator;
 use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
+use crate::text;
 use crate::things::{self, Thing};
 use crate::things::{cards, song_actions, song_marks};
 use crate::words;
@@ -56,11 +57,13 @@ enum Tab {
     Details,
 }
 
-const TABS: [(Tab, &str); 3] = [
-    (Tab::Songs, "歌曲"),
-    (Tab::Comments, "评论"),
-    (Tab::Details, "详情"),
-];
+fn tabs() -> [(Tab, &'static str); 3] {
+    [
+        (Tab::Songs, text::common::song()),
+        (Tab::Comments, text::common::comments()),
+        (Tab::Details, text::album::details()),
+    ]
+}
 
 /// How much of the album is on this machine.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -150,7 +153,7 @@ impl AlbumPage {
                 cx,
             ),
             album: None,
-            listing: Listing::new(&scroll).searched("在专辑里找", window, cx),
+            listing: Listing::new(&scroll).searched(text::album::find(), window, cx),
             comments: None,
             tab: Tab::Songs,
             turned: None,
@@ -335,7 +338,7 @@ impl AlbumPage {
             Saved::All => navigator::go(Route::Downloads, cx),
             Saved::Part(_) => {}
             Saved::No if album.bought == Some(false) => {
-                let refused = Toast::new("买了这张专辑才能下载").icon(IconName::Lock);
+                let refused = Toast::new(text::album::to_buy_first()).icon(IconName::Lock);
                 toast(cx, refused);
             }
             Saved::No => {
@@ -349,11 +352,11 @@ impl AlbumPage {
         let press = cx.listener(|this, _, _, cx| this.download(cx));
         match self.saved {
             Saved::No => IconButton::new("download-all", IconName::Download)
-                .tooltip("下载整张")
+                .tooltip(text::album::download_all())
                 .on_click(press)
                 .into_any_element(),
             Saved::All => IconButton::new("download-all", IconName::CircleCheck)
-                .tooltip("已下载，去看看")
+                .tooltip(text::album::downloaded())
                 .on_click(press)
                 .into_any_element(),
             Saved::Part(part) => {
@@ -363,7 +366,7 @@ impl AlbumPage {
                     .items_center()
                     .justify_center()
                     .child(ProgressRing::new("download-ring", part, px(20.)));
-                let tip = format!("正在下载 {:.0}%", (part * 100.).floor());
+                let tip = text::album::downloading((part * 100.).floor());
                 lapis_ui::tipped("downloading", tip, ring).into_any_element()
             }
         }
@@ -426,18 +429,19 @@ impl AlbumPage {
                 .others(song_marks::artists(others));
         }
         if let Some(at) = summary.released_at {
-            header = header.fact(format!("{}发行", Calendar::now().day_in_words(at)));
+            let day = Calendar::now().day_in_words(at);
+            header = header.fact(text::album::released_on(day));
         }
-        header = header.fact(format!("{} 首", thousands(album.songs.len())));
+        header = header.fact(text::common::songs(thousands(album.songs.len())));
         if !is_empty {
             header = header.fact(format::length(length(&album.songs)));
         }
 
         let kept = self.is_kept(album, cx);
         let (keep, keep_icon) = if kept == Some(true) {
-            ("已收藏", IconName::Check)
+            (text::common::saved(), IconName::Check)
         } else {
-            ("收藏", IconName::Plus)
+            (text::common::save(), IconName::Plus)
         };
         header = header
             .action(self.listing.play_button(cx))
@@ -464,7 +468,7 @@ impl AlbumPage {
         let thing = Thing::from(summary);
         header.action(DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
             move |_, cx| things::menu(&thing, cx),
         ))
     }
@@ -472,21 +476,18 @@ impl AlbumPage {
     /// What it means for listening that it is sold, or not all out yet. Buying
     /// is not something this application does.
     fn notice(album: &Album) -> Option<impl IntoElement + use<>> {
-        let early = album.unreleased;
-        let early = (early > 0).then(|| format!("还有 {early} 首没有发行"));
-        let line = match (album.bought, early) {
-            (Some(false), early) => {
-                let text = match early {
-                    Some(early) => format!("每首能试听一段，{early}"),
-                    None => "每首能试听一段".to_owned(),
-                };
-                Message::new(IconName::Ticket, "付费专辑，你还没有买").text(text)
+        let to_come = (album.unreleased > 0).then_some(album.unreleased);
+        let not_bought = || Message::new(IconName::Ticket, text::album::not_bought());
+        let bought = || Message::new(IconName::BadgeCheck, text::album::bought());
+        let line = match (album.bought, to_come) {
+            (Some(false), Some(count)) => {
+                not_bought().text(text::album::not_bought_hint_to_come(count))
             }
-            (Some(true), early) => Message::new(IconName::BadgeCheck, "你买了这张专辑")
-                .text(early.unwrap_or_else(|| "整张都能听，也能下载".to_owned())),
-            (None, Some(early)) => {
-                Message::new(IconName::Calendar, early).text("发行那天会自动能听")
-            }
+            (Some(false), None) => not_bought().text(text::album::not_bought_hint()),
+            (Some(true), Some(count)) => bought().text(text::album::to_come(count)),
+            (Some(true), None) => bought().text(text::album::bought_hint()),
+            (None, Some(count)) => Message::new(IconName::Calendar, text::album::to_come(count))
+                .text(text::album::to_come_hint()),
             (None, None) => return None,
         };
         let line = div().px(px(metrics::GUTTER)).pb(px(12.)).child(line.line());
@@ -495,7 +496,7 @@ impl AlbumPage {
 
     fn tab_row(&self, album: &Album, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .count(Tab::Songs, thousands(album.songs.len()))
             .divider(true)
             .on_change({
@@ -534,15 +535,15 @@ impl AlbumPage {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("碟 {}", group.group)),
+                    .child(text::album::disc(group.group)),
             )
             .child(
                 div()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
                     .child(format!(
-                        "{} 首 · {}",
-                        group.count,
+                        "{} · {}",
+                        text::common::songs(group.count),
                         format::length(length(songs))
                     )),
             )
@@ -554,7 +555,7 @@ impl AlbumPage {
                         IconButton::new(("play-disc", group.group as usize), IconName::Play)
                             .size(px(28.))
                             .icon_size(px(14.))
-                            .tooltip("播放这张碟")
+                            .tooltip(text::album::play_disc())
                             .on_click(move |_, _, cx| {
                                 if let Some(list) = &list {
                                     list.update(cx, |list, cx| list.play_from(first, cx));
@@ -567,31 +568,38 @@ impl AlbumPage {
 
     fn details(album: &Album, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let summary = &album.summary;
-        let text = album.description.clone();
-        let mut facts = Facts::new(Some(text.map_or("没有介绍。".into(), SharedString::from)))
-            .fact("歌手", song_marks::artists(&summary.artists))
-            .fact("类型", words::album_kind(summary.kind.as_ref()).to_owned());
+        let description = album.description.clone().map(SharedString::from);
+        let description = description.unwrap_or_else(|| text::album::no_introduction().into());
+        let kind = words::album_kind(summary.kind.as_ref()).to_owned();
+        let mut facts = Facts::new(Some(description))
+            .fact(
+                text::common::artist(),
+                song_marks::artists(&summary.artists),
+            )
+            .fact(text::album::kind(), kind);
         if let Some(at) = summary.released_at {
-            facts = facts.fact("发行", Calendar::now().day_in_words(at));
+            facts = facts.fact(text::album::released(), Calendar::now().day_in_words(at));
         }
         if let Some(company) = &album.company {
-            facts = facts.fact("唱片公司", SharedString::from(company.clone()));
+            facts = facts.fact(text::album::company(), SharedString::from(company.clone()));
         }
         let discs: HashSet<u32> = album.songs.iter().map(|song| song.disc).collect();
         let songs = thousands(album.songs.len());
         facts = facts.fact(
-            "曲目",
+            text::album::contents(),
             if discs.len() > 1 {
-                format!("{songs} 首，{} 张碟", discs.len())
+                text::album::contents_discs(songs, discs.len())
             } else {
-                format!("{songs} 首")
+                text::common::songs(songs)
             },
         );
-        facts = facts.fact("时长", format::length(length(&album.songs)));
+        facts = facts.fact(text::common::length(), format::length(length(&album.songs)));
         if let Some(stats) = album.stats {
+            let saves = text::album::saves_count(format::count(stats.save_count));
+            let shares = text::album::shares_count(format::count(stats.share_count));
             facts = facts
-                .fact("收藏", format!("{} 人", format::count(stats.save_count)))
-                .fact("分享", format!("{} 次", format::count(stats.share_count)));
+                .fact(text::album::saves(), saves)
+                .fact(text::album::shares(), shares);
         }
         facts.draw(window, cx)
     }
@@ -608,8 +616,8 @@ impl AlbumPage {
                 .details(words::year_and_kind(album, &Calendar::now()))
                 .into_any_element()
         });
-        let section = Section::new("more-of", format!("{}的其他专辑", artist.name))
-            .more("查看全部", move |_, cx| {
+        let section = Section::new("more-of", text::album::others_of(&artist.name))
+            .more(text::common::see_all(), move |_, cx| {
                 navigator::go(Route::ArtistAlbums(id), cx)
             })
             .child(shelf);
@@ -668,8 +676,8 @@ impl Render for AlbumPage {
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.header(&album, window, cx));
                 if album.songs.is_empty() {
-                    let none = Message::new(IconName::Disc, "这张专辑里还没有歌")
-                        .text("可能还没有发行，过几天再来看看");
+                    let none = Message::new(IconName::Disc, text::album::no_songs())
+                        .text(text::album::no_songs_hint());
                     frame.child(none)
                 } else {
                     let frame = frame
@@ -681,8 +689,8 @@ impl Render for AlbumPage {
             }
             _ => match self.asked.read(cx).load().phase() {
                 Phase::Failed(error) => {
-                    let gone =
-                        Message::new(IconName::Disc, "找不到这张专辑").text("它可能已经下架了");
+                    let gone = Message::new(IconName::Disc, text::album::not_found())
+                        .text(text::album::not_found_hint());
                     let asked = self.asked.clone();
                     let retry = move |_: &mut Window, cx: &mut App| {
                         asked.update(cx, |asked, cx| asked.again(cx));
@@ -693,7 +701,7 @@ impl Render for AlbumPage {
                     .child(PageHeader::loading(window, cx))
                     .child(
                         common::section()
-                            .child(Tabs::new("tabs", Tab::Songs).items(TABS).divider(true)),
+                            .child(Tabs::new("tabs", Tab::Songs).items(tabs()).divider(true)),
                     )
                     .child(
                         TrackTable::new("pending", PENDING, &self.scroll, |index, _, _| {

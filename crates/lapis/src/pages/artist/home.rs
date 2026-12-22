@@ -7,6 +7,7 @@ use lapis_ui::{Card, CardShape, LinkText, Section, Shelf, format::Calendar, metr
 
 use super::super::part::Stand;
 use super::{ArtistPage, HOT, TWO_COLUMNS, Tab, failed, pending_shelf};
+use crate::text;
 use crate::things::cards;
 use crate::things::song_marks;
 use crate::words;
@@ -59,9 +60,9 @@ impl ArtistPage {
                 .flex()
                 .gap(px(20.))
                 .children(columns);
-            let section = Section::new("hot", "热门歌曲").child(songs);
+            let section = Section::new("hot", text::artist::hot_songs()).child(songs);
             if artist.song_count as usize > HOT {
-                section.more("查看全部", to(Tab::Songs, cx))
+                section.more(text::common::see_all(), to(Tab::Songs, cx))
             } else {
                 section
             }
@@ -71,34 +72,37 @@ impl ArtistPage {
         let is_failed = albums.error().is_some() && albums.items.is_empty();
         let (is_pending, all) = (albums.is_pending(), albums.items.clone());
         let beside = if page >= ROOMY { 308. } else { 256. };
-        let latest =
-            (page >= BESIDE && (is_pending || !all.is_empty())).then(|| {
-                let width = px(beside - metrics::GUTTER);
-                let card = match all.first() {
-                    Some(album) => {
-                        let kind = words::album_kind(album.kind.as_ref());
-                        let details = match album.released_at {
-                            Some(at) => format!("{} · {kind}", calendar.date(at)),
-                            None => kind.to_string(),
-                        };
-                        let card = cards::album(album, CardShape::Square, width, window, cx);
-                        let card = card.details(details);
-                        let is_new = album
-                            .released_at
-                            .is_some_and(|at| calendar.days_since(at) < FRESH);
-                        if is_new { card.badge("新") } else { card }
+        let latest = (page >= BESIDE && (is_pending || !all.is_empty())).then(|| {
+            let width = px(beside - metrics::GUTTER);
+            let card = match all.first() {
+                Some(album) => {
+                    let kind = words::album_kind(album.kind.as_ref());
+                    let details = match album.released_at {
+                        Some(at) => format!("{} · {kind}", calendar.date(at)),
+                        None => kind.to_string(),
+                    };
+                    let card = cards::album(album, CardShape::Square, width, window, cx);
+                    let card = card.details(details);
+                    let is_new = album
+                        .released_at
+                        .is_some_and(|at| calendar.days_since(at) < FRESH);
+                    if is_new {
+                        card.badge(text::artist::new_badge())
+                    } else {
+                        card
                     }
-                    None => Card::loading(CardShape::Square, width, 0),
-                };
-                // The section has the margin of a page, of which there is none
-                // between two columns.
-                div().flex_none().w(px(beside)).child(
-                    div().ml(px(-metrics::GUTTER)).child(
-                        Section::new("latest", "最新发行")
-                            .child(div().px(px(metrics::GUTTER)).child(card)),
-                    ),
-                )
-            });
+                }
+                None => Card::loading(CardShape::Square, width, 0),
+            };
+            // The section has the margin of a page, of which there is none
+            // between two columns.
+            div().flex_none().w(px(beside)).child(
+                div().ml(px(-metrics::GUTTER)).child(
+                    Section::new("latest", text::artist::latest_release())
+                        .child(div().px(px(metrics::GUTTER)).child(card)),
+                ),
+            )
+        });
         let top = div()
             .flex()
             .items_start()
@@ -106,10 +110,11 @@ impl ArtistPage {
             .children(latest);
 
         let more_albums = if is_failed {
-            let failed = failed("专辑", "albums", &self.albums);
-            Some(Section::new("albums", "专辑").child(failed))
+            let failed = failed(text::common::album(), "albums", &self.albums);
+            Some(Section::new("albums", text::common::album()).child(failed))
         } else if is_pending {
-            Some(Section::new("albums", "专辑").child(pending_shelf(CardShape::Square)))
+            let pending = pending_shelf(CardShape::Square);
+            Some(Section::new("albums", text::common::album()).child(pending))
         } else if all.len() > 1 {
             let shown: Vec<_> = all.into_iter().take(SHELF).collect();
             let shelf = Shelf::new("albums", shown.len(), move |at, width, window, cx| {
@@ -119,8 +124,8 @@ impl ArtistPage {
                     .into_any_element()
             });
             Some(
-                Section::new("albums", "专辑")
-                    .more("查看全部", to(Tab::Albums, cx))
+                Section::new("albums", text::common::album())
+                    .more(text::common::see_all(), to(Tab::Albums, cx))
                     .child(shelf),
             )
         } else {
@@ -137,7 +142,7 @@ impl ArtistPage {
         });
         let loading =
             |_: &mut Window, _: &mut App| pending_shelf(CardShape::Round).into_any_element();
-        let title = "相似歌手";
+        let title = text::artist::similar();
         let similar = similar.draw("similar", title, title, loading, window, cx);
         div().child(top).children(more_albums).children(similar)
     }
