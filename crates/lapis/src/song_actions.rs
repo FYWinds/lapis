@@ -24,10 +24,12 @@ pub struct Pick {
 }
 
 impl Pick {
+    /// Its number in the catalogue, if it is there.
     pub fn id(&self) -> Option<SongId> {
         match self.track {
-            Track::Song(id) => Some(id),
-            Track::Episode(_) | Track::File(_) => None,
+            Track::Song(id) => (!self.song.is_only_in_cloud()).then_some(id),
+            Track::File(_) => (self.song.id.0 != 0).then_some(self.song.id),
+            Track::Episode(_) => None,
         }
     }
 
@@ -158,7 +160,7 @@ pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
 pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
     let ids: Vec<SongId> = picks.iter().filter_map(Pick::id).collect();
     let songs: Vec<_> = (picks.iter())
-        .filter(|pick| pick.is_playable() && pick.id().is_some())
+        .filter(|pick| pick.is_playable() && matches!(pick.track, Track::Song(_)))
         .map(|pick| pick.song.clone())
         .collect();
     let keep = MenuItem::new("收藏到歌单").icon(IconName::ListPlus);

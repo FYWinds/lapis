@@ -268,9 +268,7 @@ impl Dialogs {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(made) => {
                     this.close(cx);
-                    if songs.is_empty() {
-                        navigator::go(Route::Playlist(made.id), cx);
-                    } else {
+                    if !songs.is_empty() {
                         put_into(&made, songs, cx);
                     }
                 }

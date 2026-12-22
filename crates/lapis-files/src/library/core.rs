@@ -624,7 +624,7 @@ impl Core {
             });
             gone.map(|(id, _)| *id).collect()
         };
-        let (mut all, mut unplayable) = (Vec::new(), Vec::new());
+        let (mut all, mut unplayable, mut away) = (Vec::new(), Vec::new(), Vec::new());
         for (id, entry) in &mut self.entries {
             let row = &entry.row;
             let Content::Song { info, cue } = &row.content else {
@@ -661,10 +661,10 @@ impl Core {
             match state {
                 FileState::Here | FileState::Missing => all.push(song.clone()),
                 FileState::Unplayable(_) => unplayable.push(song.clone()),
-                FileState::Away => {}
+                FileState::Away => away.push(song.clone()),
             }
         }
-        Songs::new(all, unplayable)
+        Songs::new(all, unplayable, away)
     }
 
     fn is_missing(&self, key: &str) -> bool {

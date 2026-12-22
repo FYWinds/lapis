@@ -7,11 +7,11 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_base::{Transition, transition};
-use lapis_model::Playability;
+use lapis_model::{Playability, Track};
 use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, motion};
 
-use super::SongList;
+use super::{BatchAct, SongList};
 use crate::account::{self, Act};
 use crate::dialogs;
 use crate::song_actions::{self, Pick};
@@ -43,6 +43,7 @@ pub(super) fn bar(
     let is_idle = count == 0;
     let is_blocked = !(picks.iter()).any(|pick| pick.song.access.play == Playability::Playable);
     let taking_out = this.spec.taking_out.clone();
+    let (acts, noun) = (this.spec.batch.clone(), this.spec.noun);
     let room = PageRoom::get(cx);
     let is_wide = window.viewport_size().width >= px(metrics::NARROW);
 
@@ -58,30 +59,54 @@ pub(super) fn bar(
         }
     };
     let (icon, label) = song_actions::next_words(cx);
-    let play = button("batch-play", IconName::Play, "播放")
-        .disabled(is_blocked)
-        .on_click(own(SongList::play_picks));
-    let next = button("batch-next", icon, label)
-        .disabled(is_blocked)
-        .on_click(own(|list, cx| {
-            let (picks, source) = (list.picks(cx), list.spec.source.clone());
-            song_actions::play_next(&picks, source, cx);
-        }));
-    let keep = button("batch-keep", IconName::ListPlus, "收藏到歌单")
-        .disabled(is_idle)
-        .locked(account::locked(Act::Keep, cx).filter(|_| !is_idle))
-        .on_click(own(|list, cx| {
-            let ids = (list.picks(cx).iter()).filter_map(Pick::id).collect();
-            dialogs::collect(ids, cx);
-        }));
-    let download = button("batch-download", IconName::Download, "下载")
-        .disabled(is_blocked)
-        .on_click(own(|list, cx| {
-            let plays =
-                |pick: &Pick| pick.id().is_some() && pick.song.access.play == Playability::Playable;
-            let picks = list.picks(cx).into_iter().filter(plays);
-            song_actions::download(picks.map(|pick| pick.song).collect(), cx);
-        }));
+    let acts: Vec<_> = acts
+        .into_iter()
+        .map(|act| match act {
+            BatchAct::Play => button("batch-play", IconName::Play, "播放")
+                .disabled(is_blocked)
+                .on_click(own(SongList::play_picks)),
+            BatchAct::Next => button("batch-next", icon, label)
+                .disabled(is_blocked)
+                .on_click(own(|list, cx| {
+                    let (picks, source) = (list.picks(cx), list.spec.source.clone());
+                    song_actions::play_next(&picks, source, cx);
+                })),
+            BatchAct::Keep => {
+                let is_idle = is_idle || !picks.iter().any(|pick| pick.id().is_some());
+                button("batch-keep", IconName::ListPlus, "收藏到歌单")
+                    .disabled(is_idle)
+                    .locked(account::locked(Act::Keep, cx).filter(|_| !is_idle))
+                    .on_click(own(|list, cx| {
+                        let ids = (list.picks(cx).iter()).filter_map(Pick::id).collect();
+                        dialogs::collect(ids, cx);
+                    }))
+            }
+            BatchAct::Download => button("batch-download", IconName::Download, "下载")
+                .disabled(is_blocked)
+                .on_click(own(|list, cx| {
+                    let plays = |pick: &Pick| {
+                        matches!(pick.track, Track::Song(_))
+                            && pick.song.access.play == Playability::Playable
+                    };
+                    let picks = list.picks(cx).into_iter().filter(plays);
+                    song_actions::download(picks.map(|pick| pick.song).collect(), cx);
+                })),
+            BatchAct::Own {
+                id,
+                icon,
+                label,
+                run,
+            } => {
+                let list = list.clone();
+                button(id, icon, label)
+                    .disabled(is_idle)
+                    .on_click(move |_, _, cx| {
+                        let picks = list.read(cx).picks(cx);
+                        run(picks, cx);
+                    })
+            }
+        })
+        .collect();
     let take_out = taking_out.map(|taking_out| {
         let list = list.clone();
         CapsuleButton::new("batch-take", taking_out.icon, taking_out.short)
@@ -95,9 +120,9 @@ pub(super) fn bar(
         .on_click(move |_, _, cx| close.update(cx, |list, cx| list.drop_picks(cx)));
     let theme = cx.theme();
     let words: SharedString = if is_idle {
-        "选择歌曲".into()
+        format!("选择{}", noun.0).into()
     } else {
-        format!("已选 {} 首", thousands(count)).into()
+        format!("已选 {} {}", thousands(count), noun.1).into()
     };
     let line = || {
         div()
@@ -128,10 +153,7 @@ pub(super) fn bar(
                 .child(words),
         )
         .child(line())
-        .child(play)
-        .child(next)
-        .child(keep)
-        .child(download)
+        .children(acts)
         .children(take_out)
         .child(line())
         .child(close);

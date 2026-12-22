@@ -14,7 +14,9 @@ use gpui::{
 use gpui_base::{Easing, spring, transition};
 
 use crate::palette::{MESH, MESH_ROWS, Palette};
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, format, motion};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, focus, format, motion,
+};
 
 static TABS: ComponentMeta = component_meta!("PanelTabs");
 
@@ -222,60 +224,72 @@ impl RenderOnce for PanelTabs {
                 spring("panel-tab-width", width, motion::quick(), window, cx),
             )
         });
+        let focuses: Vec<_> = (0..self.tabs.len())
+            .map(|index| {
+                let id = ElementId::from(("panel-tab", index));
+                let focus = focus::focus_of(&id, window, cx);
+                let ring = focus::focus_ring(&focus, px(6.), window, cx);
+                (id, focus, ring)
+            })
+            .collect();
         let theme = cx.theme();
         let (text, secondary) = (theme.text, theme.text_secondary);
         let selected = self.selected;
         let origin = Rc::new(Cell::new(px(0.)));
-        let tabs = self.tabs.into_iter().enumerate().map(|(index, tab)| {
-            let chosen = index == selected;
-            let (label, count) = tab;
-            let on_change = self.on_change.clone();
-            let (placed, origin) = (placed.clone(), origin.clone());
-            div()
-                .id(index)
-                .relative()
-                .flex_none()
-                .h(px(38.))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .whitespace_nowrap()
-                .text_color(if chosen { text } else { secondary })
-                .when(chosen, |tab| tab.font_weight(FontWeight::MEDIUM))
-                .hover(move |style| style.text_color(text))
-                .on_click(move |_, window, cx| {
-                    if !chosen {
-                        on_change(index, window, cx);
-                    }
-                })
-                .child(label)
-                .when(!count.is_empty(), |tab| {
-                    tab.child(
-                        div()
-                            .text_size(theme.text_caption)
-                            .font_weight(FontWeight::NORMAL)
-                            .font_features(format::tabular())
-                            .text_color(theme.text_tertiary)
-                            .child(count),
-                    )
-                })
-                .when(chosen, |tab| {
-                    tab.child(
-                        canvas(
-                            move |bounds: Bounds<Pixels>, window, _| {
-                                let now = (bounds.left() - origin.get(), bounds.size.width);
-                                if placed.replace(Some(now)) != Some(now) {
-                                    // A redraw asked for while drawing is dropped.
-                                    window.on_next_frame(|window, _| window.refresh());
-                                }
-                            },
-                            |_, _, _, _| {},
+        let tabs = self.tabs.into_iter().zip(focuses).enumerate().map(
+            |(index, (tab, (id, focus, ring)))| {
+                let chosen = index == selected;
+                let (label, count) = tab;
+                let on_change = self.on_change.clone();
+                let (placed, origin) = (placed.clone(), origin.clone());
+                gpui_base::Button::new(id)
+                    .track_focus(&focus)
+                    .key_context(focus::PRESSED)
+                    .children(ring)
+                    .relative()
+                    .flex_none()
+                    .h(px(38.))
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .whitespace_nowrap()
+                    .text_color(if chosen { text } else { secondary })
+                    .when(chosen, |tab| tab.font_weight(FontWeight::MEDIUM))
+                    .hover(move |style| style.text_color(text))
+                    .on_click(move |_, window, cx| {
+                        if !chosen {
+                            on_change(index, window, cx);
+                        }
+                    })
+                    .child(label)
+                    .when(!count.is_empty(), |tab| {
+                        tab.child(
+                            div()
+                                .text_size(theme.text_caption)
+                                .font_weight(FontWeight::NORMAL)
+                                .font_features(format::tabular())
+                                .text_color(theme.text_tertiary)
+                                .child(count),
                         )
-                        .absolute()
-                        .inset_0(),
-                    )
-                })
-        });
+                    })
+                    .when(chosen, |tab| {
+                        tab.child(
+                            canvas(
+                                move |bounds: Bounds<Pixels>, window, _| {
+                                    let now = (bounds.left() - origin.get(), bounds.size.width);
+                                    if placed.replace(Some(now)) != Some(now) {
+                                        // A redraw asked for while drawing is dropped.
+                                        window.on_next_frame(|window, _| window.refresh());
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                    })
+            },
+        );
         let tabs: Vec<_> = tabs.collect();
         let row = div()
             .relative()

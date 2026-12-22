@@ -351,6 +351,7 @@ impl Sidebar {
         let (clicked, pressed) = (self.carry.clone(), self.carry.clone());
         let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
             .low(low)
+            .within(&self.scroll)
             .grip(self.editing && is_pin)
             .lifted(lifted)
             .selected(selected == Some(pin))
@@ -397,6 +398,7 @@ impl Sidebar {
         let (route, name) = (entry.route, entry.name.clone());
         let item = NavItem::new(entry.key(), entry.icon, entry.name.clone())
             .low(low)
+            .within(&self.scroll)
             .on_click(move |_, _, cx| navigator::go(route, cx))
             .tool(IconName::Plus, "钉到侧栏", move |_, cx| {
                 arrangement::pin(pin, true, name.clone(), cx);

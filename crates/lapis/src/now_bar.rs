@@ -119,7 +119,8 @@ fn sleep_menu(cx: &App) -> Menu {
 /// Where the sound comes out, and what is done to it on the way.
 fn sound_menu(cx: &App) -> Menu {
     let services = services(cx);
-    let settings = services.settings.read(cx);
+    // It is built anew right after a choice, before anybody was told of that.
+    let settings = services.engine.preferences().get();
     let chosen = settings.sound.output.as_ref().map(|output| &output.id);
     let menu = Menu::new().label("输出设备").item(
         MenuItem::new("跟随系统默认")
@@ -490,6 +491,13 @@ impl NowBar {
                 .act(|_, cx| Some(toggle_desktop_lyrics(cx).into())),
         )
     }
+}
+
+/// Podcasts go on at the next speed there is.
+pub fn next_speed(cx: &App) {
+    let speed = services(cx).settings.read(cx).remembered.podcast_speed;
+    let faster = SPEEDS.iter().find(|it| **it > speed + 0.001);
+    set_speed(*faster.unwrap_or(&SPEEDS[0]), cx);
 }
 
 /// Shows the lyrics on the desktop or hides them, and says which.

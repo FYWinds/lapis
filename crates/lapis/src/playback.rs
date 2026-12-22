@@ -367,6 +367,16 @@ impl Playback {
         source.is_some_and(|source| source.origin == origin)
     }
 
+    /// The same for one of several that are from the same place, like an album
+    /// in the music library of this machine.
+    pub fn is_from_list(&self, list: &Source) -> bool {
+        let source = self.snapshot.queue.source();
+        source.is_some_and(|source| {
+            let is_told_apart = matches!(list.origin, Origin::Local | Origin::Other);
+            source.origin == list.origin && (!is_told_apart || source.name == list.name)
+        })
+    }
+
     /// At this moment.
     pub fn position(&self, cx: &gpui::App) -> Position {
         services(cx).engine.player().position()

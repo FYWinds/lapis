@@ -1,8 +1,9 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, StyleRefinement,
-    Window, div, prelude::*, px,
+    App, Bounds, ClickEvent, Div, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
+    ScrollHandle, SharedString, StyleRefinement, Window, canvas, div, prelude::*, px,
 };
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
@@ -12,6 +13,9 @@ static META: ComponentMeta = component_meta!("NavItem");
 
 /// Items do not nest, so one name serves every item.
 const GROUP: &str = "nav-item";
+
+/// What is left between an item that was scrolled to and the edge, which fades.
+const ROOM: Pixels = px(20.);
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type ToolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -36,6 +40,7 @@ pub struct NavItem {
     /// Only its icon, where there is no room for more.
     bare: bool,
     tool: Option<(IconName, SharedString, ToolHandler)>,
+    within: Option<ScrollHandle>,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
 }
@@ -57,6 +62,7 @@ impl NavItem {
             lifted: false,
             bare: false,
             tool: None,
+            within: None,
             on_click: None,
             usage: ComponentUse::new(&META),
         }
@@ -99,6 +105,12 @@ impl NavItem {
         self
     }
 
+    /// Scrolls this until the item is in view when the keys come to it.
+    pub fn within(mut self, scroll: &ScrollHandle) -> Self {
+        self.within = Some(scroll.clone());
+        self
+    }
+
     /// For a window with little height.
     pub fn low(mut self, low: bool) -> Self {
         self.height = if low { 34. } else { Self::HEIGHT };
@@ -114,10 +126,52 @@ impl NavItem {
     }
 }
 
+/// The focus ring, which when it appears brings itself into view.
+fn seen(
+    ring: Option<Div>,
+    id: &ElementId,
+    within: ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Div> {
+    let shown = window
+        .use_keyed_state((id.clone(), "ring"), cx, |_, _| Rc::new(Cell::new(false)))
+        .read(cx)
+        .clone();
+    let appears = !shown.replace(ring.is_some());
+    let ring = ring?;
+    if !appears {
+        return Some(ring);
+    }
+    let measure = canvas(
+        move |bounds: Bounds<Pixels>, window, _| {
+            let (view, mut offset) = (within.bounds(), within.offset());
+            let above = view.top() + ROOM - bounds.top();
+            let below = bounds.bottom() + ROOM - view.bottom();
+            if above > px(0.) {
+                offset.y = (offset.y + above).min(px(0.));
+            } else if below > px(0.) {
+                offset.y -= below;
+            } else {
+                return;
+            }
+            within.set_offset(offset);
+            // A redraw asked for while drawing is dropped.
+            window.on_next_frame(|window, _| window.refresh());
+        },
+        |_, _, _, _| {},
+    );
+    Some(ring.child(measure.absolute().inset_0()))
+}
+
 impl RenderOnce for NavItem {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_ring(&focus, cx.theme().radius_md, window, cx);
+        let ring = match self.within {
+            Some(within) => seen(ring, &self.id, within, window, cx),
+            None => ring,
+        };
         let theme = cx.theme();
         // A selected item keeps its tint under the pointer.
         let (rest, hover, pressed) = if self.selected {

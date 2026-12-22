@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription,
-    Task, Window, canvas, div, prelude::*, px, white,
+    AnyElement, App, Bounds, Context, Entity, Global, IntoElement, Pixels, Render, SharedString,
+    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px, white,
 };
 use gpui_base::Easing;
 use lapis_model::{Lyrics, Track};
@@ -74,6 +74,17 @@ pub struct SidePanel {
     _watching: [Subscription; 3],
 }
 
+struct Shown(WeakEntity<SidePanel>);
+
+impl Global for Shown {}
+
+/// Opens the queue, for what has no part in the window.
+pub fn show_queue(cx: &mut App) {
+    if let Some(Shown(panel)) = cx.try_global() {
+        let _ = panel.clone().update(cx, SidePanel::open_queue);
+    }
+}
+
 impl SidePanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (playback, library, artwork) = {
@@ -115,6 +126,7 @@ impl SidePanel {
         })
         .detach();
         this.ask(cx);
+        cx.set_global(Shown(cx.weak_entity()));
         this
     }
 
@@ -136,6 +148,12 @@ impl SidePanel {
     }
 
     /// Opens at the queue, goes there from another tab, or closes.
+    fn open_queue(&mut self, cx: &mut Context<Self>) {
+        if !self.shows_queue() {
+            self.toggle_queue(cx);
+        }
+    }
+
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.shows_queue() {
             self.open = false;

@@ -80,13 +80,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         }
     });
     let arrangement = cx.new(|_| Arrangement::new());
-    // What a file on this machine is called comes with the library.
-    follow(&playback, engine.watch_local(), cx, |playback, cx| {
-        if matches!(playback.track(), Some(Track::File(_))) {
-            playback.look_up(cx);
-            cx.notify();
-        }
-    });
     let services = Services {
         settings,
         library: cx.new(|_| Library::new(engine.account())),
@@ -188,6 +181,17 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
                 return;
             };
             engine.keep_queue();
+        }
+    })
+    .detach();
+    let mut downloads = engine.downloads().watch();
+    let for_downloads = Arc::downgrade(engine);
+    cx.background_spawn(async move {
+        while downloads.changed().await {
+            let Some(engine) = for_downloads.upgrade() else {
+                return;
+            };
+            engine.follow_downloads();
         }
     })
     .detach();

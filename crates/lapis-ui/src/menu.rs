@@ -198,7 +198,14 @@ fn leading_width(entries: &[Entry]) -> Option<f32> {
 
 /// The switch of an item. It slides, also when the menu is built anew.
 #[derive(IntoElement)]
-struct ItemSwitch(bool);
+pub struct ItemSwitch(bool);
+
+impl ItemSwitch {
+    /// Only shows whether it is on; the item around it is what is clicked.
+    pub fn new(on: bool) -> Self {
+        Self(on)
+    }
+}
 
 impl RenderOnce for ItemSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

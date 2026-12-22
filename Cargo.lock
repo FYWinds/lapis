@@ -3316,11 +3316,14 @@ dependencies = [
  "log",
  "md-5",
  "qrcode",
+ "raw-window-handle",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "windows",
+ "windows-registry",
  "windows-sys 0.101.0",
 ]
 
