@@ -729,7 +729,24 @@ impl RenderOnce for FloatLayer {
         let leaving = draw_leaving(window, cx);
         let open = draw_open(window, cx);
         let tip = draw_tip(window, cx);
-        let layer = div();
+        // A press or a scroll moves on from what a tooltip is about, also from
+        // one that is only on its way.
+        let watch = canvas(
+            |_, _, _| {},
+            |_, _, window, _| {
+                window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        hide_tip(window, cx);
+                    }
+                });
+                window.on_mouse_event(|_: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        hide_tip(window, cx);
+                    }
+                });
+            },
+        );
+        let layer = div().child(watch);
         if leaving.is_none() && open.is_none() && tip.is_none() {
             return layer;
         }
@@ -913,22 +930,6 @@ fn draw_tip(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     };
     let tip = cx.global::<Host>().tip.as_ref()?;
     let (anchor, clear, text) = (tip.anchor, tip.clear, tip.text.clone());
-    // A press or a scroll moves on from what the tooltip was about.
-    let watch = canvas(
-        |_, _, _| {},
-        |_, _, window, _| {
-            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    hide_tip(window, cx);
-                }
-            });
-            window.on_mouse_event(|_: &ScrollEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture {
-                    hide_tip(window, cx);
-                }
-            });
-        },
-    );
     let theme = cx.theme();
     let bubble = shown.map(|opacity| Growing {
         child: div()
@@ -953,7 +954,7 @@ fn draw_tip(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         dismiss: None,
         placed: None,
     });
-    Some(div().child(watch).children(bubble).into_any_element())
+    Some(div().children(bubble).into_any_element())
 }
 
 /// A control that says something about itself where it stands: what a key just

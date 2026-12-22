@@ -85,7 +85,7 @@ pub use icon::{Assets, Icon, IconName};
 pub use initials::initial;
 pub use levels::Levels;
 pub use links::LinkText;
-pub use menu::{ContextMenu, DropdownMenu, Menu, MenuItem, MenuPanel, MenuTrigger};
+pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};
 pub use nav_item::NavItem;

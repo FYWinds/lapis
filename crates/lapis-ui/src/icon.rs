@@ -34,6 +34,7 @@ macro_rules! icons {
 
 icons! {
     Album => "album",
+    AppWindow => "app-window",
     ArrowDown => "arrow-down",
     ArrowLeft => "arrow-left",
     ArrowUp => "arrow-up",
@@ -107,6 +108,7 @@ icons! {
     PlayFilled => "play-filled",
     Plus => "plus",
     Podcast => "podcast",
+    Power => "power",
     Radio => "radio",
     Repeat => "repeat",
     RepeatOne => "repeat-1",
@@ -137,8 +139,9 @@ icons! {
 }
 
 impl IconName {
-    /// The drawing, for code that takes its lines apart.
-    pub(crate) fn source(self) -> &'static str {
+    /// The drawing, for code that takes its lines apart, and for the system,
+    /// which wants pictures.
+    pub fn source(self) -> &'static str {
         let path = self.path();
         FILES
             .iter()
