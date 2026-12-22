@@ -19,7 +19,7 @@ use lapis_ui::{
     component_meta, metrics, page_width, toast,
 };
 
-use super::super::common::{come, trouble};
+use super::super::common::{come, signed_out, trouble};
 use super::super::pieces::{Pieces, at_end, end_row};
 use super::parts;
 use crate::episodes::{self, Group};
@@ -28,7 +28,7 @@ use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::{account, login, navigator};
+use crate::{account, navigator};
 
 static META: ComponentMeta = component_meta!("PodcastUpdatesPage");
 
@@ -459,15 +459,7 @@ impl Render for UpdatesPage {
         let usage = ComponentUse::new(&META);
         let frame = PageFrame::new("podcast-updates", &self.scroll);
         if !account::is_signed_in(cx) {
-            let message = Message::new(IconName::CircleUser, "登录后才能看到")
-                .text("登录后，订阅的播客和更新会同步过来")
-                .page()
-                .action(
-                    Button::new("login", "登录")
-                        .icon(IconName::User)
-                        .variant(ButtonVariant::Primary)
-                        .on_click(|_, _, cx| login::open(cx)),
-                );
+            let message = signed_out("登录后，订阅的播客和更新会同步过来");
             return usage.tag(frame.child(message));
         }
         let (podcasts, is_whole) = {
