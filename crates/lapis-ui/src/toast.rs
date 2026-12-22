@@ -139,7 +139,6 @@ pub fn show_toast(cx: &mut App, toast: Toast) -> ShownToast {
 }
 
 /// Whether any message is on screen.
-#[allow(dead_code, reason = "for what else stands at the bottom of a page")]
 pub(crate) fn has_toasts(cx: &App) -> bool {
     cx.try_global::<Toasts>()
         .is_some_and(|toasts| toasts.queue.entries.iter().any(Entry::active))

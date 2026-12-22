@@ -220,7 +220,6 @@ impl EpisodeView {
             .collect()
     }
 
-    #[allow(clippy::too_many_arguments, reason = "all of it is one row")]
     fn time(
         &self,
         introduction: &Introduction,

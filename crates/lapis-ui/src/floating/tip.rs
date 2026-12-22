@@ -23,7 +23,7 @@ const TIP_FLASH: Duration = Duration::from_millis(1300);
 
 enum TipState {
     /// Until the pointer has rested long enough. Dropping the task cancels it.
-    Waiting(#[allow(dead_code)] Task<()>),
+    Waiting(#[expect(dead_code, reason = "dropping it is all")] Task<()>),
     Shown(Instant),
     Leaving(Instant),
 }

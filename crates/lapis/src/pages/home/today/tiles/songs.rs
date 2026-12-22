@@ -168,7 +168,7 @@ pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each is said once, by name")]
 fn album(
     title: &'static str,
     thing: &Thing,

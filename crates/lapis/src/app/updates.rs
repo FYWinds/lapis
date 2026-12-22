@@ -9,10 +9,6 @@ use crate::data::days;
 use crate::seams;
 use crate::services::services;
 
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "there is none before one is published")
-)]
 #[derive(Debug, PartialEq)]
 pub struct Release {
     pub version: SharedString,

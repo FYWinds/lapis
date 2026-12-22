@@ -27,9 +27,32 @@ lapis-signer-api = { path = "crates/lapis-signer-api" }
 lapis-store = { path = "crates/lapis-store" }
 lapis-ui = { path = "crates/lapis-ui" }
 
+aes = "0.9.4"
+async-channel = "2.5.0"
+async-executor = "1.14.1"
+async-io = "2.6.0"
 base64 = "0.23.1"
+blocking = "1.7.0"
+bytes = "1.12.2"
+event-listener = "5.4.2"
+fastrand = "2.5.0"
+futures-core = "0.3.34"
+futures-lite = "2.7.0"
+getrandom = "0.4.4"
+log = "0.4.35"
+md-5 = "0.11.0"
+qrcode = { version = "0.15.0", default-features = false }
+raw-window-handle = "0.6.2"
+reqwest = { version = "0.13.5", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.11.0"
+symphonia = { version = "0.6.1", default-features = false }
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", default-features = false }
+windows = "0.62.2"
+windows-registry = "0.6.1"
+windows-sys = "0.101.0"
 
 # gpui is pinned to one commit of a fork (see [patch.crates-io]); the crates.io
 # release these version requirements name is older.
@@ -39,6 +62,14 @@ gpui-base = "=1.0.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 jiff = "1.1.1"
 kurbo = "0.13.2"
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+
+# An exception that is not needed any more says so itself, unlike `allow`.
+[workspace.lints.clippy]
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
 
 [profile.dev]
 debug = "line-tables-only"
