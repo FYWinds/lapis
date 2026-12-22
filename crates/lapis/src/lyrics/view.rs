@@ -16,7 +16,8 @@ use lapis_model::{LyricLine, LyricWord, Phase};
 use lapis_store::settings::{LyricAlignment, LyricFont, LyricSize};
 use lapis_ui::{
     ActiveTheme, GlassButton, Icon, IconName, LyricFill, LyricPlace, LyricStyle, LyricText,
-    TimedWord, format, motion,
+    TimedWord, format,
+    motion::{self, mix, smoothstep},
 };
 
 use super::{
@@ -218,16 +219,6 @@ fn share(alignment: LyricAlignment) -> f32 {
         LyricAlignment::Center => 0.5,
         LyricAlignment::Right => 1.,
     }
-}
-
-/// From 0 to 1 between the two, which may be the wrong way round.
-fn smooth(from: f32, to: f32, at: f32) -> f32 {
-    let part = ((at - from) / (to - from)).clamp(0., 1.);
-    part * part * (3. - 2. * part)
-}
-
-fn mix(from: f32, to: f32, part: f32) -> f32 {
-    from + (to - from) * part
 }
 
 /// Takes so much of the room that is left over.
@@ -858,8 +849,8 @@ impl LyricsView {
         let Metrics { top, zone, .. } = self.metrics;
         let bottom = layout.room.height.as_f32() - zone;
         let (y, height) = (item.y.value(), item.height);
-        smooth(top - height * 0.35, top + self.em * 1.5, y)
-            * smooth(bottom + height * 0.3, bottom - self.em * 1.6, y + height)
+        smoothstep(top - height * 0.35, top + self.em * 1.5, y)
+            * smoothstep(bottom + height * 0.3, bottom - self.em * 1.6, y + height)
     }
 
     pub fn focus_point(&self) -> FocusPoint {

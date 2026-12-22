@@ -81,8 +81,10 @@ impl Shell {
         let panel = cx.new(SidePanel::new);
         let now_bar = cx.new(|cx| NowBar::new(panel.clone(), window, cx));
         let controls = now_bar.read(cx).controls().clone();
-        let player =
-            cx.new(|cx| PlayerPage::new(now_bar.clone(), panel.clone(), controls, window, cx));
+        let player = cx.new(|cx| {
+            let (bar, panel) = (now_bar.clone(), panel.clone());
+            PlayerPage::new(navigator.clone(), bar, panel, controls, window, cx)
+        });
         let page = navigator.read(cx);
         Self {
             page: (page.turns(), page.current().view.clone()),
