@@ -11,7 +11,7 @@ use lapis_store::CacheKey;
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::switch::{self, Switch, Telling};
-use crate::{network, services::services, words};
+use crate::{services::services, words};
 
 mod changes;
 
@@ -117,7 +117,7 @@ impl Library {
         }
         self.playlists.begin();
         cx.notify();
-        let playlists = services(cx).backend().my_playlists();
+        let playlists = services(cx).ask(|it| it.my_playlists());
         let profile = services(cx).engine.profile();
         let known = self.playlists.value().is_some();
         let kept = (!known).then(|| profile.cached(CacheKey::my_playlists()));
@@ -137,7 +137,6 @@ impl Library {
                 drop(profile.cache(CacheKey::my_playlists(), playlists.clone()));
             }
             let _ = this.update(cx, |this, cx| {
-                network::heard(&playlists, cx);
                 this.playlists.finish(playlists);
                 cx.notify();
             });
@@ -146,7 +145,7 @@ impl Library {
     }
 
     fn ask_for_liked(&self, cx: &mut Context<Self>) -> Task<()> {
-        let liked = services(cx).backend().liked_songs();
+        let liked = services(cx).ask(|it| it.liked_songs());
         let profile = services(cx).engine.profile();
         let kept = (self.liked.is_empty()).then(|| profile.cached(CacheKey::liked_songs()));
         cx.spawn(async move |this, cx| {
@@ -208,7 +207,7 @@ impl Switch for SongId {
     }
 
     fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
-        services(cx).backend().set_liked(*self, liked)
+        services(cx).ask(|it| it.set_liked(*self, liked))
     }
 
     fn refused(&self, liked: bool, error: Error, library: &mut Library, cx: &mut Context<Library>) {

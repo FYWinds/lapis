@@ -6,8 +6,6 @@ use gpui::{App, Context, Entity, IntoElement, Pixels, Task, Window, canvas, div,
 use lapis_model::{Answer, Cursor, Error, Page};
 use lapis_ui::{ActiveTheme, Button, IconName, Message, Spinner, metrics};
 
-use crate::network;
-
 type Ask<T> = Rc<dyn Fn(Option<Cursor>, &App) -> Answer<Page<T>>>;
 
 enum Next {
@@ -92,7 +90,6 @@ impl<T: 'static> Pieces<T> {
     }
 
     fn came(&mut self, answer: lapis_model::Result<Page<T>>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         // This is the end of that task, which must not be dropped while it runs.
         self.asking.take().into_iter().for_each(Task::detach);
         match answer {

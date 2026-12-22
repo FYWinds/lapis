@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
-use lapis_model::{Answer, PlaylistId};
+use lapis_model::{Answer, Backend, PlaylistId};
 use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
@@ -63,7 +63,7 @@ impl Arrangement {
 
     /// Remembers it, also for the next start.
     fn set_name(&mut self, pin: Pin, name: SharedString, cx: &mut Context<Self>) {
-        if let Some(key) = name_key(pin) {
+        if let Some(key) = CacheKey::pin_name(pin) {
             let profile = services(cx).engine.profile();
             drop(profile.cache(key, name.to_string()));
             self.names.insert(pin, name);
@@ -81,7 +81,7 @@ impl Arrangement {
     /// from the service.
     fn look_up(&mut self, cx: &mut Context<Self>) {
         for &pin in &self.layout.pins {
-            let Some(key) = name_key(pin) else {
+            let Some(key) = CacheKey::pin_name(pin) else {
                 continue;
             };
             if self.names.contains_key(&pin) || self.looking.contains_key(&pin) {
@@ -93,7 +93,7 @@ impl Arrangement {
                 let name = match kept {
                     Some(name) => name,
                     None => {
-                        let asked = cx.update(|cx| ask_name(pin, cx));
+                        let asked = cx.update(|cx| services(cx).ask(|it| ask_name(pin, &**it)));
                         match asked.await {
                             Ok(name) => name.to_string(),
                             Err(error) => {
@@ -144,20 +144,7 @@ impl Arrangement {
     }
 }
 
-/// Where the name of a pinned thing is kept. The places of the app have theirs.
-fn name_key(pin: Pin) -> Option<CacheKey<String>> {
-    let (kind, id) = match pin {
-        Pin::Playlist(id) | Pin::Chart(id) => ("playlist", id.0),
-        Pin::Album(id) => ("album", id.0),
-        Pin::Artist(id) => ("artist", id.0),
-        Pin::Podcast(id) => ("podcast", id.0),
-        _ => return None,
-    };
-    Some(CacheKey::other(&format!("name/{kind}/{id}")))
-}
-
-fn ask_name(pin: Pin, cx: &App) -> Answer<Arc<str>> {
-    let backend = services(cx).backend();
+fn ask_name(pin: Pin, backend: &dyn Backend) -> Answer<Arc<str>> {
     match pin {
         Pin::Playlist(id) | Pin::Chart(id) => {
             let playlist = backend.playlist(id);

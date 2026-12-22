@@ -5,7 +5,7 @@ pub mod dialogs;
 mod downloads;
 mod drop;
 mod folders;
-mod groups;
+pub mod groups;
 mod halves;
 mod local;
 mod matching;

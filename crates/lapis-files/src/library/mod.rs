@@ -231,15 +231,7 @@ impl Library {
             if !recycle {
                 return Ok(Vec::new());
             }
-            let kept = unblock(move || {
-                let (ids, paths): (Vec<_>, Vec<_>) = files.into_iter().unzip();
-                let failed = paths::recycle(paths.clone()).into_iter();
-                let id_of = |path| ids[paths.iter().position(|p| *p == path).unwrap_or(0)];
-                failed
-                    .map(|(path, error)| (id_of(path), error))
-                    .collect::<Vec<_>>()
-            })
-            .await;
+            let kept = unblock(move || paths::recycle(files)).await;
             let back: Vec<_> = kept.iter().map(|(id, _)| *id).collect();
             if !back.is_empty() {
                 let _ = inbox.send(Message::Do(Box::new(move |core| core.unhide(&back))));
@@ -260,16 +252,7 @@ impl Library {
         let inbox = self.inbox.clone();
         run(async move {
             let files = files.await?;
-            let failed = unblock(move || {
-                let paths = files.iter().map(|(_, path)| path.clone()).collect();
-                let failed = paths::unrecycle(paths).into_iter();
-                let failed = failed.filter_map(|(path, error)| {
-                    let (id, _) = files.iter().find(|(_, other)| *other == path)?;
-                    Some((*id, error))
-                });
-                failed.collect()
-            })
-            .await;
+            let failed = unblock(move || paths::unrecycle(files)).await;
             let _ = inbox.send(Message::Do(Box::new(move |core| core.unhide(&songs))));
             Ok(failed)
         })

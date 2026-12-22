@@ -18,13 +18,13 @@ use crate::{
     client::Client,
     params::Params,
     records::{
-        albums::AlbumRecord,
+        albums,
         artists::ArtistRecord,
         json::{List, loose, optional_number},
         pages,
         playlists::PlaylistRecord,
         podcasts::{EpisodeRecord, PodcastRecord},
-        songs::{EitherSong, SongRecord},
+        songs::SongRecord,
         users::UserRecord,
     },
     transport::Request,
@@ -215,7 +215,7 @@ struct SongInfo {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LyricRecord {
-    song: EitherSong,
+    song: SongRecord,
     /// The part of a line that has to do with the words.
     #[serde(default, deserialize_with = "loose")]
     highlight_text: String,
@@ -290,14 +290,6 @@ fn old_words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
         .with("queryCorrect", query.exact.is_none())
 }
 
-fn turn<T, U>(page: Page<T>, items: impl FnOnce(Vec<T>) -> Vec<U>) -> Page<U> {
-    Page {
-        items: items(page.items),
-        total: page.total,
-        next: page.next,
-    }
-}
-
 impl Client {
     async fn hot_searches(self: Arc<Self>) -> Result<Vec<HotSearch>> {
         let request = Request::new("/api/search/pc/chart/list", Params::default());
@@ -359,15 +351,13 @@ impl Client {
                 .with("needCorrect", query.exact.is_none())
                 .with("channel", channel(&query)),
         );
-        let page = self
-            .find::<Resource<SongInfo>>(&request, offset, "resources", "totalCount")
-            .await?;
-        Ok(turn(page, |songs| {
-            let songs = songs
-                .into_iter()
-                .map(|song| song.base_info.simple_song_data);
+        let turn = |songs: Vec<Resource<SongInfo>>| {
+            let songs = songs.into_iter();
+            let songs = songs.map(|song| song.base_info.simple_song_data);
             self.songs_from(songs.collect(), List::default())
-        }))
+        };
+        self.find(&request, offset, "resources", "totalCount", turn)
+            .await
     }
 
     async fn search_lyrics(
@@ -380,10 +370,7 @@ impl Client {
             "/api/search/resource/lyric",
             words(&query, PER_PAGE, offset),
         );
-        let page = self
-            .find::<LyricRecord>(&request, offset, "resources", "totalCount")
-            .await?;
-        Ok(turn(page, |records| {
+        let turn = |records: Vec<LyricRecord>| {
             let records = records.into_iter().map(|record| {
                 let line = record.line();
                 (record.song, line)
@@ -391,7 +378,9 @@ impl Client {
             self.songs_with(records)
                 .map(|(song, line)| LyricMatch { song, line })
                 .collect()
-        }))
+        };
+        self.find(&request, offset, "resources", "totalCount", turn)
+            .await
     }
 
     async fn search_playlists(
@@ -404,10 +393,9 @@ impl Client {
             "/api/v1/search/playlist/get",
             old_words(&query, PER_PAGE, offset),
         );
-        let page = self
-            .find::<PlaylistRecord>(&request, offset, "playlists", "playlistCount")
-            .await?;
-        Ok(turn(page, |playlists| self.playlists_from(playlists)))
+        let turn = |playlists: Vec<PlaylistRecord>| self.playlists_from(playlists);
+        self.find(&request, offset, "playlists", "playlistCount", turn)
+            .await
     }
 
     async fn search_albums(
@@ -420,10 +408,8 @@ impl Client {
             "/api/v1/search/album/get",
             old_words(&query, PER_PAGE, offset),
         );
-        let page = self
-            .find::<AlbumRecord>(&request, offset, "albums", "albumCount")
-            .await?;
-        Ok(turn(page, album_summaries))
+        self.find(&request, offset, "albums", "albumCount", albums::summaries)
+            .await
     }
 
     async fn search_artists(
@@ -436,10 +422,8 @@ impl Client {
             "/api/v1/search/artist/get",
             old_words(&query, PEOPLE_PER_PAGE, offset),
         );
-        let page = self
-            .find::<ArtistRecord>(&request, offset, "artists", "artistCount")
-            .await?;
-        Ok(turn(page, artist_summaries))
+        self.find(&request, offset, "artists", "artistCount", artist_summaries)
+            .await
     }
 
     async fn search_podcasts(
@@ -449,15 +433,14 @@ impl Client {
     ) -> Result<Page<PodcastSummary>> {
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new("/api/search/voicelist/get", words(&query, PER_PAGE, offset));
-        let page = self
-            .find::<Resource<PodcastRecord>>(&request, offset, "resources", "totalCount")
-            .await?;
-        Ok(turn(page, |podcasts| {
+        let turn = |podcasts: Vec<Resource<PodcastRecord>>| {
+            let podcasts = podcasts.into_iter();
             podcasts
-                .into_iter()
                 .map(|podcast| podcast.base_info.into_summary())
                 .collect()
-        }))
+        };
+        self.find(&request, offset, "resources", "totalCount", turn)
+            .await
     }
 
     async fn search_episodes(
@@ -467,12 +450,11 @@ impl Client {
     ) -> Result<Page<Episode>> {
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new("/api/search/voice/get", words(&query, PER_PAGE, offset));
-        let page = self
-            .find::<Resource<EpisodeRecord>>(&request, offset, "resources", "totalCount")
-            .await?;
-        Ok(turn(page, |episodes| {
+        let turn = |episodes: Vec<Resource<EpisodeRecord>>| {
             self.episodes_from(episodes.into_iter().map(|e| e.base_info).collect())
-        }))
+        };
+        self.find(&request, offset, "resources", "totalCount", turn)
+            .await
     }
 
     async fn search_users(
@@ -485,27 +467,26 @@ impl Client {
             "/api/v1/search/user/get",
             old_words(&query, PEOPLE_PER_PAGE, offset),
         );
-        let page = self
-            .find::<UserRecord>(&request, offset, "userprofiles", "userprofileCount")
-            .await?;
-        Ok(turn(page, people))
+        self.find(&request, offset, "userprofiles", "userprofileCount", people)
+            .await
     }
 
     /// Asks for the records behind the first `offset` ones. `items` and `total`
     /// are what the endpoint calls them and the number of all there are.
-    async fn find<T: DeserializeOwned>(
+    async fn find<R: DeserializeOwned, T>(
         self: &Arc<Self>,
         request: &Request,
         offset: u32,
         items: &str,
         total: &str,
+        turn: impl FnOnce(Vec<R>) -> Vec<T>,
     ) -> Result<Page<T>> {
         let reply = self.call(request).await?.accept()?;
         let reply: PageReply = reply.read()?;
         let fields = reply.data.or(reply.result).unwrap_or_default();
         let field = |name: &str| fields.get(name).map(|value| value.get());
 
-        let list: List<T> = field(items)
+        let list: List<R> = field(items)
             .and_then(|list| serde_json::from_str(list).ok())
             .unwrap_or_default();
         let received = list.received();
@@ -519,14 +500,8 @@ impl Client {
             .unwrap_or_else(|| {
                 total.is_some_and(|total| offset as usize + received < total as usize)
             });
-        let items = list.usable(request.label())?;
-        Ok(pages::page(items, offset, received, more, total))
+        pages::page(list, offset, more, total, request.label(), turn)
     }
-}
-
-fn album_summaries(albums: Vec<AlbumRecord>) -> Vec<AlbumSummary> {
-    let albums = albums.into_iter().filter(|album| album.id != 0);
-    albums.map(AlbumRecord::into_summary).collect()
 }
 
 fn artist_summaries(artists: Vec<ArtistRecord>) -> Vec<ArtistSummary> {

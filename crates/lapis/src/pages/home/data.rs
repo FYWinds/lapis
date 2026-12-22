@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, Subscription};
+use gpui::{App, AppContext as _, Context, Entity, Subscription, Task};
+use lapis_files::Watch;
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Chart, ChartEntry,
     ChartGroup, DailySong, Episode, EpisodeOrder, Error, Feature, HomeContent, HomeKind,
@@ -18,8 +19,11 @@ use lapis_ui::{Toast, toast};
 
 use crate::asked::Asked;
 use crate::days;
+use crate::pages::files::groups;
 use crate::pages::part::{Retry, Stand};
 use crate::services::services;
+use crate::song_actions::Pick;
+use crate::song_rows::Group;
 
 type Section = Entity<Asked<Option<HomeSection>>>;
 
@@ -58,6 +62,11 @@ pub struct HomeData {
     tagged: HashMap<Arc<str>, Entity<Asked<Vec<PlaylistSummary>>>>,
     songs_like: HashMap<SongId, Entity<Asked<Vec<Song>>>>,
     tags: Option<Entity<Asked<Vec<Arc<str>>>>>,
+    /// What is on this machine. It is put together when that changes: a music
+    /// library can have ten thousand songs, and the pages are drawn often.
+    downloads: Rc<[Pick]>,
+    files: Rc<[Pick]>,
+    following: Vec<Task<()>>,
     /// Waits for another batch.
     another: HashMap<HomeKind, Subscription>,
     /// Each asks again for one of all these, if that could not be had.
@@ -130,7 +139,55 @@ impl HomeData {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self::default();
         this.look_back(cx);
+        let engine = services(cx).engine.clone();
+        this.follow(engine.downloads().watch(), Self::look_at_downloads, cx);
+        this.follow(engine.local().watch(), Self::look_at_files, cx);
         this
+    }
+
+    fn follow(
+        &mut self,
+        mut changes: Watch,
+        look: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        look(self, cx);
+        self.following.push(cx.spawn(async move |this, cx| {
+            while changes.changed().await && this.update(cx, look).is_ok() {}
+        }));
+    }
+
+    fn look_at_downloads(&mut self, cx: &mut Context<Self>) {
+        let state = services(cx).engine.downloads().state();
+        let songs = state.files().iter().filter_map(|file| match &*file.item {
+            lapis_files::Item::Song(song) => Some(Arc::new(song.clone())),
+            _ => None,
+        });
+        self.downloads = Group::new(songs, groups::source(groups::DOWNLOADS)).picks;
+        cx.notify();
+    }
+
+    fn look_at_files(&mut self, cx: &mut Context<Self>) {
+        let state = services(cx).engine.local().state();
+        let source = groups::source(groups::LOCAL);
+        self.files = Group::of_files(state.songs.all(), source).picks;
+        cx.notify();
+    }
+
+    /// Songs that were downloaded, the latest first.
+    pub fn downloads(&self) -> Group {
+        Group {
+            picks: self.downloads.clone(),
+            source: groups::source(groups::DOWNLOADS),
+        }
+    }
+
+    /// The music library.
+    pub fn files(&self) -> Group {
+        Group {
+            picks: self.files.clone(),
+            source: groups::source(groups::LOCAL),
+        }
     }
 
     /// Reads again what was not heard to its end.
@@ -220,10 +277,9 @@ impl HomeData {
 
     /// A playlist, or a chart, with the first of its songs.
     pub fn playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Entity<Asked<Playlist>> {
-        let backend = services(cx).engine.backend().clone();
         let make = |cx: &mut Context<_>| {
-            let ask = move |_: &dyn Backend| -> Answer<Playlist> {
-                Box::pin(with_first_songs(backend.clone(), id))
+            let ask = move |it: &Arc<dyn Backend>| -> Answer<Playlist> {
+                Box::pin(with_first_songs(it.clone(), id))
             };
             Asked::fleeting(ask, cx)
         };
@@ -278,8 +334,7 @@ impl HomeData {
     /// New episodes of the podcasts one subscribed to.
     pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
         let make = |cx: &mut Context<_>| {
-            let key = || CacheKey::other("podcast_updates");
-            Asked::new(key, |it| it.podcast_updates(None), cx)
+            Asked::new(CacheKey::podcast_updates, |it| it.podcast_updates(None), cx)
         };
         let updates = &mut self.updates;
         updates
@@ -315,7 +370,7 @@ impl HomeData {
     /// Kinds of music there are playlists of, one of each group in turn.
     pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Arc<str>>>> {
         let make = |cx: &mut Context<_>| {
-            let ask = |it: &dyn Backend| -> Answer<Vec<Arc<str>>> {
+            let ask = |it: &Arc<dyn Backend>| -> Answer<Vec<Arc<str>>> {
                 let groups = it.playlist_tags();
                 Box::pin(async move { Ok(in_turn(&groups.await?)) })
             };

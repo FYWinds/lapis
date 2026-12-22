@@ -2,22 +2,21 @@
 //! bar: from its left corner along the top edge and round the right corner.
 //! Pointing at the rim brings out a handle; a click or a drag along it seeks.
 
-use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::panic::Location;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui::{
-    App, Bounds, Corners, CursorStyle, CustomShader, DispatchPhase, Element, ElementId, EntityId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, RenderOnce,
+    App, Bounds, Corners, CustomShader, Element, ElementId, EntityId, GlobalElementId, Hitbox,
+    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Position, RenderOnce,
     Rgba, ShaderUniforms, Style, Window, point, px, size,
 };
 use gpui_base::transition;
 
-use crate::seek_bar::{Dragged, Naming, Progress, time_tip};
-use crate::{ActiveTheme, floating, motion};
+use crate::scrub::{Course, Dragged, Grip, Naming, Scrub, SeekHandler, TimeTip};
+use crate::seek_bar::Progress;
+use crate::{ActiveTheme, motion};
 
 /// The shader draws this far beyond the bar, for the glow.
 const MARGIN: f32 = 12.;
@@ -206,14 +205,6 @@ impl Line {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct Pointer {
-    /// Where along the line the pointer is, while it is at it.
-    at: Option<f32>,
-}
-
-type SeekHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
-
 /// Mount it in the `relative` player bar, which it covers without catching
 /// anything but what happens at the rim.
 #[derive(IntoElement)]
@@ -260,20 +251,14 @@ impl ProgressRim {
 
 impl RenderOnce for ProgressRim {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let pointer = window
-            .use_keyed_state(self.id.clone(), cx, |_, _| {
-                Rc::new(Cell::new(Pointer::default()))
-            })
-            .read(cx)
-            .clone();
-        let now = pointer.get();
+        let near = window.use_keyed_state(self.id.clone(), cx, |_, _| Dragged::default());
+        let grip = Grip {
+            near: near.read(cx).clone(),
+            dragged: self.dragged,
+        };
         let hot = transition(
             (self.id.clone(), "hot"),
-            if now.at.is_some() || self.dragged.get().is_some() {
-                1.
-            } else {
-                0.
-            },
+            f32::from(grip.is_hot()),
             motion::fade(),
             window,
             cx,
@@ -292,14 +277,13 @@ impl RenderOnce for ProgressRim {
         RimElement {
             id: self.id,
             progress: self.progress,
-            dragged: self.dragged,
+            grip,
             opacity: self.opacity,
             naming: self.naming,
             corner: self.corner.as_f32(),
             hot,
             light,
             head,
-            pointer,
             view: window.current_view(),
             on_seek: self.on_seek,
         }
@@ -309,14 +293,13 @@ impl RenderOnce for ProgressRim {
 struct RimElement {
     id: ElementId,
     progress: Progress,
-    dragged: Dragged,
+    grip: Grip,
     opacity: f32,
     naming: Option<Naming>,
     corner: f32,
     hot: f32,
     light: [f32; 4],
     head: [f32; 4],
-    pointer: Rc<Cell<Pointer>>,
     view: EntityId,
     on_seek: SeekHandler,
 }
@@ -329,24 +312,28 @@ struct Rim {
 }
 
 impl Rim {
-    fn local(self, position: Point<Pixels>) -> (f32, f32) {
+    fn local(&self, position: Point<Pixels>) -> (f32, f32) {
         let local = position - self.origin;
         (local.x.as_f32(), local.y.as_f32())
     }
+}
 
-    fn fraction(self, position: Point<Pixels>) -> f32 {
+impl Course for Rim {
+    const LIT: bool = true;
+
+    fn fraction(&self, position: Point<Pixels>) -> f32 {
         let (x, y) = self.local(position);
         self.line.project(x, y) / self.line.length()
     }
 
-    fn is_near(self, position: Point<Pixels>) -> bool {
+    fn is_near(&self, position: Point<Pixels>) -> bool {
         let (x, y) = self.local(position);
         self.line.is_near(x, y)
     }
 
-    fn point(self, fraction: f32) -> Point<Pixels> {
+    fn point(&self, fraction: f32) -> Point<Pixels> {
         let (x, y) = self.line.at(fraction * self.line.length());
-        self.origin + point(px(x), px(y))
+        self.origin + point(px(x), px(y - 4.))
     }
 }
 
@@ -423,7 +410,7 @@ impl Element for RimElement {
             line.right + MARGIN,
             line.radius,
         ];
-        let drag = self.dragged.get();
+        let drag = self.grip.dragged.get();
         let (fraction, rate) = match drag {
             Some(fraction) => (fraction, 0.),
             None => (self.progress.fraction(), self.progress.rate()),
@@ -436,8 +423,7 @@ impl Element for RimElement {
         ];
         params[2] = self.light;
         params[3] = self.head;
-        let pointer = self.pointer.get();
-        if let (Some(at), None) = (pointer.at, drag) {
+        if let (Some(at), None) = (self.grip.near.get(), drag) {
             params[4] = [at * line.length(), 0.6, 0., 0.];
         }
         params[4][2] = rate * line.length();
@@ -456,87 +442,18 @@ impl Element for RimElement {
         );
         window.paint_shader(drawn, Corners::default(), &SHADER, uniforms, cx);
 
-        for area in areas.iter() {
-            window.set_cursor_style(CursorStyle::PointingHand, area);
-        }
-
-        let areas: Rc<[Hitbox]> = areas.drain(..).collect();
-        let (state, dragged, view, id, length, naming) = (
-            self.pointer.clone(),
-            self.dragged.clone(),
-            self.view,
-            self.id.clone(),
-            self.progress.length,
-            self.naming.clone(),
-        );
-        let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
-            let text = time_tip(length.mul_f32(fraction), naming.as_ref());
-            let at = rim.point(fraction) - point(px(0.), px(4.));
-            floating::point_tip(&id, at, text, window, cx);
-        });
-        {
-            let (state, dragged) = (state.clone(), dragged.clone());
-            let (say, areas) = (say.clone(), areas.clone());
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let before = (state.get(), dragged.get());
-                let mut now = before.0;
-                let fraction = rim.fraction(event.position);
-                if before.1.is_some() {
-                    dragged.set(Some(fraction));
-                } else {
-                    let near = rim.is_near(event.position)
-                        && areas.iter().any(|area| area.is_hovered(window));
-                    now.at = near.then_some(fraction);
-                }
-                if (now, dragged.get()) == before {
-                    return;
-                }
-                state.set(now);
-                match dragged.get().or(now.at) {
-                    Some(fraction) => say(fraction, window, cx),
-                    None => floating::hide_tip(window, cx),
-                }
-                cx.notify(view);
-            });
-        }
-        {
-            let (state, dragged, say) = (state.clone(), dragged.clone(), say.clone());
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && rim.is_near(event.position)
-                    && areas.iter().any(|area| area.is_hovered(window))
-                {
-                    let fraction = rim.fraction(event.position);
-                    state.set(Pointer { at: Some(fraction) });
-                    dragged.set(Some(fraction));
-                    say(fraction, window, cx);
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            });
-        }
-        let on_seek = self.on_seek.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                return;
-            }
-            let Some(fraction) = dragged.take() else {
-                return;
-            };
-            let near = rim.is_near(event.position);
-            state.set(Pointer {
-                at: near.then_some(fraction),
-            });
-            if !near {
-                floating::hide_tip(window, cx);
-            }
-            on_seek(fraction, window, cx);
-            cx.notify(view);
-        });
+        let scrub = Scrub {
+            grip: self.grip.clone(),
+            view: self.view,
+            tip: Some(TimeTip {
+                id: self.id.clone(),
+                length: self.progress.length,
+                naming: self.naming.clone(),
+            }),
+            focus: None,
+            on_seek: self.on_seek.clone(),
+        };
+        scrub.listen(rim, areas.drain(..).collect(), window);
     }
 }
 

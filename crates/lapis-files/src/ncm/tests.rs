@@ -7,7 +7,8 @@ use super::*;
 use crate::{
     note::{Note, NoteKind},
     tags,
-    testing::{hex, md5, unhex},
+    testing::{md5, unhex},
+    text::hex,
 };
 
 fn vectors() -> Value {

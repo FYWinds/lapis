@@ -31,6 +31,8 @@ pub use layer::FloatLayer;
 pub(crate) use layer::OpenSubmenu;
 pub(crate) use place::{Anchoring, Side};
 pub use place::{FloatRegion, FloatRoom};
+#[cfg(test)]
+pub(crate) use tip::tip_text;
 pub use tip::{TipAnchor, hide_tip, point_tip};
 pub(crate) use tip::{correct_tip, flash_tip, hover_tip, scrolled};
 pub(crate) use trigger::{ClickHandler, Opens, context_over, context_target, measured, opening};

@@ -3,6 +3,7 @@
 //! there, and can fail and be asked for again without the others.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{AppContext as _, Context, EventEmitter, Task};
@@ -10,10 +11,9 @@ use lapis_model::{Answer, Backend, ErrorKind, Load, Playlist, PlaylistId, Result
 use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::network;
 use crate::services::services;
 
-type Ask<T> = Rc<dyn Fn(&dyn Backend) -> Answer<T>>;
+type Ask<T> = Rc<dyn Fn(&Arc<dyn Backend>) -> Answer<T>>;
 
 /// Where answers are kept between runs.
 struct Shelf<T> {
@@ -41,7 +41,7 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
     /// Asks at once. `key` is what the answer is kept as.
     pub fn new(
         key: impl Fn() -> CacheKey<T> + 'static,
-        ask: impl Fn(&dyn Backend) -> Answer<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         Self::since(i64::MIN, key, ask, cx)
@@ -52,7 +52,7 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
     pub fn since(
         fresh_since: i64,
         key: impl Fn() -> CacheKey<T> + 'static,
-        ask: impl Fn(&dyn Backend) -> Answer<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let key = Rc::new(key);
@@ -79,7 +79,7 @@ impl Asked<Playlist> {
 impl<T: Clone + Send + 'static> Asked<T> {
     /// For what is not kept.
     pub fn fleeting(
-        ask: impl Fn(&dyn Backend) -> Answer<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         Self::build(None, i64::MIN, ask, cx)
@@ -88,7 +88,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
     fn build(
         shelf: Option<Shelf<T>>,
         fresh_since: i64,
-        ask: impl Fn(&dyn Backend) -> Answer<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
@@ -134,7 +134,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         self.load.begin();
         cx.notify();
         let services = services(cx);
-        let answer = (self.ask)(services.backend());
+        let answer = services.ask(&*self.ask);
         let kept = (self.shelf.as_ref()).filter(|_| self.load.value().is_none());
         let kept = kept.map(|shelf| (shelf.read)(services.engine.profile()));
         let fresh_since = self.fresh_since;
@@ -174,7 +174,6 @@ impl<T: Clone + Send + 'static> Asked<T> {
     }
 
     fn answered(&mut self, answer: Result<T>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         if let Ok(value) = &answer {
             self.keep(value, cx);
             if self.load.value().is_none() {
