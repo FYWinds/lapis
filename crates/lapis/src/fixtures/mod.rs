@@ -30,4 +30,5 @@ pub use pretend::{Releases, offer, offer_made_up, pretend};
 pub use session::{Phone, ways_to_end};
 #[cfg(feature = "devtools")]
 pub use trials::Way;
+#[cfg(feature = "devtools")]
 pub use verses::Verses;

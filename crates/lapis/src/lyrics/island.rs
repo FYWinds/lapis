@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, Hsla, IntoElement,
     MouseMoveEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Window, canvas,
     div, prelude::*, px,
 };
@@ -79,6 +79,15 @@ fn alignment(alignment: LyricAlignment) -> (IconName, &'static str) {
     }
 }
 
+/// One of the buttons.
+struct Key {
+    /// Which it is, for where it was drawn and for the focus.
+    at: usize,
+    id: &'static str,
+    tip: SharedString,
+    color: Hsla,
+}
+
 impl Island {
     pub fn new(compact: bool, cx: &mut Context<Self>) -> Self {
         let (lyrics, settings) = {
@@ -98,13 +107,10 @@ impl Island {
         }
     }
 
-    /// A button; `at` is which of them, and `act` says what it did.
+    /// `act` says what it did.
     fn button(
         &self,
-        at: usize,
-        id: &'static str,
-        tip: impl Into<SharedString>,
-        color: gpui::Hsla,
+        Key { at, id, tip, color }: Key,
         face: impl IntoElement,
         act: impl Fn(&mut Window, &mut App) -> Option<SharedString> + 'static,
         window: &mut Window,
@@ -183,7 +189,13 @@ impl Render for Island {
                 change(cx, |lyrics| lyrics.translation = !on);
                 Some(tip.into())
             };
-            parts.push(self.button(0, "translation", tip, toggled(on), "译", act, window, cx));
+            let key = Key {
+                at: 0,
+                id: "translation",
+                tip: tip.into(),
+                color: toggled(on),
+            };
+            parts.push(self.button(key, "译", act, window, cx));
         }
         if has_romanization {
             let on = choices.romanization;
@@ -192,7 +204,13 @@ impl Render for Island {
                 change(cx, |lyrics| lyrics.romanization = !on);
                 Some(tip.into())
             };
-            parts.push(self.button(1, "romanization", tip, toggled(on), "音", act, window, cx));
+            let key = Key {
+                at: 1,
+                id: "romanization",
+                tip: tip.into(),
+                color: toggled(on),
+            };
+            parts.push(self.button(key, "音", act, window, cx));
         }
         if !parts.is_empty() && has_look {
             parts.push(rule(cx).into_any_element());
@@ -217,7 +235,13 @@ impl Render for Island {
                 Some(format!("歌词字号：{next_name}").into())
             };
             let tip = format!("歌词字号：{name}（点击切换）");
-            parts.push(self.button(2, "size", tip, usual, face, act, window, cx));
+            let key = Key {
+                at: 2,
+                id: "size",
+                tip: tip.into(),
+                color: usual,
+            };
+            parts.push(self.button(key, face, act, window, cx));
 
             let (icon, name) = alignment(choices.alignment);
             let next = next_alignment(choices.alignment);
@@ -227,7 +251,13 @@ impl Render for Island {
                 Some(format!("歌词对齐：{}", alignment(next).1).into())
             };
             let tip = format!("歌词对齐：{name}（点击切换）");
-            parts.push(self.button(3, "alignment", tip, usual, face, act, window, cx));
+            let key = Key {
+                at: 3,
+                id: "alignment",
+                tip: tip.into(),
+                color: usual,
+            };
+            parts.push(self.button(key, face, act, window, cx));
         }
         if !self.compact {
             if !parts.is_empty() {
@@ -238,7 +268,13 @@ impl Render for Island {
                 settings::open_at(Section::Player, "", cx);
                 None
             };
-            parts.push(self.button(4, "settings", "播放页设置", usual, face, act, window, cx));
+            let key = Key {
+                at: 4,
+                id: "settings",
+                tip: "播放页设置".into(),
+                color: usual,
+            };
+            parts.push(self.button(key, face, act, window, cx));
         }
 
         let is_there = !parts.is_empty();

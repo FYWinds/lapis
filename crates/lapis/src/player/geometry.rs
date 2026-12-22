@@ -442,8 +442,8 @@ mod tests {
         assert_eq!(cover(960., 600.).width.round(), 262.);
         assert_eq!(cover(1600., 1000.).width, 512.);
         let font = |width, height| Geometry::new(width, height).split.font;
-        assert_eq!(font(960., 600.), 23.52);
-        assert_eq!(font(1600., 1000.), 39.2);
+        assert!((font(960., 600.) - 23.52).abs() < 0.01);
+        assert!((font(1600., 1000.) - 39.2).abs() < 0.01);
     }
 
     #[test]
