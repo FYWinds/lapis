@@ -70,6 +70,22 @@ pub fn window(cx: &App) -> Option<AnyWindowHandle> {
     opened.as_ref().map(|opened| opened.window)
 }
 
+/// Draws again when the mini player comes or goes.
+pub fn observe<T: 'static>(cx: &mut Context<T>) -> Subscription {
+    cx.observe_global::<Current>(|_, cx| cx.notify())
+}
+
+/// Closes the mini player from outside of its window.
+pub fn close(cx: &mut App) {
+    let Some(Current(Some(Opened { window, mini }), _)) = cx.try_global() else {
+        return;
+    };
+    let (window, mini) = (*window, mini.clone());
+    let _ = window.update(cx, |_, window, cx| {
+        let _ = mini.update(cx, |mini, cx| mini.close(window, cx));
+    });
+}
+
 fn takes_focus() -> bool {
     #[cfg(feature = "devtools")]
     return !lapis_devtools::is_in_background();

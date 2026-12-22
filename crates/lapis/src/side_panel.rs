@@ -85,13 +85,6 @@ struct Shown(WeakEntity<SidePanel>);
 
 impl Global for Shown {}
 
-/// Opens the queue, for what has no part in the window.
-pub fn show_queue(cx: &mut App) {
-    if let Some(Shown(panel)) = cx.try_global() {
-        let _ = panel.clone().update(cx, SidePanel::open_queue);
-    }
-}
-
 /// Opens the comments on what plays.
 pub fn show_comments(cx: &mut App) {
     if let Some(Shown(panel)) = cx.try_global() {
@@ -206,12 +199,6 @@ impl SidePanel {
     }
 
     /// Opens at the queue, goes there from another tab, or closes.
-    fn open_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.shows_queue(cx) {
-            self.toggle_queue(cx);
-        }
-    }
-
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
         if self.shows_queue(cx) {
             self.open = false;
