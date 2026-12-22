@@ -5,12 +5,11 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, Global, IntoElement, Render, SharedString, WeakEntity,
-    Window, prelude::*,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, prelude::*,
 };
 use lapis_ui::{
-    ComponentMeta, ComponentUse, CoverArt, IconName, PageFrame, PageScroll, Toast, component_meta,
-    toast,
+    ComponentMeta, ComponentUse, CoverArt, IconName, InputState, PageFrame, PageScroll, Toast,
+    component_meta, toast,
 };
 
 use super::downloads::Downloads;
@@ -48,24 +47,8 @@ pub struct HalvesPage {
     scroll: PageScroll,
 }
 
-/// Goes to the other half and looks for the same words there.
-pub fn cross(route: Route, words: SharedString, cx: &mut App) {
-    let last = cx.default_global::<LastPage>().0.clone();
-    navigator::go(route, cx);
-    navigator::in_window(cx, move |window, cx| {
-        let Some(page) = last.and_then(|page| page.upgrade()) else {
-            return;
-        };
-        let find = page.read(cx).find(route, cx);
-        find.update(cx, |find, cx| find.set_value(words, window, cx));
-    });
-}
-
-/// The page that was opened last, for words that are taken along.
-#[derive(Default)]
-struct LastPage(Option<WeakEntity<HalvesPage>>);
-
-impl Global for LastPage {}
+/// A half has the words that are looked for searched for in the other one.
+pub struct Cross(pub SharedString);
 
 impl HalvesPage {
     pub fn new(half: Half, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -74,9 +57,18 @@ impl HalvesPage {
         let downloads = cx.new(|cx| Downloads::new(scroll.clone(), window, cx));
         cx.observe(&local, |_, _, cx| cx.notify()).detach();
         cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&local, window, |this, _, Cross(words), window, cx| {
+            let find = this.downloads.read(cx).find.clone();
+            cross(Route::Downloads, &find, words, window, cx);
+        })
+        .detach();
+        cx.subscribe_in(&downloads, window, |this, _, Cross(words), window, cx| {
+            let find = this.local.read(cx).find.clone();
+            cross(Route::Local, &find, words, window, cx);
+        })
+        .detach();
         let drop = cx.new(|_| DropZone::new(offer, dropped));
         cx.observe(&drop, |_, _, cx| cx.notify()).detach();
-        cx.default_global::<LastPage>().0 = Some(cx.entity().downgrade());
         let this = Self {
             half,
             local,
@@ -96,13 +88,17 @@ impl HalvesPage {
         self.downloads
             .update(cx, |downloads, cx| downloads.set_shown(!is_local, cx));
     }
+}
 
-    fn find(&self, route: Route, cx: &App) -> Entity<lapis_ui::InputState> {
-        match route {
-            Route::Downloads => self.downloads.read(cx).find.clone(),
-            _ => self.local.read(cx).find.clone(),
-        }
-    }
+fn cross(
+    route: Route,
+    find: &Entity<InputState>,
+    words: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    find.update(cx, |find, cx| find.set_value(words.clone(), window, cx));
+    navigator::go(route, cx);
 }
 
 fn offer(dragged: &super::drop::Dragged) -> Offer {
@@ -221,5 +217,46 @@ impl Render for HalvesPage {
             frame = frame.above(DropZone::layer(&self.drop, window, cx));
         }
         ComponentUse::new(&META).tag(frame)
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_model::AlbumId;
+
+    use super::*;
+    use crate::made_up;
+
+    fn shown(cx: &App) -> Entity<HalvesPage> {
+        let page = navigator::installed(cx).map(|it| it.read(cx).current().view.clone());
+        let page = page.and_then(|page| page.downcast().ok());
+        page.expect("one of these is shown")
+    }
+
+    #[gpui::test]
+    fn words_go_along_on_the_page_one_came_back_to(cx: &mut TestAppContext) {
+        let _dir = made_up::start(cx);
+        let cx = cx.add_empty_window();
+        let navigator = cx.update(|window, cx| navigator::install(Route::Local, window, cx));
+        let first = cx.update(|_, cx| shown(cx));
+        for route in [Route::Album(AlbumId(1)), Route::Local] {
+            cx.update(|_, cx| navigator::go(route, cx));
+        }
+        let later = cx.update(|_, cx| shown(cx));
+        assert_ne!(first, later);
+        for _ in 0..2 {
+            navigator.update(cx, |navigator, cx| navigator.go_back(cx));
+        }
+        let local = first.read_with(cx, |page, _| page.local.clone());
+        local.update(cx, |_, cx| cx.emit(Cross("rain".into())));
+
+        let words = |page: &Entity<HalvesPage>, cx: &App| {
+            page.read(cx).downloads.read(cx).find.read(cx).value()
+        };
+        cx.update(|_, cx| {
+            assert_eq!(shown(cx), first);
+            assert_eq!((&*words(&first, cx), &*words(&later, cx)), ("rain", ""));
+        });
     }
 }

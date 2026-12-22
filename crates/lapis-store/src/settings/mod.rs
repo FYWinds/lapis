@@ -45,6 +45,15 @@ macro_rules! settings {
             pub(crate) fn tidy(&mut self) {
                 $(value::Group::tidy(&mut self.$field);)*
             }
+
+            /// Every setting that is a [`Secret`], as table and key of the file.
+            fn secrets() -> impl Iterator<Item = (&'static str, &'static str)> {
+                let groups = [$((stringify!($field), <$type as value::Group>::FIELDS),)*];
+                groups.into_iter().flat_map(|(group, fields)| {
+                    let secrets = fields.iter().filter(|(_, is_secret)| *is_secret);
+                    secrets.map(move |(key, _)| (group, *key))
+                })
+            }
         }
     };
 }
