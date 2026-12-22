@@ -22,6 +22,7 @@ use lapis_ui::{
     motion, page_width,
 };
 
+use super::super::common::{come, is_gone, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -159,11 +160,11 @@ impl EpisodePage {
                 self.show(episode, cx);
             }
             Err(error) => {
-                if matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied) {
+                if is_gone(&error) {
                     // What is kept of it is of no use either.
                     self.episode.clear();
-                } else if self.episode.value().is_some() && error.kind != ErrorKind::Offline {
-                    parts::stale(&error, cx);
+                } else if self.episode.value().is_some() {
+                    stale(&error, cx);
                 }
                 self.episode.finish(Err(error));
             }
@@ -509,10 +510,11 @@ impl EpisodePage {
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .or(known.map(|it| it.comment_count));
-        parts::tab_row(match comments.filter(|count| *count > 0) {
+        let row = match comments.filter(|count| *count > 0) {
             Some(comments) => row.count(1, count(comments)),
             None => row,
-        })
+        };
+        section().child(row.divider(true))
     }
 
     fn about(
@@ -659,12 +661,11 @@ impl EpisodePage {
                 None => div(),
             }
         };
-        let main = div().min_w_0().child(self.tab_row(cx)).child(parts::coming(
-            body,
-            self.turned,
-            window,
-            cx,
-        ));
+        let main =
+            div()
+                .min_w_0()
+                .child(self.tab_row(cx))
+                .child(come(body, self.turned, window, cx));
         let beside = self.beside(is_below, window, cx);
         let content = if is_below {
             div()
@@ -841,7 +842,7 @@ fn pending() -> impl IntoElement {
     let line = Skeleton::new().w_full().h(px(4.)).mt(px(8.));
     div()
         .child(div().h(px(52.)).px(px(metrics::GUTTER)).child(line))
-        .child(parts::tab_row(Tabs::new("tabs", 0).items(TABS)))
+        .child(section().child(Tabs::new("tabs", 0).divider(true).items(TABS)))
         .child(
             div()
                 .max_w(px(680.))
@@ -872,10 +873,10 @@ impl Render for EpisodePage {
                     .child(header)
                     .child(self.content(&episode, window, cx))
             }
+            (None, Some(error)) if is_gone(&error) => frame.child(self.gone().page()),
             (None, Some(error)) => {
                 let this = cx.entity().downgrade();
-                let gone = || self.gone();
-                frame.child(parts::failure(&error, gone, move |_, cx| {
+                frame.child(trouble(&error, self.gone(), move |_, cx| {
                     let _ = this.update(cx, |this, cx| this.load(cx));
                 }))
             }

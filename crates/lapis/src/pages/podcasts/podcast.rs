@@ -25,6 +25,7 @@ use lapis_ui::{
     TrackTable, component_meta, metrics, page_width, text_width,
 };
 
+use super::super::common::{come, is_gone, section, stale, trouble};
 use super::parts;
 use crate::comments::Comments;
 use crate::episodes;
@@ -198,11 +199,11 @@ impl PodcastPage {
                 self.renew(cx);
             }
             Err(error) => {
-                if matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied) {
+                if is_gone(&error) {
                     // What is kept of it is of no use either.
                     self.podcast.clear();
-                } else if self.podcast.value().is_some() && error.kind != ErrorKind::Offline {
-                    parts::stale(&error, cx);
+                } else if self.podcast.value().is_some() {
+                    stale(&error, cx);
                 }
                 self.podcast.finish(Err(error));
             }
@@ -775,7 +776,7 @@ impl PodcastPage {
         if self.tab == Tab::Episodes {
             row = row.tools(FindField::new("find", &self.find));
         }
-        parts::tab_row(row)
+        section().child(row.divider(true))
     }
 
     fn filters(&self, podcast: &Podcast, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1169,59 +1170,54 @@ impl Page for PodcastPage {
 impl Render for PodcastPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("podcast", self.id.0), &self.scroll);
-        let page =
-            match (self.podcast.value().cloned(), self.podcast.phase()) {
-                (Some(podcast), _) => {
-                    let summary = &podcast.summary;
-                    let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                        .filter(|_| summary.artwork != lapis_model::Artwork::None)
-                        .map(|palette| palette.vibrant);
-                    let frame = frame.tint(tint).child(self.header(&podcast, window, cx));
-                    if summary.episode_count == 0 && self.episodes.is_empty() {
-                        frame.child(no_episodes())
-                    } else {
-                        let body = match self.tab {
-                            Tab::Episodes => self.list(&podcast, cx),
-                            Tab::Comments => {
-                                let room = page_width(window, cx);
-                                let thread = Thread::Podcast(self.id);
-                                parts::comments(&mut self.comments, thread, room, window, cx)
-                            }
-                        };
-                        let mut frame = frame
-                            .child(self.tab_row(&podcast, cx))
-                            .child(parts::coming(body, self.turned, window, cx));
-                        if let Some(songs) = self.songs.clone() {
-                            if self.tab == Tab::Episodes {
-                                frame = frame.guide(songs.read(cx).guide(cx));
-                            }
-                            for floating in SongList::above(&songs, window, cx) {
-                                frame = frame.above(floating);
-                            }
+        let page = match (self.podcast.value().cloned(), self.podcast.phase()) {
+            (Some(podcast), _) => {
+                let summary = &podcast.summary;
+                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
+                    .filter(|_| summary.artwork != lapis_model::Artwork::None)
+                    .map(|palette| palette.vibrant);
+                let frame = frame.tint(tint).child(self.header(&podcast, window, cx));
+                if summary.episode_count == 0 && self.episodes.is_empty() {
+                    frame.child(no_episodes())
+                } else {
+                    let body = match self.tab {
+                        Tab::Episodes => self.list(&podcast, cx),
+                        Tab::Comments => {
+                            let room = page_width(window, cx);
+                            let thread = Thread::Podcast(self.id);
+                            parts::comments(&mut self.comments, thread, room, window, cx)
                         }
-                        frame
-                    }
-                }
-                (None, Phase::Failed(error)) => {
-                    let this = cx.entity().downgrade();
-                    let gone = || {
-                        Message::new(IconName::Podcast, "这个播客不在了")
-                            .text("它可能已经被下架")
-                            .action(Button::new("back", "回去").on_click(|_, _, cx| {
-                                if let Some(navigator) = navigator::installed(cx) {
-                                    navigator.update(cx, |it, cx| it.go_back(cx));
-                                }
-                            }))
                     };
-                    frame.child(parts::failure(error, gone, move |_, cx| {
-                        let _ = this.update(cx, |this, cx| this.load(cx));
-                    }))
+                    let mut frame = frame.child(self.tab_row(&podcast, cx)).child(come(
+                        body,
+                        self.turned,
+                        window,
+                        cx,
+                    ));
+                    if let Some(songs) = self.songs.clone() {
+                        if self.tab == Tab::Episodes {
+                            frame = frame.guide(songs.read(cx).guide(cx));
+                        }
+                        for floating in SongList::above(&songs, window, cx) {
+                            frame = frame.above(floating);
+                        }
+                    }
+                    frame
                 }
-                _ => frame
-                    .child(PageHeader::loading(window, cx))
-                    .child(parts::tab_row(Tabs::new("tabs", 0).items(["节目", "评论"])))
-                    .child(self.pending()),
-            };
+            }
+            (None, Phase::Failed(error)) => {
+                let this = cx.entity().downgrade();
+                let gone =
+                    Message::new(IconName::Podcast, "这个播客不在了").text("它可能已经被下架");
+                frame.child(trouble(error, gone, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| this.load(cx));
+                }))
+            }
+            _ => frame
+                .child(PageHeader::loading(window, cx))
+                .child(section().child(Tabs::new("tabs", 0).divider(true).items(["节目", "评论"])))
+                .child(self.pending()),
+        };
         ComponentUse::new(&META).tag(page)
     }
 }
