@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, Context, Task};
+use gpui::{App, AppContext as _, Context, Task};
 use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PlayState, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
@@ -14,10 +14,6 @@ use lapis_ui::{HeardMark, format};
 use crate::playback::Turned;
 use crate::services::services;
 
-/// Less than this at the beginning is not listening yet, and with less than
-/// that left it is over. The store sees it the same way.
-const BEGUN: Duration = Duration::from_secs(5);
-const REST: Duration = Duration::from_secs(15);
 /// More than the front page shows, for when some of them are heard meanwhile.
 const UNFINISHED: u32 = 8;
 
@@ -28,6 +24,14 @@ struct Current {
     podcast: Option<PodcastId>,
     at: Duration,
     length: Option<Duration>,
+}
+
+enum Right {
+    /// Goes with the account that asked.
+    Asking {
+        _answer: Task<()>,
+    },
+    Known(bool),
 }
 
 #[derive(Default)]
@@ -43,7 +47,7 @@ pub struct Listened {
     unfinished: Option<Vec<Arc<Episode>>>,
     looking: Option<Task<()>>,
     /// What the service says about episodes that have to be paid for.
-    playable: HashMap<EpisodeId, bool>,
+    playable: HashMap<EpisodeId, Right>,
     /// Goes up with everything that is not just a second more of the current
     /// episode.
     version: u64,
@@ -56,7 +60,7 @@ fn now() -> i64 {
 }
 
 fn is_begun(progress: &EpisodeProgress) -> bool {
-    !progress.finished && progress.position >= BEGUN
+    !progress.finished && progress.position >= EpisodeProgress::BEGUN
 }
 
 /// The part that was heard, from 0 to 1.
@@ -294,7 +298,6 @@ impl Listened {
         finished: bool,
         cx: &mut Context<Self>,
     ) -> Vec<(EpisodeId, Option<EpisodeProgress>)> {
-        let profile = services(cx).engine.profile();
         let mut before = Vec::with_capacity(episodes.len());
         for episode in episodes {
             if self.is_current(episode.id) {
@@ -320,10 +323,7 @@ impl Listened {
                     at: now(),
                 },
             });
-            match now {
-                Some(now) => drop(profile.restore_episode(now)),
-                None => drop(profile.forget_episode(episode.id)),
-            }
+            write_down(episode.id, now, cx);
             self.know(episode.id, now, cx);
         }
         self.look_for_unfinished(cx);
@@ -337,7 +337,6 @@ impl Listened {
         before: Vec<(EpisodeId, Option<EpisodeProgress>)>,
         cx: &mut Context<Self>,
     ) {
-        let profile = services(cx).engine.profile();
         for (id, was) in before {
             if self.is_current(id) {
                 if let Some(was) = was {
@@ -345,10 +344,7 @@ impl Listened {
                 }
                 continue;
             }
-            match was {
-                Some(was) => drop(profile.restore_episode(was)),
-                None => drop(profile.forget_episode(id)),
-            }
+            write_down(id, was, cx);
             self.know(id, was, cx);
         }
         self.look_for_unfinished(cx);
@@ -425,7 +421,10 @@ impl Listened {
             }
             Some(EpisodeMark::Bought | EpisodeMark::LimitedFree) | None => return true,
         };
-        self.playable.get(&episode.id).copied().unwrap_or(by_mark)
+        match self.playable.get(&episode.id) {
+            Some(Right::Known(can)) => *can,
+            Some(Right::Asking { .. }) | None => by_mark,
+        }
     }
 
     /// Asks the service about that.
@@ -436,17 +435,21 @@ impl Listened {
             return;
         }
         let answer = services(cx).backend().can_play_episode(id);
-        cx.spawn(async move |this, cx| match answer.await {
-            Ok(can) => {
-                let _ = this.update(cx, |this, cx| {
-                    this.playable.insert(id, can);
+        let answer = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(can) => {
+                    this.playable.insert(id, Right::Known(can));
                     this.version += 1;
                     cx.notify();
-                });
-            }
-            Err(error) => log::warn!("nobody knows whether it can be heard: {error}"),
-        })
-        .detach();
+                }
+                Err(error) => {
+                    log::warn!("nobody knows whether it can be heard: {error}");
+                    this.playable.remove(&id);
+                }
+            });
+        });
+        (self.playable).insert(id, Right::Asking { _answer: answer });
     }
 
     /// Somebody else is signed in.
@@ -461,6 +464,21 @@ impl Listened {
     }
 }
 
+/// `None` for one nobody has listened to.
+fn write_down(id: EpisodeId, progress: Option<EpisodeProgress>, cx: &App) {
+    let profile = services(cx).engine.profile();
+    let written = match progress {
+        Some(progress) => profile.restore_episode(progress),
+        None => profile.forget_episode(id),
+    };
+    cx.background_spawn(async move {
+        if let Err(error) = written.await {
+            log::warn!("how far an episode was heard is not kept: {error}");
+        }
+    })
+    .detach();
+}
+
 fn progress_of(current: &Current) -> Option<EpisodeProgress> {
     let duration = current.length?;
     Some(EpisodeProgress {
@@ -468,7 +486,7 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
         podcast: current.podcast?,
         position: current.at,
         duration,
-        finished: current.at + REST > duration,
+        finished: current.at + EpisodeProgress::REST > duration,
         at: now(),
     })
 }
@@ -481,4 +499,34 @@ pub fn is_playing(id: EpisodeId, cx: &App) -> Option<bool> {
         let state = &playback.snapshot().state;
         matches!(state, PlayState::Playing | PlayState::Loading)
     })
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn what_one_account_may_hear_is_not_left_to_the_next(cx: &mut TestAppContext) {
+        let _dir = made_up::start(cx);
+        let listened = cx.read(|cx| services(cx).listened.clone());
+        // It says it is paid for, and the service says that it was.
+        let paid = |id| Episode {
+            mark: Some(EpisodeMark::Paid),
+            ..crate::fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+        };
+        let (first, second) = (paid(10_127), paid(10_126));
+        let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);
+
+        listened.update(cx, |listened, cx| {
+            listened.want_rights(&first, cx);
+            listened.clear(cx);
+            listened.want_rights(&second, cx);
+        });
+        // It was asked about later.
+        made_up::until(cx, "an answer", |cx| can(&second, cx));
+        assert!(!cx.read(|cx| can(&first, cx)));
+    }
 }
