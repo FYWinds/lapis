@@ -118,6 +118,33 @@ fn everything_is_there_at_the_next_start() -> Outcome {
 }
 
 #[test]
+fn a_list_that_is_over_is_not_gone_on_with() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    play(&engine)?;
+    let player = engine.player();
+    player.set_mode(PlayMode::Sequence);
+    player.next();
+    player.next();
+    let is_last = || player.snapshot().queue.place() == Some((5, 6));
+    let plays = || player.snapshot().state == PlayState::Playing;
+    until("the last song", || {
+        is_last() && plays() && player.position().length.is_some()
+    });
+    engine.keep_position();
+    assert_eq!(block_on(engine.profile().lists(5))?.len(), 1);
+
+    let end = player.position().length.ok_or("no length")?;
+    player.seek(end - Duration::from_secs(8));
+    until("the end", || {
+        plays() && player.position().at > end - Duration::from_secs(9)
+    });
+    engine.keep_position();
+    assert!(block_on(engine.profile().lists(5))?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn an_episode_goes_on_where_it_was_left() -> Outcome {
     const LEFT: Duration = Duration::from_secs(120);
     let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {
