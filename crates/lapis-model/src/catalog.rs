@@ -2,7 +2,32 @@ use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, ArtistId, PlaylistId, SongId, UserRef};
+use crate::{AlbumId, Answer, ArtistId, Cursor, Lyrics, Page, PlaylistId, SongId, UserRef};
+
+/// What the service has, looked up by its number.
+pub trait Catalog: Send + Sync + 'static {
+    fn playlist(&self, id: PlaylistId) -> Answer<Playlist>;
+
+    /// Any number of songs, in the order asked for. Ones the catalogue no
+    /// longer has are left out.
+    fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>>;
+
+    fn album(&self, id: AlbumId) -> Answer<Album>;
+
+    fn artist(&self, id: ArtistId) -> Answer<Artist>;
+
+    /// All songs of an artist, in the service's order. It offers no other:
+    /// sorting takes the whole list.
+    fn artist_songs(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<Song>>;
+
+    fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>>;
+
+    fn lyrics(&self, song: SongId) -> Answer<Lyrics>;
+
+    /// Which songs these files are, by what they say about themselves. The
+    /// answer has a place for every file, in the same order.
+    fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>>;
+}
 
 /// Where a picture comes from. The address is the original; whoever loads it
 /// asks for the size it needs.
@@ -36,6 +61,11 @@ pub struct Song {
     pub artists: Arc<[ArtistRef]>,
     pub album: AlbumRef,
     pub duration: Duration,
+    /// Which disc of the album it is on, and where on it. Zero when the service
+    /// does not tell.
+    pub disc: u32,
+    pub number: u32,
+    pub released_at: Option<i64>,
     /// The user keeps a file of it in the cloud drive.
     pub in_cloud: bool,
     pub access: Access,
@@ -50,6 +80,8 @@ pub struct Access {
     /// be bought is blocked and still drawn like the others.
     pub greyed: bool,
     pub tag: Option<Tag>,
+    /// Only this service has it.
+    pub exclusive: bool,
     /// The best quality the catalogue has, regardless of the account.
     pub best: Option<Quality>,
 }
@@ -59,6 +91,7 @@ impl Access {
         play: Playability::Playable,
         greyed: false,
         tag: None,
+        exclusive: false,
         best: None,
     };
 }
@@ -131,6 +164,9 @@ pub struct PlaylistSummary {
     pub kind: PlaylistKind,
     pub private: bool,
     pub song_count: u32,
+    /// When songs were last added or taken out. Missing in lists that do not
+    /// tell.
+    pub songs_changed_at: Option<i64>,
     pub play_count: u64,
 }
 
@@ -142,9 +178,12 @@ pub struct Playlist {
     /// Milliseconds since the epoch, like every point in time in this crate.
     pub created_at: i64,
     pub updated_at: i64,
+    pub subscriber_count: u64,
+    pub share_count: u64,
+    pub comment_count: u64,
     /// Every entry in order, whether or not its song is known yet: the length
     /// of the list is final from the start, and rows fill in as
-    /// [`Backend::songs`](crate::Backend::songs) answers.
+    /// [`Catalog::songs`] answers.
     pub entries: Arc<[TrackEntry]>,
     /// The songs that came along with the playlist: some of its first ones.
     pub songs: Vec<Song>,
@@ -154,4 +193,83 @@ pub struct Playlist {
 pub struct TrackEntry {
     pub song: SongId,
     pub added_at: Option<i64>,
+}
+
+/// An album as lists of albums show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumSummary {
+    pub id: AlbumId,
+    pub title: Arc<str>,
+    pub artwork: Artwork,
+    pub artists: Arc<[ArtistRef]>,
+    /// This and the date are missing in lists that do not tell.
+    pub kind: Option<AlbumKind>,
+    pub released_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AlbumKind {
+    Album,
+    Ep,
+    Single,
+    /// One this client does not know, as the service words it.
+    Other(Arc<str>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Album {
+    pub summary: AlbumSummary,
+    pub description: Option<Arc<str>>,
+    /// The label.
+    pub company: Option<Arc<str>>,
+    /// All of them, disc by disc.
+    pub songs: Vec<Song>,
+    /// Asked for separately; missing when that failed. The album can be shown
+    /// without.
+    pub stats: Option<AlbumStats>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlbumStats {
+    /// The account has it in its collection.
+    pub saved: bool,
+    pub save_count: u64,
+    pub share_count: u64,
+    pub comment_count: u64,
+}
+
+/// An artist as lists of artists show it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtistSummary {
+    pub id: ArtistId,
+    pub name: Arc<str>,
+    /// Shown after the name: a translation, or else an alias.
+    pub subtitle: Option<Arc<str>>,
+    /// Square.
+    pub artwork: Artwork,
+    pub album_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Artist {
+    pub summary: ArtistSummary,
+    /// A wide picture, for the top of the page.
+    pub photo: Artwork,
+    pub aliases: Arc<[Arc<str>]>,
+    pub introduction: Option<Arc<str>>,
+    pub song_count: u32,
+    /// By the account.
+    pub followed: bool,
+    /// The ones played most.
+    pub top_songs: Vec<Song>,
+}
+
+/// What a file says about its song. Text that is missing is empty.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileTags {
+    pub title: Arc<str>,
+    /// The first one only.
+    pub artist: Arc<str>,
+    pub album: Arc<str>,
+    pub duration: Duration,
 }

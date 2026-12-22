@@ -1,0 +1,89 @@
+use std::sync::Arc;
+
+use crate::{Account, Answer, Artwork, DeviceKind};
+
+/// Signing in and out, and where else the account is signed in.
+pub trait Accounts: Send + Sync + 'static {
+    /// Who is signed in, from the saved session. `None` without one.
+    fn account(&self) -> Answer<Option<Account>>;
+
+    /// The same as the service has it now: a membership can begin and end.
+    fn refresh_account(&self) -> Answer<Account>;
+
+    /// A new code to show for signing in.
+    fn login_code(&self) -> Answer<LoginCode>;
+
+    /// How signing in with this code is going. Waits as long as the service
+    /// wants between two questions, so it can be called in a loop.
+    fn login_step(&self, code: &LoginCode) -> Answer<LoginStep>;
+
+    /// Forgets the session here, even when the service cannot be told.
+    fn sign_out(&self) -> Answer<()>;
+
+    /// Answers once the service ends the session by itself: signed in on too
+    /// many devices, password changed. Ask again after it answered.
+    fn session_ended(&self) -> Answer<SessionEnd>;
+
+    fn devices(&self) -> Answer<Devices>;
+
+    /// Signs another device out. The service may want a code from a text
+    /// message first, which this client cannot give: then it fails with
+    /// [`Verification`](crate::ErrorKind::Verification).
+    fn remove_device(&self, device: &DeviceKey) -> Answer<()>;
+}
+
+/// One attempt at signing in with a phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginCode {
+    pub key: Arc<str>,
+    /// What the QR code says.
+    pub content: Arc<str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginStep {
+    Waiting,
+    /// Scanned; to be confirmed on the phone. Who it is, as far as it is told
+    /// before that.
+    Scanned {
+        name: Arc<str>,
+        avatar: Artwork,
+    },
+    Done(Account),
+    /// Expired or turned down on the phone: the service does not say which.
+    Expired,
+}
+
+/// What the service says when it ends a session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionEnd {
+    pub title: Option<Arc<str>>,
+    pub message: Option<Arc<str>>,
+    /// It also wants the queue emptied.
+    pub clear_queue: bool,
+}
+
+/// Where the account is signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Devices {
+    pub list: Vec<Device>,
+    /// One more than this signs the one out that was idle the longest.
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub key: DeviceKey,
+    pub name: Arc<str>,
+    pub kind: DeviceKind,
+    pub place: Option<Arc<str>>,
+    pub last_active: i64,
+    /// How it signed in, as the service words it.
+    pub signed_in_by: Option<Arc<str>>,
+    /// This one.
+    pub current: bool,
+}
+
+/// The service's name for a device.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeviceKey(pub Arc<str>);
