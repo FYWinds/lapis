@@ -1,10 +1,9 @@
 use std::{path::PathBuf, pin::Pin, sync::Arc};
 
 use futures_core::Stream;
-
 use serde::{Deserialize, Serialize};
 
-use crate::{Answer, Cursor, FileTags, Media, Page, Result, Song, SongId};
+use crate::{Answer, Cursor, FileTags, Lyrics, Media, Page, Result, Song, SongId};
 
 /// The user's own files, kept by the service.
 pub trait Cloud: Send + Sync + 'static {
@@ -16,6 +15,10 @@ pub trait Cloud: Send + Sync + 'static {
     /// Where to get the file itself. Playing it goes through
     /// [`Playback::media`](crate::Playback::media) like any other song.
     fn cloud_download(&self, file: &CloudFile) -> Answer<Media>;
+
+    /// For songs that are [only there](Song::is_only_in_cloud). The catalogue
+    /// has the lyrics of the others.
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics>;
 
     /// Puts a file there. Dropping the stream stops it; asking for the same
     /// file again goes on from there if the service still knows it. Fails with

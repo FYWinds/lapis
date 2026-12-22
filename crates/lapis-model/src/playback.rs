@@ -31,7 +31,10 @@ pub trait Playback: Send + Sync + 'static {
 
     /// The next few songs to roam through: a first batch, or more when those run
     /// out. One that was there before may come up again.
-    fn roam(&self) -> Answer<Picks>;
+    ///
+    /// With `like`, about three songs, they are like these; without, anything.
+    /// Songs the account likes make it roam through what is familiar.
+    fn roam(&self, like: Vec<SongId>) -> Answer<Picks>;
 
     /// The user went on to the next song while roaming. Nothing waits for the
     /// answer.
@@ -82,6 +85,15 @@ pub enum Origin {
     Podcast(PodcastId),
     /// Today's recommendations.
     Daily,
+    Roam,
+    /// Results of a search.
+    Search,
+    /// What was played lately.
+    Recent,
+    /// The user's cloud drive.
+    Cloud,
+    /// The music library of this machine.
+    Local,
     /// Has no page to go back to, like a selection of songs.
     Other,
 }

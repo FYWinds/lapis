@@ -32,7 +32,13 @@ pub trait Discovery: Send + Sync + 'static {
 
     /// Answers with the song that takes its place, if there is one.
     /// [`Playback::undo_dislike`](crate::Playback::undo_dislike) takes it back.
-    fn dislike_daily(&self, song: SongId, reason: DislikeReason) -> Answer<Option<DailySong>>;
+    /// `alg` is from the [`DailySong`].
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        alg: Option<Arc<str>>,
+        reason: DislikeReason,
+    ) -> Answer<Option<DailySong>>;
 
     /// Some playlists with this tag, one of
     /// [`Library::playlist_tags`](crate::Library::playlist_tags).
@@ -44,6 +50,9 @@ pub struct DailySong {
     pub song: Song,
     /// Why it was chosen, to be shown as it is.
     pub reason: Option<Arc<str>>,
+    /// The service's name for why it was chosen. It wants it back when the song
+    /// is disliked.
+    pub alg: Option<Arc<str>>,
 }
 
 /// The sections all kinds of home pages are put together from.
@@ -134,6 +143,16 @@ pub struct Chart {
     pub top: Vec<ChartEntry>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LastRank {
+    At(u32),
+    /// It was not on the chart.
+    New,
+    /// The chart does not tell.
+    #[default]
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChartEntry {
     pub song: SongId,
@@ -141,6 +160,6 @@ pub struct ChartEntry {
     pub artists: Arc<str>,
     pub artwork: Artwork,
     pub rank: u32,
-    /// `None` when it was not on the chart before.
-    pub last_rank: Option<u32>,
+    #[serde(default)]
+    pub last_rank: LastRank,
 }

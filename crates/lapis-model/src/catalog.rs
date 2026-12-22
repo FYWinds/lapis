@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, Answer, ArtistId, Cursor, FileId, Lyrics, Page, PlaylistId, SongId, UserRef};
+use crate::{AlbumId, Answer, ArtistId, Cursor, FileId, LastRank, Lyrics, Page, PlaylistId, SongId, UserRef};
 
 /// What the service has, looked up by its number.
 pub trait Catalog: Send + Sync + 'static {
@@ -96,6 +96,15 @@ pub struct Access {
     pub best: Option<Quality>,
 }
 
+impl Song {
+    /// Only the user's cloud drive has it: the service found nothing like it in
+    /// the catalogue. Its lyrics come from
+    /// [`Cloud::cloud_lyrics`](crate::Cloud::cloud_lyrics).
+    pub fn is_only_in_cloud(&self) -> bool {
+        self.in_cloud && self.album.id.0 == 0
+    }
+}
+
 impl Access {
     pub const FREE: Self = Self {
         play: Playability::Playable,
@@ -173,7 +182,8 @@ pub struct PlaylistSummary {
     pub owner: Option<UserRef>,
     pub kind: PlaylistKind,
     pub private: bool,
-    pub song_count: u32,
+    /// Missing in lists that do not tell.
+    pub song_count: Option<u32>,
     /// When songs were last added or taken out. Missing in lists that do not
     /// tell.
     pub songs_changed_at: Option<i64>,
@@ -204,6 +214,9 @@ pub struct Playlist {
 pub struct TrackEntry {
     pub song: SongId,
     pub added_at: Option<i64>,
+    /// Only charts have it.
+    #[serde(default)]
+    pub last_rank: LastRank,
 }
 
 /// An album as lists of albums show it.

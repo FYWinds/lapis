@@ -20,8 +20,8 @@ pub trait Accounts: Send + Sync + 'static {
     /// Forgets the session here, even when the service cannot be told.
     fn sign_out(&self) -> Answer<()>;
 
-    /// Answers once the service ends the session by itself: signed in on too
-    /// many devices, password changed. Ask again after it answered.
+    /// Answers once the session ended without the user signing out. Ask again
+    /// after it answered.
     fn session_ended(&self) -> Answer<SessionEnd>;
 
     fn devices(&self) -> Answer<Devices>;
@@ -54,13 +54,26 @@ pub enum LoginStep {
     Expired,
 }
 
-/// What the service says when it ends a session.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionEnd {
+    pub cause: SessionEndCause,
+    /// What the service says about it, if anything.
     pub title: Option<Arc<str>>,
     pub message: Option<Arc<str>>,
     /// It also wants the queue emptied.
     pub clear_queue: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SessionEndCause {
+    /// The service signed this device out: there were too many, or another one
+    /// removed it.
+    Removed,
+    /// It was made on a device with another identity than this one has now.
+    OtherDevice,
+    /// The service does not accept it any longer and does not say why.
+    #[default]
+    Unknown,
 }
 
 /// Where the account is signed in.

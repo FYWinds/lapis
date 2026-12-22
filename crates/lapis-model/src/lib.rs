@@ -25,7 +25,9 @@ mod search;
 mod social;
 mod user;
 
-pub use accounts::{Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd};
+pub use accounts::{
+    Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd, SessionEndCause,
+};
 pub use backend::{Answer, Backend};
 pub use catalog::{
     Access, Album, AlbumKind, AlbumRef, AlbumStats, AlbumSummary, Artist, ArtistRef, ArtistSummary,
@@ -35,7 +37,7 @@ pub use catalog::{
 pub use cloud::{Cloud, CloudFile, CloudFiles, CloudSpace, Upload, UploadStep, Uploading};
 pub use discovery::{
     Chart, ChartEntry, ChartGroup, DailySong, Discovery, Feature, FeatureTarget, HomeContent,
-    HomeKind, HomeSection, PlaylistCard,
+    HomeKind, HomeSection, LastRank, PlaylistCard,
 };
 pub use error::{Error, ErrorKind, Result};
 pub use id::{
@@ -55,7 +57,10 @@ pub use podcasts::{
     Episode, EpisodeMark, EpisodeOrder, Podcast, PodcastCategory, PodcastFee, PodcastRef,
     PodcastSubcategory, PodcastSummary, Podcasts,
 };
-pub use search::{BestMatch, Excerpt, LyricMatch, Search, SearchOverview, SearchQuery, Suggestion};
+pub use search::{
+    BestMatch, Correction, Exact, Excerpt, LyricMatch, Search, SearchOverview, SearchQuery,
+    Suggestion, Suggestions,
+};
 pub use social::{
     Comment, CommentOrder, Comments, Quote, RankedSong, RankingSpan, Reactions, Social, Thread,
 };
