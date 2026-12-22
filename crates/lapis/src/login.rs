@@ -281,10 +281,7 @@ impl Render for LoginLayer {
             })
             .content(move |_, cx| this.update(cx, |this, cx| this.content(cx)));
         let root = div().child(overlay).child(self.sign_out(cx));
-        #[cfg(feature = "devtools")]
         let state = (self.open, self.code.read(cx).stage());
-        #[cfg(not(feature = "devtools"))]
-        let state = (self.open, "");
         ComponentUse::new(&META)
             .props(|| format!("open={} stage={}", state.0, state.1))
             .tag(root)

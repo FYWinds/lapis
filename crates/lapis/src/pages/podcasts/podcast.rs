@@ -19,7 +19,7 @@ use lapis_player::queue::Source;
 use lapis_store::{CacheKey, Cached, CollectedState};
 use lapis_ui::format::{Calendar, count, thousands};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse,
+    ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Cell, Chip, ComponentMeta, ComponentUse,
     CoverArt, DropdownMenu, FindField, IconButton, IconName, InputState, Menu, MenuItem, Message,
     PageFrame, PageHeader, PageScroll, Select, SelectOption, Spinner, Tabs, TrackColumn, TrackRow,
     TrackTable, component_meta, metrics, page_width, text_width,
@@ -1122,9 +1122,18 @@ impl Kind for Episodes {
         let mut row = row
             .number(episode.number)
             .under(under)
-            .heard(services(cx).listened.read(cx).mark(id, cx))
-            .published(day.unwrap_or_default(), again)
             .on_title(move |_, _, cx| episodes::open(&for_page, cx));
+        if let Some(day) = day {
+            let day = if again {
+                Cell::Again(day.into())
+            } else {
+                day.into()
+            };
+            row = row.cell(TrackColumn::Published, day);
+        }
+        if let Some(mark) = services(cx).listened.read(cx).mark(id, cx) {
+            row = row.cell(TrackColumn::Heard, Cell::Any(mark.into_any_element()));
+        }
         if let Some(badge) = episodes::badge(&episode) {
             row = row.mark(badge, None::<SharedString>);
         }

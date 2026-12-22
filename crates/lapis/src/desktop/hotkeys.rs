@@ -17,6 +17,7 @@ use super::{Desktop, window::Handle};
 use crate::{
     keys::{self, on_layout},
     now::{self, Now},
+    seams,
     services::services,
     transport::{self, VOLUME_STEP},
 };
@@ -133,9 +134,7 @@ fn hotkeys(cx: &mut App) -> Option<&mut Hotkeys> {
 }
 
 fn wanted(cx: &App) -> Vec<(Action, Shortcut)> {
-    // Whoever uses the computer meanwhile wants their keys for themselves.
-    #[cfg(feature = "devtools")]
-    if lapis_devtools::is_in_background() && std::env::var_os("LAPIS_DEV_HOTKEYS").is_none() {
+    if !seams::takes_hotkeys() {
         return Vec::new();
     }
     let settings = services(cx).engine.preferences().get();
@@ -229,8 +228,7 @@ pub fn press(action: Action, cx: &mut App) {
 
 fn is_used(handle: Handle) -> bool {
     // There it never comes to the front.
-    #[cfg(feature = "devtools")]
-    if lapis_devtools::is_in_background() {
+    if seams::is_in_background() {
         return handle.is_shown();
     }
     handle.is_in_front()

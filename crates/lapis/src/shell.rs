@@ -25,6 +25,7 @@ use crate::onboarding::Onboarding;
 use crate::playback::Turned;
 use crate::player::{self, PlayerPage, Sheet};
 use crate::route::Route;
+use crate::seams;
 use crate::services::services;
 use crate::settings::{self, SettingsLayer};
 use crate::side_panel::{self, SidePanel};
@@ -157,7 +158,7 @@ impl Shell {
             }
         }
         let shown = |view: AnyView, opacity: f32, below: f32, cx: &App| {
-            let page = if draws_all(cx) || !still {
+            let page = if seams::draws_all(cx) || !still {
                 view.into_any_element()
             } else {
                 view.cached(StyleRefinement::default().size_full())
@@ -289,22 +290,12 @@ impl Shell {
 /// A view that keeps its last picture until it is told of a change. The tools
 /// that look at components need every view drawn every time.
 fn kept<V: Render>(view: Entity<V>, cx: &App) -> AnyElement {
-    if draws_all(cx) {
+    if seams::draws_all(cx) {
         view.into_any_element()
     } else {
         view.cached(StyleRefinement::default().size_full())
             .into_any_element()
     }
-}
-
-#[cfg(feature = "devtools")]
-fn draws_all(cx: &App) -> bool {
-    lapis_devtools::watches_components(cx)
-}
-
-#[cfg(not(feature = "devtools"))]
-fn draws_all(_cx: &App) -> bool {
-    false
 }
 
 /// A part of the window that Tab walks through as a whole. They are drawn in
@@ -315,8 +306,7 @@ fn part(place: isize) -> Div {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        #[cfg(feature = "devtools")]
-        lapis_devtools::begin_frame(window, cx);
+        seams::begin_frame(window, cx);
 
         // What had the focus may be gone, and the keys have to land somewhere.
         if window.focused(cx).is_none() {
@@ -387,9 +377,8 @@ impl Render for Shell {
                     .child(WindowControls::new(px(TOP_BAR))),
             )
             // Whichever menu or panel is open, above everything else.
-            .child(FloatLayer::new());
-        #[cfg(feature = "devtools")]
-        let root = root.children(lapis_devtools::overlay(cx));
+            .child(FloatLayer::new())
+            .children(seams::overlay(cx));
         // Beside the shell, so that none of its keys count while it is there.
         let all = div()
             .relative()

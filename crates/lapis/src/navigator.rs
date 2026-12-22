@@ -10,6 +10,7 @@ use crate::artwork::ArtworkCache;
 use crate::collection;
 use crate::pages;
 use crate::route::Route;
+use crate::seams;
 use crate::services::services;
 
 /// Pages that are kept to go back to. Older ones are forgotten.
@@ -126,8 +127,7 @@ pub fn go(route: Route, cx: &mut App) {
         let turn_to = this.current.turn_to.clone();
         if turn_to(route, cx) {
             this.current.route = route;
-            #[cfg(feature = "devtools")]
-            lapis_devtools::set_route(cx, &route.id());
+            seams::set_route(route, cx);
             return cx.notify();
         }
         let next = pages::open(route, window, cx);
@@ -257,8 +257,7 @@ impl Navigator {
     fn turned(&mut self, backwards: bool, cx: &mut Context<Self>) {
         self.turns += 1;
         self.backwards = backwards;
-        #[cfg(feature = "devtools")]
-        lapis_devtools::set_route(cx, &self.current.route.id());
+        seams::set_route(self.current.route, cx);
         services(cx).artwork.clone().update(cx, ArtworkCache::turn);
         cx.notify();
     }
