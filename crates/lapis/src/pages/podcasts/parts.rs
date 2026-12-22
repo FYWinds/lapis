@@ -1,10 +1,13 @@
 //! What the pages about podcasts have in common.
 
-use gpui::{App, AppContext as _, Context, Entity, Window, div, prelude::*, px};
-use lapis_model::{Episode, PodcastSummary, Thread};
-use lapis_ui::{Button, EpisodeRow, IconName, LinkText, metrics};
+use gpui::{App, AppContext as _, Context, Entity, Pixels, Window, div, prelude::*, px};
+use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary, Thread};
+use lapis_store::CacheKey;
+use lapis_ui::{Button, Card, CardShape, EpisodeRow, IconName, LinkText, metrics};
 
 use crate::account::{self, Act};
+use crate::asked::Asked;
+use crate::cards;
 use crate::collection;
 use crate::comments::Comments;
 use crate::episodes;
@@ -15,6 +18,33 @@ use crate::things::{self, Thing};
 
 /// No line of a comment is wider.
 const READ: f32 = 760.;
+
+pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<PodcastCategory>> {
+    let key = || CacheKey::other("podcast_categories");
+    Asked::new(key, |service| service.podcast_categories(), cx)
+}
+
+pub fn top_podcasts(cx: &mut Context<Asked<Vec<PodcastSummary>>>) -> Asked<Vec<PodcastSummary>> {
+    let key = || CacheKey::other("top_podcasts");
+    Asked::new(key, |service| service.top_podcasts(), cx)
+}
+
+pub fn top_episodes(cx: &mut Context<Asked<Vec<Episode>>>) -> Asked<Vec<Episode>> {
+    let key = || CacheKey::other("top_episodes");
+    Asked::new(key, |service| service.top_episodes(), cx)
+}
+
+/// A card that says what a podcast is about.
+pub fn card(podcast: &PodcastSummary, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
+    let about = podcast.description.clone().unwrap_or_default();
+    let card = cards::podcast(podcast, None, 0, CardShape::Square, width, window, cx);
+    let card = card.details(about);
+    match podcast.fee {
+        PodcastFee::Free => card,
+        PodcastFee::PerEpisode | PodcastFee::Whole => card.badge("付费"),
+        PodcastFee::Members => card.badge("会员"),
+    }
+}
 
 /// Whether the account subscribed to it. `told` is what the service said when
 /// the page asked; what the user did since counts more.

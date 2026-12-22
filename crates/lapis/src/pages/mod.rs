@@ -50,6 +50,23 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, window, cx));
             OpenPage::new(route, page, cx)
         }
+        Route::Podcasts => {
+            let page = cx.new(podcasts::FrontPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastUpdates => {
+            let page = cx.new(podcasts::UpdatesPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastCategory(number) => {
+            let page = cx.new(|cx| podcasts::CategoryPage::new(number, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastChart | Route::EpisodeChart => {
+            let episodes = route == Route::EpisodeChart;
+            let page = cx.new(|cx| podcasts::ChartPage::new(episodes, cx));
+            OpenPage::new(route, page, cx)
+        }
         Route::Podcast(id) | Route::FreeEpisodes(id) => {
             let free = matches!(route, Route::FreeEpisodes(_));
             let page = cx.new(|cx| podcasts::PodcastPage::new(id, free, window, cx));
