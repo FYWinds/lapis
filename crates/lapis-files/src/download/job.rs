@@ -45,7 +45,15 @@ impl Item {
         (self.track(), matches!(self, Self::Cloud(_)))
     }
 
-    pub(super) fn duration(&self) -> Duration {
+    pub fn title(&self) -> &Arc<str> {
+        match self {
+            Self::Song(song) => &song.title,
+            Self::Episode(episode) => &episode.title,
+            Self::Cloud(file) => &file.song.title,
+        }
+    }
+
+    pub fn duration(&self) -> Duration {
         match self {
             Self::Song(song) => song.duration,
             Self::Episode(episode) => episode.duration,

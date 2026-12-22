@@ -325,7 +325,7 @@ impl RecentPage {
             .gap(px(8.))
             .child(self.song_list.play_button(cx))
             .child(self.song_list.shuffle_button(cx))
-            .child(Listing::pick_button(pick));
+            .child(listing::pick_button(pick));
         header.aside(actions)
     }
 

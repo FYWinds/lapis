@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, Task, Window, div,
+    prelude::*, px,
 };
 use lapis_files::UploadFailureKind;
 use lapis_model::{
@@ -18,19 +18,22 @@ use lapis_model::{
 use lapis_player::queue::Source;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, FindField,
-    IconButton, IconName, InputState, ListHeader, MenuTrigger as _, Message, PageFrame, PageScroll,
-    Spinner, Tabs, Toast, ToastTone, TrackColumn, component_meta, metrics, toast,
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, FindField, IconName,
+    InputState, ListHeader, MenuTrigger as _, Message, PageFrame, PageScroll, Spinner, Tabs, Toast,
+    ToastTone, TrackColumn, component_meta, metrics, toast,
 };
 
 use super::drop::{Dragged, DropZone, Offer};
-use super::local::{file_columns, pending};
+use super::list::CLOUD;
 use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
 use super::transfers::{Transfers, UploadCarrier, uploads};
-use super::{Meter, PlaceButton, choose_paths, coming, name_of};
+use super::{Meter, PlaceButton, choose_paths, name_of};
 use crate::dialogs::{self, Question};
-use crate::navigator::{self, Action, Headline, Page};
+use crate::navigator::{self, Headline, Page};
 use crate::outside::Wanted;
+use crate::pages::common::{self, come};
+use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
+use crate::pages::pieces::rest_failed;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -45,8 +48,6 @@ static META: ComponentMeta = component_meta!("CloudPage");
 /// Below this the drive counts as full, and as nearly full.
 const NOTHING: u64 = 5 * 1024 * 1024;
 const LITTLE: u64 = 2 * 1024 * 1024 * 1024;
-/// So many rows before the last one that is there, more are asked for.
-const AHEAD: usize = 60;
 
 const SOUNDS: &str = "MP3、FLAC、WAV、M4A、OGG、APE";
 
@@ -66,8 +67,9 @@ pub struct CloudPage {
     /// How many there are, before all of them were asked for.
     total: Option<usize>,
     next: Option<Cursor>,
+    /// What was asked for last, the first of them or those after that.
+    piece: Load<()>,
     asking: Task<()>,
-    is_asking: bool,
     all: Entity<SongList>,
     unmatched: Entity<SongList>,
     transfers: Entity<Transfers>,
@@ -119,9 +121,9 @@ fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec 
         find,
         unmatched: tab == Tab::Unmatched,
     }));
-    spec.labels = vec![(TrackColumn::Added, "上传时间".into())];
+    spec.labels = vec![CLOUD.label()];
     spec.columns = match tab {
-        Tab::All => file_columns(720.),
+        Tab::All => CLOUD.columns(),
         Tab::Unmatched => Rc::new(|width, _| {
             use TrackColumn::*;
             let mut columns = vec![Index, Cover, Title];
@@ -148,6 +150,12 @@ fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec 
             },
         },
     ];
+    spec.near_end = Some({
+        let page = page.clone();
+        Rc::new(move |cx| {
+            let _ = page.update(cx, |page, cx| page.go_on(cx));
+        })
+    });
     spec.taking_out = Some(TakingOut {
         icon: IconName::Trash,
         label: "从云盘删除…",
@@ -204,7 +212,11 @@ impl CloudPage {
         let mut list = |tab| {
             let spec = spec(tab, &known, this.clone());
             let list = cx.new(|cx| SongList::new(Arc::new([]), spec, scroll.clone(), cx));
-            cx.observe(&list, |_, _, cx| cx.notify()).detach();
+            cx.observe(&list, |this: &mut Self, _, cx| {
+                this.finish(cx);
+                cx.notify();
+            })
+            .detach();
             list
         };
         let (all, unmatched) = (list(Tab::All), list(Tab::Unmatched));
@@ -265,8 +277,8 @@ impl CloudPage {
             space: None,
             total: None,
             next: None,
+            piece: Load::default(),
             asking: Task::ready(()),
-            is_asking: false,
             all,
             unmatched,
             transfers,
@@ -297,20 +309,22 @@ impl CloudPage {
     }
 
     fn ask(&mut self, from: Option<Cursor>, cx: &mut Context<Self>) {
-        self.is_asking = true;
+        self.piece.begin();
         let is_first = from.is_none();
         let answer = services(cx).ask(|it| it.cloud_files(from));
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.is_asking = false;
                 match answer {
-                    Ok(answer) => this.loaded(answer, is_first, cx),
-                    Err(error) if is_first => this.files.finish(Err(error)),
+                    Ok(answer) => {
+                        this.piece = Load::ready(());
+                        this.loaded(answer, is_first, cx);
+                    }
                     Err(error) => {
-                        // Asked for again when somebody gets there.
-                        toast(cx, words::failed("没能取到其余的文件", &error));
-                        this.next = None;
+                        if is_first {
+                            this.files.finish(Err(error.clone()));
+                        }
+                        this.piece.finish(Err(error));
                     }
                 }
                 cx.notify();
@@ -334,6 +348,7 @@ impl CloudPage {
         if std::mem::take(&mut self.shows_playing) {
             self.all.read(cx).show_playing(cx);
         }
+        self.finish(cx);
     }
 
     fn show(&mut self, files: Vec<Arc<CloudFile>>, sliding: bool, cx: &mut Context<Self>) {
@@ -353,19 +368,33 @@ impl CloudPage {
         cx.notify();
     }
 
-    /// Asks for the next piece when one comes near its place, or for all of
-    /// them when the rows are to be in an order that depends on that.
+    /// Asks for the next piece. After one that could not be had somebody has to
+    /// [say so](Self::retry).
     fn go_on(&mut self, cx: &mut Context<Self>) {
-        if self.is_asking || self.next.is_none() {
+        if self.piece.is_loading() || self.piece.error().is_some() {
             return;
         }
-        let list = self.list().read(cx);
-        let shown = self.scroll.first_row().unwrap_or(0) + self.scroll.rows_in_view();
-        let is_near = shown + AHEAD >= list.len();
-        if is_near || self.needs_all(cx) {
-            let next = self.next.take();
-            self.ask(next, cx);
+        if let Some(next) = self.next.clone() {
+            self.ask(Some(next), cx);
+            cx.notify();
         }
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        self.piece = Load::ready(());
+        self.go_on(cx);
+    }
+
+    /// Asks for all of them when the rows are to be in an order that depends on
+    /// that.
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        if self.next.is_some() && self.needs_all(cx) {
+            self.go_on(cx);
+        }
+    }
+
+    fn is_whole(&self) -> bool {
+        self.next.is_none() && !self.piece.is_loading()
     }
 
     fn needs_all(&self, cx: &App) -> bool {
@@ -591,16 +620,8 @@ impl CloudPage {
         for (list, its) in [(&self.all, Tab::All), (&self.unmatched, Tab::Unmatched)] {
             list.update(cx, |list, cx| list.set_shown(its == tab, cx));
         }
+        self.finish(cx);
         cx.notify();
-    }
-
-    fn is_playing(&self, cx: &App) -> bool {
-        let playback = services(cx).playback.read(cx);
-        playback.plays_from(Origin::Cloud) == Some(true)
-    }
-
-    fn play_all(&self, cx: &mut Context<Self>) {
-        self.list().update(cx, |list, cx| list.play_all(cx));
     }
 
     fn meter(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -640,11 +661,10 @@ impl CloudPage {
             Some(files) => {
                 let count = self.total.unwrap_or(files.len()).max(files.len());
                 let header = header.fact(format!("{} 首", thousands(count)));
-                if files.is_empty() || self.next.is_some() || self.is_asking {
+                if files.is_empty() || !self.is_whole() {
                     header
                 } else {
-                    let time: Duration = files.iter().map(|file| file.song.duration).sum();
-                    header.fact(length(time))
+                    header.fact(length(self.all.read(cx).known().length))
                 }
             }
             None => {
@@ -659,46 +679,20 @@ impl CloudPage {
         if files.is_some() && is_empty && self.transfers.read(cx).is_empty() {
             return header;
         }
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
+        let list = Some(self.list());
         header
-            .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.list().update(cx, |list, cx| list.play_shuffled(cx));
-                    })),
-            )
+            .action(play_button(list, cx).disabled(is_empty))
+            .action(shuffle_button(list, cx).disabled(is_empty))
             .action(
                 Button::new("upload", "上传")
                     .icon(IconName::CloudUpload)
                     .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
             )
             .action(
-                IconButton::new("pick", IconName::ListChecks)
-                    .tooltip("多选")
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.list().update(cx, |list, cx| {
-                            if list.is_picking() {
-                                list.drop_picks(cx);
-                            } else {
-                                list.start_picking(cx);
-                            }
-                        });
-                    })),
+                pick_button(cx.listener(|this, _, _, cx| {
+                    this.list().update(cx, SongList::toggle_picking);
+                }))
+                .disabled(is_empty),
             )
     }
 
@@ -713,7 +707,7 @@ impl CloudPage {
             row = row.count(0, thousands(count));
         }
         // Before all of them are there nobody knows.
-        if unmatched > 0 && self.next.is_none() && !self.is_asking {
+        if unmatched > 0 && self.is_whole() {
             row = row.count(1, thousands(unmatched));
         }
         let this = cx.entity();
@@ -726,7 +720,7 @@ impl CloudPage {
 
     /// The rest is on its way, and the order may change with it.
     fn fetching(&self, cx: &App) -> Option<AnyElement> {
-        if !self.is_asking || !self.needs_all(cx) {
+        if !self.piece.is_loading() || !self.needs_all(cx) {
             return None;
         }
         let there = self.files.value().map_or(0, Vec::len);
@@ -753,18 +747,26 @@ impl CloudPage {
 
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.files.value().is_none() {
-            return pending(&self.scroll, 720., "上传时间");
+            return CLOUD.pending(&self.scroll);
         }
+        let failed = self.piece.error().map(|_| {
+            let this = cx.entity();
+            rest_failed(move |_, cx| this.update(cx, |this, cx| this.retry(cx)))
+        });
         let list = self.list().clone();
         if !list.read(cx).is_empty() {
             return div()
                 .children(self.fetching(cx))
                 .child(list)
+                .children(failed)
                 .into_any_element();
         }
+        if let Some(failed) = failed {
+            return failed.into_any_element();
+        }
         let message = match self.tab {
-            Tab::Unmatched if self.is_asking || self.next.is_some() => {
-                return pending(&self.scroll, 720., "上传时间");
+            Tab::Unmatched if !self.is_whole() => {
+                return CLOUD.pending(&self.scroll);
             }
             Tab::Unmatched => Message::new(IconName::CircleCheck, "都匹配上了")
                 .text("新传的文件对不上线上的歌时，会放在这里"),
@@ -805,17 +807,10 @@ impl Page for CloudPage {
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
-        let page = this.clone();
-        let has_songs = !this.read(cx).all.read(cx).is_empty();
-        let play: Action = Rc::new(move |_, cx| {
-            page.update(cx, |page, cx| page.play_all(cx));
-        });
-        Some(Headline {
-            title: SharedString::from("云盘"),
-            cover: CoverArt::Sign(IconName::Cloud),
-            playing: this.read(cx).is_playing(cx),
-            play: has_songs.then_some(play),
-        })
+        let list = this.read(cx).all.clone();
+        let list = (!list.read(cx).is_empty()).then_some(list);
+        let cover = CoverArt::Sign(IconName::Cloud);
+        Some(headline("云盘", cover, list, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -865,14 +860,13 @@ impl Render for CloudPage {
                             .on_click(move |_, window, cx| retry(window, cx)),
                     )
             } else {
-                crate::pages::common::failure(&error, retry)
+                common::failure(&error, retry)
             };
             let frame = frame
                 .child(self.header(true, window, cx))
                 .child(message.below(px(96.)));
             return ComponentUse::new(&META).tag(frame);
         }
-        self.go_on(cx);
         let header = self.header(false, window, cx);
         let is_empty =
             self.files.value().is_some_and(Vec::is_empty) && self.transfers.read(cx).is_empty();
@@ -888,7 +882,7 @@ impl Render for CloudPage {
                 );
             frame = frame.child(message.below(px(130.)));
         } else {
-            let content = coming(div().child(self.content(cx)), self.turned, window, cx);
+            let content = come(div().child(self.content(cx)), self.turned, window, cx);
             frame = frame
                 .child(self.transfers.clone())
                 .child(
