@@ -3,7 +3,7 @@ use std::{collections::HashSet, mem, sync::Arc};
 use lapis_model::{SongId, Track};
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, Source, Step, Stop, lineup::Blocked};
+use super::{Entry, Source, Step, lineup::Blocked};
 
 /// How many songs the service gives at a time.
 const BATCH: usize = 3;
@@ -95,7 +95,7 @@ impl Roam {
     }
 
     /// Whether it waits for more songs without one to play.
-    pub fn is_exhausted(&self) -> bool {
+    pub(super) fn is_exhausted(&self) -> bool {
         self.waiting == Some(Waiting::Next)
     }
 
@@ -171,12 +171,12 @@ impl Roam {
     pub(super) fn advance(&mut self, blocked: &Blocked) -> Step {
         let Some(at) = self.next_at(blocked) else {
             self.waiting = Some(Waiting::Next);
-            return Step::Restock(None);
+            return Step::RunDry;
         };
         let track = self.go(at);
         if self.at + LOW >= self.songs.len() {
             self.waiting = Some(Waiting::Current);
-            return Step::Restock(Some(track));
+            return Step::PlayAndRestock(track);
         }
         Step::Play(track)
     }
@@ -216,7 +216,7 @@ impl Roam {
             Waiting::Current => return Step::Stay,
             Waiting::Next => self.next_at(blocked).map(|at| self.go(at)),
         };
-        track.map_or(Step::Stop(Stop::End), Step::Play)
+        track.map_or(Step::Stop, Step::Play)
     }
 
     /// Chooses what the songs to come are like, and forgets those that are not.
