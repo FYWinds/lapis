@@ -327,7 +327,7 @@ impl AlbumPage {
 
     // Its files.
 
-    fn playable<'a>(album: &'a Album) -> impl Iterator<Item = &'a Song> {
+    fn playable(album: &Album) -> impl Iterator<Item = &Song> {
         let plays = |song: &&Song| song.access.play == Playability::Playable;
         album.songs.iter().filter(plays)
     }

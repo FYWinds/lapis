@@ -555,6 +555,7 @@ mod tests {
             words: SharedString::default(),
             within: Vec::new(),
             headings: None,
+            apart: 0,
         }
     }
 

@@ -650,9 +650,11 @@ struct Act {
     does: Does,
 }
 
+type BuildMenu = Box<dyn Fn(&mut Window, &mut App) -> Menu>;
+
 enum Does {
     Click(ClickHandler),
-    Opens(Box<dyn Fn(&mut Window, &mut App) -> Menu>),
+    Opens(BuildMenu),
 }
 
 /// One track in a list. It goes into a [`TrackTable`], which gives it its

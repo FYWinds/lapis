@@ -40,7 +40,7 @@ use crate::route::Route;
 use crate::search::{self, Term, hits};
 use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList};
-use crate::{cards, collection::Collected, network, people};
+use crate::{cards, network, people};
 
 static META: ComponentMeta = component_meta!("SearchPage");
 

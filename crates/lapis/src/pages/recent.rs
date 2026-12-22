@@ -25,7 +25,7 @@ use lapis_ui::{
 use super::common;
 use super::search::Episodes;
 use crate::asked::{Answered, Asked};
-use crate::navigator::{self, Headline, Page};
+use crate::navigator::{self, Action, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -96,7 +96,6 @@ pub struct RecentPage {
     episode_list: Option<Entity<SongList>>,
     episode_kind: Episodes,
     find: Entity<InputState>,
-    is_current: bool,
     shows_playing: bool,
     scroll: PageScroll,
 }
@@ -189,20 +188,13 @@ impl RecentPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-        if let Some(navigator) = navigator::installed(cx) {
-            cx.observe(&navigator, |this, navigator, cx| {
-                let is_current = navigator.read(cx).current().route == Route::Recent;
-                let is_back = is_current && !this.is_current;
-                this.is_current = is_current;
-                if is_back {
-                    this.again(cx);
-                    // It may be another day by now.
-                    this.list_songs(cx);
-                    this.list_episodes(cx);
-                }
-            })
-            .detach();
-        }
+        let back = |this: &mut Self, cx: &mut Context<Self>| {
+            this.again(cx);
+            // It may be another day by now.
+            this.list_songs(cx);
+            this.list_episodes(cx);
+        };
+        common::on_return(Route::Recent, back, cx);
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("在记录里找"));
         cx.observe(&find, |this, find, cx| {
             let words = find.read(cx).value();
@@ -235,7 +227,6 @@ impl RecentPage {
             episode_list: None,
             episode_kind: Episodes::new(source()),
             find,
-            is_current: true,
             shows_playing: false,
             scroll: PageScroll::new(),
         }
@@ -622,7 +613,7 @@ impl Page for RecentPage {
             cover: CoverArt::Sign(IconName::History),
             playing: playback.is_from(Origin::Recent) && playback.is_playing(),
             play: this.read(cx).has_songs(cx).then(|| {
-                let play: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                let play: Action = Rc::new(move |_, cx| {
                     page.update(cx, |page, cx| {
                         page.with_songs(cx, |songs, cx| songs.play_all(cx));
                     });

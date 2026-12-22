@@ -568,7 +568,7 @@ fn break_rows(
     wrap: Option<Pixels>,
 ) -> Vec<Range<usize>> {
     let Some(wrap) = wrap else {
-        return Vec::from([0..words.len()]);
+        return std::iter::once(0..words.len()).collect();
     };
     let mut rows = Vec::new();
     let mut first = 0;
