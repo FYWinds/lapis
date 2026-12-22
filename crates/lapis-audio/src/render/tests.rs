@@ -184,6 +184,48 @@ impl Bench {
     }
 }
 
+#[test]
+fn an_old_track_that_breaks_off_does_not_keep_a_new_one_from_starting() {
+    let mut bench = Bench::new();
+    let voice = |bench: &mut Bench, serial, samples: &[f32], enough| {
+        let (mut ring, consumer) = rtrb::RingBuffer::new(2 * RATE as usize);
+        ring.push_entire_slice(samples).unwrap();
+        bench.rings.push(ring);
+        let feed = Arc::new(Feed::new());
+        let voice = Voice::new(serial, consumer, feed.clone(), 1.0, 0, enough);
+        (voice, feed)
+    };
+    let samples = tone(1000.0, RATE, 0.5, 0, 4800);
+    let (old, old_feed) = voice(&mut bench, 1, &samples, 0);
+    bench.send(Command::Cut(Some(old)));
+    bench.render(480);
+    let (new, new_feed) = voice(&mut bench, 2, &[], 480);
+    bench.send(Command::Next(Some(Next {
+        voice: new,
+        how: Entry::FadeNow {
+            curve: Curve::Linear,
+            frames: 480,
+        },
+    })));
+    bench.render(480);
+    old_feed.close(End::Broken);
+    bench.render(9600);
+
+    bench.rings[1].push_entire_slice(&samples).unwrap();
+    new_feed.close(End::Closed);
+    bench.render(9600);
+    let notices: Vec<_> = std::iter::from_fn(|| bench.notices.pop().ok()).collect();
+    assert_eq!(
+        notices,
+        [
+            Notice::Started(1),
+            Notice::Broken(1),
+            Notice::Started(2),
+            Notice::Ended(2)
+        ]
+    );
+}
+
 /// Crossfades two unrelated tones and gives the power over time, where one
 /// track on its own has 1.
 fn crossfade(curve: Curve) -> Vec<f64> {

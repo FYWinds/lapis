@@ -15,6 +15,8 @@ const HEADER_LEN: u64 = 4;
 const MAX_JUNK: u64 = 128 << 10;
 /// Frames between two remembered positions.
 const STRIDE: u64 = 64;
+/// Frames to look at when nothing says how many there are: about a second.
+const SAMPLED: u64 = 32;
 /// Samples by which every decoder is late, on top of the encoder's delay.
 const DECODER_DELAY: u32 = 529;
 
@@ -104,8 +106,8 @@ impl Tag {
 
         if frame.get(36..40) == Some(b"VBRI") {
             return Some(Self {
-                bytes: word(46),
-                frames: word(50),
+                bytes: word(46).filter(|&bytes| bytes > 0),
+                frames: word(50).filter(|&frames| frames > 0),
                 gaps: None,
                 variable: true,
             });
@@ -118,11 +120,12 @@ impl Tag {
         }
         let flags = word(start + 4)?;
         let mut at = start + 8;
+        // Zero is what encoders leave that could not go back and fill it in.
         let mut field = |bit: u32, len: usize| {
             let present = flags & bit != 0;
             let value = present.then(|| word(at)).flatten();
             at += if present { len } else { 0 };
-            value
+            value.filter(|&value| value > 0)
         };
         let frames = field(1, 4);
         let bytes = field(2, 4);
@@ -212,15 +215,20 @@ impl<R: Read + Seek> Mp3<R> {
                 mp3.header = header;
             }
         }
-        mp3.measure(at, tag.unwrap_or_default());
+        mp3.measure(at, tag.unwrap_or_default())?;
         Ok(mp3)
+    }
+
+    /// The estimate, as long as it can be trusted.
+    pub fn expected(&self) -> Option<u64> {
+        self.uniform.then_some(self.estimate)
     }
 
     pub fn header(&self) -> &Header {
         &self.header
     }
 
-    fn measure(&mut self, tag_at: u64, tag: Tag) {
+    fn measure(&mut self, tag_at: u64, tag: Tag) -> io::Result<()> {
         self.uniform = !tag.variable;
         let samples = self.header.samples();
         let (delay, padding) = tag.gaps.unwrap_or((0, 0));
@@ -236,12 +244,31 @@ impl<R: Read + Seek> Mp3<R> {
                 let gaps = u64::from(delay) + u64::from(padding);
                 self.estimate = (frames * samples).saturating_sub(gaps);
                 self.length = Some(self.estimate);
-                return;
+                return Ok(());
             }
             Some(frames) => frames * real / claimed,
-            None => ((self.end - self.first) as f64 / self.header.average_size()) as u64,
+            None => ((self.end - self.first) as f64 / self.sample_size()?) as u64,
         };
         self.estimate = (frames * samples).saturating_sub(self.skip);
+        Ok(())
+    }
+
+    /// Bytes per frame, going by the first ones.
+    fn sample_size(&mut self) -> io::Result<f64> {
+        while self.index < SAMPLED {
+            let Some((at, header)) = self.settle()? else {
+                break;
+            };
+            self.step(at, &header);
+        }
+        let (frames, bytes) = (self.index, self.at - self.first);
+        self.index = 0;
+        self.at = self.first;
+        Ok(if self.uniform || frames == 0 {
+            self.header.average_size()
+        } else {
+            bytes as f64 / frames as f64
+        })
     }
 
     /// The next frame, or `None` at the end.

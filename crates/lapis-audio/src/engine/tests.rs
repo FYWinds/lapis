@@ -1,5 +1,6 @@
 use std::{
-    sync::atomic::{AtomicBool, AtomicU32},
+    cell::Cell,
+    sync::atomic::{AtomicBool, AtomicU32, AtomicUsize},
     thread::sleep,
 };
 
@@ -23,6 +24,16 @@ struct Desk {
     recorded: Mutex<Vec<f32>>,
     impatient: AtomicBool,
     allocations: AtomicU32,
+    /// Samples after which it stands still. Zero for never.
+    stop_at: AtomicUsize,
+    /// How often to panic instead of opening.
+    panics: AtomicU32,
+    /// How often to break right after opening.
+    dies: AtomicU32,
+    opened: AtomicU32,
+    /// Listing the devices waits for this, and says so.
+    gate: Mutex<()>,
+    held: AtomicBool,
 }
 
 #[derive(Default)]
@@ -50,8 +61,19 @@ impl Drop for DeskStream {
     }
 }
 
+/// Whether there was one left.
+fn take(count: &AtomicU32) -> bool {
+    count
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            count.checked_sub(1)
+        })
+        .is_ok()
+}
+
 impl Host for DeskHost {
     fn devices(&mut self) -> Vec<Device> {
+        self.0.held.store(true, Ordering::Relaxed);
+        drop(self.0.gate.lock().unwrap());
         let state = self.0.state.lock().unwrap();
         state
             .devices
@@ -70,6 +92,7 @@ impl Host for DeskHost {
         renderer: MakeRenderer<'_>,
         lost: Box<dyn Fn() + Send>,
     ) -> Result<Box<dyn Stream>, OutputError> {
+        assert!(!take(&self.0.panics), "a device that panics");
         let desk = self.0.clone();
         let mut state = desk.state.lock().unwrap();
         if state.refuse > 0 {
@@ -78,6 +101,10 @@ impl Host for DeskHost {
         }
         let rate = state.devices.iter().find(|(device, _)| &device.id == id);
         let rate = rate.ok_or(OutputError("gone".into()))?.1;
+        self.0.opened.fetch_add(1, Ordering::Relaxed);
+        if take(&self.0.dies) {
+            lost();
+        }
         state.open = Some((id.clone(), lost));
 
         let mut renderer = renderer(rate);
@@ -86,6 +113,11 @@ impl Host for DeskHost {
         let thread = thread::spawn(move || {
             let mut block = [0.0; 2 * BLOCK];
             while !stopped.load(Ordering::Relaxed) {
+                let stop_at = desk.stop_at.load(Ordering::Relaxed);
+                if stop_at > 0 && desk.recorded.lock().unwrap().len() >= stop_at {
+                    sleep(Duration::from_millis(1));
+                    continue;
+                }
                 let impatient = desk.impatient.load(Ordering::Relaxed);
                 let (ready, count) = allocations(|| {
                     let ready = renderer.is_ready(BLOCK) || impatient;
@@ -144,6 +176,16 @@ impl Rig {
             events,
             desk,
         }
+    }
+
+    /// Lets the device play no more than this in total, until `go_on`.
+    fn stop_after(&self, time: Duration) {
+        let samples = (time.as_secs_f64() * f64::from(2 * RATE)) as usize;
+        self.desk.stop_at.store(samples, Ordering::Relaxed);
+    }
+
+    fn go_on(&self) {
+        self.desk.stop_at.store(0, Ordering::Relaxed);
     }
 
     /// The first event that `wanted` takes, and what came before.
@@ -216,6 +258,17 @@ impl Rig {
             lost();
         }
         state.changed.as_ref().unwrap()();
+    }
+
+    /// Keeps the engine's thread busy until the result is dropped.
+    fn hold(&self) -> MutexGuard<'_, ()> {
+        let gate = self.desk.gate.lock().unwrap();
+        self.desk.held.store(false, Ordering::Relaxed);
+        self.change_devices(|_| {});
+        while !self.desk.held.load(Ordering::Relaxed) {
+            sleep(Duration::from_millis(1));
+        }
+        gate
     }
 }
 
@@ -328,8 +381,17 @@ fn tracks_of_every_format_join_without_a_seam() {
             let rig = Rig::new(&[("speakers", rate)]);
             let [first, second] = files.clone();
             rig.engine.play(track(1, first), None);
+            // Both are there well before the first one is over.
+            rig.stop_after(Duration::from_millis(300));
             rig.engine.set_next(Some((track(2, second), None)));
-            rig.until_started(1);
+            let missing = Cell::new(2);
+            rig.until(|event| {
+                if matches!(event, Event::Started(1) | Event::Opened { track: 2, .. }) {
+                    missing.set(missing.get() - 1);
+                }
+                (missing.get() == 0).then_some(())
+            });
+            rig.go_on();
             rig.until_finished(1);
             rig.until_started(2);
             rig.until_finished(2);
@@ -725,16 +787,24 @@ fn the_next_track_can_be_changed_until_the_last_moment() {
     rig.engine.play(track(1, long(TONE)), None);
     rig.engine.set_next(Some((track(2, long(3000.0)), None)));
     rig.until_started(1);
-    // By now the first one has handed over to the second.
-    while rig.engine.position().unwrap().at < Duration::from_millis(2700) {
-        sleep(Duration::from_millis(1));
-    }
+    // Late enough for the first one to have handed over to the second.
+    rig.stop_after(Duration::from_millis(2700));
+    sleep(RING);
     rig.engine.set_next(Some((track(3, long(TONE)), None)));
+    rig.until(|event| matches!(event, Event::Opened { track: 3, .. }).then_some(()));
+    rig.go_on();
     rig.until_finished(1);
     rig.until_started(3);
     rig.until_finished(3);
     let heard = rig.heard();
-    check_smooth(&heard, TONE, 0.5);
+    for block in heard.as_chunks::<{ 2 * BLOCK }>().0 {
+        assert!(fit(&left(block), 3000.0, RATE).amplitude < 0.02);
+    }
+    // The first one fades out at its very end, and the third starts as it is.
+    let start = 0.5 * std::f64::consts::TAU * TONE / f64::from(RATE);
+    let samples = left(&heard);
+    let mut bends = samples.windows(3).map(|w| w[0] - 2.0 * w[1] + w[2]);
+    assert!(bends.all(|bend| bend.abs() < 1.1 * start));
 }
 
 #[test]
@@ -805,4 +875,134 @@ fn loudness_is_evened_out_as_far_as_the_peaks_allow() {
     assert!((level(&heard[..9600]) - 0.5).abs() < 1e-3);
     let quiet = level(&heard[heard.len() - 9600..]);
     assert!((db(quiet / 0.5) + 6.0).abs() < 0.01, "{quiet}");
+}
+
+#[test]
+fn seeking_again_while_the_first_seek_waits_still_leads_there() {
+    let name = "sweep-vbr.mp3";
+    let whole = decode(audio(name));
+    let file = audio(name);
+    let size = file.len();
+    let source = Memory::partial(file, size / 2);
+    let rig = Rig::new(&[("speakers", 44_100)]);
+    rig.desk.impatient.store(true, Ordering::Relaxed);
+    rig.engine.play(from_source(1, source.clone()), None);
+    rig.until_started(1);
+    let to = Duration::from_secs(5);
+    rig.engine.seek(to);
+    rig.until_state(State::Loading);
+    while !source.is_waited_for() {
+        sleep(Duration::from_millis(1));
+    }
+    rig.engine.seek(to);
+    // Time for the deck to take that in.
+    sleep(Duration::from_millis(50));
+    source.arrive(size);
+    rig.until_finished(1);
+    let heard = rig.heard();
+    let same = heard
+        .iter()
+        .rev()
+        .zip(whole.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        / 2;
+    let expected = whole.len() / 2 - 5 * 44_100 - 441;
+    assert!(same.abs_diff(expected) < 3, "{same} instead of {expected}");
+}
+
+#[test]
+fn a_next_track_that_is_changed_just_after_it_started() {
+    let fade = Crossfade {
+        duration: Duration::from_secs(1),
+        curve: Curve::EqualPower,
+    };
+    thread::scope(|scope| {
+        for crossfade in [Some(fade), None] {
+            for replaced in [true, false] {
+                scope.spawn(move || change_a_started_track(crossfade, replaced));
+            }
+        }
+    });
+}
+
+fn change_a_started_track(crossfade: Option<Crossfade>, replaced: bool) {
+    let file = |pitch, seconds| wav(RATE, &tone(pitch, RATE, 0.5, 0, seconds * RATE as usize));
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, file(1000.0, 6)), None);
+    rig.engine
+        .set_next(Some((track(2, file(3000.0, 4)), crossfade)));
+    rig.until_started(1);
+    rig.listen(Duration::from_millis(500));
+
+    // The engine is busy while the second one starts.
+    let busy = rig.hold();
+    let unwanted = |samples: &[f32]| fit(&left(samples), 3000.0, RATE).amplitude > 0.02;
+    while {
+        let recorded = rig.desk.recorded.lock().unwrap();
+        !unwanted(&recorded[recorded.len() - 2 * BLOCK..])
+    } {
+        sleep(Duration::from_millis(1));
+    }
+    let next = replaced.then(|| (track(3, file(1700.0, 2)), crossfade));
+    rig.engine.set_next(next);
+    drop(busy);
+
+    rig.until_finished(1);
+    if replaced {
+        rig.until_started(3);
+        assert_eq!(rig.engine.position().unwrap().track, 3);
+        rig.until_finished(3);
+    }
+    rig.until_state(State::Stopped);
+    rig.listen(Duration::from_secs(1));
+    let heard = rig.heard();
+    let blocks = heard.as_chunks::<{ 2 * BLOCK }>().0;
+    let wrong = blocks.iter().filter(|block| unwanted(*block)).count();
+    println!("the wrong one was heard for {wrong} hundredths");
+    assert!(wrong < 150);
+    if crossfade.is_some() {
+        // The first one still fades out as it would have.
+        let middle = fit(&left(&blocks[550]), 1000.0, RATE).amplitude;
+        assert!((middle - 0.35).abs() < 0.03, "{middle}");
+    }
+}
+
+#[test]
+fn a_device_that_panics_or_stops_at_once_is_tried_again_after_a_while() {
+    let file = || wav(RATE, &tone(TONE, RATE, 0.5, 0, RATE as usize));
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.panics.store(2, Ordering::Relaxed);
+    rig.engine.play(track(1, file()), None);
+    rig.until_finished(1);
+
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.dies.store(u32::MAX, Ordering::Relaxed);
+    let start = Instant::now();
+    rig.engine.play(track(1, file()), None);
+    rig.until(|event| matches!(event, Event::OutputFailed(_)).then_some(()));
+    assert_eq!(rig.desk.opened.load(Ordering::Relaxed), RETRIES);
+    assert!(start.elapsed() >= RETRY * (RETRIES - 1));
+    rig.until_state(State::NoOutput);
+    rig.desk.dies.store(0, Ordering::Relaxed);
+    rig.change_devices(|_| {});
+    rig.until_finished(1);
+}
+
+#[test]
+fn a_file_that_does_not_tell_its_length_is_crossed_over_from_in_full() {
+    let fade = Duration::from_secs(3);
+    let crossfade = Crossfade {
+        duration: fade,
+        curve: Curve::EqualPower,
+    };
+    let rig = Rig::new(&[("speakers", 44_100)]);
+    rig.engine.play(track(1, audio("sweep-bare.mp3")), None);
+    let second = wav(44_100, &tone(TONE, 44_100, 0.5, 0, 8 * 44_100));
+    rig.engine
+        .set_next(Some((track(2, second), Some(crossfade))));
+    rig.until_finished(1);
+    rig.until_finished(2);
+    let seconds = rig.heard().len() as f64 / 2.0 / 44_100.0;
+    assert!((seconds - 11.0).abs() < 0.15, "{seconds} s");
 }

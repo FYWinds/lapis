@@ -39,6 +39,8 @@ const FADING: usize = 4;
 pub(crate) enum Command {
     /// This and nothing else, at once.
     Cut(Option<Voice>),
+    /// Without this voice, should it be the current one already.
+    Withdraw(u64),
     /// What comes after the current voice.
     Next(Option<Next>),
     Pause,
@@ -54,6 +56,13 @@ pub(crate) enum Command {
 pub(crate) struct Next {
     pub voice: Voice,
     pub how: Entry,
+}
+
+impl Next {
+    /// Whether this one starts no matter what becomes of the one before.
+    fn is_told_to_start(&self) -> bool {
+        matches!(self.how, Entry::FadeNow { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -265,8 +274,9 @@ impl Renderer {
             }
             let voice = self.current.take();
             if let Some(voice) = &voice {
-                self.broken = voice.is_broken();
-                let notice = if self.broken {
+                let broken = voice.is_broken();
+                self.broken = broken && !self.next.as_ref().is_some_and(Next::is_told_to_start);
+                let notice = if broken {
                     Notice::Broken(voice.serial)
                 } else {
                     Notice::Ended(voice.serial)
@@ -282,12 +292,18 @@ impl Renderer {
 
     /// Makes the next voice the current one when there is none.
     fn follow(&mut self) {
-        if self.current.is_none()
-            && !self.broken
-            && let Some(next) = self.next.take_if(|next| next.voice.is_ready())
-        {
-            self.current = Some(next.voice);
+        if self.current.is_some() || self.broken {
+            return;
         }
+        let Some(mut next) = self.next.take_if(|next| next.voice.is_ready()) else {
+            return;
+        };
+        if let Entry::FadeAtEnd { curve, frames } | Entry::FadeNow { curve, frames } = next.how {
+            // It comes late: the one before is on its way out already.
+            let fading = self.fading.iter().flatten().map(|voice| voice.fade.left());
+            next.voice.fade = Fade::rising(curve, frames.min(fading.max().unwrap_or(0)));
+        }
+        self.current = Some(next.voice);
     }
 
     /// Starts a crossfade if it is time.
@@ -357,9 +373,15 @@ impl Renderer {
         while let Ok(command) = self.lines.commands.pop() {
             match command {
                 Command::Cut(voice) => self.cut(voice),
+                Command::Withdraw(serial) => {
+                    self.broken = false;
+                    if let Some(mut voice) = self.current.take_if(|voice| voice.serial == serial) {
+                        voice.fade = voice.fade.falling(Curve::Linear, self.lengths.edge);
+                        self.let_fade(Some(voice));
+                    }
+                }
                 Command::Next(next) => {
-                    let now = |next: &Next| matches!(next.how, Entry::FadeNow { .. });
-                    if next.as_ref().is_some_and(now) {
+                    if next.as_ref().is_some_and(Next::is_told_to_start) {
                         self.broken = false;
                     }
                     let old = std::mem::replace(&mut self.next, next);

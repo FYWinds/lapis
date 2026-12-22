@@ -176,6 +176,11 @@ impl Memory {
         }
     }
 
+    /// Whether a reader is waiting for bytes that are not there.
+    pub fn is_waited_for(&self) -> bool {
+        self.state.lock().unwrap().waker.is_some()
+    }
+
     pub fn jumps(&self) -> Vec<u64> {
         std::mem::take(&mut self.state.lock().unwrap().jumps)
     }

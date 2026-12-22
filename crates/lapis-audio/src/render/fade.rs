@@ -84,6 +84,11 @@ impl Fade {
         self.scale * self.curve.rise(if self.rising { x } else { 1.0 - x })
     }
 
+    /// Frames until it is over.
+    pub fn left(&self) -> u32 {
+        self.length - self.done
+    }
+
     pub fn next(&mut self) -> f32 {
         let value = self.value();
         self.done += u32::from(self.done < self.length);

@@ -40,6 +40,8 @@ const MAX_DAMAGED: u32 = 50;
 const MAX_GAP: u64 = 10;
 /// No codec has more samples in a packet.
 const MAX_PACKET: u64 = 1 << 16;
+/// Far louder than anything a file can mean by 1 being full scale.
+const MAX_SAMPLE: f32 = 1e6;
 /// MP3 frames to decode before the wanted one. The sound of a frame depends on
 /// the one before it, and its data may start several frames earlier.
 const MP3_LEAD: u64 = 10;
@@ -93,6 +95,8 @@ pub(crate) struct Decoder {
     /// out. Both count from the first decoded one.
     decoded: u64,
     wanted: u64,
+    /// Reading or seeking broke off, so the file is not where `decoded` says.
+    astray: bool,
     damaged: u32,
     samples: Vec<f32>,
 }
@@ -124,6 +128,7 @@ impl Decoder {
                 length: demuxer.length,
                 decoded: 0,
                 wanted: demuxer.skip,
+                astray: false,
                 damaged: 0,
                 samples: Vec::new(),
                 demuxer: Demuxer::Mp3(demuxer),
@@ -192,6 +197,7 @@ impl Decoder {
             length,
             decoded: 0,
             wanted: skip,
+            astray: false,
             damaged: 0,
             samples: Vec::new(),
             demuxer: Demuxer::Container(Container {
@@ -232,19 +238,27 @@ impl Decoder {
         &self.format
     }
 
-    /// Samples in the whole recording, if that is certain.
-    pub fn length(&self) -> Option<u64> {
-        self.length
-    }
-
     /// Number of the sample `read` goes on with.
     pub fn position(&self) -> u64 {
         self.wanted - self.skip
     }
 
+    /// Samples in the whole recording, as well as it can be told so far.
+    pub fn expected(&self) -> Option<u64> {
+        self.length.or_else(|| match &self.demuxer {
+            Demuxer::Mp3(mp3) => Some((mp3.skip + mp3.expected()?).saturating_sub(self.skip)),
+            Demuxer::Container(_) => None,
+        })
+    }
+
     /// Makes `read` go on with exactly this sample.
     pub fn seek(&mut self, sample: u64) -> Result<()> {
-        self.wanted = self.skip + sample.min(self.length.unwrap_or(u64::MAX - self.skip));
+        let wanted = self.skip + sample.min(self.length.unwrap_or(u64::MAX - self.skip));
+        if wanted == self.wanted && !self.astray {
+            return Ok(());
+        }
+        self.astray = true;
+        self.wanted = wanted;
         self.damaged = 0;
         self.codec.reset();
         self.decoded = match &mut self.demuxer {
@@ -258,6 +272,7 @@ impl Decoder {
                 container.seek(self.wanted, self.format.sample_rate)?
             }
         };
+        self.astray = false;
         Ok(())
     }
 
@@ -268,7 +283,9 @@ impl Decoder {
             if self.wanted >= end {
                 return Ok(false);
             }
-            let Some(count) = self.decode()? else {
+            let decoded = self.decode();
+            self.astray |= decoded.is_err();
+            let Some(count) = decoded? else {
                 return Ok(false);
             };
             let start = self.decoded;
@@ -332,6 +349,13 @@ impl Decoder {
             Ok(buffer) => {
                 self.damaged = 0;
                 buffer.copy_to_vec_interleaved(&mut self.samples);
+                for sample in &mut self.samples {
+                    // Whoever wrote it, this is damage. Filters and converters
+                    // would spread it over all that comes after.
+                    if !(-MAX_SAMPLE..=MAX_SAMPLE).contains(sample) {
+                        *sample = 0.0;
+                    }
+                }
                 if self.mix.len() != buffer.num_planes() {
                     self.mix = stereo_mix(&buffer);
                 }

@@ -1,5 +1,6 @@
 use std::{
     io,
+    panic::{self, AssertUnwindSafe},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::Ordering,
@@ -30,8 +31,10 @@ const IDLE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 5000 }
 /// Changes of devices come in bursts.
 const SETTLE: Duration = Duration::from_millis(200);
 /// A device that just changed may refuse to open for a moment.
-const RETRY: Duration = Duration::from_millis(300);
+const RETRY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 300 });
 const RETRIES: u32 = 10;
+/// An output that lasts no longer than this did not work.
+const BRIEF: Duration = Duration::from_secs(1);
 /// Frames a track needs to have before it starts, as part of a second.
 const HEAD_START: u32 = 5;
 
@@ -267,6 +270,7 @@ impl Engine {
                     target: None,
                     last_key: 0,
                     last_serial: 0,
+                    last_cut: 0,
                     state: State::Stopped,
                     timers: Timers::default(),
                     retries: 0,
@@ -430,6 +434,7 @@ impl Loaded {
 struct Output {
     _stream: Box<dyn Stream>,
     number: u64,
+    opened: Instant,
     device: Device,
     rate: u32,
     lines: EngineLines,
@@ -475,6 +480,8 @@ struct Control {
     target: Option<f32>,
     last_key: u64,
     last_serial: u64,
+    /// Voices up to this one are out of the way, whatever is heard of them.
+    last_cut: u64,
     state: State,
     timers: Timers,
     retries: u32,
@@ -602,6 +609,8 @@ impl Control {
             .is_some_and(|new| new.crossfade.is_some());
         if audible && fades {
             self.command(Command::Next(None));
+            // Whatever still plays gives way to the new one.
+            self.last_cut = self.last_serial;
             // The one before may not have started itself; then the renderer is
             // still busy with another one, which is in `leaving` already.
             self.leaving.extend(old.filter(|old| old.flowing));
@@ -875,6 +884,9 @@ impl Control {
     // The renderer.
 
     fn command(&mut self, command: Command) {
+        if matches!(command, Command::Cut(_)) {
+            self.last_cut = self.last_serial;
+        }
         let Some(output) = &mut self.output else {
             return;
         };
@@ -909,7 +921,7 @@ impl Control {
                 .is_some_and(|loaded| loaded.serial == Some(serial))
         };
         match notice {
-            Notice::Started(serial) => {
+            Notice::Started(serial) if is(&self.current, serial) || is(&self.next, serial) => {
                 if is(&self.next, serial) {
                     // It faded in before the other one ended.
                     let old = std::mem::replace(&mut self.current, self.next.take());
@@ -948,7 +960,36 @@ impl Control {
                     current.flowing = notice == Notice::Flowing(serial);
                 }
             }
+            Notice::Started(serial) if serial > self.last_cut => self.withdraw(serial),
             _ => {}
+        }
+    }
+
+    /// A voice that was the next one has started, but was taken back before
+    /// that was known here.
+    fn withdraw(&mut self, serial: u64) {
+        self.command(Command::Withdraw(serial));
+        let is_fading = self
+            .current
+            .as_ref()
+            .and_then(|current| current.serial)
+            .is_some_and(|own| own < serial);
+        if !is_fading {
+            // The one before had ended, and the right one is in its place.
+            return;
+        }
+        if let Some(old) = self.current.take() {
+            self.emit(Event::Finished(old.id));
+            self.leaving.push(old);
+        }
+        self.current = self.next.take();
+        if self.playing
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| current.serial.is_none())
+        {
+            self.start_current();
         }
     }
 
@@ -1015,18 +1056,22 @@ impl Control {
             };
             Renderer::new(rate, shared, &equalizer, lines)
         });
-        let opened = self.host.open(&device.id, make, lost);
+        // cpal has places where it panics if the device goes away at that
+        // moment. Without this thread nothing would work any more.
+        let host = &mut self.host;
+        let opened = panic::catch_unwind(AssertUnwindSafe(|| host.open(&device.id, make, lost)));
+        let opened = opened.unwrap_or_else(|_| Err(OutputError("the sound system crashed".into())));
         match (opened, made) {
             (Ok(stream), Some((rate, lines))) => {
                 self.output = Some(Output {
                     _stream: stream,
                     number,
+                    opened: Instant::now(),
                     device: device.clone(),
                     rate,
                     lines,
                 });
                 self.lost_chosen = false;
-                self.retries = 0;
                 self.timers.retry = None;
                 self.emit(Event::Output(Some(device)));
                 true
@@ -1038,13 +1083,7 @@ impl Control {
                 false
             }
             (Err(error), _) => {
-                self.retries += 1;
-                if self.retries < RETRIES {
-                    self.timers.retry = Some(Instant::now() + RETRY);
-                } else {
-                    self.timers.retry = None;
-                    self.emit(Event::OutputFailed(error));
-                }
+                self.no_output(error);
                 false
             }
         }
@@ -1075,12 +1114,31 @@ impl Control {
     }
 
     fn output_lost(&mut self) {
-        self.lost_chosen = self
-            .output
-            .as_ref()
-            .is_some_and(|output| Some(&output.device.id) == self.chosen.as_ref());
+        let Some(output) = &self.output else {
+            return;
+        };
+        let is_brief = output.opened.elapsed() < BRIEF;
+        let device = output.device.id.clone();
+        self.lost_chosen = Some(&device) == self.chosen.as_ref();
         self.close_output();
-        self.restore();
+        self.list_devices();
+        if is_brief && self.devices.iter().any(|there| there.id == device) {
+            self.no_output(OutputError("it broke right after it was opened".into()));
+        } else {
+            self.retries = 0;
+            self.restore();
+        }
+    }
+
+    /// Tries again in a while, unless that was done often enough.
+    fn no_output(&mut self, error: OutputError) {
+        self.retries += 1;
+        if self.retries < RETRIES {
+            self.timers.retry = Some(Instant::now() + RETRY);
+        } else {
+            self.timers.retry = None;
+            self.emit(Event::OutputFailed(error));
+        }
     }
 
     /// Goes on after the output broke.
@@ -1147,7 +1205,8 @@ impl Control {
         if retry {
             self.restore();
         }
-        let is_idle = self.output.is_some() && (!self.playing || self.current.is_none());
+        let is_silent = self.current.is_none() && self.leaving.is_empty();
+        let is_idle = self.output.is_some() && (!self.playing || is_silent);
         if !is_idle {
             self.timers.idle = None;
         } else if idle {

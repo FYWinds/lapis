@@ -344,3 +344,34 @@ fn no_damage_makes_it_panic() {
         }
     }
 }
+
+#[test]
+fn a_tag_that_was_never_filled_in_counts_as_none() {
+    for (name, id) in [("sweep-cbr.mp3", b"Info"), ("sweep-vbr.mp3", b"Xing")] {
+        let mut file = audio(name);
+        let whole = read_all(&mut open(file.clone()).unwrap());
+        let tag = file.windows(4).position(|four| four == id).unwrap();
+        // The numbers of frames and bytes, after the flags.
+        file[tag + 8..tag + 16].fill(0);
+        let mut decoder = open(file).unwrap();
+        let claimed = decoder.format().duration.unwrap();
+        assert!(claimed > Duration::from_secs(4), "{name}: {claimed:?}");
+        let samples = read_all(&mut decoder);
+        assert_eq!(samples[..whole.len()], whole, "{name}");
+    }
+}
+
+#[test]
+fn what_is_not_a_number_is_silent() {
+    let mut samples = tone(TONE, 48_000, 0.5, 0, 9600);
+    let mut expected = samples.clone();
+    for (at, bad) in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e38]
+        .into_iter()
+        .enumerate()
+    {
+        samples[1001 * (at + 1)] = bad;
+        expected[1001 * (at + 1)] = 0.0;
+    }
+    let decoded = read_all(&mut open(wav(48_000, &samples)).unwrap());
+    assert!(decoded == expected);
+}
