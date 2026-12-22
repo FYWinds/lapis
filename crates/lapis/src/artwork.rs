@@ -459,7 +459,7 @@ impl ArtworkCache {
     }
 
     fn finish(&mut self, key: Key, decoded: Result<Decoded, Error>, cx: &mut Context<Self>) {
-        let Some(Slot::Coming { by, stage }) = self.slots.remove(&key) else {
+        let Some(Slot::Coming { by, stage, .. }) = self.slots.remove(&key) else {
             return;
         };
         leave_running(stage);
