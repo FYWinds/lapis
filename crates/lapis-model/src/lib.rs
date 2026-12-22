@@ -50,8 +50,9 @@ pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
 pub use page::{Cursor, Page};
 pub use playback::{
     AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, EpisodeLabel,
-    Label, Media, MediaRequest, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode, PlayReport,
-    PlayState, Playback, Purpose, Roamed, Scene, Track, Trial,
+    Label, Media, MediaRequest, MetIn, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode,
+    PlayReport, PlayState, Playback, Purpose, Recommendations, Reporting, Roamed, Scene, Sound,
+    Track, Trial,
 };
 pub use podcasts::{
     Episode, EpisodeMark, EpisodeOrder, Podcast, PodcastCategory, PodcastFee, PodcastRef,

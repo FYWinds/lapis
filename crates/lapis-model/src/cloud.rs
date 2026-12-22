@@ -13,7 +13,7 @@ pub trait Cloud: Send + Sync + 'static {
     fn delete_cloud_files(&self, songs: Vec<SongId>) -> Answer<Vec<SongId>>;
 
     /// Where to get the file itself. Playing it goes through
-    /// [`Playback::media`](crate::Playback::media) like any other song.
+    /// [`Sound::media`](crate::Sound::media) like any other song.
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download>;
 
     /// For songs that are [only there](Song::is_only_in_cloud). The catalogue
