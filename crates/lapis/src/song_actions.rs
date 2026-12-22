@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, ClipboardItem};
 use lapis_files::Item;
-use lapis_model::{Playability, Song, SongId, Track};
+use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
@@ -21,6 +21,8 @@ use crate::{dialogs, navigator, words};
 pub struct Pick {
     pub track: Track,
     pub song: Arc<Song>,
+    /// Of an episode.
+    pub podcast: Option<PodcastId>,
 }
 
 impl Pick {
@@ -36,6 +38,7 @@ impl Pick {
     pub fn candidate(&self) -> Candidate {
         Candidate {
             track: self.track,
+            podcast: self.podcast,
             ..Candidate::from(&*self.song)
         }
     }
@@ -80,11 +83,17 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
         return;
     };
     let line = waits_in_line(cx);
+    let is_episode = |pick: &&Pick| matches!(pick.track, Track::Episode(_));
+    let unit = if playable.iter().all(is_episode) {
+        "期节目"
+    } else {
+        "首歌"
+    };
     let said = match (rest.len() + 1, line) {
         (1, true) => format!("已加到队列《{}》", first.song.title),
         (1, false) => format!("接下来播放《{}》", first.song.title),
-        (count, true) => format!("{count} 首歌已加到队列"),
-        (count, false) => format!("{count} 首歌接下来播放"),
+        (count, true) => format!("{count} {unit}已加到队列"),
+        (count, false) => format!("{count} {unit}接下来播放"),
     };
     let candidates: Vec<_> = playable.iter().map(|pick| pick.candidate()).collect();
     services(cx).engine.player().play_next(candidates, source);
@@ -119,17 +128,32 @@ pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
         .iter()
         .map(|song| Item::Song((**song).clone()))
         .collect();
+    download_items(items, one, ("首歌", "这些歌"), cx);
+}
+
+/// The same with anything there is to download. `one` is its title if it is
+/// only one, `nouns` what several are counted in, and what they are together.
+pub fn download_items(
+    items: Vec<Item>,
+    one: Option<Arc<str>>,
+    nouns: (&'static str, &'static str),
+    cx: &mut App,
+) {
     let services = services(cx);
     let quality = services.settings.read(cx).downloads.quality;
     let added = services.engine.downloads().add(items, quality);
     cx.spawn(async move |cx| {
         let added = added.await;
-        cx.update(|cx| toast(cx, downloading(added, one.as_deref())));
+        cx.update(|cx| toast(cx, downloading(added, one.as_deref(), nouns)));
     })
     .detach();
 }
 
-fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>) -> Toast {
+fn downloading(
+    added: lapis_model::Result<lapis_files::Added>,
+    one: Option<&str>,
+    (unit, all): (&str, &str),
+) -> Toast {
     let toast = match (added, one) {
         (Err(error), _) => {
             return Toast::new("没能下载")
@@ -139,9 +163,9 @@ fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>
         (Ok(added), Some(title)) if added.jobs.is_empty() => {
             Toast::new(format!("《{title}》已经下载过了"))
         }
-        (Ok(added), None) if added.jobs.is_empty() => Toast::new("这些歌都已经下载过了"),
+        (Ok(added), None) if added.jobs.is_empty() => Toast::new(format!("{all}都已经下载过了")),
         (Ok(_), Some(title)) => Toast::new(format!("开始下载《{title}》")),
-        (Ok(added), None) => Toast::new(format!("{} 首歌开始下载", added.jobs.len())),
+        (Ok(added), None) => Toast::new(format!("{} {unit}开始下载", added.jobs.len())),
     };
     toast
         .icon(IconName::Download)
@@ -175,7 +199,7 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
             .disabled(songs.is_empty())
             .on_select(move |_, cx| download(songs.clone(), cx)),
     );
-    let [Pick { track, song }] = picks else {
+    let [Pick { track, song, .. }] = picks else {
         return menu;
     };
     let menu = match *track {

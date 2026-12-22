@@ -76,6 +76,7 @@ impl Group {
         let pick = Pick {
             track: Track::Song(song.id),
             song,
+            podcast: None,
         };
         let group = self.clone();
         song_actions::menu(

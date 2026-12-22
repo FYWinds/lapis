@@ -68,6 +68,13 @@ impl Drawn<'_> {
             move |_, _, cx| dialogs::collect(vec![id], cx),
         )
     }
+
+    /// What is in the row above, if there is one.
+    pub fn before(&self, cx: &App) -> Option<Track> {
+        let list = self.list.read(cx);
+        let above = list.row_of(self.entry)?.checked_sub(1)?;
+        Some(list.entries[*list.view.get(above)? as usize].track)
+    }
 }
 
 /// A button on the bar for several rows.
