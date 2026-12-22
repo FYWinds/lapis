@@ -13,7 +13,7 @@ use gpui_base::transition;
 use crate::Spinner;
 use crate::bar_button::tipped;
 use crate::rim::ProgressRim;
-use crate::seek_bar::{Dragged, Progress, SeekBar};
+use crate::seek_bar::{Dragged, Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverArt, FloatRegion, Glass, Icon,
@@ -233,90 +233,149 @@ impl PlayerBar {
     }
 }
 
-/// The large button in the middle. `None` for `playing`: nothing to play.
-fn play_button(
+/// The large button that plays and pauses.
+#[derive(IntoElement)]
+pub struct PlayButton {
+    id: ElementId,
     playing: Option<bool>,
     loading: bool,
     failed: bool,
+    size: Pixels,
+    icon_size: Pixels,
+    colors: Option<(Hsla, Hsla)>,
     act: Option<Act>,
-    window: &mut Window,
-    cx: &mut App,
-) -> impl IntoElement + use<> {
-    let began = window.use_keyed_state("loading-since", cx, |_, _| None::<Instant>);
-    let since = began.update(cx, |began, _| {
-        *began = loading.then(|| began.unwrap_or_else(Instant::now));
-        *began
-    });
-    let waits = since.is_some_and(|since| {
-        let elapsed = since.elapsed();
-        if elapsed < PATIENCE {
-            // Looks again when it has taken too long.
-            let view = window.current_view();
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(PATIENCE - elapsed).await;
-                    let _ = cx.update(|_, cx| cx.notify(view));
-                })
-                .detach();
+}
+
+impl PlayButton {
+    /// `None` for `playing`: there is nothing to play.
+    pub fn new(id: impl Into<ElementId>, playing: Option<bool>) -> Self {
+        Self {
+            id: id.into(),
+            playing,
+            loading: false,
+            failed: false,
+            size: px(40.),
+            icon_size: px(17.),
+            colors: None,
+            act: None,
         }
-        elapsed >= PATIENCE
-    });
-    let handle = focus::focus_of(&"play-pause".into(), window, cx);
-    let ring = focus::focus_ring(&handle, px(20.), window, cx);
-    let theme = cx.theme();
-    let (ink, background) = match playing {
-        Some(_) => (theme.on_accent, theme.accent),
-        None => (theme.text, theme.ink(0.1)),
-    };
-    let (hover, pressed) = (theme.accent_hover, theme.accent_pressed);
-    let is_playing = playing == Some(true);
-    let button = gpui_base::Button::new("play-pause")
-        .relative()
-        .track_focus(&handle)
-        .key_context(focus::PRESSED)
-        .children(ring)
-        .flex_none()
-        .size(px(40.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(background)
-        .map(|button| {
-            if playing.is_some() {
-                button
-                    .hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
-            } else {
-                button.opacity(0.35)
-            }
-        })
-        .when_some(act.filter(|_| playing.is_some()), |button, act| {
-            button.on_click(move |_, window, cx| act(window, cx))
-        })
-        .child(if waits {
-            Spinner::new(px(18.), ink).into_any_element()
-        } else if is_playing {
-            Icon::new(IconName::PauseFilled)
-                .size(px(17.))
-                .color(ink)
-                .into_any_element()
-        } else {
-            div()
-                .ml(px(2.))
-                .child(Icon::new(IconName::PlayFilled).size(px(17.)).color(ink))
-                .into_any_element()
+    }
+
+    /// There is no sound yet, which it says once that takes long.
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
+    }
+
+    /// The track does not play.
+    pub fn failed(mut self, failed: bool) -> Self {
+        self.failed = failed;
+        self
+    }
+
+    pub fn size(mut self, size: Pixels, icon: Pixels) -> Self {
+        (self.size, self.icon_size) = (size, icon);
+        self
+    }
+
+    /// Of the disc and of what is on it, instead of the accent.
+    pub fn colors(mut self, disc: Hsla, ink: Hsla) -> Self {
+        self.colors = Some((disc, ink));
+        self
+    }
+
+    pub fn on_click(mut self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.act = Some(Rc::new(act));
+        self
+    }
+}
+
+impl RenderOnce for PlayButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let began = window.use_keyed_state((self.id.clone(), "since"), cx, |_, _| None::<Instant>);
+        let loading = self.loading;
+        let since = began.update(cx, |began, _| {
+            *began = loading.then(|| began.unwrap_or_else(Instant::now));
+            *began
         });
-    let text = playing.map(|playing| {
-        let text = match (failed, waits, playing) {
-            (true, ..) => "再试一次",
-            (_, true, _) => "正在加载，点一下停住",
-            (.., true) => "暂停",
-            (.., false) => "播放",
+        let waits = since.is_some_and(|since| {
+            let elapsed = since.elapsed();
+            if elapsed < PATIENCE {
+                // Looks again when it has taken too long.
+                let view = window.current_view();
+                window
+                    .spawn(cx, async move |cx| {
+                        cx.background_executor().timer(PATIENCE - elapsed).await;
+                        let _ = cx.update(|_, cx| cx.notify(view));
+                    })
+                    .detach();
+            }
+            elapsed >= PATIENCE
+        });
+        let handle = focus::focus_of(&self.id, window, cx);
+        let ring = focus::focus_ring(&handle, self.size / 2., window, cx);
+        let theme = cx.theme();
+        let is_there = self.playing.is_some();
+        let (disc, ink, hover, pressed) = match self.colors {
+            Some((disc, ink)) => (disc, ink, disc.opacity(0.88), disc.opacity(0.78)),
+            None if is_there => (
+                theme.accent,
+                theme.on_accent,
+                theme.accent_hover,
+                theme.accent_pressed,
+            ),
+            None => (theme.ink(0.1), theme.text, theme.ink(0.1), theme.ink(0.1)),
         };
-        text.into()
-    });
-    tipped("play-pause-tip".into(), button, text).0
+        let icon = self.icon_size;
+        let button = gpui_base::Button::new(self.id.clone())
+            .relative()
+            .track_focus(&handle)
+            .key_context(focus::PRESSED)
+            .children(ring)
+            .flex_none()
+            .size(self.size)
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(disc)
+            .map(|button| {
+                if is_there {
+                    button
+                        .hover(move |style| style.bg(hover))
+                        .active(move |style| style.bg(pressed))
+                } else {
+                    button.opacity(0.35)
+                }
+            })
+            .when_some(self.act.filter(|_| is_there), |button, act| {
+                button.on_click(move |_, window, cx| act(window, cx))
+            })
+            .child(if waits {
+                Spinner::new(icon + px(1.), ink).into_any_element()
+            } else if self.playing == Some(true) {
+                Icon::new(IconName::PauseFilled)
+                    .size(icon)
+                    .color(ink)
+                    .into_any_element()
+            } else {
+                div()
+                    .ml(icon / 8.5)
+                    .child(Icon::new(IconName::PlayFilled).size(icon).color(ink))
+                    .into_any_element()
+            });
+        let failed = self.failed;
+        let text = self.playing.map(|playing| {
+            let text = match (failed, waits, playing) {
+                (true, ..) => "再试一次",
+                (_, true, _) => "正在加载，点一下停住",
+                (.., true) => "暂停",
+                (.., false) => "播放",
+            };
+            text.into()
+        });
+        tipped((self.id, "tip").into(), button, text).0
+    }
 }
 
 /// The reason a track does not play, with a way to try again.
@@ -431,41 +490,16 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
 }
 
 /// What stands in the place of [`about`] while a panel says the same.
-fn seeker(
-    progress: Progress,
-    dragged: &Dragged,
-    on_seek: SeekHandler,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let at = dragged
-        .get()
-        .map_or(progress.at, |fraction| progress.length.mul_f32(fraction));
-    let time = |time: Duration| {
-        div()
-            .flex_none()
-            .min_w(px(28.))
-            .text_size(theme.text_caption)
-            .text_color(theme.text_on_glass)
-            .font_features(format::tabular())
-            .child(format::clock(time))
-    };
+fn seeker(progress: Progress, dragged: &Dragged, on_seek: SeekHandler) -> impl IntoElement + use<> {
+    let bar = SeekBar::new("seek", progress, move |to, window, cx| {
+        on_seek(to, window, cx);
+    });
     div()
         .size_full()
         .pl(px(12.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .child(time(at))
-        .child(
-            div().flex_1().min_w_0().max_w(px(360.)).child(
-                SeekBar::new("seek", progress, move |to, window, cx| {
-                    on_seek(to, window, cx);
-                })
-                .dragged(dragged.clone()),
-            ),
-        )
-        .child(time(progress.length))
+        .child(SeekLine::new(bar.dragged(dragged.clone())).widest(px(360.)))
 }
 
 impl RenderOnce for PlayerBar {
@@ -496,19 +530,18 @@ impl RenderOnce for PlayerBar {
         let title = (self.now.as_ref()).map(|now| now.title.name.clone());
         let progress = self.now.as_ref().map(|now| now.progress);
 
-        let play = play_button(
-            self.now.as_ref().map(|_| self.playing),
-            is_loading && self.playing,
-            has_failed,
-            self.on_play_pause,
-            window,
-            cx,
-        );
+        let play = PlayButton::new("play-pause", self.now.as_ref().map(|_| self.playing))
+            .loading(is_loading && self.playing)
+            .failed(has_failed);
+        let play = match self.on_play_pause {
+            Some(act) => play.on_click(move |window, cx| act(window, cx)),
+            None => play,
+        };
         let left = self.now.map(|now| {
             let on_seek = self.on_seek.clone();
             let seeker = on_seek
                 .filter(|_| beside > 0.)
-                .map(|on_seek| seeker(now.progress, &dragged, on_seek, cx));
+                .map(|on_seek| seeker(now.progress, &dragged, on_seek));
             let about = (beside < 1.).then(|| about(now, window, cx));
             div()
                 .relative()

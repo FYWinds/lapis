@@ -96,13 +96,14 @@ pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
 pub use player_bar::{
-    BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
+    BarState, Link, Links, ModeButton, NowPlaying, PlayButton, PlayerBar, Trouble, TroubleLine,
+    VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use queue_row::{QueueEntry, QueueRow};
 pub use room::PageRoom;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
-pub use seek_bar::{Progress, SeekBar};
+pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;
 pub use select::{Select, SelectOption};
 pub use shelf::Shelf;
@@ -110,7 +111,7 @@ pub use side_panel::{Mist, PanelEdge, PanelTabs};
 pub use skeleton::Skeleton;
 pub use slides::Slides;
 pub use spinner::Spinner;
-pub use swap::CoverSwap;
+pub use swap::{CoverSwap, swapped};
 pub use tabs::Tabs;
 pub use theme::{
     ActiveTheme, Appearance, AppearanceMode, ColorScheme, Theme, set_appearance_mode,

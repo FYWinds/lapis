@@ -87,6 +87,22 @@ pub(crate) fn swap<T: Clone + PartialEq + 'static>(
     }
 }
 
+/// What `draw` makes of `value`. When that changes, the old one fades and the
+/// new one rises a little into its place.
+pub fn swapped<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    value: &T,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(T) -> gpui::Div,
+) -> gpui::Div {
+    let now = swap(id, value, window, cx);
+    draw(now.value)
+        .relative()
+        .top(now.below)
+        .opacity(now.opacity)
+}
+
 struct Exchange {
     under: CoverArt,
     over: CoverArt,
