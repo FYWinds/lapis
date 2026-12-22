@@ -140,7 +140,13 @@ pub(super) fn layer(
         None => "1 首歌".into(),
     };
     let cover = song.map_or(CoverArt::default(), |song| {
-        artwork::cover(&song.album.artwork, song.album.id.0, px(24.), window, cx)
+        artwork::cover(
+            &song.album.artwork,
+            artwork::seed(&song.album),
+            px(24.),
+            window,
+            cx,
+        )
     });
     let theme = cx.theme();
     let chip = div()

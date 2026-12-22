@@ -22,7 +22,7 @@ use lapis_ui::{
     motion, page_width,
 };
 
-use super::super::common::{come, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, is_gone, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -31,12 +31,11 @@ use crate::episodes::{self, Group};
 use crate::introduction::Introduction;
 use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::now_bar::{LEAP, leap};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::next_words;
 use crate::things::{self, Thing};
-use crate::{artwork, login, navigator, network, now};
+use crate::{artwork, login, navigator, network, now, transport};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
@@ -468,7 +467,7 @@ impl EpisodePage {
             .tooltip(tip)
             .disabled(is_playing(self.id, cx).is_none())
             .act(move |_, cx| {
-                leap(LEAP, back, cx);
+                transport::leap(back, cx);
                 None
             })
     }
@@ -678,7 +677,7 @@ impl EpisodePage {
         let main = if is_below { room } else { room - side - px(8.) };
         let body = if self.shows_comments {
             let thread = Thread::Episode(self.id);
-            parts::comments(&mut self.comments, thread, main, window, cx)
+            comments(&mut self.comments, thread, main, window, cx)
         } else {
             match self.episode.value() {
                 Some(introduction) => self.about(introduction, most, window, cx),

@@ -1,7 +1,7 @@
 //! A playlist: what it is, then its songs, what people wrote about it, and what
 //! else there is to know.
 
-mod details;
+mod often;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -20,12 +20,13 @@ use lapis_store::Pin;
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu, FindField,
-    IconButton, IconName, InputState, Menu, MenuItem, Message, PageFrame, PageHeader, PageRoom,
-    PageScroll, Popover, ShownToast, Tabs, Toast, ToastTone, TrackRow, TrackTable, component_meta,
-    metrics, motion, show_toast, toast,
+    IconButton, IconName, InputState, Menu, MenuItem, Message, PageFrame, PageHeader, PageScroll,
+    Popover, ShownToast, Tabs, Toast, ToastTone, TrackRow, TrackTable, component_meta, metrics,
+    page_width, show_toast, toast,
 };
 
-use self::details::Details;
+use self::often::Often;
+use super::common::{self, Facts};
 use crate::account::{self, Act};
 use crate::comments::Comments;
 use crate::library::{LibraryEvent, SongsChange};
@@ -36,7 +37,8 @@ use crate::services::services;
 use crate::song_actions;
 use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, TakingOutRun};
 use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
-use crate::{arrangement, artwork, dialogs, navigator, network, words};
+use crate::things::{self, Thing};
+use crate::{arrangement, artwork, dialogs, navigator, network, search, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
@@ -44,9 +46,6 @@ static META: ComponentMeta = component_meta!("PlaylistPage");
 const SUMMED: usize = 1_000;
 /// Rows drawn while nothing is known.
 const PENDING: usize = 12;
-/// How long what is in a tab takes to come up, and from how far below.
-const COME: Duration = Duration::from_millis(360);
-const BELOW: f32 = 6.;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -67,14 +66,12 @@ pub struct PlaylistPage {
     playlist: Load<Playlist>,
     songs: Option<Entity<SongList>>,
     comments: Option<Entity<Comments>>,
-    details: Option<Entity<Details>>,
+    often: Option<Entity<Often>>,
     find: Entity<InputState>,
     filter: Option<TagFilter>,
     tab: Tab,
     /// When another tab was chosen.
     turned: Option<Instant>,
-    /// What the service has not taken yet; it goes on when the page is left.
-    is_reloading: bool,
     /// Songs that were unliked here and can come back.
     unliked: HashMap<SongId, (Rc<Gone>, ShownToast)>,
     /// The row that plays is to be shown once the songs are there.
@@ -109,12 +106,11 @@ impl PlaylistPage {
             playlist: Load::default(),
             songs: None,
             comments: None,
-            details: None,
+            often: None,
             find,
             filter: None,
             tab: Tab::Songs,
             turned: None,
-            is_reloading: false,
             unliked: HashMap::new(),
             shows_playing: false,
             scroll: PageScroll::new(),
@@ -131,7 +127,7 @@ impl PlaylistPage {
         cx: &mut Context<Self>,
     ) {
         match event {
-            LibraryEvent::Songs(id) if *id == self.id => self.reload(cx),
+            LibraryEvent::Songs(id) if *id == self.id => self.load(cx),
             LibraryEvent::Edited(new) if new.summary.id == self.id => {
                 if let Some(playlist) = self.playlist.value_mut() {
                     playlist.summary.title = new.summary.title.clone();
@@ -139,10 +135,6 @@ impl PlaylistPage {
                     playlist.summary.private = new.summary.private;
                     playlist.description = new.description.clone();
                     playlist.tags = new.tags.clone();
-                    let playlist = playlist.clone();
-                    if let Some(details) = &self.details {
-                        details.update(cx, |details, cx| details.set_playlist(playlist, cx));
-                    }
                 }
                 cx.notify();
             }
@@ -159,52 +151,22 @@ impl PlaylistPage {
 
     // Getting it.
 
-    /// Shows what was kept from last time until the service has answered.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.playlist.begin();
         cx.notify();
-        let answer = services(cx).backend().playlist(self.id);
-        let kept = services(cx).engine.profile().cached_playlist(self.id);
+        let services = services(cx);
+        let kept = (self.playlist.value().is_none())
+            .then(|| services.engine.profile().cached_playlist(self.id));
+        let answer = services.backend().playlist(self.id);
         self.asking = cx.spawn(async move |this, cx| {
-            let kept = async {
-                if let Ok(Some(kept)) = kept.await {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.playlist.value().is_none() {
-                            this.show(kept.value, cx);
-                            this.playlist.begin();
-                            cx.notify();
-                        }
-                    });
-                }
-            };
-            // Both at once: what is kept only counts while it is the first.
-            let mut answer = std::pin::pin!(answer);
-            let first = futures_lite::future::or(
-                async {
-                    kept.await;
-                    None
-                },
-                async { Some((&mut answer).await) },
-            )
-            .await;
-            let answer = match first {
-                Some(answer) => answer,
-                None => answer.await,
-            };
-            let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
-        });
-    }
-
-    /// Asks again, for a list that is on screen already.
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        self.is_reloading = true;
-        let answer = services(cx).backend().playlist(self.id);
-        self.asking = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                this.is_reloading = false;
-                this.loaded(answer, cx);
+            let answer = common::ask(kept, answer, |playlist| {
+                let _ = this.update(cx, |this, cx| {
+                    this.show(playlist, cx);
+                    this.playlist.begin();
+                });
             });
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
         });
     }
 
@@ -225,14 +187,12 @@ impl PlaylistPage {
                 self.show(playlist, cx);
             }
             Err(error) => {
-                if matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied) {
+                if common::is_gone(&error) {
                     // What is kept of it is of no use either.
                     self.playlist.clear();
                     self.songs = None;
-                } else if self.playlist.value().is_some() && error.kind != ErrorKind::Offline {
-                    let old = Toast::new("没能刷新，这里是上次的内容");
-                    let old = old.description(words::trouble(&error));
-                    toast(cx, old.tone(ToastTone::Error));
+                } else if self.playlist.value().is_some() {
+                    common::stale(&error, cx);
                 }
                 self.playlist.finish(Err(error));
             }
@@ -263,10 +223,6 @@ impl PlaylistPage {
                 }
                 self.songs = Some(songs);
             }
-        }
-        if let Some(details) = &self.details {
-            let playlist = playlist.clone();
-            details.update(cx, |details, cx| details.set_playlist(playlist, cx));
         }
         self.playlist = Load::ready(playlist);
         cx.notify();
@@ -430,7 +386,7 @@ impl PlaylistPage {
             if let Err(error) = answer.await {
                 cx.update(|cx| {
                     complain("没能撤销", &error, cx);
-                    let _ = page.update(cx, |page, cx| page.reload(cx));
+                    let _ = page.update(cx, |page, cx| page.load(cx));
                 });
             }
         })
@@ -447,7 +403,7 @@ impl PlaylistPage {
         let _ = list.update(cx, |list, cx| list.move_back(moved, cx));
         if error.kind == ErrorKind::Outdated {
             toast(cx, Toast::new("歌单在别处改过，已经换成最新的"));
-            let _ = page.update(cx, |page, cx| page.reload(cx));
+            let _ = page.update(cx, |page, cx| page.load(cx));
         } else {
             complain("顺序没存上", error, cx);
         }
@@ -509,33 +465,6 @@ impl PlaylistPage {
         dialogs::subscribe(playlist.summary.clone(), subscribed, cx);
     }
 
-    /// Gets whatever is not known yet first.
-    fn download_all(&self, cx: &mut Context<Self>) {
-        let Some(songs) = self.songs.clone() else {
-            return;
-        };
-        songs.update(cx, |songs, cx| songs.fill(cx));
-        cx.spawn(async move |_, cx| {
-            loop {
-                let known = songs.read_with(cx, |songs, _| songs.known());
-                if known.missing == 0 {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(200))
-                    .await;
-            }
-            cx.update(|cx| {
-                let plays = |song: &&Arc<lapis_model::Song>| {
-                    song.access.play == lapis_model::Playability::Playable
-                };
-                let all = songs.read(cx).songs(cx).filter(plays).cloned().collect();
-                song_actions::download(all, cx);
-            });
-        })
-        .detach();
-    }
-
     fn menu(this: &Entity<Self>, cx: &App) -> Menu {
         let page = this.read(cx);
         let Some(playlist) = page.playlist.value() else {
@@ -543,7 +472,8 @@ impl PlaylistPage {
         };
         let (id, title) = (page.id, playlist.summary.title.clone());
         let is_empty = page.count(cx) == 0;
-        let (play, shuffle, download) = (this.clone(), this.clone(), this.clone());
+        let (play, shuffle) = (this.clone(), this.clone());
+        let thing = Thing::from(&playlist.summary);
         let link = title.clone();
         let menu = Menu::new()
             .item(
@@ -567,17 +497,9 @@ impl PlaylistPage {
             PlaylistKind::Liked => Pin::Liked,
             _ => Pin::Playlist(id),
         };
-        let is_pinned = services(cx).arrangement.read(cx).is_pinned(pin);
-        let (label, icon) = if is_pinned {
-            ("从侧栏取消", IconName::PinOff)
-        } else {
-            ("钉到侧栏", IconName::Pin)
-        };
         let name = SharedString::from(title.clone());
         let menu = menu
-            .item(MenuItem::new(label).icon(icon).on_select(move |_, cx| {
-                arrangement::pin(pin, !is_pinned, name.clone(), cx);
-            }))
+            .item(arrangement::pin_item(pin, name, cx))
             .item(
                 MenuItem::new("复制链接")
                     .icon(IconName::Link)
@@ -587,9 +509,7 @@ impl PlaylistPage {
                 MenuItem::new("下载全部")
                     .icon(IconName::Download)
                     .disabled(is_empty)
-                    .on_select(move |_, cx| {
-                        download.update(cx, |page, cx| page.download_all(cx));
-                    }),
+                    .on_select(move |_, cx| things::download(&thing, cx)),
             );
         if playlist.summary.kind != PlaylistKind::Own {
             return menu;
@@ -916,31 +836,62 @@ impl PlaylistPage {
         let retry = move |_: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.load(cx));
         };
-        match error.kind {
-            ErrorKind::NotFound | ErrorKind::Denied => {
-                Message::new(IconName::ListMusic, "这个歌单不在了")
-                    .text("它可能已经被删除，或者只有创建者自己能看到")
-                    .action(Button::new("back", "回去").on_click(|_, _, cx| {
-                        if let Some(navigator) = navigator::installed(cx) {
-                            navigator.update(cx, |it, cx| it.go_back(cx));
-                        }
-                    }))
-                    .page()
-            }
-            ErrorKind::Offline => Message::new(IconName::WifiOff, "没有网络")
-                .text("下载好的歌和本地音乐还能听")
-                .action(
-                    Button::new("local", "看看本地与下载")
-                        .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
-                )
-                .action(
-                    Button::new("retry", "重试")
-                        .icon(IconName::RotateCw)
-                        .on_click(move |_, window, cx| retry(window, cx)),
-                )
-                .page(),
-            _ => super::failure(error, retry),
+        let gone = Message::new(IconName::ListMusic, "这个歌单不在了")
+            .text("它可能已经被删除，或者只有创建者自己能看到");
+        common::trouble(error, gone, retry)
+    }
+
+    fn details(
+        &self,
+        playlist: &Playlist,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let calendar = Calendar::now();
+        let summary = &playlist.summary;
+        let is_liked = summary.kind == PlaylistKind::Liked;
+        let text = (!is_liked).then(|| {
+            let text = playlist.description.clone();
+            text.map_or("没有写介绍。".into(), SharedString::from)
+        });
+        let tags = playlist.tags.iter().map(|tag| {
+            let (name, words) = (SharedString::from(tag.clone()), tag.clone());
+            Chip::new(name.clone(), name).on_click(move |_, _, cx| search::go(&words, cx))
+        });
+        let mut facts = Facts::new(text).tags(tags).dense();
+        if let Some(owner) = summary.owner.clone() {
+            let picture = account::avatar(&owner, 20., window, cx);
+            let id = owner.id;
+            let owner = div()
+                .id("owner")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_click(move |_, _, cx| navigator::go(Route::Person(id), cx))
+                .child(picture)
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(owner.name)),
+                );
+            facts = facts.fact("创建者", owner);
         }
+        facts = facts
+            .fact("创建", calendar.date(playlist.created_at))
+            .fact("最近更新", calendar.ago(playlist.updated_at));
+        if !is_liked {
+            let (kept, shared) = (playlist.subscriber_count, playlist.share_count);
+            facts = facts
+                .fact("收藏", format!("{} 人", format::count(kept)))
+                .fact("分享", format!("{} 次", format::count(shared)));
+        }
+        let known = self.songs.as_ref().map(|songs| songs.read(cx).known());
+        if let Some(known) = known.filter(|known| known.missing == 0 && known.blocked > 0) {
+            facts = facts.fact("不能播放", format!("{} 首", thousands(known.blocked)));
+        }
+        facts.draw(window, cx)
     }
 
     /// What is in the chosen tab.
@@ -951,46 +902,20 @@ impl PlaylistPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let come = self.turned.map_or(1., |at| {
-            motion::since(at, COME, motion::EMPHASIZED_OUT, window, cx)
-        });
         let body = match self.tab {
             Tab::Songs => div().children(self.picked_tags(cx)).child(songs),
             Tab::Comments => {
-                let id = self.id;
-                let comments = (self.comments)
-                    .get_or_insert_with(|| {
-                        let comments = cx.new(|cx| Comments::new(Thread::Playlist(id), window, cx));
-                        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-                        comments
-                    })
-                    .clone();
-                let page =
-                    window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
-                let width = page.min(px(760.)) - px(2. * metrics::GUTTER);
-                comments.update(cx, |comments, _| comments.set_width(width));
-                div()
-                    .max_w(px(760.))
-                    .pt(px(4.))
-                    .px(px(metrics::GUTTER))
-                    .child(comments)
+                let (thread, room) = (Thread::Playlist(self.id), page_width(window, cx));
+                common::comments(&mut self.comments, thread, room, window, cx)
             }
             Tab::Details => {
-                let details = (self.details)
-                    .get_or_insert_with(|| {
-                        cx.new(|cx| Details::new(playlist.clone(), Some(songs), cx))
-                    })
+                let often = (self.often)
+                    .get_or_insert_with(|| cx.new(|cx| Often::new(songs, cx)))
                     .clone();
-                div().child(details)
+                div().child(self.details(playlist, window, cx)).child(often)
             }
         };
-        if come >= 1. {
-            return body.into_any_element();
-        }
-        body.relative()
-            .top(px(BELOW * (1. - come)))
-            .opacity(come)
-            .into_any_element()
+        common::come(body, self.turned, window, cx)
     }
 }
 
@@ -1050,14 +975,13 @@ impl Render for PlaylistPage {
         let page = match (playlist, self.songs.clone()) {
             (Some(playlist), Some(songs)) => {
                 let summary = &playlist.summary;
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.header(&playlist, window, cx));
                 if songs.read(cx).is_empty() {
                     frame.child(Self::nothing(summary.kind))
                 } else {
                     let mut frame = frame
-                        .child(section().child(self.tab_row(&playlist, cx)))
+                        .child(common::section().child(self.tab_row(&playlist, cx)))
                         .child(self.body(&playlist, songs.clone(), window, cx));
                     if self.tab == Tab::Songs {
                         frame = frame.guide(songs.read(cx).guide(cx));
@@ -1076,7 +1000,7 @@ impl Render for PlaylistPage {
                 _ => frame
                     .child(PageHeader::loading(window, cx))
                     .child(
-                        section().child(
+                        common::section().child(
                             Tabs::new("tabs", 0)
                                 .items(["歌曲", "评论", "详情"])
                                 .divider(true),
@@ -1092,8 +1016,4 @@ impl Render for PlaylistPage {
         };
         ComponentUse::new(&META).tag(page)
     }
-}
-
-fn section() -> gpui::Div {
-    div().px(px(metrics::GUTTER)).pb(px(8.))
 }

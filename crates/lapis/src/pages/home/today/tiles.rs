@@ -1003,7 +1003,10 @@ impl Set {
         let first = self.group.picks[0].clone();
         let artwork = match first.track {
             Track::File(id) => (Artwork::File(id), id.0),
-            _ => (first.song.album.artwork.clone(), first.song.album.id.0),
+            _ => (
+                first.song.album.artwork.clone(),
+                artwork::seed(&first.song.album),
+            ),
         };
         let to = Some(self.route);
         let body = match frame.size {
@@ -1129,7 +1132,7 @@ fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         .on_click(|_, _, cx| services(cx).engine.player().next());
     // Until it roams there is only play; these keep their places.
     let when_on = |button: AnyElement| div().when(!is_on, |it| it.invisible()).child(button);
-    let artwork = (song.album.artwork.clone(), song.album.id.0);
+    let artwork = (song.album.artwork.clone(), artwork::seed(&song.album));
     let play = Play::Roam;
     let body = match frame.size {
         Size::Large => {
@@ -2043,7 +2046,7 @@ fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
 
 fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let songs = item::downloaded(cx).into_iter();
-    let songs: Vec<_> = songs.filter(|song| song.album.id == id).collect();
+    let songs: Vec<_> = songs.filter(|song| song.album.id == Some(id)).collect();
     let Some(first) = songs.first() else {
         return downloads(frame, window, cx);
     };

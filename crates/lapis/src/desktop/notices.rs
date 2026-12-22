@@ -70,7 +70,7 @@ pub fn follow(shown: &Shown, cx: &mut App) {
         notices.track = Some(now.track);
         notices.announcing = None;
     }
-    if !(notices.is_new && shown.playing) {
+    if !(notices.is_new && shown.buttons.is_playing()) {
         return;
     }
     notices.is_new = false;

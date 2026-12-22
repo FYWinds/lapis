@@ -12,8 +12,8 @@ use gpui::{
     App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Task, Window,
 };
 use image::imageops::FilterType;
-use lapis_model::{Answer, Artwork, Error, ErrorKind, FileId};
-use lapis_ui::{CoverArt, IconName, Palette};
+use lapis_model::{AlbumRef, Answer, Artwork, Error, ErrorKind, FileId};
+use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 
 use crate::services::services;
 
@@ -555,6 +555,11 @@ fn size_of(pixels: u32) -> usize {
     (pixels * pixels * 4) as usize
 }
 
+/// What colours the stand-in for the cover of an album, for [`cover`].
+pub fn seed(album: &AlbumRef) -> u64 {
+    album.id.map_or(0, |id| id.0)
+}
+
 /// The picture to draw `size` wide now. `seed` colours what stands in for one
 /// that does not exist; with zero nobody knows what it belongs to, and that has
 /// no colour. The view being drawn is drawn again when it arrives.
@@ -600,6 +605,11 @@ pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
         Artwork::None => (seed != 0).then(|| Palette::from_seed(seed)),
         _ => services(cx).artwork.read(cx).palettes.get(artwork).copied(),
     }
+}
+
+/// What a page about it is tinted with.
+pub fn tint(artwork: &Artwork, seed: u64, cx: &App) -> Option<Rgb> {
+    palette(artwork, seed, cx).map(|palette| palette.vibrant)
 }
 
 #[cfg(test)]

@@ -13,9 +13,9 @@ use lapis_ui::{
     SongRow, component_meta, metrics, page_width, tipped,
 };
 
+use super::common;
 use crate::asked::Asked;
 use crate::navigator::{Headline, Page};
-use crate::pages;
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_rows::moved;
@@ -295,7 +295,7 @@ impl Render for ChartsPage {
             (Some(groups), _) if groups.is_empty() => page.child(
                 Message::new(IconName::Chart, "现在没有榜单")
                     .text("过一会儿再来看")
-                    .action(pages::retry(again)),
+                    .action(common::retry(again)),
             ),
             (Some(groups), _) => {
                 let main = groups.iter().flat_map(|group| &group.charts);
@@ -307,7 +307,7 @@ impl Render for ChartsPage {
                 });
                 page.children(main).child(self.others(groups, cx))
             }
-            (None, Some(error)) => page.child(pages::failure(error, again).block()),
+            (None, Some(error)) => page.child(common::failure(error, again).block()),
             (None, None) => {
                 let main = (0..4).map(|_| loading(cx));
                 let main = leads(window, cx).children(main);

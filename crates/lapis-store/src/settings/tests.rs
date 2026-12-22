@@ -120,6 +120,8 @@ fn unusual() -> Settings {
             muted: true,
             podcast_speed: 1.05,
             transfers_folded: true,
+            told_of_tray: true,
+            told_of_mini: true,
             main_window: Some(MainWindow {
                 x: -1919.5,
                 y: 0.0,

@@ -18,11 +18,11 @@ use lapis_ui::{
 
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
+use crate::pages::common;
 use crate::roaming::{self, Way};
-use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick};
-use crate::{artwork, dialogs, login, navigator, pages, side_panel, song_marks};
+use crate::{artwork, dialogs, side_panel, song_marks};
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
@@ -178,7 +178,7 @@ impl RoamPage {
                 let way = roaming::way(before.id, cx);
                 self.leaving.push(Leaving {
                     artwork: before.album.artwork.clone(),
-                    seed: before.album.id.0,
+                    seed: artwork::seed(&before.album),
                     way,
                     since: Instant::now(),
                 });
@@ -259,7 +259,13 @@ impl RoamPage {
             None => (1., Way::On),
         };
         let size = px(side);
-        let art = artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
+        let art = artwork::cover(
+            &song.album.artwork,
+            artwork::seed(&song.album),
+            size,
+            window,
+            cx,
+        );
         self.leaving
             .retain(|card| motion::passed(card.since) < DEAL.as_secs_f32() && !cx.reduce_motion());
         let leaving: Vec<_> = (self.leaving.iter())
@@ -395,15 +401,12 @@ impl RoamPage {
             motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
         });
         let theme = cx.theme();
-        let album = song.album.id;
         let marks = song_marks::marks(song, false).enumerate();
         let marks = marks.map(|(at, (mark, tip))| match tip {
             Some(tip) => tipped(("mark", at), tip, mark).into_any_element(),
             None => mark.into_any_element(),
         });
-        let from = lapis_ui::LinkText::new("album").link(song.album.name.clone(), move |_, cx| {
-            navigator::go(Route::Album(album), cx);
-        });
+        let from = song_marks::album(lapis_ui::LinkText::new("album"), &song.album);
         div()
             .relative()
             .top(px(6. * (1. - come)))
@@ -543,17 +546,7 @@ impl RoamPage {
     /// In place of a song, if there is a reason why there is none.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(
-                Message::new(IconName::CircleUser, "登录后才能看到")
-                    .text("漫游从你听过、喜欢过的歌开始")
-                    .page()
-                    .action(
-                        Button::new("sign-in", "登录")
-                            .icon(IconName::User)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(|_, _, cx| login::open(cx)),
-                    ),
-            );
+            return Some(common::signed_out("漫游从你听过、喜欢过的歌开始"));
         }
         if self.song.is_some() {
             return None;
@@ -568,10 +561,10 @@ impl RoamPage {
                 Message::new(IconName::Radio, "暂时没有可以漫游的歌")
                     .text("多听几首，或者过一会儿再来")
                     .page()
-                    .action(pages::retry(again)),
+                    .action(common::retry(again)),
             );
         }
-        Some(pages::failure(&error, again))
+        Some(common::failure(&error, again))
     }
 }
 

@@ -21,7 +21,7 @@ fn picks(songs: impl IntoIterator<Item = u64>) -> Result<Picks> {
                 alg: alg(id),
             };
             let artist = ArtistRef {
-                id: ArtistId(if id < 100 { id } else { 7 }),
+                id: Some(ArtistId(if id < 100 { id } else { 7 })),
                 name: "".into(),
             };
             let song = Song {
@@ -91,8 +91,8 @@ fn roaming_goes_on_without_a_gap_while_more_songs_are_asked_for() {
     assert_eq!((rig.song(), rig.roams()), (1, 1));
     assert_eq!(rig.calls()[1], Call::Media(1, Quality::ExHigh, Scene::Roam));
     assert_eq!(
-        rig.player.picked_song(SongId(3)).unwrap().artists[0].id.0,
-        3
+        rig.player.picked_song(SongId(3)).unwrap().artists[0].id,
+        Some(ArtistId(3))
     );
 
     rig.desk.allow(Duration::from_secs(2));
@@ -202,6 +202,25 @@ fn the_kind_of_roaming_changes_behind_the_current_song() {
     });
     assert_eq!(asked(&rig), [vec![], vec![], vec![8, 9], vec![8, 9]]);
     rig.until_playing();
+}
+
+#[test]
+fn an_answer_that_comes_while_something_else_is_asked_counts_for_nothing() {
+    let rig = Rig::roaming();
+    rig.until_next_is(2);
+    rig.player.next();
+    rig.until_next_is(3);
+    let mut core = rig.player.shared.core();
+    rig.answer(picks(4..=6));
+    // Time for it to come as far as it can.
+    thread::sleep(Duration::from_millis(100));
+    core.start_roam(vec![SongId(8)]);
+    drop(core);
+    rig.backend.0.until("the question", |shop| {
+        shop.calls.contains(&Call::Roam(vec![8]))
+    });
+    rig.answer(picks(7..=9));
+    rig.until_next_is(7);
 }
 
 #[test]

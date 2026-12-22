@@ -254,10 +254,10 @@ impl AlbumPage {
     /// The picture beside the name of the first artist, and what else they
     /// made. The page does without either.
     fn ask_about_artist(&mut self, artists: &[ArtistRef], cx: &mut Context<Self>) {
-        let Some(id) = artists.first().map(|artist| artist.id) else {
+        let Some(id) = artists.first().and_then(|artist| artist.id) else {
             return;
         };
-        if id.0 == 0 || self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
+        if self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
             return;
         }
         let backend = services(cx).backend();
@@ -292,8 +292,8 @@ impl AlbumPage {
             name: summary.title.clone(),
             scene: Scene::Elsewhere,
         });
-        let hosts: Rc<[ArtistId]> = summary.artists.iter().map(|artist| artist.id).collect();
-        let is_host = |artist: &ArtistRef| hosts.contains(&artist.id);
+        let hosts: Rc<[ArtistId]> = summary.artists.iter().filter_map(|it| it.id).collect();
+        let is_host = |artist: &ArtistRef| artist.id.is_some_and(|id| hosts.contains(&id));
         let songs = &album.songs;
         // On a compilation everybody has to be named; elsewhere only who does
         // not go without saying.
@@ -490,14 +490,14 @@ impl AlbumPage {
         if let [first, others @ ..] = &*summary.artists {
             let id = first.id;
             let portrait = self.portrait.as_ref().and_then(|portrait| {
-                match artwork::cover(portrait, id.0, px(20.), window, cx) {
+                match artwork::cover(portrait, 0, px(20.), window, cx) {
                     CoverArt::Picture(picture) => Some(picture.into()),
                     _ => None,
                 }
             });
             header = header
                 .owner(first.name.clone(), portrait, move |_, _, cx| {
-                    if id.0 != 0 {
+                    if let Some(id) = id {
                         navigator::go(Route::Artist(id), cx);
                     }
                 })
@@ -667,7 +667,7 @@ impl AlbumPage {
     fn details(album: &Album, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let summary = &album.summary;
         let text = album.description.clone();
-        let mut facts = Facts::new(text.map_or("没有介绍。".into(), SharedString::from))
+        let mut facts = Facts::new(Some(text.map_or("没有介绍。".into(), SharedString::from)))
             .fact("歌手", song_marks::artists(&summary.artists))
             .fact("类型", kind(summary.kind.as_ref()));
         if let Some(at) = summary.released_at {
@@ -700,7 +700,7 @@ impl AlbumPage {
         if self.others.is_empty() {
             return None;
         }
-        let (id, others) = (artist.id, self.others.clone());
+        let (id, others) = (artist.id?, self.others.clone());
         let shelf = Shelf::new("others", others.len(), move |index, width, window, cx| {
             let album = &others[index];
             cards::album(album, CardShape::Square, width, window, cx)
@@ -723,22 +723,8 @@ impl AlbumPage {
         let body = match self.tab {
             Tab::Songs => div().child(songs).children(self.more_of_artist(album)),
             Tab::Comments => {
-                let id = self.id;
-                let comments = (self.comments)
-                    .get_or_insert_with(|| {
-                        let comments = cx.new(|cx| Comments::new(Thread::Album(id), window, cx));
-                        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-                        comments
-                    })
-                    .clone();
-                let width = page_width(window, cx).min(px(common::TEXT));
-                let width = width - px(2. * metrics::GUTTER);
-                comments.update(cx, |comments, _| comments.set_width(width));
-                div()
-                    .max_w(px(common::TEXT))
-                    .pt(px(4.))
-                    .px(px(metrics::GUTTER))
-                    .child(comments)
+                let (thread, room) = (Thread::Album(self.id), page_width(window, cx));
+                common::comments(&mut self.comments, thread, room, window, cx)
             }
             Tab::Details => div()
                 .child(Self::details(album, window, cx))
@@ -786,8 +772,7 @@ impl Render for AlbumPage {
         let page = match (album, self.songs.clone()) {
             (Some(album), Some(songs)) => {
                 let summary = &album.summary;
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.header(&album, window, cx));
                 if album.songs.is_empty() {
                     let none = Message::new(IconName::Disc, "这张专辑里还没有歌")

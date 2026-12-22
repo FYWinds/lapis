@@ -30,7 +30,7 @@ use crate::roaming;
 use crate::services::services;
 use crate::song_list::is_elsewhere;
 use crate::things;
-use crate::{arrangement, artwork, navigator};
+use crate::{arrangement, artwork, navigator, song_marks};
 
 /// Of the spring that turns the covers: critically damped, so that it does not
 /// swing, and there after some four tenths of a second.
@@ -849,11 +849,8 @@ impl Covers {
         let come = (self.swapped.as_ref()).map_or(1., |swapped| {
             motion::since(swapped.since, SWAP, motion::EMPHASIZED_OUT, window, cx)
         });
-        let album = song.album.id;
-        let by = crate::song_marks::artists(&song.artists);
-        let by = by.text(" · ").link(song.album.name.clone(), move |_, cx| {
-            navigator::go(crate::route::Route::Album(album), cx);
-        });
+        let by = song_marks::artists(&song.artists).text(" · ");
+        let by = song_marks::album(by, &song.album);
         let is_on = item.playing(cx).is_some();
         let buttons = self.reasons.as_ref().filter(|_| is_on).map(|(_, reasons)| {
             let (reasons, now) = (reasons.clone(), services(cx).playback.read(cx));
