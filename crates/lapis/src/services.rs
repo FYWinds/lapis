@@ -33,7 +33,7 @@ use crate::{
     network::Network,
     onboarding,
     playback::Playback,
-    settings,
+    roaming, settings,
     songs::Songs,
     thumbs::Thumbs,
     updates,
@@ -64,6 +64,7 @@ pub struct Services {
     /// How the user has arranged the sidebar.
     pub arrangement: Entity<Arrangement>,
     changes: Sender<Change>,
+    era: usize,
 }
 
 impl Global for Services {}
@@ -71,6 +72,12 @@ impl Global for Services {}
 impl Services {
     pub fn backend(&self) -> &dyn Backend {
         &**self.engine.backend()
+    }
+
+    /// Another one once everything that was loaded is forgotten. Answers to
+    /// questions from before are about an account that has left.
+    pub fn era(&self) -> usize {
+        self.era
     }
 }
 
@@ -115,15 +122,15 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         network: cx.new(|_| Network::new()),
         arrangement: arrangement.clone(),
         changes,
+        era: 0,
         engine,
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
     let collection = services.collection.clone();
+    let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
     let network = services.network.clone();
-    let artwork = services.artwork.clone();
-    let songs = services.songs.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -135,10 +142,9 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         apply_looks(cx);
     })
     .detach();
-    cx.observe(&network, move |network, cx| {
+    cx.observe(&network, |network, cx| {
         if !network.read(cx).is_offline() {
-            artwork.update(cx, ArtworkCache::reconnected);
-            songs.update(cx, Songs::retry);
+            reconnected(cx);
         }
     })
     .detach();
@@ -157,6 +163,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     collection::watch(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
+    thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
@@ -284,9 +291,24 @@ pub fn apply_looks(cx: &mut App) {
     }
 }
 
+/// Asks again for what could not be had without the network.
+fn reconnected(cx: &mut App) {
+    let services = services(cx);
+    let (artwork, songs) = (services.artwork.clone(), services.songs.clone());
+    let (library, collection) = (services.library.clone(), services.collection.clone());
+    let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
+    artwork.update(cx, ArtworkCache::reconnected);
+    songs.update(cx, Songs::retry);
+    library.update(cx, Library::reload);
+    collection.update(cx, Collection::retry);
+    arrangement.update(cx, Arrangement::retry);
+    thumbs.update(cx, Thumbs::retry);
+}
+
 /// Forgets everything that was loaded, and asks for what is always there
-/// again.
+/// again. What the pages have goes with them; see [`navigator::restart`].
 pub fn reload(cx: &mut App) {
+    cx.global_mut::<Services>().era += 1;
     let services = services(cx);
     let account = services.engine.account();
     let (library, songs) = (services.library.clone(), services.songs.clone());
@@ -295,6 +317,7 @@ pub fn reload(cx: &mut App) {
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     let listened = services.listened.clone();
     let lyrics = services.lyrics.clone();
+    roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
     thumbs.update(cx, Thumbs::clear);
@@ -465,4 +488,45 @@ fn words(notice: Notice) -> Toast {
         Notice::BadProxy => Toast::new("代理的地址或端口不对").description("改好之前不会连接网络"),
     };
     toast.tone(ToastTone::Error)
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use std::time::Duration;
+
+    use gpui::TestAppContext;
+    use lapis_model::EpisodeId;
+
+    use super::*;
+    use crate::asked::Asked;
+    use crate::fixtures::Scene;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn what_could_not_be_had_comes_with_the_network(cx: &mut TestAppContext) {
+        const EPISODE: EpisodeId = EpisodeId(10_122);
+        let world = made_up::start_in(Scene::Offline, cx);
+        let section = cx.new(|cx| Asked::fleeting(|it| it.charts(), cx));
+        cx.update(|cx| {
+            let thumbs = services(cx).thumbs.clone();
+            thumbs.update(cx, |thumbs, cx| thumbs.want(EPISODE, cx));
+        });
+        made_up::until(cx, "all the failures", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlists().error().is_some()
+                && section.read(cx).load().error().is_some()
+                && services(cx).thumbs.read(cx).has_failed(EPISODE)
+        });
+
+        world.backend.set_scene(Scene::Usual);
+        // Then it is tried again.
+        cx.executor().advance_clock(Duration::from_secs(16));
+        made_up::until(cx, "all the answers", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlists().value().is_some()
+                && library.liked().next().is_some()
+                && section.read(cx).value().is_some()
+                && services(cx).thumbs.read(cx).of(EPISODE).is_some()
+        });
+    }
 }

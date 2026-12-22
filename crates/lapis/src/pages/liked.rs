@@ -1,7 +1,8 @@
 use gpui::{App, Context, Entity, IntoElement, Render, Window, prelude::*};
-use lapis_model::{Error, ErrorKind, Phase, PlaylistKind};
+use lapis_model::{Phase, PlaylistKind};
 use lapis_ui::{PageFrame, PageHeader, PageScroll};
 
+use super::common;
 use crate::{
     library::Library,
     navigator::{self, Headline, Page},
@@ -58,19 +59,13 @@ impl Render for LikedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new("liked", &self.scroll);
         let library = self.library.read(cx);
-        let failure = match library.playlists().phase() {
-            _ if library.user().is_none() => {
-                Some(Error::new(ErrorKind::SignedOut, "nobody is signed in"))
-            }
-            Phase::Failed(error) => Some(error.clone()),
-            _ => None,
-        };
-        match failure {
-            Some(error) => frame.child(super::failure(&error, |_, cx| {
+        match library.playlists().phase() {
+            _ if library.user().is_none() => frame.child(common::signed_out(common::SYNCED)),
+            Phase::Failed(error) => frame.child(common::failure(error, |_, cx| {
                 let library = services(cx).library.clone();
                 library.update(cx, |library, cx| library.reload(cx));
             })),
-            None => frame.child(PageHeader::loading(window, cx)),
+            _ => frame.child(PageHeader::loading(window, cx)),
         }
     }
 }

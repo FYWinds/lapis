@@ -28,7 +28,11 @@ use super::{
     naming,
     transfer::{self, SPARE, digest},
 };
-use crate::{Failure, Progress, paths, transfers::Meter, worker::Hub as _};
+use crate::{
+    Failure, Progress, paths,
+    transfers::{Meter, Reason as _},
+    worker::Hub as _,
+};
 
 /// Files moved in one go within a disk. Writing down where they go takes longer
 /// than moving them.

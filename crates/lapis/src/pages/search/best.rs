@@ -126,7 +126,7 @@ fn is_in<T: collection::Collected>(collection: &collection::Collection, item: &T
 /// `None` for the account's own.
 fn is_subscribed(playlist: &PlaylistSummary, cx: &App) -> Option<bool> {
     let library = services(cx).library.read(cx);
-    let me = library.user().map(|me| me.user.id);
+    let me = library.user_id();
     if me.is_some() && playlist.owner.as_ref().map(|owner| owner.id) == me {
         return None;
     }
