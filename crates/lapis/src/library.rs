@@ -3,11 +3,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_lock::Mutex;
-use gpui::{Context, EventEmitter, Task};
-use lapis_model::{Account, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId};
+use gpui::{App, Context, EventEmitter, Task};
+use lapis_model::{
+    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId,
+};
 use lapis_store::CacheKey;
 use lapis_ui::{Toast, ToastTone, toast};
 
+use crate::switch::{self, Switch, Telling};
 use crate::{network, services::services, words};
 
 mod changes;
@@ -27,9 +30,7 @@ pub struct Library {
     playlists: Load<Vec<PlaylistSummary>>,
     /// As the user wants them to be.
     liked: HashSet<SongId>,
-    /// What the service is being told about a song. It hears of a change that
-    /// comes meanwhile when it has answered.
-    telling: HashMap<SongId, Task<()>>,
+    telling: Telling<SongId>,
     /// Asking for all of it; a new question drops the old one.
     asking: [Task<()>; 2],
     /// Changes to one playlist wait for each other.
@@ -41,8 +42,8 @@ pub struct Library {
 pub enum LibraryEvent {
     /// Other songs are in a playlist, by somebody else than its page.
     Songs(PlaylistId),
-    /// A song could not be liked, or still is.
-    Refused(SongId),
+    /// The service did not let go of a song.
+    StillLiked(SongId),
     /// The user changed what one says about itself.
     Edited(Box<Playlist>),
 }
@@ -60,7 +61,7 @@ impl Library {
             seen_at: None,
             playlists: Load::default(),
             liked: HashSet::new(),
-            telling: HashMap::new(),
+            telling: Telling::default(),
             asking: nothing(),
             turns: HashMap::new(),
             complained: None,
@@ -149,30 +150,12 @@ impl Library {
             if let Some(kept) = kept
                 && let Ok(Some(kept)) = kept.await
             {
-                let _ = this.update(cx, |this, cx| {
-                    if this.telling.is_empty() {
-                        this.liked = kept.value.into_iter().collect();
-                        cx.notify();
-                    }
-                });
+                let _ = this.update(cx, |this, cx| this.take_liked(kept.value, cx));
             }
             match liked.await {
                 Ok(songs) => {
                     drop(profile.cache(CacheKey::liked_songs(), songs.clone()));
-                    let _ = this.update(cx, |this, cx| {
-                        let changing: Vec<_> = this.telling.keys().copied().collect();
-                        let mut liked: HashSet<_> = songs.into_iter().collect();
-                        // The answer may be from before the service was told.
-                        for song in changing {
-                            if this.liked.contains(&song) {
-                                liked.insert(song);
-                            } else {
-                                liked.remove(&song);
-                            }
-                        }
-                        this.liked = liked;
-                        cx.notify();
-                    });
+                    let _ = this.update(cx, |this, cx| this.take_liked(songs, cx));
                 }
                 // The hearts stay as they are, which nothing on the page of the
                 // playlist repairs; there is no better place to say so.
@@ -181,60 +164,57 @@ impl Library {
         })
     }
 
+    /// An answer that may be from before the service was told of a change.
+    fn take_liked(&mut self, songs: Vec<SongId>, cx: &mut Context<Self>) {
+        self.liked = songs.into_iter().collect();
+        for (song, liked) in self.telling.wanted() {
+            if liked {
+                self.liked.insert(song);
+            } else {
+                self.liked.remove(&song);
+            }
+        }
+        cx.notify();
+    }
+
     /// Likes a song or takes it back. It shows at once, and goes back if the
     /// service does not take it.
     pub fn set_liked(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
-        let changed = if liked {
-            self.liked.insert(song)
+        switch::set(song, liked, self, cx);
+    }
+}
+
+impl Switch for SongId {
+    type Owner = Library;
+    type Key = Self;
+
+    fn key(&self) -> Self {
+        *self
+    }
+
+    fn telling(library: &mut Library) -> &mut Telling<Self> {
+        &mut library.telling
+    }
+
+    fn turn(&self, liked: bool, library: &mut Library) -> bool {
+        if liked {
+            library.liked.insert(*self)
         } else {
-            self.liked.remove(&song)
-        };
-        if changed {
-            cx.notify();
-            if !self.telling.contains_key(&song) {
-                self.tell(song, liked, cx);
-            }
+            library.liked.remove(self)
         }
     }
 
-    fn tell(&mut self, song: SongId, liked: bool, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().set_liked(song, liked);
-        let telling = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| this.told(song, liked, answer, cx));
-        });
-        self.telling.insert(song, telling);
+    fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
+        services(cx).backend().set_liked(*self, liked)
     }
 
-    fn told(
-        &mut self,
-        song: SongId,
-        liked: bool,
-        answer: lapis_model::Result<()>,
-        cx: &mut Context<Self>,
-    ) {
-        let telling = self.telling.remove(&song);
-        // This is the end of that task, which must not be dropped while it runs.
-        telling.into_iter().for_each(Task::detach);
-        let wanted = self.liked.contains(&song);
-        let Err(error) = answer else {
-            if wanted != liked {
-                self.tell(song, wanted, cx);
-            }
-            return;
-        };
-        if wanted == liked {
-            if liked {
-                self.liked.remove(&song);
-            } else {
-                self.liked.insert(song);
-            }
-            cx.emit(LibraryEvent::Refused(song));
-            cx.notify();
+    fn refused(&self, liked: bool, error: Error, library: &mut Library, cx: &mut Context<Library>) {
+        if !liked {
+            cx.emit(LibraryEvent::StillLiked(*self));
         }
         let now = Instant::now();
-        if self.complained.is_none_or(|last| now - last > TOGETHER) {
-            self.complained = Some(now);
+        if (library.complained).is_none_or(|last| now - last > TOGETHER) {
+            library.complained = Some(now);
             let title = if liked {
                 "没能添加到我喜欢的音乐"
             } else {
@@ -245,7 +225,40 @@ impl Library {
         }
         if error.kind == ErrorKind::Server {
             // It may have happened all the same.
-            self.asking[1] = self.ask_for_liked(cx);
+            library.asking[1] = library.ask_for_liked(cx);
         }
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::fixtures::Scene;
+    use crate::testing::World;
+
+    #[gpui::test]
+    fn a_heart_goes_back_when_the_service_refuses(cx: &mut TestAppContext) {
+        let song = SongId(100_001);
+        let mut world = World::new(Scene::Usual, cx);
+        world.until("the playlists", |cx| {
+            services(cx).library.read(cx).playlists().value().is_some()
+        });
+        world.backend.set_scene(Scene::Denied);
+        let was = world.cx.update(|cx| {
+            let library = services(cx).library.clone();
+            library.update(cx, |library, cx| {
+                let was = library.is_liked(song);
+                library.set_liked(song, !was, cx);
+                assert_eq!(library.is_liked(song), !was);
+                was
+            })
+        });
+        world.until("the answer", |cx| {
+            !services(cx).library.read(cx).telling.contains(song)
+        });
+        let is_liked = |cx: &App| services(cx).library.read(cx).is_liked(song);
+        assert_eq!(world.cx.read(is_liked), was);
     }
 }

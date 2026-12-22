@@ -53,7 +53,10 @@ mod song_marks;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod song_rows;
 mod songs;
+mod switch;
 mod tag_picker;
+#[cfg(all(test, feature = "devtools"))]
+mod testing;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod things;
 mod thumbs;
