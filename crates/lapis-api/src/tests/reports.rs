@@ -384,6 +384,10 @@ fn every_place_has_its_name() {
             ["circulation", "", "", "track"],
         ),
         (
+            from(Scene::Elsewhere, Origin::Ranking(lapis_model::UserId(7))),
+            ["circulation", "", "", "track"],
+        ),
+        (
             from(Scene::Daily, Origin::Daily),
             ["circulation", "dailySongRecommend", "", "track"],
         ),

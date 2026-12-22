@@ -190,6 +190,8 @@ fn one_search_is_not_the_other() {
     for (origin, expected) in [
         (Origin::Search, PlayEnd::Replaced),
         (Origin::Local, PlayEnd::Replaced),
+        // The week, and all the time.
+        (Origin::Ranking(UserId(1)), PlayEnd::Replaced),
         (Origin::Recent, PlayEnd::Skipped),
     ] {
         let rig = Rig::with_songs(1..=2);
