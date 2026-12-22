@@ -28,6 +28,7 @@ use super::artist;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
+use crate::asked::or_kept;
 use crate::comments::Comments;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
@@ -179,7 +180,8 @@ impl AlbumPage {
         let answer = services.ask(|it| it.album(self.id));
         let id = self.id;
         self.asking = cx.spawn(async move |this, cx| {
-            let answer = common::ask(kept, answer, |album| {
+            let answer = or_kept(kept, answer, |kept| {
+                let album = kept.value;
                 let _ = this.update(cx, |this, cx| {
                     this.show(album, cx);
                     this.album.begin();
@@ -193,7 +195,7 @@ impl AlbumPage {
                 match answer {
                     Ok(album) => this.show(album, cx),
                     Err(error) => {
-                        if common::is_gone(&error) {
+                        if error.is_gone() {
                             this.album.clear();
                             this.listing.clear();
                         } else if this.album.value().is_some() {

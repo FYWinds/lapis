@@ -25,11 +25,10 @@ use lapis_ui::{
     TrackTable, component_meta, metrics, page_width, text_width,
 };
 
-use super::super::common::{come, comments, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, section, stale, trouble};
 use super::parts;
 use crate::comments::Comments;
 use crate::episodes;
-use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -195,8 +194,7 @@ impl PodcastPage {
                 && let Ok(Some(Cached { value, .. })) = kept.await
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.podcast = Load::ready(Arc::new(value));
-                    this.podcast.begin();
+                    this.podcast = Load::kept(Arc::new(value));
                     this.renew(cx);
                 });
             }
@@ -216,7 +214,7 @@ impl PodcastPage {
                 self.renew(cx);
             }
             Err(error) => {
-                if is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.podcast.clear();
                 } else if self.podcast.value().is_some() {
@@ -705,7 +703,7 @@ impl PodcastPage {
         let target = self.digest.target.as_ref().filter(|_| self.digest.is_known);
         let label = match target {
             None => "播放".into(),
-            Some(episode) if is_playing(episode.id, cx) == Some(true) => {
+            Some(episode) if episodes::playing(episode.id, cx) == Some(true) => {
                 return (IconName::PauseFilled, "暂停".into());
             }
             Some(episode) => match episode.number {
@@ -1189,7 +1187,7 @@ impl Page for PodcastPage {
             cover,
             playing: target
                 .as_ref()
-                .is_some_and(|it| is_playing(it.id, cx) == Some(true)),
+                .is_some_and(|it| episodes::playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
                 let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.

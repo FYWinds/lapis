@@ -595,9 +595,7 @@ impl Play {
         match self {
             Play::Group(group) => group.playing(cx),
             Play::Thing(thing) => thing.kind.playing(cx),
-            Play::Episodes(group) => {
-                (playback.is_from(group.source.origin)).then(|| playback.is_playing())
-            }
+            Play::Episodes(group) => playback.plays_from(group.source.origin),
             Play::Roam => roaming::is_on(playback).then(|| playback.is_playing()),
         }
     }

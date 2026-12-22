@@ -16,10 +16,6 @@ use super::{
 #[derive(Debug)]
 pub enum Change {
     /// Signing in is done, at the service.
-    #[cfg_attr(
-        not(any(test, feature = "devtools")),
-        allow(dead_code, reason = "comes with the page for signing in")
-    )]
     SignedIn(Account),
     /// The user wants to sign out. The service is told here.
     SignOut,

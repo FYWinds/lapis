@@ -39,6 +39,7 @@ use crate::{
     search::History,
     settings,
     songs::Songs,
+    things,
     thumbs::Thumbs,
     updates,
 };
@@ -176,6 +177,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
     collection::watch(cx);
+    things::recall_charts(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
@@ -464,8 +466,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
     match changed {
         Changed::Nothing => {}
         Changed::Failed(error) => {
-            let failed = Toast::new("没能改成").description(crate::words::trouble(&error));
-            toast(cx, failed.tone(ToastTone::Error));
+            toast(cx, crate::words::failed("没能改成", &error));
         }
         Changed::Looks => {
             let account = services(cx).engine.account();

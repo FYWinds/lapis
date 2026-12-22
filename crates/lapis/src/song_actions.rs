@@ -9,7 +9,7 @@ use lapis_files::Item;
 use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, clipboard, toast};
+use lapis_ui::{IconName, Menu, MenuItem, Toast, clipboard, toast};
 
 use crate::account::needs_account;
 use crate::route::Route;
@@ -102,7 +102,6 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
 }
 
 /// The same with everything that is in something of this name.
-#[allow(dead_code, reason = "the pages that need it are not built yet")]
 pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
     let blocked = |it: &Candidate| matches!(it.play, Some(Playability::Blocked(_)));
     if list.iter().all(blocked) {
@@ -156,9 +155,7 @@ fn downloading(
 ) -> Toast {
     let toast = match (added, one) {
         (Err(error), _) => {
-            return Toast::new("没能下载")
-                .description(words::trouble(&error))
-                .tone(ToastTone::Error);
+            return words::failed("没能下载", &error);
         }
         (Ok(added), title) if added.jobs.is_empty() => Toast::new(match (title, added.coming) {
             (Some(title), 0) => format!("《{title}》已经下载过了"),

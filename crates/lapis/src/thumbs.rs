@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Context};
 use lapis_model::{Answer, EpisodeId, Error, Reactions, Track};
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_ui::toast;
 
 use crate::playback::Turned;
 use crate::switch::{self, Switch, Telling};
@@ -131,7 +131,6 @@ impl Switch for EpisodeId {
         } else {
             "没能取消点赞"
         };
-        let failed = Toast::new(title).description(words::trouble(&error));
-        toast(cx, failed.tone(ToastTone::Error));
+        toast(cx, words::failed(title, &error));
     }
 }
