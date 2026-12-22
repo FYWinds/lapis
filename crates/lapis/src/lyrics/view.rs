@@ -45,6 +45,17 @@ const LEFT: Duration = Duration::from_secs(3);
 /// the time, has moved it.
 const JUMP: f32 = 0.7;
 
+/// What the system calls it. `None` for the font of the interface.
+pub fn family(font: LyricFont) -> Option<&'static str> {
+    Some(match font {
+        LyricFont::Interface => return None,
+        LyricFont::Song => "SimSun",
+        LyricFont::Kai => "KaiTi",
+        LyricFont::FangSong => "FangSong",
+        LyricFont::DengXian => "DengXian",
+    })
+}
+
 /// How a surface has the lines.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Metrics {
@@ -326,14 +337,9 @@ impl LyricsView {
     fn font(&self, cx: &App) -> gpui::Font {
         let mut font = cx.theme().font();
         // The rest of the fallbacks stay for the scripts these do not have.
-        font.family = match choices(cx).font {
-            LyricFont::Interface => return font,
-            LyricFont::Song => "SimSun",
-            LyricFont::Kai => "KaiTi",
-            LyricFont::FangSong => "FangSong",
-            LyricFont::DengXian => "DengXian",
+        if let Some(family) = family(choices(cx).font) {
+            font.family = family.into();
         }
-        .into();
         font
     }
 

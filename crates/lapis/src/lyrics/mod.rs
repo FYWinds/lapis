@@ -16,7 +16,7 @@ pub use self::{
     island::Island,
     sheet::{Gap, GapKind, Moment, Sheet, Words},
     states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
-    view::{FocusPoint, LyricsView, Metrics},
+    view::{FocusPoint, LyricsView, Metrics, family},
 };
 use crate::{network, playback::Playback, services::services};
 
