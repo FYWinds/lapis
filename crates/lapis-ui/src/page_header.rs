@@ -259,7 +259,7 @@ impl PageHeader {
                     .child(line(20., bar(120.)))
                     .child(line(18., Skeleton::new().w(relative(0.56))).max_w(px(INTRODUCTION)))
                     .child(line(17., bar(170.)))
-                    .child(actions().child(button()).child(button())),
+                    .child(actions(window, cx).child(button()).child(button())),
             )
     }
 }
@@ -286,13 +286,13 @@ fn column() -> gpui::Div {
         .line_height(relative(LINE))
 }
 
-fn actions() -> gpui::Div {
-    div()
-        .pt(px(8.))
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.))
+fn actions(window: &Window, cx: &App) -> gpui::Div {
+    let row = div().pt(px(8.)).flex().items_center();
+    if is_narrow(window, cx) {
+        row.gap(px(4.))
+    } else {
+        row.flex_wrap().gap(px(8.))
+    }
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -536,7 +536,7 @@ impl RenderOnce for PageHeader {
             .children(introduction)
             .children(facts)
             .children(badges)
-            .child(actions().children(self.actions));
+            .child(actions(window, cx).children(self.actions));
         let header = frame
             .id(self.id)
             .when(open, |header| header.items_start())
