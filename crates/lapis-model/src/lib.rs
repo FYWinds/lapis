@@ -58,8 +58,8 @@ pub use podcasts::{
     PodcastSubcategory, PodcastSummary, Podcasts,
 };
 pub use search::{
-    BestMatch, Correction, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Search, SearchOverview,
-    SearchQuery, Suggestion, Suggestions,
+    BestMatch, Correction, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Search, SearchKind,
+    SearchOverview, SearchQuery, Suggestion, Suggestions,
 };
 pub use social::{
     Comment, CommentOrder, Comments, Quote, RankedSong, RankingSpan, Reactions, Social, Thread,

@@ -121,6 +121,22 @@ pub struct SearchOverview {
     pub podcasts: Excerpt<PodcastSummary>,
     pub episodes: Excerpt<Episode>,
     pub users: Excerpt<Person>,
+    /// Which of them to show, and in which order: what the words are most likely
+    /// meant for comes first. Each kind of which there is something is in it once.
+    #[serde(default)]
+    pub order: Vec<SearchKind>,
+}
+
+/// What a search can find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SearchKind {
+    Songs,
+    Playlists,
+    Albums,
+    Artists,
+    Podcasts,
+    Episodes,
+    Users,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

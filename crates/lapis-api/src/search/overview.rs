@@ -3,7 +3,9 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lapis_model::{BestMatch, Correction, Exact, Excerpt, Result, SearchOverview, SearchQuery};
+use lapis_model::{
+    BestMatch, Correction, Exact, Excerpt, Result, SearchKind, SearchOverview, SearchQuery,
+};
 use serde::Deserialize;
 
 use super::{Resource, album_summaries, artist_summaries, channel, people};
@@ -24,6 +26,24 @@ use crate::{
 
 /// Comes with results all the same.
 const PARTIAL: i64 = 599;
+/// The blocks that are lists of one kind.
+const KINDS: [(SearchKind, &str); 7] = [
+    (SearchKind::Songs, SONGS),
+    (SearchKind::Playlists, PLAYLISTS),
+    (SearchKind::Albums, ALBUMS),
+    (SearchKind::Artists, ARTISTS),
+    (SearchKind::Podcasts, PODCASTS),
+    (SearchKind::Episodes, EPISODES),
+    (SearchKind::Users, USERS),
+];
+const SONGS: &str = "search_block_song";
+const PLAYLISTS: &str = "search_block_playlist";
+const ALBUMS: &str = "search_block_album";
+const ARTISTS: &str = "search_block_artist";
+const PODCASTS: &str = "search_block_voicelist";
+const EPISODES: &str = "search_block_voice";
+const USERS: &str = "search_block_user";
+
 /// The results are for other words than those asked with.
 const CORRECTED: &str = "query_correct";
 
@@ -194,6 +214,15 @@ impl Client {
             None => reply.accept()?.read::<Reply>()?.data.blocks,
         };
         let blocks = blocks.usable(request.label())?;
+        let mut order: Vec<SearchKind> = Vec::with_capacity(KINDS.len());
+        for block in &blocks {
+            let known = KINDS.iter().find(|(_, code)| *code == block.block_code);
+            if let Some((kind, _)) = known
+                && !order.contains(kind)
+            {
+                order.push(*kind);
+            }
+        }
         let mut found = Found {
             blocks: blocks
                 .into_iter()
@@ -221,27 +250,23 @@ impl Client {
         // Stands in for the other when the words are somebody's name.
         best.append(&mut found.resources("search_block_hot_result_core_resources"));
 
-        Ok(SearchOverview {
+        let mut overview = SearchOverview {
             corrected,
             best: best
                 .into_iter()
                 .find_map(|resource| self.best_match(resource.base_info)),
             songs: found.excerpt(
-                "search_block_song",
+                SONGS,
                 |info| info.simple_song_data,
                 |songs| self.songs_from(songs, List::default()),
             ),
-            playlists: found.excerpt("search_block_playlist", Info::playlist, |playlists| {
+            playlists: found.excerpt(PLAYLISTS, Info::playlist, |playlists| {
                 self.playlists_from(playlists)
             }),
-            albums: found.excerpt(
-                "search_block_album",
-                |info| info.album_data,
-                album_summaries,
-            ),
-            artists: found.excerpt("search_block_artist", |info| info.artist, artist_summaries),
+            albums: found.excerpt(ALBUMS, |info| info.album_data, album_summaries),
+            artists: found.excerpt(ARTISTS, |info| info.artist, artist_summaries),
             podcasts: found.excerpt(
-                "search_block_voicelist",
+                PODCASTS,
                 |info| info.podcast,
                 |podcasts| {
                     podcasts
@@ -251,16 +276,35 @@ impl Client {
                 },
             ),
             episodes: found.excerpt(
-                "search_block_voice",
+                EPISODES,
                 |info| info.episode,
                 |episodes| self.episodes_from(episodes),
             ),
-            users: found.excerpt(
-                "search_block_user",
-                |info| info.pub_user_profile_data,
-                people,
-            ),
-        })
+            users: found.excerpt(USERS, |info| info.pub_user_profile_data, people),
+            order,
+        };
+        // Nothing of a block may have been readable.
+        let SearchOverview {
+            songs,
+            playlists,
+            albums,
+            artists,
+            podcasts,
+            episodes,
+            users,
+            order,
+            ..
+        } = &mut overview;
+        order.retain(|kind| match kind {
+            SearchKind::Songs => !songs.items.is_empty(),
+            SearchKind::Playlists => !playlists.items.is_empty(),
+            SearchKind::Albums => !albums.items.is_empty(),
+            SearchKind::Artists => !artists.items.is_empty(),
+            SearchKind::Podcasts => !podcasts.items.is_empty(),
+            SearchKind::Episodes => !episodes.items.is_empty(),
+            SearchKind::Users => !users.items.is_empty(),
+        });
+        Ok(overview)
     }
 
     /// `None` for a kind that has no place there.
