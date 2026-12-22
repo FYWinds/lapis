@@ -43,18 +43,12 @@ use super::{
     world::World,
 };
 
-#[cfg(feature = "devtools")]
 use super::pictures::PictureLine;
-use crate::engine::Fetch;
 
 /// The playlist of liked songs.
 const LIKED: PlaylistId = PlaylistId(1);
 
 /// How the made-up service behaves.
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scene {
     #[default]
@@ -97,7 +91,6 @@ pub enum Scene {
 
 impl Scene {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 21] = [
         (Self::Usual, "usual", "平常"),
         (Self::Long, "long", "一万首"),
@@ -244,33 +237,28 @@ impl FakeBackend {
     }
 
     /// Whether something was heard on this machine before this run.
-    #[cfg(feature = "devtools")]
     pub fn has_past(&self) -> bool {
         !self.state().is_new
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_past(&self, has: bool) {
         self.state().is_new = !has;
     }
 
-    #[cfg(feature = "devtools")]
     pub fn phone(&self) -> Phone {
         self.state().phone
     }
 
-    #[cfg(feature = "devtools")]
     pub fn traffic(&self) -> Traffic {
         self.state().traffic
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_traffic(&self, traffic: Traffic) {
         self.state().traffic = traffic;
     }
 
     /// Gets the picture at an address, as far as the line allows it.
-    pub fn pictures(&self) -> Fetch {
+    pub fn pictures(&self) -> Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync> {
         let backend = Self(self.0.clone());
         let get = move |address: Arc<str>| -> Answer<Bytes> {
             let (delay, wrong) = if backend.scene() == Scene::Offline {
@@ -292,51 +280,42 @@ impl FakeBackend {
         Arc::new(get)
     }
 
-    #[cfg(feature = "devtools")]
     pub fn picture_line(&self) -> PictureLine {
         self.state().gallery.line
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_picture_line(&self, line: PictureLine) {
         self.state().gallery.line = line;
     }
 
     /// Goes for the next code.
-    #[cfg(feature = "devtools")]
     pub fn set_phone(&self, phone: Phone) {
         self.state().phone = phone;
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_membership(&self, membership: Membership) {
         self.state().membership = Some(membership);
     }
 
-    #[cfg(feature = "devtools")]
     pub fn verses(&self) -> Verses {
         self.state().verses
     }
 
     /// What the songs are given to be sung from now on.
-    #[cfg(feature = "devtools")]
     pub fn set_verses(&self, verses: Verses) {
         self.state().verses = verses;
     }
 
-    #[cfg(feature = "devtools")]
     pub fn session_stays(&self) -> bool {
         self.state().session_stays
     }
 
     /// Whether signing out leaves the saved session on this machine.
-    #[cfg(feature = "devtools")]
     pub fn set_session_stays(&self, stays: bool) {
         self.state().session_stays = stays;
     }
 
     /// Signs the account out from the far side.
-    #[cfg(feature = "devtools")]
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
@@ -347,12 +326,10 @@ impl FakeBackend {
         self.state().silence.clone()
     }
 
-    #[cfg(feature = "devtools")]
     pub fn listing(&self) -> super::devices::Listing {
         self.state().devices.how
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_listing(&self, how: super::devices::Listing) {
         self.state().devices.how = how;
     }

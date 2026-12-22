@@ -261,14 +261,14 @@ mod tests {
     use lapis_model::SongId;
 
     use super::*;
-    use crate::{fixtures, made_up};
+    use crate::made_up;
 
     #[gpui::test]
     fn albums_of_the_same_name_are_told_apart(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
         let (one, other) = (LocalPart::Album(1), LocalPart::Album(2));
         cx.update(|cx| {
-            let songs = fixtures::picks(SongId(100_321), 2).songs;
+            let songs = lapis_fixtures::picks(SongId(100_321), 2).songs;
             let list: Vec<_> = songs.iter().map(Candidate::from).collect();
             let playback = services(cx).playback.clone();
             playback.update(cx, |playback, cx| {

@@ -19,6 +19,7 @@ lapis-device = { path = "crates/lapis-device" }
 lapis-disk = { path = "crates/lapis-disk" }
 lapis-experiments = { path = "crates/lapis-experiments" }
 lapis-files = { path = "crates/lapis-files" }
+lapis-fixtures = { path = "crates/lapis-fixtures" }
 lapis-licenses = { path = "crates/lapis-licenses" }
 lapis-model = { path = "crates/lapis-model" }
 lapis-player = { path = "crates/lapis-player" }

@@ -303,14 +303,13 @@ mod tests {
     use lapis_model::{Error, ErrorKind, Song, SongId};
 
     use super::*;
-    use crate::fixtures;
 
     fn list(number: u64) -> EntityId {
         EntityId::from(number)
     }
 
     fn ids(from: u64, count: usize) -> Vec<SongId> {
-        let songs = fixtures::picks(SongId(from), count as u64).songs;
+        let songs = lapis_fixtures::picks(SongId(from), count as u64).songs;
         songs.iter().map(|song| song.id).collect()
     }
 
@@ -364,7 +363,7 @@ mod tests {
 
         songs.forgive_needed();
         let now = asked(&mut songs);
-        let answer = shared(fixtures::picks(SongId(100_000), 1).songs);
+        let answer = shared(lapis_fixtures::picks(SongId(100_000), 1).songs);
         assert_eq!(songs.settle(&now, Ok(answer)), None);
         assert!(songs.item(wanted[0]).is_some());
         assert!(songs.needed.is_empty());

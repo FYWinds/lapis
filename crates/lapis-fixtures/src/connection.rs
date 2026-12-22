@@ -12,16 +12,11 @@ use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Error, ErrorKind};
 
 use super::backend::{FakeBackend, Scene};
-use crate::engine::Connection;
 
 /// How long it takes to find out whether somebody is there.
 const TAKES: Duration = Duration::from_millis(900);
 
 /// How whoever signs answers.
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Signer {
     #[default]
@@ -33,7 +28,6 @@ pub enum Signer {
 
 impl Signer {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 3] = [
         (Self::Answers, "answers", "能连上"),
         (Self::Silent, "silent", "连不上"),
@@ -62,13 +56,11 @@ impl Signing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(feature = "devtools")]
     pub fn signer(&self) -> Signer {
         self.state().signer
     }
 
     /// Counts from the next attempt on.
-    #[cfg(feature = "devtools")]
     pub fn set_signer(&self, signer: Signer) {
         self.state().signer = signer;
     }
@@ -124,12 +116,13 @@ impl Signing {
     }
 }
 
-impl Connection for FakeBackend {
-    fn try_proxy(&self, _: Proxy) -> Answer<()> {
+/// The same that the client of the real service has beside the content.
+impl FakeBackend {
+    pub fn try_proxy(&self, _: Proxy) -> Answer<()> {
         self.trials().try_proxy()
     }
 
-    fn set_random_device(&self, _: bool) -> Answer<()> {
+    pub fn set_random_device(&self, _: bool) -> Answer<()> {
         let taken = self.trials().take_device();
         if taken.is_ok() && self.me().is_some() {
             self.set_scene(Scene::SignedOut);
@@ -137,20 +130,20 @@ impl Connection for FakeBackend {
         Box::pin(future::ready(taken))
     }
 
-    fn signing(&self) -> SigningStatus {
+    pub fn signing(&self) -> SigningStatus {
         let status = self.signer().state().status;
         status.unwrap_or(SigningStatus::NotSetUp)
     }
 
-    fn watch_signing(&self) -> Watch {
+    pub fn watch_signing(&self) -> Watch {
         self.signer().changed.watch()
     }
 
-    fn retry_signing(&self) -> Answer<SigningStatus> {
+    pub fn retry_signing(&self) -> Answer<SigningStatus> {
         self.signer().connect()
     }
 
-    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
+    pub fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
         let signing = self.signer();
         signing.state().config = Some(signer);
         signing.connect()

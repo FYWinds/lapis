@@ -4,16 +4,13 @@ use std::time::Duration;
 
 use gpui::App;
 use lapis_devtools::Choice;
+use lapis_fixtures::Verses;
 use lapis_model::{Artwork, EpisodeId, Origin, PodcastId, Scene, Song, SongId, Track};
 use lapis_player::queue::{Adding, Candidate, Source};
 use lapis_store::{EpisodeProgress, settings::PlayNext};
 
 use super::{Named, deeds, has_services, made_up};
-use crate::{
-    fixtures::{self, Verses},
-    lyrics::CurrentLyrics,
-    services::services,
-};
+use crate::{lyrics::CurrentLyrics, services::services};
 
 pub fn offer_made_up(cx: &mut App) {
     lapis_devtools::offer(
@@ -126,7 +123,7 @@ fn roam(cx: &mut App) {
 }
 
 fn add_to_line(cx: &mut App) {
-    let songs = fixtures::picks(SongId(100_321), 3).songs;
+    let songs = lapis_fixtures::picks(SongId(100_321), 3).songs;
     let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
     let engine = &services(cx).engine;
     let preferences = engine.preferences();
@@ -146,7 +143,7 @@ fn play_long(cx: &mut App) {
 }
 
 fn play_those(wanted: fn(&Song) -> bool, name: &str, cx: &App) {
-    let songs = fixtures::picks(SongId(100_321), 400).songs;
+    let songs = lapis_fixtures::picks(SongId(100_321), 400).songs;
     let songs = songs.iter().filter(|song| wanted(song));
     let songs: Vec<_> = songs.map(Candidate::from).collect();
     let player = services(cx).engine.player();
@@ -195,7 +192,7 @@ fn hear(heard: Heard, cx: &mut App) {
         (first..=last).map(move |number| (podcast * 10_000 + number, 0))
     });
     let recent = recent.filter(|(id, _)| SAMPLES.iter().all(|(it, _)| it != id));
-    let episode = |id| fixtures::episode(EpisodeId(id), now);
+    let episode = |id| lapis_fixtures::episode(EpisodeId(id), now);
     let states = SAMPLES.into_iter().chain(recent).zip(1..);
     let states = states.filter_map(|((id, percent), hours)| {
         let percent = match heard {

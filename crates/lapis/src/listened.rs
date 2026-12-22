@@ -515,7 +515,7 @@ mod tests {
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
             mark: Some(EpisodeMark::Paid),
-            ..crate::fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+            ..lapis_fixtures::episode(EpisodeId(id), now()).expect("it is made up")
         };
         let (first, second) = (paid(10_127), paid(10_126));
         let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);

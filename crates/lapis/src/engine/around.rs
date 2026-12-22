@@ -24,31 +24,39 @@ pub trait Connection: Send + Sync {
     fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus>;
 }
 
-impl Connection for Api {
-    fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
-        Api::try_proxy(self, proxy)
-    }
+macro_rules! connection {
+    ($service:ty) => {
+        impl Connection for $service {
+            fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
+                Self::try_proxy(self, proxy)
+            }
 
-    fn set_random_device(&self, random: bool) -> Answer<()> {
-        Api::set_random_device(self, random)
-    }
+            fn set_random_device(&self, random: bool) -> Answer<()> {
+                Self::set_random_device(self, random)
+            }
 
-    fn signing(&self) -> SigningStatus {
-        Api::signing(self)
-    }
+            fn signing(&self) -> SigningStatus {
+                Self::signing(self)
+            }
 
-    fn watch_signing(&self) -> Watch {
-        Api::watch_signing(self)
-    }
+            fn watch_signing(&self) -> Watch {
+                Self::watch_signing(self)
+            }
 
-    fn retry_signing(&self) -> Answer<SigningStatus> {
-        Api::retry_signing(self)
-    }
+            fn retry_signing(&self) -> Answer<SigningStatus> {
+                Self::retry_signing(self)
+            }
 
-    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
-        Api::set_signer(self, signer)
-    }
+            fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
+                Self::set_signer(self, signer)
+            }
+        }
+    };
 }
+
+connection!(Api);
+#[cfg(any(test, feature = "devtools"))]
+connection!(lapis_fixtures::FakeBackend);
 
 /// Whether this names a server, or needs none.
 pub fn is_proxy(proxy: &stored::Proxy) -> bool {

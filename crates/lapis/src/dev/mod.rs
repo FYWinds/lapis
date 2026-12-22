@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 use gpui::{App, Global, Window};
 use lapis_devtools::Choice;
+use lapis_fixtures::{FakeBackend, Scene};
 use lapis_model::Track;
 use lapis_player::queue::Entry;
 use lapis_store::Settings;
 
 use crate::{
     engine::{Change, Source},
-    fixtures::{FakeBackend, Scene},
     navigator,
     route::Route,
     services::{self, Services, services},

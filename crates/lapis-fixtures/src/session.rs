@@ -1,11 +1,6 @@
 //! What a made-up phone does with the code on the screen, and how the made-up
 //! service ends a session.
 
-#![cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
-
 use async_channel::{Receiver, Sender};
 use lapis_model::{Answer, Error, ErrorKind, SessionEnd};
 
@@ -36,7 +31,6 @@ pub enum Phone {
 
 impl Phone {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 12] = [
         (Self::Agrees, "agrees", "扫码并确认"),
         (Self::IsAnothers, "anothers", "另一个账号扫码"),
@@ -92,7 +86,6 @@ pub enum Look {
 }
 
 /// Ways a session can end, for the development panel.
-#[cfg(feature = "devtools")]
 pub fn ways_to_end() -> [(&'static str, &'static str, SessionEnd); 4] {
     use lapis_model::SessionEndCause;
     let end = |cause| SessionEnd {
