@@ -46,10 +46,12 @@ mod nav_item;
 mod overlay;
 mod page_header;
 mod palette;
+mod place_card;
 mod play_button;
 mod player_bar;
 mod popover;
 mod progress_bar;
+mod progress_line;
 mod queue_row;
 mod rim;
 mod ring;
@@ -82,7 +84,7 @@ pub use ambient::{PageTint, Wash};
 pub use arc_light::ArcLight;
 pub use avatar::Avatar;
 pub use bar_button::{BarButton, Leap, LeapIcon, LikeButton, Liking, QualityMark};
-pub use button::{Button, ButtonVariant, IconButton};
+pub use button::{Button, ButtonVariant, IconButton, LargeButton};
 pub use capsule_button::CapsuleButton;
 pub use card::Card;
 pub use card_grid::CardGrid;
@@ -101,6 +103,7 @@ pub use experiments::{ActiveExperiments, ExperimentsExt};
 pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
+pub use floating::is_open as menu_is_open;
 pub use floating::{
     FloatLayer, FloatRegion, TipAnchor, close as close_menu, hide_tip, open_menu, point_tip,
     refresh_menu,
@@ -122,12 +125,14 @@ pub use nav_item::NavItem;
 pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
+pub use place_card::{PlaceCard, PlaceSize};
 pub use play_button::PlayButton;
 pub use player_bar::{
     BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
+pub use progress_line::ProgressLine;
 pub use queue_row::{QueueEntry, QueueRow};
 pub use ring::ProgressRing;
 pub use room::PageRoom;
@@ -175,5 +180,6 @@ pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
     rim::prepare(window, cx);
     seek_bar::prepare(window, cx);
+    progress_line::prepare(window, cx);
     side_panel::prepare(window, cx);
 }

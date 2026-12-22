@@ -1,9 +1,11 @@
 //! What pages show by its picture: a playlist, a chart, an album, an artist, a
 //! podcast. Wherever one is seen, it is opened, played and pinned the same way.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Global};
 use lapis_model::{
     AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, EpisodeOrder, Origin, PlayMode,
     Playability, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastSummary, Result,
@@ -55,6 +57,24 @@ struct Contents {
     /// The songs among them that are known.
     songs: Vec<Song>,
     source: Source,
+}
+
+/// Charts are playlists; that they are charts only who shows them knows.
+#[derive(Default)]
+struct Charts(HashSet<PlaylistId>);
+
+impl Global for Charts {}
+
+pub fn know_chart(id: PlaylistId, cx: &mut App) {
+    cx.default_global::<Charts>().0.insert(id);
+}
+
+/// The page of a playlist, which for a chart is another one.
+pub fn playlist_route(id: PlaylistId, cx: &App) -> Route {
+    match cx.try_global::<Charts>() {
+        Some(Charts(charts)) if charts.contains(&id) => Route::Chart(id),
+        _ => Route::Playlist(id),
+    }
 }
 
 impl Kind {
@@ -238,14 +258,26 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
 
 /// Plays it from one of its songs on.
 pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
+    play_at(thing, Track::Song(song), None, cx);
+}
+
+/// Goes on with it where it was left: at a moment of one of its tracks.
+pub fn go_on(thing: &Thing, track: Track, moment: Duration, cx: &mut App) {
+    play_at(thing, track, Some(moment), cx);
+}
+
+fn play_at(thing: &Thing, track: Track, moment: Option<Duration>, cx: &mut App) {
     with_contents(
         thing,
         "没能播放",
         move |contents, cx| {
-            let track = Track::Song(song);
             let at = (contents.list.iter()).position(|candidate| candidate.track == track);
             let songs = services(cx).songs.clone();
             songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
+            // It may have been taken out meanwhile.
+            if let Some(moment) = moment.filter(|_| at.is_some()) {
+                services(cx).engine.player().set_start(track, Some(moment));
+            }
             let playback = services(cx).playback.clone();
             playback.update(cx, |playback, cx| {
                 playback.play_list(contents.list, at, contents.source, cx);

@@ -34,6 +34,7 @@ pub struct ListHeader {
     line: Option<AnyElement>,
     actions: Vec<AnyElement>,
     aside: Option<AnyElement>,
+    is_steady: bool,
     usage: ComponentUse,
 }
 
@@ -53,6 +54,7 @@ impl ListHeader {
             line: None,
             actions: Vec::new(),
             aside: None,
+            is_steady: false,
             usage: ComponentUse::new(&META),
         }
     }
@@ -108,11 +110,19 @@ impl ListHeader {
         self.aside = Some(aside.into_any_element());
         self
     }
+
+    /// Something so small that there is always room for it beside the title,
+    /// on the same middle.
+    pub fn beside(mut self, aside: impl IntoElement) -> Self {
+        self.is_steady = true;
+        self.aside(aside)
+    }
 }
 
 impl RenderOnce for ListHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let narrow = Self::is_narrow(window, cx);
+        let is_steady = self.is_steady;
+        let narrow = Self::is_narrow(window, cx) && !is_steady;
         let theme = cx.theme();
         let big = || {
             div()
@@ -206,6 +216,8 @@ impl RenderOnce for ListHeader {
             .map(|header| {
                 if narrow {
                     header.flex_col().gap(px(16.))
+                } else if is_steady {
+                    header.items_center().gap(px(24.))
                 } else {
                     header.items_end().gap(px(24.))
                 }

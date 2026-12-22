@@ -18,7 +18,7 @@ use crate::now::text_button;
 use crate::pages::place;
 use crate::route::Route;
 use crate::services::services;
-use crate::{dialogs, login, settings, words};
+use crate::{dialogs, login, settings, things, words};
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
@@ -62,10 +62,10 @@ struct Entry {
 }
 
 impl Entry {
-    fn playlist(playlist: &PlaylistSummary) -> Self {
+    fn playlist(playlist: &PlaylistSummary, cx: &App) -> Self {
         Self {
             pin: Pin::Playlist(playlist.id),
-            route: Route::Playlist(playlist.id),
+            route: things::playlist_route(playlist.id, cx),
             icon: IconName::ListMusic,
             name: playlist.title.clone().into(),
             playlist: Some(playlist.clone()),
@@ -150,11 +150,11 @@ fn entry(pin: Pin, cx: &App) -> Option<Entry> {
         Pin::Playlist(id) => {
             let own = playlists(cx).iter().find(|playlist| playlist.id == id);
             return match own {
-                Some(playlist) => Some(Entry::playlist(playlist)),
+                Some(playlist) => Some(Entry::playlist(playlist, cx)),
                 None => Entry::named(pin, Route::Playlist(id), IconName::ListMusic, cx),
             };
         }
-        Pin::Chart(id) => return Entry::named(pin, Route::Playlist(id), IconName::Chart, cx),
+        Pin::Chart(id) => return Entry::named(pin, Route::Chart(id), IconName::Chart, cx),
         Pin::Album(id) => return Entry::named(pin, Route::Album(id), IconName::Disc, cx),
         Pin::Artist(id) => return Entry::named(pin, Route::Artist(id), IconName::MicVocal, cx),
         Pin::Podcast(id) => return Entry::named(pin, Route::Podcast(id), IconName::Podcast, cx),
@@ -244,7 +244,7 @@ impl Sidebar {
             let at = layout.playlists.iter().position(|&id| id == playlist.id);
             at.unwrap_or(usize::MAX)
         });
-        list.into_iter().map(Entry::playlist).collect()
+        list.into_iter().map(|it| Entry::playlist(it, cx)).collect()
     }
 
     fn entries(&self, list: List, cx: &App) -> Vec<Entry> {

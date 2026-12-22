@@ -179,6 +179,8 @@ pub struct Question {
     /// Only songs that are in every one of these.
     pub within: Vec<Arc<HashSet<SongId>>>,
     pub headings: Option<Headed>,
+    /// So many of the first ones stand somewhere else.
+    pub apart: usize,
 }
 
 /// When a list has headings between its rows.
@@ -209,7 +211,7 @@ pub struct Answer {
 impl Question {
     pub fn answer(&self) -> Answer {
         let words = self.words.trim().to_lowercase();
-        let mut view: Vec<u32> = (self.order.iter().copied())
+        let mut view: Vec<u32> = (self.order.iter().copied().skip(self.apart))
             .filter(|&entry| self.is_within(entry) && self.says(entry, &words))
             .collect();
         if let Some(sorting) = self.sorting {

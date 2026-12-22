@@ -1,5 +1,6 @@
 mod album;
 mod artist;
+mod chart;
 mod charts;
 mod common;
 mod daily;
@@ -11,6 +12,7 @@ mod liked;
 mod pieces;
 mod playlist;
 mod podcasts;
+mod roam;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -43,29 +45,20 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(daily::DailyPage::new);
             OpenPage::new(route, page, cx)
         }
+        Route::Roam => {
+            let page = cx.new(roam::RoamPage::new);
+            OpenPage::new(route, page, cx)
+        }
         Route::Charts => {
             let page = cx.new(charts::ChartsPage::new);
             OpenPage::new(route, page, cx)
         }
+        Route::Chart(id) => {
+            let page = cx.new(|cx| chart::ChartPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
         Route::Playlist(id) => {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, window, cx));
-            OpenPage::new(route, page, cx)
-        }
-        Route::Local | Route::Downloads => {
-            let half = if route == Route::Local {
-                files::Half::Local
-            } else {
-                files::Half::Downloads
-            };
-            let page = cx.new(|cx| files::HalvesPage::new(half, window, cx));
-            OpenPage::new(route, page, cx)
-        }
-        Route::LocalPart(part) => {
-            let page = cx.new(|cx| files::PartPage::new(part, window, cx));
-            OpenPage::new(route, page, cx)
-        }
-        Route::Cloud => {
-            let page = cx.new(|cx| files::CloudPage::new(window, cx));
             OpenPage::new(route, page, cx)
         }
         Route::Podcasts => {
@@ -100,6 +93,23 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Artist(id) => {
             let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Local | Route::Downloads => {
+            let half = if route == Route::Local {
+                files::Half::Local
+            } else {
+                files::Half::Downloads
+            };
+            let page = cx.new(|cx| files::HalvesPage::new(half, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::LocalPart(part) => {
+            let page = cx.new(|cx| files::PartPage::new(part, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Cloud => {
+            let page = cx.new(|cx| files::CloudPage::new(window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

@@ -56,6 +56,8 @@ pub struct Dialogs {
     which: Option<Which>,
     is_open: bool,
     edit: Option<Entity<EditPlaylist>>,
+    /// One that a page keeps for itself.
+    other: Option<AnyView>,
 }
 
 struct Installed(Entity<Dialogs>);
@@ -74,6 +76,7 @@ fn dialogs(cx: &mut App) -> Entity<Dialogs> {
             which: None,
             is_open: false,
             edit: None,
+            other: None,
         }
     });
     cx.set_global(Installed(dialogs.clone()));
@@ -89,6 +92,15 @@ fn open(which: Which, cx: &mut App) {
     dialogs(cx).update(cx, |this, cx| {
         this.which = Some(which);
         this.is_open = true;
+        cx.notify();
+    });
+}
+
+/// Draws a dialog of somebody else, who knows whether it is open.
+pub fn mount(dialog: impl Into<AnyView>, cx: &mut App) {
+    let dialog = dialog.into();
+    dialogs(cx).update(cx, |this, cx| {
+        this.other = Some(dialog);
         cx.notify();
     });
 }
@@ -161,9 +173,14 @@ pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
 
 /// Subscribes to a playlist or gives that up, and says so.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
+    subscribe_to("歌单", playlist, subscribed, cx);
+}
+
+/// The same for one that goes by another name.
+pub fn subscribe_to(what: &str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
-        Toast::new("已收藏歌单").icon(IconName::Check)
+        Toast::new(format!("已收藏{what}")).icon(IconName::Check)
     } else {
         Toast::new("已取消收藏")
             .icon(IconName::HeartOff)
@@ -451,6 +468,7 @@ impl Render for Dialogs {
         let layer = div()
             .absolute()
             .children(self.edit.clone())
+            .children(self.other.clone())
             .child(files::dialogs::layer(cx));
         let Some(which) = &self.which else {
             return layer;

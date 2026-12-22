@@ -24,7 +24,7 @@ use crate::playback::{Playback, Turned};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
 use crate::services::services;
-use crate::{artwork, navigator, track_menu};
+use crate::{artwork, navigator, things, track_menu};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -81,6 +81,21 @@ impl Global for Shown {}
 pub fn show_queue(cx: &mut App) {
     if let Some(Shown(panel)) = cx.try_global() {
         let _ = panel.clone().update(cx, SidePanel::open_queue);
+    }
+}
+
+/// The same with what is said about the track that plays.
+pub fn show_comments(cx: &mut App) {
+    if let Some(Shown(panel)) = cx.try_global() {
+        let _ = panel.clone().update(cx, |panel, cx| {
+            if panel.playback.read(cx).track().is_some() {
+                if panel.open {
+                    panel.go_to(Tab::Comments, cx);
+                }
+                (panel.tab, panel.open) = (Tab::Comments, true);
+                cx.notify();
+            }
+        });
     }
 }
 
@@ -617,7 +632,7 @@ fn now_route(source: &lapis_player::queue::Source, cx: &mut App) -> Option<Route
     match source.origin {
         Origin::Local => Some(files::route_of(source, cx)),
         Origin::Cloud => Some(Route::Cloud),
-        Origin::Playlist(id) => Some(Route::Playlist(id)),
+        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),

@@ -116,6 +116,9 @@ pub struct ListSpec {
     pub headings: Option<(Headed, DrawHeading)>,
     /// How the time of an entry is put.
     pub time: Wording,
+    /// So many of the first songs stand somewhere else on the page, for as long
+    /// as the list is as it is by itself and nobody picks from it.
+    pub apart: usize,
     /// What the rows say and offer besides, before what all rows offer.
     pub dress: Option<Dress>,
     /// One more thing in the menu of a row or of several.
@@ -163,6 +166,7 @@ impl ListSpec {
             hosts: None,
             headings: None,
             time: Calendar::ago,
+            apart: 0,
             dress: None,
             also: None,
             play_from: None,
@@ -264,6 +268,7 @@ pub struct SongList {
     sorting: Option<Sorting>,
     words: SharedString,
     within: Vec<Arc<HashSet<SongId>>>,
+    is_apart: bool,
     spec: ListSpec,
     scroll: PageScroll,
 
@@ -344,6 +349,7 @@ impl SongList {
             sorting: None,
             words: SharedString::default(),
             within: Vec::new(),
+            is_apart: false,
             spec,
             scroll,
             known: Knowledge::default(),
@@ -720,10 +726,26 @@ impl SongList {
         self.sorting.is_none() && self.words.trim().is_empty() && self.within.is_empty()
     }
 
+    /// Whether the first ones [stand somewhere else](ListSpec::apart).
+    pub fn is_apart(&self) -> bool {
+        self.is_apart
+    }
+
+    /// What plays when the list does: what is on screen, and what belongs to
+    /// it but stands somewhere else.
+    fn playable(&self) -> &[u32] {
+        if self.is_apart {
+            &self.order
+        } else {
+            &self.view
+        }
+    }
+
     /// Works out what is on screen. `sliding`: rows go to their new places
     /// rather than being there. `now`: even if that holds up the interface.
     fn arrange(&mut self, sliding: bool, now: bool, cx: &mut Context<Self>) {
         self.is_stale = false;
+        self.is_apart = self.spec.apart > 0 && self.is_plain() && !self.is_picking;
         let count = self.order.len();
         let question = Question {
             entries: self.entries.clone(),
@@ -739,6 +761,7 @@ impl SongList {
             words: self.words.clone(),
             within: self.within.clone(),
             headings: self.spec.headings.as_ref().map(|(headed, _)| *headed),
+            apart: if self.is_apart { self.spec.apart } else { 0 },
         };
         if count <= AT_ONCE || (now && !self.needs_songs()) {
             self.arranging = None;
@@ -985,6 +1008,8 @@ impl SongList {
         }
         if let Some(row) = self.row_of(entry) {
             self.play_from(row, cx);
+        } else if self.is_apart {
+            self.start(self.playable(), Some(entry as usize), cx);
         }
     }
 
@@ -992,7 +1017,10 @@ impl SongList {
     pub fn play_from(&self, row: usize, cx: &mut App) {
         match &self.spec.play_from {
             Some(play_from) => play_from(row, cx),
-            None => self.start(&self.view, Some(row), cx),
+            None => {
+                let before = if self.is_apart { self.spec.apart } else { 0 };
+                self.start(self.playable(), Some(row + before), cx);
+            }
         }
     }
 
@@ -1002,13 +1030,13 @@ impl SongList {
         if playback.is_from_list(&self.spec.source) && playback.track().is_some() {
             playback.toggle(cx);
         } else {
-            self.start(&self.view, None, cx);
+            self.start(self.playable(), None, cx);
         }
     }
 
     /// Plays all of it from the start, whatever plays now.
     pub fn play_anew(&self, cx: &mut App) {
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
     }
 
     pub fn play_shuffled(&self, cx: &mut App) {
@@ -1016,7 +1044,15 @@ impl SongList {
         playback.update(cx, |playback, cx| {
             playback.choose_mode(PlayMode::Shuffle, true, cx);
         });
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
+    }
+
+    /// The same as a click on its row, for one that [has none
+    /// now](ListSpec::apart).
+    pub fn play_track(&self, track: Track, cx: &mut App) {
+        if let Some(&entry) = self.at.get(&track) {
+            self.play(entry, cx);
+        }
     }
 
     // Picking.
@@ -1029,6 +1065,9 @@ impl SongList {
         let batch = self.is_batching();
         if batch {
             self.batched = self.picked.len();
+        }
+        if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
+            self.arrange(false, true, cx);
         }
         // Others change their picks while they are not on screen.
         if self.has_bar != batch {

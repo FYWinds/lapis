@@ -72,6 +72,7 @@ impl RenderOnce for Moved {
 pub struct SongRow {
     id: ElementId,
     height: f32,
+    side: f32,
     loading: Option<usize>,
     rank: Option<u32>,
     cover: CoverArt,
@@ -97,6 +98,7 @@ impl SongRow {
         Self {
             id: id.into(),
             height: Self::HEIGHT,
+            side: COVER,
             loading: None,
             rank: None,
             cover: CoverArt::default(),
@@ -130,6 +132,12 @@ impl SongRow {
     /// For rows that share out the height there is.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height.as_f32();
+        self
+    }
+
+    /// With a smaller picture than [usual](Self::cover_size).
+    pub fn cover_side(mut self, side: Pixels) -> Self {
+        self.side = side.as_f32();
         self
     }
 
@@ -300,7 +308,12 @@ impl RenderOnce for SongRow {
                     .rounded_full()
             };
             let row = row
-                .child(Skeleton::new().flex_none().size(px(COVER)).rounded(px(6.)))
+                .child(
+                    Skeleton::new()
+                        .flex_none()
+                        .size(px(self.side))
+                        .rounded(px(6.)),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -360,7 +373,7 @@ impl RenderOnce for SongRow {
             .child(
                 div()
                     .when(self.greyed, |cover| cover.opacity(0.4))
-                    .child(Cover::new(self.cover, px(COVER))),
+                    .child(Cover::new(self.cover, px(self.side))),
             )
             .children(levels)
             .children(play);

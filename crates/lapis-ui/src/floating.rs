@@ -225,7 +225,7 @@ struct Host {
 impl Global for Host {}
 
 /// Whether `owner` is what the open menu or panel belongs to.
-pub(crate) fn is_open(owner: &ElementId, cx: &App) -> bool {
+pub fn is_open(owner: &ElementId, cx: &App) -> bool {
     cx.try_global::<Host>()
         .and_then(|host| host.open.as_ref())
         .is_some_and(|open| open.owner == *owner)
