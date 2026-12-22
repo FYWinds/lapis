@@ -27,6 +27,9 @@ pub trait Social: Send + Sync + 'static {
         text: Arc<str>,
     ) -> Answer<Comment>;
 
+    /// Only one's own. There is no way back.
+    fn delete_comment(&self, thread: Thread, comment: CommentId) -> Answer<()>;
+
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()>;
 
     /// Albums, playlists and podcasts bring theirs along; songs and episodes do

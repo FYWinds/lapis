@@ -81,13 +81,13 @@ pub struct NewPlaylist {
     pub private: bool,
 }
 
-/// What a playlist says about itself from now on, whether changed or not.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What to change about a playlist; what is missing stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlaylistEdit {
-    pub title: Arc<str>,
+    pub title: Option<Arc<str>>,
     /// Empty for none.
-    pub description: Arc<str>,
-    pub tags: Vec<Arc<str>>,
+    pub description: Option<Arc<str>>,
+    pub tags: Option<Vec<Arc<str>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
