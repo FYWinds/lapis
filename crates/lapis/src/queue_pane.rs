@@ -478,15 +478,10 @@ impl QueuePane {
                 let playing = playing.filter(|episode| episode.id == id).cloned();
                 let known = self.episodes.get(&id).cloned().flatten();
                 let episode = known.or(playing)?;
-                let day = self.calendar.date(episode.published_at);
-                let by = match episode.number {
-                    Some(number) => format!("第 {number} 期 · {day}"),
-                    None => day,
-                };
                 return Some(QueueEntry {
                     cover: artwork::cover(&episode.artwork, episode.id.0, size, window, cx),
                     title: episode.title.clone().into(),
-                    by: by.into(),
+                    by: now::issue(&episode, &self.calendar),
                     length: episode.duration,
                     recommended: false,
                 });

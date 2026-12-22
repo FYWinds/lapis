@@ -61,6 +61,15 @@ pub fn artists_text(song: &Song) -> SharedString {
     }
 }
 
+/// Which one of its podcast an episode is, and from when.
+pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
+    let day = calendar.date(episode.published_at);
+    match episode.number {
+        Some(number) => format!("第 {number} 期 · {day}").into(),
+        None => day.into(),
+    }
+}
+
 impl Now {
     /// The current track; `None` while there is none, or nobody knows yet what
     /// it is.
