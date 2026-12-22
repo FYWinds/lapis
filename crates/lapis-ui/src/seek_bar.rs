@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Corners, CursorStyle, CustomShader, DispatchPhase, Element, ElementId, EntityId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, Rgba,
     ShaderUniforms, Style, Window, point, px, relative, size,
 };
@@ -108,6 +108,7 @@ pub struct SeekBar {
     id: ElementId,
     progress: Progress,
     dragged: Option<Dragged>,
+    ink: Option<Hsla>,
     on_seek: SeekHandler,
 }
 
@@ -121,8 +122,16 @@ impl SeekBar {
             id: id.into(),
             progress,
             dragged: None,
+            ink: None,
             on_seek: Rc::new(on_seek),
         }
+    }
+
+    /// What is behind has colours of its own: the bar is drawn in the ink of the
+    /// text on it.
+    pub fn ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
+        self
     }
 
     pub(crate) fn dragged(mut self, dragged: Dragged) -> Self {
@@ -150,6 +159,7 @@ impl RenderOnce for SeekBar {
         );
         SeekElement {
             id: self.id,
+            ink: self.ink,
             progress: self.progress,
             hot,
             near,
@@ -162,6 +172,7 @@ impl RenderOnce for SeekBar {
 
 struct SeekElement {
     id: ElementId,
+    ink: Option<Hsla>,
     progress: Progress,
     hot: f32,
     near: Rc<Cell<bool>>,
@@ -231,9 +242,13 @@ impl Element for SeekElement {
         let mut params = [[0.; 4]; gpui::SHADER_PARAMS];
         params[0] = [width, fraction * width, rate * width, window.scale_factor()];
         params[1][0] = self.hot;
-        params[2] = color(theme.track);
-        params[3] = color(theme.accent);
-        params[4] = color(theme.thumb);
+        let (track, filled, thumb) = match self.ink {
+            Some(ink) => (ink.opacity(0.18), ink, ink),
+            None => (theme.track, theme.accent, theme.thumb),
+        };
+        params[2] = color(track);
+        params[3] = color(filled);
+        params[4] = color(thumb);
         let uniforms = ShaderUniforms {
             params,
             time: 0.,

@@ -11,7 +11,7 @@ pub struct Rgb(pub [f32; 3]);
 
 impl Rgb {
     /// How bright it looks, from 0 to 1.
-    pub(crate) fn luminance(self) -> f32 {
+    pub fn luminance(self) -> f32 {
         let [r, g, b] = self.0;
         0.2126 * r + 0.7152 * g + 0.0722 * b
     }
@@ -21,7 +21,7 @@ impl Rgb {
         r.max(g).max(b) - r.min(g).min(b)
     }
 
-    fn mix(self, other: Self, amount: f32) -> Self {
+    pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut out = self.0;
         for (value, other) in out.iter_mut().zip(other.0) {
             *value += (other - *value) * amount;
@@ -52,6 +52,13 @@ pub enum Tone {
     Wash,
     /// The colour that fades out from the top of a page.
     Header,
+    /// Between the colours behind a whole page, and at its edges.
+    Base,
+    Edge,
+    /// What lies over a picture so that text can stand on it.
+    Scrim,
+    /// The same as glass.
+    Pane,
 }
 
 impl Tone {
@@ -62,13 +69,44 @@ impl Tone {
             (Tone::Wash, Appearance::Light) => [0.82, 0.13, 0.08],
             (Tone::Header, Appearance::Dark) => [0.33, 0.12, 0.13],
             (Tone::Header, Appearance::Light) => [0.80, 0.08, 0.11],
+            (Tone::Base, Appearance::Dark) => [0.17, 0.07, 0.05],
+            (Tone::Base, Appearance::Light) => [0.93, 0.03, 0.03],
+            (Tone::Edge, Appearance::Dark) => [0.12, 0.04, 0.04],
+            (Tone::Edge, Appearance::Light) => [0.965, 0., 0.016],
+            (Tone::Scrim, Appearance::Dark) => [0.15, 0.05, 0.05],
+            (Tone::Scrim, Appearance::Light) => [0.95, 0.02, 0.035],
+            (Tone::Pane, Appearance::Dark) => [0.19, 0.05, 0.05],
+            (Tone::Pane, Appearance::Light) => [0.965, 0.015, 0.03],
         }
     }
 
     /// `color` with its hue kept and everything else brought into range.
     pub fn apply(self, color: Rgb, appearance: Appearance) -> Rgb {
+        self.place(color, oklab(color)[0], appearance)
+    }
+
+    /// Several colours of one cover. One of nearly the same tones all over still
+    /// gives lighter and darker ones.
+    pub fn apply_all<const N: usize>(self, colors: [Rgb; N], appearance: Appearance) -> [Rgb; N] {
+        let lightness = colors.map(|color| oklab(color)[0]);
+        let (low, high) = (lightness.into_iter()).fold((1_f32, 0_f32), |(low, high), it| {
+            (low.min(it), high.max(it))
+        });
+        std::array::from_fn(|at| {
+            let own = lightness[at];
+            let within = if high - low > 0.04 {
+                (own - low) / (high - low)
+            } else {
+                own
+            };
+            self.place(colors[at], 0.3 * own + 0.7 * within, appearance)
+        })
+    }
+
+    /// `lightness` says where in the range it goes, from 0 to 1.
+    fn place(self, color: Rgb, lightness: f32, appearance: Appearance) -> Rgb {
         let [lowest, span, most] = self.range(appearance);
-        let [lightness, a, b] = oklab(color);
+        let [_, a, b] = oklab(color);
         let hue = b.atan2(a);
         let target = lowest + span * lightness;
         let mut chroma = a.hypot(b).min(most);
@@ -89,6 +127,9 @@ impl Tone {
 pub struct Palette {
     /// Its three heaviest colours, heaviest first.
     pub main: [Rgb; 3],
+    /// All of them with their shares of the picture, heaviest first; the rest,
+    /// if there are fewer, have none.
+    pub colors: [(Rgb, f32); COLORS],
     /// The one people would name: colourful and neither very dark nor very
     /// light. A grey cover gives a grey.
     pub vibrant: Rgb,
@@ -118,6 +159,12 @@ impl Palette {
             Rgb([0.16, 0.16, 0.18]),
             Rgb([0.36, 0.36, 0.39]),
         ],
+        colors: {
+            let mut colors = [(Rgb([0.36, 0.36, 0.39]), 0.); COLORS];
+            colors[0].1 = 0.7;
+            colors[1] = (Rgb([0.16, 0.16, 0.18]), 0.3);
+            colors
+        },
         vibrant: Rgb([0.47, 0.47, 0.52]),
         mesh: [Rgb([0.36, 0.36, 0.39]); MESH * MESH_ROWS],
     };
@@ -143,6 +190,10 @@ impl Palette {
             .color;
         Self {
             main: [at(0), at(1), at(2)],
+            colors: std::array::from_fn(|index| {
+                let swatch = swatches.get(index);
+                swatch.map_or((heaviest.color, 0.), |it| (it.color, it.weight))
+            }),
             vibrant,
             mesh: mesh(pixels),
         }
@@ -154,6 +205,12 @@ impl Palette {
         let (from, to) = (Rgb::from(from), Rgb::from(to));
         Self {
             main: [from, to, from.mix(to, 0.5)],
+            colors: std::array::from_fn(|index| match index {
+                0 => (from, 0.4),
+                1 => (to, 0.4),
+                2 => (from.mix(to, 0.5), 0.2),
+                _ => (from, 0.),
+            }),
             vibrant: from,
             mesh: std::array::from_fn(|index| {
                 let (x, y) = (index % MESH, index / MESH);
@@ -162,11 +219,22 @@ impl Palette {
         }
     }
 
+    /// How bright the whole picture is, from 0 to 1.
+    pub fn luminance(&self) -> f32 {
+        let sum: f32 = self.mesh.iter().map(|color| color.luminance()).sum();
+        sum / self.mesh.len() as f32
+    }
+
     /// Part of the way from `self` to `other`.
     pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut main = self.main;
         for (color, other) in main.iter_mut().zip(other.main) {
             *color = color.mix(other, amount);
+        }
+        let mut colors = self.colors;
+        for ((color, share), (other, its)) in colors.iter_mut().zip(other.colors) {
+            *color = color.mix(other, amount);
+            *share += (its - *share) * amount;
         }
         let mut mesh = self.mesh;
         for (color, other) in mesh.iter_mut().zip(other.mesh) {
@@ -174,6 +242,7 @@ impl Palette {
         }
         Self {
             main,
+            colors,
             vibrant: self.vibrant.mix(other.vibrant, amount),
             mesh,
         }
@@ -275,6 +344,13 @@ fn median_cut(pixels: &mut [[u8; 3]]) -> Vec<Swatch> {
         .collect();
     swatches.sort_by(|a, b| b.weight.total_cmp(&a.weight));
     swatches
+}
+
+/// How different two colours look.
+pub(crate) fn distance(one: Rgb, other: Rgb) -> f32 {
+    let (one, other) = (oklab(one), oklab(other));
+    let square = |at: usize| (one[at] - other[at]).powi(2);
+    (square(0) + square(1) + square(2)).sqrt()
 }
 
 fn oklab(color: Rgb) -> [f32; 3] {
@@ -379,7 +455,14 @@ mod tests {
             [0.5, 0.5, 0.5],
         ];
         for appearance in [Appearance::Dark, Appearance::Light] {
-            for tone in [Tone::Wash, Tone::Header] {
+            for tone in [
+                Tone::Wash,
+                Tone::Header,
+                Tone::Base,
+                Tone::Edge,
+                Tone::Scrim,
+                Tone::Pane,
+            ] {
                 let [lowest, span, most] = tone.range(appearance);
                 for cover in covers {
                     let [lightness, a, b] = oklab(tone.apply(Rgb(cover), appearance));

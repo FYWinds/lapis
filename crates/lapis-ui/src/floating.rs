@@ -60,6 +60,11 @@ impl FloatRegion {
         Self::default()
     }
 
+    /// Where it was drawn last, in the window.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.0.get()
+    }
+
     /// An invisible child that fills its `relative` parent and remembers where
     /// that is.
     pub fn measure(&self) -> impl IntoElement + use<> {

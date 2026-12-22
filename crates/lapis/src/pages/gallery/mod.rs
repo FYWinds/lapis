@@ -556,6 +556,8 @@ impl Render for GalleryPage {
                 state: BarState::Sounding,
                 marks: vec![like.into_any_element()],
                 open: Rc::new(|_, _| {}),
+                place: FloatRegion::new(),
+                is_away: false,
             }))
             .playing(self.playing)
             .mode(mode)

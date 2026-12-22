@@ -11,6 +11,7 @@ mod capsule_button;
 mod carry;
 mod checkbox;
 mod chip;
+mod coast;
 mod component;
 mod cover;
 mod dialog;
@@ -19,6 +20,7 @@ mod fading;
 mod field;
 mod find_field;
 mod floating;
+mod flow;
 pub mod focus;
 pub mod format;
 mod glass;
@@ -43,6 +45,7 @@ mod queue_row;
 mod rim;
 mod room;
 mod rows;
+mod scrim;
 mod scroll;
 mod seek_bar;
 mod segmented;
@@ -70,6 +73,7 @@ pub use capsule_button::CapsuleButton;
 pub use carry::{Carried, Carry};
 pub use checkbox::Checkbox;
 pub use chip::Chip;
+pub use coast::Coast;
 #[cfg(feature = "devtools")]
 pub use component::{ComponentFrame, ComponentTag, TaggedComponent};
 pub use component::{ComponentMeta, ComponentUse};
@@ -80,6 +84,7 @@ pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::{FloatLayer, FloatRegion, TipAnchor, close as close_menu, open_menu};
+pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use icon::{Assets, Icon, IconName};
@@ -95,11 +100,13 @@ pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
 pub use player_bar::{
-    BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
+    BarState, Link, Links, ModeButton, NowPlaying, PlayDisc, PlayerBar, Trouble, TroubleLine,
+    VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use queue_row::{QueueEntry, QueueRow};
 pub use room::PageRoom;
+pub use scrim::Scrim;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
 pub use seek_bar::{Progress, SeekBar};
 pub use segmented::Segmented;
@@ -109,7 +116,7 @@ pub use side_panel::{Mist, PanelEdge, PanelTabs};
 pub use skeleton::Skeleton;
 pub use slides::Slides;
 pub use spinner::Spinner;
-pub use swap::CoverSwap;
+pub use swap::{CoverSwap, Swapped, swap};
 pub use tabs::Tabs;
 pub use theme::{
     ActiveTheme, Appearance, AppearanceMode, ColorScheme, Theme, set_appearance_mode,
@@ -137,7 +144,9 @@ pub fn init(cx: &mut gpui::App, mode: AppearanceMode, scheme: ColorScheme) {
 /// the background, so the first frame does not wait for them.
 pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
+    flow::prepare(window, cx);
     rim::prepare(window, cx);
+    scrim::prepare(window, cx);
     seek_bar::prepare(window, cx);
     side_panel::prepare(window, cx);
 }
