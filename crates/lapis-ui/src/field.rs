@@ -2,8 +2,9 @@
 //! entity its owner creates and keeps.
 
 use gpui::{
-    AnyElement, App, ElementId, Entity, FocusHandle, Focusable, IntoElement, MouseButton,
-    RenderOnce, SharedString, Window, div, prelude::*, px, relative, transparent_black,
+    AnyElement, App, ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    MouseButton, RenderOnce, SharedString, Window, div, prelude::*, px, relative,
+    transparent_black,
 };
 use gpui_base::input::{InputState, TextareaState};
 use gpui_base::slider::SliderState;
@@ -88,6 +89,7 @@ impl RenderOnce for SearchField {
             .text_size(theme.text_body)
             .focused(focused)
             .styles(move |styles| styles.focused(move |style| style.border_color(accent)))
+            .on_key_down(leave)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 state.update(cx, |state, cx| state.focus(window, cx));
                 // Keeps a focusable ancestor from taking the focus back.
@@ -114,6 +116,15 @@ impl RenderOnce for SearchField {
                     .child(hint)
             }));
         self.usage.props(|| format!("focused={focused}")).tag(field)
+    }
+}
+
+/// The first Esc only leaves the field. A dialog around it takes the key before
+/// this does.
+fn leave(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.key == "escape" {
+        cx.stop_propagation();
+        window.blur(cx);
     }
 }
 
@@ -168,6 +179,7 @@ impl Frame {
             .hover(move |style| style.bg(hover))
             .cursor_text()
             .text_size(theme.text_body)
+            .on_key_down(leave)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 focus.focus(window, cx);
                 // Keeps a focusable ancestor from taking the focus back.

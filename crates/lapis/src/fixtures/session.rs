@@ -7,8 +7,6 @@
 )]
 
 use async_channel::{Receiver, Sender};
-#[cfg(feature = "devtools")]
-use lapis_model::SessionEndCause;
 use lapis_model::{Answer, Error, ErrorKind, SessionEnd};
 
 /// What comes of the next code.
@@ -96,6 +94,7 @@ pub enum Look {
 /// Ways a session can end, for the development panel.
 #[cfg(feature = "devtools")]
 pub fn ways_to_end() -> [(&'static str, &'static str, SessionEnd); 4] {
+    use lapis_model::SessionEndCause;
     let end = |cause| SessionEnd {
         cause,
         ..SessionEnd::default()

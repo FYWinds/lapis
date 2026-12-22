@@ -47,20 +47,18 @@ impl TopBar {
             .update(cx, |search, cx| search.focus(window, cx));
     }
 
-    /// What the keys do in the search field that say one is done with it.
+    /// Enter in the search field; Esc is the field's own.
     fn searching(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let search = self.search.read(cx);
         // An input method uses the same keys for itself.
         if event.keystroke.modifiers.modified() || search.is_composing() {
             return;
         }
-        match event.keystroke.key.as_str() {
-            "enter" if !search.value().trim().is_empty() => navigator::go(Route::Search, cx),
-            "escape" => {}
-            _ => return,
+        if event.keystroke.key == "enter" && !search.value().trim().is_empty() {
+            navigator::go(Route::Search, cx);
+            window.blur(cx);
+            cx.stop_propagation();
         }
-        window.blur(cx);
-        cx.stop_propagation();
     }
 
     fn arrows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
