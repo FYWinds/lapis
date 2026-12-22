@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     LibraryOptions,
     scan::{self, Found, Job, Listing, Stamp, What},
-    song::{CuePart, FileState, FolderId, Keys, LocalSong, MatchedBy, Online, OnlineSong},
+    song::{CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong},
     state::{Folder, LibraryState, Scan, Songs},
 };
 use crate::{
@@ -1331,7 +1331,6 @@ fn shown(
         state: FileState::Here,
         online: row.online.clone(),
         asked: row.asked,
-        keys: Keys::new(&tags),
         tags,
         path,
     }

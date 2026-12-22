@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, Corners, Div, Effect, Entity, FontWeight, IntoElement, SharedString,
-    WeakEntity, Window, div, prelude::*, px, relative, with_effect,
+    AnyElement, App, Corners, Div, Effect, ElementId, Entity, FontWeight, IntoElement,
+    SharedString, WeakEntity, Window, div, prelude::*, px, relative, with_effect,
 };
 use lapis_model::{
     Album, AlbumId, Artwork, ChartEntry, Episode, HomeKind, LastRank, Origin, PlaylistId, Scene,
@@ -335,28 +335,38 @@ impl Head {
             .children(count)
             .children(levels)
             .child(div().flex_1())
-            .child(div().mr(px(-4.)).child(more(frame, cx)))
+            .child(div().mr(px(-4.)).child(more(frame)))
             .children(self.tools)
     }
 }
 
 /// The three dots, which wait for the pointer.
-fn more(frame: &Frame, cx: &App) -> Div {
-    let id = ("tile-more", frame.slot);
-    let is_open = menu_is_open(&id.into(), cx);
-    let (today, slot) = (frame.today.clone(), frame.slot);
-    let button = IconButton::new("more-button", IconName::Ellipsis)
-        .size(px(28.))
-        .icon_size(px(15.))
-        .tooltip("更多");
+#[derive(IntoElement)]
+struct More(WeakEntity<Today>, usize);
+
+fn more(frame: &Frame) -> Div {
     div()
         .flex_none()
-        .when(!is_open, |more| {
-            more.invisible().group_hover(GROUP, |style| style.visible())
-        })
-        .child(DropdownMenu::new(id, button, move |_, cx| {
-            Today::menu(&today, slot, cx)
-        }))
+        .child(More(frame.today.clone(), frame.slot))
+}
+
+impl RenderOnce for More {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self(today, slot) = self;
+        let id = ElementId::from(("tile-more", slot));
+        let is_open = menu_is_open(&id, window, cx);
+        let button = IconButton::new("more-button", IconName::Ellipsis)
+            .size(px(28.))
+            .icon_size(px(15.))
+            .tooltip("更多");
+        div()
+            .when(!is_open, |more| {
+                more.invisible().group_hover(GROUP, |style| style.visible())
+            })
+            .child(DropdownMenu::new(id, button, move |_, cx| {
+                Today::menu(&today, slot, cx)
+            }))
+    }
 }
 
 fn play_button(play: &Play, cx: &App) -> PlayButton {
@@ -634,7 +644,7 @@ impl Small {
             .child(name(self.name, self.to, self.lit, cx))
             .child(sub(cx).line_clamp(2).text_ellipsis().child(self.about))
             .child(
-                more(frame, cx)
+                more(frame)
                     .absolute()
                     .right(px(8.))
                     .bottom(px(8.))
@@ -993,7 +1003,10 @@ impl Set {
         let first = self.group.picks[0].clone();
         let artwork = match first.track {
             Track::File(id) => (Artwork::File(id), id.0),
-            _ => (first.song.album.artwork.clone(), first.song.album.id.0),
+            _ => (
+                first.song.album.artwork.clone(),
+                artwork::seed(&first.song.album),
+            ),
         };
         let to = Some(self.route);
         let body = match frame.size {
@@ -1119,7 +1132,7 @@ fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         .on_click(|_, _, cx| services(cx).engine.player().next());
     // Until it roams there is only play; these keep their places.
     let when_on = |button: AnyElement| div().when(!is_on, |it| it.invisible()).child(button);
-    let artwork = (song.album.artwork.clone(), song.album.id.0);
+    let artwork = (song.album.artwork.clone(), artwork::seed(&song.album));
     let play = Play::Roam;
     let body = match frame.size {
         Size::Large => {
@@ -2033,7 +2046,7 @@ fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
 
 fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let songs = item::downloaded(cx).into_iter();
-    let songs: Vec<_> = songs.filter(|song| song.album.id == id).collect();
+    let songs: Vec<_> = songs.filter(|song| song.album.id == Some(id)).collect();
     let Some(first) = songs.first() else {
         return downloads(frame, window, cx);
     };

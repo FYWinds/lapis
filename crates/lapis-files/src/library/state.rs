@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use lapis_model::{FileId, Origin};
 use lapis_store::Opened;
@@ -113,6 +118,7 @@ impl Songs {
         &self.unplayable
     }
 
+    /// In the order of their keys, like the artists.
     pub fn albums(&self) -> Arc<[Group]> {
         self.albums.clone()
     }
@@ -138,30 +144,6 @@ pub struct Group {
     pub songs: Arc<[Arc<LocalSong>]>,
     /// The last one of them.
     pub added_at: i64,
-    sort_key: Box<[u8]>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GroupOrder {
-    /// The latest first.
-    Added,
-    Name,
-    /// The one with the most songs first.
-    Songs,
-}
-
-/// Sorts albums or artists. What has no name comes last.
-pub fn sort_groups(groups: &mut [Group], order: GroupOrder) {
-    groups.sort_by(|a, b| {
-        let first = match order {
-            GroupOrder::Added => b.added_at.cmp(&a.added_at),
-            GroupOrder::Name => a.sort_key.cmp(&b.sort_key),
-            GroupOrder::Songs => b.songs.len().cmp(&a.songs.len()),
-        };
-        let unnamed = a.name.is_empty().cmp(&b.name.is_empty());
-        let name = || a.sort_key.cmp(&b.sort_key);
-        unnamed.then(first).then_with(name)
-    });
 }
 
 /// The ones whose name, or whose album it is, has all of the words.
@@ -183,39 +165,34 @@ struct Gathered {
     songs: Vec<Arc<LocalSong>>,
 }
 
-fn finish(groups: HashMap<String, Gathered>, album: bool) -> Arc<[Group]> {
-    let mut groups: Vec<Group> = groups
-        .into_iter()
-        .map(|(key, mut group)| {
-            if album {
-                group.songs.sort_by(|a, b| in_album(a, b));
-            }
-            Group {
-                key: key.into(),
-                sort_key: text::sort_key(&group.name),
-                name: group.name,
-                artist: group.artist,
-                page: group.page,
-                added_at: group.songs.iter().map(|s| s.added_at).max().unwrap_or(0),
-                songs: group.songs.into(),
-            }
-        })
-        .collect();
-    sort_groups(&mut groups, GroupOrder::Added);
-    groups.into()
+fn finish(groups: BTreeMap<String, Gathered>, album: bool) -> Arc<[Group]> {
+    let groups = groups.into_iter().map(|(key, mut group)| {
+        if album {
+            group.songs.sort_by(|a, b| in_album(a, b));
+        }
+        Group {
+            key: key.into(),
+            name: group.name,
+            artist: group.artist,
+            page: group.page,
+            added_at: group.songs.iter().map(|s| s.added_at).max().unwrap_or(0),
+            songs: group.songs.into(),
+        }
+    });
+    groups.collect()
 }
 
 fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
-    let mut groups: HashMap<String, Gathered> = HashMap::new();
+    let mut groups: BTreeMap<String, Gathered> = BTreeMap::new();
     let mut only_online = Vec::new();
     for song in songs {
         let tags = &song.tags;
         let name = text::fold(&tags.album);
         if name.is_empty()
             && let Some(online) = song.online.song()
-            && online.album.id.0 > 0
+            && let Some(id) = online.album.id
         {
-            only_online.push((song, online));
+            only_online.push((song, online, id));
             continue;
         }
         // Many albums have the same name. Whose it is tells them apart, or else
@@ -236,12 +213,9 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             },
             ..Gathered::default()
         });
-        if let Some(online) = song.online.song()
-            && group.page.is_none()
-            && online.album.id.0 > 0
-            && !group.name.is_empty()
-        {
-            group.page = Some(Origin::Album(online.album.id));
+        if group.page.is_none() && !group.name.is_empty() {
+            let album = song.online.song().and_then(|online| online.album.id);
+            group.page = album.map(Origin::Album);
         }
         group.songs.push(song.clone());
     }
@@ -249,11 +223,11 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
     let mut pages: HashMap<Origin, String> = (groups.iter())
         .filter_map(|(key, group)| Some((group.page?, key.clone())))
         .collect();
-    for (song, online) in only_online {
-        let page = Origin::Album(online.album.id);
+    for (song, online, id) in only_online {
+        let page = Origin::Album(id);
         let key = pages.entry(page).or_insert_with(|| {
             // No name can begin like this.
-            format!("\n{}", online.album.id.0)
+            format!("\n{id}")
         });
         let group = groups.entry(key.clone()).or_insert_with(|| {
             let names: Vec<_> = online.artists.iter().map(|it| it.name.clone()).collect();
@@ -270,7 +244,7 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
 }
 
 fn artists(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
-    let mut groups: HashMap<String, Gathered> = HashMap::new();
+    let mut groups: BTreeMap<String, Gathered> = BTreeMap::new();
     let nobody: [Arc<str>; 1] = ["".into()];
     for song in songs {
         let online = song.online.song();
@@ -286,14 +260,14 @@ fn artists(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             let key = text::fold(name);
             let online = song.online.song().and_then(|online| {
                 let mut artists = online.artists.iter();
-                artists.find(|artist| artist.id.0 > 0 && text::fold(&artist.name) == key)
+                artists.find_map(|artist| artist.id.filter(|_| text::fold(&artist.name) == key))
             });
             let group = groups.entry(key).or_insert_with(|| Gathered {
                 name: name.clone(),
                 ..Gathered::default()
             });
-            if let Some(artist) = online {
-                group.page.get_or_insert(Origin::Artist(artist.id));
+            if let Some(id) = online {
+                group.page.get_or_insert(Origin::Artist(id));
             }
             // The same name can be there twice.
             if group.songs.last().is_none_or(|last| last.id != song.id) {

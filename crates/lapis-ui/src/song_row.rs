@@ -289,7 +289,7 @@ impl Words {
 }
 
 impl RenderOnce for SongRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = div()
             .relative()
             .w_full()
@@ -326,7 +326,7 @@ impl RenderOnce for SongRow {
             return self.usage.tag(row.into_any_element());
         }
         let menu_id = ElementId::from((self.id.clone(), "context"));
-        let held = floating::is_open(&menu_id, cx);
+        let held = floating::is_open(&menu_id, window, cx);
         let rank = self.rank.map(|rank| place(rank, cx));
         let theme = cx.theme();
         let hover = theme.hover;

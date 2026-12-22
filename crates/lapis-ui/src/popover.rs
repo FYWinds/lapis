@@ -80,14 +80,14 @@ impl Popover {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = floating::is_open(&self.id, cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = floating::is_open(&self.id, window, cx);
         let radius = self.radius.unwrap_or(cx.theme().radius_lg);
         let opens = Opens::Panel {
             build: self.content,
             radius,
         };
-        let trigger = floating::opening(self.id, self.side, self.trigger, opens, cx);
+        let trigger = floating::opening(self.id, self.side, self.trigger, opens, window, cx);
         self.usage.props(|| format!("open={open}")).tag(trigger)
     }
 }

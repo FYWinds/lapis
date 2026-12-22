@@ -21,9 +21,10 @@ use super::{
 };
 use crate::{
     artwork,
+    controls::volume_slider,
     now::{self, Now},
-    now_bar,
     services::services,
+    transport::{self, Back, Buttons, VOLUME_STEP},
 };
 
 const WIDTH: f32 = 296.;
@@ -35,8 +36,6 @@ const LINE: f32 = 9.;
 const ROW: f32 = 32.;
 /// Between the menu and the taskbar, besides the frame the system adds.
 const GAP: f32 = 6.;
-/// A turn of the wheel, or an arrow.
-const STEP: i16 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
@@ -168,38 +167,22 @@ impl TrayMenu {
                 services.artwork.clone(),
             )
         };
-        let level = f32::from(settings.read(cx).remembered.volume);
-        let volume = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(level));
+        let (volume, volume_watching) = volume_slider(window, cx);
         let mut watching = vec![
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
             cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             mini::observe(cx),
-            cx.observe_in(&settings, window, |this, settings, window, cx| {
-                let level = f32::from(settings.read(cx).remembered.volume);
-                this.volume.update(cx, |state, cx| {
-                    if state.value().end().round() != level {
-                        state.set_value(level, window, cx);
-                    }
-                });
+            cx.observe_in(&settings, window, |_, _, window, cx| {
                 let size = size(px(WIDTH), px(height(cx)));
                 if window.viewport_size() != size {
                     fit(size, window, cx);
                 }
                 cx.notify();
             }),
-            cx.observe(&volume, |_, volume, cx| {
-                let level = volume.read(cx).value().end().round() as u8;
-                let preferences = services(cx).engine.preferences();
-                if preferences.get().remembered.volume != level {
-                    preferences.update(|settings| {
-                        settings.remembered.volume = level;
-                        settings.remembered.muted = false;
-                    });
-                }
-            }),
         ];
+        watching.extend(volume_watching);
         watching.push(cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
                 close(window, cx);
@@ -219,7 +202,7 @@ impl TrayMenu {
         let preferences = services(cx).engine.preferences();
         match item {
             Item::Lyrics => {
-                now_bar::toggle_desktop_lyrics(cx);
+                transport::toggle_desktop_lyrics(cx);
                 return;
             }
             Item::Lock => {
@@ -258,8 +241,8 @@ impl TrayMenu {
                 self.selected =
                     Some(items[at.map_or(last, |at| at.checked_sub(1).unwrap_or(last))]);
             }
-            "left" => now_bar::turn_volume(-STEP, cx),
-            "right" => now_bar::turn_volume(STEP, cx),
+            "left" => transport::turn_volume(-VOLUME_STEP, cx),
+            "right" => transport::turn_volume(VOLUME_STEP, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -338,26 +321,23 @@ impl TrayMenu {
     fn transport(&self, cx: &App) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let playback = services(cx).playback.read(cx);
-        let queue = &playback.snapshot().queue;
-        let idle = playback.track().is_none();
-        let now = Now::get(cx);
-        let is_episode = now.as_ref().is_some_and(Now::is_episode);
-        let is_roaming = queue.is_roaming();
+        let buttons = Buttons::get(cx);
+        let idle = !buttons.is_there;
         let mode = playback.mode();
         let button = |id: &'static str, icon: IconName| BarButton::new(id, icon).size(px(36.));
         let skip = |id: &'static str, icon: IconName| {
             button(id, icon).icon_size(px(20.)).color(theme.text)
         };
-        let first = if is_episode {
+        let first = if buttons.is_episode() {
             let speed = services(cx).settings.read(cx).remembered.podcast_speed;
             BarButton::text("tray-speed", now::speed_name(speed))
                 .size(px(36.))
                 .act(|_, cx| {
-                    now_bar::next_speed(cx);
+                    transport::next_speed(cx);
                     None
                 })
-        } else if is_roaming {
-            let repeats = queue.roam().repeats();
+        } else if buttons.back == Back::Dislike {
+            let repeats = playback.snapshot().queue.roam().repeats();
             button("tray-mode", IconName::RepeatOne)
                 .on(repeats)
                 .act(move |_, cx| {
@@ -374,28 +354,23 @@ impl TrayMenu {
                     None
                 })
         };
-        let back = match (is_episode, is_roaming) {
-            (true, _) => BarButton::text("tray-back", "−15")
+        let back = match buttons.back {
+            Back::Leap => BarButton::text("tray-back", "−15")
                 .size(px(36.))
                 .color(theme.text),
-            (_, true) => button("tray-back", IconName::ThumbsDown),
-            _ => skip("tray-back", IconName::SkipBackFilled),
+            Back::Dislike => button("tray-back", IconName::ThumbsDown),
+            Back::Previous => skip("tray-back", IconName::SkipBackFilled),
         };
-        let on = if is_episode {
+        let on = if buttons.is_episode() {
             BarButton::text("tray-on", "+15")
                 .size(px(36.))
                 .color(theme.text)
         } else {
             skip("tray-on", IconName::SkipForwardFilled)
         };
-        let playing = playback.is_playing();
-        let icon = if playing {
-            IconName::PauseFilled
-        } else {
-            IconName::PlayFilled
-        };
+        let (icon, _) = buttons.play_face();
         let (rest, hover) = (theme.ink(0.1), theme.ink(0.16));
-        let shows_queue = !(idle || is_roaming || is_episode);
+        let shows_queue = !idle && buttons.back == Back::Previous;
         div()
             .h(px(TRANSPORT))
             .px(px(6.))
@@ -404,7 +379,7 @@ impl TrayMenu {
             .justify_between()
             .child(first)
             .child(back.disabled(idle).act(|_, cx| {
-                super::press(1, cx);
+                transport::back(cx);
                 None
             }))
             .child(
@@ -421,17 +396,14 @@ impl TrayMenu {
                         button
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
-                            .on_click(|_, _, cx| super::press(2, cx))
+                            .on_click(|_, _, cx| services(cx).playback.read(cx).toggle(cx))
                     })
                     .child(Icon::new(icon).size(px(18.)).color(theme.text)),
             )
-            .child(
-                on.disabled(idle || (is_roaming && queue.roam().is_waiting()))
-                    .act(|_, cx| {
-                        super::press(3, cx);
-                        None
-                    }),
-            )
+            .child(on.disabled(!buttons.can_go_on()).act(|_, cx| {
+                transport::on(cx);
+                None
+            }))
             .child(div().size(px(36.)).when(shows_queue, |place| {
                 place.child(button("tray-queue", IconName::ListMusic).act(|window, cx| {
                     mini::open(MiniView::Queue, cx);
@@ -465,7 +437,8 @@ impl TrayMenu {
                     ScrollDelta::Pixels(pixels) => pixels.y.as_f32(),
                 };
                 if up != 0. {
-                    now_bar::turn_volume(if up > 0. { STEP } else { -STEP }, cx);
+                    let step = if up > 0. { VOLUME_STEP } else { -VOLUME_STEP };
+                    transport::turn_volume(step, cx);
                 }
             })
             .child(

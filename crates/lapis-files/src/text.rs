@@ -1,10 +1,8 @@
 //! Text as Windows and old files have it.
 
 use windows_sys::Win32::Globalization::{
-    GetACP, IsDBCSLeadByteEx, LCMAP_SORTKEY, LCMapStringEx, MB_ERR_INVALID_CHARS,
-    MultiByteToWideChar, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+    GetACP, IsDBCSLeadByteEx, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
 };
-use windows_sys::w;
 
 const UTF_8: u32 = 65001;
 
@@ -134,37 +132,6 @@ fn from_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
     String::from_utf16(&wide[..count]).ok()
 }
 
-/// Bytes that sort like the text does for a reader: Chinese by its sound,
-/// numbers by their value, whatever the case.
-pub fn sort_key(text: &str) -> Box<[u8]> {
-    let wide: Vec<u16> = text.encode_utf16().collect();
-    let Some(length) = i32::try_from(wide.len()).ok().filter(|length| *length > 0) else {
-        return Box::default();
-    };
-    let map = |to: *mut u16, room: i32| {
-        // SAFETY: the lengths are those of the buffers. A sort key is made of
-        // bytes, and its room is counted in them.
-        unsafe {
-            LCMapStringEx(
-                w!("zh-CN"),
-                LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS,
-                wide.as_ptr(),
-                length,
-                to,
-                room,
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-            )
-        }
-    };
-    let room = map(std::ptr::null_mut(), 0);
-    let mut key = vec![0_u8; usize::try_from(room).unwrap_or(0)];
-    let count = map(key.as_mut_ptr().cast(), room);
-    key.truncate(usize::try_from(count).unwrap_or(0));
-    key.into()
-}
-
 /// The same for texts that differ only in case.
 pub fn fold(text: &str) -> String {
     text.to_lowercase()
@@ -216,15 +183,5 @@ mod tests {
         assert!(decode_unmarked(&long, GBK).ends_with("测试\u{FFFD}测"));
         // This is no Chinese at all.
         assert_eq!(decode_unmarked(b"caf\xE9, \xFCber", GBK), "café, über");
-    }
-
-    #[test]
-    fn chinese_sorts_by_sound_and_numbers_by_value() {
-        // Sounds: bei, qi, xiang.
-        let mut words = ["香", "Track 10", "track 9", "七", "北"];
-        words.sort_by_key(|word| sort_key(word));
-        assert_eq!(words, ["track 9", "Track 10", "北", "七", "香"]);
-        assert_eq!(sort_key("ABC"), sort_key("abc"));
-        assert!(sort_key("").is_empty());
     }
 }

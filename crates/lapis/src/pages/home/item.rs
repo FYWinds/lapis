@@ -6,8 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, SharedString};
 use lapis_model::{
-    ArtistRef, Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song,
-    Track,
+    Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song, Track,
 };
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
@@ -19,7 +18,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
 use crate::things::{self, Kind, Thing};
-use crate::{account, days, episodes, navigator, roaming, song_marks, words};
+use crate::{account, artwork, days, episodes, navigator, roaming, song_marks, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -148,16 +147,6 @@ fn person(text: LinkText, user: &lapis_model::UserRef) -> LinkText {
     })
 }
 
-fn artists(text: LinkText, artists: &[ArtistRef]) -> LinkText {
-    artists.iter().enumerate().fold(text, |text, (at, artist)| {
-        let text = if at > 0 { text.text(" / ") } else { text };
-        let id = artist.id;
-        text.link(artist.name.clone(), move |_, cx| {
-            navigator::go(Route::Artist(id), cx);
-        })
-    })
-}
-
 /// `near` is whether it is looked at soon, so that all of it is asked for.
 pub fn item(
     slot: Slot,
@@ -184,7 +173,10 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         .iter()
         .find(|daily| daily.song.album.artwork != Artwork::None);
     let first = first.unwrap_or(&songs[0]);
-    let (artwork, seed) = (first.song.album.artwork.clone(), first.song.album.id.0);
+    let (artwork, seed) = (
+        first.song.album.artwork.clone(),
+        artwork::seed(&first.song.album),
+    );
     let day = days::day();
     let source = Source {
         origin: Origin::Daily,
@@ -246,7 +238,7 @@ fn roam(cx: &App) -> Item {
             .as_ref()
             .map(|song| song.album.artwork.clone())
             .unwrap_or_default(),
-        seed: song.as_ref().map_or(3, |song| song.album.id.0),
+        seed: song.as_ref().map_or(3, |song| artwork::seed(&song.album)),
         lines: Rc::new([]),
         now: song,
         label: if begun {
@@ -270,7 +262,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let mut kind = "新专辑".to_owned();
-    let mut about = artists(LinkText::new("about"), &album.artists);
+    let mut about = song_marks::credits(LinkText::new("about"), &album.artists);
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
         let what = whole
@@ -547,7 +539,7 @@ fn downloads(cx: &App) -> Option<Item> {
             total(songs.iter().map(|song| &**song)),
         ]),
         artwork: first.album.artwork.clone(),
-        seed: first.album.id.0,
+        seed: artwork::seed(&first.album),
         lines: songs.iter().take(12).map(|song| song_line(song)).collect(),
         now: None,
         label: "播放",

@@ -31,12 +31,11 @@ use crate::episodes::{self, Group};
 use crate::introduction::Introduction;
 use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::now_bar::{LEAP, leap};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::next_words;
 use crate::things::{self, Thing};
-use crate::{artwork, login, navigator, network, now};
+use crate::{artwork, login, navigator, network, now, transport};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
@@ -468,7 +467,7 @@ impl EpisodePage {
             .tooltip(tip)
             .disabled(is_playing(self.id, cx).is_none())
             .act(move |_, cx| {
-                leap(LEAP, back, cx);
+                transport::leap(back, cx);
                 None
             })
     }

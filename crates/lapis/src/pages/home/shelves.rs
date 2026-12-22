@@ -14,7 +14,7 @@ use gpui::{
     radians, relative, with_effect,
 };
 use lapis_model::{
-    ArtistRef, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
+    ArtistId, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
     PlaylistSummary, Scene, Song, Track,
 };
 use lapis_player::queue::Source;
@@ -304,14 +304,15 @@ impl Shelves {
         often.take(6).collect()
     }
 
-    fn artists(&self, cx: &App) -> Vec<ArtistRef> {
-        let mut artists: Vec<ArtistRef> = Vec::new();
+    /// Who made those, as far as they have a page.
+    fn artists(&self, cx: &App) -> Vec<(ArtistId, Arc<str>)> {
+        let mut artists: Vec<(ArtistId, Arc<str>)> = Vec::new();
         for song in self.seeds(cx) {
-            let Some(artist) = song.artists.first() else {
-                continue;
-            };
-            if artist.id.0 != 0 && artists.iter().all(|other| other.id != artist.id) {
-                artists.push(artist.clone());
+            if let Some(artist) = song.artists.first()
+                && let Some(id) = artist.id
+                && artists.iter().all(|(other, _)| *other != id)
+            {
+                artists.push((id, artist.name.clone()));
             }
         }
         artists
@@ -583,7 +584,7 @@ impl Shelves {
             let art = match &song {
                 Some(song) => {
                     let artwork = &song.album.artwork;
-                    artwork::cover(artwork, song.album.id.0, side, window, cx)
+                    artwork::cover(artwork, artwork::seed(&song.album), side, window, cx)
                 }
                 None => CoverArt::Loading,
             };
@@ -698,10 +699,11 @@ impl Shelves {
         section: Section,
         shelf: HomeShelf,
         is_there: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Section {
         let menu_id = ElementId::from((ElementId::from(id(shelf)), "menu"));
-        let is_open = menu_is_open(&menu_id, cx);
+        let is_open = menu_is_open(&menu_id, window, cx);
         let shown = shown(cx);
         let at = shown.iter().position(|it| *it == shelf);
         let (first, last) = (at == Some(0), at.is_none_or(|at| at + 1 == shown.len()));
@@ -811,7 +813,7 @@ impl Shelves {
         let section = chips
             .into_iter()
             .fold(section, |section, chip| section.beside_heading(chip));
-        let section = self.tools(section, shelf, is_there, cx);
+        let section = self.tools(section, shelf, is_there, window, cx);
         Some(match more {
             Some(route) => section.more("查看全部", move |_, cx| navigator::go(route, cx)),
             None => section,
@@ -1036,9 +1038,9 @@ impl Shelves {
                 row.none()
             };
         }
-        let seed = &seeds[self.turn(HomeShelf::SimilarArtists) % seeds.len()];
-        let id = seed.id;
-        let row = row.title(format!("喜欢{}的人也在听", spaced(&seed.name)));
+        let (id, name) = &seeds[self.turn(HomeShelf::SimilarArtists) % seeds.len()];
+        let id = *id;
+        let row = row.title(format!("喜欢{}的人也在听", spaced(name)));
         let asked = (self.data).update(cx, |data, cx| data.similar_artists(id, cx));
         let (artists, row, came) = answered(&asked, row, cx);
         let Some(artists) = artists else { return row };
@@ -1059,7 +1061,7 @@ impl Shelves {
         let songs = self.seeds(cx);
         let song = songs
             .iter()
-            .find(|song| song.artists.iter().any(|it| it.id == id));
+            .find(|song| song.artists.iter().any(|it| it.id == Some(id)));
         let row = match song {
             Some(song) => {
                 let artwork = &song.album.artwork;
@@ -1223,9 +1225,10 @@ impl Shelves {
             .into_any_element();
         let mut albums: Vec<(Thing, String)> = Vec::new();
         for song in item::downloaded(cx) {
-            let id = song.album.id;
-            let kind = Kind::Album(id);
-            if id.0 != 0 && albums.iter().all(|(album, _)| album.kind != kind) {
+            let Some(kind) = song.album.id.map(Kind::Album) else {
+                continue;
+            };
+            if albums.iter().all(|(album, _)| album.kind != kind) {
                 let album = Thing {
                     kind,
                     title: song.album.name.clone(),
@@ -1375,14 +1378,13 @@ fn seeded(cover: AnyElement, songs: Shelf) -> Div {
 fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> AnyElement {
     let artwork = &song.album.artwork;
     let side = px(SEED);
-    let cover = artwork::cover(artwork, song.album.id.0, side, window, cx);
+    let cover = artwork::cover(artwork, artwork::seed(&song.album), side, window, cx);
     let playback = services(cx).playback.read(cx);
     let track = Track::Song(song.id);
     let is_current = playback.track() == Some(track);
     let playing = is_current && playback.is_playing();
     let group = Group::new([song.clone()], set_source(&song.title));
     let (played, menu) = (group.clone(), group);
-    let album = song.album.id;
     let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
     let play = div()
         .absolute()
@@ -1401,8 +1403,10 @@ fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> AnyElement 
         .id("seed")
         .group("seed")
         .relative()
-        .cursor_pointer()
-        .on_click(move |_, _, cx| navigator::go(Route::Album(album), cx))
+        .when_some(song.album.id, |card, album| {
+            card.cursor_pointer()
+                .on_click(move |_, _, cx| navigator::go(Route::Album(album), cx))
+        })
         .child(Cover::new(cover, side).radius(cx.theme().radius_lg))
         .child(play);
     let card = tipped("seed-tip", names.join(" / "), card);

@@ -109,6 +109,7 @@ fn setback(setback: &Setback) -> Toast {
         }
         SetbackKind::Roam => "没能开始漫游",
         SetbackKind::Dislike => "没能告诉服务器你不喜欢这首歌",
+        SetbackKind::UndoDislike => "没能撤销",
     };
     Toast::new(title)
         .description(if setback.error.kind == ErrorKind::NotFound {
@@ -448,6 +449,11 @@ impl Playback {
 
     pub fn track(&self) -> Option<Track> {
         self.snapshot.queue.current().map(|entry| entry.track)
+    }
+
+    /// Whether an episode of a podcast plays, also before its details are there.
+    pub fn is_episode(&self) -> bool {
+        matches!(self.track(), Some(Track::Episode(_)))
     }
 
     /// What the button for the modes shows: also one that is still to come.

@@ -555,6 +555,7 @@ impl Queue {
                 track,
                 alg: None,
                 source: Some(source.clone()),
+                disliked: false,
             });
             self.roam.add(songs.collect());
             return Step::Stay;
@@ -916,6 +917,7 @@ impl Queue {
                         track,
                         alg: pick.alg,
                         source: None,
+                        disliked: false,
                     });
                 }
             }
@@ -955,11 +957,13 @@ impl Queue {
         self.advance(false).unwrap_or(Step::Stay)
     }
 
-    /// Goes back to the song disliked last, if it is not too long ago.
-    pub fn undo_dislike(&mut self) -> Step {
-        match self.roam.undo_dislike() {
-            Some(track) if self.roaming => {
+    /// Lets a disliked song come up again, and goes back to it if roaming still
+    /// plays and has it.
+    pub fn undo_dislike(&mut self, track: Track) -> Step {
+        match self.roam.undo_dislike(track) {
+            Some(at) if self.roaming => {
                 self.line.current = None;
+                self.roam.go_back(at);
                 Step::Play(track)
             }
             _ => Step::Stay,

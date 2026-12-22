@@ -126,10 +126,7 @@ impl Core {
             DislikeAbout::Artist => picked.get(&song.song),
             DislikeAbout::Song => None,
         };
-        // Zero is nobody in particular.
-        let by = |artist: ArtistId, song: &Song| {
-            artist.0 != 0 && song.artists.iter().any(|other| other.id == artist)
-        };
+        let by = |id: ArtistId, song: &Song| song.artists.iter().any(|it| it.id == Some(id));
         let goes = |track| {
             let Track::Song(other) = track else {
                 return false;
@@ -137,7 +134,8 @@ impl Core {
             let (Some(disliked), Some(other)) = (disliked, picked.get(&other)) else {
                 return false;
             };
-            disliked.artists.iter().any(|artist| by(artist.id, other))
+            let mut named = disliked.artists.iter().filter_map(|artist| artist.id);
+            named.any(|id| by(id, other))
         };
         let step = Arc::make_mut(&mut self.queue).dislike(now, goes);
         if step == Step::Stay {
@@ -153,49 +151,44 @@ impl Core {
             }
             core.skipped(song, listened);
         };
-        let disliked = Disliked {
+        let telling = self.spawn(work, done);
+        self.disliked.push(Disliked {
             song: song_id,
             reason,
-            telling: self.spawn(work, done),
-        };
-        if let Some(old) = self.disliked.replace(disliked) {
-            old.telling.detach();
-        }
+            telling,
+        });
         self.obey(step, true);
         self.plan();
         true
     }
 
-    pub fn undo_dislike(&mut self) {
-        let step = self.queue().undo_dislike();
-        if step == Step::Stay {
-            return;
+    pub fn undo_dislike(&mut self, song: SongId) -> bool {
+        let Some(at) = self.disliked.iter().position(|it| it.song == song) else {
+            return false;
+        };
+        let Disliked {
+            reason, telling, ..
+        } = self.disliked.remove(at);
+        if reason.undoable {
+            let backend = self.fetcher.backend.clone();
+            let work = async move {
+                // There is nothing to take back before.
+                telling.await;
+                backend.undo_dislike(song, reason).await
+            };
+            let done = |core: &mut Self, answer| {
+                if let Err(error) = answer {
+                    core.set_back(SetbackKind::UndoDislike, error);
+                }
+            };
+            self.spawn(work, done).detach();
+        } else {
+            telling.detach();
         }
-        if let Some(disliked) = self.disliked.take() {
-            let Disliked {
-                song,
-                reason,
-                telling,
-            } = disliked;
-            if reason.undoable {
-                let backend = self.fetcher.backend.clone();
-                let work = async move {
-                    // There is nothing to take back before.
-                    telling.await;
-                    backend.undo_dislike(song, reason).await
-                };
-                let done = |core: &mut Self, answer| {
-                    if let Err(error) = answer {
-                        core.set_back(SetbackKind::Dislike, error);
-                    }
-                };
-                self.spawn(work, done).detach();
-            } else {
-                telling.detach();
-            }
-        }
+        let step = self.queue().undo_dislike(Track::Song(song));
         self.obey(step, true);
         self.plan();
+        step != Step::Stay
     }
 
     pub fn picked_song(&self, song: SongId) -> Option<Song> {

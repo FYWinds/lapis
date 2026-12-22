@@ -49,13 +49,15 @@ pub enum Artwork {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtistRef {
-    pub id: ArtistId,
+    /// Missing for a name the catalogue does not know.
+    pub id: Option<ArtistId>,
     pub name: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlbumRef {
-    pub id: AlbumId,
+    /// Missing when a song has no album in the catalogue.
+    pub id: Option<AlbumId>,
     pub name: Arc<str>,
     pub artwork: Artwork,
 }
@@ -103,7 +105,7 @@ impl Song {
     /// the catalogue. Its lyrics come from
     /// [`Cloud::cloud_lyrics`](crate::Cloud::cloud_lyrics).
     pub fn is_only_in_cloud(&self) -> bool {
-        self.in_cloud && self.album.id.0 == 0
+        self.in_cloud && self.album.id.is_none()
     }
 }
 

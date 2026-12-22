@@ -654,7 +654,7 @@ impl Today {
                 cx,
             );
             let picture = &song.album.artwork;
-            let cover = artwork::cover(picture, song.album.id.0, px(side), window, cx);
+            let cover = artwork::cover(picture, artwork::seed(&song.album), px(side), window, cx);
             let theme = cx.theme();
             let radius = theme.radius_lg;
             let caption = (at < 0.25 && at > -0.25).then(|| {
