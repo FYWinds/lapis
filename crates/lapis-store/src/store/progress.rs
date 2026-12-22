@@ -101,8 +101,7 @@ impl Profile {
         self.put_episodes((position >= EpisodeProgress::BEGUN).then_some(progress))
     }
 
-    /// Puts an episode back to how it was, after [`Self::finish_episode`] or
-    /// [`Self::forget_episode`].
+    /// Puts an episode back to how it was, after [`Self::forget_episode`].
     pub fn restore_episode(&self, progress: EpisodeProgress) -> Reply<()> {
         self.put_episodes(Some(progress))
     }
@@ -121,17 +120,6 @@ impl Profile {
                         progress.at,
                     ])?;
             }
-            Ok(())
-        })
-    }
-
-    /// The user has heard enough of an episode that was begun.
-    pub fn finish_episode(&self, episode: EpisodeId) -> Reply<()> {
-        self.run(move |file, owner| {
-            file.execute(
-                "UPDATE episodes SET finished = 1 WHERE owner = ? AND episode = ?",
-                [owner, episode.0 as i64],
-            )?;
             Ok(())
         })
     }
