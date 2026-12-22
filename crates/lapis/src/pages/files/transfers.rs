@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -24,8 +24,7 @@ use lapis_ui::{
 };
 
 use super::shelf::guess_size;
-use super::{choose_paths, disk_of, more_line, name_of, rows, shown, tile};
-use crate::outside::{Wanted, open_folder};
+use super::{disk_of, download_folder, more_line, name_of, rows, tile};
 use crate::services::services;
 use crate::song_marks::names;
 use crate::{artwork, login};
@@ -827,46 +826,15 @@ impl Render for Transfers {
 
 pub struct DownloadCarrier;
 
-/// Asks for another folder for the downloads, and tells what became of it.
+/// Has the user choose another folder for the downloads.
 pub fn choose_folder(cx: &mut App) {
-    choose_paths(Wanted::Folder, "选择文件夹", cx, |paths, cx| {
-        if let Some(path) = paths.into_iter().next() {
-            cx.spawn(async move |cx| use_folder(path, cx).await)
-                .detach();
+    let chosen = download_folder::choose(cx);
+    cx.spawn(async move |cx| {
+        if let Err(why) = chosen.await {
+            cx.update(|cx| toast(cx, rows::failed_toast("不能下载到这里", why)));
         }
-    });
-}
-
-async fn use_folder(path: PathBuf, cx: &mut gpui::AsyncApp) {
-    let checked = lapis_files::check_folder(&path).await;
-    cx.update(|cx| {
-        if let Err(failure) = checked {
-            let why = folder_trouble(failure.kind, &path);
-            return toast(cx, rows::failed_toast("不能下载到这里", why));
-        }
-        let engine = services(cx).engine.clone();
-        let new = path.clone();
-        (engine.preferences()).update(move |settings| settings.downloads.folder = Some(new));
-        // Whatever failed because of the old one can go on.
-        engine.downloads().retry_all();
-        let said = Toast::new(format!("以后下载到 {}", shown(&path)));
-        let said = said.icon(IconName::Folder);
-        toast(
-            cx,
-            said.action("打开", move |_, cx| open_folder(path.clone(), cx)),
-        );
-    });
-}
-
-/// What is wrong with a folder, in words.
-fn folder_trouble(kind: FailureKind, folder: &Path) -> String {
-    match kind {
-        FailureKind::DiskFull => format!("{}空间不够", disk_of(folder)),
-        FailureKind::NoPermission => "没有权限写入这个文件夹".to_owned(),
-        FailureKind::NoFolder => "找不到这个文件夹，磁盘可能没有连接".to_owned(),
-        FailureKind::InUse => "文件正被别的程序占用".to_owned(),
-        _ => "这个磁盘写不进去".to_owned(),
-    }
+    })
+    .detach();
 }
 
 /// Why a download did not work, in words.

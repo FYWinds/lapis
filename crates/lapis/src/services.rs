@@ -32,6 +32,7 @@ use crate::{
     navigator,
     network::Network,
     onboarding,
+    pages::files::download_folder,
     playback::Playback,
     settings,
     songs::Songs,
@@ -145,6 +146,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     follow_account(&engine, happened, cx);
     desktop::autostart::start(cx);
     updates::start(cx);
+    download_folder::follow_moves(cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
             cx.update(|cx| toast(cx, words(notice)));

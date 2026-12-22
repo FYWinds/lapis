@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use lapis_files::{
     Downloaded, DownloadsState, FileState, FolderId, Format, Item, LibraryState, LocalSong,
-    MoveState,
 };
 use lapis_model::{Block, Catalog, ErrorKind, FileId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
@@ -463,16 +462,6 @@ impl Shelf {
         if !Arc::ptr_eq(before.files(), self.downloads.files()) {
             self.list_downloads();
             cx.emit(Renewed::Downloads);
-        }
-        let is_moved = |state: &DownloadsState| {
-            let moving = state.moving.as_ref();
-            moving.is_some_and(|it| it.state == MoveState::Done && it.failed.is_empty())
-        };
-        if is_moved(&self.downloads) && !is_moved(&before) {
-            let moved = self.downloads.moving.as_ref().map_or(0, |it| it.moved);
-            services(cx).engine.downloads().cancel_move();
-            let said = Toast::new(format!("{} 个文件搬过来了", thousands(moved)));
-            toast(cx, said.icon(IconName::Check));
         }
         cx.notify();
     }

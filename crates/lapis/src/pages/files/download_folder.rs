@@ -1,0 +1,197 @@
+//! Another folder for the downloads, and the files that go there from the one
+//! before.
+
+use std::path::PathBuf;
+
+use gpui::{App, SharedString, Task};
+use lapis_files::{DownloadId, Failure, FailureKind, MoveState, check_folder};
+use lapis_ui::format::thousands;
+use lapis_ui::{IconName, Toast, toast};
+
+use super::{dialogs, shown};
+use crate::outside::{self, Wanted};
+use crate::services::services;
+use crate::settings;
+
+/// A folder the user has chosen, while they are asked about the files.
+#[derive(Clone)]
+pub struct Choice {
+    pub folder: PathBuf,
+    /// The files that are somewhere else now.
+    pub files: Vec<DownloadId>,
+    pub takes_along: bool,
+}
+
+/// Has the user choose, and says why it cannot be that one.
+pub fn choose(cx: &App) -> Task<Result<(), SharedString>> {
+    let chosen = outside::choose(Wanted::Folder, "用这个文件夹", cx);
+    cx.spawn(async move |cx| {
+        let Some(folder) = chosen.await.pop() else {
+            return Ok(());
+        };
+        let refused = |why: &str| Err(format!("{}：{why}", shown(&folder)).into());
+        if folder.parent().is_none() {
+            return refused("不能直接放在盘的最外层，在里面选一个文件夹");
+        }
+        if let Err(failure) = check_folder(folder.clone()).await {
+            log::warn!("a folder is no good for downloads: {}", failure.detail);
+            return refused(trouble(&failure));
+        }
+        cx.update(|cx| take(folder, cx));
+        Ok(())
+    })
+}
+
+fn take(folder: PathBuf, cx: &mut App) {
+    let engine = &services(cx).engine;
+    if folder == engine.download_folder() {
+        return;
+    }
+    let files = engine.downloads().state().outside(&folder);
+    if files.is_empty() {
+        return go(folder, files, cx);
+    }
+    let choice = Choice {
+        folder,
+        files,
+        takes_along: true,
+    };
+    dialogs::take_along(choice, cx);
+}
+
+/// Downloads go into `folder` from now on, and these files as well.
+pub fn go(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
+    let before = services(cx).engine.download_folder();
+    let place = shown(&folder);
+    let said = match files.len() {
+        0 => format!("以后下载到 {place}"),
+        count => format!("正在把 {} 首搬到 {place}", thousands(count)),
+    };
+    switch(folder, files.clone(), cx);
+    let said = Toast::new(said).icon(IconName::Folder);
+    let said = said.action("撤销", move |_, cx| {
+        switch(before.clone(), files.clone(), cx);
+    });
+    toast(cx, said);
+}
+
+fn switch(folder: PathBuf, files: Vec<DownloadId>, cx: &App) {
+    let engine = &services(cx).engine;
+    let chosen = (folder != engine.usual_download_folder()).then(|| folder.clone());
+    settings::change(cx, |settings| settings.downloads.folder = chosen);
+    let mut watch = engine.downloads().watch();
+    cx.spawn(async move |cx| {
+        loop {
+            let is_over = cx.update(|cx| {
+                let engine = &services(cx).engine;
+                // Yet another one was chosen meanwhile.
+                if engine.download_folder() != folder {
+                    return true;
+                }
+                // What is asked for now goes to where downloads go now.
+                let downloads = engine.downloads();
+                let is_there = downloads.state().folder == folder;
+                if is_there {
+                    downloads.retry_all();
+                    if !files.is_empty() {
+                        downloads.move_files(files.clone());
+                    }
+                }
+                is_there
+            });
+            if is_over || !watch.changed().await {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Says when all files are where they were to go. When some could not, that
+/// stays for the pages to show.
+pub fn follow_moves(cx: &App) {
+    let mut watch = services(cx).engine.downloads().watch();
+    cx.spawn(async move |cx| {
+        while watch.changed().await {
+            cx.update(|cx| {
+                let downloads = services(cx).engine.downloads();
+                let Some(moving) = downloads.state().moving.clone() else {
+                    return;
+                };
+                if moving.state != MoveState::Done || !moving.failed.is_empty() {
+                    return;
+                }
+                downloads.cancel_move();
+                if moving.moved > 0 {
+                    let said = Toast::new(format!("搬好了 {} 首", thousands(moving.moved)));
+                    toast(cx, said.icon(IconName::CircleCheck));
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// What is wrong with the folder, or with a file on its way there.
+pub fn trouble(failure: &Failure) -> &'static str {
+    match failure.kind {
+        FailureKind::NoFolder => "找不到这个文件夹，它所在的盘可能没有连接",
+        FailureKind::NoPermission => "这里不让写入",
+        FailureKind::DiskFull => "盘上的空间不够",
+        FailureKind::InUse => "正被别的程序打开着，关掉它再试",
+        FailureKind::Damaged => "搬过去的和原来的对不上",
+        _ => "这个盘读写时出了问题",
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_files::Item;
+    use lapis_model::{Quality, SongId};
+
+    use super::*;
+    use crate::{fixtures, made_up};
+
+    #[gpui::test]
+    fn files_go_along_and_back_to_where_they_usually_are(cx: &mut TestAppContext) {
+        let dir = made_up::start(cx);
+        let songs = fixtures::picks(SongId(100_321), 1).songs;
+        let items = songs.into_iter().map(Item::Song).collect();
+        let usual = cx.update(|cx| {
+            let engine = &services(cx).engine;
+            // It goes on when nobody waits.
+            drop(engine.downloads().add(items, Quality::Standard));
+            engine.download_folder()
+        });
+        made_up::until(cx, "a file", |cx| {
+            let state = services(cx).engine.downloads().state();
+            !state.files().is_empty()
+        });
+
+        let is_in = |folder: &PathBuf, cx: &App| {
+            let state = services(cx).engine.downloads().state();
+            let is_quiet = state.moving.is_none() && state.elsewhere().is_empty();
+            is_quiet && state.folder == *folder
+        };
+        let other = dir.path().join("other");
+        std::fs::create_dir(&other).expect("there is a place for files");
+        cx.update(|cx| take(other.clone(), cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| is_in(&usual, cx)), "the user is asked first");
+
+        for folder in [other, usual] {
+            let is_usual = cx.update(|cx| {
+                let engine = &services(cx).engine;
+                let files = engine.downloads().state().outside(&folder);
+                let is_usual = folder == engine.usual_download_folder();
+                go(folder.clone(), files, cx);
+                is_usual
+            });
+            made_up::until(cx, "the move", |cx| is_in(&folder, cx));
+            // Then nothing is changed as far as the settings know.
+            let chosen = cx.read(|cx| settings::now(cx).downloads.folder.clone());
+            assert_eq!(chosen.is_none(), is_usual);
+        }
+    }
+}
