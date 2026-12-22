@@ -740,7 +740,7 @@ impl Render for Lines {
             window.request_animation_frame();
         }
         #[cfg(feature = "devtools")]
-        super::dev::count_frame();
+        lapis_devtools::count_frame(window, cx);
 
         let view = cx.entity();
         let text = canvas(
