@@ -14,8 +14,8 @@ use gpui::{
     radians, relative, with_effect,
 };
 use lapis_model::{
-    ArtistRef, Artwork, Chart, Episode, HomeContent, HomeKind, HomeSection, LastRank, Origin,
-    PlaylistSummary, PodcastSummary, Scene, Song, SongId, Track,
+    ArtistRef, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
+    PlaylistSummary, Scene, Song, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::HomeShelf;
@@ -29,7 +29,7 @@ use lapis_ui::{
 
 use super::arrange::Arrange;
 use super::below::{State, part, set_source};
-use super::data::HomeData;
+use super::data::{HomeData, chart_entry, ranked};
 use super::going::{self, Left};
 use super::item;
 use super::spines::Spines;
@@ -40,6 +40,7 @@ use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
 use crate::services::services;
+use crate::song_marks;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Thing};
 use crate::{artwork, cards, days, dialogs, episodes, login};
@@ -266,7 +267,7 @@ impl Shelves {
         *self.turns.entry(shelf).or_default() += 1;
         let kind = match shelf {
             HomeShelf::Playlists => Some(HomeKind::Playlists),
-            HomeShelf::Podcasts => Some(HomeKind::Podcasts),
+            HomeShelf::Podcasts => Some(HomeKind::EpisodePicks),
             // The other two begin with something else the next time.
             HomeShelf::SimilarSongs if self.seeds(cx).len() > 1 => None,
             HomeShelf::SimilarSongs => Some(HomeKind::SimilarSongs),
@@ -603,9 +604,14 @@ impl Shelves {
             )
         });
         self.data.update(cx, |data, cx| data.charts(cx));
-        let groups = self.data.read(cx).groups(cx);
-        let chart = groups.iter().flat_map(|group| &group.charts).next();
-        let top = chart.map(|chart| chart.top.as_slice()).unwrap_or_default();
+        let chart = self.data.read(cx).ordered_charts(cx).into_iter().next();
+        let (top, waits) = match &chart {
+            Some(chart) => self
+                .data
+                .update(cx, |data, cx| data.first_places(chart, cx)),
+            None => (Vec::new(), true),
+        };
+        let chart = chart.as_ref();
         let note = chart
             .zip(top.first())
             .map(|(chart, first)| format!("{}第一名《{}》", chart.title, first.title));
@@ -613,7 +619,11 @@ impl Shelves {
         let covers: Vec<_> = (0..shown)
             .map(|at| match top.get(at) {
                 Some(entry) => artwork::cover(&entry.artwork, entry.song.0, side, window, cx),
-                None => CoverArt::Loading,
+                None if waits => CoverArt::Loading,
+                None => match chart {
+                    Some(chart) => artwork::cover(&chart.artwork, chart.id.0, side, window, cx),
+                    None => CoverArt::Loading,
+                },
             })
             .collect();
         // Each a little smaller behind the one before.
@@ -1117,34 +1127,19 @@ impl Shelves {
         let pending = Shelf::new("podcasts-pending", 4, |_, _, _, cx| talk_loading(cx));
         let pending = pending.shape(CardShape::Row).lift(18.);
         let row = Row::new(pending.into_any_element()).more(Route::Podcasts);
-        let (section, row, came) = self.section(HomeKind::Podcasts, row, cx);
-        let podcasts = match section {
+        let (section, row, came) = self.section(HomeKind::EpisodePicks, row, cx);
+        let episodes = match section {
             Some(HomeSection {
-                content: HomeContent::Podcasts(podcasts),
+                content: HomeContent::Episodes(episodes),
                 ..
-            }) if !podcasts.is_empty() => podcasts,
+            }) if !episodes.is_empty() => episodes,
             Some(_) => return row.none(),
             None => return row,
         };
-        let data = self.data.clone();
+        let episodes: Vec<_> = episodes.into_iter().map(Arc::new).collect();
         let calendar = Calendar::now();
-        let shelf = Shelf::new("podcasts", podcasts.len(), move |at, _, window, cx| {
-            let podcast = &podcasts[at];
-            // Only of those in view.
-            let episodes = data.update(cx, |data, cx| data.episodes(podcast.id, cx));
-            let episodes = episodes.read(cx).load();
-            let latest = episodes.value().and_then(|page| page.items.first());
-            match latest.cloned() {
-                Some(episode) => talk(podcast, Arc::new(episode), &calendar, window, cx),
-                None if episodes.error().is_none() && episodes.value().is_none() => {
-                    talk_loading(cx)
-                }
-                None => {
-                    let about = podcast.description.clone().map(Into::into);
-                    cards::podcast(podcast, about, 0, CardShape::Row, px(300.), window, cx)
-                        .into_any_element()
-                }
-            }
+        let shelf = Shelf::new("podcasts", episodes.len(), move |at, _, window, cx| {
+            talk(&episodes[at], &calendar, window, cx)
         });
         row.ready(shelf.shape(CardShape::Row).lift(18.), came)
     }
@@ -1225,17 +1220,18 @@ impl Shelves {
             .pt(px(12.))
             .child(message)
             .into_any_element();
-        let mut albums: Vec<Thing> = Vec::new();
+        let mut albums: Vec<(Thing, String)> = Vec::new();
         for song in item::downloaded(cx) {
             let id = song.album.id;
             let kind = Kind::Album(id);
-            if id.0 != 0 && albums.iter().all(|album| album.kind != kind) {
-                albums.push(Thing {
+            if id.0 != 0 && albums.iter().all(|(album, _)| album.kind != kind) {
+                let album = Thing {
                     kind,
                     title: song.album.name.clone(),
                     artwork: song.album.artwork.clone(),
                     summary: things::Summary::Unknown,
-                });
+                };
+                albums.push((album, song_marks::names(&song.artists)));
             }
         }
         albums.truncate(12);
@@ -1245,7 +1241,10 @@ impl Shelves {
             let shelf = Shelf::new("kept", count, move |at, width, window, cx| {
                 let albums = albums.iter().skip(at * rows).take(rows);
                 let cards: Vec<_> = albums
-                    .map(|album| cards::of(album.clone(), CardShape::Row, width, window, cx))
+                    .map(|(album, by)| {
+                        let shape = CardShape::Row;
+                        cards::of(album.clone(), shape, width, window, cx).details(by.clone())
+                    })
                     .collect();
                 column(cards, 8.)
             });
@@ -1581,6 +1580,12 @@ fn chart_loading(at: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// The name of a song that is still to come.
+fn line_bar(at: usize) -> Skeleton {
+    let part = 0.42 + 0.11 * (at * 2 % 4) as f32;
+    Skeleton::new().w(relative(part)).h(px(9.)).rounded_full()
+}
+
 /// A chart with its first places, each of which plays.
 fn chart_column(
     chart: &Chart,
@@ -1595,23 +1600,16 @@ fn chart_column(
     let playing = kind.playing(cx);
     // The list of charts has the first three at most.
     let whole = data.update(cx, |data, cx| data.playlist(chart.id, cx));
-    let whole = whole.read(cx).value().cloned();
-    let lines: Vec<(SongId, Arc<str>, String, LastRank)> = match &whole {
-        Some(whole) => {
-            let ranks = whole.entries.iter().map(|entry| entry.last_rank);
-            let songs = whole.songs.iter().take(PLACES).zip(ranks);
-            let songs = songs.map(|(song, last)| {
-                let names: Vec<&str> = song.artists.iter().map(|it| &*it.name).collect();
-                (song.id, song.title.clone(), names.join("/"), last)
-            });
-            songs.collect()
-        }
-        None => (chart.top.iter())
-            .map(|it| {
-                let by = it.artists.to_string();
-                (it.song, it.title.clone(), by, it.last_rank)
-            })
+    let (whole, waits) = {
+        let load = whole.read(cx).load();
+        let waits = load.value().is_none() && load.error().is_none();
+        (load.value().cloned(), waits)
+    };
+    let lines: Vec<ChartEntry> = match &whole {
+        Some(whole) => (ranked(whole).take(PLACES))
+            .map(|(rank, last, song)| chart_entry(rank, last, song))
             .collect(),
+        None => chart.top.clone(),
     };
     let current = services(cx).playback.read(cx).track();
     let theme = cx.theme();
@@ -1645,9 +1643,10 @@ fn chart_column(
         things::menu(&menu, cx)
     });
     let count = lines.len();
-    let rows = lines.into_iter().zip(1_u32..);
-    let rows: Vec<_> = rows
-        .map(|((id, title, by, last), rank)| {
+    let rows: Vec<_> = lines
+        .into_iter()
+        .map(|entry| {
+            let (id, rank) = (entry.song, entry.rank);
             let lit = current == Some(Track::Song(id));
             let (from, of) = (thing.clone(), thing.clone());
             let row = div()
@@ -1691,7 +1690,7 @@ fn chart_column(
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
                                 .when(lit, |it| it.text_color(theme.accent))
-                                .child(SharedString::from(title)),
+                                .child(SharedString::from(entry.title)),
                         )
                         .child(
                             div()
@@ -1701,21 +1700,28 @@ fn chart_column(
                                 .truncate()
                                 .text_size(theme.text_small)
                                 .text_color(theme.text_tertiary)
-                                .child(by),
+                                .child(SharedString::from(entry.artists)),
                         ),
                 )
-                .children(moved(rank, last).map(Moved));
+                .children(moved(rank, entry.last_rank).map(Moved));
             ContextMenu::new(("chart-song", id.0), row, move |_, cx| {
                 things::song_menu(&of, id, cx)
             })
         })
         .collect();
     // It is as high before all of them are there.
-    let missing = (PLACES.saturating_sub(count)) as f32 * 34.;
+    let missing = (count..PLACES).map(|at| {
+        div()
+            .h(px(34.))
+            .pl(px(6.))
+            .flex()
+            .items_center()
+            .when(waits, |row| row.child(line_bar(at)))
+    });
     chart_frame(cx)
         .child(head)
         .children(rows)
-        .child(div().h(px(missing)))
+        .children(missing)
         .into_any_element()
 }
 
@@ -1727,6 +1733,10 @@ fn preview(
     cx: &mut App,
 ) -> AnyElement {
     let whole = data.update(cx, |data, cx| data.playlist(playlist.id, cx));
+    let waits = {
+        let load = whole.read(cx).load();
+        load.value().is_none() && load.error().is_none()
+    };
     let whole = whole.read(cx).value().cloned();
     let songs = whole.iter().flat_map(|whole| whole.songs.iter().take(3));
     let songs: Vec<(Arc<str>, Arc<str>)> = songs
@@ -1740,7 +1750,9 @@ fn preview(
         (None, count) => count.map(|count| count as usize),
     };
     let note = count.map_or_else(String::new, |count| format!("{} 首", thousands(count)));
-    cards::with_songs(Thing::from(playlist), note, songs, window, cx).into_any_element()
+    cards::with_songs(Thing::from(playlist), note, songs, window, cx)
+        .waiting(waits)
+        .into_any_element()
 }
 
 fn talk_frame(cx: &App) -> Div {
@@ -1778,12 +1790,12 @@ fn talk_loading(cx: &App) -> AnyElement {
 
 /// Talk is chosen by what it is about: words first, the picture small.
 fn talk(
-    podcast: &PodcastSummary,
-    episode: Arc<Episode>,
+    episode: &Arc<Episode>,
     calendar: &Calendar,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let podcast = &episode.podcast;
     let artwork = match &podcast.artwork {
         Artwork::None => &episode.artwork,
         artwork => artwork,
@@ -1792,13 +1804,13 @@ fn talk(
     let playing = crate::listened::is_playing(episode.id, cx);
     let (id, of) = (episode.id, podcast.id);
     let source = episodes::source(podcast.id, &podcast.title);
-    let group = episodes::Group::new([episode.clone()], source.clone());
-    let about = podcast.description.clone().unwrap_or_default();
-    let note = format!(
-        "{} · {}",
-        length(episode.duration),
-        calendar.ago(episode.published_at)
-    );
+    let group = episodes::Group::new([episode.clone()], source);
+    let (played, opened) = (group.clone(), episode.clone());
+    let about = episode.description.clone().unwrap_or_default();
+    let mut note = calendar.ago(episode.published_at);
+    if !episode.duration.is_zero() {
+        note = format!("{} · {note}", length(episode.duration));
+    }
     let theme = cx.theme();
     let over = theme.ink(0.07);
     let foot = div()
@@ -1829,22 +1841,16 @@ fn talk(
                 .child(div().truncate().text_color(theme.text_tertiary).child(note)),
         )
         .child(
-            PlayButton::new("talk-play", 34., move |_, _, cx| {
-                if crate::listened::is_playing(id, cx).is_some() {
-                    services(cx).playback.read(cx).toggle(cx);
-                } else {
-                    group.play(0, cx);
-                }
-            })
-            .still()
-            .plain()
-            .playing(playing == Some(true)),
+            PlayButton::new("talk-play", 34., move |_, _, cx| played.toggle(0, cx))
+                .still()
+                .plain()
+                .playing(playing == Some(true)),
         );
     let card = talk_frame(cx)
         .id(("talk", id.0))
         .cursor_pointer()
         .hover(move |style| style.bg(over))
-        .on_click(move |_, _, cx| navigator::go(Route::Episode(id), cx))
+        .on_click(move |_, _, cx| episodes::open(&opened, cx))
         .child(
             div()
                 .text_size(theme.text_section)
@@ -1866,12 +1872,7 @@ fn talk(
                 .child(SharedString::from(about)),
         )
         .child(foot);
-    ContextMenu::new(("talk-menu", id.0), card, move |_, cx| {
-        let group = episodes::Group::new([episode.clone()], source.clone());
-        let start: crate::song_list::Start = Rc::new(move |cx: &mut App| group.play(0, cx));
-        episodes::menu(vec![episode.clone()], source.clone(), start, cx)
-    })
-    .into_any_element()
+    ContextMenu::new(("talk-menu", id.0), card, move |_, cx| group.menu(0, cx)).into_any_element()
 }
 
 impl Render for Shelves {

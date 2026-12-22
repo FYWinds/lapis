@@ -411,7 +411,12 @@ fn row(
     about.extend(episodes::time(episode));
     about.extend(parts::first_line(episode).map(str::to_owned));
     let line = episodes::line(episode, about);
-    let cover = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+    let cover = episodes::art(
+        episodes::picture(episode),
+        EpisodeRow::cover_size(),
+        window,
+        cx,
+    );
     let row = group.bare_row(at, window, cx).cover(cover).line(line);
     let left = (!is_narrow).then(|| {
         div()

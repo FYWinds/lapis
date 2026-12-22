@@ -212,7 +212,7 @@ impl List {
         let height = px(ROW * range.len() as f32);
         let prepare =
             move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
-                let seen = window.content_mask().bounds;
+                let seen = lapis_ui::seen(window, cx);
                 let row = |y: gpui::Pixels| ((y - bounds.top()) / px(ROW)).max(0.);
                 let first = row(seen.top()).floor() as usize;
                 let end = (row(seen.bottom()).ceil() as usize).min(range.len());

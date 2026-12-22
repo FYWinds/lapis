@@ -9,7 +9,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, Pixels, Style, Window, point, px, relative, size,
 };
 
-use crate::PageScroll;
+use crate::{PageScroll, seen};
 
 /// What the rows of a list are drawn into.
 #[derive(Debug, Clone, Copy)]
@@ -216,7 +216,7 @@ impl Element for Rows {
         // Far down a long list the position has lost its last digits. Rounded
         // to device pixels all rows move together, and their edges stay sharp.
         let top = window.pixel_snap(bounds.top() - moved);
-        let mask = window.content_mask().bounds;
+        let mask = seen(window, cx);
         let farthest = self
             .drift
             .as_ref()
@@ -359,7 +359,7 @@ impl Element for StickyHead {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let line = window.content_mask().bounds.top() + self.top;
+        let line = seen(window, cx).top() + self.top;
         let lowest = (bounds.bottom() - self.height).max(bounds.top());
         let y = window.pixel_snap(line.min(lowest).max(bounds.top()));
         let stuck = bounds.top() < line - px(1.);

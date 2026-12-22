@@ -172,6 +172,8 @@ impl RenderOnce for Shelf {
             .map(|index| {
                 let width = px(widths[index]);
                 div()
+                    // What is in it may name its parts alike.
+                    .id(index)
                     .flex_none()
                     .w(width)
                     .child((self.build)(index, width, window, cx))

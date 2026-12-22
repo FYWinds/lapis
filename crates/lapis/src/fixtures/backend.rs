@@ -30,6 +30,7 @@ use super::{
     devices::SignedIn,
     files::{self, Drive, Traffic},
     history, home, people,
+    pictures::{self, Gallery},
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
     search,
@@ -40,6 +41,10 @@ use super::{
     verses::Verses,
     world::World,
 };
+
+#[cfg(feature = "devtools")]
+use super::pictures::PictureLine;
+use crate::engine::Fetch;
 
 /// The playlist of liked songs.
 const LIKED: PlaylistId = PlaylistId(1);
@@ -184,6 +189,7 @@ struct State {
     booth: Booth,
     world: World,
     traffic: Traffic,
+    gallery: Gallery,
     drive: Drive,
     verses: Verses,
     /// The songs that were reported as played, the latest last.
@@ -248,6 +254,39 @@ impl FakeBackend {
     #[cfg(feature = "devtools")]
     pub fn set_traffic(&self, traffic: Traffic) {
         self.state().traffic = traffic;
+    }
+
+    /// Gets the picture at an address, as far as the line allows it.
+    pub fn pictures(&self) -> Fetch {
+        let backend = Self(self.0.clone());
+        let get = move |address: Arc<str>| -> Answer<Bytes> {
+            let (delay, wrong) = if backend.scene() == Scene::Offline {
+                (50, Some(ErrorKind::Offline))
+            } else {
+                backend.state().gallery.next(&address)
+            };
+            let picture = pictures::load(address);
+            Box::pin(async move {
+                if delay > 0 {
+                    after(delay, || Ok(())).await?;
+                }
+                match wrong {
+                    Some(kind) => Err(failed(kind)),
+                    None => picture.await,
+                }
+            })
+        };
+        Arc::new(get)
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn picture_line(&self) -> PictureLine {
+        self.state().gallery.line
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_picture_line(&self, line: PictureLine) {
+        self.state().gallery.line = line;
     }
 
     /// Goes for the next code.
@@ -754,8 +793,23 @@ impl Catalog for FakeBackend {
             return Box::pin(future::pending());
         }
         let playlist = self.state().shelf.get(id, scene.size(), now());
-        let playlist = playlist.or_else(|| home::playlist(id, now()));
-        let playlist = playlist.map(|playlist| self.with_hearts(playlist));
+        let playlist = playlist.or_else(|| {
+            let mut playlist = home::playlist(id, now())?;
+            if scene == Scene::Empty {
+                playlist.entries = Vec::new().into();
+                playlist.songs = Vec::new();
+            }
+            Some(playlist)
+        });
+        let playlist = playlist
+            .map(|playlist| self.with_hearts(playlist))
+            .map(|mut it| {
+                // The service sends songs with the lists of the account only.
+                if !matches!(it.summary.kind, PlaylistKind::Liked | PlaylistKind::Own) {
+                    it.songs = Vec::new();
+                }
+                it
+            });
         // Those of others can be seen by anybody.
         let is_public = playlist
             .as_ref()
@@ -872,6 +926,7 @@ impl Discovery for FakeBackend {
     ) -> Answer<Option<DailySong>> {
         self.suggest(false, move |scene| match scene {
             Scene::NoPicks => Ok(None),
+            Scene::HalfHome => Err(failed(ErrorKind::Server)),
             _ => Ok(home::instead_of(song)),
         })
     }

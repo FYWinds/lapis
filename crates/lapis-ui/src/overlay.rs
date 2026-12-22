@@ -8,6 +8,7 @@ use gpui::{
     RenderOnce, SharedString, Size, Window, div, point, prelude::*, px, with_effect,
 };
 
+use crate::inert::inert;
 use crate::modal::{Handler, Shown, hold_focus, shown};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion, window_controls};
 
@@ -127,11 +128,7 @@ impl RenderOnce for Overlay {
                 .font(theme.font())
                 .text_size(theme.text_body)
                 .text_color(theme.text)
-                .children(self.children)
-                // On its way out it ignores presses.
-                .when(!open, |panel| {
-                    panel.child(div().absolute().inset_0().occlude())
-                });
+                .children(self.children);
             let panel = with_effect(
                 div()
                     .rounded(theme.radius_xl)
@@ -166,7 +163,7 @@ impl RenderOnce for Overlay {
                 .child(behind)
                 .children(title_bar)
                 .child(panel);
-            root = root.child(modal);
+            root = root.child(inert(modal, !open));
         }
         let label = self.label;
         self.usage

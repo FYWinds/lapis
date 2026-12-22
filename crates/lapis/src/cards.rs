@@ -5,12 +5,15 @@ use std::sync::Arc;
 
 use gpui::{App, ElementId, Pixels, SharedString, Window};
 use lapis_model::{
-    AlbumSummary, ArtistSummary, Artwork, Chart, Person, PlaylistCard, PlaylistKind,
+    AlbumSummary, ArtistSummary, Artwork, Chart, ChartEntry, Person, PlaylistCard, PlaylistKind,
     PlaylistSummary, PodcastSummary,
 };
 use lapis_ui::format::{count, thousands};
 use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 
+use crate::episodes::Group;
+use crate::listened::is_playing;
+use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, episodes, navigator, song_marks};
 
@@ -132,6 +135,47 @@ pub fn podcast(
     }
 }
 
+/// One of a group of episodes, with whose it is and how long it takes.
+pub fn episode(
+    group: &Group,
+    at: usize,
+    shape: CardShape,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Card {
+    let episode = group.episodes[at].clone();
+    let id = episode.id;
+    // Where it was left, for when it is played.
+    let listened = services(cx).listened.clone();
+    listened.update(cx, |listened, cx| listened.want([id], cx));
+    let side = Card::cover_size(shape, width);
+    let cover = episodes::art(episodes::picture(&episode), side, window, cx);
+    let (time, price) = (episodes::time(&episode), episodes::price(&episode));
+    let (played, group) = (group.clone(), group.clone());
+    let card = Card::new(("episode", id.0), shape, width, episode.title.clone())
+        .cover(cover)
+        .playing(is_playing(id, cx))
+        .on_play(move |_, _, cx| played.toggle(at, cx))
+        .menu(move |_, cx| group.menu(at, cx));
+    let card = if shape == CardShape::Row {
+        // A small picture has no room for words on it.
+        let words = time.into_iter().chain(price.map(str::to_owned));
+        card.links(episodes::line(&episode, words))
+    } else {
+        let card = card.links(episodes::podcast_link(&episode));
+        let card = match time {
+            Some(time) => card.corner(None, time),
+            None => card,
+        };
+        match price {
+            Some(price) => card.badge(price),
+            None => card,
+        }
+    };
+    card.on_open(move |_, _, cx| episodes::open(&episode, cx))
+}
+
 pub fn chart(
     chart: &Chart,
     shape: CardShape,
@@ -151,9 +195,14 @@ pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App)
     }
 }
 
-/// A chart with its first three songs.
-pub fn chart_with_songs(chart: &Chart, window: &mut Window, cx: &mut App) -> ChartCard {
-    let songs = chart.top.iter();
+/// A chart with its first songs.
+pub fn chart_with_songs(
+    chart: &Chart,
+    top: &[ChartEntry],
+    window: &mut Window,
+    cx: &mut App,
+) -> ChartCard {
+    let songs = top.iter();
     let songs = songs.map(|entry| (entry.title.clone(), entry.artists.clone()));
     with_songs(
         Thing::from(chart),

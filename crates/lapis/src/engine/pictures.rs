@@ -1,6 +1,7 @@
 //! Pictures from the network, and the ones that are kept on the disk.
 
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -38,11 +39,18 @@ const LIMIT: u64 = 500_000_000;
 const USED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// No picture is this large, in bytes.
 const LARGEST: usize = 32 << 20;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Between two pieces of a file.
-const READ_TIMEOUT: Duration = Duration::from_secs(20);
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often it is asked whether a connection that many pictures share is still
+/// there, and how long the answer may take.
+const PING: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(5));
+/// Where the service keeps its pictures. It gives some of the addresses without
+/// encryption, over which every picture would need a connection of its own.
+const DOMAIN: &str = ".music.126.net";
 
 /// Loads pictures, and keeps the ones for the interface.
+#[derive(Clone)]
 pub struct Pictures {
     fetch: Fetch,
     web: Option<Arc<Web>>,
@@ -81,6 +89,17 @@ impl Pictures {
     /// as large.
     pub fn get(&self, address: &str, pixels: u32) -> Answer<Bytes> {
         self.load(sized(address, pixels).into())
+    }
+
+    /// The same if it is on the disk already.
+    pub fn kept_file(
+        &self,
+        address: &str,
+        pixels: u32,
+    ) -> impl Future<Output = Option<Bytes>> + Send + use<> {
+        let shelf = self.shelf.clone();
+        let path = shelf.path(&sized(address, pixels));
+        unblock(move || shelf.read(&path))
     }
 
     /// The picture as it was uploaded, for one that is not shown as a square:
@@ -133,6 +152,14 @@ impl Pictures {
     pub fn set_proxy(&self, proxy: &settings::Proxy) {
         if let Some(web) = &self.web {
             web.set_proxy(proxy);
+        }
+    }
+
+    /// Leaves the connections there are, which may be dead without anybody
+    /// having noticed. For when the network is back.
+    pub fn reconnect(&self) {
+        if let Some(web) = &self.web {
+            web.reconnect();
         }
     }
 }
@@ -284,6 +311,10 @@ struct Line {
     proxy: settings::Proxy,
     /// `None` when there is no way with this proxy.
     client: Option<Client>,
+    /// Tells one client from the next.
+    number: u64,
+    /// The hosts and reasons of the failures since the last picture that came.
+    said: HashSet<(String, String)>,
 }
 
 impl Line {
@@ -295,6 +326,26 @@ impl Line {
         Self {
             proxy: proxy.clone(),
             client: client.ok(),
+            number: 0,
+            said: HashSet::new(),
+        }
+    }
+
+    fn renew(&mut self) {
+        *self = Self {
+            number: self.number + 1,
+            said: std::mem::take(&mut self.said),
+            ..Self::new(&self.proxy)
+        };
+    }
+
+    /// Writes down why a picture did not come: once, however many others fail
+    /// like it.
+    fn note(&mut self, url: &Url, error: &Error) {
+        let host = url.host_str().unwrap_or("nowhere").to_owned();
+        let reason = error.to_string();
+        if self.said.insert((host.clone(), reason)) {
+            log::warn!("a picture from {host} does not come: {error}");
         }
     }
 }
@@ -302,7 +353,9 @@ impl Line {
 fn client(proxy: &settings::Proxy) -> io::Result<Client> {
     let builder = Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT);
+        .read_timeout(READ_TIMEOUT)
+        .http2_keep_alive_interval(PING.0)
+        .http2_keep_alive_timeout(PING.1);
     let builder = match proxy.mode {
         ProxyMode::System => builder,
         ProxyMode::None => builder.no_proxy(),
@@ -361,23 +414,37 @@ impl Web {
 
     fn set_proxy(&self, proxy: &settings::Proxy) {
         let _runtime = self.runtime().enter();
-        *lock(&self.line) = Line::new(proxy);
+        let mut line = lock(&self.line);
+        line.proxy = proxy.clone();
+        line.renew();
+    }
+
+    fn reconnect(&self) {
+        let _runtime = self.runtime().enter();
+        lock(&self.line).renew();
     }
 
     fn get(&self, address: Arc<str>) -> Answer<Bytes> {
         let line = self.line.clone();
         Box::pin(Transfer(self.runtime().spawn(async move {
-            let client = lock(&line).client.clone();
+            let (client, number) = {
+                let line = lock(&line);
+                (line.client.clone(), line.number)
+            };
             let client =
                 client.ok_or_else(|| Error::new(ErrorKind::Offline, "there is no such proxy"))?;
-            let answer = load(&client, &address).await;
-            if matches!(&answer, Err(error) if error.kind == ErrorKind::Offline) {
-                let mut line = lock(&line);
-                // The system may have another proxy by now, and only a new
-                // client takes notice.
-                if line.proxy.mode == ProxyMode::System {
-                    *line = Line::new(&line.proxy);
-                }
+            let url = secure(&address)?;
+            let answer = load(&client, url.clone()).await;
+            let mut line = lock(&line);
+            match &answer {
+                Ok(_) => line.said.clear(),
+                Err(error) => line.note(&url, error),
+            }
+            let is_offline = matches!(&answer, Err(error) if error.kind == ErrorKind::Offline);
+            // The system may have another proxy by now, and only a new client
+            // takes notice. All that failed together need only one.
+            if is_offline && line.proxy.mode == ProxyMode::System && line.number == number {
+                line.renew();
             }
             answer
         })))
@@ -392,18 +459,41 @@ impl Drop for Web {
     }
 }
 
-async fn load(client: &Client, address: &str) -> Result<Bytes> {
-    let failed = |error: reqwest::Error| {
-        let kind = if error.is_connect() || error.is_timeout() {
-            ErrorKind::Offline
-        } else {
-            ErrorKind::Server
-        };
-        // The address of a picture says what the user looks at.
-        Error::new(kind, error.without_url().to_string())
+/// The address to ask at.
+fn secure(address: &str) -> Result<Url> {
+    let wrong = |_| Error::new(ErrorKind::NotFound, "not an address");
+    let mut url = Url::parse(address).map_err(wrong)?;
+    if url.scheme() == "http" && url.host_str().is_some_and(|host| host.ends_with(DOMAIN)) {
+        // Cannot fail from one of these to the other.
+        let _ = url.set_scheme("https");
+    }
+    Ok(url)
+}
+
+/// What kept a request from being answered to its end.
+fn broken(error: reqwest::Error) -> Error {
+    // Anything but a wrong request is the way there: no connection, one that
+    // broke, or silence.
+    let kind = if error.is_builder() || error.is_redirect() {
+        ErrorKind::Server
+    } else {
+        ErrorKind::Offline
     };
-    let mut answer = client.get(address).send().await.map_err(failed)?;
+    // The address of a picture says what the user looks at.
+    let error = error.without_url();
+    let mut reason = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(error) = cause {
+        reason = format!("{reason}: {error}");
+        cause = error.source();
+    }
+    Error::new(kind, reason)
+}
+
+async fn load(client: &Client, url: Url) -> Result<Bytes> {
+    let mut answer = client.get(url).send().await.map_err(broken)?;
     let status = answer.status();
+    log::debug!("a picture comes over {:?}", answer.version());
     if !status.is_success() {
         let kind = match status {
             StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::GONE => ErrorKind::NotFound,
@@ -413,7 +503,7 @@ async fn load(client: &Client, address: &str) -> Result<Bytes> {
     }
     let length = answer.content_length().unwrap_or(0) as usize;
     let mut file = BytesMut::with_capacity(length.min(LARGEST));
-    while let Some(piece) = answer.chunk().await.map_err(failed)? {
+    while let Some(piece) = answer.chunk().await.map_err(broken)? {
         if file.len() + piece.len() > LARGEST {
             return Err(Error::new(ErrorKind::Protocol, "too large for a picture"));
         }
@@ -520,6 +610,64 @@ mod tests {
         assert_eq!(error.kind, ErrorKind::NotFound);
         assert!(!error.detail.contains("127.0.0.1"), "{error}");
         assert_eq!(block_on(pictures.get(&address, 100))?, "picture");
+        Ok(())
+    }
+
+    #[test]
+    fn a_line_that_breaks_is_not_the_picture_missing() -> Outcome {
+        const HALF: &str = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npic";
+        const BUSY: &str = "HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let dir = tempfile::tempdir()?;
+        let (server, _asked) = server(vec![HALF, BUSY, PICTURE])?;
+        let pictures = Pictures::new(dir.path().to_path_buf(), &direct())?;
+        let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
+        let error = get("secret.jpg").expect_err("half a picture");
+        assert_eq!(error.kind, ErrorKind::Offline);
+        assert!(!error.detail.contains("secret"), "{error}");
+        assert_eq!(get("a.jpg").expect_err("busy").kind, ErrorKind::Server);
+        assert_eq!(get("a.jpg")?, "picture");
+        // The server is gone by now. What failed is not kept as a picture.
+        let error = get("secret.jpg").expect_err("nobody there");
+        assert_eq!(error.kind, ErrorKind::Offline);
+        assert!(!error.detail.contains("secret"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_dead_connection_is_left_when_the_network_is_back() -> Outcome {
+        const HELD: &str = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\npicture";
+        let dir = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let server = format!("http://{}", listener.local_addr()?);
+        // Every connection stays open, but is answered once only.
+        thread::spawn(move || -> io::Result<()> {
+            let mut held = Vec::new();
+            loop {
+                let (mut line, _) = listener.accept()?;
+                let _ = line.read(&mut [0; 4096])?;
+                line.write_all(HELD.as_bytes())?;
+                held.push(line);
+            }
+        });
+        let pictures = Pictures::new(dir.path().to_path_buf(), &direct())?;
+        let get = |path: &str| block_on(pictures.get(&format!("{server}/{path}"), 100));
+        assert_eq!(get("a")?, "picture");
+        pictures.reconnect();
+        let since = std::time::Instant::now();
+        assert_eq!(get("b")?, "picture");
+        assert!(since.elapsed() < READ_TIMEOUT / 2);
+        Ok(())
+    }
+
+    #[test]
+    fn the_pictures_of_the_service_come_encrypted() -> Outcome {
+        let secured = |address| secure(address).map(String::from);
+        assert_eq!(
+            secured("http://p1.music.126.net/a.jpg?param=1y1")?,
+            "https://p1.music.126.net/a.jpg?param=1y1"
+        );
+        let other = "http://127.0.0.1:80/a.jpg";
+        assert_eq!(secured(other)?, "http://127.0.0.1/a.jpg");
         Ok(())
     }
 

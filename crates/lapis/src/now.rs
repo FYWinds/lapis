@@ -104,7 +104,7 @@ impl Now {
             title: episode.title.clone().into(),
             by: Rc::new([name.clone()]),
             from: Some(name),
-            artwork: episode.artwork.clone(),
+            artwork: episodes::picture(episode).clone(),
             seed: podcast.id.0,
             song: None,
             length: episode.duration,

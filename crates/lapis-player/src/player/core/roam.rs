@@ -47,6 +47,9 @@ impl Core {
         let step = self.queue().restock(picks, now);
         match step {
             Step::Restock(_) => self.ask_for_songs(),
+            Step::Stop(_) if !self.out_of_songs => {
+                self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
+            }
             // The failure is that of playing: there is nothing else to play.
             Step::Stop(_) => self.failed = Some(error.unwrap_or_else(nothing)),
             step => {
@@ -54,7 +57,7 @@ impl Core {
                 if !self.queue.is_roaming() && self.queue.roam().current().is_none() {
                     self.set_back(SetbackKind::Roam, error.unwrap_or_else(nothing));
                 }
-                self.obey(step, !was_roaming);
+                self.obey(step, !was_roaming || !self.out_of_songs);
             }
         }
         self.plan();

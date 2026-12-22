@@ -32,7 +32,7 @@ use crate::playback::Turned;
 use crate::route::{CategoryNumber, Route};
 use crate::services::services;
 use crate::song_list::Start;
-use crate::{account, login, navigator};
+use crate::{account, cards, login, navigator};
 
 static META: ComponentMeta = component_meta!("PodcastsPage");
 
@@ -109,7 +109,7 @@ impl FrontPage {
             .detach();
             updates
         });
-        let picks = home(HomeKind::Podcasts, cx);
+        let picks = home(HomeKind::EpisodePicks, cx);
         cx.observe(&picks, |this, picks, cx| {
             this.suggested = match picks.read(cx).value() {
                 Some(Some(HomeSection {
@@ -288,7 +288,7 @@ impl FrontPage {
     ) -> AnyElement {
         let episode = group.episodes[0].clone();
         let id = episode.id;
-        let cover = episodes::art(&episode.artwork, px(COVER), window, cx);
+        let cover = episodes::art(episodes::picture(&episode), px(COVER), window, cx);
         let playing = is_playing(id, cx);
         let heard = services(cx).listened.read(cx).mark(id, cx);
         let (icon, label) = if playing == Some(true) {
@@ -432,7 +432,7 @@ impl FrontPage {
         let body = self.suggested.clone().map(|group| {
             let count = group.episodes.len();
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
-                episodes::card(&group, at, width, window, cx).into_any_element()
+                cards::episode(&group, at, CardShape::Square, width, window, cx).into_any_element()
             };
             // Another batch comes where the last one goes.
             let shown = f32::from(self.another.is_none());
@@ -490,7 +490,12 @@ impl FrontPage {
         let body = self.about_music.clone().map(|group| {
             shelf(group.episodes.len(), move |at, window, cx| {
                 let episode = &group.episodes[at];
-                let art = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+                let art = episodes::art(
+                    episodes::picture(episode),
+                    EpisodeRow::cover_size(),
+                    window,
+                    cx,
+                );
                 let row = group.bare_row(at, window, cx).cover(art).heard(None);
                 match songs_in(episode) {
                     Some(songs) => row
@@ -568,7 +573,12 @@ impl FrontPage {
         let hottest = self.hottest.clone().map(|group| {
             let rows = (0..group.episodes.len().min(PLACES)).map(|at| {
                 let episode = &group.episodes[at];
-                let art = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+                let art = episodes::art(
+                    episodes::picture(episode),
+                    EpisodeRow::cover_size(),
+                    window,
+                    cx,
+                );
                 (group.bare_row(at, window, cx))
                     .rank(at as u32 + 1)
                     .cover(art)

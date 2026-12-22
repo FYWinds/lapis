@@ -13,9 +13,7 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, length};
-use lapis_ui::{
-    Badge, Card, CardShape, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast,
-};
+use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast};
 
 use crate::listened::is_playing;
 use crate::route::Route;
@@ -62,12 +60,12 @@ pub fn stops(episode: &Episode, cx: &mut App) -> bool {
     why.is_some()
 }
 
-/// The word about money next to an episode, as long as there is one to be said.
+/// The mark about money next to an episode, as long as there is one to be made.
 pub fn badge(episode: &Episode) -> Option<Badge> {
     price(episode).map(Badge::new)
 }
 
-fn price(episode: &Episode) -> Option<&'static str> {
+pub fn price(episode: &Episode) -> Option<&'static str> {
     Some(match episode.mark? {
         EpisodeMark::Paid => "付费",
         EpisodeMark::Bought => "已购买",
@@ -312,6 +310,14 @@ pub fn share(episode: &Arc<Episode>) -> MenuItem {
         .on_select(move |_, cx| copy_link("program", episode.id.0, &episode.title, cx))
 }
 
+/// What stands for an episode. Many have no picture but that of their podcast.
+pub fn picture(episode: &Episode) -> &Artwork {
+    match &episode.artwork {
+        Artwork::None => &episode.podcast.artwork,
+        own => own,
+    }
+}
+
 /// The picture of a podcast or an episode. One without has a sign in its place.
 pub fn art(artwork: &Artwork, size: Pixels, window: &mut Window, cx: &mut App) -> CoverArt {
     if *artwork == Artwork::None {
@@ -340,6 +346,26 @@ impl Group {
 
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
+    }
+
+    /// The same, or pauses it.
+    pub fn toggle(&self, at: usize, cx: &mut App) {
+        if is_playing(self.episodes[at].id, cx).is_some() {
+            services(cx).playback.read(cx).toggle(cx);
+        } else {
+            self.play(at, cx);
+        }
+    }
+
+    pub fn menu(&self, at: usize, cx: &mut App) -> Menu {
+        let group = self.clone();
+        let start: Start = Rc::new(move |cx| group.play(at, cx));
+        menu(
+            vec![self.episodes[at].clone()],
+            self.source.clone(),
+            start,
+            cx,
+        )
     }
 
     /// From a moment of one of them on, whatever plays now.
@@ -374,7 +400,7 @@ impl Group {
         let words = day(episode, calendar).into_iter().chain(time(episode));
         let line = line(episode, words);
         self.bare_row(at, window, cx)
-            .cover(art(&episode.artwork, EpisodeRow::cover_size(), window, cx))
+            .cover(art(picture(episode), EpisodeRow::cover_size(), window, cx))
             .line(line)
     }
 
@@ -384,7 +410,7 @@ impl Group {
         let id = episode.id;
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want([id], cx));
-        let (play, for_menu, for_page) = (self.clone(), self.clone(), episode.clone());
+        let (play, group, for_page) = (self.clone(), self.clone(), episode.clone());
         let why = blocked(&episode, cx);
         EpisodeRow::new(("episode", id.0), episode.title.clone())
             .mark(why.and_then(|_| badge(&episode)))
@@ -393,41 +419,15 @@ impl Group {
             .playing(is_playing(id, cx))
             .on_open(move |_, _, cx| open(&for_page, cx))
             .on_play(move |_, _, cx| play.play(at, cx))
-            .menu(move |_, cx| {
-                let group = for_menu.clone();
-                let start: Start = Rc::new(move |cx| group.play(at, cx));
-                menu(vec![episode.clone()], for_menu.source.clone(), start, cx)
-            })
+            .menu(move |_, cx| group.menu(at, cx))
     }
 }
 
-/// One of a group by its picture, with its podcast under the name.
-pub fn card(group: &Group, at: usize, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
-    let episode = group.episodes[at].clone();
-    let id = episode.id;
-    // Where it was left, for when it is played.
-    let listened = services(cx).listened.clone();
-    listened.update(cx, |listened, cx| listened.want([id], cx));
-    let shape = CardShape::Square;
-    let cover = art(&episode.artwork, Card::cover_size(shape, width), window, cx);
-    let (play, for_menu, for_page) = (group.clone(), group.clone(), episode.clone());
-    let mut card = Card::new(("episode", id.0), shape, width, episode.title.clone())
-        .cover(cover)
-        .links(podcast_link(&episode))
-        .playing(is_playing(id, cx))
-        .on_open(move |_, _, cx| open(&for_page, cx))
-        .on_play(move |_, _, cx| play.play(at, cx));
-    if let Some(price) = price(&episode) {
-        card = card.badge(price);
-    }
-    if let Some(time) = time(&episode) {
-        card = card.corner(None, time);
-    }
-    card.menu(move |_, cx| {
-        let group = for_menu.clone();
-        let start: Start = Rc::new(move |cx| group.play(at, cx));
-        menu(vec![episode.clone()], for_menu.source.clone(), start, cx)
-    })
+/// Whose it is and how long it takes, as far as that is known.
+pub fn of_podcast(episode: &Episode) -> String {
+    let title = Some(episode.podcast.title.to_string()).filter(|title| !title.is_empty());
+    let words: Vec<_> = title.into_iter().chain(time(episode)).collect();
+    words.join(" · ")
 }
 
 /// The name of its podcast, which leads there.

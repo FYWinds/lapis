@@ -990,7 +990,7 @@ impl Carrier for DownloadCarrier {
                 Item::Episode(episode) => (
                     episode.title.clone(),
                     episode.podcast.title.to_string(),
-                    (episode.artwork.clone(), episode.id.0),
+                    (crate::episodes::picture(episode).clone(), episode.id.0),
                     episode.duration,
                 ),
             };

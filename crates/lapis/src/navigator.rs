@@ -6,9 +6,11 @@ use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Glob
 use gpui::{SharedString, Window};
 use lapis_ui::{CoverArt, PageScroll};
 
+use crate::artwork::ArtworkCache;
 use crate::collection;
 use crate::pages;
 use crate::route::Route;
+use crate::services::services;
 
 /// Pages that are kept to go back to. Older ones are forgotten.
 const KEPT: usize = 50;
@@ -257,6 +259,7 @@ impl Navigator {
         self.backwards = backwards;
         #[cfg(feature = "devtools")]
         lapis_devtools::set_route(cx, &self.current.route.id());
+        services(cx).artwork.clone().update(cx, ArtworkCache::turn);
         cx.notify();
     }
 }

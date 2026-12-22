@@ -596,11 +596,16 @@ fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
         } else if number.is_multiple_of(7) {
             picture(2_300 + dice % 200)
         } else {
-            of.artwork
+            of.artwork.clone()
         },
         podcast: PodcastRef {
             id: podcast,
             title: of.title,
+            artwork: if is_bare && number.is_multiple_of(8) {
+                Artwork::None
+            } else {
+                of.artwork
+            },
         },
         host: (!is_bare).then(|| host(podcast)),
         play_count: if is_bare {

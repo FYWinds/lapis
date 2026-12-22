@@ -295,7 +295,6 @@ impl Render for ChartsPage {
             (Some(groups), _) if groups.is_empty() => page.child(
                 Message::new(IconName::Chart, "现在没有榜单")
                     .text("过一会儿再来看")
-                    .page()
                     .action(pages::retry(again)),
             ),
             (Some(groups), _) => {
@@ -308,7 +307,7 @@ impl Render for ChartsPage {
                 });
                 page.children(main).child(self.others(groups, cx))
             }
-            (None, Some(error)) => page.child(pages::failure(error, again)),
+            (None, Some(error)) => page.child(pages::failure(error, again).block()),
             (None, None) => {
                 let main = (0..4).map(|_| loading(cx));
                 let main = leads(window, cx).children(main);

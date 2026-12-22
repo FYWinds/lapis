@@ -25,6 +25,7 @@ use super::places::Size;
 use super::{Period, Today};
 use crate::asked::Asked;
 use crate::pages::home::data::{DAYS, HomeData};
+use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
 use crate::pages::home::item::{self, Play};
 use crate::route::Route;
@@ -1536,16 +1537,8 @@ fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Dr
         .as_ref()
         .and_then(|whole| whole.songs.first().cloned());
     let Some(top) = top.or_else(|| {
-        let song = first.clone()?;
-        let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
-        Some(ChartEntry {
-            song: song.id,
-            title: song.title.clone(),
-            artists: names.join("/").into(),
-            artwork: song.album.artwork.clone(),
-            rank: 1,
-            last_rank: whole.as_ref()?.entries.first()?.last_rank,
-        })
+        let (rank, last, song) = ranked(whole.as_ref()?).next()?;
+        Some(chart_entry(rank, last, song))
     }) else {
         let head = Head::new(title, to);
         let text = "这张榜还没有歌";
@@ -1555,11 +1548,10 @@ fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Dr
     let body = match frame.size {
         Size::Large => {
             let whole = whole.expect("nothing is drawn without it");
-            let ranks: Vec<LastRank> = whole.entries.iter().map(|it| it.last_rank).collect();
+            let ranks: Vec<_> = ranked(&whole).map(|(rank, last, _)| (rank, last)).collect();
             let group = songs_of(&thing, whole.songs);
             let edit = |at: usize, row: SongRow| {
-                let rank = at as u32 + 1;
-                let last = ranks.get(at).copied().unwrap_or_default();
+                let (rank, last) = ranks[at];
                 let row = plays_from(&thing, group.picks[at].song.id, row);
                 row.rank(rank).moved(moved(rank, last)).end("")
             };
@@ -1742,35 +1734,63 @@ fn podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         return suggested_podcasts(frame, window, cx);
     }
     let group = episodes::Group::new(news, episodes::mixed("播客更新"));
-    let playing = (group.episodes.iter()).find_map(|it| listened::is_playing(it.id, cx));
-    let toggle = |at: usize, group: &episodes::Group| -> Rc<dyn Fn(&mut App)> {
-        let group = group.clone();
-        Rc::new(move |cx| {
-            if listened::is_playing(group.episodes[at].id, cx).is_some() {
-                services(cx).playback.read(cx).toggle(cx);
-            } else {
-                group.play(at, cx);
-            }
-        })
+    let first = format!("{} 新一期", group.episodes[0].podcast.title);
+    some_episodes("播客更新", first, &group, frame, window, cx)
+}
+
+fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
+    let to = Some(Route::Podcasts);
+    let kind = HomeKind::EpisodePicks;
+    let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));
+    match case(&asked, cx) {
+        Case::Coming => return pending(Shape::Rows, frame),
+        Case::Failed => return failed(Head::new("播客", to), again(asked), frame, cx),
+        Case::There(_) => {}
+    }
+    let picks = frame.data.read(cx).picks(cx);
+    if picks.is_empty() {
+        let head = Head::new("播客", to);
+        let text = "订阅的播客有了新一期，会在这里";
+        return drawn(quiet(head, IconName::Podcast, text, None, frame, cx), None);
+    }
+    let picks = picks.into_iter().map(Arc::new);
+    let group = episodes::Group::new(picks, episodes::mixed("推荐的播客"));
+    let first = group.episodes[0].podcast.title.to_string();
+    some_episodes("播客", first, &group, frame, window, cx)
+}
+
+/// `about` is what a small one says of the first.
+fn some_episodes(
+    title: &'static str,
+    about: String,
+    group: &episodes::Group,
+    frame: &Frame,
+    window: &mut Window,
+    cx: &mut App,
+) -> Drawn {
+    let picture = |episode: &Episode| match &episode.artwork {
+        Artwork::None => episode.podcast.artwork.clone(),
+        artwork => artwork.clone(),
     };
+    let playing = (group.episodes.iter()).find_map(|it| listened::is_playing(it.id, cx));
     if frame.size == Size::Small {
-        let first = group.episodes[0].clone();
-        let act = toggle(0, &group);
+        let first = &group.episodes[0];
+        let pressed = group.clone();
         let button = ring(
             0,
             0.,
             32.,
             listened::is_playing(first.id, cx),
             "播放",
-            move |cx| act(cx),
+            move |cx| pressed.toggle(0, cx),
             cx,
         );
         let small = Small {
-            artwork: (first.artwork.clone(), first.podcast.id.0),
+            artwork: (picture(first), first.podcast.id.0),
             open: Some(Route::Episode(first.id)),
             name: first.title.clone().into(),
             to: Some(Route::Episode(first.id)),
-            about: format!("{} 新一期", first.podcast.title).into(),
+            about: about.into(),
             lit: false,
             buttons: vec![button],
         };
@@ -1780,90 +1800,25 @@ fn podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let rows: Vec<_> = (0..count)
         .map(|at| {
             let episode = &group.episodes[at];
+            let pressed = group.clone();
             let go = Go {
-                cover: episodes::art(&episode.artwork, go_cover(frame), window, cx),
+                cover: episodes::art(&picture(episode), go_cover(frame), window, cx),
                 title: episode.title.clone().into(),
-                note: format!("{} · {}", episode.podcast.title, length(episode.duration)).into(),
+                note: episodes::of_podcast(episode).into(),
                 part: 0.,
                 playing: listened::is_playing(episode.id, cx),
                 tip: "播放",
                 is_away: false,
-                act: toggle(at, &group),
+                act: Rc::new(move |cx| pressed.toggle(at, cx)),
             };
             go.draw(at, frame, cx)
         })
         .collect();
-    let head = Head::new("播客更新", to).playing(playing);
+    let head = Head::new(title, Some(Route::Podcasts)).playing(playing);
     let body = inside()
         .child(head.draw(frame, cx))
         .child(go_list(rows, frame));
     drawn(body, playing)
-}
-
-/// For who subscribed to none.
-fn suggested_podcasts(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
-    let to = Some(Route::Podcasts);
-    let kind = HomeKind::Podcasts;
-    let asked = frame.data.update(cx, |data, cx| data.section(kind, cx));
-    match case(&asked, cx) {
-        Case::Coming => return pending(Shape::Rows, frame),
-        Case::Failed => return failed(Head::new("播客", to), again(asked), frame, cx),
-        Case::There(_) => {}
-    }
-    let all = frame.data.read(cx).podcasts(cx);
-    let Some(first) = all.first() else {
-        let head = Head::new("播客", to);
-        let text = "订阅的播客有了新一期，会在这里";
-        return drawn(quiet(head, IconName::Podcast, text, None, frame, cx), None);
-    };
-    let playing = |thing: &Thing, cx: &App| thing.kind.playing(cx);
-    let any = all.iter().find_map(|it| playing(&Thing::from(it), cx));
-    if frame.size == Size::Small {
-        let thing = Thing::from(first);
-        let now = playing(&thing, cx);
-        let (artwork, title) = (thing.artwork.clone(), thing.title.clone());
-        let route = thing.kind.route();
-        let button = ring(
-            0,
-            0.,
-            32.,
-            now,
-            "播放",
-            move |cx| things::play(&thing, cx),
-            cx,
-        );
-        let small = Small {
-            artwork: (artwork, first.id.0),
-            open: Some(route),
-            name: title.into(),
-            to: Some(route),
-            about: first.description.clone().unwrap_or_default().into(),
-            lit: false,
-            buttons: vec![button],
-        };
-        return drawn(small.draw(frame, window, cx), any);
-    }
-    let rows: Vec<_> = (all.iter().take(go_count(frame)).enumerate())
-        .map(|(at, podcast)| {
-            let thing = Thing::from(podcast);
-            let go = Go {
-                cover: episodes::art(&podcast.artwork, go_cover(frame), window, cx),
-                title: podcast.title.clone().into(),
-                note: podcast.description.clone().unwrap_or_default().into(),
-                part: 0.,
-                playing: playing(&thing, cx),
-                tip: "播放",
-                is_away: false,
-                act: Rc::new(move |cx| things::play(&thing, cx)),
-            };
-            go.draw(at, frame, cx)
-        })
-        .collect();
-    let head = Head::new("播客", to).playing(any);
-    let body = inside()
-        .child(head.draw(frame, cx))
-        .child(go_list(rows, frame));
-    drawn(body, any)
 }
 
 const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];

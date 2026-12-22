@@ -11,9 +11,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta, SharedString,
-    Subscription, Window, black, canvas, div, hsla, point, prelude::*, px, relative,
+    AnyElement, App, Bounds, Context, CursorStyle, Div, Entity, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollDelta,
+    SharedString, Subscription, Window, black, canvas, div, hsla, point, prelude::*, px, relative,
 };
 use lapis_model::{HomeKind, Track};
 use lapis_ui::{
@@ -796,9 +796,15 @@ impl Covers {
             None => {
                 let room = sizes.words() - used - sizes.above_list;
                 let rows = (room / sizes.row).floor().max(0.) as usize;
-                let rows: Vec<_> = (0..rows.min(item.lines.len()))
-                    .map(|at| row(item, at, sizes, cx))
-                    .collect();
+                let rows: Vec<_> = if item.waits {
+                    waiting_rows(rows, sizes)
+                        .map(|row| row.px(px(8.)).into_any_element())
+                        .collect()
+                } else {
+                    (0..rows.min(item.lines.len()))
+                        .map(|at| row(item, at, sizes, cx))
+                        .collect()
+                };
                 div()
                     .mt(px(sizes.above_list))
                     .mx(px(-8.))
@@ -1080,6 +1086,7 @@ impl Covers {
             })
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 this.is_over = *over;
+                this.over_next &= *over;
                 cx.notify();
             }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
@@ -1196,18 +1203,9 @@ impl Covers {
             Skeleton::new().w(width).h(px(height)).rounded_full()
         };
         let line = (sizes.title * 1.22).round();
-        let rows = [120., 84., 150., 96., 132., 70., 110., 90.];
         let used = sizes.drop + 17. + 10. + line + 18. + sizes.above_acts + 32. + sizes.above_list;
         let fit = ((sizes.words() - used) / sizes.row).floor().max(0.) as usize;
-        let rows = rows.into_iter().take(fit).map(|width| {
-            div()
-                .h(px(sizes.row))
-                .flex()
-                .items_center()
-                .gap(px(16.))
-                .child(bar(px(12.).into(), 9.))
-                .child(bar(px(width).into(), 9.))
-        });
+        let rows = waiting_rows(fit, &sizes);
         let button = |width: f32| Skeleton::new().w(px(width)).h(px(32.)).rounded(px(8.));
         let words = div()
             .absolute()
@@ -1284,7 +1282,7 @@ impl Covers {
             HomeKind::Today,
             HomeKind::NewReleases,
             HomeKind::Playlists,
-            HomeKind::Podcasts,
+            HomeKind::EpisodePicks,
         ];
         self.data.read(cx).progress(&kinds, cx).is_waiting
     }
@@ -1314,6 +1312,22 @@ fn tertiary(cx: &App) -> gpui::Hsla {
         Appearance::Dark => hsla(240. / 360., 0.08, 0.72, 1.),
         Appearance::Light => hsla(240. / 360., 0.06, 0.38, 1.),
     }
+}
+
+/// Where songs will be.
+fn waiting_rows(count: usize, sizes: &Sizes) -> impl Iterator<Item = Div> {
+    let row = sizes.row;
+    let bar = |width: f32| Skeleton::new().w(px(width)).h(px(9.)).rounded_full();
+    let widths = [120., 84., 150., 96., 132., 70., 110., 90.];
+    widths.into_iter().cycle().take(count).map(move |width| {
+        div()
+            .h(px(row))
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .child(bar(12.))
+            .child(bar(width))
+    })
 }
 
 /// Like the back of a sleeve: a number and a name, no pictures.

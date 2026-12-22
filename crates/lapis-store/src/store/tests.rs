@@ -519,6 +519,7 @@ fn an_episode(id: u64) -> Episode {
         podcast: PodcastRef {
             id: PodcastId(7),
             title: "Podcast".into(),
+            artwork: Artwork::Remote("of all".into()),
         },
         host: None,
         play_count: 1,
@@ -559,7 +560,7 @@ fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
     let cached = |kind| get(profile.cached(home(kind))).map(|cached| cached.value);
     assert_eq!(cached(HomeKind::SimilarSongs), Some(Some(section)));
     assert_eq!(cached(HomeKind::Today), Some(None));
-    assert_eq!(cached(HomeKind::Podcasts), None);
+    assert_eq!(cached(HomeKind::EpisodePicks), None);
 
     let mut episodes = get(profile.unfinished_episodes(9));
     episodes.sort_by_key(|one| one.progress.episode);

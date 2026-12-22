@@ -344,7 +344,7 @@ impl EpisodePage {
         let size = PageHeader::cover_size(window, cx);
         let calendar = Calendar::now();
         let mut header = PageHeader::new("header", &self.scroll, episode.title.clone())
-            .cover(episodes::art(&episode.artwork, size, window, cx))
+            .cover(episodes::art(episodes::picture(episode), size, window, cx))
             .kind(match episode.number {
                 Some(number) => format!("第 {number} 期"),
                 None => "节目".to_owned(),
@@ -840,7 +840,7 @@ impl Page for EpisodePage {
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
         let episode = this.read(cx).episode()?.clone();
-        let cover = episodes::art(&episode.artwork, px(HEADLINE_COVER), window, cx);
+        let cover = episodes::art(episodes::picture(&episode), px(HEADLINE_COVER), window, cx);
         let can_play = episodes::blocked(&episode, cx).is_none();
         let page = this.clone();
         Some(Headline {
@@ -890,8 +890,8 @@ impl Render for EpisodePage {
         };
         let page = match (self.episode().cloned(), failed) {
             (Some(episode), _) => {
-                let tint = artwork::palette(&episode.artwork, episode.id.0, cx)
-                    .filter(|_| episode.artwork != lapis_model::Artwork::None)
+                let tint = artwork::palette(episodes::picture(&episode), episode.id.0, cx)
+                    .filter(|_| *episodes::picture(&episode) != lapis_model::Artwork::None)
                     .map(|palette| palette.vibrant);
                 let header = self.header(&episode, window, cx);
                 frame

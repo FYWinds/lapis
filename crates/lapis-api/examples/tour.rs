@@ -12,7 +12,10 @@ use std::{
     fmt::Write,
     path::PathBuf,
     process::ExitCode,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -45,9 +48,11 @@ use lapis_model::{
     EpisodeOrder,
     ErrorKind,
     Excerpt,
+    FeatureTarget,
     FileTags,
     HomeContent,
     HomeKind,
+    HomeSection,
     LastRank,
     Library,
     LyricMatch,
@@ -135,7 +140,8 @@ struct Found {
     playlist: Option<Playlist>,
     songs: Vec<Song>,
     liked: Vec<SongId>,
-    tag: Option<std::sync::Arc<str>>,
+    tag: Option<Arc<str>>,
+    home: Vec<HomeSection>,
     chart: Option<PlaylistId>,
     media: Option<Media>,
     podcast: Option<PodcastId>,
@@ -684,7 +690,7 @@ fn excerpt<T: Checked>(look: &mut Look, name: &str, found: &Excerpt<T>) {
     look.odd_if(found.items.is_empty(), &format!("no {name}"));
 }
 
-fn section(api: &Api, kind: HomeKind) -> Option<Result<Look>> {
+fn section(api: &Api, found: &mut Found, kind: HomeKind) -> Option<Result<Look>> {
     let section = match wait(api.home_section(kind)) {
         Ok(Some(section)) => section,
         Ok(None) => {
@@ -718,10 +724,68 @@ fn section(api: &Api, kind: HomeKind) -> Option<Result<Look>> {
             look
         }
         HomeContent::Episodes(episodes) => Look::of(episodes),
-        HomeContent::Podcasts(podcasts) => Look::of(podcasts),
     };
     look.odd_if(section.title.is_empty(), "no heading");
+    found.home.push(section);
     Some(Ok(look))
+}
+
+/// Opens some of what the home page has. A number that belongs to something else
+/// leads nowhere, or to something with another title.
+fn open_from_home(api: &Api, home: &[HomeSection]) -> Result<Look> {
+    let mut look = Look::default();
+    let mut open = |what: &str, title: Option<&str>, found: Result<Arc<str>>| {
+        look.count += 1;
+        match found {
+            Ok(found) => {
+                let is_other = title.is_some_and(|title| *title != *found);
+                look.odd_if(is_other, &format!("{what} has another title"));
+            }
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                look.odd_if(true, &format!("{what} leads nowhere"));
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    };
+    let playlist = |id| wait(api.playlist(id)).map(|list| list.summary.title);
+    for section in home {
+        match &section.content {
+            HomeContent::Features(features) => {
+                for feature in features {
+                    // Their titles are words of the page.
+                    match feature.target {
+                        FeatureTarget::Playlist(id) => open("a feature", None, playlist(id))?,
+                        FeatureTarget::Chart(id) => open("a chart", None, playlist(id))?,
+                        FeatureTarget::Daily | FeatureTarget::Roam => {}
+                    }
+                }
+            }
+            HomeContent::Playlists(cards) => {
+                for card in cards.iter().take(2) {
+                    open("a playlist", Some(&card.title), playlist(card.id))?;
+                }
+            }
+            HomeContent::Releases { albums, .. } => {
+                // Those that are sold come last.
+                for album in albums.first().into_iter().chain(albums.last()) {
+                    let found = wait(api.album(album.id)).map(|album| album.summary.title);
+                    open("an album", Some(&album.title), found)?;
+                }
+            }
+            HomeContent::Episodes(episodes) => {
+                for episode in episodes.iter().take(2) {
+                    let found = wait(api.episode(episode.id)).map(|episode| episode.title);
+                    open("an episode", Some(&episode.title), found)?;
+                    let podcast = &episode.podcast;
+                    let found = wait(api.podcast(podcast.id)).map(|podcast| podcast.summary.title);
+                    open("a podcast", Some(&podcast.title), found)?;
+                }
+            }
+            HomeContent::Songs(_) => {}
+        }
+    }
+    Ok(look)
 }
 
 fn comments(api: &Api, thread: Thread, order: CommentOrder) -> Option<Result<Look>> {
@@ -951,30 +1015,41 @@ fn steps() -> Vec<Step> {
     });
 
     step("daily_songs", &[], |api, _| listed(api.daily_songs()));
-    step("home_section/today", &[], |api, _| {
-        section(api, HomeKind::Today)
+    step("home_section/today", &[], |api, found| {
+        section(api, found, HomeKind::Today)
     });
-    step("home_section/playlists", &[], |api, _| {
-        section(api, HomeKind::Playlists)
+    step("home_section/playlists", &[], |api, found| {
+        section(api, found, HomeKind::Playlists)
     });
-    step("home_section/similar_songs", &[], |api, _| {
-        section(api, HomeKind::SimilarSongs)
+    step("home_section/similar_songs", &[], |api, found| {
+        section(api, found, HomeKind::SimilarSongs)
     });
-    step("home_section/style_songs", &[], |api, _| {
-        section(api, HomeKind::StyleSongs)
+    step("home_section/style_songs", &[], |api, found| {
+        section(api, found, HomeKind::StyleSongs)
     });
-    step("home_section/member_songs", &[], |api, _| {
-        section(api, HomeKind::MemberSongs)
+    step("home_section/member_songs", &[], |api, found| {
+        section(api, found, HomeKind::MemberSongs)
     });
-    step("home_section/new_releases", &[], |api, _| {
-        section(api, HomeKind::NewReleases)
+    step("home_section/new_releases", &[], |api, found| {
+        section(api, found, HomeKind::NewReleases)
     });
-    step("home_section/music_episodes", &[], |api, _| {
-        section(api, HomeKind::MusicEpisodes)
+    step("home_section/music_episodes", &[], |api, found| {
+        section(api, found, HomeKind::MusicEpisodes)
     });
-    step("home_section/podcasts", &[], |api, _| {
-        section(api, HomeKind::Podcasts)
+    step("home_section/episode_picks", &[], |api, found| {
+        section(api, found, HomeKind::EpisodePicks)
     });
+    step(
+        "home_section/opened",
+        &[
+            "home_section/today",
+            "home_section/playlists",
+            "home_section/new_releases",
+            "home_section/music_episodes",
+            "home_section/episode_picks",
+        ],
+        |api, found| Some(open_from_home(api, &found.home)),
+    );
     step("charts", &[], |api, found| {
         Some(wait(api.charts()).map(|groups| {
             let charts: Vec<_> = groups.iter().flat_map(|group| &group.charts).collect();

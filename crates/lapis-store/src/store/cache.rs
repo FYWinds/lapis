@@ -60,7 +60,7 @@ impl CacheKey<Option<HomeSection>> {
             HomeKind::MemberSongs => "member_songs",
             HomeKind::NewReleases => "new_releases",
             HomeKind::MusicEpisodes => "music_episodes",
-            HomeKind::Podcasts => "podcasts",
+            HomeKind::EpisodePicks => "episode_picks",
         };
         Self::new(format!("home/{kind}"))
     }

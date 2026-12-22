@@ -44,6 +44,8 @@ pub struct Choice {
     play: Play,
     /// The first songs of it, or all of them.
     songs: Vec<Arc<Song>>,
+    /// They are still to come.
+    waits: bool,
     facts: SharedString,
 }
 
@@ -151,6 +153,10 @@ fn of_playlist(
 ) -> Choice {
     let is_chart = matches!(things::playlist_route(id, cx), Route::Chart(_));
     let whole = near.then(|| data.update(cx, |data, cx| data.playlist(id, cx)));
+    let waits = whole.as_ref().is_some_and(|whole| {
+        let load = whole.read(cx).load();
+        load.value().is_none() && load.error().is_none()
+    });
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let kind = if is_chart {
         Kind::Chart(id)
@@ -191,6 +197,7 @@ fn of_playlist(
         route: kind.route(),
         play: Play::Thing(thing),
         songs,
+        waits,
         facts: facts.into(),
     }
 }
@@ -211,6 +218,7 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
             route: Route::Downloads,
             play: Play::Group(Group::new(songs.clone(), item::downloads_source())),
             songs,
+            waits: false,
             facts: facts.into(),
         }]);
     }
@@ -241,9 +249,9 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
         });
         return Choices::There(all.collect());
     }
-    data.update(cx, |data, cx| {
+    let charts = data.update(cx, |data, cx| {
         data.section(HomeKind::Playlists, cx);
-        data.charts(cx);
+        data.charts(cx)
     });
     let cards = data.read(cx).cards(cx);
     if !cards.is_empty() {
@@ -265,9 +273,13 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
         });
         return Choices::There(all.collect());
     }
-    let groups = data.read(cx).groups(cx);
-    let Some(chart) = groups.iter().flat_map(|group| &group.charts).next() else {
-        return Choices::Coming;
+    let Some(chart) = data.read(cx).ordered_charts(cx).into_iter().next() else {
+        let load = charts.read(cx).load();
+        return if load.value().is_some() || load.error().is_some() {
+            Choices::Failed
+        } else {
+            Choices::Coming
+        };
     };
     things::know_chart(chart.id, cx);
     let title = "先听听大家在听什么".into();
@@ -591,6 +603,18 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> Div {
         let (side, step) = (sizes.side.floor(), sizes.step);
+        if self.pile.cards.is_empty() {
+            return match &choice.play {
+                _ if choice.waits => waiting_pile(sizes, cx),
+                // Its songs cannot be had, but it plays.
+                Play::Thing(thing) => {
+                    let cover = artwork::cover(&thing.artwork, 0, px(side), window, cx);
+                    let cover = Cover::new(cover, px(side)).radius(cx.theme().radius_lg);
+                    div().flex_none().w(px(side + 3. * step)).child(cover)
+                }
+                _ => div(),
+            };
+        }
         let mut moving = false;
         let mut cards = Vec::new();
         // The ones behind are drawn first, and the one that goes last.
@@ -692,23 +716,23 @@ impl Today {
             );
             let id = song.id;
             let (pressed, play) = (choice.clone(), choice.play.clone());
-            let target = div()
-                .id(("today-cover", id.0))
-                .size(px(side))
-                .when(!leaves, |target| {
-                    target
-                        .cursor_pointer()
-                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                            if *over {
-                                this.over = Some(id);
-                            } else if this.over == Some(id) {
-                                this.over = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(move |_, _, cx| start_at(&pressed, id, cx))
-                })
-                .child(face);
+            let target =
+                div()
+                    .id(("today-cover", id.0))
+                    .size(px(side * scale))
+                    .when(!leaves, |target| {
+                        target
+                            .cursor_pointer()
+                            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                if *over {
+                                    this.over = Some(id);
+                                } else if this.over == Some(id) {
+                                    this.over = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_click(move |_, _, cx| start_at(&pressed, id, cx))
+                    });
             let target = if is_front || leaves {
                 target.into_any_element()
             } else {
@@ -719,12 +743,15 @@ impl Today {
                 Play::Thing(thing) => things::song_menu(thing, id, cx),
                 _ => Menu::new(),
             };
-            // What can be pressed lies where it is seen.
-            cards.push(div().absolute().top_0().left_0().child(ContextMenu::new(
-                ("today-song", id.0),
-                target,
-                menu,
-            )));
+            // An effect leaves what can be pressed where it was laid out, so that
+            // is a part of its own, where the cover is seen.
+            let small = side * (1. - scale);
+            let target = div()
+                .absolute()
+                .top(px(small / 2.))
+                .left(px(at * step + small))
+                .child(ContextMenu::new(("today-song", id.0), target, menu));
+            cards.push(div().absolute().top_0().left_0().child(face).child(target));
         }
         if moving {
             window.request_animation_frame();
@@ -779,6 +806,12 @@ fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {
                 .child(button(92.))
                 .child(button(88.)),
         );
+    body.child(words)
+        .child(waiting_pile(sizes, cx))
+        .into_any_element()
+}
+
+fn waiting_pile(sizes: &Sizes, cx: &App) -> Div {
     let side = px(sizes.side.floor());
     let radius = cx.theme().radius_lg;
     let covers = (0..PILE).rev().map(|at| {
@@ -795,11 +828,10 @@ fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {
                 .translate(point(px(at * sizes.step), px(0.))),
         ))
     });
-    let pile = div()
+    div()
         .relative()
         .flex_none()
         .w(side + px(3. * sizes.step))
         .h(side)
-        .children(covers);
-    body.child(words).child(pile).into_any_element()
+        .children(covers)
 }

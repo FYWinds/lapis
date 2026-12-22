@@ -561,7 +561,7 @@ fn failures_are_told_apart() {
     });
     home.downloads().restore_jobs(vec![job]);
     home.downloads().resume_all();
-    home.until("the waiting one", |state| state.files().len() == 1);
+    home.until("the waiting one", |state| !state.files().is_empty());
     home.downloads().retry_all();
     home.until("the others", |state| {
         state.files().len() == 3 && state.jobs.len() == 1
@@ -689,8 +689,10 @@ fn a_cancelled_download_goes_on_where_it_was() {
     });
     let job = home.add([1])[0];
     home.stopped_at(job, 100_000);
-    home.service.change(|shop| shop.stop_at.clear());
     home.downloads().cancel(vec![job]);
+    // Else it may be all there before that.
+    home.until("the end", |state| state.jobs.is_empty());
+    home.service.change(|shop| shop.stop_at.clear());
     home.downloads().restore_jobs(vec![job]);
     home.done(1);
     home.service
@@ -875,6 +877,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
         podcast: PodcastRef {
             id: PodcastId(6),
             title: "播客".into(),
+            artwork: lapis_model::Artwork::None,
         },
         host: Some(host),
         play_count: 9,

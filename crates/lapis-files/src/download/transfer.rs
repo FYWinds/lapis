@@ -602,6 +602,7 @@ async fn extras(hub: &Rc<Hub>, item: &Item) -> Extras {
     let settings = hub.settings();
     let artwork = match item {
         Item::Song(song) => &song.album.artwork,
+        Item::Episode(episode) if episode.artwork == Artwork::None => &episode.podcast.artwork,
         Item::Episode(episode) => &episode.artwork,
         // It has what its owner put into it.
         Item::Cloud(_) => &Artwork::None,

@@ -573,7 +573,6 @@ impl DailyPage {
             return Some(
                 Message::new(IconName::CircleUser, "登录后才能看到")
                     .text("每天三十首，按你听过的歌来挑")
-                    .page()
                     .action(
                         Button::new("sign-in", "登录")
                             .icon(IconName::User)
@@ -591,7 +590,6 @@ impl DailyPage {
             return Some(
                 Message::new(IconName::CalendarDays, "今天的推荐还没有来")
                     .text("过一会儿再看，或者先随便听听")
-                    .page()
                     .action(
                         Button::new("roam", "去私人漫游")
                             .icon(IconName::Radio)
@@ -602,7 +600,7 @@ impl DailyPage {
             );
         }
         match (load.value(), load.error()) {
-            (None, Some(error)) => Some(pages::failure(error, again)),
+            (None, Some(error)) => Some(pages::failure(error, again).block()),
             _ => None,
         }
     }

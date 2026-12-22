@@ -5,11 +5,11 @@ use std::{sync::Arc, time::Duration, time::Instant};
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_files::Item;
 use lapis_model::{
-    Episode, ErrorKind, Origin, PlayMode, PlayState, Playlist, PlaylistKind, PlaylistSummary,
-    Quality, Scene, Song, SongId, Track,
+    Episode, Error, ErrorKind, Origin, PlayMode, PlayState, Playlist, PlaylistKind,
+    PlaylistSummary, Quality, Scene, Song, SongId, Track,
 };
 use lapis_player::{
-    Position, Setback, SetbackKind, Snapshot, Timer,
+    Player, Position, Setback, SetbackKind, Snapshot, Timer,
     queue::{Candidate, Refused, Source},
 };
 use lapis_store::EpisodeProgress;
@@ -102,6 +102,14 @@ fn is_moving(state: &PlayState) -> bool {
     matches!(state, PlayState::Playing | PlayState::Loading)
 }
 
+/// Roaming came to the last song there was, and to no other.
+fn no_next(error: &Error, again: fn(&Player)) -> Toast {
+    Toast::new("下一首没能加载出来")
+        .description(words::trouble(error))
+        .tone(ToastTone::Error)
+        .action("重试", move |_, cx| again(services(cx).engine.player()))
+}
+
 fn setback(setback: &Setback) -> Toast {
     let title = match setback.kind {
         SetbackKind::Heartbeat => {
@@ -191,7 +199,10 @@ impl Playback {
         if let Some(latest) = &now.setback
             && now.setback != before.setback
         {
-            if latest.kind != SetbackKind::Roam || roaming::failed(latest.error.clone(), cx) {
+            if latest.kind == SetbackKind::Roam && now.queue.is_roaming() {
+                toast(cx, no_next(&latest.error, |player| player.next()));
+            } else if latest.kind != SetbackKind::Roam || roaming::failed(latest.error.clone(), cx)
+            {
                 toast(cx, setback(latest));
             }
             if latest.kind == SetbackKind::Heartbeat && self.chosen.take().is_some() {
@@ -204,18 +215,9 @@ impl Playback {
         if let PlayState::Failed(error) = &now.state
             && !matches!(before.state, PlayState::Failed(_))
             && now.queue.is_roaming()
-            && now.queue.roam().is_waiting()
+            && now.queue.upcoming().next().is_none()
         {
-            let failed = Toast::new("下一首没能加载出来").tone(ToastTone::Error);
-            let again = |_: &mut gpui::Window, cx: &mut gpui::App| {
-                services(cx).engine.player().resume();
-            };
-            toast(
-                cx,
-                failed
-                    .description(words::trouble(error))
-                    .action("重试", again),
-            );
+            toast(cx, no_next(error, |player| player.resume()));
         }
         match &now.state {
             PlayState::Failed(error) if error.kind == ErrorKind::Offline => {

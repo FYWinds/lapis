@@ -1,5 +1,6 @@
 //! Drawn covers, or the ones in the folder `LAPIS_DEV_COVERS` names.
 
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
@@ -25,6 +26,67 @@ static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
 });
 
 const SIDE: u32 = 320;
+
+/// How pictures come from the network. Those on the disk are there as ever.
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "only the development panel has them all")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PictureLine {
+    #[default]
+    Usual,
+    /// Each takes a while.
+    Slow,
+    /// One in three fails twice before it comes.
+    Shaky,
+    /// None comes.
+    Cut,
+}
+
+impl PictureLine {
+    /// Identifier and name of each, for the development panel.
+    #[cfg(feature = "devtools")]
+    pub const ALL: [(Self, &str, &str); 4] = [
+        (Self::Usual, "usual", "平常"),
+        (Self::Slow, "slow", "每张慢 0.8 秒"),
+        (Self::Shaky, "shaky", "三张里有一张先失败两次"),
+        (Self::Cut, "cut", "断线，一张都取不到"),
+    ];
+}
+
+/// Where the pictures of the made-up service come from.
+#[derive(Default)]
+pub struct Gallery {
+    pub line: PictureLine,
+    /// How often a picture failed.
+    failed: HashMap<Arc<str>, u8>,
+}
+
+impl Gallery {
+    /// How many milliseconds the next answer takes, and what is wrong with it.
+    pub fn next(&mut self, address: &Arc<str>) -> (u64, Option<ErrorKind>) {
+        match self.line {
+            PictureLine::Usual => (0, None),
+            PictureLine::Slow => (800, None),
+            PictureLine::Cut => (50, Some(ErrorKind::Offline)),
+            PictureLine::Shaky => {
+                let sum = address.bytes().map(u64::from).sum::<u64>();
+                let failed = self.failed.entry(address.clone()).or_default();
+                if !sum.is_multiple_of(3) || *failed == 2 {
+                    return (80, None);
+                }
+                *failed += 1;
+                let kind = if *failed == 1 {
+                    ErrorKind::Offline
+                } else {
+                    ErrorKind::Server
+                };
+                (80, Some(kind))
+            }
+        }
+    }
+}
 
 /// The file behind the address of a made-up picture.
 pub fn load(address: Arc<str>) -> Answer<Bytes> {

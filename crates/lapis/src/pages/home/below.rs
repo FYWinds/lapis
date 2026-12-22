@@ -407,11 +407,16 @@ impl Below {
             (charts.load().clone(), charts.came)
         };
         let state = match (load.value(), load.error()) {
-            (Some(groups), _) => {
-                let main = groups.iter().flat_map(|group| &group.charts);
-                let main = main.filter(|chart| !chart.top.is_empty()).take(4);
-                let cards: Vec<_> = main
-                    .map(|chart| cards::chart_with_songs(chart, window, cx))
+            (Some(_), _) => {
+                let charts = self.data.read(cx).ordered_charts(cx).into_iter().take(4);
+                let cards: Vec<_> = charts
+                    .map(|chart| {
+                        let first = self
+                            .data
+                            .update(cx, |data, cx| data.first_places(&chart, cx));
+                        let (top, waits) = first;
+                        cards::chart_with_songs(&chart, &top, window, cx).waiting(waits)
+                    })
                     .collect();
                 if cards.is_empty() {
                     State::None
@@ -441,25 +446,24 @@ impl Below {
     }
 
     fn podcasts(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
-        let (content, state, came) = self.section(HomeKind::Podcasts, cx);
+        let (content, state, came) = self.section(HomeKind::EpisodePicks, cx);
         let state = match content {
             Some(HomeSection {
-                content: HomeContent::Podcasts(podcasts),
+                content: HomeContent::Episodes(episodes),
                 ..
-            }) if !podcasts.is_empty() => {
-                let count = podcasts.len().min(6);
+            }) if !episodes.is_empty() => {
+                let episodes = episodes.into_iter().take(6).map(Arc::new);
+                let group = crate::episodes::Group::new(episodes, crate::episodes::mixed("播客"));
+                let count = group.episodes.len();
                 let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
-                    let podcast = &podcasts[at];
-                    let about = podcast.description.clone().map(Into::into);
-                    cards::podcast(podcast, about, 0, CardShape::Row, width, window, cx)
-                        .into_any_element()
+                    cards::episode(&group, at, CardShape::Row, width, window, cx).into_any_element()
                 });
                 let data = self.data.clone();
                 let again = move |_: &mut Window, cx: &mut App| {
-                    data.update(cx, |data, cx| data.another(HomeKind::Podcasts, cx));
+                    data.update(cx, |data, cx| data.another(HomeKind::EpisodePicks, cx));
                 };
                 // Another batch comes where the last one goes.
-                let is_leaving = self.data.read(cx).awaits_another(HomeKind::Podcasts);
+                let is_leaving = self.data.read(cx).awaits_another(HomeKind::EpisodePicks);
                 let shown = f32::from(!is_leaving);
                 let shown = transition("podcasts-batch", shown, motion::fade(), window, cx);
                 State::Ready {
@@ -486,7 +490,7 @@ impl Below {
             "播客",
             "播客",
             state,
-            self.again(HomeKind::Podcasts),
+            self.again(HomeKind::EpisodePicks),
             loading,
             window,
             cx,
@@ -542,12 +546,7 @@ impl Render for Below {
         let sign_in = (!account::is_signed_in(cx)).then(|| {
             let message = Message::new(IconName::CircleUser, "登录后，前面还有每日推荐和私人漫游")
                 .line()
-                .action(
-                    Button::new("sign-in", "登录")
-                        .icon(IconName::User)
-                        .variant(ButtonVariant::Primary)
-                        .on_click(|_, _, cx| login::open(cx)),
-                );
+                .action(Button::new("sign-in", "登录").on_click(|_, _, cx| login::open(cx)));
             div()
                 .px(px(metrics::GUTTER))
                 .pb(px(metrics::SECTION_GAP))
