@@ -424,9 +424,17 @@ fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome 
 fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncApp) -> Outcome {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows_sys::Win32::UI::Input::Ime::{
-        CPS_COMPLETE, ImmGetContext, ImmNotifyIME, ImmReleaseContext, ImmSetCompositionStringW,
-        NI_COMPOSITIONSTR, SCS_SETSTR,
+        COMPOSITIONSTRING, GCS_COMPSTR, GCS_RESULTSTR, HIMC, INPUTCONTEXT, ImmCreateIMCC,
+        ImmGetCompositionStringW, ImmGetContext, ImmLockIMCC, ImmReleaseContext, ImmUnlockIMC,
+        ImmUnlockIMCC,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_IME_COMPOSITION};
+
+    // Missing in the bindings.
+    #[link(name = "imm32")]
+    unsafe extern "system" {
+        fn ImmLockIMC(context: HIMC) -> *mut INPUTCONTEXT;
+    }
 
     let handle = window.update(cx, |_, window, _| {
         HasWindowHandle::window_handle(window).map(|handle| handle.as_raw())
@@ -436,25 +444,39 @@ fn compose(window: AnyWindowHandle, words: &str, is_done: bool, cx: &mut AsyncAp
     };
     let handle = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
     let words: Vec<u16> = words.encode_utf16().collect();
-    let length = (words.len() * 2) as u32;
+    let what = if is_done { GCS_RESULTSTR } else { GCS_COMPSTR };
+    let head = size_of::<COMPOSITIONSTRING>();
     // SAFETY: the window belongs to this thread and is still there. It is not
-    // borrowed now, since these calls come back to it before they return.
-    let taken = unsafe {
+    // borrowed now, since the message comes back to it. The memory is as large
+    // as it says it is, and stays with the input context.
+    let kept = unsafe {
         let context = ImmGetContext(handle);
         if context.is_null() {
             return Err("the window has no input method".into());
         }
-        let words = words.as_ptr().cast();
-        let mut taken =
-            ImmSetCompositionStringW(context, SCS_SETSTR, words, length, std::ptr::null(), 0);
+        let block = ImmCreateIMCC((head + words.len() * 2) as u32);
+        let text = ImmLockIMCC(block).cast::<COMPOSITIONSTRING>();
+        text.write(std::mem::zeroed());
+        (*text).dwSize = (head + words.len() * 2) as u32;
+        let (length, offset) = (words.len() as u32, head as u32);
         if is_done {
-            taken &= ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+            ((*text).dwResultStrLen, (*text).dwResultStrOffset) = (length, offset);
+        } else {
+            ((*text).dwCompStrLen, (*text).dwCompStrOffset) = (length, offset);
         }
+        let letters = text.cast::<u8>().add(head).cast::<u16>();
+        letters.copy_from_nonoverlapping(words.as_ptr(), words.len());
+        ImmUnlockIMCC(block);
+        let input = ImmLockIMC(context);
+        (*input).hCompStr = block;
+        ImmUnlockIMC(context);
+        let kept = ImmGetCompositionStringW(context, what, std::ptr::null_mut(), 0);
         ImmReleaseContext(handle, context);
-        taken
+        SendMessageW(handle, WM_IME_COMPOSITION, 0, what as isize);
+        kept
     };
-    if taken == 0 {
-        return Err("the input method did not take it".into());
+    if kept as usize != words.len() * 2 {
+        return Err(format!("the input method kept {kept} bytes").into());
     }
     Ok(())
 }
