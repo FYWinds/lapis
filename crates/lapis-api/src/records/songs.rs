@@ -1,22 +1,18 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use lapis_model::{Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Label, Song, SongId};
-use serde::{
-    Deserialize, Deserializer,
-    de::{Error as _, IgnoredAny},
-};
+use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::value::RawValue;
 
 use super::{
     access::{Privilege, access, embedded},
-    albums::AlbumRecord,
-    artists::{ArtistRecord, artist_refs},
     json::{List, first, lax, loose, text},
     pictures::picture,
 };
 use crate::client::Client;
 
-/// A song as most endpoints have it.
+/// A song. Some endpoints use the older names for the same things, some have been
+/// seen with both.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SongRecord {
@@ -52,6 +48,20 @@ pub struct SongRecord {
     /// Comes along in search results and recommendations.
     #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
+
+    // The older names of `ar`, `al`, `alia`, `tns`, `dt` and `cd`.
+    #[serde(default)]
+    artists: List<ArtistOfSong>,
+    #[serde(default, deserialize_with = "loose")]
+    album: Option<AlbumOfSong>,
+    #[serde(default)]
+    alias: List<Arc<str>>,
+    #[serde(default)]
+    trans_names: List<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
+    duration: u64,
+    #[serde(default, deserialize_with = "loose")]
+    disc: Option<Arc<str>>,
 }
 
 #[derive(Deserialize)]
@@ -62,7 +72,7 @@ pub struct ArtistOfSong {
     pub name: Option<Arc<str>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct AlbumOfSong {
     #[serde(default, deserialize_with = "lax")]
     pub id: u64,
@@ -73,6 +83,9 @@ pub struct AlbumOfSong {
     /// The number of the picture.
     #[serde(default, deserialize_with = "loose")]
     pub pic: u64,
+    /// Only here in the older form.
+    #[serde(default, deserialize_with = "loose", rename = "publishTime")]
+    publish_time: Option<i64>,
 }
 
 /// What the uploaded file says about itself.
@@ -88,32 +101,6 @@ pub struct FileOfSong {
     pub ar: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub alb: Option<Arc<str>>,
-}
-
-/// The older form, with other names for the same things.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OldSongRecord {
-    pub id: u64,
-    #[serde(default, deserialize_with = "loose")]
-    pub name: Option<Arc<str>>,
-    #[serde(default)]
-    pub artists: List<ArtistRecord>,
-    #[serde(default, deserialize_with = "loose")]
-    pub album: Option<AlbumRecord>,
-    #[serde(default)]
-    pub alias: List<Arc<str>>,
-    #[serde(default)]
-    pub trans_names: List<Arc<str>>,
-    /// Milliseconds.
-    #[serde(default, deserialize_with = "loose")]
-    pub duration: u64,
-    #[serde(default, deserialize_with = "loose")]
-    pub disc: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "loose")]
-    pub no: u32,
-    #[serde(default, deserialize_with = "embedded")]
-    pub privilege: Option<Privilege>,
 }
 
 impl SongRecord {
@@ -132,25 +119,8 @@ impl SongRecord {
             flag: 0,
         }
     }
-}
 
-/// Either form of a song.
-pub trait AnySong {
-    fn id(&self) -> u64;
-    fn take_privilege(&mut self) -> Option<Privilege>;
     /// `access` is what the privilege was turned into; `in_cloud` what it said.
-    fn into_song(self, access: Access, in_cloud: bool) -> Song;
-}
-
-impl AnySong for SongRecord {
-    fn id(&self) -> u64 {
-        self.id
-    }
-
-    fn take_privilege(&mut self) -> Option<Privilege> {
-        self.privilege.take()
-    }
-
     fn into_song(self, access: Access, in_cloud: bool) -> Song {
         let in_cloud = in_cloud || self.pc.is_some();
         // A file the catalogue does not know is described by nothing but itself.
@@ -162,8 +132,12 @@ impl AnySong for SongRecord {
             ),
             None => (None, None, None),
         };
-        let mut artists: Vec<ArtistRef> = self
-            .ar
+        let artists = if self.ar.items.is_empty() {
+            self.artists
+        } else {
+            self.ar
+        };
+        let mut artists: Vec<ArtistRef> = artists
             .items
             .into_iter()
             .filter_map(|artist| {
@@ -176,87 +150,36 @@ impl AnySong for SongRecord {
         if artists.is_empty() {
             artists.extend(file_artist.map(|name| ArtistRef { id: None, name }));
         }
-        let (album_id, album_name, album_picture) = match self.al {
-            Some(album) => (AlbumId::nonzero(album.id), text(album.name), album.pic_url),
-            None => (None, None, None),
-        };
+        let album = self.al.or(self.album).unwrap_or_default();
         Song {
             id: SongId(self.id),
             title: text(self.name).or(file_title).unwrap_or_default(),
-            subtitle: first(self.tns).or_else(|| first(self.alia)),
+            subtitle: first(self.tns)
+                .or_else(|| first(self.trans_names))
+                .or_else(|| first(self.alia))
+                .or_else(|| first(self.alias)),
             artists: artists.into(),
             album: AlbumRef {
-                id: album_id,
-                name: album_name.or(file_album).unwrap_or_default(),
-                artwork: picture(album_picture),
+                id: AlbumId::nonzero(album.id),
+                name: text(album.name).or(file_album).unwrap_or_default(),
+                artwork: picture(album.pic_url),
             },
-            duration: Duration::from_millis(self.dt),
-            disc: disc(self.cd.as_deref()),
+            duration: Duration::from_millis(self.dt.max(self.duration)),
+            disc: disc(self.cd.or(self.disc).as_deref()),
             number: self.no,
-            released_at: self.publish_time.filter(|&at| at > 0),
+            released_at: self
+                .publish_time
+                .or(album.publish_time)
+                .filter(|&at| at > 0),
             in_cloud,
             access,
         }
-    }
-}
-
-impl AnySong for OldSongRecord {
-    fn id(&self) -> u64 {
-        self.id
-    }
-
-    fn take_privilege(&mut self) -> Option<Privilege> {
-        self.privilege.take()
-    }
-
-    fn into_song(self, access: Access, in_cloud: bool) -> Song {
-        let album = self.album.unwrap_or_default();
-        Song {
-            id: SongId(self.id),
-            title: self.name.unwrap_or_default(),
-            subtitle: first(self.trans_names).or_else(|| first(self.alias)),
-            artists: artist_refs(self.artists).into(),
-            duration: Duration::from_millis(self.duration),
-            disc: disc(self.disc.as_deref()),
-            number: self.no,
-            // The song has no date of its own.
-            released_at: album.publish_time.filter(|&at| at > 0),
-            album: album.into_ref(),
-            in_cloud,
-            access,
-        }
-    }
-}
-
-/// For endpoints that have been seen with both forms, or of which it is not
-/// known which one they have.
-pub enum EitherSong {
-    New(SongRecord),
-    Old(OldSongRecord),
-}
-
-impl<'de> Deserialize<'de> for EitherSong {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Form {
-            artists: Option<IgnoredAny>,
-            album: Option<IgnoredAny>,
-        }
-        // Not an untagged enum: lists inside need the text itself to read.
-        let text = <&'de RawValue>::deserialize(deserializer)?.get();
-        let form: Form = serde_json::from_str(text).map_err(D::Error::custom)?;
-        if form.artists.is_some() || form.album.is_some() {
-            serde_json::from_str(text).map(Self::Old)
-        } else {
-            serde_json::from_str(text).map(Self::New)
-        }
-        .map_err(D::Error::custom)
     }
 }
 
 /// A song the service suggests. Why it does stands among the fields of the song.
 pub struct SuggestedSong {
-    pub song: EitherSong,
+    pub song: SongRecord,
     /// The service's name for the reason, which it wants back.
     pub alg: Option<Arc<str>>,
     /// In words.
@@ -286,29 +209,6 @@ impl<'de> Deserialize<'de> for SuggestedSong {
     }
 }
 
-impl AnySong for EitherSong {
-    fn id(&self) -> u64 {
-        match self {
-            Self::New(song) => song.id(),
-            Self::Old(song) => song.id(),
-        }
-    }
-
-    fn take_privilege(&mut self) -> Option<Privilege> {
-        match self {
-            Self::New(song) => song.take_privilege(),
-            Self::Old(song) => song.take_privilege(),
-        }
-    }
-
-    fn into_song(self, access: Access, in_cloud: bool) -> Song {
-        match self {
-            Self::New(song) => song.into_song(access, in_cloud),
-            Self::Old(song) => song.into_song(access, in_cloud),
-        }
-    }
-}
-
 /// Written `1`, `01` or `1/2`.
 fn disc(text: Option<&str>) -> u32 {
     let text = text.unwrap_or_default().trim_start();
@@ -320,11 +220,7 @@ impl Client {
     /// Turns records into songs, one for each and in the same order. What the
     /// account may do with them is in the records themselves or in the list
     /// that came next to them.
-    pub fn songs_from<S: AnySong>(
-        &self,
-        records: Vec<S>,
-        privileges: List<Privilege>,
-    ) -> Vec<Song> {
+    pub fn songs_from(&self, records: Vec<SongRecord>, privileges: List<Privilege>) -> Vec<Song> {
         if privileges.skipped > 0 {
             // Their songs count as playable until the service says otherwise.
             log::warn!("{} unreadable privileges left out", privileges.skipped);
@@ -338,20 +234,20 @@ impl Client {
             .collect();
         let mut records = records;
         for record in &mut records {
-            if let Some(privilege) = record.take_privilege() {
-                privileges.insert(record.id(), privilege);
+            if let Some(privilege) = record.privilege.take() {
+                privileges.insert(record.id, privilege);
             }
         }
 
         let is_member = {
             let mut state = self.state();
-            state.known.note(privileges.values());
+            state.catalogue.note(privileges.values());
             state.is_member()
         };
         records
             .into_iter()
             .map(|record| {
-                let privilege = privileges.get(&record.id());
+                let privilege = privileges.get(&record.id);
                 let in_cloud = privilege.is_some_and(|privilege| privilege.cs);
                 record.into_song(access(privilege, is_member), in_cloud)
             })
@@ -359,9 +255,9 @@ impl Client {
     }
 
     /// The same for songs that have something else with them.
-    pub fn songs_with<S: AnySong, T>(
+    pub fn songs_with<T>(
         &self,
-        records: impl IntoIterator<Item = (S, T)>,
+        records: impl IntoIterator<Item = (SongRecord, T)>,
     ) -> impl Iterator<Item = (Song, T)> {
         let (songs, others): (Vec<_>, Vec<_>) = records.into_iter().unzip();
         let songs = self.songs_from(songs, List::default());
@@ -381,7 +277,7 @@ mod tests {
                 "dt":61000,"cd":"02","no":7,"publishTime":1000}"#,
         )
         .expect("a record");
-        let old: OldSongRecord = serde_json::from_str(
+        let old: SongRecord = serde_json::from_str(
             r#"{"id":1,"name":"n","artists":[{"id":2,"name":"a","picUrl":"x"}],
                 "album":{"id":3,"name":"b","picUrl":"p","publishTime":1000,"songs":[]},
                 "alias":["other"],"transNames":["translated"],"duration":61000,

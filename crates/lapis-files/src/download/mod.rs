@@ -79,7 +79,7 @@ pub struct DownloadsConfig {
 pub struct DownloadSettings {
     /// Unfinished files are in here, too, in a directory of their own.
     pub folder: PathBuf,
-    /// How many are loaded at the same time, from 1 to 5.
+    /// How many are loaded at the same time, at least one.
     pub at_once: usize,
     pub file_name: FileName,
     pub subfolders: Subfolders,
@@ -139,9 +139,14 @@ impl DownloadsState {
     /// The files that are not in the folder of today, but in one that was used
     /// before. They play from there all the same.
     pub fn elsewhere(&self) -> Vec<DownloadId> {
+        self.outside(&self.folder)
+    }
+
+    /// The files that would be left behind if this was the folder.
+    pub fn outside(&self, folder: &Path) -> Vec<DownloadId> {
         let files = self.files().iter();
-        let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
-        elsewhere.map(|file| file.id).collect()
+        let outside = files.filter(|file| !file.missing && !file.is_in(folder));
+        outside.map(|file| file.id).collect()
     }
 
     /// Every folder with files of these: the one of today, and those used

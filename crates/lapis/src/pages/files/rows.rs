@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString};
-use lapis_files::{DownloadId, Downloaded, FileState, FolderId, Item, LocalSong, Problem};
-use lapis_model::{CloudFile, FileId, Quality, SongId, Track};
+use lapis_files::{DownloadId, Downloaded, FileState, Item, LocalSong, Problem};
+use lapis_model::{CloudFile, FileId, FolderId, Quality, SongId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, size, thousands};
 use lapis_ui::{

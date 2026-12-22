@@ -20,6 +20,7 @@ use serde::Deserialize;
 use crate::{
     Api,
     client::Client,
+    known::Lists,
     params::Params,
     records::{
         json::{List, loose},
@@ -124,6 +125,9 @@ impl Library for Api {
 
 const LISTS_PER_PAGE: usize = 1000;
 
+/// A playlist with the numbers of its songs.
+const ENTRIES: &str = "/api/v6/playlist/detail";
+
 #[derive(Deserialize)]
 struct PlaylistsReply {
     #[serde(default, deserialize_with = "loose")]
@@ -139,10 +143,29 @@ struct EntriesReply {
 
 impl Client {
     async fn my_playlists(self: &Arc<Self>) -> Result<Vec<PlaylistSummary>> {
-        let (user, epoch) = {
-            let state = self.state();
-            (state.signed_in()?.user.id, state.epoch)
-        };
+        let _turn = self.listing.lock().await;
+        self.ask_for_lists().await.map(|(playlists, _)| playlists)
+    }
+
+    /// What the account's playlists are to it. Asked for once, however many want
+    /// to know.
+    async fn lists(self: &Arc<Self>) -> Result<Arc<Lists>> {
+        self.signed_in()?;
+        let known = || self.state().known().lists.clone();
+        if let Some(lists) = known() {
+            return Ok(lists);
+        }
+        let _turn = self.listing.lock().await;
+        match known() {
+            Some(lists) => Ok(lists),
+            None => self.ask_for_lists().await.map(|(_, lists)| lists),
+        }
+    }
+
+    /// The caller holds `listing`.
+    async fn ask_for_lists(self: &Arc<Self>) -> Result<(Vec<PlaylistSummary>, Arc<Lists>)> {
+        let (account, epoch) = self.signed_in()?;
+        let user = account.user.id;
         let mut lists: Vec<PlaylistSummary> = self
             .playlists_of(user)
             .await?
@@ -159,11 +182,11 @@ impl Client {
             PlaylistKind::Subscribed | PlaylistKind::Other => 2,
         });
 
-        let mut state = self.state();
-        if state.epoch == epoch {
-            state.known.lists = Some(lists.iter().map(|list| (list.id, list.kind)).collect());
+        let kinds: Arc<Lists> = Arc::new(lists.iter().map(|list| (list.id, list.kind)).collect());
+        if let Some(known) = self.state().known_in(epoch) {
+            known.lists = Some(kinds.clone());
         }
-        Ok(lists)
+        Ok((lists, kinds))
     }
 
     /// Those somebody made and those they subscribed to, in their order.
@@ -194,55 +217,30 @@ impl Client {
     /// What a playlist is to the account. The two kinds have endpoints of their
     /// own, so the account's lists have to be known before asking for one.
     pub async fn kind_of(self: &Arc<Self>, id: PlaylistId) -> Result<PlaylistKind> {
-        let known = {
-            let state = self.state();
-            match (&state.known.lists, state.account()) {
-                (Some(lists), _) => Some(lists.get(&id).copied()),
-                (None, None) => Some(None),
-                (None, Some(_)) => None,
-            }
-        };
-        let kind = match known {
-            Some(kind) => kind,
-            None => self
-                .my_playlists()
-                .await?
-                .iter()
-                .find(|list| list.id == id)
-                .map(|list| list.kind),
-        };
-        Ok(kind.unwrap_or(PlaylistKind::Other))
+        if self.state().account().is_none() {
+            return Ok(PlaylistKind::Other);
+        }
+        let lists = self.lists().await?;
+        Ok(lists.kind(id).unwrap_or(PlaylistKind::Other))
     }
 
     /// The playlist the liked songs are in; an account without one likes none.
     pub async fn liked_list(self: &Arc<Self>) -> Result<Option<PlaylistId>> {
-        let known = {
-            let state = self.state();
-            state.signed_in()?;
-            state.known.liked_list()
-        };
-        if let Some(known) = known {
-            return Ok(known);
-        }
-        let lists = self.my_playlists().await?;
-        Ok(lists
-            .iter()
-            .find(|list| list.kind == PlaylistKind::Liked)
-            .map(|list| list.id))
+        Ok(self.lists().await?.liked())
     }
 
     pub async fn liked_songs(self: Arc<Self>) -> Result<Vec<SongId>> {
         let Some(id) = self.liked_list().await? else {
             return Ok(Vec::new());
         };
-        let entries = self.entries(id).await?.usable("/api/v6/playlist/detail")?;
+        let entries = self.entries(id).await?.usable(ENTRIES)?;
         Ok(entries.iter().map(|entry| SongId(entry.id)).collect())
     }
 
     /// Which songs are in a playlist of the account now.
     async fn entries(self: &Arc<Self>, id: PlaylistId) -> Result<List<TrackId>> {
         let request = Request::new(
-            "/api/v6/playlist/detail",
+            ENTRIES,
             Params::default()
                 .with("id", id.to_string())
                 .with("n", 0)

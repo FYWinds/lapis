@@ -1,22 +1,58 @@
-//! What answers have taught, kept to spare questions. It is about whoever is
-//! signed in, and goes with them.
+//! What answers have taught, kept to spare questions.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use lapis_model::{EpisodeId, PlaylistId, PlaylistKind, Quality, SongId};
 use serde::{Deserialize, Serialize};
 
 use crate::records::access::Privilege;
 
+/// About whoever is signed in. Goes with them.
 #[derive(Default)]
 pub struct Known {
-    /// The account's own lists and what they are to it.
-    pub lists: Option<HashMap<PlaylistId, PlaylistKind>>,
+    pub lists: Option<Arc<Lists>>,
+    /// The account was already given songs to roam through.
+    pub roamed: bool,
+}
+
+/// The account's own lists and what they are to it.
+#[derive(Clone)]
+pub struct Lists(HashMap<PlaylistId, PlaylistKind>);
+
+impl FromIterator<(PlaylistId, PlaylistKind)> for Lists {
+    fn from_iter<I: IntoIterator<Item = (PlaylistId, PlaylistKind)>>(lists: I) -> Self {
+        Self(lists.into_iter().collect())
+    }
+}
+
+impl Lists {
+    pub fn kind(&self, id: PlaylistId) -> Option<PlaylistKind> {
+        self.0.get(&id).copied()
+    }
+
+    /// The playlist the liked songs are in, which not every account has.
+    pub fn liked(&self) -> Option<PlaylistId> {
+        let mut lists = self.0.iter();
+        lists
+            .find(|(_, kind)| **kind == PlaylistKind::Liked)
+            .map(|(id, _)| *id)
+    }
+
+    /// `None` when the account no longer has it.
+    pub fn note(&mut self, id: PlaylistId, kind: Option<PlaylistKind>) {
+        match kind {
+            Some(kind) => self.0.insert(id, kind),
+            None => self.0.remove(&id),
+        };
+    }
+}
+
+/// About what the service has. The same whoever is signed in.
+#[derive(Default)]
+pub struct Catalogue {
     pub songs: HashMap<SongId, KnownSong>,
     /// The number the sound of an episode has among the songs.
     pub sounds: HashMap<EpisodeId, SongId>,
-    /// The account was already given songs to roam through.
-    pub roamed: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -35,19 +71,7 @@ pub struct Terms {
     pub right_source: i64,
 }
 
-impl Known {
-    /// The playlist the liked songs are in, which not every account has. `None`
-    /// while its lists are not known.
-    pub fn liked_list(&self) -> Option<Option<PlaylistId>> {
-        let lists = self.lists.as_ref()?;
-        Some(
-            lists
-                .iter()
-                .find(|(_, kind)| **kind == PlaylistKind::Liked)
-                .map(|(id, _)| *id),
-        )
-    }
-
+impl Catalogue {
     pub fn note<'a>(&mut self, privileges: impl IntoIterator<Item = &'a Privilege>) {
         for privilege in privileges {
             let song = self.songs.entry(SongId(privilege.id)).or_default();

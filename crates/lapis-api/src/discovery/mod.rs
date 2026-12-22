@@ -22,7 +22,7 @@ use crate::{
         json::{List, lax, loose, text},
         pictures::picture,
         playlists::PlaylistRecord,
-        songs::{OldSongRecord, SuggestedSong},
+        songs::{SongRecord, SuggestedSong},
     },
     transport::Request,
 };
@@ -173,7 +173,7 @@ impl ChartRecord {
 #[derive(Deserialize)]
 struct SimilarReply {
     #[serde(default)]
-    songs: List<OldSongRecord>,
+    songs: List<SongRecord>,
 }
 
 #[derive(Deserialize)]
@@ -190,7 +190,7 @@ struct TaggedReply {
 
 impl Client {
     async fn daily_songs(self: Arc<Self>) -> Result<Vec<DailySong>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(
             "/api/v3/discovery/recommend/songs",
             Params::default().with("limit", 30),

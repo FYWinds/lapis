@@ -21,7 +21,7 @@ use super::{
     Added, DownloadSettings, DownloadsConfig, DownloadsState,
     job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState},
     mover::{self, MoveState, Mover, SharedTally},
-    transfer,
+    transfer::{self, Parts},
 };
 use crate::{
     Failure, Progress, paths,
@@ -208,7 +208,7 @@ impl worker::Hub for Hub {
         self.stop_busy(None, &JobState::Paused);
         let cancelled = self.lists().queue.all_cancelled();
         let parts = self.give_up(&cancelled);
-        parts.iter().for_each(|part| transfer::discard(part));
+        parts.iter().for_each(Parts::discard);
         // Everything handed to the database before is done after this.
         let _ = self.config.database.flush().await;
         transfer::remove_parts_dir(&self.settings().folder);
@@ -283,7 +283,7 @@ impl Hub {
             let mut lists = self.lists();
             lists.opened = Some(opened);
             // It was not brought to an end.
-            lists.mover = is_moving.then(|| Mover::new(MoveState::Paused));
+            lists.mover = is_moving.then(|| Mover::resting(MoveState::Paused));
             files.iter().for_each(|file| lists.queue.saw(file.id.0));
             lists.files.edit().extend(files.into_iter().map(Arc::new));
             lists.sort_files();
@@ -610,19 +610,19 @@ impl Hub {
             Timer::after(hub.pace.regret).await;
             let parts = hub.give_up(&gone);
             if !parts.is_empty() {
-                unblock(move || parts.iter().for_each(|part| transfer::discard(part))).await;
+                unblock(move || parts.iter().for_each(Parts::discard)).await;
             }
         });
     }
 
     /// Those of them that are still cancelled begin again if they are taken
     /// back. Answers with what had come of them.
-    fn give_up(&self, ids: &[JobId]) -> Vec<PathBuf> {
+    fn give_up(&self, ids: &[JobId]) -> Vec<Parts> {
         let mut lists = self.lists();
         let mut parts = Vec::new();
         for id in ids {
             if let Some(row) = lists.queue.cancelled(*id) {
-                parts.extend(row.what.part.take());
+                parts.extend(row.what.part.take().map(Parts));
                 row.what.done = 0;
                 row.what.last_step = None;
             }
@@ -739,9 +739,8 @@ impl Hub {
         if !recycle {
             return Vec::new();
         }
-        let files = removed.clone();
-        let kept = unblock(move || paths::recycle(all_paths(&files))).await;
-        let kept = failures(&removed, kept);
+        let files = all_files(&removed);
+        let kept = of_songs(unblock(move || paths::recycle(files)).await);
         self.put_back(kept.iter().map(|(id, _)| *id));
         kept
     }
@@ -752,11 +751,11 @@ impl Hub {
             let files = ids.iter().filter_map(|id| lists.removed.get(id));
             files.cloned().collect()
         };
-        let files = removed.clone();
-        let failed = unblock(move || paths::unrecycle(all_paths(&files))).await;
+        let files = all_files(&removed);
+        let failed = of_songs(unblock(move || paths::unrecycle(files)).await);
         self.put_back(ids.into_iter());
         self.spawn(Self::check_files);
-        failures(&removed, failed)
+        failed
     }
 
     fn put_back(&self, ids: impl Iterator<Item = DownloadId>) {
@@ -783,19 +782,17 @@ impl Hub {
 
 /// The files that belong to downloads. The lyrics beside a song may be somebody
 /// else's.
-pub(super) fn all_paths(files: &[Arc<Downloaded>]) -> Vec<PathBuf> {
+pub(super) fn all_files(files: &[Arc<Downloaded>]) -> Vec<(Option<DownloadId>, PathBuf)> {
     let lyrics = files.iter().filter(|file| file.lyrics);
-    let lyrics = lyrics.map(|file| file.path.with_extension("lrc"));
-    let files = files.iter().map(|file| file.path.to_path_buf());
+    let lyrics = lyrics.map(|file| (None, file.path.with_extension("lrc")));
+    let files = files.iter().map(|it| (Some(it.id), it.path.to_path_buf()));
     files.chain(lyrics).collect()
 }
 
-/// Which downloads it is that something went wrong with. Lost lyrics are no
-/// great loss.
-fn failures(files: &[Arc<Downloaded>], failed: Vec<(PathBuf, Error)>) -> Vec<(DownloadId, Error)> {
-    let ids: HashMap<_, _> = files.iter().map(|file| (&*file.path, file.id)).collect();
+/// Lost lyrics are no great loss.
+fn of_songs(failed: Vec<(Option<DownloadId>, Error)>) -> Vec<(DownloadId, Error)> {
     let failed = failed.into_iter();
     failed
-        .filter_map(|(path, error)| Some((*ids.get(&*path)?, error)))
+        .filter_map(|(id, error)| Some((id?, error)))
         .collect()
 }

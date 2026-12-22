@@ -14,6 +14,7 @@ use lapis_ui::{ActiveTheme, IconName, Toast, toast};
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, Slide, button, dots, segments, switch};
+use crate::desktop::lyrics::ink::{self, Ink};
 use crate::now::Now;
 
 pub struct Content {
@@ -37,44 +38,10 @@ impl Content {
     }
 }
 
-/// What is sung already is drawn in this. The same in light and dark: it lies
-/// on whatever is on the desktop.
-pub fn color(color: LyricColor, cx: &App) -> Hsla {
-    rgb(match color {
-        LyricColor::White => 0xffffff,
-        LyricColor::Cover => {
-            let palette = Now::get(cx).and_then(|now| now.palette(cx));
-            let Some(palette) = palette else {
-                return rgb(0xf0b7a4).into();
-            };
-            // Bright enough to be read on anything dark.
-            let vibrant = Hsla::from(palette.vibrant);
-            return Hsla {
-                l: vibrant.l.max(0.78),
-                ..vibrant
-            };
-        }
-        LyricColor::Red => 0xff99a3,
-        LyricColor::Amber => 0xfbcd68,
-        LyricColor::Green => 0x80efb7,
-        LyricColor::Blue => 0x87d5ff,
-        LyricColor::Violet => 0xceb6fc,
-        LyricColor::Ink => 0x17171b,
-    })
-    .into()
-}
-
-fn color_name(color: LyricColor) -> &'static str {
-    match color {
-        LyricColor::White => "白",
-        LyricColor::Cover => "跟随封面",
-        LyricColor::Red => "红",
-        LyricColor::Amber => "琥珀",
-        LyricColor::Green => "绿",
-        LyricColor::Blue => "蓝",
-        LyricColor::Violet => "紫",
-        LyricColor::Ink => "墨",
-    }
+/// What is sung already is drawn in this.
+fn lit(color: LyricColor, cx: &App) -> Hsla {
+    let cover = Now::get(cx).and_then(|now| now.palette(cx));
+    Ink::new(color, cover.as_ref()).lit
 }
 
 struct Sample {
@@ -235,7 +202,7 @@ fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyE
     let words = Words {
         sung: sung.into(),
         rest: rest.into(),
-        colors: (color(lyrics.color, cx), white()),
+        colors: (lit(lyrics.color, cx), white()),
         size: first,
         weight: FontWeight::BOLD,
         height: 1.25,
@@ -371,7 +338,7 @@ impl Shows for Content {
         let colors = Item::row("desktop-color", "唱过的颜色", move |window, cx| {
             let choices: Vec<_> = LyricColor::ALL
                 .iter()
-                .map(|&it| (it, color_name(it).into(), color(it, cx)))
+                .map(|&it| (it, ink::name(it).into(), lit(it, cx)))
                 .collect();
             // White on a light page, or dark on a dark one, is not seen.
             let ring = cx.theme().ink(0.5);
