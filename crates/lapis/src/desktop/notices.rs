@@ -233,7 +233,7 @@ pub fn like(cx: &mut App) {
 
 pub fn open_downloads(cx: &mut App) {
     super::show_main(cx);
-    navigator::go(Route::Local, cx);
+    navigator::go(Route::Downloads, cx);
 }
 
 /// Says when nothing is left to download, not after each of a hundred songs.

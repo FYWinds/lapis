@@ -593,7 +593,7 @@ fn offer_paces(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
     use engine::Change;
-    use fixtures::{Phone, ways_to_end};
+    use fixtures::{Phone, Traffic, ways_to_end};
     use lapis_devtools::Choice;
     use lapis_model::Membership;
     use lapis_store::settings::Motion;
@@ -611,6 +611,22 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
                 Phone::ALL.iter().position(|it| it.0 == phone).unwrap_or(0)
             }),
             choose: Rc::new(move |index, _| then.set_phone(Phone::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "traffic",
+            title: "下载、上传和云盘",
+            note: "从下一次开始",
+            options: Traffic::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let traffic = now.traffic();
+                let mut all = Traffic::ALL.iter();
+                all.position(|it| it.0 == traffic).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_traffic(Traffic::ALL[index].0)),
         },
     );
     let (now, then) = (backend.clone(), backend.clone());

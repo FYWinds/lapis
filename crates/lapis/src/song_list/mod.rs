@@ -69,7 +69,7 @@ const AHEAD: usize = 6;
 /// The height of a heading between rows.
 const HEADING: f32 = 44.;
 
-type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
+pub type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
 type TakeOut = Rc<dyn Fn(WeakEntity<SongList>, Rc<Gone>, &mut App)>;
 type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
 type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
@@ -458,6 +458,12 @@ impl SongList {
     }
 
     // What is in it.
+
+    /// Whether its rows are in another order than its own, or only some of
+    /// them show.
+    pub fn is_arranged(&self) -> bool {
+        self.sorting.is_some() || !self.words.trim().is_empty()
+    }
 
     /// How many songs there are, found or not.
     pub fn len(&self) -> usize {

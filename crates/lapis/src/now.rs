@@ -292,6 +292,19 @@ fn needs(quality: Quality) -> Membership {
     }
 }
 
+/// What the account lacks to have songs in it, if it lacks something.
+pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
+    let account = services(cx).library.read(cx).user();
+    let has = account.map_or(Membership::None, |account| account.membership);
+    let needs = needs(quality);
+    match needs {
+        _ if needs <= has => None,
+        Membership::None => None,
+        Membership::Vip => Some("VIP"),
+        Membership::Svip => Some("SVIP"),
+    }
+}
+
 fn quality_menu(cx: &App) -> Menu {
     let chosen = services(cx).settings.read(cx).sound.quality;
     let account = services(cx).library.read(cx).user();

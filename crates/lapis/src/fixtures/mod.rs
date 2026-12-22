@@ -6,6 +6,7 @@
 mod albums;
 mod backend;
 mod catalogue;
+mod files;
 mod history;
 mod home;
 mod people;
@@ -20,6 +21,8 @@ mod world;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
+#[cfg(feature = "devtools")]
+pub use files::Traffic;
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use podcasts::episode;

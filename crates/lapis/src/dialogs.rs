@@ -19,6 +19,7 @@ use lapis_ui::{
 use self::edit::EditPlaylist;
 use crate::account::{self, Act};
 use crate::library::SongsChange;
+use crate::pages::files;
 use crate::route::Route;
 use crate::services::services;
 use crate::{artwork, navigator, words};
@@ -394,7 +395,10 @@ impl Render for Dialogs {
         let is_open = self.is_open;
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        let layer = div().absolute().children(self.edit.clone());
+        let layer = div()
+            .absolute()
+            .children(self.edit.clone())
+            .child(files::dialogs::layer(cx));
         let Some(which) = &self.which else {
             return layer;
         };
