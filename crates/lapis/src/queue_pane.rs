@@ -16,8 +16,8 @@ use gpui_base::{Easing, transition};
 use lapis_model::Track;
 use lapis_player::queue::{Entry, Queue, Section};
 use lapis_ui::{
-    ActiveTheme, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName,
-    QueueEntry, QueueRow, format, motion,
+    ActiveTheme, Badge, BadgeTone, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton,
+    Icon, IconName, QueueEntry, QueueRow, format, motion,
 };
 
 use crate::navigator;
@@ -482,7 +482,7 @@ impl QueuePane {
                     title: episode.title.clone().into(),
                     by: now::issue(&episode, &self.calendar),
                     length: episode.duration,
-                    recommended: false,
+                    mark: None,
                 });
             }
         }?;
@@ -497,7 +497,7 @@ impl QueuePane {
             title: song.title.clone().into(),
             by: artists_text(&song),
             length: song.duration,
-            recommended: false,
+            mark: None,
         })
     }
 
@@ -687,8 +687,9 @@ impl QueuePane {
         if let Some(entry) = &mut entry
             && section == Section::List
         {
-            entry.recommended =
+            let is_recommended =
                 self.plan.queue.heartbeat().is_some() && self.plan.recommended.contains(&track);
+            entry.mark = is_recommended.then(|| Badge::new("推荐").tone(BadgeTone::Line));
         }
         let of = match section {
             Section::Line => 0_usize,
