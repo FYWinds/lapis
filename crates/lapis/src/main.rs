@@ -13,6 +13,7 @@ mod keys;
 mod library;
 mod login;
 mod logs;
+mod lyrics;
 mod main_window;
 mod navigator;
 mod network;
@@ -229,6 +230,8 @@ fn offer_choices(source: &Source, cx: &mut App) {
     );
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
+        offer_verses(backend.clone(), cx);
+        offer_places(cx);
         offer_sessions(backend, cx);
     }
     offer_tracks(cx);
@@ -433,6 +436,72 @@ fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                     Some(account) => services::change_account(Change::SignedIn(account), cx),
                     None => services::change_account(Change::Ended(Default::default()), cx),
                 }
+            }),
+        },
+    );
+}
+
+/// What there is to sing along with.
+#[cfg(feature = "devtools")]
+fn offer_verses(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use fixtures::Verses;
+
+    let now = backend.clone();
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "verses",
+            title: "歌词",
+            note: "现在这首歌的歌词会重新去取",
+            options: Verses::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let verses = now.verses();
+                Verses::ALL
+                    .iter()
+                    .position(|it| it.0 == verses)
+                    .unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                backend.set_verses(Verses::ALL[index].0);
+                if services::are_installed(cx) {
+                    let lyrics = services::services(cx).lyrics.clone();
+                    lyrics.update(cx, lyrics::CurrentLyrics::forget);
+                }
+            }),
+        },
+    );
+}
+
+/// Some things only happen at some places of a song.
+#[cfg(feature = "devtools")]
+fn offer_places(cx: &mut App) {
+    const PLACES: [(&str, &str, u64); 8] = [
+        ("start", "开头", 0),
+        ("10", "0:10", 10),
+        ("30", "0:30", 30),
+        ("45", "0:45", 45),
+        ("60", "1:00", 60),
+        ("90", "1:30", 90),
+        ("120", "2:00", 120),
+        ("end", "离结尾 12 秒", u64::MAX),
+    ];
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "place",
+            title: "放到哪里",
+            note: "",
+            options: PLACES.map(|(id, name, _)| (id, name)).to_vec(),
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                if !services::are_installed(cx) {
+                    return;
+                }
+                let player = services::services(cx).engine.player();
+                let length = player.position().length.unwrap_or_default();
+                let place = std::time::Duration::from_secs(PLACES[index].2);
+                let last = length.saturating_sub(std::time::Duration::from_secs(12));
+                player.seek(place.min(last));
             }),
         },
     );

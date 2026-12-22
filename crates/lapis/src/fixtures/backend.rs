@@ -29,6 +29,7 @@ use super::{
     session::{Ends, Look, Phone},
     sound,
     talk::Talk,
+    verses::Verses,
 };
 
 /// The playlist of liked songs.
@@ -151,6 +152,7 @@ struct State {
     ends: Ends,
     shelf: Shelf,
     talk: Talk,
+    verses: Verses,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -169,6 +171,13 @@ fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
+}
+
+fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
+    match verses.lyrics(song) {
+        Some(lyrics) => after(400, || lyrics.map_err(failed)),
+        None => Box::pin(future::pending()),
+    }
 }
 
 /// Answers after so many milliseconds.
@@ -210,6 +219,17 @@ impl FakeBackend {
     #[cfg(feature = "devtools")]
     pub fn set_membership(&self, membership: Membership) {
         self.state().membership = Some(membership);
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn verses(&self) -> Verses {
+        self.state().verses
+    }
+
+    /// What the songs are given to be sung from now on.
+    #[cfg(feature = "devtools")]
+    pub fn set_verses(&self, verses: Verses) {
+        self.state().verses = verses;
     }
 
     #[cfg(feature = "devtools")]
@@ -561,7 +581,7 @@ impl Catalog for FakeBackend {
     }
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
-        after(200, move || Ok(catalogue::lyrics(song)))
+        verses(self.state().verses, song)
     }
 
     fn album(&self, _: AlbumId) -> Answer<Album> {
@@ -932,7 +952,7 @@ impl Cloud for FakeBackend {
         nothing_yet()
     }
 
-    fn cloud_lyrics(&self, _: SongId) -> Answer<Lyrics> {
-        nothing_yet()
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        verses(self.state().verses, song)
     }
 }

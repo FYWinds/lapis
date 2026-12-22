@@ -520,7 +520,7 @@ impl Render for NowBar {
         let playing = services(cx).playback.read(cx).is_playing();
         let (open, on_queue) = {
             let panel = self.panel.read(cx);
-            (panel.is_open(), panel.shows_queue())
+            (panel.is_open(), panel.shows_queue(cx))
         };
         let bar = PlayerBar::new("player-bar", &self.region)
             .now(now)
