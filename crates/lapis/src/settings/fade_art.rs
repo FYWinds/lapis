@@ -9,6 +9,8 @@ use gpui::{
 use lapis_store::settings::FadeCurve;
 use lapis_ui::ActiveTheme;
 
+use crate::text::settings_sound as text;
+
 /// A curve is drawn in so many pieces.
 const PIECES: usize = 40;
 /// Seconds from one side of the drawing to the other.
@@ -171,8 +173,8 @@ pub fn songs(shape: Shape, is_on: bool, cx: &App) -> impl IntoElement + use<> {
                 .justify_between()
                 .text_size(theme.text_caption)
                 .text_color(theme.text_tertiary)
-                .child("这一首")
-                .child("下一首"),
+                .child(text::drawing_this())
+                .child(text::drawing_next()),
         )
 }
 

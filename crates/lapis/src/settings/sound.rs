@@ -19,15 +19,34 @@ use super::parts::{self, Framing, Picture, Slide, pictures, value};
 use crate::playing::now;
 use crate::playing::playback::QUALITIES;
 use crate::services::services;
+use crate::text::{common, settings_sound as text};
 
 /// How long the drawing takes to follow.
 const FOLLOWS: Duration = Duration::from_millis(260);
 
-const CURVES: [(FadeCurve, &str, &str); 4] = [
-    (FadeCurve::EqualPower, "等功率", "衔接处响度不掉"),
-    (FadeCurve::Linear, "线性", "中间会轻一点"),
-    (FadeCurve::Smooth, "S 曲线", "头尾慢，中间快"),
-    (FadeCurve::Decibel, "按分贝", "收得快，起得晚"),
+type Say = fn() -> &'static str;
+
+const CURVES: [(FadeCurve, Say, Say); 4] = [
+    (
+        FadeCurve::EqualPower,
+        text::curve_equal_power,
+        text::curve_equal_power_hint,
+    ),
+    (
+        FadeCurve::Linear,
+        text::curve_linear,
+        text::curve_linear_hint,
+    ),
+    (
+        FadeCurve::Smooth,
+        text::curve_smooth,
+        text::curve_smooth_hint,
+    ),
+    (
+        FadeCurve::Decibel,
+        text::curve_decibel,
+        text::curve_decibel_hint,
+    ),
 ];
 
 /// What the player says about where it plays.
@@ -58,9 +77,9 @@ impl Outputs {
         }
         let name = &chosen.name;
         Some(match &self.heard {
-            _ if self.is_paused => format!("{name}断开了，已经暂停"),
-            Some(other) => format!("{name}断开了，先用{other}放着"),
-            None => format!("{name}断开了"),
+            _ if self.is_paused => text::output_lost_paused(name),
+            Some(other) => text::output_lost_replaced(name, other),
+            None => text::output_lost(name),
         })
     }
 }
@@ -109,7 +128,7 @@ impl Content {
     fn output(&self, chosen: Option<Output>) -> Item {
         let missing = chosen.as_ref().and_then(|it| self.outputs.missing(it));
         let usual = self.outputs.devices.iter().find(|it| it.is_default);
-        let system = SelectOption::new("跟随系统默认");
+        let system = SelectOption::new(text::output_default());
         let system = match usual {
             Some(usual) => system.detail(usual.name.clone()),
             None => system,
@@ -128,12 +147,18 @@ impl Content {
             (Some(output), SelectOption::new(device.name.clone()))
         }));
         if let (Some(chosen), Some(_)) = (&chosen, &missing) {
-            let option = SelectOption::new(chosen.name.clone()).detail("已断开");
+            let option = SelectOption::new(chosen.name.clone()).detail(text::output_gone());
             choices.push((Some(chosen.clone()), option));
         }
-        Item::pick("output", "输出设备", setting!(sound.output), 214., choices)
-            .words("声卡 耳机 扬声器 蓝牙")
-            .bad(missing)
+        Item::pick(
+            "output",
+            text::output(),
+            setting!(sound.output),
+            214.,
+            choices,
+        )
+        .words(text::output_words())
+        .bad(missing)
     }
 }
 
@@ -152,14 +177,14 @@ fn detail(quality: Quality) -> &'static str {
     }
 }
 
-/// Says so while the account gets less than what is chosen.
-fn too_good(quality: Quality, verb: &str, cx: &App) -> Option<String> {
+/// Says so while the account gets less than what is chosen: that it is no
+/// member, or that it is one without SVIP.
+fn too_good(quality: Quality, (member, svip): (Say, Say), cx: &App) -> Option<&'static str> {
     let needs = now::needs(quality);
-    let whose = match needs {
-        Membership::Svip => " SVIP ",
-        _ => "会员",
-    };
-    (needs > now::membership(cx)).then(|| format!("没有{whose}时按极高{verb}"))
+    (needs > now::membership(cx)).then(|| match needs {
+        Membership::Svip => svip(),
+        _ => member(),
+    })
 }
 
 fn quality(id: &'static str, label: &'static str, field: Field<Quality>, cx: &App) -> Item {
@@ -179,37 +204,60 @@ impl Shows for Content {
         let (sound, fades) = (settings.sound.clone(), settings.crossfade.clone());
 
         let wanted = sound.quality;
-        let online = quality("quality-online", "在线播放", setting!(sound.quality), cx)
-            .hint(too_good(wanted, "播放", cx).unwrap_or_else(|| {
+        let online = quality(
+            "quality-online",
+            text::online(),
+            setting!(sound.quality),
+            cx,
+        )
+        .hint(
+            too_good(
+                wanted,
+                (text::online_hint_no_member, text::online_hint_no_svip),
+                cx,
+            )
+            .unwrap_or_else(|| {
                 let is_member = now::membership(cx) > Membership::None;
                 match services(cx).library.read(cx).user() {
                     _ if is_member => "",
-                    Some(_) => "开了会员才能选无损和更高的",
-                    None => "登录后，会员能选更高的",
+                    Some(_) => text::online_hint_better(),
+                    None => text::online_hint_signed_out(),
                 }
-                .to_owned()
-            }))
-            .words("音质 无损 码率 会员 VIP");
+            }),
+        )
+        .words(text::online_words());
         let wanted = settings.downloads.quality;
-        let offline = quality("quality-downloads", "下载", setting!(downloads.quality), cx)
-            .hint(too_good(wanted, "下载", cx).unwrap_or_default())
-            .words("音质 下载音质 无损 码率 会员 VIP");
+        let offline = quality(
+            "quality-downloads",
+            text::downloads(),
+            setting!(downloads.quality),
+            cx,
+        )
+        .hint(
+            too_good(
+                wanted,
+                (text::downloads_hint_no_member, text::downloads_hint_no_svip),
+                cx,
+            )
+            .unwrap_or_default(),
+        )
+        .words(text::downloads_words());
 
         let follows = sound.output.is_none();
-        let unplugged = Item::row("output-gone", "设备断开时", move |_, cx| {
+        let unplugged = Item::row("output-gone", text::unplugged(), move |_, cx| {
             value(
                 if follows {
-                    "换到新的默认设备，继续播放"
+                    text::unplugged_goes_on()
                 } else {
-                    "暂停，接上后自动切回来"
+                    text::unplugged_waits()
                 },
                 cx,
             )
         })
-        .words("拔掉 耳机 蓝牙 断开 暂停");
-        let normalize = Item::switch("normalize", "响度均衡", setting!(sound.normalize))
-            .hint("每首歌听起来差不多响，不用来回调音量")
-            .words("音量平衡 标准化 忽大忽小");
+        .words(text::unplugged_words());
+        let normalize = Item::switch("normalize", text::normalize(), setting!(sound.normalize))
+            .hint(text::normalize_hint())
+            .words(text::normalize_words());
 
         let is_on = fades.seconds > 0;
         let songs = self.songs;
@@ -219,15 +267,15 @@ impl Shows for Content {
         .flush()
         .silent();
         let said = match fades.seconds {
-            0 => "关".to_owned(),
-            seconds => format!("{seconds} 秒"),
+            0 => text::overlap_off().to_owned(),
+            seconds => text::overlap_seconds(seconds),
         };
-        let seconds = (self.seconds.item("fade-seconds", "重叠多久", said))
-            .words("淡入淡出 交叉淡化 过渡 crossfade 秒");
-        let curves = Item::block("fade-curve", "音量曲线", move |window, cx| {
+        let seconds =
+            (self.seconds.item("fade-seconds", text::overlap(), said)).words(text::overlap_words());
+        let curves = Item::block("fade-curve", text::curve(), move |window, cx| {
             let choices = CURVES.map(|(curve, name, hint)| {
                 let art = fade_art::curve(curve, curve == fades.curve, cx);
-                Picture::new(curve, name, art).hint(hint)
+                Picture::new(curve, name(), art).hint(hint())
             });
             pictures(
                 "fade-curve",
@@ -238,35 +286,31 @@ impl Shows for Content {
                 cx,
             )
         })
-        .words("淡入淡出 线性 等功率 分贝 S 曲线")
+        .words(text::curve_words())
         .of(setting!(crossfade.curve))
         .dim(!is_on);
-        let at_end = Item::switch(
-            "fade-at-end",
-            "自动放到下一首时",
-            setting!(crossfade.at_end),
-        )
-        .words("淡入淡出 自动切歌")
-        .dim(!is_on);
-        let on_skip = Item::switch("fade-on-skip", "自己切歌时", setting!(crossfade.on_skip))
-            .words("淡入淡出 手动切歌")
+        let at_end = Item::switch("fade-at-end", text::at_end(), setting!(crossfade.at_end))
+            .words(text::at_end_words())
+            .dim(!is_on);
+        let on_skip = Item::switch("fade-on-skip", text::on_skip(), setting!(crossfade.on_skip))
+            .words(text::on_skip_words())
             .dim(!is_on);
         let albums = Item::switch(
             "fade-albums",
-            "同一张专辑连着放时不重叠",
+            text::keep_albums(),
             setting!(crossfade.keep_albums),
         )
-        .hint("曲目之间直接接上，不留空隙")
-        .words("淡入淡出 无缝 现场 gapless")
+        .hint(text::keep_albums_hint())
+        .words(text::keep_albums_words())
         .dim(!is_on);
 
         vec![
-            Group::titled("音质").item(online).item(offline),
-            Group::titled("输出")
+            Group::titled(common::quality()).item(online).item(offline),
+            Group::titled(text::group_output())
                 .item(self.output(sound.output))
                 .item(unplugged)
                 .item(normalize),
-            Group::titled("淡入淡出")
+            Group::titled(text::group_fades())
                 .item(drawing)
                 .item(seconds)
                 .item(curves)

@@ -24,20 +24,47 @@ use super::eq_plot;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, change, switch};
 use crate::services::services;
+use crate::text::{common, settings_equalizer as text};
+
+type Say = fn() -> &'static str;
 
 const NAMES: [&str; BANDS] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
 ];
-const PRESETS: [(&str, [f32; BANDS]); 9] = [
-    ("平直", [0.; BANDS]),
-    ("低音", [7., 6.5, 5., 2.5, 0.5, 0., 0., 0., 0.5, 1.]),
-    ("人声", [-3., -2.5, -1.5, 1., 3.5, 4.5, 4., 2.5, 1., -0.5]),
-    ("高音", [0., 0., 0., 0., 0., 0.5, 2., 4., 5.5, 6.]),
-    ("温暖", [2., 3., 3.5, 2.5, 1., 0., -1., -1.5, -2., -2.5]),
-    ("摇滚", [5., 4., 2.5, 0.5, -1.5, -1., 1.5, 3.5, 4.5, 5.]),
-    ("电子", [6., 5., 2., 0., -2., 1., 0.5, 2., 4.5, 5.5]),
-    ("古典", [3.5, 3., 2., 1., -0.5, -0.5, 0., 1.5, 3., 3.5]),
-    ("深夜", [-5., -4., -2., 0., 1.5, 2., 1.5, 0., -2., -4.]),
+const PRESETS: [(Say, [f32; BANDS]); 9] = [
+    (text::preset_flat, [0.; BANDS]),
+    (
+        text::preset_bass,
+        [7., 6.5, 5., 2.5, 0.5, 0., 0., 0., 0.5, 1.],
+    ),
+    (
+        text::preset_vocal,
+        [-3., -2.5, -1.5, 1., 3.5, 4.5, 4., 2.5, 1., -0.5],
+    ),
+    (
+        text::preset_treble,
+        [0., 0., 0., 0., 0., 0.5, 2., 4., 5.5, 6.],
+    ),
+    (
+        text::preset_warm,
+        [2., 3., 3.5, 2.5, 1., 0., -1., -1.5, -2., -2.5],
+    ),
+    (
+        text::preset_rock,
+        [5., 4., 2.5, 0.5, -1.5, -1., 1.5, 3.5, 4.5, 5.],
+    ),
+    (
+        text::preset_electronic,
+        [6., 5., 2., 0., -2., 1., 0.5, 2., 4.5, 5.5],
+    ),
+    (
+        text::preset_classical,
+        [3.5, 3., 2., 1., -0.5, -0.5, 0., 1.5, 3., 3.5],
+    ),
+    (
+        text::preset_late_night,
+        [-5., -4., -2., 0., 1.5, 2., 1.5, 0., -2., -4.],
+    ),
 ];
 /// Letters of the name of a preset.
 const LONGEST_NAME: usize = 12;
@@ -63,7 +90,7 @@ fn preset(equalizer: &Equalizer) -> Option<usize> {
 
 fn preset_name(index: usize, equalizer: &Equalizer) -> SharedString {
     match index.checked_sub(PRESETS.len()) {
-        None => PRESETS[index].0.into(),
+        None => PRESETS[index].0().into(),
         Some(own) => equalizer.presets[own].name.clone().into(),
     }
 }
@@ -71,11 +98,11 @@ fn preset_name(index: usize, equalizer: &Equalizer) -> SharedString {
 /// What it does now, in a word.
 pub fn name(equalizer: &Equalizer) -> SharedString {
     if !equalizer.enabled {
-        return "关".into();
+        return text::off().into();
     }
     match preset(equalizer) {
         Some(index) => preset_name(index, equalizer),
-        None => "自己调的".into(),
+        None => text::own().into(),
     }
 }
 
@@ -136,7 +163,7 @@ impl Content {
             hovered: None,
             points: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             plot: Rc::default(),
-            name: cx.new(|cx| InputState::new(window, cx).placeholder("名字")),
+            name: cx.new(|cx| InputState::new(window, cx).placeholder(common::name())),
             is_naming: false,
         }
     }
@@ -263,16 +290,16 @@ impl Content {
             });
         };
         Dialog::new("equalizer-naming", self.is_naming)
-            .title("存为预设")
+            .title(text::presets_save())
             .width(px(360.))
             .begin_with(&self.name, cx)
             .child(TextField::new("preset-name", &self.name).max(LONGEST_NAME))
-            .button(Button::new("cancel", "取消").on_click({
+            .button(Button::new("cancel", common::cancel()).on_click({
                 let close = close.clone();
                 move |_, window, cx| close(window, cx)
             }))
             .button(
-                Button::new("save", "保存")
+                Button::new("save", text::presets_keep())
                     .variant(ButtonVariant::Primary)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
@@ -315,10 +342,10 @@ fn delete(own: usize, cx: &mut App) {
     change(cx, |settings| {
         settings.equalizer.presets.remove(own);
     });
-    let deleted = Toast::new(format!("已删除预设「{}」", preset.name));
+    let deleted = Toast::new(text::presets_deleted(&preset.name));
     toast(
         cx,
-        deleted.action("撤销", move |_, cx| {
+        deleted.action(common::undo(), move |_, cx| {
             change(cx, |settings| {
                 let presets = &mut settings.equalizer.presets;
                 presets.insert(own.min(presets.len()), preset.clone());
@@ -346,17 +373,21 @@ impl Board {
         let title = if is_on {
             name(&self.equalizer)
         } else {
-            "已关闭".into()
+            text::turned_off().into()
         };
         let act = match self.preset {
             None => {
                 let this = self.this.clone();
-                Some(button("preset-save", "存为预设", move |window, cx| {
-                    let _ = this.update(cx, |this, cx| this.ask_name(window, cx));
-                }))
+                Some(button(
+                    "preset-save",
+                    text::presets_save(),
+                    move |window, cx| {
+                        let _ = this.update(cx, |this, cx| this.ask_name(window, cx));
+                    },
+                ))
             }
             Some(index) => index.checked_sub(PRESETS.len()).map(|own| {
-                button("preset-delete", "删除预设", move |_, cx| {
+                button("preset-delete", text::presets_delete(), move |_, cx| {
                     delete(own, cx)
                 })
             }),
@@ -607,15 +638,15 @@ impl Shows for Content {
         let guards = equalizer.prevent_clipping;
         let guard = Item::switch(
             "prevent-clipping",
-            "防止破音",
+            text::clipping(),
             setting!(equalizer.prevent_clipping),
         )
         .hint(if guards && is_on && highest > 0. {
-            format!("现在整体压低了 {} dB", decibels(highest))
+            text::clipping_hint_now(decibels(highest))
         } else {
-            "调高频段时，整体先压低同样多".to_owned()
+            text::clipping_hint().to_owned()
         })
-        .words("均衡器 前置 失真 爆音")
+        .words(text::clipping_words())
         .dim(!is_on);
 
         let board = Board {
@@ -628,17 +659,17 @@ impl Shows for Content {
             points: self.points.clone(),
             plot: self.plot.clone(),
         };
-        let curve = Item::block("equalizer", "均衡器", move |window, cx| {
+        let curve = Item::block("equalizer", text::curve(), move |window, cx| {
             board.draw(window, cx)
         })
         .flush()
-        .words("EQ 低音 高音 频段 音效 dB")
+        .words(text::curve_words())
         .of(setting!(equalizer.enabled))
         .of(setting!(equalizer.gains));
-        let presets = Item::block("equalizer-presets", "预设", move |_, _| {
+        let presets = Item::block("equalizer-presets", text::presets(), move |_, _| {
             presets(&equalizer, chosen)
         })
-        .words("均衡器 低音 人声 摇滚 电子 古典 平直");
+        .words(text::presets_words());
 
         vec![
             Group::new().item(curve).item(presets),

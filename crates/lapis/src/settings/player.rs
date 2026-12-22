@@ -21,11 +21,14 @@ use crate::player::{self, Door};
 use crate::playing::controls;
 use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::text::{common, settings_player as text};
 
-const ANIMATIONS: [(ModeAnimation, &str); 3] = [
-    (ModeAnimation::Replace, "替换"),
-    (ModeAnimation::Blur, "模糊"),
-    (ModeAnimation::Draw, "描边"),
+type Say = fn() -> &'static str;
+
+const ANIMATIONS: [(ModeAnimation, Say); 3] = [
+    (ModeAnimation::Replace, text::mode_animation_replace),
+    (ModeAnimation::Blur, text::mode_animation_blur),
+    (ModeAnimation::Draw, text::mode_animation_draw),
 ];
 const MODES: [IconName; 4] = [
     IconName::Repeat,
@@ -60,10 +63,10 @@ impl Content {
                         .iter()
                         .copied()
                         .filter(|font| {
-                            // The system lists them by their names in its language,
-                            // which are those they have here.
+                            // The system lists them by their names in its language.
                             let is = |name: &String| {
-                                Some(name.as_str()) == family(*font) || name == font_name(*font)
+                                let name = Some(name.as_str());
+                                name == family(*font) || name == chinese_name(*font)
                             };
                             *font == LyricFont::Interface || names.iter().any(is)
                         })
@@ -75,21 +78,32 @@ impl Content {
     }
 }
 
-fn font_name(font: LyricFont) -> &'static str {
-    match font {
-        LyricFont::Interface => "跟随界面",
+/// What a Chinese system calls it, whatever the language here is.
+fn chinese_name(font: LyricFont) -> Option<&'static str> {
+    Some(match font {
+        LyricFont::Interface => return None,
         LyricFont::Song => "宋体",
         LyricFont::Kai => "楷体",
         LyricFont::FangSong => "仿宋",
         LyricFont::DengXian => "等线",
+    })
+}
+
+fn font_name(font: LyricFont) -> &'static str {
+    match font {
+        LyricFont::Interface => text::lyric_font_interface(),
+        LyricFont::Song => text::lyric_font_song(),
+        LyricFont::Kai => text::lyric_font_kai(),
+        LyricFont::FangSong => text::lyric_font_fang_song(),
+        LyricFont::DengXian => text::lyric_font_deng_xian(),
     }
 }
 
 pub fn style_name(style: PageStyle) -> &'static str {
     match style {
-        PageStyle::Split => "分栏",
-        PageStyle::Lyrics => "歌词为主",
-        PageStyle::Cover => "封面铺满",
+        PageStyle::Split => text::style_split(),
+        PageStyle::Lyrics => text::style_lyrics(),
+        PageStyle::Cover => text::style_cover(),
     }
 }
 
@@ -98,7 +112,7 @@ struct Line {
     /// How much of it is sung already, in bytes.
     sung: usize,
     romanization: &'static str,
-    translation: &'static str,
+    translation: Say,
 }
 
 const LINES: [Line; 2] = [
@@ -106,13 +120,13 @@ const LINES: [Line; 2] = [
         text: "夜明け前の駅で",
         sung: "夜明け前".len(),
         romanization: "yoake mae no eki de",
-        translation: "在黎明前的车站",
+        translation: text::sample_first,
     },
     Line {
         text: "君の声を探していた",
         sung: 0,
         romanization: "kimi no koe wo sagashite ita",
-        translation: "我寻找着你的声音",
+        translation: text::sample_second,
     },
 ];
 
@@ -211,7 +225,9 @@ fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use
                     .child(words),
             )
             .when(lyrics.romanization, |it| it.child(small(line.romanization)))
-            .when(lyrics.translation, |it| it.child(small(line.translation)))
+            .when(lyrics.translation, |it| {
+                it.child(small((line.translation)()))
+            })
     });
     div()
         .min_h(px(128.))
@@ -240,7 +256,7 @@ impl Shows for Content {
         let lyrics = settings.lyrics.clone();
 
         let style = now.style;
-        let styles = Item::block("page-style", "播放页样式", move |window, cx| {
+        let styles = Item::block("page-style", text::style(), move |window, cx| {
             let choices = PageStyle::ALL
                 .iter()
                 .map(|&style| Picture::new(style, style_name(style), art::page(style, cx)));
@@ -248,25 +264,33 @@ impl Shows for Content {
             let field = setting!(now_playing.style);
             pictures("page-style", Framing::Framed, choices, field, window, cx)
         })
-        .words("全屏 背景 封面 分栏")
+        .words(text::style_words())
         .of(setting!(now_playing.style));
-        let look = quiet_button("see-page", "打开看看", IconName::Maximize, |_, cx| {
-            if services(cx).playback.read(cx).track().is_some() {
-                close(cx);
-                player::open(Door::Bar, cx);
-            }
-        })
+        let look = quiet_button(
+            "see-page",
+            text::style_see(),
+            IconName::Maximize,
+            |_, cx| {
+                if services(cx).playback.read(cx).track().is_some() {
+                    close(cx);
+                    player::open(Door::Bar, cx);
+                }
+            },
+        )
         .disabled(services(cx).playback.read(cx).track().is_none());
 
         let backdrops = Item::segments(
             "page-backdrop",
-            "流动背景",
+            text::backdrop(),
             setting!(now_playing.backdrop),
-            &[(Backdrop::Clouds, "云雾"), (Backdrop::Mesh, "网格")],
+            &[
+                (Backdrop::Clouds, text::backdrop_clouds()),
+                (Backdrop::Mesh, text::backdrop_mesh()),
+            ],
         )
-        .hint("只有“歌词为主”后面有")
+        .hint(text::backdrop_hint())
         .dim(style != PageStyle::Lyrics)
-        .words("全屏 背景 动画");
+        .words(text::backdrop_words());
 
         let shown = lyrics.clone();
         let previewed = Item::block("lyrics-preview", "", move |window, cx| {
@@ -276,26 +300,32 @@ impl Shows for Content {
         .silent();
         let sizes = Item::segments(
             "lyric-size",
-            "歌词字号",
+            text::lyric_size(),
             setting!(lyrics.size),
             &[
-                (LyricSize::Small, "小"),
-                (LyricSize::Medium, "中"),
-                (LyricSize::Large, "大"),
+                (LyricSize::Small, text::lyric_size_small()),
+                (LyricSize::Medium, text::lyric_size_medium()),
+                (LyricSize::Large, text::lyric_size_large()),
             ],
         )
-        .words("大小 字体");
+        .words(text::lyric_size_words());
         let fonts = self.fonts.clone();
         let fonts = fonts
             .into_iter()
             .map(|font| (font, SelectOption::new(font_name(font))));
-        let fonts = Item::pick("lyric-font", "歌词字体", setting!(lyrics.font), 140., fonts)
-            .words("宋体 楷体");
-        let alignment = Item::row("lyric-alignment", "歌词对齐", |_, cx| {
+        let fonts = Item::pick(
+            "lyric-font",
+            text::lyric_font(),
+            setting!(lyrics.font),
+            140.,
+            fonts,
+        )
+        .words(text::lyric_font_words());
+        let alignment = Item::row("lyric-alignment", text::lyric_alignment(), |_, cx| {
             let choices = [
-                (LyricAlignment::Left, "居左"),
-                (LyricAlignment::Center, "居中"),
-                (LyricAlignment::Right, "居右"),
+                (LyricAlignment::Left, text::lyric_alignment_left()),
+                (LyricAlignment::Center, text::lyric_alignment_center()),
+                (LyricAlignment::Right, text::lyric_alignment_right()),
             ];
             segments("lyric-alignment", &choices, setting!(lyrics.alignment), cx).icons([
                 IconName::AlignStart,
@@ -303,41 +333,48 @@ impl Shows for Content {
                 IconName::AlignEnd,
             ])
         })
-        .words("居中 左 右")
+        .words(text::lyric_alignment_words())
         .of(setting!(lyrics.alignment));
-        let words = Item::switch("lyric-words", "逐字跟唱", setting!(lyrics.word_by_word))
-            .hint("有逐字歌词时，唱到哪个字亮到哪个字")
-            .words("逐行 卡拉OK");
+        let words = Item::switch(
+            "lyric-words",
+            text::word_by_word(),
+            setting!(lyrics.word_by_word),
+        )
+        .hint(text::word_by_word_hint())
+        .words(text::word_by_word_words());
         let translation = Item::switch(
             "lyric-translation",
-            "显示翻译",
+            text::translation(),
             setting!(lyrics.translation),
         )
-        .words("译文 中文");
+        .words(text::translation_words());
         let romanization = Item::switch(
             "lyric-romanization",
-            "显示音译",
+            text::romanization(),
             setting!(lyrics.romanization),
         )
-        .words("罗马音 拼音 注音");
+        .words(text::romanization_words());
 
         let play_next = settings.playback.play_next;
         let queue = Item::segments(
             "play-next",
-            "下一首播放",
+            text::play_next(),
             setting!(playback.play_next),
-            &[(PlayNext::Next, "紧接着放"), (PlayNext::Line, "排队放")],
+            &[
+                (PlayNext::Next, text::play_next_front()),
+                (PlayNext::Line, text::play_next_line()),
+            ],
         )
         .hint(match play_next {
-            PlayNext::Next => "插到正在放的后面，后加的先放",
-            PlayNext::Line => "先加的先放，放完再回到原来的列表",
+            PlayNext::Next => text::play_next_hint_front(),
+            PlayNext::Line => text::play_next_hint_line(),
         })
-        .words("队列 插队 排队 加到队列 接下来");
+        .words(text::play_next_words());
 
         let (animation, turns, this) = (now.mode_animation, self.turns, cx.weak_entity());
         let animations = Item::block(
             "mode-animation",
-            "播放模式按钮的切换动画",
+            text::mode_animation(),
             move |window, cx| {
                 let turn = move |index: usize, cx: &mut App| {
                     let _ = this.update(cx, |this, cx| {
@@ -362,7 +399,7 @@ impl Shows for Content {
                             .bg(back)
                             .child(icon);
                         let turn = turn.clone();
-                        Picture::new(*animation, *name, art).on_enter(move |_, cx| turn(index, cx))
+                        Picture::new(*animation, name(), art).on_enter(move |_, cx| turn(index, cx))
                     })
                     .collect();
                 let act = move |chosen: ModeAnimation, _: &mut Window, cx: &mut App| {
@@ -382,15 +419,15 @@ impl Shows for Content {
                 )
             },
         )
-        .words("图标 动效 随机 循环")
+        .words(text::mode_animation_words())
         .of(setting!(now_playing.mode_animation));
 
         vec![
-            Group::titled("样式")
+            Group::titled(text::group_style())
                 .tools(look)
                 .item(styles)
                 .item(backdrops),
-            Group::titled("歌词")
+            Group::titled(text::group_lyrics())
                 .item(previewed)
                 .item(sizes)
                 .item(fonts)
@@ -398,8 +435,8 @@ impl Shows for Content {
                 .item(words)
                 .item(translation)
                 .item(romanization),
-            Group::titled("播放队列").item(queue),
-            Group::titled("播放模式按钮的切换动画").item(animations),
+            Group::titled(common::queue()).item(queue),
+            Group::titled(text::mode_animation()).item(animations),
         ]
     }
 }

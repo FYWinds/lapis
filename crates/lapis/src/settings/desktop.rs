@@ -19,6 +19,7 @@ use crate::desktop::lyrics::{
     names::{DIRECTIONS, SECOND_LINES, alignments},
 };
 use crate::playing::now::Now;
+use crate::text::settings_desktop as text;
 
 pub struct Content {
     size: Slide,
@@ -45,7 +46,7 @@ struct Sample {
     /// What is sung, and what is not.
     line: (&'static str, &'static str),
     next: &'static str,
-    translation: &'static str,
+    translation: fn() -> &'static str,
     /// `None` for a song without it.
     romanization: Option<&'static str>,
 }
@@ -54,13 +55,13 @@ struct Sample {
 const ACROSS: Sample = Sample {
     line: ("We lit the p", "aper lanterns by the shore"),
     next: "And watched them drift where we had been before",
-    translation: "我们在岸边点亮纸灯笼",
+    translation: text::sample_across,
     romanization: None,
 };
 const DOWN: Sample = Sample {
     line: ("夜明け前", "の駅で"),
     next: "君の声を探していた",
-    translation: "在黎明前的车站",
+    translation: text::sample_down,
     romanization: Some("yoake mae no eki de"),
 };
 
@@ -170,7 +171,7 @@ fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyE
     let second = match lyrics.second_line {
         SecondLine::None => "",
         SecondLine::Next => sample.next,
-        SecondLine::Translation => sample.translation,
+        SecondLine::Translation => (sample.translation)(),
         SecondLine::Romanization => sample.romanization.unwrap_or(sample.next),
     };
     let size = f32::from(lyrics.size);
@@ -288,35 +289,38 @@ impl Shows for Content {
         let keys = shortcuts
             .get(Action::DesktopLyrics, Reach::Global)
             .filter(|_| shortcuts.global_enabled)
-            .map(|keys| format!("随时可以按 {} 开关", crate::app::keys::written(keys)));
+            .map(|keys| text::shown_hint(crate::app::keys::written(keys)));
         let shown = Item::switch(
             "desktop-shown",
-            "显示桌面歌词",
+            text::shown(),
             setting!(desktop_lyrics.shown),
         )
         .hint(keys.unwrap_or_default());
         let locked = Item::switch(
             "desktop-locked",
-            "锁定位置",
+            text::locked(),
             setting!(desktop_lyrics.locked),
         )
-        .hint("锁定后鼠标会穿过歌词，点到后面的窗口")
-        .words("穿透 固定");
+        .hint(text::locked_hint())
+        .words(text::locked_words());
 
         let second = Item::segments(
             "desktop-second",
-            "第二行",
+            text::second_line(),
             setting!(desktop_lyrics.second_line),
             &SECOND_LINES,
         )
         .hint(match now.second_line {
-            SecondLine::Translation | SecondLine::Romanization => "这首歌没有时，显示下一句",
+            SecondLine::Translation | SecondLine::Romanization => text::second_line_hint(),
             _ => "",
         })
-        .words("双行 单行 翻译 音译");
+        .words(text::second_line_words());
         let said = format!("{} px", now.size);
-        let size = self.size.item("desktop-size", "字号", said).words("大小");
-        let colors = Item::row("desktop-color", "唱过的颜色", move |window, cx| {
+        let size = self
+            .size
+            .item("desktop-size", text::size(), said)
+            .words(text::size_words());
+        let colors = Item::row("desktop-color", text::sung_color(), move |window, cx| {
             let choices: Vec<_> = LyricColor::ALL
                 .iter()
                 .map(|&it| (it, ink::name(it).into(), lit(it, cx)))
@@ -335,48 +339,48 @@ impl Shows for Content {
         .of(setting!(desktop_lyrics.color));
         let direction = Item::segments(
             "desktop-direction",
-            "方向",
+            text::direction(),
             setting!(desktop_lyrics.direction),
             &DIRECTIONS,
         )
-        .words("竖着");
+        .words(text::direction_words());
         let alignment = Item::segments(
             "desktop-alignment",
-            "对齐",
+            text::alignment(),
             setting!(desktop_lyrics.alignment),
             &alignments(now.direction),
         )
-        .words("居中 左 右");
+        .words(text::alignment_words());
         let outline = Item::switch(
             "desktop-outline",
-            "文字描边",
+            text::outline(),
             setting!(desktop_lyrics.outline),
         )
-        .hint("壁纸很亮或很花时也看得清")
-        .words("阴影");
+        .hint(text::outline_hint())
+        .words(text::outline_words());
 
         let full_screen = Item::switch(
             "desktop-full-screen",
-            "有全屏程序时隐藏",
+            text::full_screen(),
             setting!(desktop_lyrics.hide_in_full_screen),
         )
-        .words("游戏 视频");
+        .words(text::full_screen_words());
         let paused = Item::switch(
             "desktop-paused",
-            "暂停时隐藏",
+            text::paused(),
             setting!(desktop_lyrics.hide_when_paused),
         );
-        let place = Item::row("desktop-place", "位置", |_, _| {
-            button("desktop-place", "放回屏幕底部", |_, cx| {
+        let place = Item::row("desktop-place", text::place(), |_, _| {
+            button("desktop-place", text::place_back(), |_, cx| {
                 parts::change(cx, |settings| {
                     settings.remembered.horizontal_lyrics = None;
                     settings.remembered.vertical_lyrics = None;
                 });
-                let back = Toast::new("桌面歌词已放回屏幕底部中间").icon(IconName::Captions);
+                let back = Toast::new(text::place_done()).icon(IconName::Captions);
                 toast(cx, back);
             })
         })
-        .words("找不到 重置 移动");
+        .words(text::place_words());
 
         vec![
             Group::new().item(previewed).item(shown).item(locked),

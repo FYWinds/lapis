@@ -23,6 +23,7 @@ use crate::engine::Cached;
 use crate::pages::files::{disk, download_folder};
 use crate::seams;
 use crate::services::services;
+use crate::text::{common, settings_storage as text};
 
 /// A disk with less than this is about to be full.
 const LITTLE: u64 = 2 << 30;
@@ -163,7 +164,7 @@ impl Content {
                 this.stayed = Some(left.all());
                 this.cached = Some(left);
                 let freed = before.saturating_sub(left.all());
-                let done = Toast::new(format!("腾出了 {}", size(freed)));
+                let done = Toast::new(text::clear_done(size(freed)));
                 toast(cx, done.icon(IconName::CircleCheck));
                 this.measure(cx);
                 cx.notify();
@@ -176,21 +177,25 @@ impl Content {
         let this = cx.weak_entity();
         let folder = services(cx).engine.download_folder();
         let shown = folder.display().to_string();
-        Item::row("download-folder", "下载到", move |_, _| {
+        Item::row("download-folder", text::folder(), move |_, _| {
             div()
                 .flex_none()
                 .flex()
                 .gap(px(8.))
-                .child(button("open-folder", "打开", move |_, cx| {
+                .child(button("open-folder", common::open(), move |_, cx| {
                     outside::open_folder(folder.clone(), cx);
                 }))
-                .child(button("choose-folder", "更改", move |_, cx| {
-                    let _ = this.update(cx, |this, cx| this.choose(cx));
-                }))
+                .child(button(
+                    "choose-folder",
+                    text::folder_change(),
+                    move |_, cx| {
+                        let _ = this.update(cx, |this, cx| this.choose(cx));
+                    },
+                ))
         })
         .hint(shown)
         .bad(self.refused.clone())
-        .words("位置 路径 文件夹 目录")
+        .words(text::folder_words())
         .of(setting!(downloads.folder))
     }
 
@@ -201,13 +206,13 @@ impl Content {
         let state = downloads.state();
         let Some(moving) = state.moving.clone() else {
             let count = self.elsewhere;
-            let bring = Item::row("bring-files", "以前下载的歌", |_, _| {
-                button("bring-files", "搬过来", |_, cx| {
+            let bring = Item::row("bring-files", text::elsewhere(), |_, _| {
+                button("bring-files", text::elsewhere_bring(), |_, cx| {
                     let downloads = services(cx).engine.downloads();
                     downloads.move_files(downloads.state().elsewhere());
                 })
             })
-            .hint(format!("有 {count} 首在别的文件夹里，照样能放"));
+            .hint(text::elsewhere_hint(count));
             return (count > 0).then(|| bring.silent());
         };
         if moving.state == MoveState::Done && moving.failed.is_empty() {
@@ -253,11 +258,11 @@ fn move_card(
     let theme = cx.theme();
     let Moving { moved, left, .. } = moving;
     let count = match amount {
-        Some(amount) => format!("{moved} / {} 首　{amount}", moved + left),
-        None => format!("还有 {left} 首"),
+        Some(amount) => format!("{}　{amount}", text::moved_of(moved, moved + left)),
+        None => text::left_to_move(left),
     };
     let cancel = || {
-        button("move-cancel", "取消", |_, cx| {
+        button("move-cancel", common::cancel(), |_, cx| {
             services(cx).engine.downloads().cancel_move();
         })
     };
@@ -268,40 +273,32 @@ fn move_card(
     };
     let (name, hint, buttons): (SharedString, SharedString, Vec<Button>) = match &moving.state {
         MoveState::Running => {
-            let pause = button("move-pause", "暂停", |_, cx| {
+            let pause = button("move-pause", common::pause(), |_, cx| {
                 services(cx).engine.downloads().pause_move();
             });
-            (
-                "正在搬下载好的歌".into(),
-                count.into(),
-                vec![pause, cancel()],
-            )
+            (text::moving().into(), count.into(), vec![pause, cancel()])
         }
         MoveState::Paused => (
-            "搬到一半，停着".into(),
+            text::moving_paused().into(),
             count.into(),
-            vec![resume("继续"), cancel()],
+            vec![resume(common::resume()), cancel()],
         ),
         MoveState::Stopped(failure) => (
-            "没能搬完".into(),
-            format!(
-                "{}。还有 {left} 首留在原来的地方",
-                download_folder::trouble(failure)
-            )
-            .into(),
-            vec![resume("再试一次"), cancel()],
+            text::moving_stopped().into(),
+            text::moving_stopped_hint(download_folder::trouble(failure), left).into(),
+            vec![resume(common::try_again()), cancel()],
         ),
         MoveState::Done => {
             let again: Vec<_> = moving.failed.iter().map(|(id, _)| *id).collect();
-            let again = button("move-again", "再试一次", move |_, cx| {
+            let again = button("move-again", common::try_again(), move |_, cx| {
                 services(cx).engine.downloads().move_files(again.clone());
             });
             let count = moving.failed.len();
             let name = match moved {
-                0 => format!("{count} 首没能搬过来，留在原来的地方"),
-                _ => format!("搬好了 {moved} 首，{count} 首留在原来的地方"),
+                0 => text::none_moved(count),
+                _ => text::some_moved(moved, count),
             };
-            let close = button("move-close", "知道了", |_, cx| {
+            let close = button("move-close", text::got_it(), |_, cx| {
                 services(cx).engine.downloads().cancel_move();
             });
             (name.into(), SharedString::default(), vec![again, close])
@@ -322,7 +319,7 @@ fn move_card(
             )
     });
     let more = moving.failed.len().saturating_sub(NAMED);
-    let more = (more > 0).then(|| div().child(format!("还有 {more} 首")));
+    let more = (more > 0).then(|| div().child(text::more_failed(more)));
     let is_stopped = matches!(moving.state, MoveState::Stopped(_));
     let small = |list: gpui::Div| {
         list.text_size(theme.text_small)
@@ -413,10 +410,9 @@ fn usage(
             .child(name)
             .child(amount(bytes, theme.text))
     };
-    let place = downloads.map_or("那里".to_owned(), |letter| format!("{letter} 盘"));
     let cache_name = match cache.filter(|_| !is_beside) {
-        Some(letter) => format!("缓存（在 {letter} 盘）"),
-        None => "缓存".to_owned(),
+        Some(letter) => text::cache_elsewhere(letter),
+        None => text::cache().to_owned(),
     };
     let is_little = known.is_some_and(|space| space.free < LITTLE);
     let is_gone = matches!(space, Some(Err(())));
@@ -426,11 +422,17 @@ fn usage(
         rest.text_color(theme.danger).child(sign)
     });
     let rest = if is_gone {
-        rest.child(format!("{place}没有连接"))
+        rest.child(match downloads {
+            Some(letter) => text::disk_gone(letter),
+            None => text::place_gone().to_owned(),
+        })
     } else {
         let color = if bad { theme.danger } else { theme.text };
-        rest.child(format!("{place}还剩"))
-            .child(amount(known.map(|space| space.free), color))
+        rest.child(match downloads {
+            Some(letter) => text::disk_left(letter),
+            None => text::place_left().to_owned(),
+        })
+        .child(amount(known.map(|space| space.free), color))
     };
     div()
         .child(
@@ -452,7 +454,11 @@ fn usage(
                 .gap_y(px(6.))
                 .text_size(theme.text_small)
                 .text_color(theme.text_secondary)
-                .child(key(first, "下载的歌".into(), known.map(|space| space.used)))
+                .child(key(
+                    first,
+                    text::songs_used().into(),
+                    known.map(|space| space.used),
+                ))
                 .child(key(second, cache_name, kept))
                 .child(div().flex_1())
                 .child(rest),
@@ -464,16 +470,16 @@ fn usage(
 fn sample() -> Song {
     Song {
         id: SongId(0),
-        title: "末班车以后".into(),
+        title: text::example().into(),
         subtitle: None,
         artists: [ArtistRef {
             id: None,
-            name: "南风来信".into(),
+            name: text::example_artist().into(),
         }]
         .into(),
         album: AlbumRef {
             id: None,
-            name: "城市另一头".into(),
+            name: text::example_album().into(),
             artwork: Artwork::None,
         },
         duration: Duration::ZERO,
@@ -512,83 +518,90 @@ impl Shows for Content {
         let (space, cached) = (self.space, self.cached);
         let engine = &services(cx).engine;
         let disks = (disk(&engine.download_folder()), disk(engine.dir()));
-        let used = Item::block("disk-usage", "占用空间", move |_, cx| {
+        let used = Item::block("disk-usage", text::usage(), move |_, cx| {
             usage(space, cached, disks, cx)
         })
-        .words("磁盘 空间 大小");
+        .words(text::usage_words());
 
         let choices = [
-            (FileName::ArtistTitle, "歌手 - 歌名"),
-            (FileName::TitleArtist, "歌名 - 歌手"),
-            (FileName::Title, "歌名"),
-            (FileName::NumberTitle, "序号 歌名"),
+            (FileName::ArtistTitle, text::file_name_artist_title()),
+            (FileName::TitleArtist, text::file_name_title_artist()),
+            (FileName::Title, text::file_name_title()),
+            (FileName::NumberTitle, text::file_name_number_title()),
         ];
         let choices = choices.map(|(name, label)| (name, SelectOption::new(label)));
         let field = setting!(downloads.file_name);
-        let names = Item::pick("file-name", "文件名", field, 150., choices)
+        let names = Item::pick("file-name", text::file_name(), field, 150., choices)
             .hint(example(&now))
-            .words("命名 重命名 歌手 序号");
+            .words(text::file_name_words());
         let choices = [
-            (Subfolders::None, "放在一起"),
-            (Subfolders::Artist, "按歌手"),
-            (Subfolders::ArtistAlbum, "按歌手和专辑"),
+            (Subfolders::None, text::subfolders_none()),
+            (Subfolders::Artist, text::subfolders_artist()),
+            (Subfolders::ArtistAlbum, text::subfolders_artist_album()),
         ];
         let choices = choices.map(|(way, label)| (way, SelectOption::new(label)));
         let field = setting!(downloads.subfolders);
-        let subfolders = Item::pick("subfolders", "分文件夹", field, 150., choices)
-            .hint("文件名和文件夹只管以后下载的")
-            .words("目录 整理 专辑");
-        let choices = [1, 2, 3, 5].map(|count| (count, SelectOption::new(format!("{count} 首"))));
+        let subfolders = Item::pick("subfolders", text::subfolders(), field, 150., choices)
+            .hint(text::subfolders_hint())
+            .words(text::subfolders_words());
+        let choices = [1, 2, 3, 5].map(|count| (count, SelectOption::new(common::songs(count))));
         let field = setting!(downloads.at_once);
-        let at_once = Item::pick("at-once", "同时下载", field, 100., choices).words("数量 并行");
+        let at_once = Item::pick("at-once", text::at_once(), field, 100., choices)
+            .words(text::at_once_words());
         let lyrics = Item::switch(
             "download-lyrics",
-            "一起保存歌词",
+            text::lyrics(),
             setting!(downloads.lyrics),
         )
-        .words("lrc 歌词文件");
+        .words(text::lyrics_words());
 
         let choice = |limit: u32| {
             let label = match limit {
-                0 => "不限".to_owned(),
+                0 => text::no_limit().to_owned(),
                 limit => format!("{limit} GB"),
             };
             (limit, SelectOption::new(label))
         };
         let field = setting!(cache.limit_gb);
         let choices = [1, 2, 5, 10, 0].map(choice);
-        let songs = Item::pick("cache-limit", "歌曲最多占用", field, 100., choices)
-            .hint("满了先删最久没听的")
-            .words("缓存 上限 大小 音乐");
+        let songs = Item::pick("cache-limit", text::songs_limit(), field, 100., choices)
+            .hint(text::songs_limit_hint())
+            .words(text::songs_limit_words());
         let field = setting!(cache.pictures_gb);
         let choices = [1, 2, 5, 0].map(choice);
-        let pictures = Item::pick("pictures-limit", "图片最多占用", field, 100., choices)
-            .hint("满了先删最久没看的")
-            .words("缓存 上限 大小 封面 头像");
+        let pictures = Item::pick(
+            "pictures-limit",
+            text::pictures_limit(),
+            field,
+            100.,
+            choices,
+        )
+        .hint(text::pictures_limit_hint())
+        .words(text::pictures_limit_words());
         let (is_clearing, stayed) = (self.is_clearing, self.stayed);
         let this = cx.weak_entity();
-        let clean = Item::row("clear-cache", "清理缓存", move |_, cx| {
+        let clean = Item::row("clear-cache", text::clear(), move |_, cx| {
             if is_clearing {
-                return busy("正在清理", cx).into_any_element();
+                return busy(text::clear_running(), cx).into_any_element();
             }
             let Some(cached) = cached.map(Cached::all) else {
                 return div().into_any_element();
             };
             if cached == 0 {
-                return value("已经是空的", cx).into_any_element();
+                return value(text::clear_empty(), cx).into_any_element();
             }
             if stayed == Some(cached) {
-                return value("只剩正在放的这首", cx).into_any_element();
+                return value(text::clear_only_playing(), cx).into_any_element();
             }
             button(
                 "clear-cache",
-                format!("清理 {}", size(cached)),
+                text::clear_size(size(cached)),
                 move |_, cx| {
                     let this = this.clone();
                     let question = Question {
-                        title: "清理缓存？".into(),
-                        text: "下载的歌不会动。听过的歌下次要重新加载。".into(),
-                        yes: "清理".into(),
+                        title: text::clear_ask().into(),
+                        text: text::clear_ask_text().into(),
+                        yes: text::clear_ask_yes().into(),
                         is_danger: false,
                         then: std::rc::Rc::new(move |cx| {
                             let _ = this.update(cx, |this, cx| this.clear(cx));
@@ -599,10 +612,10 @@ impl Shows for Content {
             )
             .into_any_element()
         })
-        .hint("不影响下载的歌")
-        .words("删除 清空 释放空间");
+        .hint(text::clear_hint())
+        .words(text::clear_words());
 
-        let mut downloads = Group::titled("下载").item(self.folder(cx));
+        let mut downloads = Group::titled(text::group_downloads()).item(self.folder(cx));
         downloads.items.extend(self.others(cx));
         vec![
             Group::new().item(used),
@@ -611,7 +624,10 @@ impl Shows for Content {
                 .item(subfolders)
                 .item(at_once)
                 .item(lyrics),
-            Group::titled("缓存").item(songs).item(pictures).item(clean),
+            Group::titled(text::cache())
+                .item(songs)
+                .item(pictures)
+                .item(clean),
         ]
     }
 }
@@ -623,13 +639,14 @@ mod tests {
     #[test]
     fn the_example_is_what_a_file_would_be_called() {
         let mut settings = Downloads::default();
-        assert_eq!(example(&settings), "南风来信 - 末班车以后.mp3");
+        let (title, artist) = (text::example(), text::example_artist());
+        assert_eq!(example(&settings), format!("{artist} - {title}.mp3"));
         settings.file_name = FileName::NumberTitle;
         settings.subfolders = Subfolders::ArtistAlbum;
         settings.quality = Quality::Lossless;
         assert_eq!(
             example(&settings),
-            r"南风来信\城市另一头\03 末班车以后.flac"
+            format!(r"{artist}\{}\03 {title}.flac", text::example_album())
         );
     }
 }

@@ -10,6 +10,7 @@ use super::{Shows, art, close};
 use crate::app::looks;
 use crate::shell::route::Route;
 use crate::shell::{navigator, sidebar};
+use crate::text::{common, settings_look as text};
 
 pub struct Content;
 
@@ -31,21 +32,25 @@ fn scheme(accent: Accent) -> lapis_ui::ColorScheme {
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).appearance.clone();
-        let themes = Item::block("theme", "深色、浅色", move |window, cx| {
+        let themes = Item::block("theme", text::theme(), move |window, cx| {
             let width = art::card_width(window);
             let choices = [
-                Picture::new(Theme::System, "跟随系统", art::both_windows(width, cx)),
-                Picture::new(Theme::Light, "浅色", art::window(false, cx)),
-                Picture::new(Theme::Dark, "深色", art::window(true, cx)),
+                Picture::new(
+                    Theme::System,
+                    common::follow_system(),
+                    art::both_windows(width, cx),
+                ),
+                Picture::new(Theme::Light, text::theme_light(), art::window(false, cx)),
+                Picture::new(Theme::Dark, text::theme_dark(), art::window(true, cx)),
             ];
             let field = setting!(appearance.theme);
             pictures("theme", Framing::Framed, choices, field, window, cx)
         })
-        .words("主题 夜间 黑 白 暗色 模式")
+        .words(text::theme_words())
         .of(setting!(appearance.theme));
 
         let accent = now.accent;
-        let accents = Item::row("accent", "主色", move |window, cx| {
+        let accents = Item::row("accent", text::accent(), move |window, cx| {
             let choices = Accent::ALL.iter().map(|&accent| {
                 let scheme = scheme(accent);
                 (accent, scheme.name.into(), art::accent(scheme))
@@ -60,53 +65,56 @@ impl Shows for Content {
             )
         })
         .hint(scheme(accent).name)
-        .words("颜色 配色 主题色 强调色")
+        .words(text::accent_words())
         .of(setting!(appearance.accent));
 
         let size = Item::segments(
             "text-size",
-            "字体大小",
+            text::text_size(),
             setting!(appearance.text_size),
             &[
-                (TextSize::Small, "小"),
-                (TextSize::Standard, "标准"),
-                (TextSize::Large, "大"),
-                (TextSize::ExtraLarge, "特大"),
+                (TextSize::Small, text::text_size_small()),
+                (TextSize::Standard, text::text_size_standard()),
+                (TextSize::Large, text::text_size_large()),
+                (TextSize::ExtraLarge, text::text_size_extra_large()),
             ],
         )
-        .words("字号 放大");
+        .words(text::text_size_words());
 
         let rows = Item::segments(
             "song-rows",
-            "歌曲行",
+            text::song_rows(),
             setting!(appearance.song_rows),
-            &[(SongRows::Comfortable, "宽松"), (SongRows::Compact, "紧凑")],
+            &[
+                (SongRows::Comfortable, text::song_rows_comfortable()),
+                (SongRows::Compact, text::song_rows_compact()),
+            ],
         )
-        .hint("紧凑时一屏能多看几首，封面小一些")
-        .words("密度 行高 列表 间距 歌单");
+        .hint(text::song_rows_hint())
+        .words(text::song_rows_words());
 
         let motion = Item::segments(
             "motion",
-            "动画",
+            text::motion(),
             setting!(appearance.motion),
             &[
-                (Motion::System, "跟随系统"),
-                (Motion::Full, "完整"),
-                (Motion::Reduced, "减少"),
+                (Motion::System, common::follow_system()),
+                (Motion::Full, text::motion_full()),
+                (Motion::Reduced, text::motion_reduced()),
             ],
         )
-        .words("动效 过渡 减少动效");
+        .words(text::motion_words());
 
-        let sidebar = Item::row("sidebar", "侧栏", |_, _| {
-            button("edit-sidebar", "编辑侧栏", |_, cx| {
+        let sidebar = Item::row("sidebar", text::sidebar(), |_, _| {
+            button("edit-sidebar", text::sidebar_edit(), |_, cx| {
                 close(cx);
                 sidebar::edit(cx);
             })
         })
-        .hint("选哪些页面留在左边，拖动排顺序")
-        .words("导航 钉 固定 歌单 顺序");
+        .hint(text::sidebar_hint())
+        .words(text::sidebar_words());
 
-        let homes = Item::block("home", "首页", move |window, cx| {
+        let homes = Item::block("home", text::home(), move |window, cx| {
             let covers = art::Covers::get(cx);
             let choices = Home::ALL
                 .iter()
@@ -115,10 +123,10 @@ impl Shows for Content {
             let field = setting!(appearance.home);
             pictures("home", Framing::Framed, choices, field, window, cx)
         })
-        .words("主页 布局 样式 货架 今天 封面 推荐")
+        .words(text::home_words())
         .of(setting!(appearance.home));
 
-        let look = quiet_button("see-home", "打开看看", IconName::House, |_, cx| {
+        let look = quiet_button("see-home", text::home_see(), IconName::House, |_, cx| {
             close(cx);
             navigator::go(Route::Home, cx);
         });
@@ -130,15 +138,15 @@ impl Shows for Content {
                 .item(rows)
                 .item(motion)
                 .item(sidebar),
-            Group::titled("首页").tools(look).item(homes),
+            Group::titled(text::home()).tools(look).item(homes),
         ]
     }
 }
 
 pub fn home_name(home: Home) -> &'static str {
     match home {
-        Home::Cover => "封面",
-        Home::Today => "今天",
-        Home::Shelves => "货架",
+        Home::Cover => text::home_cover(),
+        Home::Today => text::home_today(),
+        Home::Shelves => text::home_shelves(),
     }
 }
