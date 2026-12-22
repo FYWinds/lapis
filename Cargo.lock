@@ -3425,7 +3425,6 @@ dependencies = [
  "futures-lite",
  "lapis-api",
  "lapis-audio",
- "lapis-device",
  "lapis-disk",
  "lapis-model",
  "log",
