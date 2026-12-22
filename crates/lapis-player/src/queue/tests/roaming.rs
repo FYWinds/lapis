@@ -179,14 +179,14 @@ fn a_dislike_leads_on_and_can_be_undone() {
     let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=9), 0);
     assert_eq!(queue.dislike(1000, |_| false), play(2));
-    assert_eq!(queue.undo_dislike(), play(1));
-    assert_eq!(queue.undo_dislike(), Step::Stay);
+    assert_eq!(queue.undo_dislike(song(1)), play(1));
+    assert_eq!(queue.undo_dislike(song(1)), Step::Stay);
     assert_eq!(queue.next(2000), play(2));
 
     // Undone while more songs are on their way: they are not waited for.
     let mut queue = roaming();
     assert_eq!(queue.dislike(0, |_| false), restock(2));
-    assert_eq!(queue.undo_dislike(), play(1));
+    assert_eq!(queue.undo_dislike(song(1)), play(1));
     assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
     assert_eq!(now(&queue), 1);
 

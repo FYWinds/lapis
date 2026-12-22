@@ -197,8 +197,10 @@ pub enum SetbackKind {
     Heartbeat,
     /// There are no songs to roam. What played before goes on.
     Roam,
-    /// The service did not take a dislike, or not take it back.
+    /// The service did not take a dislike.
     Dislike,
+    /// Or did not take it back.
+    UndoDislike,
 }
 
 impl PartialEq for Snapshot {
@@ -519,10 +521,11 @@ impl Player {
         self.shared.update(|core| core.dislike(reason))
     }
 
-    /// Goes back to the song disliked last, and tells the service if the reason
-    /// is one that can be taken back.
-    pub fn undo_dislike(&self) {
-        self.shared.update(Core::undo_dislike);
+    /// Takes back the dislike of a song, and goes back to it if that can be:
+    /// not while something else plays. The service is told in any case if the
+    /// reason is one that can be taken back. Whether it went back.
+    pub fn undo_dislike(&self, song: SongId) -> bool {
+        self.shared.update(|core| core.undo_dislike(song))
     }
 
     /// The details of a song the service chose, if they came along.

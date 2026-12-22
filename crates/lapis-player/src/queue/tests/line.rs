@@ -219,7 +219,7 @@ fn roaming_goes_on_after_the_line() {
     let _ = queue.restock(picks(24..=26), 0);
     line_up(&mut queue, [14]);
     assert_eq!(queue.dislike(20_000, |_| false), play(14));
-    assert_eq!(queue.undo_dislike(), play(22));
+    assert_eq!(queue.undo_dislike(song(22)), play(22));
 }
 
 #[test]

@@ -108,8 +108,8 @@ pub(super) struct Core {
     /// Songs that came with an answer of the service, not with a list.
     picked: HashMap<SongId, Song>,
     setback: Option<Setback>,
-    /// The latest dislike, and telling the service of it.
-    disliked: Option<Disliked>,
+    /// What can be taken back, and telling the service of it.
+    disliked: Vec<Disliked>,
 
     hearing: Option<Hearing>,
     /// Not told yet.
@@ -252,7 +252,7 @@ impl Core {
             heartbeat: None,
             picked: HashMap::new(),
             setback: None,
-            disliked: None,
+            disliked: Vec::new(),
             hearing: None,
             heard: Vec::new(),
             uncounted: None,
@@ -502,7 +502,7 @@ impl Core {
         self.asking = None;
         self.heartbeat = None;
         self.setback = None;
-        self.disliked = None;
+        self.disliked.clear();
         left
     }
 
