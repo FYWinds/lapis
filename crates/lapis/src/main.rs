@@ -6,6 +6,7 @@ mod artwork;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
 mod comments;
+mod controls;
 mod desktop;
 mod dialogs;
 mod engine;

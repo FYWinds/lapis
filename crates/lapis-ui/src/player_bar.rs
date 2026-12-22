@@ -3,8 +3,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, FontWeight, IntoElement, MouseDownEvent, Pixels,
-    RenderOnce, ScrollDelta, ScrollEvent, SharedString, Window, black, div, prelude::*, px, white,
+    AnyElement, App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent,
+    Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Window, black, div, prelude::*, px,
+    white,
 };
 use gpui_base::slider::SliderState;
 use gpui_base::transition;
@@ -633,6 +634,9 @@ pub struct ModeButton {
     icon: IconName,
     name: SharedString,
     on: bool,
+    size: Pixels,
+    icon_size: Pixels,
+    color: Option<Hsla>,
     style: MorphStyle,
     region: Option<FloatRegion>,
     menu: MenuBuilder,
@@ -655,6 +659,9 @@ impl ModeButton {
             icon,
             name: name.into(),
             on: false,
+            size: px(32.),
+            icon_size: px(16.),
+            color: None,
             style: MorphStyle::default(),
             region: None,
             menu: Rc::new(menu),
@@ -674,6 +681,22 @@ impl ModeButton {
         self
     }
 
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    /// Instead of that of text on glass.
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
+    }
+
     /// The menu opens above this region, which the button is part of.
     pub fn over(mut self, region: &FloatRegion) -> Self {
         self.region = Some(region.clone());
@@ -686,7 +709,7 @@ impl RenderOnce for ModeButton {
         let under = window.use_keyed_state((self.id.clone(), "under"), cx, |_, _| false);
         let is_under = *under.read(cx);
         let handle = focus::focus_of(&self.id, window, cx);
-        let ring = focus::focus_ring(&handle, px(16.), window, cx);
+        let ring = focus::focus_ring(&handle, self.size / 2., window, cx);
         let theme = cx.theme();
         let menu_id = ElementId::from((self.id.clone(), "menu"));
         let held = floating::is_open(&menu_id, cx);
@@ -694,7 +717,7 @@ impl RenderOnce for ModeButton {
         let ink = match (self.on, is_under) {
             (true, _) => theme.accent,
             (false, true) => theme.text,
-            (false, false) => theme.text_on_glass,
+            (false, false) => self.color.unwrap_or(theme.text_on_glass),
         };
         let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let (tip_id, tip_text, tip_at) = (self.id.clone(), self.name.clone(), bounds.clone());
@@ -704,7 +727,7 @@ impl RenderOnce for ModeButton {
             .track_focus(&handle)
             .key_context(focus::PRESSED)
             .children(ring)
-            .size(px(32.))
+            .size(self.size)
             .flex_none()
             .rounded_full()
             .flex()
@@ -724,7 +747,7 @@ impl RenderOnce for ModeButton {
                 let name = on_click(window, cx);
                 floating::flash_tip(&flash_id, flash_at.get(), name, window, cx);
             })
-            .child(MorphIcon::new("icon", self.icon, px(16.), ink).style(self.style));
+            .child(MorphIcon::new("icon", self.icon, self.icon_size, ink).style(self.style));
         let menu = self.menu;
         let target = floating::context_over(
             menu_id,
@@ -751,6 +774,9 @@ pub struct VolumeButton {
     level: Entity<SliderState>,
     muted: bool,
     region: FloatRegion,
+    size: Pixels,
+    icon_size: Pixels,
+    color: Option<Hsla>,
     is_muted: Rc<dyn Fn(&App) -> bool>,
     on_mute: MuteHandler,
     usage: ComponentUse,
@@ -774,10 +800,29 @@ impl VolumeButton {
             level: level.clone(),
             muted,
             region: region.clone(),
+            size: px(32.),
+            icon_size: px(16.),
+            color: None,
             is_muted: Rc::new(is_muted),
             on_mute: Rc::new(on_mute),
             usage: ComponentUse::new(&VOLUME),
         }
+    }
+
+    pub fn size(mut self, size: Pixels) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    /// Instead of that of text on glass.
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
+        self
     }
 }
 
@@ -834,11 +879,18 @@ impl RenderOnce for VolumeButton {
             }
         };
         let now = shown(self.muted, &self.level, cx);
-        let button = BarButton::new("volume", volume_icon(now)).tooltip(if self.muted {
-            "音量（已静音）".to_owned()
-        } else {
-            format!("音量 {now:.0}")
-        });
+        let button = BarButton::new((self.id.clone(), "button"), volume_icon(now))
+            .size(self.size)
+            .icon_size(self.icon_size)
+            .tooltip(if self.muted {
+                "音量（已静音）".to_owned()
+            } else {
+                format!("音量 {now:.0}")
+            });
+        let button = match self.color {
+            Some(color) => button.color(color),
+            None => button,
+        };
         let radius = cx.theme().radius_bar;
         let (level, is_muted, on_mute) = (
             self.level.clone(),
