@@ -31,7 +31,7 @@ use super::{
     devices::SignedIn,
     files::{self, Drive, Traffic},
     history, home, people,
-    pictures::{self, Gallery},
+    pictures::{self, Gallery, PictureLine},
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
     search,
@@ -43,7 +43,8 @@ use super::{
     world::World,
 };
 
-use super::pictures::PictureLine;
+/// What became of a question, before it is put into words.
+type Made<T> = std::result::Result<T, ErrorKind>;
 
 /// The playlist of liked songs.
 const LIKED: PlaylistId = PlaylistId(1);
@@ -166,6 +167,8 @@ struct State {
     trials: Arc<Trials>,
     devices: SignedIn,
     scene: Scene,
+    /// How many batches of suggestions were asked for: each is another one.
+    batches: u64,
     /// Nothing was heard on this machine before this run.
     is_new: bool,
     /// What was liked or no longer liked since the start, the latest last.
@@ -192,7 +195,7 @@ struct State {
     heard: Vec<Played<Song>>,
 }
 
-fn failed(kind: ErrorKind) -> Error {
+pub(super) fn failed(kind: ErrorKind) -> Error {
     Error::new(kind, "made up")
 }
 
@@ -361,7 +364,7 @@ impl FakeBackend {
     fn about_podcasts<T: Send + 'static>(
         &self,
         is_private: bool,
-        say: impl FnOnce(&mut Booth, Asking) -> std::result::Result<T, ErrorKind>,
+        say: impl FnOnce(&mut Booth, Asking) -> Made<T>,
     ) -> Answer<T> {
         let mut state = self.state();
         let scene = state.scene;
@@ -407,50 +410,35 @@ impl FakeBackend {
         playlist
     }
 
-    fn write(
-        &self,
-        thread: Thread,
-        text: Arc<str>,
-        answered: Option<CommentId>,
-    ) -> Answer<Comment> {
+    /// Changes something, if the scene lets one.
+    fn change<T: Send + 'static>(&self, change: impl FnOnce(&mut State) -> Made<T>) -> Answer<T> {
         let mut state = self.state();
         let answer = match state.scene.failure() {
-            Some(kind) => Err(failed(kind)),
-            None => Ok(state.talk.write(thread, text, answered, now())),
+            Some(kind) => Err(kind),
+            None => change(&mut state),
         };
-        after(400, || answer)
+        after(300, move || answer.map_err(failed))
     }
 
-    /// Changes the playlists, if the scene lets one.
     fn change_shelf<T: Send + 'static>(
         &self,
-        change: impl FnOnce(&mut Shelf, Size, i64) -> std::result::Result<T, ErrorKind>,
+        change: impl FnOnce(&mut Shelf, Size, i64) -> Made<T>,
     ) -> Answer<T> {
-        let mut state = self.state();
-        let scene = state.scene;
-        let answer = match scene.failure() {
-            Some(kind) => Err(kind),
-            None => change(&mut state.shelf, scene.size(), now()),
-        };
-        after(400, move || answer.map_err(failed))
+        self.change(|state| change(&mut state.shelf, state.scene.size(), now()))
     }
 
     /// What a page asks for, made from the account's collection; `None` when
-    /// there is no such thing. `is_public`: one need not be signed in.
+    /// there is no such thing.
     fn show<T: Send + 'static>(
         &self,
         is_public: bool,
         make: impl FnOnce(&World, bool) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
-        let scene = self.scene();
-        if scene == Scene::Loading {
-            return Box::pin(future::pending());
-        }
         let mut world = self.state().world.clone();
-        world.news = scene == Scene::News;
-        after(300, move || match scene.failure() {
-            Some(kind) if !(is_public && kind == ErrorKind::SignedOut) => Err(failed(kind)),
-            _ => make(&world, scene == Scene::Empty).ok_or_else(|| failed(ErrorKind::NotFound)),
+        world.news = self.scene() == Scene::News;
+        self.answer(is_public, move |scene| {
+            let made = make(&world, scene == Scene::Empty);
+            made.ok_or_else(|| failed(ErrorKind::NotFound))
         })
     }
 
@@ -485,9 +473,8 @@ impl FakeBackend {
         self.show(true, move |_, _| Some(make(&query, from.as_ref())))
     }
 
-    /// What a page about suggestions asks for. Nobody has to be signed in for
-    /// some of it.
-    fn suggest<T: Send + 'static>(
+    /// What the scene makes of a question. `is_public`: one need not be signed in.
+    fn answer<T: Send + 'static>(
         &self,
         is_public: bool,
         answer: impl FnOnce(Scene) -> Result<T> + Send + 'static,
@@ -504,6 +491,12 @@ impl FakeBackend {
         }
     }
 
+    fn next_batch(&self) -> u64 {
+        let batches = &mut self.state().batches;
+        *batches += 1;
+        *batches - 1
+    }
+
     /// What the service has whatever else goes wrong, as long as there is a
     /// network.
     fn always<T: Send + 'static>(&self, delay: u64, answer: T) -> Answer<T> {
@@ -511,14 +504,6 @@ impl FakeBackend {
         after(delay, move || match is_offline {
             true => Err(failed(ErrorKind::Offline)),
             false => Ok(answer),
-        })
-    }
-
-    /// The answer to a change that worked or did not.
-    fn change(&self) -> Answer<()> {
-        let failure = self.scene().failure();
-        after(250, move || {
-            failure.map_or(Ok(()), |kind| Err(failed(kind)))
         })
     }
 }
@@ -656,10 +641,10 @@ impl Library for FakeBackend {
     }
 
     fn set_liked(&self, song: SongId, liked: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().hearts.push((song, liked));
-        }
-        self.change()
+        self.change(|state| {
+            state.hearts.push((song, liked));
+            Ok(())
+        })
     }
 
     fn create_playlist(&self, new: NewPlaylist) -> Answer<PlaylistSummary> {
@@ -733,10 +718,10 @@ impl Library for FakeBackend {
     }
 
     fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().world.albums.set(id, saved);
-        }
-        self.change()
+        self.change(|state| {
+            state.world.albums.set(id, saved);
+            Ok(())
+        })
     }
 
     fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>> {
@@ -750,18 +735,14 @@ impl Library for FakeBackend {
     }
 
     fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().world.artists.set(id, followed);
-        }
-        self.change()
+        self.change(|state| {
+            state.world.artists.set(id, followed);
+            Ok(())
+        })
     }
 
     fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
-        let failure = self.scene().failure();
-        after(300, move || match failure {
-            Some(kind) => Err(failed(kind)),
-            None => Ok(playlists::song_tags(&entries)),
-        })
+        self.answer(false, move |_| Ok(playlists::song_tags(&entries)))
     }
 
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
@@ -879,14 +860,15 @@ impl Catalog for FakeBackend {
 
 impl Discovery for FakeBackend {
     fn daily_songs(&self) -> Answer<Vec<DailySong>> {
-        self.suggest(false, |scene| match scene {
+        self.answer(false, |scene| match scene {
             Scene::Empty => Ok(Vec::new()),
             _ => Ok(home::daily()),
         })
     }
 
     fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>> {
-        self.suggest(true, move |scene| match (scene, kind) {
+        let batch = self.next_batch();
+        self.answer(true, move |scene| match (scene, kind) {
             (Scene::Empty, _)
             | (
                 Scene::ThinHome,
@@ -897,12 +879,12 @@ impl Discovery for FakeBackend {
                 Scene::HalfHome,
                 HomeKind::Playlists | HomeKind::SimilarSongs | HomeKind::MusicEpisodes,
             ) => Err(failed(ErrorKind::Server)),
-            _ => Ok(Some(home::section(kind))),
+            _ => Ok(Some(home::section(kind, batch))),
         })
     }
 
     fn charts(&self) -> Answer<Vec<ChartGroup>> {
-        self.suggest(true, |scene| match scene {
+        self.answer(true, |scene| match scene {
             Scene::Empty => Ok(Vec::new()),
             Scene::HalfHome => Err(failed(ErrorKind::Server)),
             _ => Ok(home::charts()),
@@ -910,7 +892,7 @@ impl Discovery for FakeBackend {
     }
 
     fn similar_songs(&self, song: SongId) -> Answer<Vec<Song>> {
-        self.suggest(true, move |_| Ok(home::similar_songs(song)))
+        self.answer(true, move |_| Ok(home::similar_songs(song)))
     }
 
     fn similar_artists(&self, id: ArtistId) -> Answer<Vec<ArtistSummary>> {
@@ -918,7 +900,8 @@ impl Discovery for FakeBackend {
     }
 
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
-        self.suggest(true, move |_| Ok(home::tagged(&tag)))
+        let batch = self.next_batch();
+        self.answer(true, move |_| Ok(home::tagged(&tag, batch)))
     }
 }
 
@@ -1068,7 +1051,7 @@ impl Sound for FakeBackend {
 
     fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
         let traffic = self.state().traffic;
-        self.suggest(false, move |_| {
+        self.answer(false, move |_| {
             let length = match track {
                 Track::Song(id) => catalogue::song(id).map(|song| song.duration),
                 Track::Episode(id) => podcasts::episode(id, now()).map(|it| it.duration),
@@ -1093,32 +1076,26 @@ impl Recommendations for FakeBackend {
             .first()
             .copied()
             .unwrap_or(SongId(fastrand::u64(..1 << 32)));
-        match self.scene() {
-            Scene::Loading => return Box::pin(future::pending()),
-            Scene::Empty => return after(300, move || Ok(catalogue::picks(after_song, 0))),
-            Scene::NoPicks => return after(300, || Err(failed(ErrorKind::Server))),
-            scene => {
-                if let Some(kind) = scene.failure() {
-                    return after(300, move || Err(failed(kind)));
-                }
-            }
-        }
-        after(300, move || Ok(catalogue::picks(after_song, 3)))
+        self.answer(false, move |scene| match scene {
+            Scene::Empty => Ok(catalogue::picks(after_song, 0)),
+            Scene::NoPicks => Err(failed(ErrorKind::Server)),
+            _ => Ok(catalogue::picks(after_song, 3)),
+        })
     }
 
     fn skip_roamed(&self, _: Roamed, _: Duration) -> Answer<()> {
-        self.change()
+        self.change(|_| Ok(()))
     }
 
     fn dislike_reasons(&self, _: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
         match met {
-            MetIn::Daily => self.suggest(false, |_| Ok(catalogue::reasons())),
+            MetIn::Daily => self.answer(false, |_| Ok(catalogue::reasons())),
             MetIn::Roam => self.always(200, catalogue::reasons()),
         }
     }
 
     fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
-        self.change()
+        self.change(|_| Ok(()))
     }
 
     fn dislike_daily(
@@ -1127,7 +1104,7 @@ impl Recommendations for FakeBackend {
         _: Option<Arc<str>>,
         _: DislikeReason,
     ) -> Answer<Option<DailySong>> {
-        self.suggest(false, move |scene| match scene {
+        self.answer(false, move |scene| match scene {
             Scene::NoPicks => Ok(None),
             Scene::HalfHome => Err(failed(ErrorKind::Server)),
             _ => Ok(home::instead_of(song)),
@@ -1135,7 +1112,7 @@ impl Recommendations for FakeBackend {
     }
 
     fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
-        self.change()
+        self.change(|_| Ok(()))
     }
 }
 
@@ -1152,7 +1129,7 @@ impl Reporting for FakeBackend {
     }
 
     fn count_playlist_play(&self, _: PlaylistId) -> Answer<()> {
-        self.change()
+        self.change(|_| Ok(()))
     }
 
     fn set_reporting(&self, _: bool) -> Answer<()> {
@@ -1167,19 +1144,12 @@ impl Social for FakeBackend {
         order: CommentOrder,
         from: Option<Cursor>,
     ) -> Answer<Comments> {
-        let scene = self.scene();
-        if scene == Scene::Loading {
-            return Box::pin(future::pending());
-        }
         let comments = self.state().talk.read(thread, order, from.as_ref(), now());
-        after(500, move || match scene.failure() {
-            Some(kind) if kind != ErrorKind::SignedOut => Err(failed(kind)),
-            _ => Ok(comments),
-        })
+        self.answer(true, move |_| Ok(comments))
     }
 
     fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment> {
-        self.write(thread, text, None)
+        self.change(|state| Ok(state.talk.write(thread, text, None, now())))
     }
 
     fn reply_to_comment(
@@ -1188,21 +1158,21 @@ impl Social for FakeBackend {
         comment: CommentId,
         text: Arc<str>,
     ) -> Answer<Comment> {
-        self.write(thread, text, Some(comment))
+        self.change(|state| Ok(state.talk.write(thread, text, Some(comment), now())))
     }
 
     fn delete_comment(&self, _: Thread, comment: CommentId) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().talk.delete(comment);
-        }
-        self.change()
+        self.change(|state| {
+            state.talk.delete(comment);
+            Ok(())
+        })
     }
 
     fn set_comment_liked(&self, _: Thread, comment: CommentId, liked: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().talk.like(comment, liked);
-        }
-        self.change()
+        self.change(|state| {
+            state.talk.like(comment, liked);
+            Ok(())
+        })
     }
 
     fn reactions(&self, track: Track) -> Answer<Reactions> {
@@ -1234,10 +1204,10 @@ impl Social for FakeBackend {
     }
 
     fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().world.people.set(id, followed);
-        }
-        self.change()
+        self.change(|state| {
+            state.world.people.set(id, followed);
+            Ok(())
+        })
     }
 
     fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>> {
@@ -1266,10 +1236,10 @@ impl Podcasts for FakeBackend {
     }
 
     fn set_podcast_subscribed(&self, id: PodcastId, subscribed: bool) -> Answer<()> {
-        if self.scene().failure().is_none() {
-            self.state().world.podcasts.set(id, subscribed);
-        }
-        self.change()
+        self.change(|state| {
+            state.world.podcasts.set(id, subscribed);
+            Ok(())
+        })
     }
 
     fn podcast_updates(&self, from: Option<Cursor>) -> Answer<Page<Episode>> {
@@ -1382,7 +1352,7 @@ impl Cloud for FakeBackend {
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
         let traffic = self.state().traffic;
         let (track, about) = (Track::Song(file.song.id), (file.song.duration, file.size));
-        self.suggest(false, move |_| {
+        self.answer(false, move |_| {
             files::download(traffic, track, Quality::Lossless, about).map_err(failed)
         })
     }

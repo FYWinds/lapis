@@ -12,7 +12,7 @@ use lapis_model::{
     PodcastSummary, Song, SongId, Thread, UserId, UserRef,
 };
 
-use super::albums::Kept;
+use super::albums::{self, Kept};
 use super::catalogue::{self, mix, pick, picture};
 use super::talk;
 
@@ -695,20 +695,6 @@ fn listed_to(podcast: PodcastId, last: u32, now: i64) -> impl DoubleEndedIterato
         .filter_map(move |number| episode_at(podcast, number, now))
 }
 
-fn piece<T>(all: Vec<T>, from: Option<&Cursor>, length: usize) -> Page<T> {
-    let start = from
-        .and_then(|from| from.as_str().parse().ok())
-        .unwrap_or(0)
-        .min(all.len());
-    let end = (start + length).min(all.len());
-    let total = all.len();
-    Page {
-        items: all.into_iter().skip(start).take(length).collect(),
-        total: Some(total as u32),
-        next: (end < total).then(|| Cursor::new(end.to_string())),
-    }
-}
-
 /// The part that stands for the whole category has the category's own number.
 fn category_id(category: usize, part: Option<usize>) -> PodcastCategoryId {
     let part = part.map_or(0, |part| part + 1);
@@ -776,7 +762,7 @@ impl Booth {
             EpisodeOrder::Latest => all.collect(),
             EpisodeOrder::Earliest => all.rev().collect(),
         };
-        Ok(piece(all, from, PIECE))
+        Ok(albums::paged(all, from, PIECE))
     }
 
     pub fn updates(&self, from: Option<&Cursor>, asking: Asking<'_>) -> Answered<Page<Episode>> {
@@ -787,7 +773,7 @@ impl Booth {
             .collect();
         all.sort_by_key(|episode| std::cmp::Reverse(episode.published_at));
         all.truncate(MOST);
-        Ok(piece(all, from, UPDATES))
+        Ok(albums::paged(all, from, UPDATES))
     }
 
     pub fn top_podcasts(&self, asking: Asking<'_>) -> Answered<Vec<PodcastSummary>> {
@@ -899,6 +885,6 @@ impl Booth {
         for podcast in &mut all {
             (podcast.category, podcast.subscriber_count) = (None, 0);
         }
-        Ok(piece(all, from, CARDS))
+        Ok(albums::paged(all, from, CARDS))
     }
 }

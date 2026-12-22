@@ -8,6 +8,8 @@ use std::{
 
 use lapis_model::{Answer, Error, ErrorKind};
 
+use super::backend::failed;
+
 /// What becomes of a request that goes through the proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Way {
@@ -63,11 +65,10 @@ impl Trials {
         let way = self.state().way;
         Box::pin(blocking::unblock(move || {
             thread::sleep(Duration::from_millis(86));
-            let made_up = |kind| Err(Error::new(kind, "made up"));
             match way {
                 Way::Open => Ok(()),
-                Way::Closed => made_up(ErrorKind::Offline),
-                Way::Guarded => made_up(ErrorKind::Denied),
+                Way::Closed => Err(failed(ErrorKind::Offline)),
+                Way::Guarded => Err(failed(ErrorKind::Denied)),
             }
         }))
     }
@@ -75,7 +76,7 @@ impl Trials {
     /// Whether it can be another device.
     pub fn take_device(&self) -> Result<(), Error> {
         if self.state().keeps_device {
-            return Err(Error::new(ErrorKind::Storage, "made up"));
+            return Err(failed(ErrorKind::Storage));
         }
         Ok(())
     }
