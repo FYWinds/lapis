@@ -44,6 +44,9 @@ use lapis_ui::{
 
 pub use self::equalizer::name as equalizer_name;
 use self::item::{Group, Item};
+pub use self::look::home_name;
+pub use self::parts::{change, now};
+pub use self::player::style_name;
 use crate::navigator;
 use crate::services::services;
 

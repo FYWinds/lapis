@@ -22,6 +22,8 @@
 //! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
+//! carry X Y PATH           a file or folder of another program, still held
+//! drop X Y                 lets go of it
 //! burst NAME COUNT TIME [X Y W H]
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
@@ -36,9 +38,10 @@ use std::str::SplitWhitespace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px,
+    size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -235,6 +238,25 @@ async fn run(
                 ..ScrollEvent::default()
             });
             send(window, cx, [event]).await?;
+        }
+        "carry" => {
+            let position = place(&mut words)?;
+            let path = words.collect::<Vec<_>>().join(" ");
+            let paths = ExternalPaths([PathBuf::from(path)].into_iter().collect());
+            let events = [
+                FileDropEvent::Entered { position, paths },
+                FileDropEvent::Pending { position },
+            ];
+            send(window, cx, events.map(PlatformInput::FileDrop)).await?;
+        }
+        "drop" => {
+            // Not the event for it: that brings the window to the front.
+            let manner = Manner::of("".split_whitespace());
+            send(window, cx, [manner.up(place(&mut words)?, 1)]).await?;
+            window.update(cx, |_, window, cx| {
+                let over = PlatformInput::FileDrop(FileDropEvent::Exited);
+                window.dispatch_event(over, cx);
+            })?;
         }
         "key" => {
             let key = words.next().ok_or("no key")?;

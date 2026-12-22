@@ -222,7 +222,7 @@ impl TrayMenu {
             Item::Open => super::show_main(cx),
             Item::Settings => {
                 super::show_main(cx);
-                crate::settings::open(cx);
+                crate::onboarding::after(cx, crate::settings::open);
             }
             Item::Quit => cx.quit(),
         }

@@ -21,6 +21,7 @@ use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now::Now;
 use crate::now_bar::{self, NowBar, player};
+use crate::onboarding::Onboarding;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -48,6 +49,7 @@ pub struct Shell {
     panel: Entity<SidePanel>,
     settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
+    onboarding: Entity<Onboarding>,
     /// The page on screen, by the count of page changes, and what was there
     /// before it until that has faded.
     page: (usize, AnyView),
@@ -106,6 +108,7 @@ impl Shell {
             panel,
             settings: cx.new(|cx| SettingsLayer::new(window, cx)),
             login: cx.new(LoginLayer::new),
+            onboarding: cx.new(|cx| Onboarding::new(window, cx)),
             navigator,
             focus,
             palette: Palette::NEUTRAL,
@@ -355,6 +358,12 @@ impl Render for Shell {
             .child(FloatLayer::new());
         #[cfg(feature = "devtools")]
         let root = root.children(lapis_devtools::overlay(cx));
-        ComponentUse::new(&META).tag(root)
+        // Beside the shell, so that none of its keys count while it is there.
+        let all = div()
+            .relative()
+            .size_full()
+            .child(root)
+            .child(self.onboarding.clone());
+        ComponentUse::new(&META).tag(all)
     }
 }

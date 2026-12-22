@@ -14,7 +14,7 @@ use lapis_ui::{ActiveTheme, Icon, IconName, InputState, Segmented, TextField};
 
 use super::item::{Group, Item, Setting, setting};
 use super::parts::{self, busy, button, segments, switch};
-use super::{Shows, close, reset_all, reveal};
+use super::{Shows, reset_all, reveal};
 use crate::desktop::autostart::{self, Autostart};
 use crate::engine::is_proxy;
 use crate::onboarding;
@@ -468,10 +468,7 @@ impl Shows for Content {
         .of([setting!(system.notify_download)]);
 
         let onboarding = Item::row("onboarding", "重新走一遍首次启动", |_, _| {
-            button("onboarding", "开始", |_, cx| {
-                close(cx);
-                onboarding::open_again(cx);
-            })
+            button("onboarding", "开始", |_, cx| onboarding::open_again(cx))
         })
         .hint("现在的设置会保留，改了哪样才变哪样")
         .words("向导 引导 新手 欢迎");
