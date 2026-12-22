@@ -29,10 +29,9 @@ use crate::{
     controls::{self, Controls, Fit},
     lyrics::{Lack, lack_chip, lack_stage},
     now::{self, Now},
-    now_bar,
     playback::{Playback, Turned},
     services::services,
-    track_menu,
+    track_menu, transport,
 };
 
 /// How long the parts take to their places when lyrics come or go.
@@ -310,7 +309,7 @@ impl Stage {
 
     fn seek(&self, now: &Now, cx: &App) -> SeekBar {
         let bar = SeekBar::new("page-seek", now.progress(cx), |to, _, cx| {
-            now_bar::seek(to, cx);
+            transport::seek(to, cx);
         })
         .ink(cx.theme().text);
         match self.playback.read(cx).chapters().cloned() {

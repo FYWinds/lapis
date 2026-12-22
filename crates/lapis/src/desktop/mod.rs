@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px, size};
-use lapis_model::{Artwork, PlayState, SongId};
+use lapis_model::{Artwork, PlayState};
 use lapis_store::{
     Settings,
     settings::{CloseButton, Remembered},
@@ -37,15 +37,15 @@ use self::{
     media::{MediaControls, MediaEvent, Playing},
     notices::Notices,
     system::{SystemEvent, SystemWindow},
-    taskbar::{Button, Taskbar},
+    taskbar::{Button, Does, Taskbar},
     toast::Press,
     window::Handle,
 };
 use crate::{
     artwork,
     now::{self, Now},
-    now_bar,
     services::services,
+    transport::{self, Back, Buttons},
 };
 
 /// What the system reports, from wherever.
@@ -53,8 +53,8 @@ use crate::{
 enum Event {
     System(SystemEvent),
     Media(MediaEvent),
-    /// One of the buttons on the taskbar, by its place.
-    Button(usize),
+    /// One of those on the taskbar.
+    Button(Does),
     Toast(Press),
 }
 
@@ -87,13 +87,9 @@ struct Running {
 #[derive(Default, Clone, PartialEq)]
 struct Shown {
     now: Option<Track>,
-    playing: bool,
+    buttons: Buttons,
     /// Whether the song is liked, if it can be.
     liked: Option<bool>,
-    is_episode: bool,
-    is_roaming: bool,
-    /// The next song of the radio is not there yet.
-    is_waiting: bool,
     lyrics: bool,
     media_keys: bool,
     light_taskbar: bool,
@@ -395,71 +391,37 @@ fn handle(event: Event, cx: &mut App) {
             player.seek(to);
             tell_position(true, cx);
         }
-        Event::Button(at) => press(at, cx),
+        Event::Button(button) => press(button, cx),
         Event::Toast(Press::Song) => show_main(cx),
         Event::Toast(Press::Downloads) => notices::open_downloads(cx),
         Event::Toast(Press::Like) => notices::like(cx),
-        Event::Toast(Press::Back) => press(1, cx),
-        Event::Toast(Press::On) => press(3, cx),
+        Event::Toast(Press::Back) => transport::back(cx),
+        Event::Toast(Press::On) => transport::on(cx),
     }
 }
 
-/// One of [`buttons`] was pressed.
-fn press(at: usize, cx: &mut App) {
-    let is_episode = Now::get(cx).is_some_and(|now| now.is_episode());
-    match at {
-        0 => {
+fn press(button: Does, cx: &mut App) {
+    match button {
+        Does::Like => {
             if let Some(now) = Now::get(cx) {
                 now::like(&now, cx);
             }
         }
-        1 if is_episode => now_bar::leap(now_bar::LEAP, true, cx),
-        1 => previous(cx),
-        2 => services(cx).playback.read(cx).toggle(cx),
-        3 if is_episode => now_bar::leap(now_bar::LEAP, false, cx),
-        3 => services(cx).engine.player().next(),
-        _ => {
-            now_bar::toggle_desktop_lyrics(cx);
+        Does::Back => transport::back(cx),
+        Does::Play => services(cx).playback.read(cx).toggle(cx),
+        Does::On => transport::on(cx),
+        Does::Lyrics => {
+            transport::toggle_desktop_lyrics(cx);
         }
     }
 }
 
-/// Goes back, or says while roaming that the song is not wanted: there is no
-/// way back then.
-fn previous(cx: &mut App) {
-    let playback = services(cx).playback.read(cx);
-    if !playback.snapshot().queue.is_roaming() {
-        return services(cx).engine.player().previous();
-    }
-    let Some(song) = playback.current() else {
-        return;
-    };
-    let reasons = services(cx).backend().dislike_reasons(song);
-    cx.spawn(async move |cx| {
-        // The first one is about the song alone.
-        let reason = reasons
-            .await
-            .ok()
-            .and_then(|reasons| reasons.into_iter().next());
-        cx.update(|cx| {
-            let is_current = |song: SongId| services(cx).playback.read(cx).current() == Some(song);
-            if let Some(reason) = reason.filter(|_| is_current(song)) {
-                services(cx).engine.player().dislike(reason);
-            }
-        });
-    })
-    .detach();
-}
-
 fn look(cx: &App) -> Shown {
     let services = services(cx);
-    let playback = services.playback.read(cx);
     let settings = services.settings.read(cx);
-    let queue = &playback.snapshot().queue;
     let now = Now::get(cx);
     let liked = now.as_ref().and_then(|now| now.is_liked(cx));
     Shown {
-        is_episode: now.as_ref().is_some_and(Now::is_episode),
         now: now.map(|now| Track {
             track: now.track,
             title: now.title.clone(),
@@ -467,10 +429,8 @@ fn look(cx: &App) -> Shown {
             album: now.origin(),
             artwork: now.artwork.clone(),
         }),
-        playing: playback.is_playing(),
+        buttons: Buttons::get(cx),
         liked,
-        is_roaming: queue.is_roaming(),
-        is_waiting: queue.is_roaming() && queue.roam().is_waiting(),
         lyrics: settings.desktop_lyrics.shown,
         media_keys: settings.shortcuts.media_keys,
         light_taskbar: cx.global::<Desktop>().light_taskbar,
@@ -494,7 +454,7 @@ fn refresh(cx: &mut App) {
         let before = std::mem::replace(&mut running.shown, now.clone());
         if before != now {
             tell(&before, &now, cx);
-        } else if now.playing {
+        } else if now.buttons.is_playing() {
             // Another second of it is over.
             tell_position(false, cx);
         }
@@ -546,6 +506,7 @@ fn tell_media(
     if before.media_keys != now.media_keys {
         media.set_enabled(now.media_keys)?;
     }
+    media.set_can_go_back(now.buttons.back != Back::Dislike)?;
     let Some(track) = &now.now else {
         return media.clear();
     };
@@ -555,7 +516,7 @@ fn tell_media(
     }
     let running = cx.global::<Desktop>().running.as_ref();
     match running.and_then(|running| running.media.as_ref()) {
-        Some(media) => media.set_playing(now.playing),
+        Some(media) => media.set_playing(now.buttons.is_playing()),
         None => Ok(()),
     }
 }
@@ -613,7 +574,8 @@ fn tell_position(at_once: bool, cx: &App) {
         .filter(|length| is_there && !length.is_zero());
     if let Some(taskbar) = &desktop.taskbar {
         let done = length.map(|length| position.at.as_secs_f32() / length.as_secs_f32());
-        let told = taskbar.set_progress(done.map(|done| (done.min(1.), !running.shown.playing)));
+        let is_paused = !running.shown.buttons.is_playing();
+        let told = taskbar.set_progress(done.map(|done| (done.min(1.), is_paused)));
         if let Err(error) = told {
             log::warn!("the progress on the taskbar is out of date: {error}");
         }
@@ -626,64 +588,39 @@ fn tell_position(at_once: bool, cx: &App) {
     }
 }
 
-/// Like, back, play, on, and the lyrics on the desktop.
 fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
-    let is_there = now.now.is_some();
-    let like = match now.liked {
-        Some(true) if now.is_episode => (IconName::ThumbsUp, "取消点赞"),
-        _ if now.is_episode => (IconName::ThumbsUp, "点赞"),
-        Some(true) => (IconName::HeartFilled, "取消喜欢"),
-        _ => (IconName::Heart, "喜欢"),
-    };
-    let back = if now.is_episode {
-        (IconName::Rewind, "退 15 秒")
-    } else if now.is_roaming {
-        (IconName::ThumbsDown, "不喜欢")
-    } else {
-        (IconName::SkipBackFilled, "上一首")
-    };
-    let play = if now.playing {
-        (IconName::PauseFilled, "暂停")
-    } else {
-        (IconName::PlayFilled, "播放")
-    };
-    let on = if now.is_episode {
-        (IconName::FastForward, "进 15 秒")
-    } else {
-        (IconName::SkipForwardFilled, "下一首")
-    };
-    let lyrics = if now.lyrics {
-        "关闭桌面歌词"
-    } else {
-        "打开桌面歌词"
-    };
-    let ink = if now.light_taskbar {
-        [0x1b; 3]
-    } else {
-        [0xff; 3]
-    };
-    [
-        (like, now.liked.is_some()),
-        (back, is_there),
-        (play, is_there),
-        (on, is_there && !now.is_waiting),
-        ((IconName::Captions, lyrics), true),
-    ]
-    .into_iter()
-    .filter_map(|((icon, tip), enabled)| {
+    let ink = if now.light_taskbar { 0x1b } else { 0xff };
+    let button = |does: Does| {
+        let ((icon, tip), enabled) = match does {
+            Does::Like => {
+                let liked = now.liked == Some(true);
+                let face = match (now.buttons.is_episode(), liked) {
+                    (true, true) => (IconName::ThumbsUp, "取消点赞"),
+                    (true, false) => (IconName::ThumbsUp, "点赞"),
+                    (false, true) => (IconName::HeartFilled, "取消喜欢"),
+                    (false, false) => (IconName::Heart, "喜欢"),
+                };
+                (face, now.liked.is_some())
+            }
+            Does::Back => (now.buttons.back_face(), now.buttons.is_there),
+            Does::Play => (now.buttons.play_face(), now.buttons.is_there),
+            Does::On => (now.buttons.on_face(), now.buttons.can_go_on()),
+            Does::Lyrics if now.lyrics => ((IconName::Captions, "关闭桌面歌词"), true),
+            Does::Lyrics => ((IconName::Captions, "打开桌面歌词"), true),
+        };
         let strength = coverage(icon, PICTURE, cx)?;
-        let [red, green, blue] = ink;
         let picture: Vec<_> = strength
             .into_iter()
-            .map(|strength| [blue, green, red, strength])
+            .map(|strength| [ink, ink, ink, strength])
             .collect();
         Some(Button {
+            does,
             icon: Icon::new(PICTURE, &picture).ok()?,
-            tip: tip.to_owned(),
+            tip,
             enabled,
         })
-    })
-    .collect()
+    };
+    Does::ALL.into_iter().filter_map(button).collect()
 }
 
 /// How much of every pixel an icon covers.

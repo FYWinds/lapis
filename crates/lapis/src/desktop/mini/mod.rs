@@ -18,8 +18,8 @@ use gpui_base::Root;
 use lapis_model::Track;
 use lapis_store::settings::{MiniView, Point as Place};
 use lapis_ui::{
-    ActiveTheme, FloatRegion, FloatRoom, IconName, TipAnchor, Toast, close_menu, hide_tip,
-    is_anything_open, motion, toast,
+    ActiveTheme, FloatRegion, FloatRoom, IconName, Toast, close_menu, hide_tip, is_anything_open,
+    motion, toast,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -342,7 +342,6 @@ pub struct Mini {
     /// All of the card, and the row of buttons on it.
     whole: FloatRegion,
     row: FloatRegion,
-    heart: TipAnchor,
     ground: Entity<Ground>,
     controls: Entity<Controls>,
     verses: Entity<LyricsView>,
@@ -443,7 +442,6 @@ impl Mini {
             room: FloatRoom::new(),
             whole: FloatRegion::new(),
             row: FloatRegion::new(),
-            heart: TipAnchor::new(),
             ground,
             controls,
             verses: cx.new(|cx| LyricsView::new(Metrics::PANEL, cx)),
