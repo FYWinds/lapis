@@ -1,22 +1,24 @@
 //! What pages show by its picture: a playlist, a chart, an album, an artist, a
 //! podcast. Wherever one is seen, it is opened, played and pinned the same way.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{App, AsyncApp};
+use gpui::{App, AsyncApp, Global};
 use lapis_model::{
-    AlbumId, ArtistId, Artwork, EpisodeOrder, Origin, PlayMode, Playability, PlaylistId,
-    PlaylistKind, PlaylistSummary, PodcastId, Result, Scene, Song, Track, UserId,
+    AlbumId, AlbumSummary, ArtistId, ArtistSummary, Artwork, EpisodeOrder, Origin, PlayMode,
+    Playability, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastSummary, Result,
+    Scene, Song, SongId, Track, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::Pin;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
 
-use crate::account::needs_account;
+use crate::account::{Act, needs_account};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, copy_link};
-use crate::{arrangement, dialogs, episodes, network, playback, words};
+use crate::{arrangement, collection, dialogs, episodes, network, playback, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -35,6 +37,17 @@ pub struct Thing {
     pub kind: Kind,
     pub title: Arc<str>,
     pub artwork: Artwork,
+    pub summary: Summary,
+}
+
+/// What there is to know about it for taking it into the collection.
+#[derive(Debug, Clone)]
+pub enum Summary {
+    /// Its number and name are enough.
+    Unknown,
+    Album(Arc<AlbumSummary>),
+    Artist(Arc<ArtistSummary>),
+    Podcast(Arc<PodcastSummary>),
 }
 
 /// Everything in one of them, to be played.
@@ -45,10 +58,29 @@ struct Contents {
     source: Source,
 }
 
+/// Charts are playlists; that they are charts only who shows them knows.
+#[derive(Default)]
+struct Charts(HashSet<PlaylistId>);
+
+impl Global for Charts {}
+
+pub fn know_chart(id: PlaylistId, cx: &mut App) {
+    cx.default_global::<Charts>().0.insert(id);
+}
+
+/// The page of a playlist, which for a chart is another one.
+pub fn playlist_route(id: PlaylistId, cx: &App) -> Route {
+    match cx.try_global::<Charts>() {
+        Some(Charts(charts)) if charts.contains(&id) => Route::Chart(id),
+        _ => Route::Playlist(id),
+    }
+}
+
 impl Kind {
     pub fn route(self) -> Route {
         match self {
-            Self::Playlist(id) | Self::Chart(id) => Route::Playlist(id),
+            Self::Playlist(id) => Route::Playlist(id),
+            Self::Chart(id) => Route::Chart(id),
             Self::Album(id) => Route::Album(id),
             Self::Artist(id) => Route::Artist(id),
             Self::Podcast(id) => Route::Podcast(id),
@@ -101,17 +133,23 @@ impl Kind {
     }
 }
 
+impl Thing {
+    /// Where what is played from it comes from.
+    pub fn source(&self) -> Source {
+        Source {
+            origin: self.kind.origin(),
+            name: self.title.clone(),
+            scene: Scene::Elsewhere,
+        }
+    }
+}
+
 /// Asks for everything that is in it.
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
-    let source = |scene| Source {
-        origin: thing.kind.origin(),
-        name: thing.title.clone(),
-        scene,
-    };
     let of_songs = |songs: Vec<Song>| Contents {
         list: songs.iter().map(Candidate::from).collect(),
         songs,
-        source: source(Scene::Elsewhere),
+        source: thing.source(),
     };
     match thing.kind {
         Kind::Playlist(id) | Kind::Chart(id) => {
@@ -155,7 +193,7 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
             Ok(Contents {
                 list,
                 songs: Vec::new(),
-                source: source(Scene::Elsewhere),
+                source: thing.source(),
             })
         }
         Kind::Person(_) => Ok(of_songs(Vec::new())),
@@ -211,6 +249,25 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
                 let songs = services(cx).songs.clone();
                 songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
                 playback.play_list(contents.list, None, contents.source, cx);
+            });
+        },
+        cx,
+    );
+}
+
+/// Plays it from one of its songs on.
+pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
+    with_contents(
+        thing,
+        "没能播放",
+        move |contents, cx| {
+            let track = Track::Song(song);
+            let at = (contents.list.iter()).position(|candidate| candidate.track == track);
+            let songs = services(cx).songs.clone();
+            songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
+            let playback = services(cx).playback.clone();
+            playback.update(cx, |playback, cx| {
+                playback.play_list(contents.list, at, contents.source, cx);
             });
         },
         cx,
@@ -279,40 +336,97 @@ fn kind_of(id: PlaylistId, cx: &App) -> PlaylistKind {
         .map_or(PlaylistKind::Other, |playlist| playlist.kind)
 }
 
-fn keep(thing: &Thing, cx: &App) -> Option<MenuItem> {
-    let (Kind::Playlist(id) | Kind::Chart(id)) = thing.kind else {
-        return None;
-    };
-    let on = match kind_of(id, cx) {
-        PlaylistKind::Own | PlaylistKind::Liked => return None,
-        PlaylistKind::Subscribed => false,
-        PlaylistKind::Other => true,
-    };
-    let (icon, label) = if on {
-        (IconName::Star, "收藏")
-    } else {
-        (IconName::HeartOff, "取消收藏")
-    };
-    let item = needs_account(MenuItem::new(label).icon(icon), cx);
-    // As much of it as a list of playlists shows.
-    let playlist = PlaylistSummary {
-        id,
-        title: thing.title.clone(),
-        artwork: thing.artwork.clone(),
-        owner: None,
-        kind: PlaylistKind::Other,
-        private: false,
-        song_count: None,
-        songs_changed_at: None,
-        play_count: 0,
-    };
-    Some(item.on_select(move |_, cx| {
-        if on {
-            dialogs::subscribe(playlist.clone(), true, cx);
-        } else {
-            dialogs::unsubscribe(id, cx);
+/// Whether the account has it in its collection. `None` for what cannot be
+/// there, or is the account's own.
+pub fn is_kept(thing: &Thing, cx: &App) -> Option<bool> {
+    let collection = services(cx).collection.read(cx);
+    Some(match (&thing.summary, thing.kind) {
+        (Summary::Album(it), _) => collection
+            .shelf::<AlbumSummary>()
+            .has(it.id.0)
+            .unwrap_or(false),
+        (Summary::Artist(it), _) => collection
+            .shelf::<ArtistSummary>()
+            .has(it.id.0)
+            .unwrap_or(false),
+        (Summary::Podcast(it), _) => collection
+            .shelf::<PodcastSummary>()
+            .has(it.id.0)
+            .unwrap_or(false),
+        (Summary::Unknown, Kind::Playlist(id) | Kind::Chart(id)) => match kind_of(id, cx) {
+            PlaylistKind::Own | PlaylistKind::Liked => return None,
+            PlaylistKind::Subscribed => true,
+            PlaylistKind::Other => false,
+        },
+        _ => return None,
+    })
+}
+
+/// Takes it into the collection of the account or out of it, and says so.
+pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
+    match (&thing.summary, thing.kind) {
+        (Summary::Album(it), _) => collection::keep((**it).clone(), on, cx),
+        (Summary::Artist(it), _) => collection::keep((**it).clone(), on, cx),
+        (Summary::Podcast(it), _) => collection::keep((**it).clone(), on, cx),
+        (Summary::Unknown, Kind::Playlist(id) | Kind::Chart(id)) => {
+            if !on {
+                return dialogs::unsubscribe(id, cx);
+            }
+            // As much of it as a list of playlists shows.
+            let playlist = PlaylistSummary {
+                id,
+                title: thing.title.clone(),
+                artwork: thing.artwork.clone(),
+                owner: None,
+                kind: PlaylistKind::Other,
+                private: false,
+                song_count: None,
+                songs_changed_at: None,
+                play_count: 0,
+            };
+            dialogs::subscribe(playlist, true, cx);
         }
-    }))
+        _ => {}
+    }
+}
+
+/// What taking it into the collection is called, and the reason why that
+/// cannot be done now.
+pub fn keep_words(thing: &Thing, kept: bool) -> (Act, &'static str) {
+    match (thing.kind, kept) {
+        (Kind::Artist(_), false) => (Act::Follow, "关注"),
+        (Kind::Artist(_), true) => (Act::Follow, "取消关注"),
+        (Kind::Podcast(_), false) => (Act::Subscribe, "订阅"),
+        (Kind::Podcast(_), true) => (Act::Subscribe, "取消订阅"),
+        (_, false) => (Act::Keep, "收藏"),
+        (_, true) => (Act::Keep, "取消收藏"),
+    }
+}
+
+fn keep_item(thing: &Thing, cx: &App) -> Option<MenuItem> {
+    let kept = is_kept(thing, cx)?;
+    let icon = if kept {
+        IconName::HeartOff
+    } else {
+        IconName::Star
+    };
+    let label = keep_words(thing, kept).1;
+    let item = needs_account(MenuItem::new(label).icon(icon), cx);
+    let thing = thing.clone();
+    Some(item.on_select(move |_, cx| keep(&thing, !kept, cx)))
+}
+
+/// The menu of a song in it.
+pub fn song_menu(thing: &Thing, song: SongId, cx: &App) -> Menu {
+    let known = services(cx).songs.read(cx).song(song).cloned();
+    let pick = known.map(|known| song_actions::Pick {
+        track: Track::Song(song),
+        song: known,
+        podcast: None,
+    });
+    let of = thing.clone();
+    let play = move |cx: &mut App| play_from(&of, song, cx);
+    song_actions::menu(pick.into_iter().collect(), thing.source(), play, cx)
 }
 
 /// What can be done with it, the same wherever it is seen.
@@ -337,7 +451,7 @@ pub fn menu(thing: &Thing, cx: &App) -> Menu {
             .item(on(next, icon, play_next))
             .separator();
     }
-    if let Some(keep) = keep(thing, cx) {
+    if let Some(keep) = keep_item(thing, cx) {
         menu = menu.item(keep);
     }
     if let Some(pin) = thing.kind.pin() {

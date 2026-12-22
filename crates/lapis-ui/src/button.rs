@@ -2,14 +2,15 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, CursorStyle, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, Pixels,
-    RenderOnce, SharedString, Window, prelude::*, px, transparent_black,
+    RenderOnce, SharedString, Window, div, prelude::*, px, transparent_black,
 };
 
 use crate::floating::{self, TipAnchor};
 use crate::focus::{PRESSED, focus_of, focus_ring};
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, Spinner, component_meta};
 
 static BUTTON: ComponentMeta = component_meta!("Button");
+static LARGE_BUTTON: ComponentMeta = component_meta!("LargeButton");
 static ICON_BUTTON: ComponentMeta = component_meta!("IconButton");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -172,6 +173,7 @@ pub struct Button {
     selected: bool,
     small: bool,
     is_round: bool,
+    is_lit: bool,
     min_width: Option<Pixels>,
     manner: Manner,
     usage: ComponentUse,
@@ -188,6 +190,7 @@ impl Button {
             selected: false,
             small: false,
             is_round: false,
+            is_lit: false,
             min_width: None,
             manner: Manner::default(),
             usage: ComponentUse::new(&BUTTON),
@@ -222,6 +225,12 @@ impl Button {
         self
     }
 
+    /// What it stands for is on: it takes the accent colour.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.is_lit = lit;
+        self
+    }
+
     /// Whether it is what the view around it is for.
     pub(crate) fn is_main(&self) -> bool {
         matches!(self.variant, ButtonVariant::Primary | ButtonVariant::Danger)
@@ -249,6 +258,11 @@ impl RenderOnce for Button {
         let (background, hover, pressed, ink) = palette(self.variant, cx);
         let theme = cx.theme();
         let (accent, on_accent, radius) = (theme.accent, theme.on_accent, theme.radius_md);
+        let background = if self.is_lit && self.variant == ButtonVariant::Secondary {
+            theme.accent_soft
+        } else {
+            background
+        };
         let (height, padding, text) = if self.small {
             (28., 12., theme.text_small)
         } else {
@@ -262,6 +276,13 @@ impl RenderOnce for Button {
 
         // Round ones stand among other quiet things.
         let quiet = self.is_round && self.variant == ButtonVariant::Ghost;
+        let ink = match self.variant {
+            _ if self.is_lit => accent,
+            ButtonVariant::Secondary | ButtonVariant::Ghost if self.is_round => {
+                theme.text_secondary
+            }
+            _ => ink,
+        };
         let button = gpui_base::Button::new(self.id.clone())
             .flex_none()
             .h(px(height))
@@ -275,7 +296,7 @@ impl RenderOnce for Button {
             } else {
                 FontWeight::MEDIUM
             })
-            .text_color(if quiet { theme.text_secondary } else { ink })
+            .text_color(ink)
             .bg(if self.manner.held {
                 pressed
             } else {
@@ -402,3 +423,121 @@ impl RenderOnce for IconButton {
 
 /// What the icon of an [`IconButton`] goes by to know the pointer is there.
 const GROUP: &str = "lapis-icon-button";
+
+/// A large round button: an icon, or words with an icon after them. For the few
+/// things a page is there for.
+#[derive(IntoElement)]
+pub struct LargeButton {
+    id: ElementId,
+    icon: IconName,
+    label: Option<SharedString>,
+    narrow: bool,
+    lit: bool,
+    grown: f32,
+    waits: bool,
+    manner: Manner,
+    usage: ComponentUse,
+}
+
+impl LargeButton {
+    #[track_caller]
+    pub fn new(id: impl Into<ElementId>, icon: IconName) -> Self {
+        Self {
+            id: id.into(),
+            icon,
+            label: None,
+            narrow: false,
+            lit: false,
+            grown: 1.,
+            waits: false,
+            manner: Manner::default(),
+            usage: ComponentUse::new(&LARGE_BUTTON),
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// With less room beside the words.
+    pub fn narrow(mut self, narrow: bool) -> Self {
+        self.narrow = narrow;
+        self
+    }
+
+    /// In the accent colour, for something that is so.
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
+        self
+    }
+
+    /// The size of the icon, `1` when it is at rest.
+    pub fn grown(mut self, grown: f32) -> Self {
+        self.grown = grown;
+        self
+    }
+
+    /// Turns in place of the icon and does nothing, until what was asked for
+    /// is there.
+    pub fn waits(mut self, waits: bool) -> Self {
+        self.waits = waits;
+        self.manner.disabled = waits;
+        self
+    }
+
+    manner!();
+}
+
+impl RenderOnce for LargeButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let (ground, ink) = if self.lit {
+            (theme.accent_soft, theme.accent)
+        } else {
+            (theme.ink(0.07), theme.text)
+        };
+        let (hover, pressed) = (theme.ink(0.13), theme.ink(0.18));
+        let side = if self.label.is_some() { 18. } else { 21. };
+        let (before, after) = if self.narrow { (16., 14.) } else { (24., 20.) };
+        let sign = if self.waits {
+            Spinner::new(px(side), ink).into_any_element()
+        } else {
+            // It grows about its middle and moves nothing around it.
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(side))
+                .child(Icon::new(self.icon).size(px(side * self.grown)).color(ink))
+                .into_any_element()
+        };
+        let button = gpui_base::Button::new(self.id.clone())
+            .flex_none()
+            .h(px(52.))
+            .rounded(px(26.))
+            .bg(if self.manner.held { pressed } else { ground })
+            .text_size(theme.text_emphasis)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .styles(|styles| styles.disabled(|style| style.opacity(0.6)))
+            .map(|button| match self.label.clone() {
+                Some(label) => button
+                    .gap(px(10.))
+                    .pl(px(before))
+                    .pr(px(after))
+                    .child(label),
+                None => button.w(px(52.)),
+            })
+            .child(sign);
+        let tooltip = self.manner.tooltip.clone();
+        let button = self
+            .manner
+            .apply(&self.id, button, (hover, pressed), px(26.), window, cx);
+        let (icon, waits) = (self.icon, self.waits);
+        self.usage
+            .props(|| format!("icon={icon:?} waits={waits}"))
+            .text(|| self.label.or(tooltip).unwrap_or_default())
+            .tag(button)
+    }
+}

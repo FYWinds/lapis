@@ -22,7 +22,9 @@ use crate::{
     engine::{Change, Changed, Engine, Notice},
     library::Library,
     listened::Listened,
-    login, navigator,
+    login,
+    lyrics::CurrentLyrics,
+    navigator,
     network::Network,
     playback::Playback,
     songs::Songs,
@@ -48,6 +50,8 @@ pub struct Services {
     pub artwork: Entity<ArtworkCache>,
     /// What plays.
     pub playback: Entity<Playback>,
+    /// The words of what plays.
+    pub lyrics: Entity<CurrentLyrics>,
     pub network: Entity<Network>,
     /// How the user has arranged the sidebar.
     pub arrangement: Entity<Arrangement>,
@@ -88,6 +92,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
             cx.notify();
         }
     });
+    let lyrics = cx.new(|_| CurrentLyrics::new());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
         settings,
@@ -98,6 +103,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         listened: cx.new(|_| Listened::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
+        lyrics: lyrics.clone(),
         network: cx.new(|_| Network::new()),
         arrangement: arrangement.clone(),
         changes,
@@ -126,6 +132,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     playback.update(cx, |playback, cx| playback.start(cx));
     listened.update(cx, Listened::follow);
+    lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
 
 #[cfg(feature = "devtools")]
@@ -167,6 +174,7 @@ pub fn reload(cx: &mut App) {
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     let listened = services.listened.clone();
+    let lyrics = services.lyrics.clone();
     arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
     thumbs.update(cx, Thumbs::clear);
@@ -176,6 +184,7 @@ pub fn reload(cx: &mut App) {
         library.set_account(account, cx);
         library.reload(cx);
     });
+    lyrics.update(cx, CurrentLyrics::forget);
 }
 
 /// Calls `then` whenever there is a change, as long as the entity is there.

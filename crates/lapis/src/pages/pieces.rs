@@ -57,6 +57,10 @@ impl<T: 'static> Pieces<T> {
         matches!(self.next, Next::First) && self.error.is_none()
     }
 
+    pub fn is_asking(&self) -> bool {
+        self.asking.is_some()
+    }
+
     pub fn error(&self) -> Option<&Error> {
         self.error.as_ref()
     }

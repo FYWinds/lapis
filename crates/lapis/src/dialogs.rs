@@ -19,12 +19,15 @@ use lapis_ui::{
 use self::edit::EditPlaylist;
 use crate::account::{self, Act};
 use crate::library::SongsChange;
+use crate::pages::files;
 use crate::route::Route;
 use crate::services::services;
 use crate::{artwork, navigator, words};
 
 /// How long the name of a playlist may be.
 const LONGEST_NAME: usize = 40;
+
+type Saved = std::rc::Rc<dyn Fn(PlaylistSummary, &mut App)>;
 
 enum Which {
     Collect {
@@ -38,6 +41,8 @@ enum Which {
         is_making: bool,
         /// Go into it as soon as it is there.
         songs: Vec<SongId>,
+        /// It is made for them, and this is told of it.
+        saving: Option<Saved>,
     },
     Delete {
         id: PlaylistId,
@@ -97,13 +102,31 @@ pub fn collect(songs: Vec<SongId>, cx: &mut App) {
 
 pub fn new_playlist(cx: &mut App) {
     if account::locked(Act::Keep, cx).is_none() {
-        make_one(Vec::new(), cx);
+        make_one("", Vec::new(), None, cx);
     }
 }
 
-fn make_one(songs: Vec<SongId>, cx: &mut App) {
+/// Makes a playlist of these songs, called `title` unless the user says
+/// otherwise. `saved` is told once they are in it.
+pub fn save_as(
+    title: &str,
+    songs: Vec<SongId>,
+    saved: impl Fn(PlaylistSummary, &mut App) + 'static,
+    cx: &mut App,
+) {
+    if account::locked(Act::Keep, cx).is_none() {
+        make_one(title, songs, Some(std::rc::Rc::new(saved)), cx);
+    }
+}
+
+fn make_one(title: &str, songs: Vec<SongId>, saving: Option<Saved>, cx: &mut App) {
+    let title = title.to_owned();
     navigator::in_window(cx, move |window, cx| {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("给歌单起个名字"));
+        let name = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("给歌单起个名字")
+                .default_value(title)
+        });
         // What is wrong with it is over once something is typed.
         cx.observe(&name, |_, cx| {
             dialogs(cx).update(cx, |this, cx| {
@@ -124,6 +147,7 @@ fn make_one(songs: Vec<SongId>, cx: &mut App) {
                 is_nameless: false,
                 is_making: false,
                 songs,
+                saving,
             },
             cx,
         );
@@ -137,9 +161,14 @@ pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
 
 /// Subscribes to a playlist or gives that up, and says so.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
+    subscribe_to("歌单", playlist, subscribed, cx);
+}
+
+/// The same for one that goes by another name.
+pub fn subscribe_to(what: &str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
-        Toast::new("已收藏歌单").icon(IconName::Check)
+        Toast::new(format!("已收藏{what}")).icon(IconName::Check)
     } else {
         Toast::new("已取消收藏")
             .icon(IconName::HeartOff)
@@ -224,6 +253,33 @@ fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
     .detach();
 }
 
+/// The same for a playlist that was made for them.
+fn save_into(made: PlaylistSummary, songs: Vec<SongId>, saved: Saved, cx: &mut App) {
+    let library = services(cx).library.clone();
+    let change = SongsChange::Add(songs);
+    let answer = library.update(cx, |library, cx| library.change_songs(made.id, change, cx));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| {
+            if let Err(error) = answer {
+                let failed = Toast::new("歌单建好了，歌没能放进去").tone(ToastTone::Error);
+                return toast(cx, failed.description(words::trouble(&error)));
+            }
+            library.update(cx, |library, cx| library.tell_songs(made.id, cx));
+            let id = made.id;
+            let said = Toast::new(format!("已存成「{}」", made.title)).icon(IconName::Check);
+            toast(
+                cx,
+                said.action("查看", move |_, cx| {
+                    navigator::go(Route::Playlist(id), cx)
+                }),
+            );
+            saved(made, cx);
+        });
+    })
+    .detach();
+}
+
 impl Dialogs {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.is_open = false;
@@ -245,6 +301,7 @@ impl Dialogs {
             is_nameless,
             is_making,
             songs,
+            saving,
         }) = &mut self.which
         else {
             return;
@@ -258,7 +315,7 @@ impl Dialogs {
         if std::mem::replace(is_making, true) {
             return;
         }
-        let (private, songs) = (*private, songs.clone());
+        let (private, songs, saving) = (*private, songs.clone(), saving.clone());
         let library = services(cx).library.clone();
         let answer = library.update(cx, |library, cx| {
             library.create_playlist(title, private, cx)
@@ -268,7 +325,9 @@ impl Dialogs {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(made) => {
                     this.close(cx);
-                    if !songs.is_empty() {
+                    if let Some(saving) = saving {
+                        save_into(made, songs, saving, cx);
+                    } else if !songs.is_empty() {
                         put_into(&made, songs, cx);
                     }
                 }
@@ -346,7 +405,7 @@ impl Dialogs {
             .child(div().font_weight(FontWeight::MEDIUM).child("新建歌单"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 if let Some(Which::Collect { songs }) = &this.which {
-                    make_one(songs.clone(), cx);
+                    make_one("", songs.clone(), None, cx);
                 }
             }));
         let playlists: Vec<_> = playlists
@@ -394,7 +453,10 @@ impl Render for Dialogs {
         let is_open = self.is_open;
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        let layer = div().absolute().children(self.edit.clone());
+        let layer = div()
+            .absolute()
+            .children(self.edit.clone())
+            .child(files::dialogs::layer(cx));
         let Some(which) = &self.which else {
             return layer;
         };
@@ -417,8 +479,14 @@ impl Render for Dialogs {
                 private,
                 is_nameless,
                 is_making,
+                saving,
+                songs,
                 ..
             } => {
+                let (title, label_of_it) = match saving {
+                    Some(_) => ("存成歌单", format!("存下 {} 首", songs.len())),
+                    None => ("新建歌单", "创建".to_owned()),
+                };
                 let error = is_nameless.then_some("歌单要有个名字");
                 let field = TextField::new("name", name).max(LONGEST_NAME).error(error);
                 let theme = cx.theme();
@@ -441,7 +509,7 @@ impl Render for Dialogs {
                 });
                 layer.child(
                     Dialog::new("new-playlist", is_open)
-                        .title("新建歌单")
+                        .title(title)
                         .begin_with(name, cx)
                         .child(
                             div()
@@ -466,7 +534,7 @@ impl Render for Dialogs {
                             move |_, window, cx| close(window, cx)
                         }))
                         .button(
-                            Button::new("create", "创建")
+                            Button::new("create", label_of_it)
                                 .variant(ButtonVariant::Primary)
                                 .disabled(*is_making)
                                 .on_click(cx.listener(|this, _, window, cx| {

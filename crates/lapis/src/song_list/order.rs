@@ -44,6 +44,9 @@ pub struct Entry {
     /// Stands under the title: a line of its words, and which bytes of that
     /// were looked for.
     pub line: Option<(SharedString, Vec<Range<usize>>)>,
+    /// How many places it climbed on a chart. Those that are new climbed more
+    /// than any other.
+    pub climbed: Option<i32>,
 }
 
 /// What a list of files says besides the song.
@@ -68,6 +71,7 @@ impl Entry {
             group: 0,
             device: None,
             line: None,
+            climbed: None,
         }
     }
 
@@ -175,6 +179,8 @@ pub struct Question {
     /// Only songs that are in every one of these.
     pub within: Vec<Arc<HashSet<SongId>>>,
     pub headings: Option<Headed>,
+    /// So many of the first ones stand somewhere else.
+    pub apart: usize,
 }
 
 /// When a list has headings between its rows.
@@ -205,7 +211,7 @@ pub struct Answer {
 impl Question {
     pub fn answer(&self) -> Answer {
         let words = self.words.trim().to_lowercase();
-        let mut view: Vec<u32> = (self.order.iter().copied())
+        let mut view: Vec<u32> = (self.order.iter().copied().skip(self.apart))
             .filter(|&entry| self.is_within(entry) && self.says(entry, &words))
             .collect();
         if let Some(sorting) = self.sorting {
@@ -305,7 +311,13 @@ impl Question {
             TrackColumn::Format => {
                 sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.rank));
             }
+            TrackColumn::Move => {
+                sort_by_key(view, from_end, |it| {
+                    Some(std::cmp::Reverse(given(it).climbed?))
+                });
+            }
             TrackColumn::Index
+            | TrackColumn::Reason
             | TrackColumn::Cover
             | TrackColumn::Like
             | TrackColumn::Guests

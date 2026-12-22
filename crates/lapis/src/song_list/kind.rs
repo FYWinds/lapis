@@ -77,6 +77,8 @@ impl Drawn<'_> {
     }
 }
 
+type OnPicked = Rc<dyn Fn(Vec<Pick>, &mut App)>;
+
 /// A button on the bar for several rows.
 #[derive(Clone)]
 pub enum BatchAct {
@@ -88,6 +90,6 @@ pub enum BatchAct {
         id: &'static str,
         icon: IconName,
         label: &'static str,
-        run: Rc<dyn Fn(Vec<Pick>, &mut App)>,
+        run: OnPicked,
     },
 }

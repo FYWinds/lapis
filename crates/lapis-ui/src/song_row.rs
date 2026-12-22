@@ -72,6 +72,7 @@ impl RenderOnce for Moved {
 pub struct SongRow {
     id: ElementId,
     height: f32,
+    side: f32,
     loading: Option<usize>,
     rank: Option<u32>,
     cover: CoverArt,
@@ -97,6 +98,7 @@ impl SongRow {
         Self {
             id: id.into(),
             height: Self::HEIGHT,
+            side: COVER,
             loading: None,
             rank: None,
             cover: CoverArt::default(),
@@ -130,6 +132,12 @@ impl SongRow {
     /// For rows that share out the height there is.
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height.as_f32();
+        self
+    }
+
+    /// With a smaller picture than [usual](Self::cover_size).
+    pub fn cover_side(mut self, side: Pixels) -> Self {
+        self.side = side.as_f32();
         self
     }
 
@@ -257,6 +265,7 @@ impl Words {
             .flex()
             .flex_col()
             .gap(px(2.))
+            .line_height(relative(1.4))
             .child(
                 div()
                     .truncate()
@@ -299,7 +308,12 @@ impl RenderOnce for SongRow {
                     .rounded_full()
             };
             let row = row
-                .child(Skeleton::new().flex_none().size(px(COVER)).rounded(px(6.)))
+                .child(
+                    Skeleton::new()
+                        .flex_none()
+                        .size(px(self.side))
+                        .rounded(px(6.)),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -359,7 +373,7 @@ impl RenderOnce for SongRow {
             .child(
                 div()
                     .when(self.greyed, |cover| cover.opacity(0.4))
-                    .child(Cover::new(self.cover, px(COVER))),
+                    .child(Cover::new(self.cover, px(self.side))),
             )
             .children(levels)
             .children(play);
@@ -372,12 +386,14 @@ impl RenderOnce for SongRow {
             greyed: self.greyed,
             lit: self.playing.is_some(),
         };
-        let end = div()
-            .flex_none()
-            .text_size(theme.text_small)
-            .text_color(theme.text_tertiary)
-            .font_features(format::tabular())
-            .child(self.end);
+        let end = (!self.end.is_empty()).then(|| {
+            div()
+                .flex_none()
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .font_features(format::tabular())
+                .child(self.end)
+        });
         let row = row
             .id(self.id)
             .group(GROUP)
@@ -395,7 +411,7 @@ impl RenderOnce for SongRow {
             .child(cover)
             .child(words.draw(cx))
             .children(self.moved.map(Moved))
-            .child(end);
+            .children(end);
         let row = match self.menu {
             Some(menu) => ContextMenu::new(menu_id, row, move |window, cx| menu(window, cx))
                 .into_any_element(),

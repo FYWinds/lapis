@@ -159,6 +159,8 @@ group! {
     /// The page of the current song.
     NowPlaying {
         style: PageStyle = PageStyle::Split;
+        /// Behind the page that is all lyrics.
+        backdrop: Backdrop = Backdrop::Clouds;
         /// How the button of the play mode goes from one icon to the next.
         mode_animation: ModeAnimation = ModeAnimation::Replace;
     }
@@ -171,6 +173,16 @@ choice! {
         Lyrics = "lyrics",
         /// The cover fills the window.
         Cover = "cover",
+    }
+}
+
+choice! {
+    /// How the colours of the cover flow.
+    Backdrop {
+        /// Clouds that noise stirs.
+        Clouds = "clouds",
+        /// A net of colours that is pulled about.
+        Mesh = "mesh",
     }
 }
 

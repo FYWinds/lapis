@@ -5,7 +5,7 @@ use gpui::{
     MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription, Window, div,
     prelude::*, px,
 };
-use gpui_base::{Easing, spring};
+use gpui_base::{Easing, TextSelectionLayer, spring};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PLAYER_BAR, SIDEBAR, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, FloatLayer, PageRoom, PageTint, Palette, ToastLayer,
@@ -343,6 +343,7 @@ impl Render for Shell {
             .child(dialogs::layer(cx))
             .child(self.login.clone())
             .child(ToastLayer::new())
+            .child(TextSelectionLayer)
             .child(
                 div()
                     .absolute()

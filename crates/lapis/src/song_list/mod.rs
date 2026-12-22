@@ -29,11 +29,12 @@ use lapis_model::{ArtistId, PlayMode, Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, Headings, IconName, ListGuide, Message, PageRoom, PageScroll, Picked,
-    Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
+    ActiveTheme, Button, Headings, IconName, ListGuide, MenuItem, Message, PageRoom, PageScroll,
+    Picked, Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
 };
 
 use self::drag::Drag;
+pub use self::keys::is_elsewhere;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
 pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
@@ -69,13 +70,15 @@ const AHEAD: usize = 6;
 /// The height of a heading between rows.
 const HEADING: f32 = 44.;
 
-type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
+pub type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
 type TakeOut = Rc<dyn Fn(WeakEntity<SongList>, Rc<Gone>, &mut App)>;
 type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
 type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
 type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
 type NearEnd = Rc<dyn Fn(&mut App)>;
+type Dress = Rc<dyn Fn(TrackRow, Track, &mut App) -> TrackRow>;
+type Also = Rc<dyn Fn(&[Pick], &mut App) -> Option<MenuItem>>;
 type Wording = fn(&Calendar, i64) -> String;
 
 /// What makes the list of one page different from those of others.
@@ -113,6 +116,13 @@ pub struct ListSpec {
     pub headings: Option<(Headed, DrawHeading)>,
     /// How the time of an entry is put.
     pub time: Wording,
+    /// So many of the first songs stand somewhere else on the page, for as long
+    /// as the list is as it is by itself and nobody picks from it.
+    pub apart: usize,
+    /// What the rows say and offer besides, before what all rows offer.
+    pub dress: Option<Dress>,
+    /// One more thing in the menu of a row or of several.
+    pub also: Option<Also>,
     /// Takes over playing from a row, for a list that is only the beginning of
     /// a longer one.
     pub play_from: Option<PlayFrom>,
@@ -156,6 +166,9 @@ impl ListSpec {
             hosts: None,
             headings: None,
             time: Calendar::ago,
+            apart: 0,
+            dress: None,
+            also: None,
             play_from: None,
             most_plays: None,
             near_end: None,
@@ -223,6 +236,19 @@ struct Slide {
     from: Vec<f32>,
 }
 
+/// The song of a row while another takes its place.
+struct Exchange {
+    entry: u32,
+    since: Instant,
+    /// The old one is gone.
+    is_new: bool,
+    _then: Task<()>,
+}
+
+/// How long the old one takes to go, and the new one to come.
+const GIVE_WAY: Duration = Duration::from_millis(120);
+const TAKE_PLACE: Duration = Duration::from_millis(360);
+
 struct Leaving {
     entries: HashSet<u32>,
     since: Instant,
@@ -242,6 +268,7 @@ pub struct SongList {
     sorting: Option<Sorting>,
     words: SharedString,
     within: Vec<Arc<HashSet<SongId>>>,
+    is_apart: bool,
     spec: ListSpec,
     scroll: PageScroll,
 
@@ -265,6 +292,8 @@ pub struct SongList {
     cursor: Option<u32>,
     popped: Option<(u32, Instant)>,
     leaving: Option<Leaving>,
+    /// What is in one row gives way to something else, or just has.
+    exchange: Option<Exchange>,
     /// The rows there will be once those that go have faded.
     coming: Option<(Arc<[Entry]>, Task<()>)>,
     /// An entry that is to stay where it is on screen, and the row it was in.
@@ -318,6 +347,7 @@ impl SongList {
             sorting: None,
             words: SharedString::default(),
             within: Vec::new(),
+            is_apart: false,
             spec,
             scroll,
             known: Knowledge::default(),
@@ -333,6 +363,7 @@ impl SongList {
             cursor: None,
             popped: None,
             leaving: None,
+            exchange: None,
             coming: None,
             held: None,
             slide: None,
@@ -470,9 +501,20 @@ impl SongList {
 
     // What is in it.
 
+    /// Whether its rows are in another order than its own, or only some of
+    /// them show.
+    pub fn is_arranged(&self) -> bool {
+        self.sorting.is_some() || !self.words.trim().is_empty()
+    }
+
     /// How many songs there are, found or not.
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// Whether these are what it was given, in that order.
+    pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
+        self.entries.iter().map(|entry| entry.track).eq(tracks)
     }
 
     /// Whether nothing is left to show, also no row on its way out.
@@ -681,10 +723,26 @@ impl SongList {
         self.sorting.is_none() && self.words.trim().is_empty() && self.within.is_empty()
     }
 
+    /// Whether the first ones [stand somewhere else](ListSpec::apart).
+    pub fn is_apart(&self) -> bool {
+        self.is_apart
+    }
+
+    /// What plays when the list does: what is on screen, and what belongs to
+    /// it but stands somewhere else.
+    fn playable(&self) -> &[u32] {
+        if self.is_apart {
+            &self.order
+        } else {
+            &self.view
+        }
+    }
+
     /// Works out what is on screen. `sliding`: rows go to their new places
     /// rather than being there. `now`: even if that holds up the interface.
     fn arrange(&mut self, sliding: bool, now: bool, cx: &mut Context<Self>) {
         self.is_stale = false;
+        self.is_apart = self.spec.apart > 0 && self.is_plain() && !self.is_picking;
         let count = self.order.len();
         let question = Question {
             entries: self.entries.clone(),
@@ -700,6 +758,7 @@ impl SongList {
             words: self.words.clone(),
             within: self.within.clone(),
             headings: self.spec.headings.as_ref().map(|(headed, _)| *headed),
+            apart: if self.is_apart { self.spec.apart } else { 0 },
         };
         if count <= AT_ONCE || (now && !self.needs_songs()) {
             self.arranging = None;
@@ -805,6 +864,37 @@ impl SongList {
         let this = cx.entity().downgrade();
         // The page looks into the list, which is being changed here.
         cx.defer(move |cx| run(this, gone, cx));
+    }
+
+    /// Puts something else into the row of a track. The row stays where it is.
+    pub fn exchange(&mut self, old: Track, new: Entry, cx: &mut Context<Self>) {
+        let Some(&entry) = self.at.get(&old) else {
+            return;
+        };
+        let then = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(motion::paced(GIVE_WAY))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut entries = this.entries.to_vec();
+                entries[entry as usize] = new;
+                this.entries = entries.into();
+                this.at = index(&this.entries);
+                if let Some(exchange) = &mut this.exchange {
+                    (exchange.is_new, exchange.since) = (true, Instant::now());
+                }
+                this.count(cx);
+                this.arrange(false, true, cx);
+                cx.notify();
+            });
+        });
+        self.exchange = Some(Exchange {
+            entry,
+            since: Instant::now(),
+            is_new: false,
+            _then: then,
+        });
+        cx.notify();
     }
 
     /// Rows that were taken out come back to where they were.
@@ -915,6 +1005,8 @@ impl SongList {
         }
         if let Some(row) = self.row_of(entry) {
             self.play_from(row, cx);
+        } else if self.is_apart {
+            self.start(self.playable(), Some(entry as usize), cx);
         }
     }
 
@@ -922,7 +1014,10 @@ impl SongList {
     pub fn play_from(&self, row: usize, cx: &mut App) {
         match &self.spec.play_from {
             Some(play_from) => play_from(row, cx),
-            None => self.start(&self.view, Some(row), cx),
+            None => {
+                let before = if self.is_apart { self.spec.apart } else { 0 };
+                self.start(self.playable(), Some(row + before), cx);
+            }
         }
     }
 
@@ -932,13 +1027,13 @@ impl SongList {
         if playback.is_from_list(&self.spec.source) && playback.track().is_some() {
             playback.toggle(cx);
         } else {
-            self.start(&self.view, None, cx);
+            self.start(self.playable(), None, cx);
         }
     }
 
     /// Plays all of it from the start, whatever plays now.
     pub fn play_anew(&self, cx: &mut App) {
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
     }
 
     pub fn play_shuffled(&self, cx: &mut App) {
@@ -946,7 +1041,15 @@ impl SongList {
         playback.update(cx, |playback, cx| {
             playback.choose_mode(PlayMode::Shuffle, true, cx);
         });
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
+    }
+
+    /// The same as a click on its row, for one that [has none
+    /// now](ListSpec::apart).
+    pub fn play_track(&self, track: Track, cx: &mut App) {
+        if let Some(&entry) = self.at.get(&track) {
+            self.play(entry, cx);
+        }
     }
 
     // Picking.
@@ -959,6 +1062,9 @@ impl SongList {
         let batch = self.is_batching();
         if batch {
             self.batched = self.picked.len();
+        }
+        if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
+            self.arrange(false, true, cx);
         }
         cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
         cx.notify();

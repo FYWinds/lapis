@@ -22,6 +22,9 @@
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
 //! burst NAME COUNT TIME [X Y W H]
+//! bring X Y PATH           a file or folder from outside, dragged over
+//! let-go X Y               and dropped
+//! leave                    or taken away again
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
 //! open PAGE                as it is saved, such as `playlist/2`
@@ -36,9 +39,9 @@ use std::str::SplitWhitespace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -219,6 +222,22 @@ async fn run(
                     break;
                 }
             }
+        }
+        "bring" => {
+            let position = place(&mut words)?;
+            let path = words.collect::<Vec<_>>().join(" ");
+            let paths = ExternalPaths([PathBuf::from(path)].into_iter().collect());
+            let event = FileDropEvent::Entered { position, paths };
+            send(window, cx, [PlatformInput::FileDrop(event)]).await?;
+        }
+        "let-go" => {
+            let position = place(&mut words)?;
+            let event = FileDropEvent::Submit { position };
+            send(window, cx, [PlatformInput::FileDrop(event)]).await?;
+        }
+        "leave" => {
+            let event = PlatformInput::FileDrop(FileDropEvent::Exited);
+            send(window, cx, [event]).await?;
         }
         "wheel" | "pad" => {
             let position = place(&mut words)?;

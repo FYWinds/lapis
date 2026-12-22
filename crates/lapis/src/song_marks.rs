@@ -34,7 +34,7 @@ pub fn names(artists: &[ArtistRef]) -> String {
 }
 
 /// What keeps a song from playing, in a word.
-fn block(why: Block) -> &'static str {
+pub fn block(why: Block) -> &'static str {
     match why {
         Block::NoCopyright => "无版权",
         Block::Region => "地区限制",

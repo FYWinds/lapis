@@ -6,6 +6,7 @@
 mod albums;
 mod backend;
 mod catalogue;
+mod files;
 mod history;
 mod home;
 mod people;
@@ -16,13 +17,18 @@ mod search;
 mod session;
 mod sound;
 mod talk;
+mod verses;
 mod world;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
+#[cfg(feature = "devtools")]
+pub use files::Traffic;
 pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use podcasts::episode;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 pub use sound::Silence;
+#[cfg(feature = "devtools")]
+pub use verses::Verses;

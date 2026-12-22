@@ -250,5 +250,5 @@ impl Core {
 }
 
 fn nothing() -> Error {
-    Error::new(ErrorKind::Server, "the service came up with no songs")
+    Error::new(ErrorKind::NotFound, "the service came up with no songs")
 }

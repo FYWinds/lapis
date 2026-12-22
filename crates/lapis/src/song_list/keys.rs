@@ -40,7 +40,8 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
     lists.all.push(this);
 }
 
-fn is_elsewhere(window: &Window) -> bool {
+/// Whether whoever has the focus has a use for keys of its own.
+pub fn is_elsewhere(window: &Window) -> bool {
     let stack = window.context_stack();
     (stack.iter()).any(|context| ELSEWHERE.iter().any(|name| context.contains(name)))
 }
