@@ -273,6 +273,8 @@ impl Playback {
     /// Another track begins to play. An episode says so if that is not at its
     /// beginning.
     fn begin(&mut self, cx: &mut Context<Self>) {
+        // It may be left again before the first second is over.
+        self.see_spot(cx);
         let placed = self.placed.take();
         self.resumed = None;
         let Some(track @ Track::Episode(id)) = self.track() else {
@@ -650,6 +652,27 @@ mod tests {
         playback.update(cx, |playback, cx| {
             playback.play_list(vec![track], Some(0), source, cx);
         });
+    }
+
+    #[gpui::test]
+    fn an_episode_that_is_only_passed_keeps_its_place(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        let at = |cx: &App| services(cx).engine.player().position().at;
+        let [left, other] = [10_126, 10_127].map(|id| Track::Episode(EpisodeId(id)));
+        let place = Duration::from_secs(90);
+        cx.read(|cx| services(cx).engine.player().set_start(left, Some(place)));
+        for _ in 0..2 {
+            play(left, cx);
+            until(cx, "the episode", |cx| {
+                playback.read(cx).track() == Some(left)
+            });
+            assert!(cx.read(at) >= place);
+            play(other, cx);
+            until(cx, "another one", |cx| {
+                playback.read(cx).track() == Some(other)
+            });
+        }
     }
 
     #[gpui::test]

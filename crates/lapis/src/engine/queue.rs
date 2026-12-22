@@ -43,9 +43,10 @@ pub fn save(profile: &Profile, queue: &Queue, at: Duration) {
 #[derive(Debug, Clone, Copy)]
 pub struct EpisodeSpot {
     pub episode: EpisodeId,
-    podcast: PodcastId,
+    podcast: Option<PodcastId>,
     pub at: Duration,
-    length: Duration,
+    /// Not known before there is something to hear.
+    length: Option<Duration>,
     user: Option<UserId>,
 }
 
@@ -135,19 +136,22 @@ impl Engine {
         };
         Some(EpisodeSpot {
             episode,
-            podcast: current.podcast?,
+            podcast: current.podcast,
             at: position.at,
-            length: position.length?,
+            length: position.length,
             user: lock(&self.profile).user(),
         })
     }
 
     /// Writes down how far an episode was heard.
     pub fn keep_episode(&self, spot: &EpisodeSpot) {
+        let (Some(podcast), Some(length)) = (spot.podcast, spot.length) else {
+            return;
+        };
         let profile = lock(&self.profile);
         // Somebody else may have signed in since.
         if profile.user() == spot.user {
-            drop(profile.save_episode(spot.episode, spot.podcast, spot.at, spot.length));
+            drop(profile.save_episode(spot.episode, podcast, spot.at, length));
         }
     }
 
@@ -162,7 +166,8 @@ impl Engine {
         let start = if spot.at < EpisodeProgress::BEGUN {
             before
         } else {
-            (spot.at + EpisodeProgress::REST <= spot.length).then_some(spot.at)
+            let is_over = |length| spot.at + EpisodeProgress::REST > length;
+            (!spot.length.is_some_and(is_over)).then_some(spot.at)
         };
         self.player.set_start(Track::Episode(spot.episode), start);
     }
