@@ -5,16 +5,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Context, Entity, SharedString};
-use lapis_model::{
-    Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song, Track,
-};
-use lapis_player::queue::Source;
+use lapis_model::{Artwork, FeatureTarget, HomeKind, PlaylistId, PodcastSummary, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
 use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
 use crate::asked::Asked;
-use crate::pages::files;
+use crate::pages::part::Stand;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
@@ -132,9 +129,15 @@ fn song_line(song: &Song) -> Line {
     }
 }
 
-fn is_coming<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &App) -> bool {
-    let load = asked.read(cx).load();
-    load.value().is_none() && load.error().is_none()
+/// What was asked for, and whether it is on its way. Nothing is where nobody
+/// asked.
+fn looked_at<T: Clone + Send + 'static>(
+    asked: Option<Entity<Asked<T>>>,
+    cx: &App,
+) -> (Option<T>, bool) {
+    let stand = asked.map(|asked| Stand::of(&asked, cx));
+    let waits = stand.as_ref().is_some_and(Stand::is_coming);
+    (stand.and_then(Stand::there), waits)
 }
 
 fn total<'a>(songs: impl IntoIterator<Item = &'a Song>) -> String {
@@ -162,8 +165,8 @@ pub fn item(
         Slot::Playlist => playlist(near, data, cx),
         Slot::Chart => chart(near, data, cx),
         Slot::Podcast => podcast(near, data, cx),
-        Slot::Downloads => downloads(cx),
-        Slot::Local => local(cx),
+        Slot::Downloads => downloads(data),
+        Slot::Local => local(data, cx),
     }
 }
 
@@ -179,11 +182,6 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         artwork::seed(&first.song.album),
     );
     let day = days::day();
-    let source = Source {
-        origin: Origin::Daily,
-        name: "每日推荐".into(),
-        scene: Scene::Daily,
-    };
     let count = songs.len();
     let about = facts([
         format!("{count} 首"),
@@ -203,7 +201,7 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         label: "播放",
         more: format!("全部 {count} 首").into(),
         route: Route::Daily,
-        play: Play::Group(Group::new(songs, source)),
+        play: Play::Group(Group::new(songs, days::source())),
         thing: Some(Thing {
             kind: Kind::Daily,
             title: "每日推荐".into(),
@@ -258,10 +256,9 @@ fn roam(cx: &App) -> Item {
 
 fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.section(HomeKind::NewReleases, cx);
-    let album = data.releases(cx).1.into_iter().next()?;
+    let album = data.new_albums(cx).first()?.clone();
     let whole = near.then(|| data.album(album.id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut kind = "新专辑".to_owned();
     let mut about = song_marks::credits(LinkText::new("about"), &album.artists);
     let mut lines = Vec::new();
@@ -335,8 +332,7 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         return None;
     };
     let whole = near.then(|| data.playlist(id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
@@ -373,11 +369,10 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
 
 fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.charts(cx);
-    let chart = data.ordered_charts(cx).into_iter().next()?;
+    let chart = (*data.ordered_charts(cx).first()?).clone();
     let thing = Thing::from(&chart);
     let whole = near.then(|| data.playlist(chart.id, cx));
-    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
-    let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
+    let (whole, waits) = looked_at(whole, cx);
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
@@ -425,14 +420,13 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     });
     let (episode, heard) = match left {
         Some((episode, part)) => (episode, Some(part)),
-        None => (data.picks(cx).into_iter().next()?, None),
+        None => (data.picks(cx).first()?.clone(), None),
     };
     let of = episode.podcast.clone();
     let id = of.id;
     let all = near.then(|| data.episodes(id, cx));
-    let waits = all.as_ref().is_some_and(|all| is_coming(all, cx));
-    let all = all.and_then(|all| Some(all.read(cx).value()?.items.clone()));
-    let mut rest = all.unwrap_or_default();
+    let (all, waits) = looked_at(all, cx);
+    let mut rest = all.map(|page| page.items).unwrap_or_default();
     if let Some(at) = rest.iter().position(|other| other.id == episode.id) {
         rest.drain(..=at);
     }
@@ -506,72 +500,59 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     })
 }
 
-/// Songs that are on this machine, the latest downloads first.
-pub fn downloaded(cx: &App) -> Vec<Arc<Song>> {
-    let state = services(cx).engine.downloads().state();
-    let songs = state.files().iter().filter_map(|file| match &*file.item {
-        lapis_files::Item::Song(song) => Some(Arc::new(song.clone())),
-        _ => None,
-    });
-    songs.collect()
-}
-
-fn downloads(cx: &App) -> Option<Item> {
-    let songs = downloaded(cx);
-    let first = songs
-        .iter()
-        .find(|song| song.album.artwork != Artwork::None);
-    let first = first.or(songs.first())?;
+fn downloads(data: &HomeData) -> Option<Item> {
+    let group = data.downloads();
+    let songs = || group.picks.iter().map(|pick| &*pick.song);
+    let first = songs().find(|song| song.album.artwork != Artwork::None);
+    let first = first.or_else(|| songs().next())?;
     Some(Item {
         slot: Slot::Downloads,
         kind: "不用联网".into(),
         title: "下载好的歌".into(),
         about: facts([
-            format!("{} 首", thousands(songs.len())),
-            total(songs.iter().map(|song| &**song)),
+            format!("{} 首", thousands(group.picks.len())),
+            total(songs()),
         ]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
-        lines: songs.iter().take(12).map(|song| song_line(song)).collect(),
+        lines: songs().take(12).map(song_line).collect(),
         now: None,
         label: "播放",
         more: "查看下载".into(),
         route: Route::Downloads,
-        play: Play::Group(Group::new(songs, files::downloads_source())),
+        play: Play::Group(group.clone()),
         thing: None,
         is_coming: false,
         waits: false,
     })
 }
 
-fn local(cx: &App) -> Option<Item> {
-    let state = services(cx).engine.local().state();
-    let files = state.songs.all();
-    let first = files.first()?;
-    let group = Group::of_files(files, files::local_source());
+fn local(data: &HomeData, cx: &App) -> Option<Item> {
+    let group = data.files();
+    let Track::File(first) = group.picks.first()?.track else {
+        return None;
+    };
+    let folders = services(cx).engine.local().state().folders.len();
+    let lines = group.picks.iter().take(12).map(|pick| Line {
+        track: pick.track,
+        ..song_line(&pick.song)
+    });
     Some(Item {
         slot: Slot::Local,
         kind: "不用联网".into(),
         title: "本地音乐".into(),
         about: facts([
-            format!("{} 首", thousands(files.len())),
-            format!("{} 个文件夹", state.folders.len()),
+            format!("{} 首", thousands(group.picks.len())),
+            format!("{folders} 个文件夹"),
         ]),
-        artwork: Artwork::File(first.id),
-        seed: first.id.0,
-        lines: files
-            .iter()
-            .take(12)
-            .map(|file| Line {
-                track: Track::File(file.id),
-                ..song_line(&file.song())
-            })
-            .collect(),
+        artwork: Artwork::File(first),
+        seed: first.0,
+        lines: lines.collect(),
         now: None,
         label: "播放",
         more: "查看本地音乐".into(),
         route: Route::Local,
-        play: Play::Group(group),
+        play: Play::Group(group.clone()),
         thing: None,
         is_coming: false,
         waits: false,

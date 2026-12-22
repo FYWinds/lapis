@@ -16,11 +16,12 @@ use lapis_ui::{
     Progress, QualityMark, Trouble, format,
 };
 
+use crate::charts;
 use crate::playback::{QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::search::Term;
 use crate::services::services;
-use crate::{account, artwork, episodes, navigator, player, song_actions, things, words};
+use crate::{account, artwork, episodes, navigator, player, song_actions, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -233,7 +234,7 @@ fn source_route(cx: &mut App) -> Option<Route> {
         Origin::LocalPart(part) => Some(Route::LocalPart(part)),
         Origin::Downloads => Some(Route::Downloads),
         Origin::Cloud => Some(Route::Cloud),
-        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
+        Origin::Playlist(id) => Some(charts::playlist_route(id, cx)),
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),

@@ -14,7 +14,6 @@ use lapis_model::{
     Artwork, ChartGroup, LastRank, Playability, Playlist, PlaylistId, PlaylistKind, SongId, Thread,
     Track,
 };
-use lapis_store::CacheKey;
 use lapis_ui::format::{self, thousands};
 use lapis_ui::{
     Button, Cell, Chip, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Message,
@@ -102,7 +101,6 @@ pub struct ChartPage {
 
 impl ChartPage {
     pub fn new(id: PlaylistId, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        things::know_chart(id, cx);
         let (playback, library, known) = {
             let services = services(cx);
             (
@@ -127,7 +125,11 @@ impl ChartPage {
         cx.observe(&chart, |this, _, cx| this.look(cx)).detach();
         cx.subscribe(&chart, |_, _, Stale(error), cx| common::stale(error, cx))
             .detach();
-        let charts = cx.new(|cx| Asked::new(CacheKey::charts, |service| service.charts(), cx));
+        let known = services(cx).charts.clone();
+        let charts = known.update(cx, |known, cx| {
+            known.note(id);
+            known.ask(cx)
+        });
         cx.observe(&charts, |_, _, cx| cx.notify()).detach();
         Self {
             id,

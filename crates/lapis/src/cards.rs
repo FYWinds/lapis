@@ -193,7 +193,7 @@ pub fn chart_with_songs(
     cx: &mut App,
 ) -> ChartCard {
     let songs = top.iter();
-    let songs = songs.map(|entry| (entry.title.clone(), entry.artists.clone()));
+    let songs = songs.map(|entry| (entry.title.clone(), entry.artists.clone().into()));
     with_songs(
         Thing::from(chart),
         chart.schedule.clone(),
@@ -207,7 +207,7 @@ pub fn chart_with_songs(
 pub fn with_songs(
     thing: Thing,
     note: impl Into<SharedString>,
-    songs: impl IntoIterator<Item = (Arc<str>, Arc<str>)>,
+    songs: impl IntoIterator<Item = (Arc<str>, SharedString)>,
     window: &mut Window,
     cx: &mut App,
 ) -> ChartCard {

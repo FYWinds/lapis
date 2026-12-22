@@ -14,10 +14,9 @@ use gpui::{
 };
 use jiff::civil::Date;
 use lapis_model::{
-    DailySong, DislikeReason, MetIn, Origin, PlaylistId, PlaylistSummary, Scene, Song, SongId,
-    Track,
+    DailySong, DislikeReason, MetIn, Origin, PlaylistId, PlaylistSummary, Song, SongId, Track,
 };
-use lapis_player::queue::{Candidate, Source};
+use lapis_player::queue::Candidate;
 use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
@@ -55,14 +54,6 @@ pub struct DailyPage {
     /// What the day was last drawn for.
     drawn: Option<(Number, f32)>,
     scroll: PageScroll,
-}
-
-fn source() -> Source {
-    Source {
-        origin: Origin::Daily,
-        name: "每日推荐".into(),
-        scene: Scene::Daily,
-    }
 }
 
 impl DailyPage {
@@ -138,7 +129,7 @@ impl DailyPage {
     }
 
     fn spec(cx: &mut Context<Self>) -> ListSpec {
-        let mut spec = ListSpec::new(source());
+        let mut spec = ListSpec::new(days::source());
         spec.columns = Rc::new(|_, _| {
             use TrackColumn::*;
             vec![Index, Cover, Title, Reason, Album, Like, Duration]

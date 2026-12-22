@@ -2,7 +2,8 @@
 
 use gpui::Context;
 use jiff::{Timestamp, ToSpan as _, ZonedDateTime, civil::Date, tz::TimeZone};
-use lapis_model::DailySong;
+use lapis_model::{DailySong, Origin, Scene};
+use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::clock;
 
@@ -11,7 +12,7 @@ use crate::asked::Asked;
 /// The songs of a day come at this hour.
 const MORNING: i8 = 6;
 
-const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+pub const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
 /// This moment as it is written down, in milliseconds since the epoch.
 pub fn stamp() -> i64 {
@@ -78,4 +79,13 @@ pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
         |service| service.daily_songs(),
         cx,
     )
+}
+
+/// What the player is told they are from.
+pub fn source() -> Source {
+    Source {
+        origin: Origin::Daily,
+        name: "每日推荐".into(),
+        scene: Scene::Daily,
+    }
 }

@@ -10,6 +10,7 @@ mod going;
 mod item;
 mod shelves;
 mod spines;
+mod spring;
 mod today;
 
 use gpui::{App, AppContext as _, Context, Entity, IntoElement, Render, Window, div, prelude::*};

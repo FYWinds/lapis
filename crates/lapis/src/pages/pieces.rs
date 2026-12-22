@@ -124,6 +124,52 @@ impl<T: 'static> Pieces<T> {
     }
 }
 
+/// A list in pieces, whatever is in it.
+pub trait AnyPieces {
+    fn is_pending(&self, cx: &App) -> bool;
+    /// All of it is there, and that is nothing.
+    fn is_none(&self, cx: &App) -> bool;
+    /// Why there is nothing of it.
+    fn failure<'a>(&self, cx: &'a App) -> Option<&'a Error>;
+    fn more(&self, cx: &mut App);
+    /// Asks again if that failed.
+    fn retry(&self, cx: &mut App);
+    /// What goes under the list; the next piece comes this close to it.
+    fn end(&self, distance: Pixels, cx: &App) -> Div;
+}
+
+impl<T: 'static> AnyPieces for Entity<Pieces<T>> {
+    fn is_pending(&self, cx: &App) -> bool {
+        self.read(cx).is_pending()
+    }
+
+    fn is_none(&self, cx: &App) -> bool {
+        let pieces = self.read(cx);
+        pieces.is_whole() && pieces.items.is_empty()
+    }
+
+    fn failure<'a>(&self, cx: &'a App) -> Option<&'a Error> {
+        let pieces = self.read(cx);
+        pieces.error().filter(|_| pieces.items.is_empty())
+    }
+
+    fn more(&self, cx: &mut App) {
+        self.update(cx, |pieces, cx| pieces.more(cx));
+    }
+
+    fn retry(&self, cx: &mut App) {
+        if self.read(cx).error().is_some() {
+            self.update(cx, |pieces, cx| pieces.retry(cx));
+        }
+    }
+
+    fn end(&self, distance: Pixels, cx: &App) -> Div {
+        div()
+            .children(at_end(self, distance, cx))
+            .children(end_row(self, cx))
+    }
+}
+
 /// Gets the next piece once the page is scrolled so close to its end. Goes
 /// under the list.
 pub fn at_end<T: 'static>(

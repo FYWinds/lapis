@@ -10,6 +10,7 @@ use lapis_store::{ListProgress, UnfinishedEpisode};
 use lapis_ui::format::length;
 
 use super::data::HomeData;
+use crate::charts;
 use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{episodes, route::Route};
@@ -39,7 +40,7 @@ pub struct Left {
 fn list(list: &ListProgress, cx: &App) -> Option<Left> {
     let face = list.face.clone()?;
     let kind = match list.origin {
-        Origin::Playlist(id) => match things::playlist_route(id, cx) {
+        Origin::Playlist(id) => match charts::playlist_route(id, cx) {
             Route::Chart(id) => Kind::Chart(id),
             _ => Kind::Playlist(id),
         },

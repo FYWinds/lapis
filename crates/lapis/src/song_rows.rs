@@ -98,7 +98,14 @@ impl Group {
         )
     }
 
-    /// One of its rows.
+    /// All of its rows.
+    pub fn rows(&self, window: &mut Window, cx: &mut App) -> Vec<SongRow> {
+        (0..self.picks.len())
+            .map(|at| self.row(at, window, cx))
+            .collect()
+    }
+
+    /// One of them.
     pub fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> SongRow {
         let Pick { track, song, .. } = &self.picks[at];
         let id = ElementId::NamedInteger("song".into(), song.id.0);

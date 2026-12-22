@@ -13,15 +13,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, AppContext as _, Bounds, Context, CursorStyle, Entity, FontWeight, IntoElement,
+    App, AppContext as _, Bounds, Context, CursorStyle, Div, Entity, FontWeight, Hsla, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, SharedString,
     Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px,
 };
 use lapis_model::{HomeKind, MetIn, SongId};
 use lapis_store::{HomeTile, Layout};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, ProgressLine,
-    Toast, metrics, motion, page_width, toast,
+    ActiveTheme, Button, ButtonVariant, ContextMenu, Icon, IconName, Menu, MenuItem, Progress,
+    ProgressLine, Toast, metrics, motion, page_width, toast,
 };
 
 use self::choose::Choose;
@@ -29,9 +29,7 @@ use self::hero::Pile;
 use self::places::{Form, Places};
 use self::tiles::{Frame, Tile};
 use super::data::HomeData;
-use super::item;
 use crate::now::Now;
-use crate::playback::Turned;
 use crate::services::services;
 use crate::{account, arrangement, days, dialogs, navigator, roaming};
 
@@ -165,8 +163,6 @@ impl Today {
             cx.notify();
         })
         .detach();
-        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
-            .detach();
         cx.observe(&network, |_, _, cx| cx.notify()).detach();
         cx.observe(&songs, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
@@ -324,8 +320,8 @@ impl Today {
         }
         // What needs the network lends its place to what is here.
         let mut albums: Vec<_> = Vec::new();
-        for song in item::downloaded(cx) {
-            if let Some(id) = song.album.id
+        for pick in &*self.data.read(cx).downloads().picks {
+            if let Some(id) = pick.song.album.id
                 && !albums.contains(&id)
             {
                 albums.push(id);
@@ -651,158 +647,127 @@ impl Today {
             }))
             .child(pill)
     }
-}
 
-impl Render for Today {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let width = page_width(window, cx).as_f32() - 2. * metrics::GUTTER;
-        let places = Places::of(width, window.viewport_size().height.as_f32());
-        if self
-            .form
-            .replace(places.form)
-            .is_some_and(|form| form != places.form)
-        {
-            self.glide();
-        }
-        if (self.before.as_ref())
-            .is_some_and(|(_, since)| motion::passed(*since) >= GLIDE.as_secs_f32())
-        {
-            self.before = None;
-        }
-        self.seen.clear();
-        let offline = services(cx).network.read(cx).is_offline();
-        let is_fixed = Self::is_fixed(cx);
-        if is_fixed {
-            self.is_editing = false;
-        }
-        if !account::is_signed_in(cx) {
-            // They stand where one's own would.
-            let kind = HomeKind::Playlists;
-            self.data.update(cx, |data, cx| data.section(kind, cx));
-        }
-        let progress = Now::get(cx).map(|now| now.progress(cx));
-        let tiles = self.tiles(cx);
-        let today = cx.entity().downgrade();
+    /// How far the one in the hand is from where it was taken.
+    fn carried(&self, slot: usize) -> Option<Point<Pixels>> {
+        let held = self.held.as_ref()?;
+        (held.slot == slot && held.is_carried).then(|| held.now - held.from)
+    }
 
+    fn hero_tile(
+        &mut self,
+        places: &Places,
+        progress: Option<Progress>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let bounds = places.bounds(0);
         let at = self.place(Piece::Hero, bounds.origin, window, cx);
         let (w, h) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
         let (hero, playing) = self.hero(w, h, window, cx);
-        let line = |playing: Option<bool>| {
-            let progress = progress.filter(|_| playing.is_some());
-            let radius = px(12.);
-            progress.map(|progress| {
-                div()
-                    .absolute()
-                    .left(radius / 2.)
-                    .right(radius / 2.)
-                    .bottom_0()
-                    .child(ProgressLine(progress))
-            })
-        };
         let theme = cx.theme();
-        let radius = theme.radius_lg;
-        let (ground, lit) = (theme.ink(0.045), theme.ink(0.085));
         let hero = div()
             .relative()
             .w(px(w))
             .h(px(h))
             .overflow_hidden()
-            .rounded(radius)
-            .bg(if playing.is_some() { lit } else { ground })
+            .rounded(theme.radius_lg)
+            .bg(ground(playing, cx))
             .child(hero)
-            .children(line(playing))
+            .children(line(playing, progress))
             .when(self.is_editing, |hero| {
                 hero.child(div().absolute().inset_0().occlude())
             });
         // It fades as a whole, and is not to be arranged.
         let faded = if self.is_editing { 0.4 } else { 1. };
         let hero = gpui::with_effect(hero, gpui::Effect::new().opacity(faded));
+        div().absolute().left(at.x).top(at.y).child(hero)
+    }
 
-        let mut carried = None;
-        let mut shown = Vec::with_capacity(tiles.len());
-        for (slot, tile) in tiles.into_iter().enumerate() {
-            let bounds = places.bounds(slot + 1);
-            let mut at = self.place(Piece::Tile(tile), bounds.origin, window, cx);
-            let hand = self
-                .held
-                .as_ref()
-                .filter(|held| held.slot == slot && held.is_carried)
-                .map(|held| held.now - held.from);
-            if let Some(by) = hand {
-                at += by;
-                self.seen.insert(Piece::Tile(tile), at);
-            }
-            let frame = Frame {
-                size: places::size_of(slot),
-                w: bounds.size.width.as_f32(),
-                h: bounds.size.height.as_f32(),
-                slot,
-                data: self.data.clone(),
-                today: today.clone(),
-                offline,
-                release: self.release,
-            };
-            // It is asked about this page, which is being drawn.
-            let drawn = tiles::draw(tile, self.period, &frame, window, cx);
-            let (opacity, below) = self.turning(Turning::Tile(slot), window, cx);
-            let theme = cx.theme();
-            let ground = match (hand, drawn.playing) {
-                (Some(_), _) => theme.over_window(0.09),
-                (_, Some(_)) => lit,
-                _ => ground,
-            };
-            let shadow = hand.map(|_| theme.shadow_floating());
-            let face = div()
-                // Tiles name their buttons alike.
-                .id(("tile", slot))
-                .group(tiles::GROUP)
-                .relative()
-                .w(bounds.size.width)
-                .h(bounds.size.height)
-                .overflow_hidden()
-                .rounded(radius)
-                .bg(ground)
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(px(below))
-                        .size_full()
-                        .opacity(opacity)
-                        .child(drawn.inside),
-                )
-                .children(line(drawn.playing));
-            let face = if self.is_editing {
-                face.child(self.cover(slot, tile, cx)).into_any_element()
-            } else if tile == Tile::SignIn {
-                face.into_any_element()
-            } else {
-                let today = today.clone();
-                ContextMenu::new(("tile-context", slot), face, move |_, cx| {
-                    Self::menu(&today, slot, cx)
-                })
-                .into_any_element()
-            };
-            let face = match shadow {
-                Some(shadow) => gpui::with_effect(
-                    div().rounded(radius).shadow(shadow).child(face),
-                    gpui::Effect::new().scale(0.97),
-                )
-                .into_any_element(),
-                None => face,
-            };
-            let placed = div().absolute().left(at.x).top(at.y).child(face);
-            if hand.is_some() {
-                carried = Some(placed);
-            } else {
-                shown.push(placed);
-            }
+    fn tile(
+        &mut self,
+        slot: usize,
+        tile: Tile,
+        places: &Places,
+        progress: Option<Progress>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let bounds = places.bounds(slot + 1);
+        let mut at = self.place(Piece::Tile(tile), bounds.origin, window, cx);
+        let hand = self.carried(slot);
+        if let Some(by) = hand {
+            at += by;
+            self.seen.insert(Piece::Tile(tile), at);
         }
+        let today = cx.entity().downgrade();
+        let frame = Frame {
+            size: places::size_of(slot),
+            w: bounds.size.width.as_f32(),
+            h: bounds.size.height.as_f32(),
+            slot,
+            data: self.data.clone(),
+            today: today.clone(),
+            offline: services(cx).network.read(cx).is_offline(),
+            release: self.release,
+        };
+        // It is asked about this page, which is being drawn.
+        let drawn = tiles::draw(tile, self.period, &frame, window, cx);
+        let (opacity, below) = self.turning(Turning::Tile(slot), window, cx);
+        let theme = cx.theme();
+        let radius = theme.radius_lg;
+        let ground = match hand {
+            Some(_) => theme.over_window(0.09),
+            None => ground(drawn.playing, cx),
+        };
+        let shadow = hand.map(|_| theme.shadow_floating());
+        let face = div()
+            // Tiles name their buttons alike.
+            .id(("tile", slot))
+            .group(tiles::GROUP)
+            .relative()
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .overflow_hidden()
+            .rounded(radius)
+            .bg(ground)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(below))
+                    .size_full()
+                    .opacity(opacity)
+                    .child(drawn.inside),
+            )
+            .children(line(drawn.playing, progress));
+        let face = if self.is_editing {
+            face.child(self.cover(slot, tile, cx)).into_any_element()
+        } else if tile == Tile::SignIn {
+            face.into_any_element()
+        } else {
+            ContextMenu::new(("tile-context", slot), face, move |_, cx| {
+                Self::menu(&today, slot, cx)
+            })
+            .into_any_element()
+        };
+        let face = match shadow {
+            Some(shadow) => gpui::with_effect(
+                div().rounded(radius).shadow(shadow).child(face),
+                gpui::Effect::new().scale(0.97),
+            )
+            .into_any_element(),
+            None => face,
+        };
+        div().absolute().left(at.x).top(at.y).child(face)
+    }
 
+    /// Follows the pointer with a tile in the hand, and knows where the tiles
+    /// are.
+    fn follow(&self, places: Places, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, area) = (cx.entity(), self.area.clone());
         let follows = self.held.is_some();
-        let follow = canvas(
+        canvas(
             move |bounds, _, _| area.set(bounds),
             move |_, (), window: &mut Window, _: &mut App| {
                 if !follows {
@@ -823,7 +788,60 @@ impl Render for Today {
         )
         .absolute()
         .inset_0()
-        .size_full();
+        .size_full()
+    }
+}
+
+/// Something that plays is a little brighter.
+fn ground(playing: Option<bool>, cx: &App) -> Hsla {
+    cx.theme()
+        .ink(if playing.is_some() { 0.085 } else { 0.045 })
+}
+
+/// How far what plays has come, at the lower edge of where it plays.
+fn line(playing: Option<bool>, progress: Option<Progress>) -> Option<Div> {
+    let progress = progress.filter(|_| playing.is_some())?;
+    let line = div().absolute().left(px(6.)).right(px(6.)).bottom_0();
+    Some(line.child(ProgressLine(progress)))
+}
+
+impl Render for Today {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = page_width(window, cx).as_f32() - 2. * metrics::GUTTER;
+        let places = Places::of(width, window.viewport_size().height.as_f32());
+        if self
+            .form
+            .replace(places.form)
+            .is_some_and(|form| form != places.form)
+        {
+            self.glide();
+        }
+        if (self.before.as_ref())
+            .is_some_and(|(_, since)| motion::passed(*since) >= GLIDE.as_secs_f32())
+        {
+            self.before = None;
+        }
+        self.seen.clear();
+        if Self::is_fixed(cx) {
+            self.is_editing = false;
+        }
+        if !account::is_signed_in(cx) {
+            // They stand where one's own would.
+            let kind = HomeKind::Playlists;
+            self.data.update(cx, |data, cx| data.section(kind, cx));
+        }
+        let progress = Now::get(cx).map(|now| now.progress(cx));
+        let hero = self.hero_tile(&places, progress, window, cx);
+        let mut carried = None;
+        let mut shown = Vec::new();
+        for (slot, tile) in self.tiles(cx).into_iter().enumerate() {
+            let placed = self.tile(slot, tile, &places, progress, window, cx);
+            if self.carried(slot).is_some() {
+                carried = Some(placed);
+            } else {
+                shown.push(placed);
+            }
+        }
         let (opacity, below) = self.turning(Turning::All, window, cx);
         let grid = div()
             .relative()
@@ -831,8 +849,8 @@ impl Render for Today {
             .opacity(opacity)
             .w_full()
             .h(px(places.height()))
-            .child(follow)
-            .child(div().absolute().left(at.x).top(at.y).child(hero))
+            .child(self.follow(places, cx))
+            .child(hero)
             .children(shown)
             .children(carried);
         div()

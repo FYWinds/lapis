@@ -2,11 +2,10 @@
 //! groups.
 
 use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, FontWeight, IntoElement, MouseButton, Render,
-    SharedString, Window, div, prelude::*, px, relative,
+    App, Context, ElementId, Entity, FontWeight, IntoElement, MouseButton, Render, SharedString,
+    Window, div, prelude::*, px, relative,
 };
 use lapis_model::{Chart, ChartEntry, ChartGroup, SongId, Track};
-use lapis_store::CacheKey;
 use lapis_ui::{
     ActiveTheme, Card, CardGrid, CardShape, Chip, ComponentMeta, ComponentUse, CoverArt, Icon,
     IconName, LinkText, ListHeader, Message, PageFrame, PageScroll, Section, Skeleton, Slides,
@@ -15,6 +14,7 @@ use lapis_ui::{
 
 use super::common;
 use crate::asked::Asked;
+use crate::charts::{Charts, all};
 use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::services::services;
@@ -38,12 +38,11 @@ pub struct ChartsPage {
 
 impl ChartsPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let charts = cx.new(|cx| Asked::new(CacheKey::charts, |service| service.charts(), cx));
+        let charts = services(cx).charts.clone().update(cx, Charts::ask);
         cx.observe(&charts, |_, charts, cx| {
             // Their menus are about more than a name.
             let groups = charts.read(cx).value().map_or(&[][..], Vec::as_slice);
-            let top = groups.iter().flat_map(|group| &group.charts);
-            let top = top.flat_map(|chart| chart.top.iter().take(PLACES));
+            let top = all(groups).flat_map(|chart| chart.top.iter().take(PLACES));
             let songs: Vec<SongId> = top.map(|entry| entry.song).collect();
             let known = services(cx).songs.clone();
             known.update(cx, |known, cx| known.want(songs.into_iter(), cx));

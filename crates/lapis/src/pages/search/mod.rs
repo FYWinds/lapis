@@ -17,12 +17,12 @@ use gpui::{
 };
 use gpui_base::transition;
 use lapis_model::{
-    AlbumSummary, ArtistSummary, Episode, Excerpt, HotSearch, Load, LyricMatch, Origin, Person,
-    Phase, PlaylistSummary, PodcastFee, PodcastSummary, Scene, SearchKind, SearchOverview, Song,
-    UserId,
+    AlbumSummary, Answer, ArtistSummary, Backend, Cursor, Episode, Error, Excerpt, HotSearch, Load,
+    LyricMatch, Origin, Page as Items, Person, Phase, PlaylistSummary, PodcastFee, PodcastSummary,
+    Scene, SearchKind, SearchOverview, SearchQuery, Song, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
-use lapis_ui::format::{length, thousands};
+use lapis_ui::format::thousands;
 use lapis_ui::{
     ActiveTheme, Button, Card, CardGrid, CardShape, Chip, ComponentMeta, ComponentUse, IconName,
     Message, PageFrame, PageScroll, Section, Shelf, Tabs, TrackColumn, TrackRow, TrackTable,
@@ -31,14 +31,15 @@ use lapis_ui::{
 
 pub use self::episodes::Episodes;
 use super::common;
-use super::pieces::{self, Pieces};
+use super::listing::Listing;
+use super::pieces::{AnyPieces, Pieces};
 use crate::episodes as podcast_episodes;
 use crate::navigator::{self, Headline, Navigator, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::search::{self, Term, hits};
 use crate::services::services;
-use crate::song_list::{Entry, ListSpec, SongList};
+use crate::song_list::{Entry, ListSpec};
 use crate::{cards, people};
 
 static META: ComponentMeta = component_meta!("SearchPage");
@@ -113,23 +114,19 @@ impl Tab {
     }
 }
 
-/// A list with rows, once there is something in it.
-#[derive(Default)]
-struct Listed {
-    list: Option<Entity<SongList>>,
-    count: usize,
-}
+/// Asks for the next of one kind.
+type Question<T> = fn(&dyn Backend, SearchQuery, Option<Cursor>) -> Answer<Items<T>>;
 
 /// Everything that is known about one search.
 struct Found {
     overview: Load<Arc<SearchOverview>>,
-    first_songs: Option<Entity<SongList>>,
+    first_songs: Listing,
     songs: Entity<Pieces<Song>>,
-    song_list: Listed,
+    song_list: Listing,
     lyrics: Entity<Pieces<LyricMatch>>,
-    lyric_list: Listed,
+    lyric_list: Listing,
     episodes: Entity<Pieces<Episode>>,
-    episode_list: Listed,
+    episode_list: Listing,
     episode_kind: Episodes,
     playlists: Entity<Pieces<PlaylistSummary>>,
     albums: Entity<Pieces<AlbumSummary>>,
@@ -144,45 +141,32 @@ struct Found {
     asking: Task<()>,
 }
 
-/// Runs the same for the pieces of a tab, whatever they are.
-macro_rules! with_pieces {
-    ($found:expr, $tab:expr, $pieces:ident => $then:expr) => {
-        match $tab {
-            Tab::All => None,
-            Tab::Songs => Some({
-                let $pieces = &$found.songs;
-                $then
-            }),
-            Tab::Playlists => Some({
-                let $pieces = &$found.playlists;
-                $then
-            }),
-            Tab::Albums => Some({
-                let $pieces = &$found.albums;
-                $then
-            }),
-            Tab::Artists => Some({
-                let $pieces = &$found.artists;
-                $then
-            }),
-            Tab::Podcasts => Some({
-                let $pieces = &$found.podcasts;
-                $then
-            }),
-            Tab::Episodes => Some({
-                let $pieces = &$found.episodes;
-                $then
-            }),
-            Tab::Lyrics => Some({
-                let $pieces = &$found.lyrics;
-                $then
-            }),
-            Tab::Users => Some({
-                let $pieces = &$found.users;
-                $then
-            }),
+impl Found {
+    /// What is in a tab, if that is of one kind.
+    fn pieces(&self, tab: Tab) -> Option<&dyn AnyPieces> {
+        Some(match tab {
+            Tab::All => return None,
+            Tab::Songs => &self.songs,
+            Tab::Playlists => &self.playlists,
+            Tab::Albums => &self.albums,
+            Tab::Artists => &self.artists,
+            Tab::Podcasts => &self.podcasts,
+            Tab::Episodes => &self.episodes,
+            Tab::Lyrics => &self.lyrics,
+            Tab::Users => &self.users,
+        })
+    }
+
+    /// The rows of a tab that has some.
+    fn listing(&self, tab: Tab) -> Option<&Listing> {
+        match tab {
+            Tab::All => Some(&self.first_songs),
+            Tab::Songs => Some(&self.song_list),
+            Tab::Lyrics => Some(&self.lyric_list),
+            Tab::Episodes => Some(&self.episode_list),
+            _ => None,
         }
-    };
+    }
 }
 
 pub struct SearchPage {
@@ -285,6 +269,10 @@ impl SearchPage {
             self.turned = None;
             self.scroll.jump(offset);
         }
+        // Nobody comes back to what is no longer in the history.
+        let shown = self.shown;
+        let routes: Vec<Route> = navigator.read(cx).routes().collect();
+        (self.found).retain(|term, _| *term == shown || routes.contains(&Route::Search(*term)));
         self.look_for(term, cx);
     }
 
@@ -298,44 +286,80 @@ impl SearchPage {
         self.settle(cx);
     }
 
-    fn begin(&self, term: Term, cx: &mut Context<Self>) -> Found {
+    fn ask_for<T: 'static>(
+        term: Term,
+        key: fn(&T) -> u64,
+        ask: Question<T>,
+        cx: &mut Context<Self>,
+    ) -> Entity<Pieces<T>> {
         let query = term.query();
-        macro_rules! pieces {
-            ($item:ty, $key:expr, $ask:ident) => {{
-                let query = query.clone();
-                let pieces = cx.new(|_| {
-                    Pieces::new($key, move |from, cx| {
-                        services(cx).ask(|it| it.$ask(query.clone(), from))
-                    })
-                });
-                cx.observe(&pieces, move |this: &mut Self, _, cx| this.came(term, cx))
-                    .detach();
-                pieces
-            }};
-        }
+        let pieces = cx.new(|_| {
+            Pieces::new(key, move |from, cx| {
+                services(cx).ask(|it| ask(&**it, query.clone(), from))
+            })
+        });
+        cx.observe(&pieces, move |this, _, cx| this.came(term, cx))
+            .detach();
+        pieces
+    }
+
+    fn begin(&self, term: Term, cx: &mut Context<Self>) -> Found {
+        let list = || Listing::new(&self.scroll);
         Found {
             overview: Load::default(),
-            first_songs: None,
-            songs: pieces!(Song, |it: &Song| it.id.0, search_songs),
-            song_list: Listed::default(),
-            lyrics: pieces!(LyricMatch, |it: &LyricMatch| it.song.id.0, search_lyrics),
-            lyric_list: Listed::default(),
-            episodes: pieces!(Episode, |it: &Episode| it.id.0, search_episodes),
-            episode_list: Listed::default(),
+            first_songs: list(),
+            songs: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_songs(words, at),
+                cx,
+            ),
+            song_list: list(),
+            lyrics: Self::ask_for(
+                term,
+                |it| it.song.id.0,
+                |it, words, at| it.search_lyrics(words, at),
+                cx,
+            ),
+            lyric_list: list(),
+            episodes: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_episodes(words, at),
+                cx,
+            ),
+            episode_list: list(),
             episode_kind: Episodes::new(source(term)),
-            playlists: pieces!(
-                PlaylistSummary,
-                |it: &PlaylistSummary| it.id.0,
-                search_playlists
+            playlists: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_playlists(words, at),
+                cx,
             ),
-            albums: pieces!(AlbumSummary, |it: &AlbumSummary| it.id.0, search_albums),
-            artists: pieces!(ArtistSummary, |it: &ArtistSummary| it.id.0, search_artists),
-            podcasts: pieces!(
-                PodcastSummary,
-                |it: &PodcastSummary| it.id.0,
-                search_podcasts
+            albums: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_albums(words, at),
+                cx,
             ),
-            users: pieces!(Person, |it: &Person| it.user.id.0, search_users),
+            artists: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_artists(words, at),
+                cx,
+            ),
+            podcasts: Self::ask_for(
+                term,
+                |it| it.id.0,
+                |it, words, at| it.search_podcasts(words, at),
+                cx,
+            ),
+            users: Self::ask_for(
+                term,
+                |it| it.user.id.0,
+                |it, words, at| it.search_users(words, at),
+                cx,
+            ),
             left_at: None,
             starts: None,
             asking: Task::ready(()),
@@ -401,11 +425,10 @@ impl SearchPage {
     /// The first of what is in a tab.
     fn want(&self, tab: Tab, cx: &mut Context<Self>) {
         if let Some(found) = self.found.get(&self.term) {
-            with_pieces!(found, tab, pieces => {
-                if pieces.read(cx).is_pending() {
-                    pieces.clone().update(cx, |it, cx| it.more(cx));
-                }
-            });
+            let pieces = found.pieces(tab);
+            if let Some(pieces) = pieces.filter(|pieces| pieces.is_pending(cx)) {
+                pieces.more(cx);
+            }
         }
     }
 
@@ -429,9 +452,7 @@ impl SearchPage {
             Phase::Idle | Phase::Loading => return false,
         }
         let is_empty = (found.overview.value()).is_some_and(|it| it.order.is_empty());
-        is_empty
-            || with_pieces!(found, self.tab, pieces => !pieces.read(cx).is_pending())
-                .unwrap_or(true)
+        is_empty || !(found.pieces(self.tab)).is_some_and(|pieces| pieces.is_pending(cx))
     }
 
     /// Shows the new results once there are any.
@@ -441,10 +462,10 @@ impl SearchPage {
         }
         if self.shows_playing
             && let Some(found) = self.found.get(&self.shown)
-            && let Some(list) = &found.song_list.list
+            && let Some(songs) = found.song_list.songs()
         {
             self.shows_playing = false;
-            list.read(cx).show_playing(cx);
+            songs.read(cx).show_playing(cx);
         }
         cx.notify();
     }
@@ -464,55 +485,28 @@ impl SearchPage {
 
     fn retry(&mut self, cx: &mut Context<Self>) {
         self.ask(self.term, cx);
-        if let Some(found) = self.found.get(&self.term) {
-            with_pieces!(found, self.tab, pieces => {
-                if pieces.read(cx).error().is_some() {
-                    pieces.clone().update(cx, |it, cx| it.retry(cx));
-                }
-            });
+        let found = self.found.get(&self.term);
+        if let Some(pieces) = found.and_then(|found| found.pieces(self.tab)) {
+            pieces.retry(cx);
         }
         cx.notify();
     }
 
     // Lists.
 
-    fn feed(
-        listed: &mut Listed,
-        entries: Vec<Entry>,
-        spec: impl FnOnce() -> ListSpec,
-        scroll: &PageScroll,
-        cx: &mut Context<Self>,
-    ) {
-        if entries.len() == listed.count {
-            return;
-        }
-        listed.count = entries.len();
-        let entries: Arc<[Entry]> = entries.into();
-        match &listed.list {
-            Some(list) => list.update(cx, |list, cx| list.replace(entries, cx)),
-            None => {
-                let list = cx.new(|cx| SongList::new(entries, spec(), scroll.clone(), cx));
-                cx.observe(&list, |_, _, cx| cx.notify()).detach();
-                listed.list = Some(list);
-            }
-        }
-    }
-
     fn list_songs(&mut self, term: Term, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
         };
-        let songs = found.songs.read(cx).items.clone();
-        if songs.len() == found.song_list.count {
+        let songs = &found.songs.read(cx).items;
+        if songs.len() == found.song_list.len(cx) {
             return;
         }
-        let entries = songs
-            .iter()
-            .map(|song| Entry::from(Arc::new(song.clone())))
-            .collect();
+        let songs: Vec<_> = songs.iter().cloned().map(Arc::new).collect();
+        let entries = songs.iter().cloned().map(Entry::from).collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
-        let spec = || {
+        let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(source(term));
             spec.columns = Rc::new(|_, _| {
                 use TrackColumn::*;
@@ -521,33 +515,30 @@ impl SearchPage {
             spec.sortable = false;
             spec
         };
-        Self::feed(&mut found.song_list, entries, spec, &self.scroll, cx);
+        found.song_list.show(entries, spec, cx);
     }
 
     fn list_lyrics(&mut self, term: Term, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
         };
-        let lyrics = found.lyrics.read(cx).items.clone();
-        if lyrics.len() == found.lyric_list.count {
+        let lyrics = &found.lyrics.read(cx).items;
+        if lyrics.len() == found.lyric_list.len(cx) {
             return;
         }
         let corrected = (found.overview.value()).and_then(|it| it.corrected.as_ref());
         let words = corrected.map_or_else(|| term.words(), |it| it.words.clone());
-        let entries = lyrics
-            .iter()
-            .map(|found| {
-                let hits = hits(&found.line, &words);
-                Entry {
-                    line: Some((found.line.clone().into(), hits)),
-                    ..Entry::from(Arc::new(found.song.clone()))
-                }
-            })
+        let songs: Vec<_> = (lyrics.iter())
+            .map(|found| Arc::new(found.song.clone()))
             .collect();
+        let entries = lyrics.iter().zip(&songs).map(|(found, song)| Entry {
+            line: Some((found.line.clone().into(), hits(&found.line, &words))),
+            ..Entry::from(song.clone())
+        });
+        let entries = entries.collect();
         let shared = services(cx).songs.clone();
-        let songs: Vec<Song> = lyrics.into_iter().map(|found| found.song).collect();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
-        let spec = || {
+        let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(source(term));
             spec.columns = Rc::new(|_, _| {
                 use TrackColumn::*;
@@ -556,23 +547,23 @@ impl SearchPage {
             spec.sortable = false;
             spec
         };
-        Self::feed(&mut found.lyric_list, entries, spec, &self.scroll, cx);
+        found.lyric_list.show(entries, spec, cx);
     }
 
     fn list_episodes(&mut self, term: Term, cx: &mut Context<Self>) {
         let Some(found) = self.found.get_mut(&term) else {
             return;
         };
-        let episodes = found.episodes.read(cx).items.clone();
-        if episodes.len() == found.episode_list.count {
+        let episodes = &found.episodes.read(cx).items;
+        if episodes.len() == found.episode_list.len(cx) {
             return;
         }
-        found.episode_kind.add(&episodes);
+        found.episode_kind.add(episodes);
         let entries = (episodes.iter())
             .map(|episode| podcast_episodes::entry(episode, cx))
             .collect();
         let kind = found.episode_kind.clone();
-        let spec = move || {
+        let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(source(term));
             spec.columns = Rc::new(|_, _| {
                 use TrackColumn::*;
@@ -584,41 +575,40 @@ impl SearchPage {
             spec.sortable = false;
             spec
         };
-        Self::feed(&mut found.episode_list, entries, spec, &self.scroll, cx);
+        found.episode_list.show(entries, spec, cx);
     }
 
     /// The first few of the songs among the rest.
     fn list_first_songs(&mut self, term: Term, cx: &mut Context<Self>) {
-        let page = cx.weak_entity();
         let Some(found) = self.found.get_mut(&term) else {
             return;
         };
         let Some(overview) = found.overview.value() else {
             return;
         };
-        let songs: Vec<Song> = overview.songs.items.iter().take(SONGS).cloned().collect();
-        if songs.is_empty() || found.first_songs.is_some() {
+        let songs = overview.songs.items.iter().take(SONGS);
+        let songs: Vec<_> = songs.cloned().map(Arc::new).collect();
+        if songs.is_empty() || found.first_songs.songs().is_some() {
             return;
         }
-        let entries: Arc<[Entry]> = songs
-            .iter()
-            .map(|song| Entry::from(Arc::new(song.clone())))
-            .collect();
+        let entries = songs.iter().cloned().map(Entry::from).collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
-        let mut spec = ListSpec::new(source(term));
-        spec.columns = Rc::new(|_, _| {
-            use TrackColumn::*;
-            vec![Cover, Title, Album, Like, Duration]
-        });
-        spec.headless = true;
-        spec.sortable = false;
-        spec.play_from = Some(Rc::new(move |row, cx| {
-            let _ = page.update(cx, |page, cx| page.start_from(term, row, cx));
-        }));
-        let list = cx.new(|cx| SongList::new(entries, spec, self.scroll.clone(), cx));
-        cx.observe(&list, |_, _, cx| cx.notify()).detach();
-        found.first_songs = Some(list);
+        let spec = |cx: &mut Context<Self>| {
+            let page = cx.weak_entity();
+            let mut spec = ListSpec::new(source(term));
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Cover, Title, Album, Like, Duration]
+            });
+            spec.headless = true;
+            spec.sortable = false;
+            spec.play_from = Some(Rc::new(move |row, cx| {
+                let _ = page.update(cx, |page, cx| page.start_from(term, row, cx));
+            }));
+            spec
+        };
+        found.first_songs.show(entries, spec, cx);
     }
 
     /// The first songs go on with the other ones that were found.
@@ -700,7 +690,7 @@ impl SearchPage {
                 .text_color(theme.text_tertiary)
                 .child(format!("{} {unit}", thousands(total as usize)))
         });
-        let list = found.song_list.list.clone();
+        let list = found.song_list.songs().cloned();
         let play = list.filter(|_| self.tab == Tab::Songs).map(|list| {
             let playback = services(cx).playback.read(cx);
             let is_playing = playback.plays_list(&source(self.shown)) == Some(true);
@@ -759,20 +749,23 @@ impl SearchPage {
         )
     }
 
-    /// `None` as long as there is nothing to say.
+    fn trouble(&self, error: &Error, cx: &Context<Self>) -> AnyElement {
+        let this = cx.weak_entity();
+        let retry = move |_: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| this.retry(cx));
+        };
+        let gone = Message::new(IconName::Search, "没能加载出来");
+        common::trouble(error, gone, retry)
+            .below(px(TABS_HEIGHT))
+            .into_any_element()
+    }
+
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(found) = self.found.get(&self.shown) else {
             return div().into_any_element();
         };
         if let Phase::Failed(error) = found.overview.phase() {
-            let this = cx.entity().downgrade();
-            let retry = move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| this.retry(cx));
-            };
-            let gone = Message::new(IconName::Search, "没能加载出来");
-            return common::trouble(error, gone, retry)
-                .below(px(TABS_HEIGHT))
-                .into_any_element();
+            return self.trouble(error, cx);
         }
         let Some(overview) = found.overview.value().cloned() else {
             return self.pending(window, cx).into_any_element();
@@ -785,26 +778,13 @@ impl SearchPage {
                 .overview(found, &overview, window, cx)
                 .into_any_element();
         }
-        let is_none = with_pieces!(found, self.tab, pieces => {
-            let pieces = pieces.read(cx);
-            pieces.is_whole() && pieces.items.is_empty()
-        });
-        if is_none == Some(true) {
-            return self.none_here(&overview, cx).into_any_element();
-        }
-        let failed = with_pieces!(found, self.tab, pieces => {
-            let pieces = pieces.read(cx);
-            pieces.error().filter(|_| pieces.items.is_empty()).cloned()
-        });
-        if let Some(error) = failed.flatten() {
-            let this = cx.entity().downgrade();
-            let retry = move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |this, cx| this.retry(cx));
-            };
-            let gone = Message::new(IconName::Search, "没能加载出来");
-            return common::trouble(&error, gone, retry)
-                .below(px(TABS_HEIGHT))
-                .into_any_element();
+        if let Some(pieces) = found.pieces(self.tab) {
+            if pieces.is_none(cx) {
+                return self.none_here(&overview, cx).into_any_element();
+            }
+            if let Some(error) = pieces.failure(cx) {
+                return self.trouble(error, cx);
+            }
         }
         self.kind(found, window, cx).into_any_element()
     }
@@ -819,7 +799,7 @@ impl SearchPage {
         let is_beside = page_width(window, cx) >= px(BESIDE);
         let has_songs = all.order.contains(&SearchKind::Songs);
         let songs = |cx: &mut Context<Self>| {
-            let list = found.first_songs.clone()?;
+            let list = found.first_songs.songs().cloned()?;
             Some(self.section(Tab::Songs, all, cx).child(list))
         };
         let top = all.best.as_ref().map(|best| {
@@ -861,7 +841,8 @@ impl SearchPage {
                     let group = podcast_episodes::Group::new(items, source(self.shown));
                     let grid =
                         CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
-                            episode_card(&group, at, width, window, cx)
+                            let shape = CardShape::Row;
+                            cards::episode(&group, at, shape, width, window, cx).into_any_element()
                         });
                     Some(self.section(tab, all, cx).child(grid))
                 }
@@ -915,13 +896,13 @@ impl SearchPage {
 
     /// Everything of one kind, as far as it was asked for.
     fn kind(&self, found: &Found, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let list = |listed: &Listed| listed.list.clone().map(|list| list.into_any_element());
         let tab = self.tab;
         let content = match tab {
             Tab::All => None,
-            Tab::Songs => list(&found.song_list),
-            Tab::Lyrics => list(&found.lyric_list),
-            Tab::Episodes => list(&found.episode_list),
+            Tab::Songs | Tab::Lyrics | Tab::Episodes => {
+                let songs = found.listing(tab).and_then(Listing::songs);
+                songs.map(|songs| songs.clone().into_any_element())
+            }
             Tab::Playlists => grid(&found.playlists, tab, playlist_card, cx),
             Tab::Albums => grid(&found.albums, tab, album_card, cx),
             Tab::Artists => grid(&found.artists, tab, artist_card, cx),
@@ -931,11 +912,7 @@ impl SearchPage {
         let Some(content) = content else {
             return div().child(self.pending(window, cx));
         };
-        let end = with_pieces!(found, tab, pieces => {
-            div()
-                .children(pieces::at_end(pieces, px(NEAR_END), cx))
-                .children(pieces::end_row(pieces, cx))
-        });
+        let end = found.pieces(tab).map(|it| it.end(px(NEAR_END), cx));
         div().child(content).children(end)
     }
 
@@ -1152,42 +1129,6 @@ fn user_card(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) 
     people::row(person, people::Among::Found, width, window, cx).into_any_element()
 }
 
-fn episode_card(
-    group: &podcast_episodes::Group,
-    at: usize,
-    width: Pixels,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let episode = group.episodes[at].clone();
-    let id = episode.id;
-    let side = Card::cover_size(CardShape::Row, width);
-    let art = podcast_episodes::art(podcast_episodes::picture(&episode), side, window, cx);
-    let (play, for_menu) = (group.clone(), group.clone());
-    Card::new(
-        ("episode", id.0),
-        CardShape::Row,
-        width,
-        episode.title.clone(),
-    )
-    .cover(art)
-    .details(format!(
-        "{} · {}",
-        episode.podcast.title,
-        length(episode.duration)
-    ))
-    .playing(podcast_episodes::playing(id, cx))
-    .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
-    .on_play(move |_, _, cx| play.play(at, cx))
-    .menu(move |_, cx| {
-        let group = for_menu.clone();
-        let start: crate::song_list::Start = Rc::new(move |cx| group.play(at, cx));
-        let source = for_menu.source.clone();
-        podcast_episodes::menu(vec![episode.clone()], source, start, cx)
-    })
-    .into_any_element()
-}
-
 impl Page for SearchPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
@@ -1231,23 +1172,12 @@ impl Render for SearchPage {
         let mut frame = PageFrame::new("search", &self.scroll)
             .child(self.tabs(window, cx))
             .child(results);
-        let list = self.found.get(&self.shown).and_then(|found| {
-            let listed = match self.tab {
-                Tab::Songs => &found.song_list,
-                Tab::Lyrics => &found.lyric_list,
-                Tab::Episodes => &found.episode_list,
-                Tab::All => return found.first_songs.clone(),
-                _ => return None,
+        let found = self.found.get(&self.shown);
+        if let Some(listing) = found.and_then(|found| found.listing(self.tab)) {
+            frame = match self.tab {
+                Tab::All => listing.over(frame, window, cx),
+                _ => listing.frame(frame, window, cx),
             };
-            listed.list.clone()
-        });
-        if let Some(list) = list {
-            if self.tab != Tab::All {
-                frame = frame.guide(list.read(cx).guide(cx));
-            }
-            for floating in SongList::above(&list, window, cx) {
-                frame = frame.above(floating);
-            }
         }
         ComponentUse::new(&META).tag(frame)
     }

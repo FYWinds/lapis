@@ -6,6 +6,7 @@ mod artwork;
 mod asked;
 mod baking;
 mod cards;
+mod charts;
 mod collection;
 mod comments;
 mod controls;

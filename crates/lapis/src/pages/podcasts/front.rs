@@ -22,7 +22,7 @@ use lapis_ui::{
     page_width, toast,
 };
 
-use super::super::home::below::{State, failed, part};
+use super::super::part::{Stand, failed};
 use super::parts;
 use crate::asked::{Answered, Asked};
 use crate::episodes::{self, Group};
@@ -402,25 +402,22 @@ impl FrontPage {
                 .map(|at| group.row(at, &calendar, window, cx).into_any_element());
             grid(rows.collect())
         });
-        let state = self.state(&updates, body, cx, |section| {
+        let has_more = body.is_some();
+        let loading = move |_: &mut Window, _: &mut App| {
+            let rows = (0..NEWS).map(|at| EpisodeRow::loading(at).into_any_element());
+            grid(rows.collect())
+        };
+        let title = "订阅的更新";
+        let section =
+            Self::stand(&updates, body, cx).draw("updates", title, title, loading, window, cx)?;
+        let section = if has_more {
             section.more("查看全部", |_, cx| {
                 navigator::go(Route::PodcastUpdates, cx)
             })
-        });
-        let section = part(
-            "updates",
-            "订阅的更新",
-            "订阅的更新",
-            state,
-            move |cx| updates.update(cx, |updates, cx| updates.again(cx)),
-            move |_, _| {
-                let rows = (0..NEWS).map(|at| EpisodeRow::loading(at).into_any_element());
-                grid(rows.collect())
-            },
-            window,
-            cx,
-        );
-        section.map(IntoElement::into_any_element)
+        } else {
+            section
+        };
+        Some(section.into_any_element())
     }
 
     fn suggestions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
@@ -441,28 +438,23 @@ impl FrontPage {
             let shelf = Shelf::new("suggested", count, build);
             div().opacity(shown).child(shelf).into_any_element()
         });
+        let has_more = body.is_some();
+        let loading = |_: &mut Window, _: &mut App| {
+            let build = |at, width, _: &mut Window, _: &mut App| {
+                Card::loading(CardShape::Square, width, at).into_any_element()
+            };
+            Shelf::new("suggested", 7, build).into_any_element()
+        };
+        let (id, title) = ("suggestions", "为你推荐");
+        let section =
+            Self::stand(&self.picks, body, cx).draw(id, title, "推荐", loading, window, cx)?;
+        if !has_more {
+            return Some(section);
+        }
         let page = cx.entity();
-        let state = self.state(&self.picks, body, cx, move |section| {
-            section.act(IconName::RefreshCw, "换一批", move |_, cx| {
-                page.update(cx, |page, cx| page.another_batch(cx));
-            })
-        });
-        let picks = self.picks.clone();
-        part(
-            "suggestions",
-            "推荐",
-            "为你推荐",
-            state,
-            move |cx| picks.update(cx, |picks, cx| picks.again(cx)),
-            |_, _| {
-                let build = |at, width, _: &mut Window, _: &mut App| {
-                    Card::loading(CardShape::Square, width, at).into_any_element()
-                };
-                Shelf::new("suggested", 7, build).into_any_element()
-            },
-            window,
-            cx,
-        )
+        Some(section.act(IconName::RefreshCw, "换一批", move |_, cx| {
+            page.update(cx, |page, cx| page.another_batch(cx));
+        }))
     }
 
     fn music(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
@@ -500,18 +492,10 @@ impl FrontPage {
                 }
             })
         });
-        let state = self.state(&self.music, body, cx, |section| section);
-        let music = self.music.clone();
-        part(
-            "music",
-            "聊音乐的节目",
-            "聊音乐的节目",
-            state,
-            move |cx| music.update(cx, |music, cx| music.again(cx)),
-            |_, _| shelf(4 * STACK, |at, _, _| EpisodeRow::loading(at)),
-            window,
-            cx,
-        )
+        let loading =
+            |_: &mut Window, _: &mut App| shelf(4 * STACK, |at, _, _| EpisodeRow::loading(at));
+        let title = "聊音乐的节目";
+        Self::stand(&self.music, body, cx).draw("music", title, title, loading, window, cx)
     }
 
     fn categories(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
@@ -535,24 +519,22 @@ impl FrontPage {
             let tiles = all.iter().filter_map(|category| tile(category, window, cx));
             grid(tiles.collect())
         });
-        let state = self.state(&self.categories, body, cx, |section| section);
-        let categories = self.categories.clone();
-        part(
+        let loading = move |_: &mut Window, cx: &mut App| {
+            let radius = cx.theme().radius_lg;
+            let tile = |_| {
+                Skeleton::new()
+                    .h(px(60.))
+                    .rounded(radius)
+                    .into_any_element()
+            };
+            grid((0..16).map(tile).collect())
+        };
+        let title = "分类";
+        Self::stand(&self.categories, body, cx).draw(
             "categories",
-            "分类",
-            "分类",
-            state,
-            move |cx| categories.update(cx, |categories, cx| categories.again(cx)),
-            move |_, cx| {
-                let radius = cx.theme().radius_lg;
-                let tile = |_| {
-                    Skeleton::new()
-                        .h(px(60.))
-                        .rounded(radius)
-                        .into_any_element()
-                };
-                grid((0..16).map(tile).collect())
-            },
+            title,
+            title,
+            loading,
             window,
             cx,
         )
@@ -674,25 +656,18 @@ impl FrontPage {
     }
 
     /// How a part is, with what there is to draw of it.
-    fn state<'a, T: Clone + Send + 'static>(
-        &self,
+    fn stand<T: Clone + Send + 'static>(
         asked: &Entity<Asked<T>>,
         body: Option<AnyElement>,
         cx: &App,
-        tools: impl FnOnce(Section) -> Section + 'a,
-    ) -> State<'a> {
-        let asked = asked.read(cx);
-        match (body, asked.value().is_some(), asked.load().error()) {
-            (Some(body), ..) => State::Ready {
-                body,
-                came: asked.came,
-                tools: Box::new(tools),
-            },
-            (None, true, _) => State::None,
+    ) -> Stand<Option<AnyElement>> {
+        match Stand::of(asked, cx) {
+            Stand::There(_, came) => Stand::There(body, came),
             // All of them say the same then; see `offline`.
-            (None, false, Some(_)) if services(cx).network.read(cx).is_offline() => State::None,
-            (None, false, Some(_)) => State::Failed,
-            (None, false, None) => State::Loading,
+            Stand::Failed(_) if services(cx).network.read(cx).is_offline() => {
+                Stand::There(None, None)
+            }
+            stand => stand.map(|_| None),
         }
     }
 
