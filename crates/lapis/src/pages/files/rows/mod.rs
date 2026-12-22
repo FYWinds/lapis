@@ -10,10 +10,11 @@ use gpui::{App, SharedString, Window};
 use lapis_files::LocalSong;
 use lapis_model::{Answer, Error};
 use lapis_player::queue::Source;
-use lapis_ui::format::{Calendar, thousands};
+use lapis_ui::format::Calendar;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, toast};
 
 use crate::song_list::Start;
+use crate::text::{common, files_rows as text};
 use crate::things::song_actions::{self, Pick};
 use crate::words;
 
@@ -36,7 +37,7 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
     let next = picks.to_vec();
     let menu = Menu::new()
         .item(
-            icon_item("播放", IconName::Play)
+            icon_item(common::play(), IconName::Play)
                 .disabled(is_blocked)
                 .on_select(move |_, cx| start(cx)),
         )
@@ -46,7 +47,7 @@ fn first_items(picks: &[Pick], source: Source, start: Start, cx: &App) -> Menu {
                 .on_select(move |_, cx| song_actions::play_next(&next, source.clone(), cx)),
         )
         .separator();
-    let menu = menu.item(song_actions::keep_item(picks, Some("没匹配上"), cx));
+    let menu = menu.item(song_actions::keep_item(picks, Some(text::unmatched()), cx));
     match picks {
         [one] if one.id().is_some() => song_actions::leads(menu, &one.song),
         _ => menu,
@@ -60,18 +61,12 @@ fn day(at: i64) -> SharedString {
 fn no_match(what: &'static str, song: Option<Arc<LocalSong>>, cx: &mut App) {
     let said = Toast::new(what).icon(IconName::Link);
     let said = match song {
-        Some(song) => said.action("匹配", move |_, cx| match_file(song.clone(), cx)),
+        Some(song) => said.action(text::match_song(), move |_, cx| {
+            match_file(song.clone(), cx);
+        }),
         None => said,
     };
     toast(cx, said);
-}
-
-/// What one did, with one or with several: `已移除《…》`.
-fn did(word: &str, title: Option<&str>, count: usize, noun: &str) -> String {
-    match title {
-        Some(title) if count == 1 => format!("{word}《{title}》"),
-        _ => format!("{word} {} {noun}", thousands(count)),
-    }
 }
 
 /// Those that something could not be done with, and why.
@@ -84,7 +79,8 @@ struct Off<T: 'static> {
     went: bool,
     /// What is said if none of them went.
     failed: &'static str,
-    unit: &'static str,
+    /// What is said of those whose files did not get into the recycle bin.
+    not_binned: fn(usize) -> String,
     back: fn(Vec<T>, &App) -> Answer<Failed<T>>,
 }
 
@@ -104,8 +100,7 @@ impl<T: Copy + PartialEq + Send> Off<T> {
                     Err(error) => return toast(cx, words::failed(self.failed, &error)),
                 };
                 if let Some((_, error)) = failed.first() {
-                    let (count, unit) = (failed.len(), self.unit);
-                    let said = format!("有 {count} {unit}没能放进回收站，还在列表里");
+                    let said = (self.not_binned)(failed.len());
                     toast(cx, words::failed(said, error));
                 }
                 let stays = |id: &T| failed.iter().any(|(it, _)| it == id);
@@ -117,7 +112,7 @@ impl<T: Copy + PartialEq + Send> Off<T> {
                 let undo = move |_: &mut Window, cx: &mut App| {
                     not_back((self.back)(gone.clone(), cx), self.went, cx);
                 };
-                toast(cx, said.action("撤销", undo));
+                toast(cx, said.action(common::undo(), undo));
             });
         })
         .detach();
@@ -131,11 +126,11 @@ pub fn not_back<T: Send + 'static>(answer: Answer<Failed<T>>, went: bool, cx: &m
         cx.update(|cx| match answer {
             Ok(failed) => {
                 if let Some((_, error)) = failed.first().filter(|_| went) {
-                    let said = format!("有 {} 个文件没能从回收站拿回来", failed.len());
+                    let said = text::not_restored(failed.len());
                     toast(cx, words::failed(said, error));
                 }
             }
-            Err(error) => toast(cx, words::failed("没能撤销", &error)),
+            Err(error) => toast(cx, words::failed(common::not_undone(), &error)),
         });
     })
     .detach();
@@ -147,7 +142,7 @@ fn bitrate(bits: u32) -> Option<String> {
 
 fn sealed_note(format: String, sealed: bool) -> String {
     if sealed {
-        format!("{format}，网易云加密的文件，别的播放器打不开")
+        text::info_sealed(format)
     } else {
         format
     }

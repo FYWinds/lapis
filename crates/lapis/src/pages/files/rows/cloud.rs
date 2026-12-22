@@ -13,6 +13,7 @@ use lapis_ui::{Badge, Cell, IconName, Menu, TrackColumn, TrackRow};
 use super::super::dialogs::{self, Facts};
 use super::{bitrate, day, first_items, icon_item, named, no_match};
 use crate::song_list::{Drawn, Kind, Start};
+use crate::text::{common, files_rows as text};
 use crate::things::song_actions::{self, Pick};
 
 /// Finds the file of a song that is in the drive.
@@ -47,17 +48,17 @@ fn cloud_facts(file: &CloudFile, cx: &mut App) {
     let online = if file.matched {
         named(&file.song.title, &file.song.artists)
     } else {
-        "没有匹配".to_owned()
+        text::info_online_none().to_owned()
     };
     let mut rows = vec![
-        ("名字", file.name.clone().into()),
-        ("位置", "云盘".into()),
-        ("格式", format.into()),
-        ("大小", size(file.size).into()),
-        ("时长", clock(file.song.duration).into()),
+        (common::name(), file.name.clone().into()),
+        (common::place(), common::cloud().into()),
+        (common::format(), format.into()),
+        (common::size(), size(file.size).into()),
+        (common::length(), clock(file.song.duration).into()),
     ];
-    rows.extend(file.added_at.map(|at| ("上传时间", day(at))));
-    rows.push(("线上的歌", online.into()));
+    rows.extend(file.added_at.map(|at| (text::info_uploaded(), day(at))));
+    rows.push((text::info_online(), online.into()));
     dialogs::tell(Facts { rows, path: None }, cx);
 }
 
@@ -79,19 +80,16 @@ impl Kind for CloudKind {
         let row = if self.unmatched {
             row
         } else {
-            row.mark(
-                Badge::new("没匹配上"),
-                Some("服务器没有找到它是线上的哪首歌"),
-            )
+            row.mark(Badge::new(text::unmatched()), Some(text::unmatched_tip()))
         };
         row.note(file.name.clone())
             .cell(TrackColumn::Album, "")
             .act(
                 "keep",
                 IconName::ListPlus,
-                "收藏到歌单",
+                common::save_to_playlist(),
                 None,
-                |_, _, cx| no_match("这个文件还没匹配上，不能收藏到歌单", None, cx),
+                |_, _, cx| no_match(text::keep_unmatched(), None, cx),
             )
     }
 
@@ -100,17 +98,17 @@ impl Kind for CloudKind {
         let files: Vec<Arc<CloudFile>> = files.collect();
         let menu = first_items(&picks, self.source.clone(), start, cx).separator();
         let items = files.clone();
-        let menu = menu.item(
-            icon_item("下载", IconName::Download).on_select(move |_, cx| {
+        let menu = menu.item(icon_item(common::download(), IconName::Download).on_select(
+            move |_, cx| {
                 download_cloud(&items, cx);
-            }),
-        );
+            },
+        ));
         let [file] = &*files else {
             return menu;
         };
         let file = file.clone();
         menu.item(
-            icon_item("文件信息", IconName::FileText)
+            icon_item(common::file_info(), IconName::FileText)
                 .on_select(move |_, cx| cloud_facts(&file, cx)),
         )
     }

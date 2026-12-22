@@ -9,9 +9,25 @@ use lapis_files::{Failure, Progress, UploadFailureKind, UploadId, UploadsState};
 use lapis_ui::IconName;
 
 use super::super::name_of;
-use super::{Act, Carrier, Fix, Line, LineState, Stuck};
+use super::{Act, Carrier, Fix, Line, LineState, Stuck, Words};
 use crate::login;
 use crate::services::services;
+use crate::text::{common, files_transfers as text};
+
+const FILES: Words = Words {
+    running: text::running_files,
+    not_done: text::not_done_files,
+    paused: text::paused_upload,
+    waiting: text::waiting_files,
+    more_waiting: text::more_waiting_files,
+    failed: text::failed_files,
+    show_rest: text::show_rest_files,
+    first: text::first_upload,
+    dropped: text::dropped_files,
+    cancel_all: text::cancel_all_upload,
+    cancelled: text::cancelled_upload,
+    all_cancelled: text::cancelled_files,
+};
 
 /// Shows the largest files of the drive.
 pub struct UploadCarrier {
@@ -25,24 +41,22 @@ pub fn uploads(cx: &App) -> Option<Arc<UploadsState>> {
 fn upload_trouble(failure: &Failure<UploadFailureKind>, path: &Path) -> SharedString {
     let notice = failure.notice.clone().map(SharedString::from);
     match failure.kind {
-        UploadFailureKind::Network => "网络断开了".into(),
-        UploadFailureKind::Service => notice.unwrap_or_else(|| "服务器没有收下，等会儿再试".into()),
-        UploadFailureKind::SignedOut => "登录后才能上传".into(),
-        UploadFailureKind::Verification => {
-            notice.unwrap_or_else(|| "网易云要先确认是你本人，用官方客户端登录一次再试".into())
-        }
+        UploadFailureKind::Network => common::network_lost().into(),
+        UploadFailureKind::Service => notice.unwrap_or_else(|| text::not_taken().into()),
+        UploadFailureKind::SignedOut => text::signed_out_upload().into(),
+        UploadFailureKind::Verification => notice.unwrap_or_else(|| text::verification().into()),
         UploadFailureKind::NotSupported => {
             let kind = path.extension().unwrap_or_default().to_string_lossy();
             match kind.is_empty() {
-                true => "不支持这种文件".into(),
-                false => format!("不支持 {}", kind.to_uppercase()).into(),
+                true => text::unsupported_unnamed().into(),
+                false => text::unsupported(kind.to_uppercase()).into(),
             }
         }
-        UploadFailureKind::TooLarge => "文件太大，云盘不收".into(),
-        UploadFailureKind::DriveFull => "云盘空间不够".into(),
-        UploadFailureKind::Refused => notice.unwrap_or_else(|| "云盘不收这个文件".into()),
-        UploadFailureKind::NoFile => "文件不见了".into(),
-        UploadFailureKind::Disk => "这个文件读不出来".into(),
+        UploadFailureKind::TooLarge => text::too_large().into(),
+        UploadFailureKind::DriveFull => text::drive_full().into(),
+        UploadFailureKind::Refused => notice.unwrap_or_else(|| text::refused().into()),
+        UploadFailureKind::NoFile => common::file_gone().into(),
+        UploadFailureKind::Disk => text::unreadable().into(),
     }
 }
 
@@ -53,8 +67,8 @@ impl UploadCarrier {
 }
 
 impl Carrier for UploadCarrier {
-    fn words(&self, _: &App) -> (&'static str, &'static str, IconName) {
-        ("上传", "个", IconName::Upload)
+    fn words(&self, _: &App) -> (&'static Words, IconName) {
+        (&FILES, IconName::Upload)
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
@@ -71,7 +85,7 @@ impl Carrier for UploadCarrier {
                 why: upload_trouble(failure, &job.path),
                 can_retry: failure.kind.can_retry(),
                 fix: (failure.kind == UploadFailureKind::DriveFull).then(|| Fix {
-                    label: "腾出空间",
+                    label: text::make_room(),
                     run: self.make_room.clone(),
                 }),
             }),
@@ -87,38 +101,34 @@ impl Carrier for UploadCarrier {
         }
         let stopped = state.stopped.as_ref();
         let (icon, title, fix) = match stopped.map(|failure| failure.kind) {
-            _ if services(cx).network.read(cx).is_offline() || state.held => (
-                IconName::WifiOff,
-                "网络断开了，连上以后自动继续".into(),
-                None,
-            ),
+            _ if services(cx).network.read(cx).is_offline() || state.held => {
+                (IconName::WifiOff, text::stuck_offline().into(), None)
+            }
             None => return None,
-            Some(UploadFailureKind::Network) => (
-                IconName::WifiOff,
-                "网络断开了，连上以后自动继续".into(),
-                None,
-            ),
+            Some(UploadFailureKind::Network) => {
+                (IconName::WifiOff, text::stuck_offline().into(), None)
+            }
             Some(UploadFailureKind::DriveFull) => (
                 IconName::Cloud,
-                "云盘满了，上传先停下".into(),
+                text::drive_full_stuck().into(),
                 Some(Fix {
-                    label: "从大到小看",
+                    label: text::largest_first(),
                     run: self.make_room.clone(),
                 }),
             ),
             Some(UploadFailureKind::SignedOut) => (
                 IconName::CircleUser,
-                "登录后继续上传".into(),
-                Some(Fix::new("登录", login::open)),
+                text::stuck_signed_out_upload().into(),
+                Some(Fix::new(common::sign_in(), login::open)),
             ),
             Some(UploadFailureKind::Verification) => (
                 IconName::Lock,
-                "网易云要先确认是你本人，上传先停下".into(),
-                Some(Fix::new("再试一次", |cx| {
+                text::verification_stuck().into(),
+                Some(Fix::new(common::try_again(), |cx| {
                     Self::with(cx, lapis_files::Uploads::resume_all);
                 })),
             ),
-            Some(_) => (IconName::TriangleAlert, "上传先停下了".into(), None),
+            Some(_) => (IconName::TriangleAlert, text::stuck_upload().into(), None),
         };
         Some(Stuck { icon, title, fix })
     }

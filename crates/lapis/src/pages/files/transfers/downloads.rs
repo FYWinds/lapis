@@ -11,11 +11,39 @@ use lapis_ui::{IconName, Toast, ToastTone, toast};
 
 use super::super::shelf::guess_size;
 use super::super::{disk_of, download_folder};
-use super::{Carrier, Fix, Line, LineState, Stuck};
+use super::{Carrier, Fix, Line, LineState, Stuck, Words};
 use crate::data::artwork;
 use crate::login;
 use crate::services::services;
+use crate::text::{common, files_transfers as text};
 use crate::things::song_marks::names;
+
+const SONGS: Words = Words {
+    running: text::running_songs,
+    not_done: text::not_done_songs,
+    paused: text::paused_download,
+    waiting: text::waiting_songs,
+    more_waiting: text::more_waiting_songs,
+    failed: text::failed_songs,
+    show_rest: text::show_rest_songs,
+    first: text::first_download,
+    dropped: text::dropped_songs,
+    cancel_all: text::cancel_all_download,
+    cancelled: text::cancelled_download,
+    all_cancelled: text::cancelled_songs,
+};
+
+const EPISODES: Words = Words {
+    running: text::running_episodes,
+    not_done: text::not_done_episodes,
+    waiting: text::waiting_episodes,
+    more_waiting: text::more_waiting_episodes,
+    failed: text::failed_episodes,
+    show_rest: text::show_rest_episodes,
+    dropped: text::dropped_episodes,
+    all_cancelled: text::cancelled_episodes,
+    ..SONGS
+};
 
 pub struct DownloadCarrier;
 
@@ -24,7 +52,7 @@ pub fn choose_folder(cx: &mut App) {
     let chosen = download_folder::choose(cx);
     cx.spawn(async move |cx| {
         if let Err(why) = chosen.await {
-            let failed = Toast::new("不能下载到这里").description(why);
+            let failed = Toast::new(text::bad_folder()).description(why);
             cx.update(|cx| toast(cx, failed.tone(ToastTone::Error)));
         }
     })
@@ -35,21 +63,21 @@ pub fn choose_folder(cx: &mut App) {
 pub fn download_trouble(failure: &Failure, item: &Item, folder: &Path) -> SharedString {
     let notice = failure.notice.clone().map(SharedString::from);
     match failure.kind {
-        FailureKind::Network => "网络断开了".into(),
-        FailureKind::Service => notice.unwrap_or_else(|| "服务器没有给出文件".into()),
-        FailureKind::SignedOut => "登录后才能下载".into(),
+        FailureKind::Network => common::network_lost().into(),
+        FailureKind::Service => notice.unwrap_or_else(|| text::no_file().into()),
+        FailureKind::SignedOut => text::signed_out_download().into(),
         FailureKind::NotOffered => match item {
-            Item::Song(_) => "这首歌不提供下载".into(),
-            Item::Cloud(_) => "云盘里没有这个文件了".into(),
-            Item::Episode(_) => "这一期不提供下载".into(),
+            Item::Song(_) => text::not_offered_song().into(),
+            Item::Cloud(_) => text::not_offered_cloud().into(),
+            Item::Episode(_) => text::not_offered_episode().into(),
         },
-        FailureKind::Limit => "这个月的下载次数用完了".into(),
-        FailureKind::Damaged => "收到的文件不完整".into(),
-        FailureKind::DiskFull => format!("{}空间不够", disk_of(folder)).into(),
-        FailureKind::NoPermission => "没有权限写入下载文件夹".into(),
-        FailureKind::NoFolder => "下载文件夹不见了".into(),
-        FailureKind::InUse => "文件正被别的程序占用".into(),
-        FailureKind::Disk => format!("{}写不进去", disk_of(folder)).into(),
+        FailureKind::Limit => text::limit().into(),
+        FailureKind::Damaged => text::incomplete().into(),
+        FailureKind::DiskFull => text::disk_full(disk_of(folder)).into(),
+        FailureKind::NoPermission => text::no_permission().into(),
+        FailureKind::NoFolder => text::no_folder().into(),
+        FailureKind::InUse => text::in_use().into(),
+        FailureKind::Disk => text::disk_failed(disk_of(folder)).into(),
     }
 }
 
@@ -71,48 +99,40 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
     if !state.jobs.iter().any(waits) && !stopped.is_some_and(has_failed) {
         return None;
     }
-    let choose = || Some(Fix::new("换个文件夹", choose_folder));
+    let choose = || Some(Fix::new(text::other_folder(), choose_folder));
     let folder = &state.folder;
     let (icon, title, fix) = match stopped {
-        _ if services(cx).network.read(cx).is_offline() || state.held => (
-            IconName::WifiOff,
-            "网络断开了，连上以后自动继续".into(),
-            None,
-        ),
-        Some(FailureKind::Network) => (
-            IconName::WifiOff,
-            "网络断开了，连上以后自动继续".into(),
-            None,
-        ),
+        _ if services(cx).network.read(cx).is_offline() || state.held => {
+            (IconName::WifiOff, text::stuck_offline().into(), None)
+        }
+        Some(FailureKind::Network) => (IconName::WifiOff, text::stuck_offline().into(), None),
         Some(FailureKind::SignedOut) => (
             IconName::CircleUser,
-            "登录后继续下载".into(),
-            Some(Fix::new("登录", login::open)),
+            text::stuck_signed_out_download().into(),
+            Some(Fix::new(common::sign_in(), login::open)),
         ),
         Some(FailureKind::Limit) => (
             IconName::TriangleAlert,
-            "这个月的下载次数用完了，下载先停下".into(),
-            Some(Fix::new("再试一次", |cx| {
+            text::limit_stuck().into(),
+            Some(Fix::new(common::try_again(), |cx| {
                 services(cx).engine.downloads().retry_all();
                 services(cx).engine.downloads().resume_all();
             })),
         ),
         Some(FailureKind::DiskFull) => (
             IconName::TriangleAlert,
-            format!("{}快满了，下载先停下", disk_of(folder)).into(),
+            text::disk_full_stuck(disk_of(folder)).into(),
             choose(),
         ),
-        Some(FailureKind::NoPermission) => (
-            IconName::Lock,
-            "没有权限写入下载文件夹，下载先停下".into(),
-            choose(),
-        ),
+        Some(FailureKind::NoPermission) => {
+            (IconName::Lock, text::no_permission_stuck().into(), choose())
+        }
         Some(FailureKind::NoFolder) => (
             IconName::FolderSearch,
-            "下载文件夹不见了，下载先停下".into(),
+            text::no_folder_stuck().into(),
             choose(),
         ),
-        Some(_) => (IconName::TriangleAlert, "下载先停下了".into(), None),
+        Some(_) => (IconName::TriangleAlert, text::stuck_download().into(), None),
         None => return None,
     };
     Some(Stuck { icon, title, fix })
@@ -123,12 +143,12 @@ fn picture(song: &Song) -> (Artwork, u64) {
 }
 
 impl Carrier for DownloadCarrier {
-    fn words(&self, cx: &App) -> (&'static str, &'static str, IconName) {
+    fn words(&self, cx: &App) -> (&'static Words, IconName) {
         let state = services(cx).engine.downloads().state();
         let is_episode = |job: &Arc<lapis_files::Job>| matches!(*job.item, Item::Episode(_));
         let has_songs = state.jobs.iter().any(|job| !is_episode(job));
-        let unit = if has_songs { "首" } else { "期" };
-        ("下载", unit, IconName::Download)
+        let words = if has_songs { &SONGS } else { &EPISODES };
+        (words, IconName::Download)
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
@@ -161,7 +181,7 @@ impl Carrier for DownloadCarrier {
                     can_retry: failure.kind.can_retry(),
                     // The heading has the same button.
                     fix: (is_about_folder(failure.kind) && !is_stuck)
-                        .then(|| Fix::new("换个文件夹", choose_folder)),
+                        .then(|| Fix::new(text::other_folder(), choose_folder)),
                 }),
             }
         };
