@@ -314,6 +314,26 @@ impl Group {
         play(&self.episodes, at, self.source.clone(), cx);
     }
 
+    /// The same, or pauses it.
+    pub fn toggle(&self, at: usize, cx: &mut App) {
+        if is_playing(self.episodes[at].id, cx).is_some() {
+            services(cx).playback.read(cx).toggle(cx);
+        } else {
+            self.play(at, cx);
+        }
+    }
+
+    pub fn menu(&self, at: usize, cx: &mut App) -> Menu {
+        let group = self.clone();
+        let start: Start = Rc::new(move |cx| group.play(at, cx));
+        menu(
+            vec![self.episodes[at].clone()],
+            self.source.clone(),
+            start,
+            cx,
+        )
+    }
+
     /// From a moment of one of them on, whatever plays now.
     pub fn play_from(&self, at: usize, moment: Duration, cx: &mut App) {
         let episode = &self.episodes[at];
@@ -359,7 +379,7 @@ impl Group {
         let id = episode.id;
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want([id], cx));
-        let (play, for_menu, for_page) = (self.clone(), self.clone(), episode.clone());
+        let (play, group, for_page) = (self.clone(), self.clone(), episode.clone());
         let why = blocked(&episode, cx);
         EpisodeRow::new(("episode", id.0), episode.title.clone())
             .mark(why.and_then(|_| badge(&episode)))
@@ -368,12 +388,17 @@ impl Group {
             .playing(is_playing(id, cx))
             .on_open(move |_, _, cx| open(&for_page, cx))
             .on_play(move |_, _, cx| play.play(at, cx))
-            .menu(move |_, cx| {
-                let group = for_menu.clone();
-                let start: Start = Rc::new(move |cx| group.play(at, cx));
-                menu(vec![episode.clone()], for_menu.source.clone(), start, cx)
-            })
+            .menu(move |_, cx| group.menu(at, cx))
     }
+}
+
+/// Whose it is and how long it takes, as far as that is known.
+pub fn of_podcast(episode: &Episode) -> String {
+    let podcast = &episode.podcast.title;
+    if episode.duration.is_zero() {
+        return podcast.to_string();
+    }
+    format!("{podcast} · {}", length(episode.duration))
 }
 
 /// The name of its podcast, which leads there.

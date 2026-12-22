@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use lapis_model::{
-    AlbumId, ArtistId, Artwork, Discovery, DislikeAbout, DislikeReason, ErrorKind, FeatureTarget,
-    HomeContent, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistKind, SongId, Tag,
+    AlbumId, ArtistId, Artwork, Discovery, DislikeAbout, DislikeReason, EpisodeId, ErrorKind,
+    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistKind,
+    PodcastId, PodcastRef, SongId, Tag,
 };
 use serde_json::{Value, json};
 
@@ -231,18 +232,34 @@ fn today_puts_known_things_in_front() {
 }
 
 #[test]
-fn recommended_podcasts_are_a_section() {
+fn picked_episodes_are_not_taken_for_podcasts() {
     let bench = Bench::new();
     let path = "/api/pc/voicelist/rcmd/list";
     let answer = json!({"code": 200, "data": {"title": "For you", "recommendVoiceVOS": [
-        {"id": 4, "name": "Show"}, {"name": "Lost"}, {"id": 5, "name": null},
+        {"id": 41, "name": "Talk", "picUrl": "t", "radioId": 4, "radioName": "Show", "djProgram": {
+            "id": 41, "name": "Talk", "coverUrl": "t", "mainTrackId": 9, "duration": 5000,
+            "listenerCount": 8, "serialNum": 1700000000123_u64, "songs": null,
+            "radio": {"id": 4, "name": "Show", "picUrl": "s", "dj": null}}},
+        {"id": 42, "name": "Lost", "radioId": 4, "djProgram": null},
     ]}});
     bench.service.say(path, Say::json(answer));
-    let section = block_on(bench.api.home_section(HomeKind::Podcasts)).expect("an answer");
-    let HomeContent::Podcasts(podcasts) = section.expect("a section").content else {
-        panic!("not podcasts");
+    let section = block_on(bench.api.home_section(HomeKind::EpisodePicks)).expect("an answer");
+    let section = section.expect("a section");
+    assert_eq!(&*section.title, "For you");
+    let HomeContent::Episodes(episodes) = section.content else {
+        panic!("not episodes");
     };
-    assert_eq!(podcasts.len(), 1);
+    let [episode] = &episodes[..] else {
+        panic!("{} episodes", episodes.len());
+    };
+    assert_eq!((episode.id, &*episode.title), (EpisodeId(41), "Talk"));
+    assert_eq!((episode.number, episode.play_count), (None, 8));
+    let podcast = PodcastRef {
+        id: PodcastId(4),
+        title: "Show".into(),
+        artwork: Artwork::Remote("s".into()),
+    };
+    assert_eq!(episode.podcast, podcast);
     let seen = bench.service.seen();
     assert_eq!(
         seen.last().expect("a request").business(),
@@ -252,7 +269,7 @@ fn recommended_podcasts_are_a_section() {
     let none = json!({"code": 200, "data": {"recommendVoiceVOS": null}});
     bench.service.say(path, Say::json(none));
     assert_eq!(
-        block_on(bench.api.home_section(HomeKind::Podcasts)),
+        block_on(bench.api.home_section(HomeKind::EpisodePicks)),
         Ok(None)
     );
 }

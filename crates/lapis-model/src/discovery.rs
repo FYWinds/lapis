@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, DislikeReason, Episode, PlaylistId,
-    PlaylistSummary, PodcastSummary, Song, SongId,
+    PlaylistSummary, Song, SongId,
 };
 
 /// What the service suggests.
@@ -70,7 +70,8 @@ pub enum HomeKind {
     NewReleases,
     /// Episodes about music, with the songs in them.
     MusicEpisodes,
-    Podcasts,
+    /// Episodes the account might like, of all kinds of podcasts.
+    EpisodePicks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +92,6 @@ pub enum HomeContent {
         albums: Vec<AlbumSummary>,
     },
     Episodes(Vec<Episode>),
-    Podcasts(Vec<PodcastSummary>),
 }
 
 /// A playlist where there is room for its picture and name only.

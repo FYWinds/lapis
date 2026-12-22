@@ -4,16 +4,17 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, Context, SharedString};
+use gpui::{App, Context, Entity, SharedString};
 use lapis_model::{
-    ArtistRef, Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastId, PodcastSummary,
-    Scene, Song, Track,
+    ArtistRef, Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song,
+    Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
 use lapis_ui::{LinkText, Move};
 
-use super::data::HomeData;
+use super::data::{HomeData, ranked};
+use crate::asked::Asked;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
@@ -105,6 +106,8 @@ pub struct Item {
     pub thing: Option<Thing>,
     /// What it is about is not known yet, so it has no colours either.
     pub is_coming: bool,
+    /// Its lines are.
+    pub waits: bool,
 }
 
 fn facts(parts: impl IntoIterator<Item = String>) -> LinkText {
@@ -126,6 +129,11 @@ fn song_line(song: &Song) -> Line {
         end: End::Text(clock(song.duration).into()),
         blocked,
     }
+}
+
+fn is_coming<T: Clone + Send + 'static>(asked: &Entity<Asked<T>>, cx: &App) -> bool {
+    let load = asked.read(cx).load();
+    load.value().is_none() && load.error().is_none()
 }
 
 fn total<'a>(songs: impl IntoIterator<Item = &'a Song>) -> String {
@@ -209,6 +217,7 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
             summary: things::Summary::Unknown,
         }),
         is_coming: false,
+        waits: false,
     })
 }
 
@@ -249,6 +258,7 @@ fn roam(cx: &App) -> Item {
         play: Play::Roam,
         thing: None,
         is_coming,
+        waits: false,
     }
 }
 
@@ -256,6 +266,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     data.section(HomeKind::NewReleases, cx);
     let album = data.releases(cx).1.into_iter().next()?;
     let whole = near.then(|| data.album(album.id, cx));
+    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let mut kind = "新专辑".to_owned();
     let mut about = artists(LinkText::new("about"), &album.artists);
@@ -299,6 +310,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
         is_coming: false,
+        waits,
     })
 }
 
@@ -329,6 +341,7 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         return None;
     };
     let whole = near.then(|| data.playlist(id, cx));
+    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
@@ -360,15 +373,16 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
         is_coming: false,
+        waits,
     })
 }
 
 fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
     data.charts(cx);
-    let groups = data.groups(cx);
-    let chart = groups.iter().flat_map(|group| &group.charts).next()?;
-    let thing = Thing::from(chart);
+    let chart = data.ordered_charts(cx).into_iter().next()?;
+    let thing = Thing::from(&chart);
     let whole = near.then(|| data.playlist(chart.id, cx));
+    let waits = whole.as_ref().is_some_and(|whole| is_coming(whole, cx));
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let mut about = LinkText::new("about");
     let mut lines = Vec::new();
@@ -378,10 +392,10 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
             thousands(whole.entries.len()),
             Calendar::now().ago(whole.updated_at),
         ));
-        let ranks = (1..).zip(&*whole.entries);
-        lines = (whole.songs.iter().zip(ranks).take(12))
-            .map(|(song, (rank, entry))| Line {
-                end: End::Moved(crate::song_rows::moved(rank, entry.last_rank)),
+        lines = ranked(whole)
+            .take(12)
+            .map(|(rank, last, song)| Line {
+                end: End::Moved(crate::song_rows::moved(rank, last)),
                 ..song_line(song)
             })
             .collect();
@@ -401,85 +415,51 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
         is_coming: false,
+        waits,
     })
 }
 
-/// The episode that was left in the middle last, or the latest one of the
-/// first podcast that is suggested; with the ones that come after it.
+/// The episode that was left in the middle last, or the first one that is
+/// suggested; with the ones that come after it.
 fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
-    data.section(HomeKind::Podcasts, cx);
+    data.section(HomeKind::EpisodePicks, cx);
     let unfinished = data.unfinished.as_ref()?;
     let left = unfinished.iter().find_map(|it| {
         let episode = it.episode.clone()?;
         let part = it.progress.position.as_secs_f32() / it.progress.duration.as_secs_f32().max(1.);
         Some((episode, part))
     });
-    let podcasts = data.podcasts(cx);
-    let id: PodcastId = match &left {
-        Some((episode, _)) => episode.podcast.id,
-        None => podcasts.first()?.id,
+    let (episode, heard) = match left {
+        Some((episode, part)) => (episode, Some(part)),
+        None => (data.picks(cx).into_iter().next()?, None),
     };
+    let of = episode.podcast.clone();
+    let id = of.id;
     let all = near.then(|| data.episodes(id, cx));
+    let waits = all.as_ref().is_some_and(|all| is_coming(all, cx));
     let all = all.and_then(|all| all.read(cx).value().cloned());
     let all = all.map(|page| page.items).unwrap_or_default();
-    let (episode, heard) = match &left {
-        Some((episode, part)) => (Some(episode.clone()), Some(*part)),
-        None => (all.first().cloned(), None),
-    };
-    // One that was left is hardly among the suggested ones, but may well be
-    // subscribed to.
-    let collection = services(cx).collection.clone();
-    if left.is_some() && near && account::is_signed_in(cx) {
+    // An episode does not say all there is to know for subscribing.
+    let podcast = near.then(|| data.podcast(id, cx));
+    let summary = podcast.and_then(|it| Some(it.read(cx).value()?.summary.clone()));
+    if near && account::is_signed_in(cx) {
+        let collection = services(cx).collection.clone();
         collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
     }
-    let kept = collection
-        .read(cx)
-        .shelf::<PodcastSummary>()
-        .items()
-        .value();
-    let mut known = podcasts.iter().chain(kept.into_iter().flatten());
-    let summary = known.find(|podcast| podcast.id == id).cloned();
-    let summary = summary.as_ref();
-    let title = match (&episode, summary) {
-        (Some(episode), _) => episode.podcast.title.clone(),
-        (None, Some(podcast)) => podcast.title.clone(),
-        (None, None) => return None,
-    };
-    let mut thing = summary.map_or_else(
-        || Thing {
-            kind: Kind::Podcast(id),
-            title: title.clone(),
-            artwork: Artwork::None,
-            summary: things::Summary::Unknown,
+    let thing = Thing {
+        kind: Kind::Podcast(id),
+        title: of.title.clone(),
+        artwork: match of.artwork {
+            Artwork::None => episode.artwork.clone(),
+            artwork => artwork,
         },
-        Thing::from,
-    );
-    if thing.artwork == Artwork::None
-        && let Some(episode) = &episode
-    {
-        thing.artwork = episode.artwork.clone();
-    }
-    let about = LinkText::new("about").link(title.clone(), move |_, cx| {
+        summary: summary.map_or(things::Summary::Unknown, |summary| {
+            things::Summary::Podcast(Arc::new(summary))
+        }),
+    };
+    let about = LinkText::new("about").link(of.title, move |_, cx| {
         navigator::go(Route::Podcast(id), cx);
     });
-    let Some(episode) = episode else {
-        return Some(Item {
-            slot: Slot::Podcast,
-            kind: "播客".into(),
-            title: title.into(),
-            about,
-            artwork: thing.artwork.clone(),
-            seed: id.0,
-            lines: Rc::new([]),
-            now: None,
-            label: "播放",
-            more: "查看播客".into(),
-            route: Route::Podcast(id),
-            play: Play::Thing(thing.clone()),
-            thing: Some(thing),
-            is_coming: false,
-        });
-    };
     let at = all.iter().position(|other| other.id == episode.id);
     let rest = at.map_or(&all[..], |at| &all[at + 1..]);
     let calendar = Calendar::now();
@@ -495,7 +475,10 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         podcast: Some(id),
         ..Candidate::from(Track::Episode(episode.id))
     });
-    let mut about = about.text(format!(" · {}", length(episode.duration)));
+    let mut about = about;
+    if !episode.duration.is_zero() {
+        about = about.text(format!(" · {}", length(episode.duration)));
+    }
     if let Some(part) = heard {
         about = about.text(format!(" · 听到 {}%", (part * 100.).round()));
     }
@@ -521,6 +504,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         play: Play::Episodes(queue.collect(), thing.source()),
         thing: Some(thing),
         is_coming: false,
+        waits,
     })
 }
 
@@ -567,6 +551,7 @@ fn downloads(cx: &App) -> Option<Item> {
         play: Play::Group(Group::new(songs, source)),
         thing: None,
         is_coming: false,
+        waits: false,
     })
 }
 
@@ -605,6 +590,7 @@ fn local(cx: &App) -> Option<Item> {
         play: Play::Group(group),
         thing: None,
         is_coming: false,
+        waits: false,
     })
 }
 

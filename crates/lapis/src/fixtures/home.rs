@@ -156,7 +156,9 @@ pub fn charts() -> Vec<ChartGroup> {
     let mut groups: Vec<ChartGroup> = Vec::new();
     for (number, (title, schedule, group)) in NAMES.iter().enumerate() {
         let number = number as u64;
-        let top = places(number).take(if number < 4 { 3 } else { 0 });
+        // Of most the service does not tell the first places, whatever group they
+        // are in.
+        let top = places(number).take(if matches!(number, 1 | 3) { 3 } else { 0 });
         let top = top.enumerate().map(|(index, song)| {
             let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
             ChartEntry {
@@ -382,9 +384,9 @@ pub fn section(kind: HomeKind) -> HomeSection {
             "音乐播客".into(),
             HomeContent::Episodes(podcasts::about_music(now())),
         ),
-        HomeKind::Podcasts => {
-            let podcasts = podcasts::recommended(batch, now());
-            ("播客".into(), HomeContent::Podcasts(podcasts))
+        HomeKind::EpisodePicks => {
+            let episodes = podcasts::recommended(batch, now());
+            ("播客".into(), HomeContent::Episodes(episodes))
         }
     };
     HomeSection {

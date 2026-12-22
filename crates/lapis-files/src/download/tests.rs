@@ -875,6 +875,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
         podcast: PodcastRef {
             id: PodcastId(6),
             title: "播客".into(),
+            artwork: lapis_model::Artwork::None,
         },
         host: Some(host),
         play_count: 9,

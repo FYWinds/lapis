@@ -44,6 +44,8 @@ pub struct Choice {
     play: Play,
     /// The first songs of it, or all of them.
     songs: Vec<Arc<Song>>,
+    /// They are still to come.
+    waits: bool,
     facts: SharedString,
 }
 
@@ -151,6 +153,10 @@ fn of_playlist(
 ) -> Choice {
     let is_chart = matches!(things::playlist_route(id, cx), Route::Chart(_));
     let whole = near.then(|| data.update(cx, |data, cx| data.playlist(id, cx)));
+    let waits = whole.as_ref().is_some_and(|whole| {
+        let load = whole.read(cx).load();
+        load.value().is_none() && load.error().is_none()
+    });
     let whole = whole.and_then(|whole| whole.read(cx).value().cloned());
     let kind = if is_chart {
         Kind::Chart(id)
@@ -191,6 +197,7 @@ fn of_playlist(
         route: kind.route(),
         play: Play::Thing(thing),
         songs,
+        waits,
         facts: facts.into(),
     }
 }
@@ -211,6 +218,7 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
             route: Route::Downloads,
             play: Play::Group(Group::new(songs.clone(), item::downloads_source())),
             songs,
+            waits: false,
             facts: facts.into(),
         }]);
     }
@@ -265,8 +273,7 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
         });
         return Choices::There(all.collect());
     }
-    let groups = data.read(cx).groups(cx);
-    let Some(chart) = groups.iter().flat_map(|group| &group.charts).next() else {
+    let Some(chart) = data.read(cx).ordered_charts(cx).into_iter().next() else {
         let load = charts.read(cx).load();
         return if load.value().is_some() || load.error().is_some() {
             Choices::Failed
@@ -596,6 +603,18 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> Div {
         let (side, step) = (sizes.side.floor(), sizes.step);
+        if self.pile.cards.is_empty() {
+            return match &choice.play {
+                _ if choice.waits => waiting_pile(sizes, cx),
+                // Its songs cannot be had, but it plays.
+                Play::Thing(thing) => {
+                    let cover = artwork::cover(&thing.artwork, 0, px(side), window, cx);
+                    let cover = Cover::new(cover, px(side)).radius(cx.theme().radius_lg);
+                    div().flex_none().w(px(side + 3. * step)).child(cover)
+                }
+                _ => div(),
+            };
+        }
         let mut moving = false;
         let mut cards = Vec::new();
         // The ones behind are drawn first, and the one that goes last.
@@ -787,6 +806,12 @@ fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {
                 .child(button(92.))
                 .child(button(88.)),
         );
+    body.child(words)
+        .child(waiting_pile(sizes, cx))
+        .into_any_element()
+}
+
+fn waiting_pile(sizes: &Sizes, cx: &App) -> Div {
     let side = px(sizes.side.floor());
     let radius = cx.theme().radius_lg;
     let covers = (0..PILE).rev().map(|at| {
@@ -803,11 +828,10 @@ fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {
                 .translate(point(px(at * sizes.step), px(0.))),
         ))
     });
-    let pile = div()
+    div()
         .relative()
         .flex_none()
         .w(side + px(3. * sizes.step))
         .h(side)
-        .children(covers);
-    body.child(words).child(pile).into_any_element()
+        .children(covers)
 }

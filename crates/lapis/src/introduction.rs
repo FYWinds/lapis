@@ -488,6 +488,7 @@ mod tests {
             podcast: PodcastRef {
                 id: PodcastId(1),
                 title: "".into(),
+                artwork: Artwork::None,
             },
             host: None,
             play_count: 0,
