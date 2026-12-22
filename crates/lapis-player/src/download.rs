@@ -193,6 +193,12 @@ impl Download {
         self.data.write_at(at, bytes)?;
         let mut state = self.state();
         state.insert(at..at + bytes.len() as u64);
+        // The reader may take its time to come back. Until then it must not
+        // look as if it waited behind the transfer, which would end it.
+        let reading = state.reading;
+        if state.have.iter().any(|there| there.contains(&reading)) {
+            state.waiting = false;
+        }
         state.wake();
         Ok(())
     }
@@ -386,4 +392,33 @@ async fn unless<T>(stop: impl Future<Output = ()>, work: impl Future<Output = T>
 
 pub(crate) fn storage(error: &io::Error) -> Error {
     Error::new(ErrorKind::Storage, error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_reader_does_not_end_the_transfer_that_feeds_it() {
+        let download = Download::new(1 << 20, Data::memory(1 << 20));
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut buf = [0; 100];
+        assert!(download.poll_read_at(&mut cx, 0, &mut buf).is_pending());
+
+        // More than it waited for arrives before it looks again.
+        download.write(0, &[1; 8192]).expect("in memory");
+        assert!(!download.is_waited_for());
+        assert!(future::block_on(future::poll_once(download.strayed(8192))).is_none());
+
+        let read = download.poll_read_at(&mut cx, 0, &mut buf);
+        assert!(matches!(read, Poll::Ready(Ok(100))));
+
+        // Going far away does end it.
+        assert!(
+            download
+                .poll_read_at(&mut cx, 8192 + 2 * SOON, &mut buf)
+                .is_pending()
+        );
+        assert!(future::block_on(future::poll_once(download.strayed(8192))).is_some());
+    }
 }
