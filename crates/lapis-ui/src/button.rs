@@ -168,6 +168,7 @@ pub struct Button {
     id: ElementId,
     label: SharedString,
     icon: Option<IconName>,
+    after: Option<IconName>,
     variant: ButtonVariant,
     selected: bool,
     small: bool,
@@ -185,6 +186,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             icon: None,
+            after: None,
             variant: ButtonVariant::default(),
             selected: false,
             small: false,
@@ -198,6 +200,12 @@ impl Button {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// An icon behind the label: that something opens there.
+    pub fn after(mut self, icon: IconName) -> Self {
+        self.after = Some(icon);
         self
     }
 
@@ -286,7 +294,11 @@ impl RenderOnce for Button {
             .flex_none()
             .h(px(height))
             .px(px(padding))
-            .gap(px(7.))
+            .gap(px(if self.after.is_some() { 4. } else { 7. }))
+            // As wide as a quiet select, which stands beside it.
+            .when(quiet && self.after.is_some(), |button| {
+                button.pl(px(10.)).pr(px(6.))
+            })
             .when_some(self.min_width, |button, width| button.min_w(width))
             .rounded(radius)
             .text_size(text)
@@ -308,7 +320,8 @@ impl RenderOnce for Button {
                     .disabled(|style| style.opacity(0.4))
             })
             .children(self.icon.map(|icon| Icon::new(icon).size(px(15.))))
-            .child(self.label.clone());
+            .child(self.label.clone())
+            .children(self.after.map(|icon| Icon::new(icon).size(px(13.))));
         let (disabled, locked) = (self.manner.disabled, self.manner.locked.is_some());
         let button = self
             .manner

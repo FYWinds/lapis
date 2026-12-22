@@ -107,28 +107,29 @@ impl Listened {
         let playing = queue.current().and_then(|entry| match entry.track {
             Track::Episode(id) => {
                 let known = playback.episode().filter(|episode| episode.id == id);
-                let podcast = entry.podcast.or(known.map(|episode| episode.podcast.id));
-                Some((id, podcast))
+                let position = playback.position(cx);
+                Some(Current {
+                    episode: id,
+                    podcast: entry.podcast.or(known.map(|episode| episode.podcast.id)),
+                    at: position.at,
+                    // The player knows it only once it has begun.
+                    length: position.length.or(known.map(|episode| episode.duration)),
+                })
             }
             _ => None,
         });
-        let position = playing.map(|_| playback.position(cx));
-        let before = self.current.take();
-        self.current = playing
-            .zip(position)
-            .map(|((episode, podcast), position)| Current {
-                episode,
-                podcast,
-                at: position.at,
-                length: position.length,
-            });
-        if playing.is_some() {
+        let before = std::mem::replace(&mut self.current, playing);
+        let what = |current: &Option<Current>| {
+            let current = current.as_ref();
+            current.map(|it| (it.episode, it.podcast.is_some() && it.length.is_some()))
+        };
+        if what(&before) != what(&self.current) {
+            self.version += 1;
+        }
+        if self.current.is_some() {
             cx.notify();
         }
-        if before.as_ref().map(|it| it.episode) == playing.map(|(id, _)| id) {
-            return;
-        }
-        let Some(before) = before else {
+        let Some(before) = before.filter(|before| !self.is_current(before.episode)) else {
             return;
         };
         if let Some(progress) = progress_of(&before).filter(|it| it.finished || is_begun(it)) {

@@ -12,8 +12,8 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use lapis_model::{
-    Cursor, Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, ErrorKind, Load, Page as Piece,
-    Phase, Podcast, PodcastFee, PodcastId, Result, Thread, Track,
+    Cursor, Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, Load, Page as Piece, Phase,
+    Podcast, PodcastFee, PodcastId, Result, Thread, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::{CacheKey, Cached, CollectedState};
@@ -353,7 +353,15 @@ impl PodcastPage {
             None => &self.episodes,
         };
         let passes = |episode: &&Arc<Episode>| self.passes(episode, cx);
-        all.iter().filter(passes).cloned().collect()
+        let mut shown: Vec<_> = all.iter().filter(passes).cloned().collect();
+        if self.found.is_some() {
+            // The service puts what it finds in an order of its own.
+            shown.sort_by_key(|episode| episode.published_at);
+            if self.order == EpisodeOrder::Latest {
+                shown.reverse();
+            }
+        }
+        shown
     }
 
     /// Has the list show what it should by now.
@@ -814,7 +822,7 @@ impl PodcastPage {
         let jump = jumps.then(|| {
             let this = cx.entity();
             let button = Button::new("jump-button", "跳到")
-                .icon(IconName::ChevronDown)
+                .after(IconName::ChevronDown)
                 .variant(ButtonVariant::Ghost)
                 .small()
                 .round();
@@ -1084,12 +1092,13 @@ impl Kind for Episodes {
             .children(new)
             .children(line.map(|line| div().min_w_0().truncate().child(line)));
         let why = episodes::blocked(&episode, cx);
+        let for_page = episode.clone();
         let mut row = row
             .number(episode.number)
             .under(under)
             .heard(services(cx).listened.read(cx).mark(id, cx))
             .published(day, again)
-            .on_title(move |_, _, cx| navigator::go(Route::Episode(id), cx));
+            .on_title(move |_, _, cx| episodes::open(&for_page, cx));
         if let Some(badge) = episodes::badge(&episode) {
             row = row.mark(badge, None::<SharedString>);
         }
@@ -1100,7 +1109,7 @@ impl Kind for Episodes {
         let source = episodes::source(episode.podcast.id, &episode.podcast.title);
         let (next, load) = (episode.clone(), episode);
         row.act("next", icon, label, None, move |_, _, cx| {
-            episodes::play_next(&[next.clone()], source.clone(), cx);
+            episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
         })
         .act(
             "download",
@@ -1108,7 +1117,7 @@ impl Kind for Episodes {
             "下载",
             None,
             move |_, _, cx| {
-                episodes::download(&[load.clone()], cx);
+                episodes::download(std::slice::from_ref(&load), cx);
             },
         )
     }
@@ -1144,7 +1153,7 @@ impl Page for PodcastPage {
                 .as_ref()
                 .is_some_and(|it| is_playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
-                let play: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));

@@ -1,12 +1,14 @@
 //! The podcasts of one category, or of a part of it.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{
     App, AppContext as _, Context, ElementId, Entity, IntoElement, Render, SharedString, Window,
     div, prelude::*, px,
 };
-use lapis_model::{PodcastCategory, PodcastCategoryId, PodcastSummary};
+use lapis_model::{PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary};
+use lapis_store::{Collected, CollectedState};
 use lapis_ui::{
     Button, ButtonVariant, Card, CardGrid, CardShape, Chip, ComponentMeta, ComponentUse, CoverArt,
     IconName, ListHeader, Message, PageFrame, PageScroll, Select, SelectOption, component_meta,
@@ -16,6 +18,7 @@ use lapis_ui::{
 use super::super::common::{come, trouble};
 use super::super::pieces::{Pieces, end_row};
 use super::parts;
+use crate::account;
 use crate::asked::Asked;
 use crate::navigator::{self, Headline, Page};
 use crate::playback::Turned;
@@ -25,6 +28,8 @@ use crate::services::services;
 static META: ComponentMeta = component_meta!("PodcastCategoryPage");
 
 const PENDING: usize = 14;
+/// The title and the parts.
+const HEADER: f32 = 100.;
 /// How long new cards take to come up, how far apart they begin, and how many
 /// do that.
 const COME: Duration = Duration::from_millis(360);
@@ -39,6 +44,8 @@ pub struct CategoryPage {
     part: Option<PodcastCategoryId>,
     podcasts: Entity<Pieces<PodcastSummary>>,
     count: usize,
+    /// How many new episodes there are of those the user subscribed to.
+    news: HashMap<PodcastId, u32>,
     /// From which one on they were just added, and when.
     added: Option<(usize, Instant)>,
     turned: Option<Instant>,
@@ -52,12 +59,19 @@ impl CategoryPage {
         let playback = services(cx).playback.clone();
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
+        let collection = services(cx).collection.clone();
+        cx.observe(&collection, |this, _, cx| this.look_for_news(cx))
+            .detach();
+        if account::is_signed_in(cx) {
+            collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
+        }
         Self {
             number,
             categories,
             part: None,
             podcasts: Self::ask(number, None, cx),
             count: 0,
+            news: HashMap::new(),
             added: None,
             turned: None,
             scroll: PageScroll::new(),
@@ -85,11 +99,39 @@ impl CategoryPage {
             if count > this.count {
                 this.added = Some((this.count, Instant::now()));
                 this.count = count;
+                this.look_for_news(cx);
             }
             cx.notify();
         })
         .detach();
         podcasts
+    }
+
+    /// Finds out how much came out since the user last saw the subscriptions
+    /// among them.
+    fn look_for_news(&mut self, cx: &mut Context<Self>) {
+        let services = services(cx);
+        let shelf = services.collection.read(cx).shelf::<PodcastSummary>();
+        let podcasts = self.podcasts.read(cx).items.iter();
+        let mine = podcasts.filter(|podcast| shelf.has(podcast.id.0) == Some(true));
+        let mine: Vec<_> = mine.map(CollectedState::from).collect();
+        if mine.is_empty() {
+            return;
+        }
+        let updates = services.engine.profile().updates(mine);
+        cx.spawn(async move |this, cx| {
+            let updates = updates.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.news = (updates.into_iter())
+                    .filter_map(|update| match update.item {
+                        Collected::Podcast(id) => Some((id, update.added)),
+                        _ => None,
+                    })
+                    .collect();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn choose(&mut self, part: Option<PodcastCategoryId>, cx: &mut Context<Self>) {
@@ -99,6 +141,13 @@ impl CategoryPage {
             self.turned = Some(Instant::now());
             cx.notify();
         }
+    }
+
+    fn again(&mut self, cx: &mut Context<Self>) {
+        if self.categories.read(cx).load().error().is_some() {
+            self.categories.update(cx, |all, cx| all.again(cx));
+        }
+        self.podcasts.update(cx, |podcasts, cx| podcasts.retry(cx));
     }
 
     // Drawing.
@@ -168,18 +217,20 @@ impl CategoryPage {
             return div().child(CardGrid::new(CardShape::Square, PENDING, loading));
         }
         if count == 0 {
-            let pieces = self.podcasts.clone();
+            let this = cx.entity().downgrade();
             let nothing = Message::new(IconName::Podcast, "这个分类下还没有播客");
             let nothing = nothing.text("换一个分类看看");
-            return div().child(match podcasts.error() {
+            let message = match podcasts.error() {
                 Some(error) => trouble(error, nothing, move |_, cx| {
-                    pieces.update(cx, |pieces, cx| pieces.retry(cx));
+                    let _ = this.update(cx, |this, cx| this.again(cx));
                 }),
                 None => nothing,
-            });
+            };
+            return div().child(message.below(px(HEADER)));
         }
         let is_idle = !podcasts.is_whole() && !podcasts.is_asking() && podcasts.error().is_none();
         let (pieces, names, added) = (self.podcasts.clone(), self.podcasts.clone(), self.added);
+        let news = self.news.clone();
         let titles: Vec<SharedString> = (names.read(cx).items.iter())
             .map(|podcast| podcast.title.clone().into())
             .collect();
@@ -187,7 +238,8 @@ impl CategoryPage {
             let Some(podcast) = pieces.read(cx).items.get(at).cloned() else {
                 return div().into_any_element();
             };
-            let card = parts::card(&podcast, width, window, cx);
+            let fresh = news.get(&podcast.id).copied().unwrap_or(0);
+            let card = parts::card(&podcast, fresh, width, window, cx);
             let come = match added {
                 Some((from, since)) if (from..from + COMING).contains(&at) => {
                     let since = since + APART * (at - from) as u32;
