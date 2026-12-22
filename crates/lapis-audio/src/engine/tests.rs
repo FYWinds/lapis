@@ -1,0 +1,718 @@
+use std::{
+    sync::atomic::{AtomicBool, AtomicU32},
+    thread::sleep,
+};
+
+use super::*;
+use crate::{
+    MakeRenderer, Unsupported,
+    decode::Decoder,
+    resample::Resampler,
+    source::{Interrupt, SourceReader},
+    testing::{CUT, Memory, SECOND, TONE, allocations, audio, db, fit, left, rms, tone, wav},
+};
+
+const RATE: u32 = 48_000;
+const BLOCK: usize = 480;
+
+/// Sound devices made of memory. They run several times faster than real ones and
+/// wait for the decoders, or as fast as real ones without waiting.
+#[derive(Default)]
+struct Desk {
+    state: Mutex<DeskState>,
+    recorded: Mutex<Vec<f32>>,
+    impatient: AtomicBool,
+    allocations: AtomicU32,
+}
+
+#[derive(Default)]
+struct DeskState {
+    devices: Vec<(Device, u32)>,
+    changed: Option<Box<dyn Fn() + Send + Sync>>,
+    open: Option<(DeviceId, Box<dyn Fn() + Send>)>,
+    /// How often to refuse before opening.
+    refuse: u32,
+}
+
+struct DeskHost(Arc<Desk>);
+
+struct DeskStream {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Stream for DeskStream {}
+
+impl Drop for DeskStream {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+impl Host for DeskHost {
+    fn devices(&mut self) -> Vec<Device> {
+        let state = self.0.state.lock().unwrap();
+        state
+            .devices
+            .iter()
+            .map(|(device, _)| device.clone())
+            .collect()
+    }
+
+    fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
+        self.0.state.lock().unwrap().changed = Some(changed);
+    }
+
+    fn open(
+        &mut self,
+        id: &DeviceId,
+        renderer: MakeRenderer<'_>,
+        lost: Box<dyn Fn() + Send>,
+    ) -> Result<Box<dyn Stream>, OutputError> {
+        let desk = self.0.clone();
+        let mut state = desk.state.lock().unwrap();
+        if state.refuse > 0 {
+            state.refuse -= 1;
+            return Err(OutputError("busy".into()));
+        }
+        let rate = state.devices.iter().find(|(device, _)| &device.id == id);
+        let rate = rate.ok_or(OutputError("gone".into()))?.1;
+        state.open = Some((id.clone(), lost));
+
+        let mut renderer = renderer(rate);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (desk, stopped) = (self.0.clone(), stop.clone());
+        let thread = thread::spawn(move || {
+            let mut block = [0.0; 2 * BLOCK];
+            while !stopped.load(Ordering::Relaxed) {
+                let impatient = desk.impatient.load(Ordering::Relaxed);
+                let (ready, count) = allocations(|| {
+                    let ready = renderer.is_ready(BLOCK) || impatient;
+                    if ready {
+                        renderer.render(&mut block, 2, Duration::ZERO);
+                    }
+                    ready
+                });
+                desk.allocations.fetch_add(count, Ordering::Relaxed);
+                if ready {
+                    desk.recorded.lock().unwrap().extend(block);
+                }
+                sleep(Duration::from_millis(if impatient { 10 } else { 1 }));
+            }
+        });
+        Ok(Box::new(DeskStream {
+            stop,
+            thread: Some(thread),
+        }))
+    }
+}
+
+struct Rig {
+    engine: Engine,
+    events: Receiver<Event>,
+    desk: Arc<Desk>,
+}
+
+fn device(name: &str, is_default: bool) -> Device {
+    Device {
+        id: DeviceId(name.into()),
+        name: name.into(),
+        is_default,
+    }
+}
+
+impl Rig {
+    fn new(devices: &[(&str, u32)]) -> Self {
+        let desk = Arc::new(Desk::default());
+        desk.state.lock().unwrap().devices = devices
+            .iter()
+            .enumerate()
+            .map(|(index, (name, rate))| (device(name, index == 0), *rate))
+            .collect();
+        let (sender, events) = channel();
+        let host = desk.clone();
+        let engine = Engine::with_host(
+            move || Ok(DeskHost(host)),
+            move |event| {
+                let _ = sender.send(event);
+            },
+        )
+        .unwrap();
+        Self {
+            engine,
+            events,
+            desk,
+        }
+    }
+
+    /// The first event that `wanted` takes, and what came before.
+    fn until<T>(&self, wanted: impl Fn(&Event) -> Option<T>) -> T {
+        let mut before = Vec::new();
+        loop {
+            match self.events.recv_timeout(Duration::from_secs(10)) {
+                Ok(event) => match wanted(&event) {
+                    Some(result) => return result,
+                    None => before.push(event),
+                },
+                Err(_) => panic!("only came: {before:?}"),
+            }
+        }
+    }
+
+    fn until_state(&self, state: State) {
+        self.until(|event| matches!(event, Event::State(s) if *s == state).then_some(()));
+    }
+
+    fn until_started(&self, id: TrackId) {
+        self.until(|event| match event {
+            Event::Started(track) => {
+                assert_eq!(*track, id);
+                Some(())
+            }
+            _ => None,
+        });
+    }
+
+    fn until_finished(&self, id: TrackId) {
+        self.until(|event| match event {
+            Event::Finished(track) => {
+                assert_eq!(*track, id);
+                Some(())
+            }
+            Event::Failed { error, .. } => panic!("{error}"),
+            _ => None,
+        });
+    }
+
+    /// Waits until this much more was played.
+    fn listen(&self, time: Duration) {
+        let samples = || self.desk.recorded.lock().unwrap().len();
+        let wanted = samples() + (time.as_secs_f64() * f64::from(2 * RATE)) as usize;
+        while samples() < wanted {
+            sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What was played, without the silence around it.
+    fn heard(&self) -> Vec<f32> {
+        // What is still in the limiter comes out a bit later.
+        self.listen(Duration::from_millis(30));
+        assert_eq!(self.desk.allocations.load(Ordering::Relaxed), 0);
+        let recorded = self.desk.recorded.lock().unwrap();
+        let loud = |sample: &f32| *sample != 0.0;
+        let first = recorded.iter().position(loud).unwrap();
+        let last = recorded.iter().rposition(loud).unwrap();
+        recorded[first / 2 * 2..last / 2 * 2 + 2].to_vec()
+    }
+
+    fn change_devices(&self, change: impl FnOnce(&mut Vec<(Device, u32)>)) {
+        let mut state = self.desk.state.lock().unwrap();
+        change(&mut state.devices);
+        if let Some((open, _)) = &state.open
+            && !state.devices.iter().any(|(device, _)| device.id == *open)
+        {
+            let (_, lost) = state.open.take().unwrap();
+            lost();
+        }
+        state.changed.as_ref().unwrap()();
+    }
+}
+
+fn track(id: TrackId, file: Vec<u8>) -> Track {
+    from_source(id, Memory::complete(file))
+}
+
+fn from_source(id: TrackId, source: Arc<Memory>) -> Track {
+    Track {
+        id,
+        source,
+        from: Duration::ZERO,
+        loudness: None,
+    }
+}
+
+fn decode(file: Vec<u8>) -> Vec<f32> {
+    let interrupt = Arc::new(Interrupt::default());
+    let mut decoder = Decoder::open(SourceReader::new(Memory::complete(file), interrupt)).unwrap();
+    let mut samples = Vec::new();
+    while decoder.read(&mut samples).unwrap() {}
+    samples
+}
+
+fn worst(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f32::max)
+}
+
+/// The second difference of a tone nowhere exceeds this; a click does.
+fn check_smooth(samples: &[f32], frequency: f64, amplitude: f64) {
+    let step = std::f64::consts::TAU * frequency / f64::from(RATE);
+    // Fades of 10 ms add a little.
+    let most = amplitude * step * step + 2.0 * amplitude * step / 480.0 + 1e-3;
+    let samples = left(samples);
+    let (at, rough) = samples
+        .windows(3)
+        .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap();
+    assert!(
+        rough < most,
+        "a click of {rough} at {at} of {}, not {most}",
+        samples.len()
+    );
+}
+
+#[test]
+fn tracks_of_every_format_join_without_a_seam() {
+    let parts = tone(TONE, 44_100, 0.5, 0, CUT + SECOND);
+    let wavs = [
+        wav(44_100, &parts[..2 * CUT]),
+        wav(44_100, &parts[2 * CUT..]),
+    ];
+    for format in ["mp3", "m4a", "flac", "wav"] {
+        for rate in [48_000, 44_100] {
+            let files = match format {
+                "wav" => wavs.clone(),
+                _ => ["first", "second"].map(|half| audio(&format!("{half}.{format}"))),
+            };
+            let rig = Rig::new(&[("speakers", rate)]);
+            let [first, second] = files.clone();
+            rig.engine.play(track(1, first), None);
+            rig.engine.set_next(Some((track(2, second), None)));
+            rig.until_started(1);
+            rig.until_finished(1);
+            rig.until_started(2);
+            rig.until_finished(2);
+            let heard = rig.heard();
+
+            // The same as if both had been one recording from the start.
+            let mut expected = Vec::new();
+            let mut resampler = Resampler::new(44_100, rate);
+            for file in files {
+                resampler.push(&decode(file), &mut expected);
+            }
+            resampler.finish(&mut expected);
+            let first = expected.iter().position(|&sample| sample != 0.0).unwrap();
+            let expected = &expected[first / 2 * 2..];
+            assert!(
+                expected.len().abs_diff(heard.len()) <= 2,
+                "{format} at {rate}"
+            );
+            assert_eq!(worst(&heard, expected), 0.0, "{format} at {rate}");
+
+            // And how close that is to the tone that was cut in two.
+            let cut = CUT * rate as usize / 44_100;
+            let around = left(&heard[2 * (cut - 2400)..2 * (cut + 2400)]);
+            let found = fit(&around, TONE, rate);
+            let noise = db(found.rest * 2f64.sqrt() / found.amplitude);
+            println!("{format} at {rate} Hz: noise within 50 ms of the seam {noise:.1} dB");
+            let most = match format {
+                "mp3" => -35.0,
+                "m4a" => -25.0,
+                _ => -80.0,
+            };
+            assert!(noise < most, "{format} at {rate}: {noise} dB");
+        }
+    }
+}
+
+#[test]
+fn a_crossfade_keeps_the_power_and_changes_the_track_at_its_start() {
+    let rig = Rig::new(&[("speakers", RATE)]);
+    let crossfade = Crossfade {
+        duration: Duration::from_secs(1),
+        curve: Curve::EqualPower,
+    };
+    let file = |frequency| wav(44_100, &tone(frequency, 44_100, 0.4, 0, 3 * 44_100));
+    rig.engine.play(track(1, file(1000.0)), None);
+    rig.engine
+        .set_next(Some((track(2, file(1700.0)), Some(crossfade))));
+    rig.until_started(1);
+    rig.until_finished(1);
+    rig.until_started(2);
+    let place = rig.engine.position().unwrap();
+    assert_eq!(place.track, 2);
+    assert!(place.at < Duration::from_secs(1), "{place:?}");
+    rig.until_finished(2);
+    let heard = left(&rig.heard());
+    assert!(
+        heard.len().abs_diff(5 * RATE as usize) < 10,
+        "{}",
+        heard.len()
+    );
+    for (index, window) in heard.as_chunks::<480>().0.iter().enumerate() {
+        let power = rms(window) * 2f64.sqrt() / 0.4;
+        assert!(
+            (power - 1.0).abs() < 0.02,
+            "{power} after {index} hundredths"
+        );
+    }
+}
+
+#[test]
+fn a_seek_lands_on_the_sample_without_a_click() {
+    // Slower than the fades, so that every sample tells its place.
+    let frames = 6 * RATE as usize;
+    let samples: Vec<f32> = (0..frames)
+        .flat_map(|n| [0.1 + 0.8 * n as f32 / frames as f32; 2])
+        .collect();
+    let rig = Rig::new(&[("speakers", RATE)]);
+    let paused = [false, true];
+    for (id, pause) in paused.into_iter().enumerate() {
+        rig.engine.play(track(id as u64, wav(RATE, &samples)), None);
+        rig.until_started(id as u64);
+        if pause {
+            rig.engine.pause();
+            rig.until_state(State::Paused);
+            // The fade is still heard.
+            rig.listen(Duration::from_millis(50));
+        }
+        let to = Duration::from_millis(3210);
+        rig.engine.seek(to);
+        if pause {
+            sleep(Duration::from_millis(100));
+            assert_eq!(rig.engine.position().unwrap().at, to);
+            rig.engine.resume();
+        }
+        rig.until_finished(id as u64);
+        let heard = rig.heard();
+        let place = RATE as usize * 321 / 100;
+        // From the end back to where it differs: that is where it came in.
+        let same = heard
+            .iter()
+            .rev()
+            .zip(samples.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count()
+            / 2;
+        let came_in = frames - same;
+        println!("sought {place}, unchanged from {came_in}");
+        // The fade takes 480 samples, and its last step is full volume.
+        assert!((place + 479..=place + 480).contains(&came_in), "{came_in}");
+    }
+}
+
+#[test]
+fn a_slow_source_only_makes_it_wait() {
+    let frames = 4 * RATE as usize;
+    let samples = tone(TONE, RATE, 0.5, 0, frames);
+    let file = wav(RATE, &samples);
+    let size = file.len();
+    let source = Memory::partial(file, 20);
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.impatient.store(true, Ordering::Relaxed);
+    rig.engine.play(from_source(1, source.clone()), None);
+    rig.until_state(State::Loading);
+    source.arrive(size / 2);
+    rig.until_state(State::Playing);
+    rig.until_state(State::Loading);
+    let stuck = rig.engine.position().unwrap().at;
+    // Up to a packet is missing at the end, and up to a block is not heard yet.
+    assert!(stuck.abs_diff(Duration::from_secs(2)) < Duration::from_millis(50));
+    assert_eq!(rig.engine.stats().starved, 1);
+    sleep(Duration::from_millis(50));
+    source.arrive(size);
+    rig.until_state(State::Playing);
+    rig.until_finished(1);
+
+    let heard = rig.heard();
+    check_smooth(&heard, TONE, 0.5);
+    // Nothing is missing: without the silence it is as long as the file.
+    let silence = heard
+        .chunk_by(|a, b| (*a == 0.0) == (*b == 0.0))
+        .filter(|run| run[0] == 0.0 && run.len() > 100)
+        .map(<[f32]>::len)
+        .sum::<usize>();
+    let played = (heard.len() - silence) / 2;
+    println!("{played} of {frames} frames, {silence} samples of silence between");
+    assert!(silence > 0 && played.abs_diff(frames) < 4, "{played}");
+}
+
+#[test]
+fn nothing_has_to_wait_for_a_source_that_hangs() {
+    let file = wav(RATE, &tone(TONE, RATE, 0.5, 0, 4 * RATE as usize));
+    let size = file.len();
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.impatient.store(true, Ordering::Relaxed);
+
+    // While it is opened.
+    let stuck = Memory::partial(file.clone(), 0);
+    rig.engine.play(from_source(1, stuck.clone()), None);
+    rig.engine.play(track(2, file.clone()), None);
+    rig.until_started(2);
+    // The deck lets go of the source.
+    let start = Instant::now();
+    while Arc::strong_count(&stuck) > 1 {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        sleep(Duration::from_millis(1));
+    }
+
+    // While it is read: back to a part that is there.
+    let half = Memory::partial(file, size / 2);
+    rig.engine.play(from_source(3, half.clone()), None);
+    rig.until_started(3);
+    rig.engine.seek(Duration::from_secs(3));
+    rig.until_state(State::Loading);
+    sleep(Duration::from_millis(50));
+    rig.engine.seek(Duration::from_secs(1));
+    rig.until_state(State::Playing);
+
+    let start = Instant::now();
+    rig.engine.seek(Duration::from_secs(3));
+    drop(rig);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn the_default_device_is_followed() {
+    let samples = tone(TONE, RATE, 0.5, 0, 6 * RATE as usize);
+    let rig = Rig::new(&[("speakers", RATE), ("headset", 44_100)]);
+    rig.desk.state.lock().unwrap().devices.swap(0, 1);
+    rig.engine.play(track(1, wav(RATE, &samples)), None);
+    rig.until_started(1);
+    let output = |name: &'static str| {
+        rig.until(move |event| match event {
+            Event::Output(Some(device)) => {
+                assert_eq!(&*device.id.0, name);
+                Some(())
+            }
+            _ => None,
+        });
+    };
+
+    // Unplugged: on to the other one, which has another sample rate, and which
+    // needs a moment.
+    rig.listen(Duration::from_secs(1));
+    let before = rig.engine.position().unwrap().at;
+    rig.desk.state.lock().unwrap().refuse = 2;
+    rig.change_devices(|devices| {
+        devices.retain(|(device, _)| &*device.id.0 == "headset");
+        devices[0].0.is_default = true;
+    });
+    output("headset");
+    rig.until_state(State::Playing);
+    let after = rig.engine.position().unwrap().at;
+    assert!(after >= before, "from {before:?} to {after:?}");
+    assert!(
+        after - before < Duration::from_secs(1),
+        "from {before:?} to {after:?}"
+    );
+
+    // Another default.
+    rig.change_devices(|devices| {
+        devices[0].0.is_default = false;
+        devices.push((device("television", true), RATE));
+    });
+    output("television");
+
+    // None left, and then one again.
+    rig.change_devices(Vec::clear);
+    rig.until_state(State::NoOutput);
+    rig.engine.set_volume(0.5);
+    assert!(rig.engine.devices().is_empty());
+    rig.change_devices(|devices| devices.push((device("speakers", true), RATE)));
+    output("speakers");
+    rig.until_finished(1);
+}
+
+#[test]
+fn losing_the_chosen_device_pauses_and_it_is_used_again_when_it_is_back() {
+    let samples = tone(TONE, RATE, 0.5, 0, 20 * RATE as usize);
+    let rig = Rig::new(&[("speakers", RATE), ("headset", RATE)]);
+    let headset = device("headset", false);
+    rig.engine.select_device(Some(headset.id.clone()));
+    rig.engine.play(track(1, wav(RATE, &samples)), None);
+    let output = |wanted: Device| {
+        rig.until(|event| match event {
+            Event::Output(Some(device)) => {
+                assert_eq!(*device, wanted);
+                Some(())
+            }
+            _ => None,
+        });
+    };
+    output(headset.clone());
+    rig.until_started(1);
+
+    let unplug = |devices: &mut Vec<(Device, u32)>| devices.truncate(1);
+    rig.change_devices(unplug);
+    rig.until(|event| matches!(event, Event::DeviceLost).then_some(()));
+    rig.until_state(State::Paused);
+
+    // Whoever goes on anyway hears it on the default device.
+    rig.engine.resume();
+    output(device("speakers", true));
+    rig.until_state(State::Playing);
+    rig.change_devices(|devices| devices.push((headset.clone(), RATE)));
+    output(headset.clone());
+    rig.until_state(State::Playing);
+
+    // Back while paused: used once it goes on.
+    rig.change_devices(unplug);
+    rig.until_state(State::Paused);
+    rig.change_devices(|devices| devices.push((headset.clone(), RATE)));
+    sleep(SETTLE * 2);
+    rig.engine.resume();
+    output(headset);
+    rig.until_state(State::Playing);
+}
+
+#[test]
+fn a_long_pause_closes_the_output_and_loses_nothing() {
+    let frames = 3 * RATE as usize;
+    let samples = tone(TONE, RATE, 0.5, 0, frames);
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, wav(RATE, &samples)), None);
+    rig.until_started(1);
+    rig.listen(Duration::from_millis(500));
+    rig.engine.pause();
+    rig.until(|event| matches!(event, Event::Output(None)).then_some(()));
+    let at = rig.engine.position().unwrap().at;
+    sleep(Duration::from_millis(50));
+    assert_eq!(rig.engine.position().unwrap().at, at);
+    rig.engine.resume();
+    rig.until_state(State::Playing);
+    rig.until_finished(1);
+    let heard = rig.heard();
+    check_smooth(&heard, TONE, 0.5);
+}
+
+#[test]
+fn what_does_not_play_is_left_out() {
+    let short = |frequency| wav(RATE, &tone(frequency, RATE, 0.5, 0, RATE as usize));
+    let failed = |rig: &Rig, id: TrackId| {
+        rig.until(|event| match event {
+            Event::Failed { track, error } => {
+                assert_eq!(*track, id);
+                Some(error.clone())
+            }
+            _ => None,
+        })
+    };
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, audio("dolby.mp4")), None);
+    rig.engine.set_next(Some((track(2, short(TONE)), None)));
+    let error = failed(&rig, 1);
+    assert!(matches!(error, Error::Unsupported(Unsupported::Dolby)));
+    rig.until_started(2);
+
+    // The one after breaks, with word of it right away.
+    rig.engine.set_next(Some((track(3, vec![0; 100]), None)));
+    assert!(matches!(failed(&rig, 3), Error::Unrecognized));
+    rig.until_finished(2);
+
+    // The source breaks in the middle: what is there still plays, up to the last
+    // whole packet.
+    let file = short(TONE);
+    let size = file.len();
+    let source = Memory::partial(file, size / 2);
+    source.fail();
+    rig.engine.play(from_source(4, source), None);
+    rig.engine.set_next(Some((track(5, short(TONE)), None)));
+    rig.until_started(4);
+    assert!(matches!(failed(&rig, 4), Error::Source(_)));
+    rig.until_started(5);
+    rig.until_finished(5);
+    rig.until_state(State::Stopped);
+    let silence = |run: &&[f32]| run[0] == 0.0 && run.len() > 100;
+    let heard = rig.heard();
+    let gaps = heard.chunk_by(|a, b| (*a == 0.0) == (*b == 0.0));
+    let played = heard.len() - gaps.filter(silence).map(<[f32]>::len).sum::<usize>();
+    assert!(
+        (played / 2).abs_diff(5 * RATE as usize / 2) < 1200,
+        "{played}"
+    );
+}
+
+#[test]
+fn the_next_track_can_be_changed_until_the_last_moment() {
+    let long = |frequency| wav(RATE, &tone(frequency, RATE, 0.5, 0, 3 * RATE as usize));
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.engine.play(track(1, long(TONE)), None);
+    rig.engine.set_next(Some((track(2, long(3000.0)), None)));
+    rig.until_started(1);
+    // By now the first one has handed over to the second.
+    while rig.engine.position().unwrap().at < Duration::from_millis(2700) {
+        sleep(Duration::from_millis(1));
+    }
+    rig.engine.set_next(Some((track(3, long(TONE)), None)));
+    rig.until_finished(1);
+    rig.until_started(3);
+    rig.until_finished(3);
+    let heard = rig.heard();
+    check_smooth(&heard, TONE, 0.5);
+}
+
+#[test]
+fn a_skip_with_a_crossfade_keeps_the_old_track_until_the_new_one_is_ready() {
+    let long = |frequency| wav(RATE, &tone(frequency, RATE, 0.4, 0, 6 * RATE as usize));
+    let crossfade = Some(Crossfade {
+        duration: Duration::from_millis(500),
+        curve: Curve::EqualPower,
+    });
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.desk.impatient.store(true, Ordering::Relaxed);
+    rig.engine.play(track(1, long(1000.0)), None);
+    rig.until_started(1);
+    rig.listen(Duration::from_millis(500));
+
+    let file = long(1700.0);
+    let size = file.len();
+    let source = Memory::partial(file, 0);
+    rig.engine.play(from_source(2, source.clone()), crossfade);
+    rig.until_state(State::Loading);
+    assert_eq!(rig.engine.position().unwrap().track, 2);
+    rig.listen(Duration::from_millis(500));
+    source.arrive(size);
+    rig.until_started(2);
+    rig.listen(Duration::from_secs(1));
+    // Twice in a row: the one that never got to play is forgotten.
+    rig.engine
+        .play(from_source(3, Memory::partial(vec![0; 9], 0)), crossfade);
+    rig.engine.play(track(4, long(1000.0)), crossfade);
+    rig.until_started(4);
+    rig.listen(Duration::from_secs(1));
+
+    let heard = left(&rig.heard());
+    for (index, window) in heard.as_chunks::<480>().0.iter().enumerate() {
+        let power = rms(window) * 2f64.sqrt() / 0.4;
+        assert!(
+            (power - 1.0).abs() < 0.03,
+            "{power} after {index} hundredths"
+        );
+    }
+}
+
+#[test]
+fn loudness_is_evened_out_as_far_as_the_peaks_allow() {
+    let correction = |integrated, peak| Loudness { integrated, peak }.correction(-14.0);
+    assert_eq!(correction(-8.0, Some(1.2)), -6.0);
+    assert_eq!(correction(-14.0, None), 0.0);
+    assert_eq!(correction(-20.0, Some(0.1)), 6.0);
+    assert!((correction(-20.0, Some(0.707_945_8)) - 3.0).abs() < 1e-4);
+    assert_eq!(correction(-20.0, Some(1.5)), 0.0);
+    assert_eq!(correction(-20.0, None), 0.0);
+    assert_eq!(correction(f32::NEG_INFINITY, Some(0.0)), 0.0);
+
+    let rig = Rig::new(&[("speakers", RATE)]);
+    let mut loud = track(1, wav(RATE, &tone(TONE, RATE, 0.5, 0, 4 * RATE as usize)));
+    loud.loudness = Some(Loudness {
+        integrated: -8.0,
+        peak: Some(0.5),
+    });
+    rig.engine.play(loud, None);
+    rig.until_started(1);
+    rig.listen(Duration::from_secs(1));
+    rig.engine.set_normalization(Some(-14.0));
+    rig.until_finished(1);
+    let heard = rig.heard();
+    check_smooth(&heard, TONE, 0.5);
+    let level = |samples: &[f32]| fit(&left(samples), TONE, RATE).amplitude;
+    assert!((level(&heard[..9600]) - 0.5).abs() < 1e-3);
+    let quiet = level(&heard[heard.len() - 9600..]);
+    assert!((db(quiet / 0.5) + 6.0).abs() < 0.01, "{quiet}");
+}
