@@ -72,7 +72,7 @@ impl Core {
     /// Nothing can play until more songs are there.
     pub(super) fn wait_for_songs(&mut self, by: By) {
         if by == By::User {
-            self.end(PlayEnd::Skipped);
+            self.reporter.ended(PlayEnd::Skipped);
             self.paused = false;
         }
         self.close();
@@ -97,7 +97,7 @@ impl Core {
 
     pub fn next(&mut self) {
         let left = self.roamed();
-        let listened = self.listened();
+        let listened = self.reporter.listened();
         let now = self.clock.wall();
         let step = self.queue().next(now);
         if step != Step::Stay
@@ -124,7 +124,7 @@ impl Core {
             return false;
         };
         let song_id = song.song;
-        let listened = self.listened();
+        let listened = self.reporter.listened();
         let now = self.clock.wall();
         let picked = &self.picked;
         let disliked = match reason.about {

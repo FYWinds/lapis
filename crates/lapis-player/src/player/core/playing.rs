@@ -124,7 +124,7 @@ impl Core {
             }
         };
         match by {
-            By::User => self.end(PlayEnd::Skipped),
+            By::User => self.reporter.ended(PlayEnd::Skipped),
             By::Itself if self.follow(track) => return,
             By::Itself => {}
         }
@@ -314,10 +314,8 @@ impl Core {
             // Which quality is asked for makes no difference to a file that is
             // on this machine.
             let is_file = |sound: &Sound| matches!(sound.kind, Kind::File(_));
-            if !old.sound().is_some_and(is_file)
-                && let Some(hearing) = &mut self.hearing
-            {
-                hearing.changed = true;
+            if !old.sound().is_some_and(is_file) {
+                self.reporter.outdate();
             }
             return self.plan();
         }
@@ -331,7 +329,7 @@ impl Core {
     }
 
     fn finished(&mut self) {
-        self.end(PlayEnd::Finished);
+        self.reporter.ended(PlayEnd::Finished);
         if self.take_track_end() {
             self.paused = true;
         }
@@ -358,7 +356,7 @@ impl Core {
 
     /// The current track does not play, or not any further.
     fn fail(&mut self, error: Error) {
-        self.end(PlayEnd::Failed);
+        self.reporter.ended(PlayEnd::Failed);
         self.engine.stop();
         if let Some(next) = &mut self.next {
             next.take_back();
@@ -453,7 +451,7 @@ impl Core {
                 return self.fail(translate(error));
             }
             log::warn!("a file on this machine does not play: {error}");
-            self.end(PlayEnd::Failed);
+            self.reporter.ended(PlayEnd::Failed);
             self.next = None;
             let load = self.open(track, bad);
             self.put_on(load, at, None);

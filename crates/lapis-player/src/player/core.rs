@@ -24,10 +24,10 @@ use lapis_model::{
     Playability, PlaylistId, Purpose, Quality, Result, Song, SongId, Track,
 };
 
+pub(super) use self::report::Reporter;
 use self::{
     load::Load,
     playing::{By, Now},
-    report::{Hearing, Window},
     roam::Disliked,
 };
 use super::{Fade, Heard, Paused, Position, Setback, Settings, Shared, Snapshot, Timer};
@@ -85,15 +85,7 @@ pub(super) struct Core {
     /// What can be taken back, and telling the service of it.
     disliked: Vec<Disliked>,
 
-    hearing: Option<Hearing>,
-    /// Not told yet.
-    heard: Vec<Heard>,
-    /// This playlist was started, and nothing of it was heard yet.
-    uncounted: Option<PlaylistId>,
-    window: Window,
-    reports: Sender<PlayReport>,
-    /// The other end, to take back what is still there.
-    unreported: Receiver<PlayReport>,
+    pub reporter: Reporter,
 
     last_number: u64,
     /// What everybody was told last.
@@ -138,7 +130,7 @@ impl Core {
         listener: Option<Listener>,
         Paused { mut queue, at }: Paused,
         mut settings: Settings,
-        (reports, unreported): (Sender<PlayReport>, Receiver<PlayReport>),
+        reporter: Reporter,
     ) -> Self {
         settings.podcast_speed = speed_within_limits(settings.podcast_speed);
         engine.set_volume(settings.volume);
@@ -170,12 +162,7 @@ impl Core {
             picked: HashMap::new(),
             setback: None,
             disliked: Vec::new(),
-            hearing: None,
-            heard: Vec::new(),
-            uncounted: None,
-            window: Window::default(),
-            reports,
-            unreported,
+            reporter,
             last_number: 0,
             told: None,
         }
@@ -184,10 +171,8 @@ impl Core {
     /// Stops, and takes no more reports than there are. The service is not told
     /// that the current track is over: it does not expect that.
     pub fn quit(&mut self) {
-        self.tell_heard();
-        self.hearing = None;
+        self.reporter.close();
         self.close();
-        self.reports.close();
     }
 
     /// Drops everything that has to do with playing.
@@ -200,8 +185,8 @@ impl Core {
 
     /// To be called after every change. True if there is something to tell.
     pub fn settle(&mut self) -> bool {
-        self.count();
-        self.note_mode();
+        let sounds = self.engine_state == State::Playing && !self.paused;
+        self.reporter.follow(sounds, self.queue.mode());
         // Everybody goes by whether it is another one: they draw it anew, and
         // write all of it to the disk.
         if let Some(told) = &self.told
@@ -219,8 +204,8 @@ impl Core {
                 core.plan();
             });
         }
-        if snapshot.state == PlayState::Playing {
-            self.hear_change();
+        if snapshot.state == PlayState::Playing && self.reporter.is_outdated() {
+            self.hear();
         }
         let changed = self.told.as_ref() != Some(&snapshot);
         self.told = Some(snapshot);
@@ -361,13 +346,7 @@ impl Core {
         let list = list.map(|candidate| judged(details, files, candidate));
         let origin = source.origin;
         let step = Arc::make_mut(&mut self.queue).play(list, start, source)?;
-        // Another track of the playlist that plays is no new start of it.
-        let goes_on = start.is_some() && self.plays_from(origin);
-        self.end_for(origin);
-        self.uncounted = match origin {
-            Origin::Playlist(id) if !goes_on => Some(id),
-            _ => None,
-        };
+        self.reporter.list_started(origin, start.is_some());
         self.obey(step, By::User);
         Ok(())
     }
@@ -429,8 +408,8 @@ impl Core {
     }
 
     pub fn switch_account(&mut self, listener: Option<Listener>, new: Paused) -> Paused {
-        self.drop_reports();
-        self.hearing = None;
+        self.reporter.forget_account();
+        self.reporter.stop();
         let left = Paused {
             queue: self.queue.clone(),
             at: self.at(),
@@ -456,7 +435,7 @@ impl Core {
     pub fn set_listener(&mut self, listener: Option<Listener>) {
         let user = |listener: Option<Listener>| listener.map(|listener| listener.user);
         if user(listener) != user(self.listener) {
-            self.drop_reports();
+            self.reporter.forget_account();
         }
         if listener == self.listener {
             return;
