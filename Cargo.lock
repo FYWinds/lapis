@@ -2922,6 +2922,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lapis-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "lapis-signer-api"
 version = "0.1.0"
 dependencies = [
