@@ -215,6 +215,12 @@ impl Navigator {
         &self.current
     }
 
+    /// Of every page one can get to by going back or forward, and this one.
+    pub fn routes(&self) -> impl Iterator<Item = Route> {
+        let others = self.back.iter().chain(&self.forward);
+        others.chain([&self.current]).map(|page| page.route)
+    }
+
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
     }
