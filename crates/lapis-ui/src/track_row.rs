@@ -16,7 +16,7 @@ use crate::measure::text_width;
 use crate::rows::{Rows, StickyHead};
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
-    ExperimentsExt, Glass, Headings, Icon, IconButton, IconName, Levels, LinkText, Menu,
+    ExperimentsExt, Glass, Headings, HeardMark, Icon, IconButton, IconName, Levels, LinkText, Menu,
     PageScroll, Skeleton, component_meta, floating, metrics, motion, tipped,
 };
 
@@ -60,6 +60,8 @@ pub enum TrackColumn {
     Guests,
     Album,
     Like,
+    /// How far it was heard, for episodes of podcasts.
+    Heard,
     /// How often it was played.
     Plays,
     /// The same as a part of the most played one, with a bar.
@@ -69,6 +71,8 @@ pub enum TrackColumn {
     Played,
     /// When it came out.
     Released,
+    /// The day it came out, which rows next to each other may share.
+    Published,
     /// What it was played on.
     Device,
     /// Of its file.
@@ -103,12 +107,14 @@ impl TrackColumn {
             // Takes what the others leave.
             Self::Title => fixed("歌名", 170., 0),
             Self::Like => fixed("", 28., 3),
+            Self::Heard => fixed("", 124., 5),
             Self::Duration => fixed("时长", 48., 0),
             Self::Plays => fixed("播放", 64., 8),
             Self::Times => fixed("听了", 112., 0),
             Self::Added => fixed("添加时间", 88., 9),
             Self::Played => fixed("播放时间", 96., 5),
             Self::Released => fixed("发行", 82., 9),
+            Self::Published => fixed("发布", 92., 7),
             Self::Device => fixed("设备", 60., 8),
             Self::Size => fixed("大小", 64., 5),
             Self::Format => fixed("格式", 48., 6),
@@ -139,11 +145,13 @@ impl TrackColumn {
     fn is_end_aligned(self) -> bool {
         matches!(
             self,
-            Self::Plays
+            Self::Heard
+                | Self::Plays
                 | Self::Times
                 | Self::Added
                 | Self::Played
                 | Self::Released
+                | Self::Published
                 | Self::Size
                 | Self::Duration
         )
@@ -157,7 +165,7 @@ impl TrackColumn {
     fn is_sortable(self) -> bool {
         !matches!(
             self,
-            Self::Index | Self::Cover | Self::Like | Self::Device | Self::Times
+            Self::Index | Self::Cover | Self::Like | Self::Heard | Self::Device | Self::Times
         )
     }
 }
@@ -637,8 +645,8 @@ pub struct TrackRow {
     title: SharedString,
     alias: Option<SharedString>,
     artists: LinkText,
-    note: Option<SharedString>,
     guests: LinkText,
+    note: Option<SharedString>,
     album: LinkText,
     /// Stands under the title instead of the artists.
     under: Option<AnyElement>,
@@ -647,6 +655,9 @@ pub struct TrackRow {
     times: (SharedString, f32),
     added: SharedString,
     released: SharedString,
+    heard: Option<HeardMark>,
+    /// The day, and whether the row before has said it.
+    published: (SharedString, bool),
     device: Option<(IconName, SharedString)>,
     size: SharedString,
     format: Option<(Badge, Option<SharedString>)>,
@@ -672,6 +683,7 @@ pub struct TrackRow {
     on_click: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
     on_like: Option<(ClickHandler, Option<SharedString>)>,
+    on_title: Option<ClickHandler>,
     usage: ComponentUse,
 }
 
@@ -690,14 +702,16 @@ impl TrackRow {
             title: SharedString::default(),
             alias: None,
             artists: LinkText::new("artists"),
-            note: None,
             guests: LinkText::new("guests"),
+            note: None,
             album: LinkText::new("album"),
             under: None,
             plays: SharedString::default(),
             times: (SharedString::default(), 0.),
             added: SharedString::default(),
             released: SharedString::default(),
+            heard: None,
+            published: (SharedString::default(), false),
             device: None,
             size: SharedString::default(),
             format: None,
@@ -721,6 +735,7 @@ impl TrackRow {
             on_click: None,
             on_play: None,
             on_like: None,
+            on_title: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -878,6 +893,18 @@ impl TrackRow {
         self
     }
 
+    /// How far it was heard.
+    pub fn heard(mut self, heard: Option<HeardMark>) -> Self {
+        self.heard = heard;
+        self
+    }
+
+    /// The day it came out. `again`: like the row before, so it steps back.
+    pub fn published(mut self, day: impl Into<SharedString>, again: bool) -> Self {
+        self.published = (day.into(), again);
+        self
+    }
+
     /// What it was played on.
     pub fn device(mut self, device: Option<(IconName, SharedString)>) -> Self {
         self.device = device;
@@ -893,7 +920,8 @@ impl TrackRow {
     /// How large its file is, in words, and of what kind.
     pub fn file(mut self, size: impl Into<SharedString>, format: impl Into<SharedString>) -> Self {
         self.size = size.into();
-        self.format.get_or_insert_with(|| (Badge::new(format), None));
+        self.format
+            .get_or_insert_with(|| (Badge::new(format), None));
         self
     }
 
@@ -1048,6 +1076,16 @@ impl TrackRow {
         self
     }
 
+    /// Makes the title a link. While rows are picked, or with a key that picks
+    /// them, a click on it is one on the row.
+    pub fn on_title(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_title = Some(Box::new(handler));
+        self
+    }
+
     fn cell(
         &mut self,
         (column, width): (TrackColumn, f32),
@@ -1113,6 +1151,14 @@ impl TrackRow {
             }
             TrackColumn::Added | TrackColumn::Played => quiet(self.added.clone()),
             TrackColumn::Released => quiet(self.released.clone()),
+            TrackColumn::Heard => div().children(self.heard.take()).into_any_element(),
+            TrackColumn::Published => {
+                let (day, again) = self.published.clone();
+                div()
+                    .when(again, |cell| cell.opacity(0.45))
+                    .child(quiet(day))
+                    .into_any_element()
+            }
             TrackColumn::Device => div()
                 .flex()
                 .items_center()
@@ -1363,6 +1409,21 @@ impl TrackRow {
             .text_color(ink)
             .when(!missing, |title| title.font_weight(FontWeight::MEDIUM))
             .child(self.title.clone());
+        let title = match self.on_title.take() {
+            Some(open) if self.ticked.is_none() => title
+                .id("title")
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |event, window, cx| {
+                    let modifiers = event.modifiers();
+                    if !modifiers.shift && !modifiers.secondary(cx) {
+                        cx.stop_propagation();
+                        open(event, window, cx);
+                    }
+                })
+                .into_any_element(),
+            _ => title.into_any_element(),
+        };
         let alias = self.alias.take().map(|alias| {
             // Gives way long before the title does.
             div()

@@ -47,11 +47,8 @@ fn block(why: Block) -> &'static str {
 
 /// What stops a song from playing first, then what it costs, then its quality,
 /// each with a word about it. `is_free`: nothing about what it costs.
-pub fn marks(
-    song: &Song,
-    is_free: bool,
-) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    rights(song, is_free).chain(quality(song))
+pub fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+    standing(song, is_free).chain(quality(song))
 }
 
 fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
@@ -66,10 +63,10 @@ fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
 
 /// The same for rows with little room.
 pub fn marks_without_quality(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    rights(song, false)
+    standing(song, false)
 }
 
-fn rights(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+fn standing(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
     let access = &song.access;
     let blocked = match access.play {
         Playability::Blocked(Block::Payment) if is_free => None,

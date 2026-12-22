@@ -12,7 +12,7 @@ use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::locale;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, DeviceKind, Episode, Song, SongId, Track, TrackEntry,
+    Access, AlbumId, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
 };
 use lapis_ui::format::Calendar;
 use lapis_ui::{Place, TrackColumn};
@@ -35,6 +35,8 @@ pub struct Entry {
     pub file: Option<File>,
     /// Which one it is, for a list in which that is not the row.
     pub number: Option<u32>,
+    /// Of an episode, without which nobody notes how far it is heard.
+    pub podcast: Option<PodcastId>,
     /// Rows of one group follow each other, and have a heading if the list
     /// [has them](super::ListSpec::headings).
     pub group: u32,
@@ -62,6 +64,7 @@ impl Entry {
             plays: None,
             file: None,
             number: None,
+            podcast: None,
             group: 0,
             device: None,
             line: None,
@@ -117,6 +120,7 @@ impl From<&Episode> for Entry {
             song: Some(Arc::new(song)),
             at: Some(episode.published_at),
             plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX)),
+            podcast: Some(episode.podcast.id),
             ..Self::new(Track::Episode(episode.id))
         }
     }
@@ -306,6 +310,8 @@ impl Question {
             | TrackColumn::Like
             | TrackColumn::Guests
             | TrackColumn::Times
+            | TrackColumn::Heard
+            | TrackColumn::Published
             | TrackColumn::Device => {}
         }
     }
