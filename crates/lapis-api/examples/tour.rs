@@ -155,8 +155,11 @@ impl Found {
     fn song(&self) -> Option<&Song> {
         self.songs.iter().find(|song| {
             song.access.play == Playability::Playable
-                && song.album.id.0 != 0
-                && song.artists.first().is_some_and(|artist| artist.id.0 != 0)
+                && song.album.id.is_some()
+                && song
+                    .artists
+                    .first()
+                    .is_some_and(|artist| artist.id.is_some())
         })
     }
 }
@@ -260,9 +263,9 @@ impl Checked for Song {
         look.tally(items, "without a title", |song| song.title.is_empty());
         look.tally(items, "without artists", |song| song.artists.is_empty());
         look.tally(items, "of an artist with number 0", |song| {
-            song.artists.iter().any(|artist| artist.id.0 == 0)
+            song.artists.iter().any(|artist| artist.id.is_none())
         });
-        look.tally(items, "without an album", |song| song.album.id.0 == 0);
+        look.tally(items, "without an album", |song| song.album.id.is_none());
         look.tally(items, "without a picture", |song| {
             is_bare(&song.album.artwork)
         });
@@ -512,7 +515,7 @@ impl Checked for CloudFile {
         look.tally(items, "without a bit rate", |file| file.bitrate == 0);
         look.tally(items, "added at no time", |file| is_no_time(file.added_at));
         look.tally(items, "matched without an album", |file| {
-            file.matched && file.song.album.id.0 == 0
+            file.matched && file.song.album.id.is_none()
         });
         look.note(items, "not matched", |file| !file.matched);
         inner(items, look, |file| &file.song);
@@ -932,7 +935,7 @@ fn steps() -> Vec<Step> {
     });
 
     step("album", &["songs"], |api, found| {
-        let id = found.song()?.album.id;
+        let id = found.song()?.album.id?;
         Some(wait(api.album(id)).map(|album| {
             let mut look = Look::at(album.songs.len());
             look.part("summary", std::slice::from_ref(&album.summary));

@@ -76,7 +76,7 @@ impl Note {
             music_id: song.id.to_string(),
             music_name: song.title.trim(),
             artist: song.artists.iter().map(name_and_id).collect(),
-            album_id: song.album.id.to_string(),
+            album_id: song.album.id.map_or(0, |id| id.0).to_string(),
             album: &song.album.name,
             album_pic_doc_id: label.artwork.to_string(),
             album_pic: address(&song.album.artwork),
@@ -154,7 +154,7 @@ impl Note {
         let artists = artists.unwrap_or_default().iter().filter_map(|artist| {
             Some(ArtistRef {
                 name: artist.get(0)?.as_str()?.into(),
-                id: ArtistId(artist.get(1).and_then(number).unwrap_or(0)),
+                id: artist.get(1).and_then(number).and_then(ArtistId::nonzero),
             })
         });
         let text = |key: &str| json[key].as_str().unwrap_or("");
@@ -163,7 +163,7 @@ impl Note {
             title: text("musicName").into(),
             artists: artists.collect(),
             album: AlbumRef {
-                id: AlbumId(number(&json["albumId"]).unwrap_or(0)),
+                id: number(&json["albumId"]).and_then(AlbumId::nonzero),
                 name: text("album").into(),
                 artwork: match text("albumPic") {
                     "" => Artwork::None,
@@ -233,9 +233,9 @@ fn number(value: &Value) -> Option<u64> {
 }
 
 fn name_and_id(artist: &ArtistRef) -> (&str, Value) {
-    let id = match artist.id.0 {
-        0 => Value::from(0),
-        id => Value::from(id.to_string()),
+    let id = match artist.id {
+        None => Value::from(0),
+        Some(id) => Value::from(id.to_string()),
     };
     (artist.name.trim(), id)
 }

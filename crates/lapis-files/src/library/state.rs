@@ -190,9 +190,9 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
         let name = text::fold(&tags.album);
         if name.is_empty()
             && let Some(online) = song.online.song()
-            && online.album.id.0 > 0
+            && let Some(id) = online.album.id
         {
-            only_online.push((song, online));
+            only_online.push((song, online, id));
             continue;
         }
         // Many albums have the same name. Whose it is tells them apart, or else
@@ -213,12 +213,9 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             },
             ..Gathered::default()
         });
-        if let Some(online) = song.online.song()
-            && group.page.is_none()
-            && online.album.id.0 > 0
-            && !group.name.is_empty()
-        {
-            group.page = Some(Origin::Album(online.album.id));
+        if group.page.is_none() && !group.name.is_empty() {
+            let album = song.online.song().and_then(|online| online.album.id);
+            group.page = album.map(Origin::Album);
         }
         group.songs.push(song.clone());
     }
@@ -226,11 +223,11 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
     let mut pages: HashMap<Origin, String> = (groups.iter())
         .filter_map(|(key, group)| Some((group.page?, key.clone())))
         .collect();
-    for (song, online) in only_online {
-        let page = Origin::Album(online.album.id);
+    for (song, online, id) in only_online {
+        let page = Origin::Album(id);
         let key = pages.entry(page).or_insert_with(|| {
             // No name can begin like this.
-            format!("\n{}", online.album.id.0)
+            format!("\n{id}")
         });
         let group = groups.entry(key.clone()).or_insert_with(|| {
             let names: Vec<_> = online.artists.iter().map(|it| it.name.clone()).collect();
@@ -263,14 +260,14 @@ fn artists(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
             let key = text::fold(name);
             let online = song.online.song().and_then(|online| {
                 let mut artists = online.artists.iter();
-                artists.find(|artist| artist.id.0 > 0 && text::fold(&artist.name) == key)
+                artists.find_map(|artist| artist.id.filter(|_| text::fold(&artist.name) == key))
             });
             let group = groups.entry(key).or_insert_with(|| Gathered {
                 name: name.clone(),
                 ..Gathered::default()
             });
-            if let Some(artist) = online {
-                group.page.get_or_insert(Origin::Artist(artist.id));
+            if let Some(id) = online {
+                group.page.get_or_insert(Origin::Artist(id));
             }
             // The same name can be there twice.
             if group.songs.last().is_none_or(|last| last.id != song.id) {

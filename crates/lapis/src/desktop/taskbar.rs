@@ -23,11 +23,30 @@ use windows::{
 use super::{Event, icon::Icon, system::copy_text};
 
 const SUBCLASS: usize = 0x6c70_0002;
-const FIRST: u32 = 0x100;
+
+/// The buttons, from left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    Like,
+    Back,
+    Play,
+    On,
+    Lyrics,
+}
+
+impl Does {
+    pub const ALL: [Self; 5] = [Self::Like, Self::Back, Self::Play, Self::On, Self::Lyrics];
+
+    /// Among the commands of the window.
+    fn id(self) -> u32 {
+        0x100 + self as u32
+    }
+}
 
 pub struct Button {
+    pub does: Does,
     pub icon: Icon,
-    pub tip: String,
+    pub tip: &'static str,
     pub enabled: bool,
 }
 
@@ -47,8 +66,8 @@ struct State {
 }
 
 impl Taskbar {
-    /// `clicks` gets the index of the button pressed. To be called where gpui
-    /// builds the root view: the window is not on the taskbar yet.
+    /// `clicks` gets the button pressed. To be called where gpui builds the
+    /// root view: the window is not on the taskbar yet.
     pub fn new(hwnd: HWND, buttons: Vec<Button>, clicks: Sender<Event>) -> Result<Self> {
         unsafe {
             let list: ITaskbarList3 = CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)?;
@@ -76,7 +95,7 @@ impl Taskbar {
         self.state.ready.get()
     }
 
-    /// Changes icons, tips and states; there are always as many buttons as
+    /// Changes icons, tips and states; there are always the same buttons as
     /// there were at first.
     pub fn set_buttons(&self, buttons: Vec<Button>) -> Result<()> {
         let shown = buttons_data(&buttons);
@@ -130,11 +149,10 @@ impl State {
 fn buttons_data(buttons: &[Button]) -> Vec<THUMBBUTTON> {
     buttons
         .iter()
-        .zip(FIRST..)
-        .map(|(button, id)| {
+        .map(|button| {
             let mut data = THUMBBUTTON {
                 dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
-                iId: id,
+                iId: button.does.id(),
                 hIcon: button.icon.handle(),
                 dwFlags: if button.enabled {
                     THBF_ENABLED
@@ -143,7 +161,7 @@ fn buttons_data(buttons: &[Button]) -> Vec<THUMBBUTTON> {
                 },
                 ..Default::default()
             };
-            copy_text(&mut data.szTip, &button.tip);
+            copy_text(&mut data.szTip, button.tip);
             data
         })
         .collect()
@@ -164,8 +182,11 @@ unsafe extern "system" fn subclass_proc(
         if message == state.created {
             // Without the buttons the window still works.
             _ = state.show_all();
-        } else if message == WM_COMMAND && high == THBN_CLICKED && low >= FIRST {
-            _ = state.clicks.try_send(Event::Button((low - FIRST) as usize));
+        } else if message == WM_COMMAND
+            && high == THBN_CLICKED
+            && let Some(button) = Does::ALL.into_iter().find(|does| does.id() == low)
+        {
+            _ = state.clicks.try_send(Event::Button(button));
             return LRESULT(0);
         } else if message == WM_NCDESTROY {
             _ = RemoveWindowSubclass(hwnd, Some(subclass_proc), id);

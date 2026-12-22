@@ -451,6 +451,11 @@ impl Playback {
         self.snapshot.queue.current().map(|entry| entry.track)
     }
 
+    /// Whether an episode of a podcast plays, also before its details are there.
+    pub fn is_episode(&self) -> bool {
+        matches!(self.track(), Some(Track::Episode(_)))
+    }
+
     /// What the button for the modes shows: also one that is still to come.
     pub fn mode(&self) -> PlayMode {
         self.chosen.unwrap_or_else(|| self.snapshot.queue.mode())

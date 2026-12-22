@@ -926,7 +926,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
 }
 
 fn picture(song: &Song) -> (Artwork, u64) {
-    (song.album.artwork.clone(), song.album.id.0)
+    (song.album.artwork.clone(), artwork::seed(&song.album))
 }
 
 impl Carrier for DownloadCarrier {

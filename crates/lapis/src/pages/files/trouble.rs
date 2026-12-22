@@ -224,7 +224,7 @@ pub fn view(
         let art = if album.artwork == Artwork::None {
             tile(IconName::FileMusic, px(SIDE), cx).into_any_element()
         } else {
-            let cover = artwork::cover(&album.artwork, album.id.0, px(SIDE), window, cx);
+            let cover = artwork::cover(&album.artwork, artwork::seed(album), px(SIDE), window, cx);
             let cover = Cover::new(cover, px(SIDE));
             div().opacity(0.45).child(cover).into_any_element()
         };

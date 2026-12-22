@@ -9,7 +9,7 @@ use gpui::{
     relative,
 };
 use lapis_files::{Downloaded, Item as Kept, MoveState, Moving, Space, name_of};
-use lapis_model::{Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Quality, Song, SongId};
+use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, Quality, Song, SongId};
 use lapis_store::settings::{Downloads, FileName, Subfolders};
 use lapis_ui::format::size;
 use lapis_ui::{ActiveTheme, Button, Icon, IconName, SelectOption, Toast, toast};
@@ -465,12 +465,12 @@ fn sample() -> Song {
         title: "末班车以后".into(),
         subtitle: None,
         artists: [ArtistRef {
-            id: ArtistId(0),
+            id: None,
             name: "南风来信".into(),
         }]
         .into(),
         album: AlbumRef {
-            id: AlbumId(0),
+            id: None,
             name: "城市另一头".into(),
             artwork: Artwork::None,
         },

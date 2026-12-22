@@ -17,8 +17,8 @@ use super::{Desktop, window::Handle};
 use crate::{
     keys::{self, on_layout},
     now::{self, Now},
-    now_bar,
     services::services,
+    transport::{self, VOLUME_STEP},
 };
 
 /// Those that do more the longer they are held.
@@ -199,10 +199,10 @@ pub fn press(action: Action, cx: &mut App) {
         Action::ToggleWindow if is_used(handle) => super::hide(cx),
         Action::ToggleWindow => super::show_main(cx),
         Action::PlayPause => services(cx).playback.read(cx).toggle(cx),
-        Action::Previous => now_bar::player(cx).previous(),
-        Action::Next => now_bar::player(cx).next(),
-        Action::VolumeUp => now_bar::turn_volume(keys::VOLUME_STEP, cx),
-        Action::VolumeDown => now_bar::turn_volume(-keys::VOLUME_STEP, cx),
+        Action::Previous => transport::player(cx).previous(),
+        Action::Next => transport::player(cx).next(),
+        Action::VolumeUp => transport::turn_volume(VOLUME_STEP, cx),
+        Action::VolumeDown => transport::turn_volume(-VOLUME_STEP, cx),
         // The heart in the window says what came of it.
         Action::Like if is_used(handle) => {
             let _ = main.update(cx, |_, window, cx| {
@@ -215,7 +215,7 @@ pub fn press(action: Action, cx: &mut App) {
             }
         }
         Action::DesktopLyrics => {
-            now_bar::toggle_desktop_lyrics(cx);
+            transport::toggle_desktop_lyrics(cx);
         }
         // These are only for a window that is in front.
         Action::NowPlaying

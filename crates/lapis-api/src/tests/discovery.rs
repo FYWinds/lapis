@@ -128,7 +128,7 @@ fn sections_have_what_this_client_knows() {
     assert_eq!(ids(&songs), [1]);
     let numbers: Vec<AlbumId> = albums.iter().map(|album| album.id).collect();
     assert_eq!(numbers, [31, 32].map(AlbumId));
-    assert_eq!(albums[0].artists[0].id, ArtistId(5));
+    assert_eq!(albums[0].artists[0].id, Some(ArtistId(5)));
 
     let HomeContent::Episodes(episodes) = section(HomeKind::MusicEpisodes).content else {
         panic!("not episodes");

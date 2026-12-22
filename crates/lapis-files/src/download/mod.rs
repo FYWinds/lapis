@@ -31,7 +31,7 @@ use self::{
     mover::SharedTally,
 };
 use crate::{
-    Failure, Progress, paths,
+    Failure, Progress, paths, records,
     signal::Shown,
     transfers::Pace,
     worker::{Hub as _, Worker},
@@ -40,18 +40,24 @@ use crate::{
 /// The tables of [`Downloads`].
 pub const SCHEMA: Schema = Schema {
     name: "downloads",
-    steps: &[|file| {
-        file.execute_batch(
-            "CREATE TABLE download_jobs (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );
-            CREATE TABLE download_files (
-                id INTEGER NOT NULL PRIMARY KEY,
-                record TEXT NOT NULL
-            );",
-        )
-    }],
+    steps: &[
+        |file| {
+            file.execute_batch(
+                "CREATE TABLE download_jobs (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );
+                CREATE TABLE download_files (
+                    id INTEGER NOT NULL PRIMARY KEY,
+                    record TEXT NOT NULL
+                );",
+            )
+        },
+        |file| {
+            records::without_zeros(file, "download_jobs")?;
+            records::without_zeros(file, "download_files")
+        },
+    ],
 };
 
 /// Loads a picture from exactly this address.
