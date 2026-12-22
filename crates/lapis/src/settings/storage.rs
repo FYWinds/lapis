@@ -52,12 +52,15 @@ impl Content {
         let services = services(cx);
         let settings = services.settings.clone();
         let mut watch = services.engine.downloads().watch();
-        let following =
-            cx.spawn(
-                async move |this, cx| {
-                    while watch.changed().await && this.update(cx, Self::follow).is_ok() {}
-                },
-            );
+        let following = cx.spawn(async move |this, cx| {
+            // Otherwise it catches up when it is opened.
+            let follow = |this: &mut Self, cx: &mut Context<Self>| {
+                if is_open(cx) {
+                    this.follow(cx);
+                }
+            };
+            while watch.changed().await && this.update(cx, follow).is_ok() {}
+        });
         let watching = cx.observe(&settings, |this, _, cx| {
             let limit = parts::now(cx).cache.limit_gb;
             if std::mem::replace(&mut this.limit, limit) != limit {
