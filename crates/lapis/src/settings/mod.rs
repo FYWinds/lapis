@@ -680,13 +680,18 @@ impl SettingsLayer {
             .track_focus(&handle.tab_stop(true))
             .key_context(focus::PRESSED)
             .text_color(theme.text_secondary)
-            .map(|row| {
+            .when(chosen, |row| {
+                row.bg(theme.accent_soft)
+                    .text_color(lit)
+                    .font_weight(FontWeight::MEDIUM)
+            })
+            // Without one while it is chosen, it would not notice that the
+            // pointer leaves, and stay bright.
+            .hover(move |style| {
                 if chosen {
-                    row.bg(theme.accent_soft)
-                        .text_color(lit)
-                        .font_weight(FontWeight::MEDIUM)
+                    style
                 } else {
-                    row.hover(move |style| style.bg(hover).text_color(lit))
+                    style.bg(hover).text_color(lit)
                 }
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
