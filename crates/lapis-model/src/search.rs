@@ -1,5 +1,7 @@
 use std::{ops::Range, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     AlbumSummary, Answer, ArtistSummary, Cursor, Episode, Page, Person, PlaylistSummary,
     PodcastSummary, Song,
@@ -45,14 +47,15 @@ pub struct SearchQuery {
     pub exact: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestion {
     pub words: Arc<str>,
     /// The bytes of `words` that match what was typed.
+    #[serde(default)]
     pub hits: Vec<Range<usize>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchOverview {
     /// The words these are the results for, if not the ones asked with.
     pub corrected: Option<Arc<str>>,
@@ -67,13 +70,13 @@ pub struct SearchOverview {
 }
 
 /// The first few of a list that is asked for separately.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Excerpt<T> {
     pub items: Vec<T>,
     pub total: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BestMatch {
     Artist(ArtistSummary),
     Album(AlbumSummary),
@@ -81,7 +84,7 @@ pub enum BestMatch {
 }
 
 /// A song found by its words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LyricMatch {
     pub song: Song,
     pub line: Arc<str>,

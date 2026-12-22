@@ -2,6 +2,8 @@ use std::{path::PathBuf, pin::Pin, sync::Arc};
 
 use futures_core::Stream;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{Answer, Cursor, FileTags, Media, Page, Result, Song, SongId};
 
 /// The user's own files, kept by the service.
@@ -21,20 +23,20 @@ pub trait Cloud: Send + Sync + 'static {
     fn upload(&self, upload: Upload) -> Uploading;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudFiles {
     pub page: Page<CloudFile>,
     pub space: CloudSpace,
 }
 
 /// In bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudSpace {
     pub used: u64,
     pub capacity: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudFile {
     /// From the catalogue, or made up from what the file says about itself.
     pub song: Song,

@@ -18,8 +18,10 @@ macro_rules! ids {
 }
 
 ids! {
+    /// Zero for a song the catalogue does not have (an unmatched file on this
+    /// machine). Then only the file tells it from others.
     SongId,
-    /// Zero when a song has no album in the catalogue (an unmatched cloud file).
+    /// Zero when a song has no album in the catalogue (an unmatched file).
     AlbumId,
     /// Zero for a name the catalogue does not know.
     ArtistId,
@@ -28,6 +30,9 @@ ids! {
     PodcastId,
     /// One episode of a podcast.
     EpisodeId,
+    /// A song in the music library of this machine, or a part of a file that
+    /// holds several. Nobody else knows it.
+    FileId,
     /// Of a podcast category, or of one of the parts it is divided into.
     PodcastCategoryId,
     CommentId,

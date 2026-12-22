@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, DislikeReason, Episode, PlaylistId,
     PlaylistSummary, PodcastSummary, Song, SongId,
@@ -37,7 +39,7 @@ pub trait Discovery: Send + Sync + 'static {
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DailySong {
     pub song: Song,
     /// Why it was chosen, to be shown as it is.
@@ -62,7 +64,7 @@ pub enum HomeKind {
     Podcasts,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeSection {
     /// In the service's words: which song the others are like, which style it
     /// is.
@@ -70,7 +72,7 @@ pub struct HomeSection {
     pub content: HomeContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HomeContent {
     Features(Vec<Feature>),
     Playlists(Vec<PlaylistCard>),
@@ -84,7 +86,7 @@ pub enum HomeContent {
 }
 
 /// A playlist where there is room for its picture and name only.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaylistCard {
     pub id: PlaylistId,
     pub title: Arc<str>,
@@ -93,7 +95,7 @@ pub struct PlaylistCard {
 }
 
 /// One thing put in front, with words that say why.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Feature {
     pub target: FeatureTarget,
     pub title: Arc<str>,
@@ -101,10 +103,11 @@ pub struct Feature {
     pub reason: Option<Arc<str>>,
     pub artwork: Artwork,
     /// The ones to show with it, not all there are.
+    #[serde(default)]
     pub songs: Vec<Song>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FeatureTarget {
     Daily,
     Roam,
@@ -112,14 +115,14 @@ pub enum FeatureTarget {
     Chart(PlaylistId),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChartGroup {
     pub name: Arc<str>,
     pub charts: Vec<Chart>,
 }
 
 /// A chart is a playlist, and is opened as one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chart {
     pub id: PlaylistId,
     pub title: Arc<str>,
@@ -127,10 +130,11 @@ pub struct Chart {
     /// How often it changes, in words.
     pub schedule: Arc<str>,
     /// Its first places. Only the main charts come with them.
+    #[serde(default)]
     pub top: Vec<ChartEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChartEntry {
     pub song: SongId,
     pub title: Arc<str>,

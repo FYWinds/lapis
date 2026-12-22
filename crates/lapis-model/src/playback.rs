@@ -5,8 +5,8 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, EpisodeId, Error, Playability, PlaylistId, PodcastCategoryId,
-    PodcastId, Quality, Result, Song, SongId,
+    AlbumId, Answer, ArtistId, EpisodeId, Error, FileId, Playability, PlaylistId,
+    PodcastCategoryId, PodcastId, Quality, Result, Song, SongId,
 };
 
 /// Sound, songs for the queue, and telling the service what became of them.
@@ -66,6 +66,10 @@ pub trait Playback: Send + Sync + 'static {
 pub enum Track {
     Song(SongId),
     Episode(EpisodeId),
+    /// From the music library of this machine. The service cannot be asked
+    /// about it: a [`Backend`](crate::Backend) fails with
+    /// [`NotFound`](crate::ErrorKind::NotFound).
+    File(FileId),
 }
 
 /// Which list something was played from.
@@ -288,6 +292,8 @@ pub enum DislikeAbout {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayReport {
     pub event: PlayEvent,
+    /// A file that is a song of the catalogue is reported as that song, with
+    /// [`from_file`](Self::from_file); others are not reported.
     pub track: Track,
     pub origin: Origin,
     pub scene: Scene,

@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, Answer, ArtistId, Cursor, Lyrics, Page, PlaylistId, SongId, UserRef};
+use crate::{AlbumId, Answer, ArtistId, Cursor, FileId, Lyrics, Page, PlaylistId, SongId, UserRef};
 
 /// What the service has, looked up by its number.
 pub trait Catalog: Send + Sync + 'static {
@@ -41,6 +41,8 @@ pub enum Artwork {
     #[default]
     None,
     Remote(Arc<str>),
+    /// Inside a file of the user's own, or beside it.
+    File(FileId),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,10 +69,13 @@ pub struct Song {
     pub duration: Duration,
     /// Which disc of the album it is on, and where on it. Zero when the service
     /// does not tell.
+    #[serde(default)]
     pub disc: u32,
+    #[serde(default)]
     pub number: u32,
     pub released_at: Option<i64>,
     /// The user keeps a file of it in the cloud drive.
+    #[serde(default)]
     pub in_cloud: bool,
     pub access: Access,
 }
@@ -85,6 +90,7 @@ pub struct Access {
     pub greyed: bool,
     pub tag: Option<Tag>,
     /// Only this service has it.
+    #[serde(default)]
     pub exclusive: bool,
     /// The best quality the catalogue has, regardless of the account.
     pub best: Option<Quality>,
@@ -190,6 +196,7 @@ pub struct Playlist {
     /// [`Catalog::songs`] answers.
     pub entries: Arc<[TrackEntry]>,
     /// The songs that came along with the playlist: some of its first ones.
+    #[serde(default)]
     pub songs: Vec<Song>,
 }
 

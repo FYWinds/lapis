@@ -39,8 +39,8 @@ pub use discovery::{
 };
 pub use error::{Error, ErrorKind, Result};
 pub use id::{
-    AlbumId, ArtistId, CommentId, EpisodeId, PlaylistId, PodcastCategoryId, PodcastId, SongId,
-    UserId,
+    AlbumId, ArtistId, CommentId, EpisodeId, FileId, PlaylistId, PodcastCategoryId, PodcastId,
+    SongId, UserId,
 };
 pub use library::{Library, NewPlaylist, Played, PlaylistEdit, SongTag, SongTagGroup, TagGroup};
 pub use load::{Load, Phase};
