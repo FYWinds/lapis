@@ -109,6 +109,7 @@ fn setback(setback: &Setback) -> Toast {
         }
         SetbackKind::Roam => "没能开始漫游",
         SetbackKind::Dislike => "没能告诉服务器你不喜欢这首歌",
+        SetbackKind::UndoDislike => "没能撤销",
     };
     Toast::new(title)
         .description(if setback.error.kind == ErrorKind::NotFound {

@@ -208,6 +208,9 @@ pub fn reasons_menu(
 
 /// Tells the service, goes on to the next one, and lets the user take it back.
 pub fn dislike(reason: DislikeReason, cx: &mut App) {
+    let Some(disliked) = song(cx) else {
+        return;
+    };
     let (is_undoable, about) = (reason.undoable, reason.about);
     let turn = |way, cx: &mut App| {
         let song = song(cx);
@@ -229,7 +232,9 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
         if is_undoable {
             said.action("撤销", move |_, cx| {
                 turn(Way::Back, cx);
-                services(cx).engine.player().undo_dislike();
+                if !services(cx).engine.player().undo_dislike(disliked) {
+                    turn(Way::On, cx);
+                }
             })
         } else {
             said
