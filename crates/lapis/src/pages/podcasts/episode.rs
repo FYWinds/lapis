@@ -22,7 +22,7 @@ use lapis_ui::{
     motion, page_width,
 };
 
-use super::super::common::{come, comments, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -161,7 +161,7 @@ impl EpisodePage {
                 self.show(episode, cx);
             }
             Err(error) => {
-                if is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.episode.clear();
                 } else if self.episode.value().is_some() {
@@ -896,7 +896,7 @@ impl Render for EpisodePage {
                     .child(header)
                     .child(self.content(&episode, window, cx))
             }
-            (None, Some(error)) if is_gone(&error) => frame.child(self.gone().page()),
+            (None, Some(error)) if error.is_gone() => frame.child(self.gone().page()),
             (None, Some(error)) => {
                 let this = cx.entity().downgrade();
                 frame.child(trouble(&error, self.gone(), move |_, cx| {

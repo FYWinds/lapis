@@ -1,16 +1,13 @@
 //! What pages about one thing have in common: getting it, what stands there
 //! when that fails, and the text about it.
 
-use std::pin::pin;
 use std::time::{Duration, Instant};
 
-use futures_lite::future::or;
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Pixels, SharedString, Window, div,
     prelude::*, px, relative,
 };
-use lapis_model::{Answer, Error, ErrorKind, Result, Thread};
-use lapis_store::{Cached, Reply};
+use lapis_model::{Error, ErrorKind, Thread};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, IconName, Message, Toast, ToastTone, metrics, motion,
     page_width, toast,
@@ -25,31 +22,6 @@ const COME: Duration = Duration::from_millis(360);
 const BELOW: f32 = 6.;
 /// Text is not wider than this.
 const TEXT: f32 = 760.;
-
-/// Waits for an answer. What is kept from last time is shown until then, if it
-/// is found before.
-pub async fn ask<T>(
-    kept: Option<Reply<Option<Cached<T>>>>,
-    answer: Answer<T>,
-    show: impl FnOnce(T),
-) -> Result<T> {
-    let mut answer = pin!(answer);
-    let first = or(
-        async {
-            if let Some(kept) = kept
-                && let Ok(Some(kept)) = kept.await
-            {
-                show(kept.value);
-            }
-            None
-        },
-        async { Some((&mut answer).await) },
-    );
-    match first.await {
-        Some(answer) => answer,
-        None => answer.await,
-    }
-}
 
 /// Calls `back` whenever the user comes back to a page that was left.
 pub fn on_return<T: 'static>(
@@ -75,11 +47,6 @@ pub fn on_return<T: 'static>(
         });
     })
     .detach();
-}
-
-/// Whether what a page shows is of no use any more after this error.
-pub fn is_gone(error: &Error) -> bool {
-    matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied)
 }
 
 /// Says that what is on screen could not be brought up to date. Without a
@@ -148,7 +115,7 @@ pub fn trouble(
     gone: Message,
     retry: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Message {
-    if is_gone(error) {
+    if error.is_gone() {
         gone.action(back("回去")).page()
     } else {
         failure(error, retry)

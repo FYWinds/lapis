@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Context, Task};
+use gpui::{App, Context, Task};
 use lapis_model::{
     AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Error, Load, Origin,
     Page, Person, Phase, PlaylistKind, PodcastId, PodcastSummary, UserId,
@@ -14,6 +14,7 @@ use lapis_store::{CacheKey, Collected as Piece, CollectedState, Update};
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::asked::or_kept;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::switch::{self, Switch, Telling};
@@ -174,17 +175,14 @@ impl Collection {
         let kept = is_new.then(|| profile.cached(T::key()));
         let first = services(cx).ask(|it| T::ask(&**it, me, None));
         shelf.asking = cx.spawn(async move |this, cx| {
-            if let Some(kept) = kept
-                && let Ok(Some(kept)) = kept.await
-            {
+            let first = or_kept(kept, first, |kept| {
                 let _ = this.update(cx, |this, cx| {
                     let shelf = T::shelf_mut(this);
-                    shelf.items = Load::ready(kept.value);
-                    shelf.items.begin();
+                    shelf.items = Load::kept(kept.value);
                     shelf.is_whole = true;
                     cx.notify();
                 });
-            }
+            });
             let mut all: Vec<T> = Vec::new();
             let mut piece = first.await;
             loop {
@@ -209,8 +207,7 @@ impl Collection {
                         this.compare(states, cx);
                     } else if !shelf.is_whole {
                         // Better than nothing while the rest is on its way.
-                        shelf.items = Load::ready(all.clone());
-                        shelf.items.begin();
+                        shelf.items = Load::kept(all.clone());
                     }
                     cx.notify();
                     next.map(|next| services(cx).ask(|it| T::ask(&**it, me, Some(next))))
@@ -221,9 +218,8 @@ impl Collection {
                     Err(_) => return,
                 }
             }
-            if let Err(error) = profile.cache(T::key(), all).await {
-                log::warn!("what was collected was not kept: {error}");
-            }
+            // It is written whether or not anybody waits.
+            drop(profile.cache(T::key(), all));
         });
         cx.notify();
     }
@@ -261,14 +257,9 @@ impl Collection {
         .detach();
     }
 
-    fn note(&self, state: CollectedState, cx: &mut Context<Self>) {
-        let noted = services(cx).engine.profile().see(state);
-        cx.background_spawn(async move {
-            if let Err(error) = noted.await {
-                log::warn!("it was not noted what the user has seen: {error}");
-            }
-        })
-        .detach();
+    fn note(&self, state: CollectedState, cx: &App) {
+        // It is written whether or not anybody waits.
+        drop(services(cx).engine.profile().see(state));
     }
 
     /// The playlists may be others now.

@@ -31,6 +31,7 @@ use super::common::{self, Facts};
 use super::listing::Listing;
 use super::pieces::{self, Pieces};
 use crate::account::{self, Act};
+use crate::asked::or_kept;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -244,7 +245,8 @@ impl ArtistPage {
         let answer = services.ask(|it| it.artist(self.id));
         let id = self.id;
         self.asking[0] = cx.spawn(async move |this, cx| {
-            let answer = common::ask(kept, answer, |artist| {
+            let answer = or_kept(kept, answer, |kept| {
+                let artist = kept.value;
                 let _ = this.update(cx, |this, cx| {
                     this.show(artist, cx);
                     this.artist.begin();
@@ -258,7 +260,7 @@ impl ArtistPage {
                 match answer {
                     Ok(artist) => this.show(artist, cx),
                     Err(error) => {
-                        if common::is_gone(&error) {
+                        if error.is_gone() {
                             this.artist.clear();
                         } else if this.artist.value().is_some() {
                             common::stale(&error, cx);

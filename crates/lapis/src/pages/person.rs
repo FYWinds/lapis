@@ -722,7 +722,7 @@ impl Render for PersonPage {
         }
         let state = self.profile.read(cx).load();
         let error = state.error().cloned();
-        let is_gone = error.as_ref().is_some_and(common::is_gone);
+        let is_gone = error.as_ref().is_some_and(Error::is_gone);
         let page = match state.value().filter(|_| !is_gone).cloned() {
             Some(profile) => {
                 let body = match self.tab {

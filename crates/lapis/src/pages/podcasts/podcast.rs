@@ -25,7 +25,7 @@ use lapis_ui::{
     TrackTable, component_meta, metrics, page_width, text_width,
 };
 
-use super::super::common::{come, comments, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, section, stale, trouble};
 use super::parts;
 use crate::comments::Comments;
 use crate::episodes;
@@ -177,8 +177,7 @@ impl PodcastPage {
                 && let Ok(Some(Cached { value, .. })) = kept.await
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.podcast = Load::ready(value);
-                    this.podcast.begin();
+                    this.podcast = Load::kept(value);
                     this.renew(cx);
                 });
             }
@@ -198,7 +197,7 @@ impl PodcastPage {
                 self.renew(cx);
             }
             Err(error) => {
-                if is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.podcast.clear();
                 } else if self.podcast.value().is_some() {

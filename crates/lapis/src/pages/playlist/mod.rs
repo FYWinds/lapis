@@ -28,6 +28,7 @@ use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
+use crate::asked::or_kept;
 use crate::comments::Comments;
 use crate::library::{LibraryEvent, SongsChange};
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
@@ -147,7 +148,8 @@ impl PlaylistPage {
             .then(|| services.engine.profile().cached_playlist(self.id));
         let answer = services.ask(|it| it.playlist(self.id));
         self.asking = cx.spawn(async move |this, cx| {
-            let answer = common::ask(kept, answer, |playlist| {
+            let answer = or_kept(kept, answer, |kept| {
+                let playlist = kept.value;
                 let _ = this.update(cx, |this, cx| {
                     this.show(playlist, cx);
                     this.playlist.begin();
@@ -174,7 +176,7 @@ impl PlaylistPage {
                 self.show(playlist, cx);
             }
             Err(error) => {
-                if common::is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.playlist.clear();
                     self.listing.clear();
