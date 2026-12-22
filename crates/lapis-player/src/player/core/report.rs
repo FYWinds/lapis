@@ -196,7 +196,7 @@ impl Core {
             | Origin::Roam
             | Origin::Recent
             | Origin::Cloud => true,
-            Origin::Search | Origin::Local | Origin::Other => false,
+            Origin::Ranking(_) | Origin::Search | Origin::Local | Origin::Other => false,
         };
         let hearing = self.hearing.as_ref();
         let report = hearing.and_then(|hearing| hearing.report.as_ref());
