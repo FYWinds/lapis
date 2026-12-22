@@ -240,6 +240,7 @@ pub(super) fn draw_tip(
     let tip = shown_in(window, cx)?.tip.as_ref()?;
     let theme = cx.theme();
     let words = div()
+        .debug_selector(|| "tip".into())
         .px(px(9.))
         .py(px(5.))
         .font(theme.font())

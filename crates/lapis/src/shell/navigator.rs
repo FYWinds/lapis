@@ -280,6 +280,45 @@ impl Navigator {
         self.backwards = backwards;
         seams::set_route(self.current.route, cx);
         services(cx).artwork.clone().update(cx, ArtworkCache::turn);
+        // Turned with the keys, the pointer has not left what it explained.
+        in_window(cx, lapis_ui::hide_tip);
         cx.notify();
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{IntoElement, TestAppContext, point, px};
+    use lapis_ui::FloatLayer;
+
+    use super::*;
+    use crate::made_up;
+
+    struct Floating;
+
+    impl Render for Floating {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            FloatLayer::new()
+        }
+    }
+
+    #[gpui::test]
+    fn what_a_page_explained_goes_with_it(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            install(Route::Charts, window, cx);
+            Floating
+        });
+        cx.update(|window, cx| {
+            let at = point(px(100.), px(100.));
+            lapis_ui::point_tip(&"why".into(), at, "why".into(), window, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tip").is_some());
+        cx.update(|_, cx| go(Route::Daily, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tip").is_none());
     }
 }
