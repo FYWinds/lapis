@@ -153,18 +153,19 @@ pub(crate) fn recycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
 /// Takes files out of the recycle bin again, the one that was put there last if
 /// there are several, and says which ones did not come, and why.
 pub(crate) fn unrecycle<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
-    let (mut wanted, mut failed) = (Vec::new(), Vec::new());
-    for (key, path) in files.into_iter().filter(|(_, path)| !path.exists()) {
-        // Its directory may have become empty and been removed.
-        match path.parent().map_or(Ok(()), fs::create_dir_all) {
-            Ok(()) => wanted.push((key, path)),
-            Err(error) => failed.push((key, storage(error))),
-        }
+    let gone = files.into_iter().filter(|(_, path)| !path.exists());
+    let gone: Vec<_> = gone.collect();
+    if gone.is_empty() {
+        return Vec::new();
     }
-    if !wanted.is_empty() {
-        failed.extend(bin::take(wanted));
-    }
-    failed
+    bin::take(gone)
+}
+
+/// The directory of a file that comes back may have become empty and been
+/// removed.
+fn make_way(path: &Path) -> Result<(), Error> {
+    let dir = path.parent().map_or(Ok(()), fs::create_dir_all);
+    dir.map_err(storage)
 }
 
 fn not_in_the_bin() -> Error {
@@ -195,7 +196,10 @@ mod real_bin {
         let take = |(of, path): (K, PathBuf)| {
             let item = last.remove(&key(&path)).ok_or_else(not_in_the_bin);
             // One by one: a failure ends the whole call.
-            let taken = item.and_then(|i| trash::os_limited::restore_all([i]).map_err(storage));
+            let taken = item.and_then(|item| {
+                make_way(&path)?;
+                trash::os_limited::restore_all([item]).map_err(storage)
+            });
             taken.err().map(|error| (of, error))
         };
         files.into_iter().filter_map(take).collect()
@@ -224,9 +228,10 @@ mod bin {
     pub fn take<K>(files: Vec<(K, PathBuf)>) -> Vec<(K, Error)> {
         let take = |(of, path): (K, PathBuf)| {
             let bytes = FILES.lock().unwrap().remove(&key(&path));
-            let taken = bytes
-                .ok_or_else(not_in_the_bin)
-                .and_then(|bytes| fs::write(&path, bytes).map_err(storage));
+            let taken = bytes.ok_or_else(not_in_the_bin).and_then(|bytes| {
+                make_way(&path)?;
+                fs::write(&path, bytes).map_err(storage)
+            });
             taken.err().map(|error| (of, error))
         };
         files.into_iter().filter_map(take).collect()
@@ -287,6 +292,19 @@ mod tests {
         assert!(files[0].exists() && files[2].exists());
         assert_eq!((failed.len(), failed[0].0), (1, 1));
         assert_eq!(failed[0].1.kind, ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_folder_is_made_only_for_what_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, lost) = (dir.path().join("kept"), dir.path().join("lost"));
+        fs::create_dir(&kept).unwrap();
+        fs::write(kept.join("a"), "a").unwrap();
+        assert!(recycle(vec![((), kept.join("a"))]).is_empty());
+        fs::remove_dir(&kept).unwrap();
+        assert!(unrecycle(vec![((), kept.join("a"))]).is_empty());
+        assert_eq!(unrecycle(vec![((), lost.join("b"))]).len(), 1);
+        assert!(kept.join("a").exists() && !lost.exists());
     }
 
     #[test]
