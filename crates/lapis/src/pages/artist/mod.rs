@@ -37,7 +37,7 @@ use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList, Sorting};
 use crate::song_rows::Group;
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, network, song_marks};
+use crate::{artwork, cards, collection, navigator, song_marks};
 
 static META: ComponentMeta = component_meta!("ArtistPage");
 
@@ -194,13 +194,13 @@ impl ArtistPage {
         let songs = cx.new(|_| {
             Pieces::new(
                 |song: &Song| song.id.0,
-                move |from, cx| services(cx).backend().artist_songs(id, from),
+                move |from, cx| services(cx).ask(|it| it.artist_songs(id, from)),
             )
         });
         let albums = cx.new(|_| {
             Pieces::new(
                 |album: &AlbumSummary| album.id.0,
-                move |from, cx| services(cx).backend().artist_albums(id, from),
+                move |from, cx| services(cx).ask(|it| it.artist_albums(id, from)),
             )
         });
         cx.observe(&songs, |this, _, cx| this.songs_came(cx))
@@ -248,7 +248,7 @@ impl ArtistPage {
         let profile = services.engine.profile();
         let is_new = self.artist.value().is_none();
         let kept = is_new.then(|| profile.cached(CacheKey::artist(self.id)));
-        let answer = services.backend().artist(self.id);
+        let answer = services.ask(|it| it.artist(self.id));
         let id = self.id;
         self.asking[0] = cx.spawn(async move |this, cx| {
             let answer = common::ask(kept, answer, |artist| {
@@ -262,7 +262,6 @@ impl ArtistPage {
                 drop(profile.cache(CacheKey::artist(id), artist.clone()));
             }
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 match answer {
                     Ok(artist) => this.show(artist, cx),
                     Err(error) => {
@@ -287,7 +286,7 @@ impl ArtistPage {
 
     fn ask_for_similar(&mut self, cx: &mut Context<Self>) {
         self.similar.begin();
-        let answer = services(cx).backend().similar_artists(self.id);
+        let answer = services(cx).ask(|it| it.similar_artists(self.id));
         self.asking[1] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {

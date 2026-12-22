@@ -93,7 +93,7 @@ impl Often {
                 continue;
             }
             self.photos.insert(id, None);
-            let answer = services(cx).backend().artist(id);
+            let answer = services(cx).ask(|it| it.artist(id));
             self.asking.push(cx.spawn(async move |this, cx| {
                 // Without one a colour stands in.
                 if let Ok(artist) = answer.await {

@@ -34,7 +34,7 @@ use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList};
-use crate::{arrangement, days, dialogs, navigator, network, roaming, song_actions, words};
+use crate::{arrangement, days, dialogs, navigator, roaming, song_actions, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
 
@@ -210,29 +210,25 @@ impl DailyPage {
             return;
         };
         let old = self.songs[at].clone();
-        let backend = services(cx).backend();
-        let answer = backend.dislike_daily(song, old.alg.clone(), reason.clone());
+        let answer = services(cx).ask(|it| it.dislike_daily(song, old.alg.clone(), reason.clone()));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                match answer {
-                    Ok(Some(new)) => {
-                        let said = format!("换成了《{}》", new.song.title);
-                        this.exchange(&old, new.clone(), cx);
-                        let said = Toast::new(said).icon(IconName::RefreshCw);
-                        this.offer_undo(said, old, Some(new), reason, cx);
-                    }
-                    Ok(None) => {
-                        let said = format!("拿掉了《{}》", old.song.title);
-                        this.take_out(old.song.id, cx);
-                        let said = Toast::new(said).icon(IconName::ThumbsDown);
-                        this.offer_undo(said, old, None, reason, cx);
-                    }
-                    Err(error) => {
-                        let failed = Toast::new("没能换一首").tone(ToastTone::Error);
-                        toast(cx, failed.description(words::trouble(&error)));
-                    }
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(Some(new)) => {
+                    let said = format!("换成了《{}》", new.song.title);
+                    this.exchange(&old, new.clone(), cx);
+                    let said = Toast::new(said).icon(IconName::RefreshCw);
+                    this.offer_undo(said, old, Some(new), reason, cx);
+                }
+                Ok(None) => {
+                    let said = format!("拿掉了《{}》", old.song.title);
+                    this.take_out(old.song.id, cx);
+                    let said = Toast::new(said).icon(IconName::ThumbsDown);
+                    this.offer_undo(said, old, None, reason, cx);
+                }
+                Err(error) => {
+                    let failed = Toast::new("没能换一首").tone(ToastTone::Error);
+                    toast(cx, failed.description(words::trouble(&error)));
                 }
             });
         })
@@ -252,9 +248,7 @@ impl DailyPage {
         }
         let page = cx.entity().downgrade();
         let back = move |_: &mut Window, cx: &mut App| {
-            let undone = services(cx)
-                .backend()
-                .undo_dislike(old.song.id, reason.clone());
+            let undone = services(cx).ask(|it| it.undo_dislike(old.song.id, reason.clone()));
             let (page, old, new) = (page.clone(), old.clone(), new.clone());
             cx.spawn(async move |cx| {
                 let undone = undone.await;

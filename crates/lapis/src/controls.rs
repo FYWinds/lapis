@@ -192,7 +192,7 @@ impl Controls {
         let Some(song) = song else {
             return;
         };
-        let reasons = services(cx).backend().dislike_reasons(song, MetIn::Roam);
+        let reasons = services(cx).ask(|it| it.dislike_reasons(song, MetIn::Roam));
         self.asking = cx.spawn(async move |this, cx| {
             let Ok(reasons) = reasons.await else {
                 return;
