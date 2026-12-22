@@ -95,9 +95,9 @@ impl Client {
             }
         };
         match &engine.signing {
-            Ok(signing) => signing.gate().status(signing.signer.kind()),
-            Err(None) => SigningStatus::NotSetUp,
-            Err(Some((trouble, since))) => SigningStatus::Degraded {
+            Ok(Some(signing)) => signing.gate().status(signing.signer.kind()),
+            Ok(None) => SigningStatus::NotSetUp,
+            Err((trouble, since)) => SigningStatus::Degraded {
                 trouble: *trouble,
                 since: *since,
                 probing: false,

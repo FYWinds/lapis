@@ -198,15 +198,13 @@ impl State {
 pub struct Engine {
     pub device: Arc<Device>,
     pub version: Version,
-    pub signing: Result<Signing, NotSigning>,
+    /// `None` when no sign service was set up; else why and when none was found.
+    pub signing: Result<Option<Signing>, (SigningTrouble, SystemTime)>,
 }
-
-/// When and why no sign service was found; no reason if none was set up.
-pub type NotSigning = Option<(SigningTrouble, SystemTime)>;
 
 impl Engine {
     pub fn signing(&self) -> Option<&Signing> {
-        self.signing.as_ref().ok()
+        self.signing.as_ref().ok()?.as_ref()
     }
 }
 
@@ -374,20 +372,19 @@ impl Client {
                     continue;
                 }
                 let before = state.saved.version.clone();
+                let kept = || before.clone().unwrap_or_else(Version::builtin);
                 let (version, signing) = match connected {
-                    Ok((signer, describe)) => {
+                    Ok(Some((signer, describe))) => {
                         let version = Version::from(describe);
                         let saved = &mut state.saved;
                         saved.key.take_if(|key| key.appver != version.appver);
                         saved.version = Some(version.clone());
                         let key = saved.key.as_ref().map(|key| key.blob.as_str().into());
                         let gate = Mutex::new(Gate::new(key));
-                        (version, Ok(Signing { signer, gate }))
+                        (version, Ok(Some(Signing { signer, gate })))
                     }
-                    Err(trouble) => (
-                        before.clone().unwrap_or_else(Version::builtin),
-                        Err(trouble.map(|trouble| (trouble, SystemTime::now()))),
-                    ),
+                    Ok(None) => (kept(), Ok(None)),
+                    Err(trouble) => (kept(), Err((trouble, SystemTime::now()))),
                 };
                 let engine = Arc::new(Engine {
                     device,
@@ -401,7 +398,7 @@ impl Client {
                 // Only a head start for the next run; `save` logs failures.
                 let _ = self.save();
             }
-            if engine.signing.is_ok() {
+            if engine.signing().is_some() {
                 self.renew_key(&engine, KeyRequestType::Active);
             }
             return engine;

@@ -235,10 +235,19 @@ fn another_signer_takes_over_at_once() {
         } => Some((trouble, probing)),
         _ => None,
     };
+    let unsuitable = Some((SigningTrouble::Unsuitable, false));
     let mut wrong = signer.config();
     wrong.server.as_mut().expect("a server").url = "http://sign.example".to_owned();
-    let unsuitable = Some((SigningTrouble::Unsuitable, false));
     assert_eq!(trouble(set(wrong)), unsuitable);
+    let wrong_token = Some((SigningTrouble::WrongToken, false));
+    let mut wrong = signer.config();
+    wrong.server.as_mut().expect("a server").token = "two\nlines".to_owned();
+    assert_eq!(trouble(set(wrong)), wrong_token);
+    // Not the service itself, but what stands in front of it.
+    let doorman = Listener::start(|_| Say::Status(401));
+    let mut stopped = signer.config();
+    stopped.server.as_mut().expect("a server").url = doorman.base.clone();
+    assert_eq!(trouble(set(stopped)), wrong_token);
     let missing = SignerConfig {
         library: Some(r"C:\nowhere\sign.dll".into()),
         server: None,
@@ -391,16 +400,15 @@ fn real_backends_speak_the_contract() {
             token: var("LAPIS_SIGN_TOKEN"),
         }),
     };
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .expect("a runtime");
     for (config, is_library) in [(library, true), (server, false)] {
         let dir = tempfile::tempdir().expect("a directory");
         let path = runtime.block_on(async {
-            let (signer, describe) = Signer::connect(&config, dir.path(), tuning("").signer)
-                .await
-                .expect("a backend");
+            let connected = Signer::connect(&config, dir.path(), tuning("").signer).await;
+            let (signer, describe) = connected.ok().flatten().expect("a backend");
             assert_eq!(matches!(signer, Signer::Library(_)), is_library);
             assert!(describe.user_agent.ends_with(&describe.appver));
 
