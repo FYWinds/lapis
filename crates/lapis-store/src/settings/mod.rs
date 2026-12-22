@@ -1,0 +1,524 @@
+//! Everything the user can choose, with what it is before they do.
+//!
+//! The names of the fields are the names in the file.
+
+mod shortcuts;
+#[cfg(test)]
+mod tests;
+mod value;
+
+use std::{mem, path::PathBuf, sync::Arc};
+
+use lapis_model::Quality;
+use toml_edit::{Array, TableLike};
+
+pub use shortcuts::{Action, InvalidShortcut, NoShortcut, Reach, Shortcut, Shortcuts};
+pub use value::Secret;
+
+use value::{Value, choice, group, read_group, record, write_group};
+
+/// Bands of the equalizer.
+pub const BANDS: usize = 10;
+/// The most a band can be turned up or down, in dB.
+pub const MAX_BAND_GAIN: f32 = 12.0;
+
+macro_rules! settings {
+    ($($(#[$doc:meta])* $field:ident: $type:ident,)*) => {
+        #[derive(Debug, Clone, Default, PartialEq)]
+        pub struct Settings {
+            $($(#[$doc])* pub $field: $type,)*
+        }
+
+        impl Settings {
+            pub(crate) fn read(file: &dyn TableLike) -> Self {
+                Self { $($field: read_group(stringify!($field), file),)* }
+            }
+
+            /// Writes what is different from `known`, which is what the file
+            /// says already.
+            pub(crate) fn write(&self, known: &Self, file: &mut dyn TableLike) {
+                $(write_group(&self.$field, &known.$field, stringify!($field), file);)*
+            }
+
+            pub(crate) fn tidy(&mut self) {
+                $(value::Group::tidy(&mut self.$field);)*
+            }
+        }
+    };
+}
+
+settings! {
+    appearance: Appearance,
+    now_playing: NowPlaying,
+    /// In the panel, the full page and the mini player.
+    lyrics: Lyrics,
+    desktop_lyrics: DesktopLyrics,
+    mini_player: MiniPlayer,
+    sound: Sound,
+    crossfade: Crossfade,
+    equalizer: Equalizer,
+    downloads: Downloads,
+    cache: Cache,
+    shortcuts: Shortcuts,
+    system: System,
+    proxy: Proxy,
+    privacy: Privacy,
+    signing: Signing,
+    remembered: Remembered,
+}
+
+impl Settings {
+    /// Everything as it was in the beginning, but for what nobody could guess
+    /// back or did not choose on a settings page: the signing service, the
+    /// user's own equalizer presets and [`Remembered`].
+    pub fn reset(&mut self) {
+        *self = Self {
+            signing: mem::take(&mut self.signing),
+            remembered: mem::take(&mut self.remembered),
+            equalizer: Equalizer {
+                presets: mem::take(&mut self.equalizer.presets),
+                ..Equalizer::default()
+            },
+            ..Self::default()
+        };
+    }
+}
+
+group! {
+    Appearance {
+        theme: Theme = Theme::System;
+        accent: Accent = Accent::Coral;
+        text_size: TextSize = TextSize::Standard;
+        motion: Motion = Motion::System;
+        home: Home = Home::Cover;
+    }
+}
+
+choice! {
+    Theme {
+        System = "system",
+        Light = "light",
+        Dark = "dark",
+    }
+}
+
+choice! {
+    Accent {
+        Coral = "coral",
+        Orange = "orange",
+        Amber = "amber",
+        Green = "green",
+        Teal = "teal",
+        Blue = "blue",
+        Violet = "violet",
+        Pink = "pink",
+        Graphite = "graphite",
+    }
+}
+
+choice! {
+    TextSize {
+        Small = "small",
+        Standard = "standard",
+        Large = "large",
+        ExtraLarge = "extra_large",
+    }
+}
+
+choice! {
+    Motion {
+        System = "system",
+        Full = "full",
+        Reduced = "reduced",
+    }
+}
+
+choice! {
+    /// Which of the home pages.
+    Home {
+        Cover = "cover",
+        Today = "today",
+        Shelves = "shelves",
+    }
+}
+
+group! {
+    /// The page of the current song.
+    NowPlaying {
+        style: PageStyle = PageStyle::Split;
+        /// How the button of the play mode goes from one icon to the next.
+        mode_animation: ModeAnimation = ModeAnimation::Replace;
+    }
+}
+
+choice! {
+    PageStyle {
+        /// The cover on the left, the lyrics on the right.
+        Split = "split",
+        Lyrics = "lyrics",
+        /// The cover fills the window.
+        Cover = "cover",
+    }
+}
+
+choice! {
+    ModeAnimation {
+        Replace = "replace",
+        Blur = "blur",
+        Draw = "draw",
+    }
+}
+
+group! {
+    Lyrics {
+        size: LyricSize = LyricSize::Medium;
+        font: LyricFont = LyricFont::Interface;
+        alignment: LyricAlignment = LyricAlignment::Left;
+        /// Follow the singing within a line, where the lyrics tell.
+        word_by_word: bool = true;
+        translation: bool = true;
+        romanization: bool = true;
+    }
+}
+
+choice! {
+    LyricSize {
+        Small = "small",
+        Medium = "medium",
+        Large = "large",
+    }
+}
+
+choice! {
+    LyricFont {
+        /// The one of the rest of the interface.
+        Interface = "interface",
+        Song = "song",
+        Kai = "kai",
+        FangSong = "fangsong",
+        DengXian = "dengxian",
+    }
+}
+
+choice! {
+    LyricAlignment {
+        Left = "left",
+        Center = "center",
+        Right = "right",
+    }
+}
+
+group! {
+    DesktopLyrics {
+        shown: bool = false;
+        /// The pointer goes through to the window behind.
+        locked: bool = false;
+        second_line: SecondLine = SecondLine::Translation;
+        /// Of the first line, in pixels.
+        size: u8 = 34, within 20..=72;
+        color: LyricColor = LyricColor::White;
+        direction: LyricDirection = LyricDirection::Horizontal;
+        alignment: DesktopAlignment = DesktopAlignment::Center;
+        outline: bool = true;
+        hide_in_full_screen: bool = true;
+        hide_when_paused: bool = false;
+    }
+}
+
+choice! {
+    /// What is under the line that is sung. A song without it shows the next
+    /// line.
+    SecondLine {
+        None = "none",
+        Next = "next",
+        Translation = "translation",
+        Romanization = "romanization",
+    }
+}
+
+choice! {
+    /// Of what was sung.
+    LyricColor {
+        White = "white",
+        /// The colour of the cover.
+        Cover = "cover",
+        Red = "red",
+        Amber = "amber",
+        Green = "green",
+        Blue = "blue",
+        Violet = "violet",
+        /// Dark with a light outline; all others are the other way round.
+        Ink = "ink",
+    }
+}
+
+choice! {
+    LyricDirection {
+        Horizontal = "horizontal",
+        Vertical = "vertical",
+    }
+}
+
+choice! {
+    /// Along the direction of the line.
+    DesktopAlignment {
+        Start = "start",
+        Center = "center",
+        End = "end",
+    }
+}
+
+group! {
+    MiniPlayer {
+        view: MiniView = MiniView::Bar;
+        on_top: bool = true;
+    }
+}
+
+choice! {
+    MiniView {
+        Bar = "bar",
+        Cover = "cover",
+        Lyrics = "lyrics",
+        Queue = "queue",
+    }
+}
+
+group! {
+    Sound {
+        /// The most that is asked for, also when the account gets less.
+        quality: Quality = Quality::ExHigh;
+        /// The one to play on whenever it is there; `None` follows the system.
+        output: Option<Output> = None;
+        /// Brings all songs to the same loudness.
+        normalize: bool = true;
+    }
+}
+
+record! {
+    Output {
+        /// The system's name for it.
+        id: Arc<str>,
+        /// To be shown while the device is not there.
+        name: Arc<str>,
+    }
+}
+
+group! {
+    /// One song fading over into the next.
+    Crossfade {
+        /// Zero turns it off.
+        seconds: u8 = 0, within 0..=12;
+        curve: FadeCurve = FadeCurve::EqualPower;
+        /// When a song comes to its end.
+        at_end: bool = true;
+        /// When the user goes to another song.
+        on_skip: bool = false;
+        /// Songs of one album follow each other without a gap instead.
+        keep_albums: bool = true;
+    }
+}
+
+choice! {
+    FadeCurve {
+        EqualPower = "equal_power",
+        Linear = "linear",
+        Smooth = "smooth",
+        Decibel = "decibel",
+    }
+}
+
+group! {
+    Equalizer {
+        enabled: bool = false;
+        gains: Gains = Gains::default();
+        /// Turns everything down by as much as the highest band is up.
+        prevent_clipping: bool = true;
+        /// The user's own.
+        presets: Vec<Preset> = Vec::new();
+    }
+}
+
+/// In dB, from the lowest band to the highest.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Gains(pub [f32; BANDS]);
+
+impl Value for Gains {
+    fn read(value: &toml_edit::Value) -> Option<Self> {
+        let gains: Vec<f32> = value
+            .as_array()?
+            .iter()
+            .map(f32::read)
+            .collect::<Option<_>>()?;
+        let fits = |gain: &f32| gain.abs() <= MAX_BAND_GAIN;
+        Some(Self(gains.try_into().ok().filter(|gains| {
+            let gains: &[f32; BANDS] = gains;
+            gains.iter().all(fits)
+        })?))
+    }
+
+    fn write(&self) -> toml_edit::Value {
+        self.0.iter().map(Value::write).collect::<Array>().into()
+    }
+
+    fn tidy(&mut self) {
+        for gain in &mut self.0 {
+            value::limit(gain, -MAX_BAND_GAIN..=MAX_BAND_GAIN, 0.0);
+        }
+    }
+}
+
+record! {
+    Preset {
+        name: Arc<str>,
+        gains: Gains,
+    }
+}
+
+group! {
+    Downloads {
+        quality: Quality = Quality::ExHigh;
+        /// `None` until one is chosen: where music goes on this machine is not
+        /// known here.
+        folder: Option<PathBuf> = None;
+        file_name: FileName = FileName::ArtistTitle;
+        subfolders: Subfolders = Subfolders::None;
+        at_once: u8 = 3, within 1..=5;
+        /// Next to the song.
+        lyrics: bool = true;
+    }
+}
+
+choice! {
+    FileName {
+        ArtistTitle = "artist_title",
+        TitleArtist = "title_artist",
+        Title = "title",
+        NumberTitle = "number_title",
+    }
+}
+
+choice! {
+    Subfolders {
+        None = "none",
+        Artist = "artist",
+        ArtistAlbum = "artist_album",
+    }
+}
+
+group! {
+    /// Of the songs that were played.
+    Cache {
+        /// Zero for no limit.
+        limit_gb: u32 = 5;
+    }
+}
+
+group! {
+    System {
+        autostart: bool = false;
+        /// Only when started by the system.
+        start_hidden: bool = true;
+        close_button: CloseButton = CloseButton::Hide;
+        notify_song: bool = false;
+        notify_download: bool = true;
+        /// At every start.
+        check_updates: bool = true;
+    }
+}
+
+choice! {
+    CloseButton {
+        /// Goes on in the notification area.
+        Hide = "hide",
+        Quit = "quit",
+    }
+}
+
+group! {
+    Proxy {
+        mode: ProxyMode = ProxyMode::System;
+        // What follows is for `ProxyMode::Custom`, and stays when that is off.
+        protocol: ProxyProtocol = ProxyProtocol::Http;
+        host: Option<Arc<str>> = None;
+        port: Option<u16> = None;
+        user: Option<Arc<str>> = None;
+        password: Option<Secret> = None;
+    }
+}
+
+choice! {
+    ProxyMode {
+        System = "system",
+        None = "none",
+        Custom = "custom",
+    }
+}
+
+choice! {
+    ProxyProtocol {
+        Http = "http",
+        Socks5 = "socks5",
+    }
+}
+
+group! {
+    Privacy {
+        /// Puts what is played here into the account's history.
+        report_plays: bool = true;
+        /// Shows the service a made-up device instead of this one.
+        random_device: bool = false;
+    }
+}
+
+group! {
+    /// What signs requests.
+    Signing {
+        url: Option<Arc<str>> = None;
+        token: Option<Secret> = None;
+        /// A library on this machine that does it. Goes before `url`.
+        extension: Option<PathBuf> = None;
+    }
+}
+
+group! {
+    /// Not on a settings page: how things were left.
+    Remembered {
+        /// The first start was gone through, or skipped.
+        welcomed: bool = false;
+        /// In percent.
+        volume: u8 = 100, within 0..=100;
+        muted: bool = false;
+        /// Podcasts only.
+        podcast_speed: f32 = 1.0, within 0.5..=3.0;
+        sidebar_width: f32 = 212.0, within 160.0..=400.0;
+        /// `None` for where it is before anybody moves it.
+        horizontal_lyrics: Option<LyricsPlace> = None;
+        vertical_lyrics: Option<LyricsPlace> = None;
+        mini_player: Option<Point> = None;
+        mini_bar_width: f32 = 372.0, within 320.0..=600.0;
+        /// Width and height.
+        mini_cover_size: f32 = 300.0, within 220.0..=460.0;
+        /// With lyrics or the queue.
+        mini_tall_width: f32 = 320.0, within 280.0..=460.0;
+        mini_tall_height: f32 = 520.0, within 420.0..=760.0;
+    }
+}
+
+record! {
+    /// On the desktop, in the units of the window system. The screen it was on
+    /// may be gone.
+    Point {
+        x: f32,
+        y: f32,
+    }
+}
+
+record! {
+    LyricsPlace {
+        x: f32,
+        y: f32,
+        /// Along the line.
+        length: f32,
+    }
+}
