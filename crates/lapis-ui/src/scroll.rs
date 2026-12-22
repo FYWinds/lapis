@@ -17,6 +17,7 @@ use gpui::{
 use gpui_base::{Easing, spring, transition};
 
 use crate::metrics::{BAR_ROOM, FLOAT_GAP, GUTTER, LIST_OUTSET, PAGE_LEFT, TOP_BAR};
+use crate::rows::Headings;
 use crate::tip::tipped;
 use crate::toast::has_toasts;
 use crate::{ActiveTheme, Glass, GlassButton, Icon, IconName, PageRoom, Rgb, format, motion};
@@ -118,6 +119,9 @@ struct Inner {
     glide: Cell<Option<Glide>>,
     title_end: Cell<Option<f32>>,
     rows: Cell<Option<RowSpan>>,
+    /// What stands between those rows. The places along the bar do not count
+    /// it: a list long enough to be dragged through has none.
+    headings: RefCell<Headings>,
     stuck: Cell<bool>,
     lit: Cell<Option<(usize, Instant)>>,
     /// A row that was to be shown before there were any.
@@ -207,6 +211,7 @@ impl PageScroll {
         head: Pixels,
         row: Pixels,
         count: usize,
+        headings: &Headings,
     ) -> Pixels {
         let offset = self.offset().as_f32();
         let top = (bounds.top() - self.0.handle.bounds().top()).as_f32() + offset;
@@ -216,6 +221,7 @@ impl PageScroll {
             row: row.as_f32(),
             count,
         };
+        self.0.headings.replace(headings.clone());
         let before = self.0.rows.replace(Some(span));
         let moved = before
             .filter(|before| offset > before.offset_of(0) + 1.)
@@ -257,11 +263,16 @@ impl PageScroll {
         }
     }
 
+    /// Where a row begins, from the top of the page's content.
+    fn row_top(&self, span: RowSpan, row: usize) -> f32 {
+        span.top + self.0.headings.borrow().top(row, span.row)
+    }
+
     /// Where a row begins in the window, as last drawn.
     pub fn row_bounds(&self, row: usize) -> Option<Bounds<Pixels>> {
         let span = self.0.rows.get()?;
         let page = self.0.handle.bounds();
-        let top = span.top + row as f32 * span.row - self.offset().as_f32();
+        let top = self.row_top(span, row) - self.offset().as_f32();
         let corner = point(
             page.left() + px(PAGE_LEFT + LIST_LEFT),
             page.top() + px(top),
@@ -274,8 +285,10 @@ impl PageScroll {
     pub fn gap_at(&self, y: Pixels) -> Option<usize> {
         let span = self.0.rows.get()?;
         let y = (y - self.0.handle.bounds().top() + self.offset()).as_f32();
-        let gap = ((y - span.top) / span.row).round().max(0.) as usize;
-        Some(gap.min(span.count))
+        // Past its middle a place counts as below the row.
+        let y = y - span.top - span.row / 2.;
+        let headings = self.0.headings.borrow();
+        Some(headings.rows_above(y, span.row, span.count))
     }
 
     /// How many rows one sees at a time.
@@ -291,7 +304,7 @@ impl PageScroll {
         let Some(span) = self.0.rows.get() else {
             return;
         };
-        let highest = span.offset_of(row);
+        let highest = self.row_top(span, row) - TOP_BAR - span.head;
         let lowest = highest + span.row - (self.page_height() - TOP_BAR - span.head - BOTTOM);
         let offset = self.offset().as_f32();
         let to = offset.clamp(lowest.min(highest), highest);
@@ -346,7 +359,7 @@ impl PageScroll {
         let Some(span) = self.0.rows.get() else {
             return self.0.sought.set(Some(row));
         };
-        let middle = span.top + (row as f32 + 0.5) * span.row;
+        let middle = self.row_top(span, row) + 0.5 * span.row;
         self.lead(middle - self.page_height() / 2.);
         self.0.lit.set(Some((row, Instant::now())));
     }
@@ -1019,7 +1032,7 @@ fn locate_button(
     let page = scroll.page_height();
     // Above the page's view or below it; nothing while one sees it.
     let way = playing.zip(scroll.0.rows.get()).and_then(|(row, span)| {
-        let middle = span.top + (row as f32 + 0.5) * span.row - scroll.offset().as_f32();
+        let middle = scroll.row_top(span, row) + 0.5 * span.row - scroll.offset().as_f32();
         if middle < TOP_BAR + span.head {
             Some(IconName::ChevronUp)
         } else if middle > page - BOTTOM {

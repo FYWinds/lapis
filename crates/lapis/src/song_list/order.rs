@@ -11,7 +11,9 @@ use icu_collator::options::CollatorOptions;
 use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::locale;
-use lapis_model::{Song, SongId, Track, TrackEntry};
+use lapis_model::{
+    Access, AlbumId, AlbumRef, DeviceKind, Episode, Song, SongId, Track, TrackEntry,
+};
 use lapis_ui::format::Calendar;
 use lapis_ui::{Place, TrackColumn};
 
@@ -31,6 +33,15 @@ pub struct Entry {
     pub at: Option<i64>,
     pub plays: Option<u32>,
     pub file: Option<File>,
+    /// Which one it is, for a list in which that is not the row.
+    pub number: Option<u32>,
+    /// Rows of one group follow each other, and have a heading if the list
+    /// [has them](super::ListSpec::headings).
+    pub group: u32,
+    pub device: Option<DeviceKind>,
+    /// Stands under the title: a line of its words, and which bytes of that
+    /// were looked for.
+    pub line: Option<(SharedString, Vec<Range<usize>>)>,
 }
 
 /// What a list of files says besides the song.
@@ -40,26 +51,71 @@ pub struct File {
     pub format: SharedString,
 }
 
+impl Entry {
+    pub fn new(track: Track) -> Self {
+        Self {
+            track,
+            song: None,
+            at: None,
+            plays: None,
+            file: None,
+            number: None,
+            group: 0,
+            device: None,
+            line: None,
+        }
+    }
+
+    pub fn played(self, at: i64, device: Option<DeviceKind>) -> Self {
+        let at = Some(at);
+        Self { at, device, ..self }
+    }
+}
+
 impl From<&TrackEntry> for Entry {
     fn from(entry: &TrackEntry) -> Self {
         Self {
-            track: Track::Song(entry.song),
-            song: None,
             at: entry.added_at,
-            plays: None,
-            file: None,
+            ..Self::new(Track::Song(entry.song))
         }
     }
 }
 
 impl From<Arc<Song>> for Entry {
     fn from(song: Arc<Song>) -> Self {
+        let track = Track::Song(song.id);
         Self {
-            track: Track::Song(song.id),
             song: Some(song),
-            at: None,
-            plays: None,
-            file: None,
+            ..Self::new(track)
+        }
+    }
+}
+
+/// A song that says what both have.
+impl From<&Episode> for Entry {
+    fn from(episode: &Episode) -> Self {
+        let song = Song {
+            id: SongId(0),
+            title: episode.title.clone(),
+            subtitle: None,
+            artists: Arc::new([]),
+            album: AlbumRef {
+                id: AlbumId(0),
+                name: episode.podcast.title.clone(),
+                artwork: episode.artwork.clone(),
+            },
+            duration: episode.duration,
+            disc: 0,
+            number: 0,
+            released_at: None,
+            in_cloud: false,
+            access: Access::FREE,
+        };
+        Self {
+            song: Some(Arc::new(song)),
+            at: Some(episode.published_at),
+            plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX)),
+            ..Self::new(Track::Episode(episode.id))
         }
     }
 }
@@ -91,7 +147,11 @@ impl Sorting {
     pub fn needs_songs(self) -> bool {
         matches!(
             self.by,
-            TrackColumn::Title | TrackColumn::Artists | TrackColumn::Album | TrackColumn::Duration
+            TrackColumn::Title
+                | TrackColumn::Artists
+                | TrackColumn::Album
+                | TrackColumn::Duration
+                | TrackColumn::Released
         )
     }
 }
@@ -108,12 +168,32 @@ pub struct Question {
     pub words: SharedString,
     /// Only songs that are in every one of these.
     pub within: Vec<Arc<HashSet<SongId>>>,
+    pub headings: Option<Headed>,
+}
+
+/// When a list has headings between its rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Headed {
+    /// While it is as it is by itself.
+    Plain,
+    /// Whenever its rows go by time, also while one looks for something.
+    ByTime,
+}
+
+/// Rows with a heading before them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Group {
+    pub group: u32,
+    /// The first of them.
+    pub row: usize,
+    pub count: usize,
 }
 
 #[derive(Default)]
 pub struct Answer {
     pub view: Vec<u32>,
     pub places: Vec<Place>,
+    pub groups: Vec<Group>,
 }
 
 impl Question {
@@ -126,7 +206,38 @@ impl Question {
             self.sort(&mut view, sorting);
         }
         let places = self.places(&view);
-        Answer { view, places }
+        let groups = self.groups(&view, &words);
+        Answer {
+            view,
+            places,
+            groups,
+        }
+    }
+
+    fn groups(&self, view: &[u32], words: &str) -> Vec<Group> {
+        let has_them = match self.headings {
+            None => false,
+            Some(Headed::Plain) => self.sorting.is_none() && words.is_empty(),
+            Some(Headed::ByTime) => self
+                .sorting
+                .is_none_or(|sorting| sorting.by == TrackColumn::Played),
+        };
+        let mut groups: Vec<Group> = Vec::new();
+        if !has_them {
+            return groups;
+        }
+        for (row, &entry) in view.iter().enumerate() {
+            let group = self.entries[entry as usize].group;
+            match groups.last_mut().filter(|last| last.group == group) {
+                Some(last) => last.count += 1,
+                None => groups.push(Group {
+                    group,
+                    row,
+                    count: 1,
+                }),
+            }
+        }
+        groups
     }
 
     fn is_within(&self, entry: u32) -> bool {
@@ -173,8 +284,13 @@ impl Question {
             }
             TrackColumn::Duration => sort_by_key(view, from_end, |it| Some(song(it)?.duration)),
             // The latest are what one looks for.
-            TrackColumn::Added => {
+            TrackColumn::Added | TrackColumn::Played => {
                 sort_by_key(view, from_end, |it| Some(std::cmp::Reverse(given(it).at?)));
+            }
+            TrackColumn::Released => {
+                sort_by_key(view, from_end, |it| {
+                    Some(std::cmp::Reverse(song(it)?.released_at?))
+                });
             }
             TrackColumn::Plays => {
                 sort_by_key(view, from_end, |it| {
@@ -189,7 +305,12 @@ impl Question {
                     Some(given(it).file.as_ref()?.format.clone())
                 });
             }
-            TrackColumn::Index | TrackColumn::Cover | TrackColumn::Like => {}
+            TrackColumn::Index
+            | TrackColumn::Cover
+            | TrackColumn::Like
+            | TrackColumn::Guests
+            | TrackColumn::Times
+            | TrackColumn::Device => {}
         }
     }
 
@@ -388,13 +509,7 @@ mod tests {
 
     fn question(songs: Vec<Option<Arc<Song>>>, sorting: Option<Sorting>) -> Question {
         let entries: Arc<[Entry]> = (songs.iter().enumerate())
-            .map(|(id, _)| Entry {
-                track: Track::Song(SongId(id as u64)),
-                song: None,
-                at: None,
-                plays: None,
-                file: None,
-            })
+            .map(|(id, _)| Entry::new(Track::Song(SongId(id as u64))))
             .collect();
         Question {
             order: (0..entries.len() as u32).collect(),
@@ -403,6 +518,7 @@ mod tests {
             sorting,
             words: SharedString::default(),
             within: Vec::new(),
+            headings: None,
         }
     }
 

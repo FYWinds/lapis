@@ -116,6 +116,7 @@ pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
 pub use queue_row::{QueueEntry, QueueRow};
 pub use room::PageRoom;
+pub use rows::Headings;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
 pub use section::Section;
 pub use seek_bar::{Progress, SeekBar};

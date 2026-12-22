@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 use std::panic::Location;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId,
@@ -21,6 +22,54 @@ pub struct RowsRoom {
 
 type Render = Box<dyn Fn(Range<usize>, RowsRoom, &mut Window, &mut App) -> Vec<AnyElement>>;
 type Drift = Box<dyn Fn(usize) -> Pixels>;
+type RenderHeading = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
+
+/// Which rows have a heading before them, all of one height. What comes below
+/// is pushed down by it.
+#[derive(Debug, Clone, Default)]
+pub struct Headings {
+    /// In order.
+    before: Rc<[usize]>,
+    height: f32,
+}
+
+impl Headings {
+    pub fn new(before: impl Into<Rc<[usize]>>, height: Pixels) -> Self {
+        Self {
+            before: before.into(),
+            height: height.as_f32(),
+        }
+    }
+
+    /// Where a row begins, from the top of the list.
+    pub(crate) fn top(&self, row: usize, height: f32) -> f32 {
+        let above = self.before.partition_point(|&at| at <= row);
+        row as f32 * height + above as f32 * self.height
+    }
+
+    /// How many of `count` rows begin above a place.
+    pub(crate) fn rows_above(&self, y: f32, height: f32, count: usize) -> usize {
+        // A float to usize cast saturates: what is above the list becomes 0.
+        let most = ((y / height).ceil() as usize).min(count);
+        if self.before.is_empty() {
+            return most;
+        }
+        let (mut from, mut to) = (0, most);
+        while from < to {
+            let middle = from + (to - from) / 2;
+            if self.top(middle, height) < y {
+                from = middle + 1;
+            } else {
+                to = middle;
+            }
+        }
+        to
+    }
+
+    fn total(&self) -> f32 {
+        self.before.len() as f32 * self.height
+    }
+}
 
 /// Takes the room of all its rows and draws only those one can see, so ten
 /// thousand scroll like ten.
@@ -37,6 +86,7 @@ pub struct Rows {
     scroll: PageScroll,
     render: Render,
     drift: Option<(Pixels, Drift)>,
+    headings: Option<(Headings, RenderHeading)>,
 }
 
 impl Rows {
@@ -61,7 +111,19 @@ impl Rows {
                     .collect()
             }),
             drift: None,
+            headings: None,
         }
+    }
+
+    /// Stands something before some of the rows; `draw` makes the heading at an
+    /// index.
+    pub fn headings(
+        mut self,
+        headings: Headings,
+        draw: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.headings = Some((headings, Box::new(draw)));
+        self
     }
 
     /// How much of the page's top a head that sticks there covers.
@@ -80,13 +142,24 @@ impl Rows {
 
 /// The rows of which some part lies between `from` and `to`, both measured
 /// from the first row's top.
-pub(crate) fn rows_between(from: Pixels, to: Pixels, row: Pixels, count: usize) -> Range<usize> {
+fn rows_between(
+    from: Pixels,
+    to: Pixels,
+    row: Pixels,
+    count: usize,
+    headings: &Headings,
+) -> Range<usize> {
     if row <= px(0.) || to <= from {
         return 0..0;
     }
-    // A float to usize cast saturates: what is above the list becomes 0.
-    let end = ((to / row).ceil() as usize).min(count);
-    let start = ((from / row).floor() as usize).min(end);
+    let row = row.as_f32();
+    let end = headings.rows_above(to.as_f32(), row, count);
+    // What begins a whole row above is out of sight.
+    let gone = from.as_f32() - row;
+    let mut start = headings.rows_above(gone, row, count).min(end);
+    while start < end && headings.top(start, row) <= gone {
+        start += 1;
+    }
     start..end
 }
 
@@ -114,7 +187,9 @@ impl Element for Rows {
             ..Style::default()
         };
         style.size.width = relative(1.).into();
-        style.size.height = (self.height * self.count as f32).into();
+        let headings = self.headings.as_ref();
+        let headings = headings.map_or(0., |(headings, _)| headings.total());
+        style.size.height = (self.height * self.count as f32 + px(headings)).into();
         (window.request_layout(style, [], cx), ())
     }
 
@@ -127,9 +202,13 @@ impl Element for Rows {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
+        let headings = match &self.headings {
+            Some((headings, _)) => headings.clone(),
+            None => Headings::default(),
+        };
         let moved = self
             .scroll
-            .note_rows(bounds, self.head, self.height, self.count);
+            .note_rows(bounds, self.head, self.height, self.count, &headings);
         if moved != px(0.) || self.scroll.is_seeking() {
             // The page itself follows in the next frame.
             window.request_animation_frame();
@@ -147,7 +226,9 @@ impl Element for Rows {
             mask.bottom() - top + farthest,
             self.height,
             self.count,
+            &headings,
         );
+        let height = self.height.as_f32();
         let first = range.start;
         let available = size(
             AvailableSpace::Definite(bounds.size.width),
@@ -157,7 +238,13 @@ impl Element for Rows {
         let mouse = window.mouse_position();
         let inside = mouse.x >= bounds.left() && mouse.x < bounds.right() && mouse.y >= top;
         let pointed = inside
-            .then(|| ((mouse.y - top) / self.height) as usize)
+            .then(|| {
+                let y = (mouse.y - top).as_f32();
+                let row = headings.rows_above(y, height, self.count).checked_sub(1)?;
+                // Below it may be the heading of the next one.
+                (y < headings.top(row, height) + height).then_some(row)
+            })
+            .flatten()
             .filter(|row| range.contains(row));
         let room = RowsRoom {
             width: bounds.size.width,
@@ -167,10 +254,27 @@ impl Element for Rows {
         for (index, mut row) in rows.into_iter().enumerate() {
             let index = first + index;
             let drift = self.drift.as_ref().map_or(px(0.), |(_, by)| by(index));
-            let y = top + self.height * index as f32 + drift;
+            let y = top + px(headings.top(index, height)) + drift;
             row.layout_as_root(available, window, cx);
             row.prepaint_at(point(bounds.left(), y), window, cx);
             drawn.push(row);
+        }
+        if let Some((_, draw)) = &self.headings {
+            let tall = px(headings.height);
+            let available = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::Definite(tall),
+            );
+            for (which, &row) in headings.before.iter().enumerate() {
+                let y = top + px(headings.top(row, height)) - tall;
+                if y >= mask.bottom() || y + tall <= mask.top() {
+                    continue;
+                }
+                let mut heading = draw(which, window, cx);
+                heading.layout_as_root(available, window, cx);
+                heading.prepaint_at(point(bounds.left(), y), window, cx);
+                drawn.push(heading);
+            }
         }
         drawn
     }
@@ -291,7 +395,7 @@ mod tests {
     use super::*;
 
     fn between(from: f32, to: f32, count: usize) -> Range<usize> {
-        rows_between(px(from), px(to), px(56.), count)
+        rows_between(px(from), px(to), px(56.), count, &Headings::default())
     }
 
     #[test]
@@ -307,5 +411,20 @@ mod tests {
         assert!(between(5600., 6000., 100).is_empty());
         assert_eq!(between(-100., 60., 100), 0..2);
         assert!(between(0., 500., 0).is_empty());
+    }
+
+    #[test]
+    fn headings_push_down_what_comes_after_them() {
+        let headings = Headings::new([0, 8], px(44.));
+        assert_eq!(headings.top(0, 40.), 44.);
+        assert_eq!(headings.top(7, 40.), 324.);
+        assert_eq!(headings.top(8, 40.), 408.);
+        let between = |from, to| rows_between(px(from), px(to), px(40.), 14, &headings);
+        assert_eq!(between(0., 44.), 0..0);
+        assert_eq!(between(0., 45.), 0..1);
+        // Only the second heading is in view.
+        assert!(between(364., 408.).is_empty());
+        assert_eq!(between(363., 409.), 7..9);
+        assert_eq!(between(600., 9_000.), 12..14);
     }
 }
