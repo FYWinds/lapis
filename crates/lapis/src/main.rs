@@ -348,7 +348,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -367,6 +367,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        lapis_devtools::drawn(cx),
         song_list::report(cx),
     )
 }
@@ -389,6 +390,7 @@ fn offer_tracks(cx: &mut App) {
                 ("roam", "私人漫游"),
                 ("line", "手动加三首"),
                 ("bare", "没有封面的歌"),
+                ("long", "名字很长的歌"),
             ],
             current: Box::new(|_| 0),
             choose: Rc::new(|index, cx| {
@@ -432,6 +434,12 @@ fn offer_tracks(cx: &mut App) {
                         songs.retain(|song| song.album.artwork == lapis_model::Artwork::None);
                         let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
                         let _ = player.play(songs, None, source(Origin::Other, "没有封面"));
+                    }
+                    5 => {
+                        let mut songs = fixtures::picks(lapis_model::SongId(100_321), 400).songs;
+                        songs.retain(|song| song.title.chars().count() > 20);
+                        let songs: Vec<_> = songs.iter().map(Candidate::from).collect();
+                        let _ = player.play(songs, None, source(Origin::Other, "名字很长"));
                     }
                     _ => {}
                 }

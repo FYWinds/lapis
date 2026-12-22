@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Corners, Effect, Entity, Global,
-    IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, div, point, prelude::*,
-    px, with_effect,
+    IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, WindowControlArea, div,
+    point, prelude::*, px, with_effect,
 };
 use lapis_model::{Phase, PlayState};
 use lapis_store::settings::PageStyle;
@@ -455,7 +455,8 @@ impl PlayerPage {
             .font(theme.font())
             .text_size(theme.text_small)
             .text_color(theme.ink(0.5))
-            .child(collapse)
+            // What can be pressed is not part of what moves the window.
+            .child(div().occlude().child(collapse))
             .children(now::source_line("page-source", theme.ink(0.72), cx))
     }
 
@@ -877,6 +878,12 @@ impl Render for PlayerPage {
             .top(px(rise * 0.5))
             .w_full()
             .h(px(STRIP))
+            .child(
+                div()
+                    .id("page-drag")
+                    .size_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(self.strip(cx));
         let sheet = self.sheet(&geometry, window, cx);
 

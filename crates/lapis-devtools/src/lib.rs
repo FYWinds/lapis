@@ -77,6 +77,8 @@ pub(crate) struct DevTools {
     pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
+    /// How often the main window was drawn.
+    drawn: u64,
     pub(crate) report: Option<Report>,
 }
 
@@ -126,6 +128,7 @@ pub fn init(cx: &mut App, info: AppInfo) {
         picker_open: false,
         choices: Vec::new(),
         frames: frame_log::FrameLog::default(),
+        drawn: 0,
         report: None,
     });
 
@@ -331,9 +334,18 @@ pub fn watches_components(cx: &App) -> bool {
 pub fn begin_frame(window: &Window, cx: &mut App) {
     ComponentFrame::begin(window, cx);
     let dev = cx.global_mut::<DevTools>();
-    if dev.main_window == Some(window.window_handle()) && dev.state.flag(FLAG_FRAME_LOG) {
+    if dev.main_window != Some(window.window_handle()) {
+        return;
+    }
+    dev.drawn += 1;
+    if dev.state.flag(FLAG_FRAME_LOG) {
         dev.frames.frame();
     }
+}
+
+/// How often the main window was drawn so far.
+pub fn drawn(cx: &App) -> u64 {
+    cx.global::<DevTools>().drawn
 }
 
 /// What the development tools draw over the main window, if anything.

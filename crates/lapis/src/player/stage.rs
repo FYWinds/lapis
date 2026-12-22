@@ -77,6 +77,7 @@ pub struct Stage {
     /// Lyrics came or went at this time.
     rearranged: Option<Instant>,
     comments: Option<u64>,
+    calendar: format::Calendar,
     region: FloatRegion,
     _watching: [Subscription; 7],
 }
@@ -162,6 +163,7 @@ impl Stage {
             plan,
             rearranged: None,
             comments: None,
+            calendar: format::Calendar::now(),
             region: FloatRegion::new(),
         }
     }
@@ -324,12 +326,20 @@ impl Stage {
         })
     }
 
+    /// The album; the podcast is said already, so which episode it is.
+    fn from(&self, now: &Now, cx: &App) -> Option<lapis_ui::Link> {
+        if !now.is_episode() {
+            return now.from.clone();
+        }
+        let episode = self.playback.read(cx).episode()?;
+        Some(lapis_ui::Link::plain(now::issue(episode, &self.calendar)))
+    }
+
     fn words(&self, now: &Now, window: &mut Window, cx: &mut App) -> Swapped<Words> {
         let words = Words {
             title: now.title.clone(),
             by: now.by.clone(),
-            // The podcast says itself already.
-            from: now.from.clone().filter(|_| !now.is_episode()),
+            from: self.from(now, cx),
         };
         swap("page-words", &words, window, cx)
     }
@@ -469,7 +479,6 @@ impl Stage {
         };
 
         let words = self.words(now, window, cx);
-        let theme = cx.theme();
         let font = column.font;
         let name = div()
             .id("page-title")
@@ -798,7 +807,8 @@ impl Stage {
             (size, 1.)
         };
         let small = (geometry.picture.title * 0.34).max(15.);
-        let by: SharedString = format!("{} · {}", now.by_text(), now.origin()).into();
+        let from = (self.from(now, cx)).map_or_else(SharedString::default, |from| from.name);
+        let by: SharedString = format!("{} · {from}", now.by_text()).into();
         let by = text_width(&by, "", FontWeight::MEDIUM, small, window, cx) + 50.;
         let height = lines * size * 1.16 + 10. + small * 1.5;
         let bottom = geometry.dock(1.).y - 26.;
@@ -820,7 +830,6 @@ impl Stage {
         let (glass, strength) = picture_glass(&palette, appearance);
         let glass = Glass::large(cx.theme().radius_xl).tinted(Hsla::from(glass).opacity(strength));
         let ink = Hsla::from(lapis_ui::Tone::Scrim.apply(palette.main[0], appearance));
-        let theme = cx.theme();
         let small = (geometry.picture.title * 0.34).max(15.);
         let mark = (!now.is_episode()).then(|| now.quality_mark(None, cx));
         let room = geometry.free(if self.plan.lack.is_some() { 0. } else { 1. }) - at.x - 36.;
