@@ -605,9 +605,9 @@ fn what_cannot_be_uploaded_is_told_early() {
         assert!(steps.is_empty());
         error.expect("refused").kind
     };
-    assert_eq!(kind("a.ncm", 100), ErrorKind::Refused);
-    assert_eq!(kind("a.mp3", 0), ErrorKind::Refused);
-    assert_eq!(kind("a.mp3", 8 * MIB + 1), ErrorKind::Limit);
+    assert_eq!(kind("a.ncm", 100), ErrorKind::Unsupported);
+    assert_eq!(kind("a.mp3", 0), ErrorKind::Unsupported);
+    assert_eq!(kind("a.mp3", 8 * MIB + 1), ErrorKind::TooLarge);
     let full = json!({"code": 200, "size": 1000, "maxSize": 1050, "data": []});
     uploads.bench.service.say(LIST, Say::json(full));
     assert_eq!(kind("a.mp3", 51), ErrorKind::Limit);
