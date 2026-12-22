@@ -18,8 +18,8 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Effect, Element, ElementId, EntityId,
     FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
     KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Position,
-    RenderOnce, ScrollEvent, SharedString, Size, Style, Task, Window, WindowId, canvas, deferred,
-    div, point, prelude::*, px,
+    RenderOnce, ScrollEvent, SharedString, Size, Style, Subscription, Task, Window, WindowId,
+    canvas, deferred, div, point, prelude::*, px,
 };
 use gpui_base::{DeferredPopover, Easing, FocusTrapElement as _, GlobalState, POPUP_PRIORITY};
 
@@ -257,6 +257,8 @@ struct Float {
     /// Where focus was before, to give it back.
     restore: Option<FocusHandle>,
     opened: Instant,
+    /// The window was in use when it opened.
+    in_use: bool,
     /// Names its animation and the ids inside.
     generation: usize,
     /// Tells popups of gpui-base that one opened after them is open.
@@ -344,6 +346,7 @@ fn open_with(
         focus: focus.clone(),
         restore,
         opened: Instant::now(),
+        in_use: window.is_window_active(),
         generation: host.generation,
         _popup: popup,
     });
@@ -405,6 +408,25 @@ pub fn open_suggestions<E: IntoElement>(
 /// Whether that is what is open.
 pub fn has_suggestions(id: &ElementId, cx: &App) -> bool {
     is_open(id, cx)
+}
+
+/// Calls `left` when the user goes to another window while that is open. A
+/// window that is not in use can be told once more that it is not, or come to
+/// the front for a moment because another one closed: neither is the user going
+/// away.
+pub fn on_suggestions_left<T: 'static>(
+    id: ElementId,
+    window: &mut Window,
+    cx: &mut gpui::Context<T>,
+    left: impl Fn(&mut T, &mut Window, &mut gpui::Context<T>) + 'static,
+) -> Subscription {
+    cx.observe_window_activation(window, move |this, window, cx| {
+        let open = cx.default_global::<Host>().open.as_ref();
+        let was_used = open.is_some_and(|open| open.owner == id && open.in_use);
+        if was_used && !window.is_window_active() {
+            left(this, window, cx);
+        }
+    })
 }
 
 /// Closes whatever menu or panel is open.
