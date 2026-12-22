@@ -6,8 +6,12 @@
 mod backend;
 mod catalogue;
 mod connection;
+mod devices;
+mod downloads;
 mod pictures;
 mod playlists;
+#[cfg(feature = "devtools")]
+mod pretend;
 mod session;
 mod sound;
 mod talk;
@@ -17,6 +21,8 @@ pub use catalogue::picks;
 #[cfg(feature = "devtools")]
 pub use connection::Signer;
 pub use pictures::load as load_picture;
+#[cfg(feature = "devtools")]
+pub use pretend::{Releases, offer, offer_made_up, pretend};
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 pub use sound::Silence;

@@ -18,6 +18,7 @@ mod navigator;
 mod network;
 mod now;
 mod now_bar;
+mod outside;
 mod pages;
 mod playback;
 mod qr_code;
@@ -35,6 +36,7 @@ mod songs;
 mod tag_picker;
 mod top_bar;
 mod track_menu;
+mod updates;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -223,8 +225,10 @@ fn offer_choices(source: &Source, cx: &mut App) {
     if let Source::MadeUp { backend, .. } = source {
         offer_scenes(backend.clone(), cx);
         offer_sessions(backend, cx);
+        fixtures::offer_made_up(backend, cx);
     }
     offer_tracks(cx);
+    fixtures::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
 }
 

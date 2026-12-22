@@ -241,6 +241,21 @@ pub fn ask(question: Question, cx: &mut App) {
     }
 }
 
+/// A section shows something further in: that comes in from the top, like a
+/// section does.
+fn turned(cx: &mut App) {
+    if let Some(layer) = layer(cx) {
+        // The section is being changed.
+        cx.defer(move |cx| {
+            let _ = layer.update(cx, |this, cx| {
+                this.since = Some(Instant::now());
+                this.scroll.set_offset(gpui::point(px(0.), px(0.)));
+                cx.notify();
+            });
+        });
+    }
+}
+
 fn layer(cx: &App) -> Option<WeakEntity<SettingsLayer>> {
     cx.try_global::<Installed>().map(|it| it.0.clone())
 }
