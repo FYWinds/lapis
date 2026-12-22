@@ -261,6 +261,8 @@ pub struct LikeButton {
     about: u64,
     liking: Liking,
     size: Pixels,
+    icon_size: Pixels,
+    color: Option<Hsla>,
     anchor: Option<TipAnchor>,
     act: Act,
     usage: ComponentUse,
@@ -281,6 +283,8 @@ impl LikeButton {
             about,
             liking,
             size: px(26.),
+            icon_size: px(15.),
+            color: None,
             anchor: None,
             act: Rc::new(act),
             usage: ComponentUse::new(&LIKE),
@@ -289,6 +293,17 @@ impl LikeButton {
 
     pub fn size(mut self, size: Pixels) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.icon_size = size;
+        self
+    }
+
+    /// Of an empty heart, instead of that of text on glass.
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
         self
     }
 }
@@ -326,7 +341,7 @@ impl RenderOnce for LikeButton {
         let (color, hover) = if liked {
             (theme.accent, theme.accent_hover)
         } else {
-            (theme.text_on_glass, theme.text)
+            (self.color.unwrap_or(theme.text_on_glass), theme.text)
         };
         let icon = if liked {
             IconName::HeartFilled
@@ -338,7 +353,7 @@ impl RenderOnce for LikeButton {
         let heart = svg()
             .path(icon.path())
             .flex_none()
-            .size(px(15.))
+            .size(self.icon_size)
             .text_color(color)
             .when(nobody, |heart| heart.opacity(0.4))
             .when(!nobody, |heart| {

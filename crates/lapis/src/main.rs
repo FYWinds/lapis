@@ -4,6 +4,7 @@ mod account;
 mod arrangement;
 mod artwork;
 mod comments;
+mod controls;
 mod desktop;
 mod dialogs;
 mod engine;
