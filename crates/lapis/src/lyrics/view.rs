@@ -676,7 +676,17 @@ impl LyricsView {
         let moment = sheet.timed.then_some(moment);
         if moment != self.moment || self.focus.is_none() || self.snaps {
             self.moment = moment;
+            // Whoever reads by themselves goes on looking at the same line when
+            // a gap comes or goes above it.
+            let read = self.scrolled.and_then(|scrolled| {
+                let is_there = |item: &Item| item.top + item.height > scrolled;
+                let at = self.items.iter().position(is_there)?;
+                Some((at, scrolled - self.items[at].top))
+            });
             self.stack();
+            if let Some((at, into)) = read {
+                self.scrolled = Some(self.items[at].top + into);
+            }
             self.focus = moment.and_then(|moment| self.item_of(moment));
             self.aim(!self.snaps && self.scrolled.is_none());
         }

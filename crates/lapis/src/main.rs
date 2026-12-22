@@ -349,7 +349,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -368,6 +368,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        lapis_devtools::drawn(cx),
         song_list::report(cx),
     )
 }

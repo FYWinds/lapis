@@ -193,7 +193,7 @@ pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
         Some(bar)
     });
     let caption = place
-        .stand((place.top + 6.).max(place.anchor - 3. * row - 8.))
+        .stand((place.top + 6.).max(place.anchor - 3. * row - 20.))
         .child(
             div()
                 .flex()
