@@ -80,13 +80,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         }
     });
     let arrangement = cx.new(|_| Arrangement::new());
-    // What a file on this machine is called comes with the library.
-    follow(&playback, engine.watch_local(), cx, |playback, cx| {
-        if matches!(playback.track(), Some(Track::File(_))) {
-            playback.look_up(cx);
-            cx.notify();
-        }
-    });
     let services = Services {
         settings,
         library: cx.new(|_| Library::new(engine.account())),

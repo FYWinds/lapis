@@ -392,10 +392,14 @@ impl Accounts for FakeBackend {
 impl Library for FakeBackend {
     fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
         let scene = self.scene();
+        if scene == Scene::Loading {
+            return Box::pin(future::pending());
+        }
         let summaries = self.state().shelf.summaries(scene.size());
         after(120, move || match scene {
-            Scene::SignedOut => Err(failed(ErrorKind::SignedOut)),
-            // Known from the last run, whatever is wrong with the service now.
+            Scene::Error | Scene::Offline | Scene::SignedOut => {
+                Err(failed(scene.failure().unwrap_or(ErrorKind::Server)))
+            }
             _ => Ok(summaries),
         })
     }

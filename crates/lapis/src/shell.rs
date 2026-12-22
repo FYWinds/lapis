@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, FocusHandle, IntoElement, MouseButton,
+    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, IntoElement, MouseButton,
     MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription, Window, div,
     prelude::*, px,
 };
@@ -235,6 +235,12 @@ fn draws_all(_cx: &App) -> bool {
     false
 }
 
+/// A part of the window that Tab walks through as a whole. They are drawn in
+/// another order than the one they are read in.
+fn part(place: isize) -> Div {
+    div().tab_group().tab_index(place)
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "devtools")]
@@ -269,7 +275,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &GoBack, _, cx| {
                 this.navigator.update(cx, |it, cx| it.go_back(cx));
             }))
-            .on_action(|_: &OpenSettings, _, cx| navigator::go(Route::Settings, cx))
             .on_action(cx.listener(|this, _: &GoForward, _, cx| {
                 this.navigator.update(cx, |it, cx| it.go_forward(cx));
             }))
@@ -310,12 +315,12 @@ impl Render for Shell {
             }))
             .child(Wash::new(self.palette))
             .child(PageTint::new(&self.navigator.read(cx).current().scroll))
-            .child(page)
-            .children(panel)
+            .child(part(1).absolute().inset_0().child(page))
+            .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
             // After the page, so that it knows how far that is scrolled now.
-            .child(self.top_bar.clone())
+            .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
             .child(
-                div()
+                part(0)
                     .absolute()
                     .left(gap)
                     .top(gap)
@@ -324,7 +329,7 @@ impl Render for Shell {
                     .child(kept(self.sidebar.clone(), cx)),
             )
             .child(
-                div()
+                part(4)
                     .absolute()
                     .left(gap)
                     .right(gap)

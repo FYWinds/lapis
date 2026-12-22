@@ -4,6 +4,7 @@ mod account;
 mod arrangement;
 mod artwork;
 mod comments;
+mod desktop;
 mod dialogs;
 mod engine;
 #[cfg(any(test, feature = "devtools"))]
@@ -136,6 +137,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
         lapis_ui::prepare_window(window, cx);
         #[cfg(feature = "devtools")]
         lapis_devtools::attach_main_window(window, cx);
+        desktop::attach(window, cx);
         window
             .observe_window_appearance(|_, cx| lapis_ui::system_appearance_changed(cx))
             .detach();
@@ -144,9 +146,10 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     });
     // Dropping the task would cancel opening the window.
     cx.spawn(async move |cx| {
-        let window: WindowHandle<Root> = window.await.expect("the main window opens");
+        let _window: WindowHandle<Root> = window.await.expect("the main window opens");
         while rings.recv().await.is_ok() {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
+            // It may be hidden.
+            cx.update(|cx| desktop::show_main(cx));
         }
     })
     .detach();
@@ -165,8 +168,15 @@ fn source() -> Source {
         return Source::Service;
     }
     let dir = std::env::var_os("LAPIS_DEV_DIR").map(std::path::PathBuf::from);
+    let backend = Arc::<fixtures::FakeBackend>::default();
+    // For what is only seen before anything was kept.
+    if let Ok(scene) = std::env::var("LAPIS_DEV_SCENE")
+        && let Some((scene, ..)) = fixtures::Scene::ALL.iter().find(|it| it.1 == scene)
+    {
+        backend.set_scene(*scene);
+    }
     Source::MadeUp {
-        backend: Arc::default(),
+        backend,
         dir: dir.unwrap_or_else(std::env::temp_dir).join("lapis-made-up"),
     }
 }
@@ -199,7 +209,7 @@ fn install_experiments(cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_devtools::Choice;
-    use lapis_store::settings::ModeAnimation;
+    use lapis_store::settings::{ModeAnimation, PlayNext};
 
     offer_paces(cx);
     let is_made_up = matches!(source, Source::MadeUp { .. });
@@ -223,12 +233,6 @@ fn offer_choices(source: &Source, cx: &mut App) {
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
-    // What moves is hard to judge at its own pace.
-    const PACES: [(&str, &str, u32); 3] = [
-        ("normal", "原速", 1),
-        ("slow", "慢 8 倍", 8),
-        ("slower", "慢 20 倍", 20),
-    ];
     lapis_devtools::offer(
         cx,
         Choice {
@@ -256,19 +260,26 @@ fn offer_choices(source: &Source, cx: &mut App) {
             }),
         },
     );
-    let pace = Rc::new(Cell::new(0));
-    let now = pace.clone();
     lapis_devtools::offer(
         cx,
         Choice {
-            id: "pace",
-            title: "动画快慢",
-            note: "所有动画一起变慢，好看清中间的样子",
-            options: PACES.map(|(id, name, _)| (id, name)).to_vec(),
-            current: Box::new(move |_| now.get()),
-            choose: Rc::new(move |index, _| {
-                pace.set(index);
-                lapis_ui::motion::set_pace(PACES[index].2);
+            id: "play-next",
+            title: "下一首播放",
+            note: "改的是设置里的那一项，设置页还没做",
+            options: vec![("next", "紧接着放"), ("line", "排队放")],
+            current: Box::new(|cx| {
+                let is_line = services::are_installed(cx)
+                    && services::services(cx).settings.read(cx).playback.play_next
+                        == PlayNext::Line;
+                is_line.into()
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| {
+                        settings.playback.play_next = [PlayNext::Next, PlayNext::Line][index];
+                    });
+                }
             }),
         },
     );

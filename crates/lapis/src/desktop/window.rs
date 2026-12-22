@@ -1,0 +1,81 @@
+//! Showing, hiding and placing windows, where gpui has no way to.
+
+use gpui::{App, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows::Win32::{
+    Foundation::{HWND, POINT, RECT},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
+    UI::WindowsAndMessaging::{
+        GetWindowRect, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
+        SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+    },
+};
+use windows::core::Result;
+
+/// A window of the system. The functions send it messages, which gpui answers:
+/// call them only through [`later`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Handle(HWND);
+
+/// Runs `f` once the `App` is not borrowed any more.
+pub fn later(cx: &App, f: impl FnOnce() + 'static) {
+    cx.foreground_executor().spawn(async move { f() }).detach();
+}
+
+impl Handle {
+    pub fn of(window: &Window) -> Option<Self> {
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+            RawWindowHandle::Win32(handle) => Some(Self(HWND(handle.hwnd.get() as *mut _))),
+            _ => None,
+        }
+    }
+
+    pub fn hwnd(self) -> HWND {
+        self.0
+    }
+
+    pub fn hide(self) {
+        _ = unsafe { ShowWindow(self.0, SW_HIDE) };
+    }
+
+    /// Brings it to the front, or only shows it.
+    pub fn show(self, to_front: bool) {
+        unsafe {
+            let how = if IsIconic(self.0).as_bool() {
+                SW_RESTORE
+            } else if to_front {
+                SW_SHOW
+            } else {
+                SW_SHOWNA
+            };
+            _ = ShowWindow(self.0, how);
+            if to_front {
+                _ = SetForegroundWindow(self.0);
+            }
+        }
+    }
+
+    pub fn rect(self) -> RECT {
+        let mut rect = RECT::default();
+        // Fails only for a window that is gone, which covers nothing.
+        _ = unsafe { GetWindowRect(self.0, &mut rect) };
+        rect
+    }
+
+    /// In physical pixels.
+    pub fn place(self, at: POINT, size: POINT) -> Result<()> {
+        let flags = SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(self.0, None, at.x, at.y, size.x, size.y, flags) }
+    }
+}
+
+/// The part of the screen at a point that the taskbar leaves free.
+pub fn work_area(at: POINT) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // Fails only for a monitor that has just gone, which nothing is on.
+    _ = unsafe { GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info) };
+    info.rcWork
+}

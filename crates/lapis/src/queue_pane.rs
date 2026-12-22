@@ -312,14 +312,7 @@ impl QueuePane {
     }
 
     pub fn play(&self, (section, track): Key, cx: &App) {
-        let player = services(cx).engine.player();
-        if section == Section::Line {
-            // The user passes over what waits before it, and that would
-            // otherwise come after it.
-            let line = self.plan.line.iter().copied();
-            player.remove(section, line.take_while(|&other| other != track));
-        }
-        player.jump(section, track);
+        services(cx).engine.player().jump(section, track);
     }
 
     pub fn episode(&self, track: Track) -> Option<Arc<Episode>> {

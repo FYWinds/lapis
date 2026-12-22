@@ -8,6 +8,7 @@ use lapis_model::Error;
 use lapis_ui::{ActiveTheme, Button, IconName, Message, WindowControls, metrics::TOP_BAR};
 
 use crate::{
+    desktop,
     engine::{Engine, Ground, Source},
     route::Route,
     services,
@@ -70,6 +71,7 @@ impl MainWindow {
                 this.state = match engine {
                     Ok((engine, notices)) => {
                         services::install(engine, notices, cx);
+                        desktop::start(cx);
                         this.returning = cx.observe_window_activation(window, |_, window, cx| {
                             if window.is_window_active() {
                                 services::apply_motion(cx);

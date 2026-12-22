@@ -99,6 +99,25 @@ impl Now {
         }
     }
 
+    /// Everybody it is by, in one line.
+    pub fn by_text(&self) -> SharedString {
+        match &*self.by {
+            [one] => one.name.clone(),
+            many => {
+                let names: Vec<&str> = many.iter().map(|link| link.name.as_ref()).collect();
+                names.join(" / ").into()
+            }
+        }
+    }
+
+    /// The album or the podcast it is from; empty without one.
+    pub fn origin(&self) -> SharedString {
+        self.from
+            .as_ref()
+            .map(|from| from.name.clone())
+            .unwrap_or_default()
+    }
+
     pub fn is_episode(&self) -> bool {
         matches!(self.track, Track::Episode(_))
     }
