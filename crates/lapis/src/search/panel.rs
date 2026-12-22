@@ -354,7 +354,7 @@ impl SearchPanel {
     /// What was searched for before.
     fn recall(&mut self, cx: &mut Context<Self>) {
         let services = services(cx);
-        let user = services.library.read(cx).user().map(|it| it.user.id);
+        let user = services.library.read(cx).user_id();
         if self.user != user {
             self.user = user;
             self.past.clear();

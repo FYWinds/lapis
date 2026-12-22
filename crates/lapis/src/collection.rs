@@ -148,6 +148,19 @@ impl Collection {
         }
     }
 
+    /// Asks again for what could not be had.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        fn again<T: Collected>(this: &mut Collection, cx: &mut Context<Collection>) {
+            if this.shelf::<T>().items.error().is_some() {
+                this.reload::<T>(cx);
+            }
+        }
+        again::<AlbumSummary>(self, cx);
+        again::<ArtistSummary>(self, cx);
+        again::<PodcastSummary>(self, cx);
+        again::<Person>(self, cx);
+    }
+
     /// Asks for all of a kind. What is known of it stays until all pieces are
     /// there.
     pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
