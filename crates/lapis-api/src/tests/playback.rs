@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use lapis_model::{
     AudioRequest, Block, DislikeAbout, DislikeReason, EpisodeId, ErrorKind, FileId, Media,
-    MediaRequest, Picks, PlayReport, Playability, Playback, Purpose, Quality, Roamed, Scene,
-    Social, SongId, Track,
+    MediaRequest, MetIn, Picks, PlayReport, Playability, Purpose, Quality, Recommendations,
+    Reporting, Roamed, Scene, Social, SongId, Sound, Track,
 };
 use serde_json::{Value, json};
 
@@ -376,7 +376,7 @@ fn a_dislike_goes_there_and_back() {
         {"childOptions": [option(json!("33"), "disinterest:song"), {"id": "4"}]},
     ]}});
     bench.service.say(REASONS, Say::json(reasons));
-    let reasons = block_on(bench.api.dislike_reasons(SongId(1))).expect("reasons");
+    let reasons = block_on(bench.api.dislike_reasons(SongId(1), MetIn::Roam)).expect("reasons");
     assert_eq!(
         bench.service.last(REASONS).business(),
         json!({"targetId": "1", "targetType": "song", "targetScene": "PRIVATE_FM", "newVersion": "true"})

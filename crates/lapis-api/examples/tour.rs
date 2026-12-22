@@ -59,11 +59,11 @@ use lapis_model::{
     Lyrics,
     Media,
     MediaRequest,
+    MetIn,
     Page,
     Person,
     Picks,
     Playability,
-    Playback,
     Played,
     Playlist,
     PlaylistCard,
@@ -78,6 +78,7 @@ use lapis_model::{
     Quality,
     RankedSong,
     RankingSpan,
+    Recommendations,
     Result,
     Scene,
     Search,
@@ -85,6 +86,7 @@ use lapis_model::{
     Social,
     Song,
     SongId,
+    Sound,
     Thread,
     Track,
     UserId,
@@ -949,7 +951,7 @@ fn steps() -> Vec<Step> {
         }))
     });
     step("artist", &["songs"], |api, found| {
-        let id = found.song()?.artists.first()?.id;
+        let id = found.song()?.artists.first()?.id?;
         Some(wait(api.artist(id)).map(|artist| {
             let mut look = Look::at(artist.top_songs.len());
             look.part("summary", std::slice::from_ref(&artist.summary));
@@ -961,11 +963,11 @@ fn steps() -> Vec<Step> {
         }))
     });
     step("artist_songs", &["songs"], |api, found| {
-        let id = found.song()?.artists.first()?.id;
+        let id = found.song()?.artists.first()?.id?;
         paged(|from| api.artist_songs(id, from))
     });
     step("artist_albums", &["songs"], |api, found| {
-        let id = found.song()?.artists.first()?.id;
+        let id = found.song()?.artists.first()?.id?;
         paged(|from| api.artist_albums(id, from))
     });
     step("lyrics", &["songs"], |api, found| {
@@ -1083,11 +1085,11 @@ fn steps() -> Vec<Step> {
         listed(api.similar_songs(found.song()?.id))
     });
     step("similar_artists", &["songs"], |api, found| {
-        listed(api.similar_artists(found.song()?.artists.first()?.id))
+        listed(api.similar_artists(found.song()?.artists.first()?.id?))
     });
-    step("daily_dislike_reasons", &["songs"], |api, found| {
-        let id = found.song()?.id;
-        Some(wait(api.daily_dislike_reasons(id)).map(|reasons| look_at_reasons(&reasons)))
+    step("dislike_reasons/daily", &["songs"], |api, found| {
+        let reasons = wait(api.dislike_reasons(found.song()?.id, MetIn::Daily));
+        Some(reasons.map(|reasons| look_at_reasons(&reasons)))
     });
     step("tagged_playlists", &["playlist_tags"], |api, found| {
         listed(api.tagged_playlists(found.tag.clone()?))
@@ -1186,9 +1188,9 @@ fn steps() -> Vec<Step> {
         }
         Some(wait(api.roam(like)).map(|picks| look_at_picks(&picks)))
     });
-    step("dislike_reasons", &["songs"], |api, found| {
-        let id = found.song()?.id;
-        Some(wait(api.dislike_reasons(id)).map(|reasons| look_at_reasons(&reasons)))
+    step("dislike_reasons/roam", &["songs"], |api, found| {
+        let reasons = wait(api.dislike_reasons(found.song()?.id, MetIn::Roam));
+        Some(reasons.map(|reasons| look_at_reasons(&reasons)))
     });
     step("media", &["songs"], |api, found| {
         let song = found.song()?;

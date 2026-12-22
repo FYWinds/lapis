@@ -3,14 +3,14 @@
 use std::{
     cell::{RefCell, RefMut},
     collections::{HashMap, HashSet},
-    fs,
+    fs, io,
     path::PathBuf,
     rc::{Rc, Weak},
     sync::{Arc, Mutex, PoisonError},
     time::Instant,
 };
 
-use async_executor::{LocalExecutor, Task};
+use async_executor::LocalExecutor;
 use async_io::Timer;
 use blocking::unblock;
 use lapis_model::{Album, AlbumId, Download, Error, Quality, Track};
@@ -25,9 +25,10 @@ use super::{
 };
 use crate::{
     Failure, Progress, paths,
+    queue::{self, Queue, Queued},
     records::{self, Records},
     signal::Shown,
-    transfers::{Meter, Pace},
+    transfers::Pace,
     worker::{self, Hub as _},
 };
 
@@ -37,23 +38,16 @@ const FILES: &str = "download_files";
 /// Written down this often in the middle of a file, in bytes: what comes after
 /// is loaded again if the power fails.
 const CHECKPOINT: u64 = 8 << 20;
-/// A file that cannot be reached this many times in a row is given up, so that
-/// the others get their turn.
-const OUTAGES: u32 = 3;
 
 pub(super) type ProgressMap = Arc<Mutex<HashMap<JobId, Progress>>>;
 
-/// What is written down about a download. Records of older versions have to stay
+/// Something that is to be here. Records of older versions have to stay
 /// readable: whatever is added here, or to what is in here, needs a default.
 #[derive(Clone, Serialize, Deserialize)]
-pub(super) struct Row {
+pub(super) struct Wanted {
     pub item: Arc<Item>,
     pub quality: Quality,
-    pub state: JobState,
-    /// The first to come has the lowest.
-    place: i64,
-    /// The file as the service describes it.
-    pub size: u64,
+    /// As the service describes the file.
     pub md5: Option<Arc<str>>,
     /// Where the bytes are that came so far, and how many are safe there.
     pub part: Option<PathBuf>,
@@ -65,33 +59,52 @@ pub(super) struct Row {
     pub replaces: Option<DownloadId>,
 }
 
-pub(super) struct Entry {
-    pub id: JobId,
-    pub row: Row,
-    /// Where to get it from, and since when that is known.
-    pub address: Option<(Download, Instant)>,
-    outages: u32,
-    running: Option<Task<()>>,
-    /// All of it is here and it gets its final form. That is not interrupted.
-    pub finishing: bool,
-    pub cancelled: bool,
-    meter: Meter,
-}
-
-impl Entry {
-    fn new(id: JobId, row: Row) -> Self {
+impl Wanted {
+    fn new(item: Arc<Item>, quality: Quality, replaces: Option<DownloadId>) -> Self {
         Self {
-            id,
-            row,
-            address: None,
-            outages: 0,
-            running: None,
-            finishing: false,
-            cancelled: false,
-            meter: Meter::default(),
+            item,
+            quality,
+            md5: None,
+            part: None,
+            done: 0,
+            last_step: None,
+            replaces,
         }
     }
 }
+
+#[derive(Default)]
+pub(super) struct Now {
+    /// Where to get it from, and since when that is known.
+    pub address: Option<(Download, Instant)>,
+    /// All of it is here and it gets its final form. That is not interrupted.
+    pub finishing: bool,
+    pub cancelled: bool,
+}
+
+impl Queued for Wanted {
+    type Id = JobId;
+    type Failure = FailureKind;
+    type Now = Now;
+
+    fn id(number: u64) -> JobId {
+        JobId(number)
+    }
+
+    fn number(id: JobId) -> u64 {
+        id.0
+    }
+
+    fn done(entry: &Entry) -> u64 {
+        entry.row.what.done
+    }
+
+    fn can_stop(entry: &Entry) -> bool {
+        !entry.now.finishing
+    }
+}
+
+pub(super) type Entry = queue::Entry<Wanted>;
 
 /// The files that are here.
 #[derive(Default)]
@@ -132,39 +145,20 @@ impl Files {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Lists {
-    pub entries: Vec<Entry>,
+    pub queue: Queue<Wanted>,
     pub files: Files,
     pub mover: Option<Mover>,
-    /// Taken off the lists, to be put back.
-    cancelled: HashMap<JobId, Row>,
+    /// Taken off the list, to be put back.
     removed: HashMap<DownloadId, Arc<Downloaded>>,
-    last_id: u64,
-    held: bool,
-    stopped: Option<Failure>,
     pub albums: HashMap<AlbumId, Rc<Album>>,
     opened: Option<Opened>,
 }
 
 impl Lists {
-    pub fn entry(&mut self, id: JobId) -> Option<&mut Entry> {
-        self.entries.iter_mut().find(|entry| entry.id == id)
-    }
-
     fn sort_files(&mut self) {
         let files = self.files.edit();
         files.sort_by_key(|file| (file.finished_at, file.id));
-    }
-
-    /// For what comes after all others.
-    fn last_place(&self) -> i64 {
-        let places = self.entries.iter().map(|entry| entry.row.place);
-        places.max().map_or(0, |last| last + 1)
-    }
-
-    fn next_id(&mut self) -> u64 {
-        paths::next_id(&mut self.last_id)
     }
 }
 
@@ -184,12 +178,6 @@ fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<(Records, Records)>
     Ok((records::all(file, JOBS)?, records::all(file, FILES)?))
 }
 
-fn record(row: &impl Serialize) -> Option<String> {
-    serde_json::to_string(row)
-        .inspect_err(|error| log::error!("a download is not written down: {error}"))
-        .ok()
-}
-
 impl worker::Hub for Hub {
     fn executor(&self) -> Rc<LocalExecutor<'static>> {
         self.executor.upgrade().expect("this runs on it")
@@ -206,7 +194,8 @@ impl worker::Hub for Hub {
     }
 
     async fn write_all(self: &Rc<Self>) {
-        self.save_all(&self.which(None, |_| true));
+        let all = self.lists().queue.which(None, |_| true);
+        self.save(&all);
         let files = self.lists().files.list.clone();
         self.save_files(&files);
         let opened = self.config.database.opened().await.ok();
@@ -216,15 +205,8 @@ impl worker::Hub for Hub {
 
     async fn close(self: &Rc<Self>) {
         self.end_move().await;
-        let running: Vec<_> = {
-            let lists = self.lists();
-            let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-            running.map(|entry| entry.id).collect()
-        };
-        for id in running {
-            self.stop(id, &JobState::Paused);
-        }
-        let cancelled: Vec<_> = self.lists().cancelled.keys().copied().collect();
+        self.stop_busy(None, &JobState::Paused);
+        let cancelled = self.lists().queue.all_cancelled();
         let parts = self.give_up(&cancelled);
         parts.iter().for_each(|part| transfer::discard(part));
         // Everything handed to the database before is done after this.
@@ -242,11 +224,19 @@ impl Hub {
         tally: SharedTally,
         executor: &Rc<LocalExecutor<'static>>,
     ) -> Rc<Self> {
+        let lists = Lists {
+            queue: Queue::new(config.settings.at_once),
+            files: Files::default(),
+            mover: None,
+            removed: HashMap::new(),
+            albums: HashMap::new(),
+            opened: None,
+        };
         Rc::new(Self {
             settings: RefCell::new(config.settings.clone()),
             config,
             pace,
-            lists: RefCell::default(),
+            lists: RefCell::new(lists),
             shown,
             progress,
             tally,
@@ -267,21 +257,15 @@ impl Hub {
     async fn load(self: &Rc<Self>) {
         let (loaded, opened) = records::load(&self.config.database, load).await;
         let (jobs, files) = loaded.unwrap_or_default();
-        let mut entries: Vec<_> = jobs
-            .into_iter()
-            .filter_map(|(id, record)| {
-                let row = serde_json::from_str::<Row>(&record).ok()?;
-                Some(Entry::new(JobId(id), row))
-            })
-            .collect();
-        entries.sort_by_key(|entry| (entry.row.place, entry.id));
-        let mut files: Vec<_> = files
-            .into_iter()
-            .filter_map(|(_, record)| serde_json::from_str::<Downloaded>(&record).ok())
-            .collect();
+        let jobs = jobs.into_iter();
+        let jobs = jobs.filter_map(|(id, record)| Some((id, records::parse(id, &record)?)));
+        let jobs: Vec<(u64, queue::Row<Wanted>)> = jobs.collect();
+        let files = files.into_iter();
+        let files = files.filter_map(|(id, record)| records::parse::<Downloaded>(id, &record));
+        let mut files: Vec<_> = files.collect();
 
         // The program may have been stopped in the last moment.
-        let steps = entries.iter().map(|entry| entry.row.last_step.clone());
+        let steps = jobs.iter().map(|(_, row)| row.what.last_step.clone());
         let steps: Vec<_> = steps.collect();
         let done = unblock(move || {
             let there = |file: &Downloaded| {
@@ -294,114 +278,55 @@ impl Hub {
         let (done, files) = done.await;
         let is_moving = files.iter().any(|file| file.moving.is_some());
 
-        let mut lists = self.lists();
-        lists.opened = Some(opened);
-        // It was not brought to an end.
-        lists.mover = is_moving.then(|| Mover::new(MoveState::Paused));
-        let ids = entries.iter().map(|entry| entry.id.0);
-        lists.last_id = ids
-            .chain(files.iter().map(|file| file.id.0))
-            .max()
-            .unwrap_or(0);
-        lists.files.edit().extend(files.into_iter().map(Arc::new));
-        lists.sort_files();
         let mut finished = Vec::new();
-        for (mut entry, done) in entries.into_iter().zip(done) {
-            if let Some(file) = done {
-                finished.push((entry.id, entry.row, file));
-                continue;
+        {
+            let mut lists = self.lists();
+            lists.opened = Some(opened);
+            // It was not brought to an end.
+            lists.mover = is_moving.then(|| Mover::new(MoveState::Paused));
+            files.iter().for_each(|file| lists.queue.saw(file.id.0));
+            lists.files.edit().extend(files.into_iter().map(Arc::new));
+            lists.sort_files();
+            for ((id, mut row), done) in jobs.into_iter().zip(done) {
+                if row.state.goes_on() {
+                    row.state = JobState::Paused;
+                }
+                if let Some(file) = done {
+                    finished.push((JobId(id), row.what.replaces, file));
+                }
+                lists.queue.load(JobId(id), row);
             }
-            if matches!(entry.row.state, JobState::Waiting | JobState::Running) {
-                entry.row.state = JobState::Paused;
-            }
-            lists.entries.push(entry);
         }
-        drop(lists);
-        for (id, row, file) in finished {
-            self.keep(id, &row, file);
+        for (id, replaces, file) in finished {
+            self.keep(id, replaces, file);
         }
     }
 
-    fn write(
-        &self,
-        work: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<()> + Send + 'static,
-    ) {
-        // Whoever has the database tells what went wrong.
-        drop(self.config.database.run(work));
-    }
-
-    pub fn save(&self, id: JobId) {
-        self.save_all(&[id]);
-    }
-
-    fn save_all(&self, ids: &[JobId]) {
-        let ids: HashSet<_> = ids.iter().collect();
-        let rows: Vec<_> = {
-            let lists = self.lists();
-            let entries = lists.entries.iter().filter(|entry| ids.contains(&entry.id));
-            entries
-                .filter_map(|entry| Some((entry.id.0, record(&entry.row)?)))
-                .collect()
-        };
-        self.write_rows(JOBS, rows);
+    /// Whoever has the database tells what went wrong with it.
+    pub fn save(&self, ids: &[JobId]) {
+        let rows = self.lists().queue.texts(ids);
+        drop(records::save(&self.config.database, JOBS, rows));
     }
 
     pub fn save_files(&self, files: &[Arc<Downloaded>]) {
-        let rows = files
-            .iter()
-            .filter_map(|file| Some((file.id.0, record(file)?)));
-        self.write_rows(FILES, rows.collect());
-    }
-
-    fn write_rows(&self, table: &'static str, rows: Records) {
-        if rows.is_empty() {
-            return;
-        }
-        self.write(move |file| {
-            let change = file.transaction()?;
-            for (id, record) in &rows {
-                records::put(&change, table, *id, record)?;
-            }
-            change.commit()
-        });
-    }
-
-    fn forget(&self, table: &'static str, ids: Vec<u64>) {
-        if ids.is_empty() {
-            return;
-        }
-        self.write(move |file| {
-            let change = file.transaction()?;
-            for id in ids {
-                records::delete(&change, table, id)?;
-            }
-            change.commit()
-        });
+        let rows = records::texts(files.iter().map(|file| (file.id.0, &**file)));
+        drop(records::save(&self.config.database, FILES, rows));
     }
 
     // What is shown.
 
     pub fn show(&self) {
         let mut lists = self.lists();
-        lists
-            .entries
-            .sort_by_key(|entry| (entry.row.place, entry.id));
-        let mut progress = HashMap::new();
-        for entry in &lists.entries {
-            let running = entry.row.state == JobState::Running;
-            let now = Progress {
-                done: entry.row.done,
-                size: entry.row.size,
-                speed: if running { entry.meter.speed() } else { 0 },
-            };
-            progress.insert(entry.id, now);
-        }
+        lists.queue.sort();
+        let entries = &lists.queue.entries;
+        let progress = entries.iter().map(|entry| (entry.id, entry.progress()));
+        let progress = progress.collect();
         *self.progress.lock().unwrap_or_else(PoisonError::into_inner) = progress;
-        let jobs = lists.entries.iter().map(|entry| {
+        let jobs = entries.iter().map(|entry| {
             Arc::new(Job {
                 id: entry.id,
-                item: entry.row.item.clone(),
-                quality: entry.row.quality,
+                item: entry.row.what.item.clone(),
+                quality: entry.row.what.quality,
                 state: entry.row.state.clone(),
             })
         });
@@ -414,27 +339,23 @@ impl Hub {
             jobs,
             shelf: lists.files.shown(),
             moving,
-            stopped: lists.stopped.clone(),
-            held: lists.held,
+            stopped: lists.queue.stopped.clone(),
+            held: lists.queue.held,
             folder: self.settings.borrow().folder.clone(),
         });
     }
 
-    /// Bytes arrived and are in the file.
-    pub fn advance(self: &Rc<Self>, id: JobId, bytes: u64) -> bool {
+    /// Bytes arrived and are in the file. True if it is time to write that
+    /// down.
+    pub fn advance(&self, id: JobId, bytes: u64) -> bool {
         let mut lists = self.lists();
-        let Some(entry) = lists.entry(id) else {
+        let Some(entry) = lists.queue.entry(id) else {
             return false;
         };
-        let before = entry.row.done;
-        entry.row.done += bytes;
-        entry.outages = 0;
-        entry.meter.add(bytes);
-        let now = Progress {
-            done: entry.row.done,
-            size: entry.row.size,
-            speed: entry.meter.speed(),
-        };
+        let before = entry.row.what.done;
+        entry.row.what.done += bytes;
+        entry.arrived(bytes);
+        let now = entry.progress();
         let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         progress.insert(id, now);
         before / CHECKPOINT != now.done / CHECKPOINT
@@ -444,45 +365,32 @@ impl Hub {
 
     /// Starts what can be started.
     pub fn pump(self: &Rc<Self>) {
-        let limit = self.settings.borrow().at_once.clamp(1, 5);
-        loop {
-            let mut lists = self.lists();
-            let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-            if lists.held || lists.stopped.is_some() || running.count() >= limit {
-                break;
-            }
-            let waiting = lists
-                .entries
-                .iter_mut()
-                .filter(|entry| entry.row.state == JobState::Waiting && entry.running.is_none());
-            let Some(entry) = waiting.min_by_key(|entry| (entry.row.place, entry.id)) else {
-                break;
-            };
-            let id = entry.id;
-            entry.row.state = JobState::Running;
-            entry.meter = Meter::default();
+        while let Some(id) = self.next() {
             let hub = self.clone();
-            entry.running = Some(self.executor().spawn(async move {
+            let task = self.executor().spawn(async move {
                 let result = transfer::run(&hub, id).await;
                 hub.finish(id, result);
-            }));
-            drop(lists);
-            self.save(id);
+            });
+            self.lists().queue.begin(id, task);
+            self.save(&[id]);
         }
         self.show();
     }
 
+    fn next(&self) -> Option<JobId> {
+        let queue = &self.lists().queue;
+        let next = queue.waiting().min_by_key(|entry| entry.turn())?;
+        (queue.goes_on() && queue.has_room()).then_some(next.id)
+    }
+
     fn finish(self: &Rc<Self>, id: JobId, result: Result<Downloaded, Failure>) {
         let mut lists = self.lists();
-        let Some(entry) = lists.entry(id) else {
+        lists.queue.end(id);
+        let Some(entry) = lists.queue.entry(id) else {
             return;
         };
-        // This runs in it. It has nothing more to do.
-        if let Some(task) = entry.running.take() {
-            task.detach();
-        }
-        entry.finishing = false;
-        if entry.cancelled {
+        entry.now.finishing = false;
+        if entry.now.cancelled {
             drop(lists);
             self.drop_jobs(&[id]);
             self.pump();
@@ -490,27 +398,16 @@ impl Hub {
         }
         match result {
             Ok(file) => {
-                let row = entry.row.clone();
+                let replaces = entry.row.what.replaces;
                 drop(lists);
-                self.keep(id, &row, file);
+                self.keep(id, replaces, file);
             }
             Err(failure) => {
                 log::warn!("a download failed: {:?}: {}", failure.kind, failure.detail);
-                let unreachable = failure.kind == FailureKind::Network && {
-                    entry.outages += 1;
-                    entry.outages <= OUTAGES
-                };
-                entry.row.state = match failure.kind {
-                    _ if unreachable => JobState::Waiting,
-                    FailureKind::SignedOut => JobState::Waiting,
-                    _ => JobState::Failed(failure.clone()),
-                };
-                if unreachable || failure.kind.stops_all() {
-                    lists.stopped = Some(failure);
-                }
+                let is_outage = lists.queue.fail(id, failure);
                 drop(lists);
-                self.save(id);
-                if unreachable {
+                self.save(&[id]);
+                if is_outage {
                     self.spawn(Self::try_again_later);
                 }
             }
@@ -520,89 +417,69 @@ impl Hub {
 
     async fn try_again_later(self: Rc<Self>) {
         Timer::after(self.pace.outage).await;
-        {
-            let mut lists = self.lists();
-            let network = |failure: &Failure| failure.kind == FailureKind::Network;
-            if !lists.stopped.as_ref().is_some_and(network) {
-                return;
-            }
-            lists.stopped = None;
+        if self.lists().queue.try_again() {
+            self.pump();
         }
-        self.pump();
     }
 
     /// A download is done.
-    fn keep(self: &Rc<Self>, id: JobId, row: &Row, file: Downloaded) {
-        let old = row.replaces;
-        let (new, written) = (file.id, record(&file));
+    fn keep(self: &Rc<Self>, id: JobId, replaces: Option<DownloadId>, file: Downloaded) {
+        let new = file.id;
+        let written = records::text(new.0, &file);
         {
             let mut lists = self.lists();
-            lists.entries.retain(|entry| entry.id != id);
+            lists.queue.entries.retain(|entry| entry.id != id);
             let files = lists.files.edit();
-            files.retain(|file| Some(file.id) != old);
+            files.retain(|file| Some(file.id) != replaces);
             files.push(Arc::new(file));
         }
         // All or nothing: without the file, the last step of the job is what
         // tells about it after a restart.
-        self.write(move |file| {
+        drop(self.config.database.run(move |file| {
             let change = file.transaction()?;
             if let Some(written) = written {
                 records::put(&change, FILES, new.0, &written)?;
             }
-            if let Some(old) = old {
+            if let Some(old) = replaces {
                 records::delete(&change, FILES, old.0)?;
             }
             records::delete(&change, JOBS, id.0)?;
             change.commit()
-        });
+        }));
         self.take_along(new);
     }
 
-    /// Ends the transfer of a download; what has come stays. False if it is
-    /// too late for that.
-    fn stop(&self, id: JobId, state: &JobState) -> bool {
-        let mut lists = self.lists();
-        let Some(entry) = lists.entry(id).filter(|entry| !entry.finishing) else {
-            return false;
+    /// Ends their transfers, but for those that are about to end anyway. What
+    /// has come stays.
+    fn stop(&self, ids: &[JobId], state: &JobState) {
+        let (tasks, parts): (Vec<_>, Vec<_>) = {
+            let queue = &mut self.lists().queue;
+            let tasks = queue.halt(ids, state).into_iter();
+            let tasks = tasks.map(|(id, task)| {
+                let entry = queue.entry(id);
+                (task, entry.and_then(|entry| entry.row.what.part.clone()))
+            });
+            tasks.unzip()
         };
-        let task = entry.running.take();
-        entry.row.state = state.clone();
-        let part = entry.row.part.clone().filter(|_| task.is_some());
-        drop(lists);
-        drop(task);
-        if let Some(part) = part {
+        drop(tasks);
+        for part in parts.into_iter().flatten() {
             // Nobody writes to it any more, but not all may be on the disk.
             let synced = fs::File::options()
                 .write(true)
                 .open(part)
                 .and_then(|file| file.sync_all());
-            if let Err(error) = synced {
+            if let Err(error) = synced
+                && error.kind() != io::ErrorKind::NotFound
+            {
                 log::warn!("a paused download may be lost: {error}");
             }
         }
-        self.save(id);
-        true
+        self.save(ids);
     }
 
-    fn stop_all(&self, ids: &[JobId], state: &JobState) {
-        let ids: HashSet<_> = ids.iter().copied().collect();
-        let mut running = Vec::new();
-        let mut others = Vec::new();
-        for entry in &mut self.lists().entries {
-            if !ids.contains(&entry.id) {
-                continue;
-            }
-            if entry.running.is_some() {
-                running.push(entry.id);
-            } else {
-                entry.row.state = state.clone();
-                others.push(entry.id);
-            }
-        }
-        for id in running {
-            self.stop(id, state);
-        }
-        self.save_all(&others);
+    fn stop_busy(&self, ids: Option<Vec<JobId>>, state: &JobState) {
+        let busy = self.lists().queue.which(ids, JobState::is_busy);
+        self.stop(&busy, state);
     }
 
     // What the user does.
@@ -612,11 +489,11 @@ impl Hub {
         let mut again = Vec::new();
         {
             let mut lists = self.lists();
-            let entries = lists.entries.iter();
+            let entries = lists.queue.entries.iter();
             let mut coming: HashMap<_, _> = entries
                 .map(|entry| {
-                    let stands = !matches!(entry.row.state, JobState::Waiting | JobState::Running);
-                    (entry.row.item.key(), stands.then_some(entry.id))
+                    let stands = !entry.row.state.goes_on();
+                    (entry.row.what.item.key(), stands.then_some(entry.id))
                 })
                 .collect();
             let files = lists.files.list.iter();
@@ -624,7 +501,6 @@ impl Hub {
             let here: HashMap<_, _> = files
                 .map(|file| (file.item.key(), file.missing.then_some(file.id)))
                 .collect();
-            let mut place = lists.last_place();
             for item in items {
                 let key = item.key();
                 let replaces = here.get(&key).copied();
@@ -639,14 +515,13 @@ impl Hub {
                     }
                     continue;
                 }
-                let (item, replaces) = (Arc::new(item.plain()), replaces.flatten());
+                let wanted = Wanted::new(Arc::new(item.plain()), quality, replaces.flatten());
                 added
                     .jobs
-                    .push(insert(&mut lists, item, quality, replaces, place));
-                place += 1;
+                    .push(lists.queue.add(wanted, 0, JobState::Waiting));
             }
         }
-        self.save_all(&added.jobs);
+        self.save(&added.jobs);
         if again.is_empty() {
             self.pump();
         } else {
@@ -660,122 +535,62 @@ impl Hub {
         let mut jobs = Vec::new();
         {
             let mut lists = self.lists();
-            let entries = lists.entries.iter();
-            let mut coming: HashSet<_> = entries.map(|entry| entry.row.item.key()).collect();
+            let lists = &mut *lists;
+            let entries = lists.queue.entries.iter();
+            let mut coming: HashSet<_> = entries.map(|entry| entry.row.what.item.key()).collect();
             let wanted: HashSet<_> = files.iter().collect();
             let files = lists.files.list.iter();
-            let files: Vec<_> = files
-                .filter(|file| wanted.contains(&file.id))
-                .cloned()
-                .collect();
-            let mut place = lists.last_place();
-            for file in files {
+            for file in files.filter(|file| wanted.contains(&file.id)) {
                 if coming.insert(file.item.key()) {
                     let quality = quality.unwrap_or(file.quality);
-                    let (item, replaces) = (file.item.clone(), Some(file.id));
-                    jobs.push(insert(&mut lists, item, quality, replaces, place));
-                    place += 1;
+                    let wanted = Wanted::new(file.item.clone(), quality, Some(file.id));
+                    jobs.push(lists.queue.add(wanted, 0, JobState::Waiting));
                 }
             }
         }
-        self.save_all(&jobs);
+        self.save(&jobs);
         self.pump();
         jobs
     }
 
     pub fn pause(self: &Rc<Self>, ids: Option<Vec<JobId>>) {
-        let ids = self.which(ids, |state| {
-            matches!(state, JobState::Waiting | JobState::Running)
-        });
-        self.stop_all(&ids, &JobState::Paused);
+        let ids = self.lists().queue.which(ids, JobState::goes_on);
+        self.stop(&ids, &JobState::Paused);
         self.pump();
     }
 
     pub fn resume(self: &Rc<Self>, ids: Option<Vec<JobId>>) {
-        let all = ids.is_none();
-        let ids = self.which(ids, |state| match state {
-            JobState::Paused => true,
-            JobState::Failed(_) => !all,
-            JobState::Waiting | JobState::Running => false,
-        });
+        let ids = self.lists().queue.which_stand(ids);
         self.wait_again(&ids);
     }
 
     pub fn retry_failed(self: &Rc<Self>) {
-        let ids = self.which(
-            None,
-            |state| matches!(state, JobState::Failed(failure) if failure.kind.can_retry()),
-        );
+        let ids = self.lists().queue.which_can_be_tried_again();
         self.wait_again(&ids);
     }
 
     fn wait_again(self: &Rc<Self>, ids: &[JobId]) {
-        let mut lists = self.lists();
-        // Whatever it was, the user thinks that it is better now.
-        lists.stopped = None;
-        let wanted: HashSet<_> = ids.iter().collect();
-        for entry in &mut lists.entries {
-            if wanted.contains(&entry.id) {
-                entry.row.state = JobState::Waiting;
-                entry.outages = 0;
-            }
-        }
-        drop(lists);
-        self.save_all(ids);
+        self.lists().queue.wait_again(ids);
+        self.save(ids);
         self.pump();
-    }
-
-    fn which(&self, ids: Option<Vec<JobId>>, fits: impl Fn(&JobState) -> bool) -> Vec<JobId> {
-        let ids: Option<HashSet<_>> = ids.map(|ids| ids.into_iter().collect());
-        let lists = self.lists();
-        let wanted = |entry: &&Entry| {
-            fits(&entry.row.state) && ids.as_ref().is_none_or(|ids| ids.contains(&entry.id))
-        };
-        lists
-            .entries
-            .iter()
-            .filter(wanted)
-            .map(|entry| entry.id)
-            .collect()
     }
 
     /// Loads this one now, if need be instead of another.
     pub fn first(self: &Rc<Self>, id: JobId) {
-        let limit = self.settings.borrow().at_once.clamp(1, 5);
-        let last = {
-            let mut lists = self.lists();
-            let first = lists.entries.iter().map(|entry| entry.row.place).min();
-            let Some(entry) = lists.entry(id).filter(|entry| entry.running.is_none()) else {
-                return;
-            };
-            entry.row.place = first.unwrap_or(0) - 1;
-            let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-            let running: Vec<_> = running.collect();
-            let can_stop = running.iter().filter(|entry| !entry.finishing);
-            let last = can_stop.max_by_key(|entry| (entry.row.place, entry.id));
-            last.map(|entry| entry.id)
-                .filter(|_| running.len() >= limit)
-        };
-        if let Some(last) = last {
-            self.stop(last, &JobState::Waiting);
+        if !self.lists().queue.put_first(id) {
+            return;
         }
+        let last = self.lists().queue.last_to_run();
+        self.stop(last.as_slice(), &JobState::Waiting);
         self.wait_again(&[id]);
     }
 
     pub fn cancel(self: &Rc<Self>, ids: Vec<JobId>) {
-        let ids = self.which(Some(ids), |_| true);
-        let wanted: HashSet<_> = ids.iter().collect();
-        let running: Vec<_> = {
-            let lists = self.lists();
-            let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-            let running = running.map(|entry| entry.id);
-            running.filter(|id| wanted.contains(id)).collect()
-        };
-        for id in running {
-            if !self.stop(id, &JobState::Paused)
-                && let Some(entry) = self.lists().entry(id)
-            {
-                entry.cancelled = true;
+        self.stop_busy(Some(ids.clone()), &JobState::Paused);
+        for id in &ids {
+            let mut lists = self.lists();
+            if let Some(entry) = lists.queue.entry(*id).filter(|entry| entry.is_busy()) {
+                entry.now.cancelled = true;
             }
         }
         self.drop_jobs(&ids);
@@ -785,33 +600,12 @@ impl Hub {
     /// Takes those off the list that nothing is done for at the moment. What
     /// has come of them stays as long as the user may think better of it.
     fn drop_jobs(self: &Rc<Self>, ids: &[JobId]) {
-        let ids: HashSet<_> = ids.iter().collect();
-        let gone: Vec<JobId> = {
-            let mut guard = self.lists();
-            let lists = &mut *guard;
-            let stopped = lists.stopped.as_ref().map(|failure| failure.kind);
-            let is_why = |entry: &Entry| match &entry.row.state {
-                JobState::Failed(failure) => Some(failure.kind) == stopped,
-                _ => false,
-            };
-            let had_why = lists.entries.iter().any(is_why);
-            let gone = |entry: &mut Entry| ids.contains(&entry.id) && entry.running.is_none();
-            let gone = lists.entries.extract_if(.., gone);
-            let gone = gone.map(|entry| {
-                lists.cancelled.insert(entry.id, entry.row);
-                entry.id
-            });
-            let gone = gone.collect();
-            if lists.entries.is_empty() || had_why && !lists.entries.iter().any(is_why) {
-                // Nothing is left to try again for the others.
-                lists.stopped = None;
-            }
-            gone
-        };
-        self.forget(JOBS, gone.iter().map(|id| id.0).collect());
+        let gone = self.lists().queue.cancel(ids);
         if gone.is_empty() {
             return;
         }
+        let numbers = gone.iter().map(|id| id.0).collect();
+        drop(records::forget(&self.config.database, JOBS, numbers));
         self.spawn(async move |hub| {
             Timer::after(hub.pace.regret).await;
             let parts = hub.give_up(&gone);
@@ -827,61 +621,69 @@ impl Hub {
         let mut lists = self.lists();
         let mut parts = Vec::new();
         for id in ids {
-            if let Some(row) = lists.cancelled.get_mut(id) {
-                parts.extend(row.part.take());
-                row.done = 0;
-                row.last_step = None;
+            if let Some(row) = lists.queue.cancelled(*id) {
+                parts.extend(row.what.part.take());
+                row.what.done = 0;
+                row.what.last_step = None;
             }
         }
         parts
     }
 
-    /// Takes back a cancellation.
-    pub fn restore_jobs(self: &Rc<Self>, ids: Vec<JobId>) {
+    /// Takes back a cancellation, unless the same was asked for again since.
+    pub fn restore_jobs(self: &Rc<Self>, ids: &[JobId]) {
         {
             let mut lists = self.lists();
-            for id in &ids {
-                if let Some(mut row) = lists.cancelled.remove(id) {
-                    row.state = JobState::Waiting;
-                    lists.entries.push(Entry::new(*id, row));
-                } else if let Some(entry) = lists.entry(*id) {
-                    entry.cancelled = false;
+            let lists = &mut *lists;
+            let entries = lists.queue.entries.iter();
+            let coming = entries.map(|entry| (entry.row.what.item.key(), None));
+            let files = lists.files.list.iter().filter(|file| !file.missing);
+            let files = files.map(|file| (file.item.key(), Some(file.id)));
+            let there: HashSet<_> = coming.chain(files).collect();
+            for id in ids {
+                if let Some(entry) = lists.queue.entry(*id) {
+                    entry.now.cancelled = false;
+                    continue;
+                }
+                let Some(row) = lists.queue.cancelled(*id) else {
+                    continue;
+                };
+                let key = row.what.item.key();
+                let replaces = row.what.replaces;
+                let is_there = there
+                    .iter()
+                    .any(|(other, file)| *other == key && (file.is_none() || *file != replaces));
+                if !is_there && let Some(entry) = lists.queue.restore(*id) {
+                    entry.row.state = JobState::Waiting;
                 }
             }
         }
-        self.save_all(&ids);
+        self.save(ids);
         self.pump();
     }
 
     pub fn hold(self: &Rc<Self>, held: bool) {
-        self.lists().held = held;
+        self.lists().queue.held = held;
         if held {
-            let running = self.which(None, |state| *state == JobState::Running);
-            self.stop_all(&running, &JobState::Waiting);
+            self.stop_busy(None, &JobState::Waiting);
         } else {
             // Something is different now.
-            self.lists().stopped = None;
+            self.lists().queue.stopped = None;
         }
         self.pump();
     }
 
     pub fn set_settings(self: &Rc<Self>, settings: DownloadSettings) {
+        self.lists().queue.set_at_once(settings.at_once);
+        let folder = settings.folder.clone();
         let old = self.settings.replace(settings);
-        let limit = self.settings.borrow().at_once.clamp(1, 5);
-        if old.folder != self.settings.borrow().folder {
-            self.lists().stopped = None;
+        if old.folder != folder {
+            self.lists().queue.stopped = None;
             // They begin again in the new one, with what has come so far.
-            let running = self.which(None, |state| *state == JobState::Running);
-            self.stop_all(&running, &JobState::Waiting);
+            self.stop_busy(None, &JobState::Waiting);
         }
-        let too_many: Vec<_> = {
-            let lists = self.lists();
-            let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-            let mut running: Vec<_> = running.collect();
-            running.sort_by_key(|entry| (entry.row.place, entry.id));
-            running.iter().skip(limit).map(|entry| entry.id).collect()
-        };
-        self.stop_all(&too_many, &JobState::Waiting);
+        let too_many = self.lists().queue.too_many();
+        self.stop(&too_many, &JobState::Waiting);
         self.pump();
     }
 
@@ -931,7 +733,8 @@ impl Hub {
             lists.removed.extend(known);
             removed
         };
-        self.forget(FILES, removed.iter().map(|file| file.id.0).collect());
+        let numbers = removed.iter().map(|file| file.id.0).collect();
+        drop(records::forget(&self.config.database, FILES, numbers));
         self.show();
         if !recycle {
             return Vec::new();
@@ -974,32 +777,8 @@ impl Hub {
     }
 
     pub fn new_download_id(&self) -> DownloadId {
-        DownloadId(self.lists().next_id())
+        DownloadId(self.lists().queue.next_number())
     }
-}
-
-fn insert(
-    lists: &mut Lists,
-    item: Arc<Item>,
-    quality: Quality,
-    replaces: Option<DownloadId>,
-    place: i64,
-) -> JobId {
-    let id = JobId(lists.next_id());
-    let row = Row {
-        item,
-        quality,
-        state: JobState::Waiting,
-        place,
-        size: 0,
-        md5: None,
-        part: None,
-        done: 0,
-        last_step: None,
-        replaces,
-    };
-    lists.entries.push(Entry::new(id, row));
-    id
 }
 
 /// The files that belong to downloads. The lyrics beside a song may be somebody

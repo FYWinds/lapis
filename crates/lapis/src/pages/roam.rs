@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, SharedString,
     Window, black, div, point, prelude::*, px, radians, relative, with_effect,
 };
-use lapis_model::{Artwork, PlayState, Song, SongId, Track};
+use lapis_model::{Artwork, MetIn, PlayState, Song, SongId, Track};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt,
     DropdownMenu, IconButton, IconName, LargeButton, ListHeader, Menu, Message, PageFrame,
@@ -18,10 +18,11 @@ use lapis_ui::{
 
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
+use crate::pages::common;
 use crate::roaming::{self, Way};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
-use crate::{artwork, dialogs, login, pages, side_panel, song_marks};
+use crate::{artwork, dialogs, side_panel, song_marks};
 
 static META: ComponentMeta = component_meta!("RoamPage");
 
@@ -189,7 +190,7 @@ impl RoamPage {
         }
         let song = now.filter(|_| Self::is_on(cx));
         if self.reasons.as_ref().map(|(song, _)| *song) != song {
-            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, cx)));
+            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, MetIn::Roam, cx)));
         }
         cx.notify();
     }
@@ -544,17 +545,7 @@ impl RoamPage {
     /// In place of a song, if there is a reason why there is none.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(
-                Message::new(IconName::CircleUser, "登录后才能看到")
-                    .text("漫游从你听过、喜欢过的歌开始")
-                    .page()
-                    .action(
-                        Button::new("sign-in", "登录")
-                            .icon(IconName::User)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(|_, _, cx| login::open(cx)),
-                    ),
-            );
+            return Some(common::signed_out("漫游从你听过、喜欢过的歌开始"));
         }
         if self.song.is_some() {
             return None;
@@ -569,10 +560,10 @@ impl RoamPage {
                 Message::new(IconName::Radio, "暂时没有可以漫游的歌")
                     .text("多听几首，或者过一会儿再来")
                     .page()
-                    .action(pages::retry(again)),
+                    .action(common::retry(again)),
             );
         }
-        Some(pages::failure(&error, again))
+        Some(common::failure(&error, again))
     }
 }
 
