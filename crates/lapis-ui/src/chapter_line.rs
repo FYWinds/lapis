@@ -7,15 +7,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, ElementId, EntityId, FocusHandle, Hitbox,
-    HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderOnce, SharedString, Window, canvas, div, point, prelude::*,
-    px, relative,
+    App, ElementId, HitboxBehavior, IntoElement, KeyDownEvent, RenderOnce, SharedString, Window,
+    canvas, div, prelude::*, px, relative,
 };
 use gpui_base::transition;
 
 use crate::focus::{STEERED, focus_of, focus_ring};
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, format, motion};
+use crate::scrub::{Grip, Scrub, Straight, TimeTip};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, format, motion};
 
 static META: ComponentMeta = component_meta!("ChapterLine");
 
@@ -27,7 +26,6 @@ const THUMB: f32 = 14.;
 const STEP: Duration = Duration::from_secs(15);
 
 type SeekHandler = Rc<dyn Fn(Duration, &mut Window, &mut App)>;
-type Drag = Rc<Cell<Option<f32>>>;
 
 /// A part of an episode: where it begins, and its name if it has one.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,26 +97,20 @@ fn part_of(at: Duration, length: Duration) -> f32 {
 
 impl RenderOnce for ChapterLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (near, drag) = window
-            .use_keyed_state(self.id.clone(), cx, |_, _| {
-                (Rc::new(Cell::new(false)), Drag::default())
-            })
-            .read(cx)
-            .clone();
+        let grip = window.use_keyed_state(self.id.clone(), cx, |_, _| Grip::default());
+        let grip = grip.read(cx).clone();
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_ring(&focus, px(4.), window, cx);
-        let is_held = near.get() || drag.get().is_some() || ring.is_some();
+        let is_held = grip.is_hot() || ring.is_some();
         let hot = transition(
             (self.id.clone(), "hot"),
-            if is_held { 1. } else { 0. },
+            f32::from(is_held),
             motion::fade(),
             window,
             cx,
         );
         let length = self.length;
-        let at = drag
-            .get()
-            .map_or(self.at, |fraction| length.mul_f32(fraction));
+        let at = (grip.dragged.get()).map_or(self.at, |fraction| length.mul_f32(fraction));
         let now = part_of(at, length);
         let theme = cx.theme();
 
@@ -158,15 +150,23 @@ impl RenderOnce for ChapterLine {
                 .shadow(theme.shadow_thumb())
                 .opacity(hot)
         });
-        let pointer = Pointer {
-            id: self.id.clone(),
-            length,
-            parts: self.parts.clone(),
-            near,
-            drag,
+        let (parts, sought) = (self.parts.clone(), self.on_seek.clone());
+        let scrub = Scrub {
+            grip,
             view: window.current_view(),
-            on_seek: self.on_seek.clone(),
-            focus: focus.clone(),
+            tip: Some(TimeTip {
+                id: self.id.clone(),
+                length,
+                naming: Some(Rc::new(move |at| {
+                    let name = &parts[part_at(&parts, at)].name;
+                    (!name.is_empty()).then(|| name.clone())
+                })),
+            }),
+            focus: Some(focus.clone()),
+            // The very end is where the next one begins.
+            on_seek: Rc::new(move |to, window, cx| {
+                sought(length.mul_f32(to.min(0.9995)), window, cx);
+            }),
         };
         // Two presses may come before it is drawn again.
         let (on_seek, from) = (self.on_seek, Cell::new(self.at));
@@ -195,7 +195,10 @@ impl RenderOnce for ChapterLine {
                     |bounds, window, _| {
                         window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll)
                     },
-                    move |bounds, area, window, _| pointer.listen(bounds, area, window),
+                    move |bounds, area, window, _| {
+                        let tip = px(6.);
+                        scrub.listen(Straight { bounds, tip }, [area].into(), window);
+                    },
                 )
                 .absolute()
                 .inset_0(),
@@ -229,102 +232,5 @@ impl RenderOnce for ChapterLine {
             .child(rest);
         self.usage
             .tag(div().w_full().flex().flex_col().child(line).child(words))
-    }
-}
-
-/// What the pointer does on the line.
-struct Pointer {
-    id: ElementId,
-    length: Duration,
-    parts: Rc<[Part]>,
-    near: Rc<Cell<bool>>,
-    drag: Drag,
-    view: EntityId,
-    on_seek: SeekHandler,
-    focus: FocusHandle,
-}
-
-impl Pointer {
-    fn listen(self, bounds: Bounds<Pixels>, area: Hitbox, window: &mut Window) {
-        window.set_cursor_style(CursorStyle::PointingHand, &area);
-        let Self {
-            id,
-            length,
-            parts,
-            near,
-            drag,
-            view,
-            on_seek,
-            focus,
-        } = self;
-        let place = move |position: Point<Pixels>| {
-            let width = bounds.size.width.as_f32().max(1.);
-            ((position.x - bounds.left()).as_f32() / width).clamp(0., 0.9995)
-        };
-        let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
-            let time = length.mul_f32(fraction);
-            let at = point(
-                bounds.left() + bounds.size.width * fraction,
-                bounds.top() + px(6.),
-            );
-            let name = &parts[part_at(&parts, time)].name;
-            let text = if name.is_empty() {
-                format::clock(time)
-            } else {
-                format!("{}  {name}", format::clock(time))
-            };
-            floating::point_tip(&id, at, text.into(), window, cx);
-        });
-        {
-            let (near, drag, say, area) = (near.clone(), drag.clone(), say.clone(), area.clone());
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let is_near = area.is_hovered(window);
-                let was_near = near.replace(is_near);
-                let is_dragged = drag.get().is_some();
-                if is_dragged {
-                    drag.set(Some(place(event.position)));
-                }
-                if is_near || is_dragged {
-                    say(place(event.position), window, cx);
-                } else if was_near {
-                    floating::hide_tip(window, cx);
-                }
-                if is_dragged || is_near != was_near {
-                    cx.notify(view);
-                }
-            });
-        }
-        {
-            let drag = drag.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && area.is_hovered(window)
-                {
-                    let fraction = place(event.position);
-                    // The keys go on from here.
-                    window.focus(&focus, cx);
-                    drag.set(Some(fraction));
-                    say(fraction, window, cx);
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            });
-        }
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                return;
-            }
-            if let Some(fraction) = drag.take() {
-                if !near.get() {
-                    floating::hide_tip(window, cx);
-                }
-                on_seek(length.mul_f32(fraction), window, cx);
-                cx.notify(view);
-            }
-        });
     }
 }

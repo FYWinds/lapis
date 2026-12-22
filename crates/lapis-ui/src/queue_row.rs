@@ -5,10 +5,9 @@ use gpui::{
     Window, black, div, prelude::*, px, white,
 };
 
-use crate::bar_button::tipped;
 use crate::{
-    ActiveTheme, Badge, BadgeTone, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
-    Levels, Skeleton, component_meta, format,
+    ActiveTheme, Badge, BadgeTone, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton,
+    IconName, Levels, Skeleton, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("QueueRow");
@@ -239,34 +238,25 @@ impl RenderOnce for QueueRow {
             })
             .child(format::clock(entry.length));
         let remove = self.on_remove.map(|on_remove| {
-            let clear = theme.text;
-            let id = ElementId::from((self.id.clone(), "remove"));
-            let button = div()
-                .id(id.clone())
+            let button = IconButton::new("remove", IconName::X)
                 .size(px(28.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme.text_secondary)
-                .hover(move |style| style.bg(hover).text_color(clear))
-                .active(move |style| style.bg(pressed))
-                // Not a press on the row, which could be the start of moving it.
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .icon_size(px(14.))
+                .tooltip("从队列移除")
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_remove(window, cx);
-                })
-                .child(Icon::new(IconName::X).size(px(14.)));
+                });
             div()
                 .absolute()
                 .right(px(8.))
                 .top(px((Self::HEIGHT - 28.) / 2.))
-                .opacity(0.)
+                .invisible()
                 .when(live, |remove| {
-                    remove.group_hover(group, |style| style.opacity(1.))
+                    remove.group_hover(group, |style| style.visible())
                 })
-                .child(tipped((id, "tip").into(), button, Some("从队列移除".into())).0)
+                // Not a press on the row, which could be the start of moving it.
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(button)
         });
         let row = row.child(cover).child(text).child(length).children(remove);
         self.usage.text(|| title).tag(row)

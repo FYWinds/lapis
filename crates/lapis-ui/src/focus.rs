@@ -66,12 +66,16 @@ pub fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandl
         .clone()
 }
 
+/// Whether that is where the user is, and came to with the keys.
+pub(crate) fn is_reached(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
 /// The line around a control that has this focus, if it came there from the
 /// keyboard. Put it into the control, which has to be `relative` and may not
 /// clip what it holds.
 pub fn focus_ring(focus: &FocusHandle, radius: Pixels, window: &Window, cx: &App) -> Option<Div> {
-    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
-    shown.then(|| {
+    is_reached(focus, window).then(|| {
         gpui::div()
             .absolute()
             .inset(px(-GAP - WIDTH))

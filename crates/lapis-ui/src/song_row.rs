@@ -4,14 +4,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, IntoElement, MouseButton, Pixels, RenderOnce,
-    SharedString, Window, black, div, prelude::*, px, relative, white,
+    App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window,
+    div, prelude::*, px, relative,
 };
 
 use crate::floating;
+use crate::marks::{self, Marks};
+use crate::play_cover::PlayCover;
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon, IconName,
-    Levels, LinkText, Menu, Skeleton, component_meta, format, tipped,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Icon, IconName,
+    LinkText, Menu, Skeleton, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("SongRow");
@@ -78,9 +80,8 @@ pub struct SongRow {
     cover: CoverArt,
     title: SharedString,
     artists: LinkText,
-    marks: Vec<(Badge, Option<SharedString>)>,
+    marks: Marks,
     cloud: bool,
-    greyed: bool,
     blocked: Option<SharedString>,
     playing: Option<bool>,
     moved: Option<Move>,
@@ -106,7 +107,6 @@ impl SongRow {
             artists: LinkText::new("artists"),
             marks: Vec::new(),
             cloud: false,
-            greyed: false,
             blocked: None,
             playing: None,
             moved: None,
@@ -170,7 +170,6 @@ impl SongRow {
 
     /// It does not play, and why.
     pub fn blocked(mut self, why: Option<SharedString>) -> Self {
-        self.greyed = why.is_some();
         self.blocked = why;
         self
     }
@@ -227,39 +226,65 @@ pub(crate) fn place(rank: u32, cx: &App) -> gpui::Div {
         .child(rank.to_string())
 }
 
-/// Two lines beside a picture. The marks go before the artists are cut; the
-/// name has a line of its own.
-pub(crate) struct Words {
-    pub title: SharedString,
-    pub artists: LinkText,
-    pub marks: Vec<(Badge, Option<SharedString>)>,
-    pub cloud: bool,
-    pub greyed: bool,
-    pub lit: bool,
+/// Bars in the places of a picture and two lines. `index` tells how long they
+/// are.
+pub(crate) fn waiting(row: gpui::Div, side: Pixels, index: usize) -> gpui::Div {
+    let part = |offset: usize| 0.36 + 0.09 * ((index * 2 + offset) % 5) as f32;
+    let bar = |part: f32, height: f32| {
+        Skeleton::new()
+            .w(relative(part))
+            .h(px(height))
+            .rounded_full()
+    };
+    let words = div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(bar(part(0), 9.))
+        .child(bar(part(3) * 0.7, 8.));
+    row.child(Skeleton::new().flex_none().size(side).rounded(px(6.)))
+        .child(words)
 }
 
-impl Words {
-    fn draw(self, cx: &App) -> gpui::Div {
+impl RenderOnce for SongRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let row = div()
+            .relative()
+            .w_full()
+            .h(px(self.height))
+            .pl(px(6.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(12.));
+        if let Some(index) = self.loading {
+            let row = waiting(row, px(self.side), index);
+            return self.usage.tag(row.into_any_element());
+        }
+        let menu_id = ElementId::from((self.id.clone(), "context"));
+        let held = floating::is_open(&menu_id, window, cx);
+        let rank = self.rank.map(|rank| place(rank, cx));
         let theme = cx.theme();
-        let cloud = self.cloud.then(|| {
-            let icon = Icon::new(IconName::Cloud)
-                .size(px(13.))
-                .color(theme.text_tertiary);
-            tipped("cloud", "在你的云盘里", icon)
-        });
-        let marks = self.marks.into_iter().enumerate();
-        let marks: Vec<_> = marks
-            .map(|(index, (mark, tip))| match tip {
-                Some(tip) => tipped(("mark", index), tip, mark).into_any_element(),
-                None => mark.into_any_element(),
-            })
-            .collect();
-        let ink = match self.lit {
-            _ if self.greyed => theme.text_tertiary,
-            true => theme.accent,
-            false => theme.text,
+        let hover = theme.hover;
+        let cover = PlayCover::new(
+            self.cover,
+            px(self.side),
+            theme.radius_sm,
+            GROUP,
+            self.blocked.as_ref(),
+            self.playing,
+        )
+        .on_play(self.on_play.clone());
+        let ink = match self.playing {
+            _ if self.blocked.is_some() => theme.text_tertiary,
+            Some(_) => theme.accent,
+            None => theme.text,
         };
-        div()
+        let title = self.title.clone();
+        // The marks go before the artists are cut; the name has a line of its
+        // own.
+        let words = div()
             .flex_1()
             .min_w_0()
             .flex()
@@ -281,111 +306,9 @@ impl Words {
                     .gap(px(5.))
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .children(marks)
-                    .children(cloud)
+                    .children(marks::draw(self.marks, self.cloud, cx))
                     .child(div().min_w_0().child(self.artists)),
-            )
-    }
-}
-
-impl RenderOnce for SongRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let row = div()
-            .relative()
-            .w_full()
-            .h(px(self.height))
-            .pl(px(6.))
-            .pr(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(12.));
-        if let Some(index) = self.loading {
-            let part = |offset: usize| 0.36 + 0.09 * ((index * 2 + offset) % 5) as f32;
-            let bar = |part: f32, height: f32| {
-                Skeleton::new()
-                    .w(relative(part))
-                    .h(px(height))
-                    .rounded_full()
-            };
-            let row = row
-                .child(
-                    Skeleton::new()
-                        .flex_none()
-                        .size(px(self.side))
-                        .rounded(px(6.)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(bar(part(0), 9.))
-                        .child(bar(part(3) * 0.7, 8.)),
-                );
-            return self.usage.tag(row.into_any_element());
-        }
-        let menu_id = ElementId::from((self.id.clone(), "context"));
-        let held = floating::is_open(&menu_id, window, cx);
-        let rank = self.rank.map(|rank| place(rank, cx));
-        let theme = cx.theme();
-        let hover = theme.hover;
-        let over = || {
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(theme.radius_sm)
-                .bg(black().opacity(0.45))
-        };
-        let (icon, tip) = match (&self.blocked, self.playing) {
-            (Some(why), _) => (IconName::Ban, why.clone()),
-            (None, Some(true)) => (IconName::PauseFilled, "暂停".into()),
-            _ => (IconName::PlayFilled, "播放".into()),
-        };
-        let play = self.on_play.clone().map(|on_play| {
-            over()
-                .id("play")
-                .invisible()
-                .group_hover(GROUP, |style| style.visible())
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(move |event, window, cx| {
-                    cx.stop_propagation();
-                    on_play(event, window, cx);
-                })
-                .child(tipped(
-                    "play-tip",
-                    tip,
-                    Icon::new(icon).size(px(15.)).color(white()),
-                ))
-        });
-        let levels = self.playing.map(|moving| {
-            over()
-                .group_hover(GROUP, |style| style.invisible())
-                .child(Levels::new(px(14.), white(), moving))
-        });
-        let cover = div()
-            .relative()
-            .flex_none()
-            .child(
-                div()
-                    .when(self.greyed, |cover| cover.opacity(0.4))
-                    .child(Cover::new(self.cover, px(self.side))),
-            )
-            .children(levels)
-            .children(play);
-        let title = self.title.clone();
-        let words = Words {
-            title: self.title,
-            artists: self.artists,
-            marks: self.marks,
-            cloud: self.cloud,
-            greyed: self.greyed,
-            lit: self.playing.is_some(),
-        };
+            );
         let end = (!self.end.is_empty()).then(|| {
             div()
                 .flex_none()
@@ -409,7 +332,7 @@ impl RenderOnce for SongRow {
             })
             .children(rank)
             .child(cover)
-            .child(words.draw(cx))
+            .child(words)
             .children(self.moved.map(Moved))
             .children(end);
         let row = match self.menu {
