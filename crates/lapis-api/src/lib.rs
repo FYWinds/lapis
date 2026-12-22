@@ -12,6 +12,7 @@ mod catalog;
 mod client;
 mod cookies;
 mod crypto;
+mod ending;
 mod gate;
 mod login;
 mod params;
@@ -33,8 +34,8 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{
-    Account, Answer, Backend, Error, ErrorKind, LoginCode, LoginStep, Media, Playlist, PlaylistId,
-    PlaylistSummary, Quality, Result, Song, SongId,
+    Account, Answer, Backend, Error, ErrorKind, LoginCode, LoginStep, Media, MediaRequest,
+    Playlist, PlaylistId, PlaylistSummary, Result, SessionEnd, Song, SongId,
 };
 use tokio::{
     runtime::{Builder, Runtime},
@@ -43,6 +44,7 @@ use tokio::{
 
 use crate::client::{Client, Tuning};
 pub use signer::{SignServer, SignerConfig};
+pub use store::saved_identity;
 
 pub struct Config {
     /// Has to be the same every time: a session belongs to a device.
@@ -91,6 +93,7 @@ impl Api {
 
 impl Drop for Api {
     fn drop(&mut self) {
+        self.client.ending.close();
         if let Some(runtime) = self.runtime.take() {
             // Waiting for the threads is not allowed in every place this may be
             // dropped in, and there is nothing to wait for.
@@ -127,9 +130,15 @@ impl Backend for Api {
         self.run(|client| async move {
             client.forget().map_err(|error| {
                 let detail = format!("signed out, but only until the next start: {error}");
-                Error::new(ErrorKind::Server, detail)
+                Error::new(ErrorKind::Storage, detail)
             })
         })
+    }
+
+    fn session_ended(&self) -> Answer<SessionEnd> {
+        // Not on the runtime: see `Ending::next`.
+        let client = self.client.clone();
+        Box::pin(async move { client.ending.next().await })
     }
 
     fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
@@ -144,8 +153,8 @@ impl Backend for Api {
         self.run(|client| client.songs(ids))
     }
 
-    fn media(&self, song: SongId, quality: Quality) -> Answer<Media> {
-        self.run(|client| client.media(song, quality))
+    fn media(&self, request: MediaRequest) -> Answer<Media> {
+        self.run(move |client| client.media(request))
     }
 }
 

@@ -125,9 +125,14 @@ pub struct SignInCheck {
     pub data: Option<SignInVerdict>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SignInVerdict {
     pub action: Option<i64>,
+    pub title: Option<Arc<str>>,
+    pub message: Option<Arc<str>>,
+    /// One: the queue is to be emptied as well.
+    pub follow_action: Option<i64>,
 }
 
 #[derive(Deserialize)]

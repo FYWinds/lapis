@@ -11,7 +11,7 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{
-    Account, Error, ErrorKind, Membership, PlaylistId, PlaylistKind, Result, SongId,
+    Account, Error, ErrorKind, Membership, PlaylistId, PlaylistKind, Result, SessionEnd, SongId,
 };
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
 use tokio::{
@@ -24,6 +24,7 @@ use crate::{
     Config,
     cookies::{self, USER, VISITOR},
     crypto,
+    ending::Ending,
     gate::Gate,
     login::Attempt,
     params::Params,
@@ -77,6 +78,7 @@ pub struct Client {
     pub identity: Identity,
     pub transport: Transport,
     pub tuning: Tuning,
+    pub ending: Ending,
     signer: SignerConfig,
     data_dir: PathBuf,
     store: Store,
@@ -154,6 +156,7 @@ impl Client {
             transport: Transport::new(&config.identity, &tuning)?,
             identity: config.identity,
             tuning,
+            ending: Ending::default(),
             signer: config.signer,
             data_dir: config.data_dir,
             store,
@@ -329,16 +332,17 @@ impl Client {
         let Ok(reply) = self.send(self.start().await, &request).await else {
             return;
         };
-        let verdict = (reply.code == wire::OK)
-            .then(|| reply.read::<wire::SignInCheck>(&request.path).ok())
-            .flatten()
-            .and_then(|check| check.data);
-        match verdict.and_then(|verdict| verdict.action) {
+        let verdict = reply
+            .read::<wire::SignInCheck>(&request.path)
+            .ok()
+            .and_then(|check| check.data)
+            .unwrap_or_default();
+        match verdict.action.filter(|_| reply.code == wire::OK) {
             Some(action) => {
                 watch.failures = 0;
                 match action {
                     1 => watch.valid_until = Some(Instant::now() + CHECK_VALID),
-                    2 => self.end_sign_in("the service ended the sign-in"),
+                    2 => self.end_sign_in(verdict),
                     _ => {}
                 }
             }
@@ -346,16 +350,21 @@ impl Client {
                 watch.failures += 1;
                 if watch.failures == CHECK_LIMIT {
                     watch.failures = 0;
-                    self.end_sign_in("the service would not confirm the sign-in");
+                    self.end_sign_in(verdict);
                 }
             }
         }
     }
 
-    fn end_sign_in(&self, reason: &str) {
-        log::warn!("signed out: {reason}");
+    fn end_sign_in(&self, verdict: wire::SignInVerdict) {
+        log::warn!("the service ended the session");
         // `forget` logs failures; the service has forgotten the session anyway.
         let _ = self.forget();
+        self.ending.announce(SessionEnd {
+            title: verdict.title,
+            message: verdict.message,
+            clear_queue: verdict.follow_action == Some(1),
+        });
     }
 
     async fn replace_visitor(self: &Arc<Self>, watch: &mut Watch) {

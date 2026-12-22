@@ -12,8 +12,8 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{
-    Artwork, Backend, Block, Container, ErrorKind, LoginStep, Membership, Playability, PlaylistId,
-    PlaylistKind, Quality, SongId, Tag,
+    Artwork, Backend, Block, Container, ErrorKind, LoginStep, MediaRequest, Membership,
+    Playability, PlaylistId, PlaylistKind, Quality, Scene, SessionEnd, SongId, Tag,
 };
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op};
 use serde_json::{Value, json};
@@ -99,6 +99,22 @@ fn open(dir: &Path, base: &str, signer: SignerConfig, refresh_delay: Duration) -
     Api::with_tuning(config, tuning).expect("an API")
 }
 
+fn sound(song: u64, quality: Quality, scene: Scene) -> MediaRequest {
+    MediaRequest {
+        song: SongId(song),
+        quality,
+        scene,
+    }
+}
+
+/// Looks at an answer once, without waiting for it.
+fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
+    match std::pin::Pin::new(answer).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(value) => Some(value),
+        Poll::Pending => None,
+    }
+}
+
 const NEVER: Duration = Duration::from_secs(3600);
 
 struct Bench {
@@ -154,10 +170,10 @@ fn from_a_code_to_an_address() {
         }
     };
     assert_eq!(steps[0], LoginStep::Waiting);
-    let LoginStep::Scanned(user) = &steps[1] else {
+    let LoginStep::Scanned { name, .. } = &steps[1] else {
         panic!("{:?}", steps[1]);
     };
-    assert_eq!(&*user.name, "Somebody");
+    assert_eq!(&**name, "Somebody");
     assert_eq!(steps.len(), 3);
     assert_eq!((account.user.id.0, &*account.user.name), (7, "Somebody"));
     assert_eq!(account.membership, Membership::Vip);
@@ -216,7 +232,7 @@ fn from_a_code_to_an_address() {
     assert_eq!(&*songs[0].artists[0].name, "me");
     assert!(songs[0].in_cloud);
 
-    let media = block_on(api.media(SongId(1), Quality::Lossless)).expect("an address");
+    let media = block_on(api.media(sound(1, Quality::Lossless, Scene::Liked))).expect("an address");
     assert_eq!(&*media.url, "https://m7.music.126.net/x/abc.mp3?vuutv=1");
     assert_eq!(media.quality, Quality::ExHigh);
     assert_eq!(media.container, Some(Container::Mp3));
@@ -274,7 +290,7 @@ fn from_a_code_to_an_address() {
         seen[11].business(),
         json!({
             "ids": r#"["1"]"#, "level": "lossless", "immerseType": "c51",
-            "encodeType": "mp3", "trialMode": "-1",
+            "encodeType": "mp3", "trialMode": "43",
         })
     );
 
@@ -472,10 +488,26 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
         .say("/api/user/playlist", Say::json(json!({"code": 301})));
     bench.service.say(
         check,
-        Say::json(json!({"code": 200, "data": {"action": 2, "title": "t", "message": "m"}})),
+        Say::json(json!({"code": 200, "data": {"action": 2, "title": "t", "message": "m", "followAction": 1}})),
     );
+    let mut early = bench.api.session_ended();
+    assert!(glance(&mut early).is_none());
     block_on(bench.api.my_playlists()).expect_err("refused");
     assert_eq!(block_on(bench.api.account()), Ok(None));
+    // Whoever listened when it happened gave up; the next one still hears it.
+    drop(early);
+    assert_eq!(
+        block_on(bench.api.session_ended()),
+        Ok(SessionEnd {
+            title: Some("t".into()),
+            message: Some("m".into()),
+            clear_queue: true,
+        })
+    );
+    assert!(
+        glance(&mut bench.api.session_ended()).is_none(),
+        "told once"
+    );
     bench.reopen(SignerConfig::default(), NEVER);
     assert_eq!(block_on(bench.api.account()), Ok(None), "also on the disk");
     let error = block_on(bench.api.my_playlists()).expect_err("nobody");
@@ -500,6 +532,44 @@ fn three_failed_checks_end_a_sign_in() {
         let account = block_on(bench.api.account()).expect("an answer");
         assert_eq!(account.is_some(), signed_in);
     }
+}
+
+#[test]
+fn whoever_waits_hears_of_the_end() {
+    let bench = Bench::signed_in();
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        "/api/middle/account/token/refresh",
+        Say::json(json!({"code": 200, "data": {"action": 2}})),
+    );
+    let end = bench.api.session_ended();
+    let waiting = thread::spawn(move || block_on(end));
+    block_on(bench.api.my_playlists()).expect_err("refused");
+    let end = waiting.join().expect("no panic");
+    assert_eq!(end, Ok(SessionEnd::default()));
+
+    // Nobody hears of the second end before somebody signs in again.
+    bench.sign_in();
+    block_on(bench.api.my_playlists()).expect_err("refused");
+    bench.sign_in();
+    let mut end = bench.api.session_ended();
+    assert!(glance(&mut end).is_none(), "old news");
+    // One's own signing out is none either.
+    block_on(bench.api.sign_out()).expect("signed out");
+    assert!(glance(&mut end).is_none());
+
+    drop(bench);
+    assert!(block_on(end).is_err(), "not left waiting forever");
+}
+
+#[test]
+fn a_visitor_plays_from_nowhere_in_particular() {
+    let bench = Bench::new();
+    block_on(bench.api.media(sound(1, Quality::Standard, Scene::Daily))).expect("an address");
+    let seen = bench.service.seen();
+    assert_eq!(seen.last().expect("a request").params["trialMode"], "-1");
 }
 
 #[test]
@@ -534,7 +604,12 @@ fn a_silent_service_is_offline_after_three_attempts() {
     for silence in [Say::Nothing, Say::Goodbye] {
         let before = bench.service.count(path);
         bench.service.say(path, silence);
-        let error = block_on(bench.api.media(SongId(1), Quality::Standard)).expect_err("silence");
+        let error = block_on(
+            bench
+                .api
+                .media(sound(1, Quality::Standard, Scene::Elsewhere)),
+        )
+        .expect_err("silence");
         assert_eq!(error.kind, ErrorKind::Offline);
         assert!(!error.detail.contains("127.0.0.1") && !error.detail.contains(SECRET));
         assert_eq!(bench.service.count(path) - before, 3);
@@ -597,7 +672,12 @@ fn a_song_can_fail_by_itself() {
         bench
             .service
             .say(path, Say::json(json!({"code": 200, "data": [item]})));
-        let error = block_on(bench.api.media(SongId(1), Quality::Standard)).expect_err("no media");
+        let error = block_on(
+            bench
+                .api
+                .media(sound(1, Quality::Standard, Scene::Elsewhere)),
+        )
+        .expect_err("no media");
         assert_eq!(error.kind, kind);
     }
 }
@@ -606,7 +686,12 @@ fn a_song_can_fail_by_itself() {
 fn special_qualities_are_asked_for_only_where_they_exist() {
     let bench = Bench::signed_in();
     let level = |song| {
-        block_on(bench.api.media(SongId(song), Quality::JyMaster)).expect("an address");
+        block_on(
+            bench
+                .api
+                .media(sound(song, Quality::JyMaster, Scene::Elsewhere)),
+        )
+        .expect("an address");
         bench.service.seen().last().expect("a request").params["level"].clone()
     };
     // Unknown so far, so the service is asked; the second time it is known.

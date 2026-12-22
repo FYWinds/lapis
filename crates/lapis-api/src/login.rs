@@ -99,12 +99,10 @@ impl Client {
                         attempt.next = Instant::now() + self.tuning.poll_interval;
                     }
                     let user: wire::Scanned = reply.read(&request.path)?;
-                    return Ok(LoginStep::Scanned(UserRef {
-                        // The service does not say who it is yet.
-                        id: UserId(0),
+                    return Ok(LoginStep::Scanned {
                         name: user.nickname,
                         avatar: artwork(user.avatar_url),
-                    }));
+                    });
                 }
                 CONFIRMED => {
                     attempt.confirmed = Some(reply.set_cookies.clone());
@@ -166,6 +164,7 @@ impl Client {
             saved.cookies.remove(VISITOR);
             saved.account = Some(account.clone());
         }
+        self.ending.forget();
         // Signed in either way, only not beyond this run; `save` logs failures.
         let _ = self.save();
         self.keep_signed_in(REFRESH_INTERVAL);

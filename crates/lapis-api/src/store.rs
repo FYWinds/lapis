@@ -1,4 +1,4 @@
-//! What is kept between two runs, in one file only this Windows user can read.
+//! What is kept between two runs, in files only this Windows user can read.
 
 use std::{
     fs, io,
@@ -8,8 +8,9 @@ use std::{
     sync::{Mutex, PoisonError},
 };
 
+use lapis_device::Identity;
 use lapis_model::Account;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use windows_sys::Win32::{
     Foundation::LocalFree,
     Security::Cryptography::{
@@ -19,7 +20,20 @@ use windows_sys::Win32::{
 
 use crate::{cookies::Jar, version::Version};
 
-const FILE: &str = "session.dat";
+const SESSION: &str = "session.dat";
+const DEVICE: &str = "device.dat";
+
+/// The identity kept in `dir`; the first time, or when the file is unreadable,
+/// the one `make` returns, which is kept from then on.
+pub fn saved_identity(dir: &Path, make: impl FnOnce() -> Identity) -> io::Result<Identity> {
+    let path = dir.join(DEVICE);
+    if let Some(identity) = read(&path)? {
+        return Ok(identity);
+    }
+    let identity = make();
+    write(&path, &identity)?;
+    Ok(identity)
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -49,47 +63,54 @@ pub struct Store {
 impl Store {
     pub fn new(dir: &Path) -> Self {
         Self {
-            path: dir.join(FILE),
+            path: dir.join(SESSION),
             writing: Mutex::new(()),
         }
     }
 
-    /// A file that cannot be opened by this user, or makes no sense, counts as
-    /// none: whoever is affected signs in again. One that cannot be read for
-    /// another reason is an error, so that it is not overwritten.
     pub fn load(&self) -> io::Result<Saved> {
-        let sealed = match fs::read(&self.path) {
-            Ok(sealed) => sealed,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
-            Err(error) => return Err(error),
-        };
-        let saved = unprotect(&sealed)
-            .ok()
-            .and_then(|plain| serde_json::from_slice(&plain).ok());
-        if saved.is_none() {
-            log::warn!("the saved session is unreadable; starting without one");
-        }
-        Ok(saved.unwrap_or_default())
+        Ok(read(&self.path)?.unwrap_or_default())
     }
 
     /// Writes what `snapshot` returns once it is this call's turn.
     pub fn save(&self, snapshot: impl FnOnce() -> Saved) -> io::Result<()> {
         let _turn = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
-        let plain = serde_json::to_vec(&snapshot())?;
-        let sealed = protect(&plain)?;
-
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        // Renaming replaces the old file in one step; whatever happens before
-        // that leaves it as it was.
-        let temporary = self.path.with_extension("tmp");
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&sealed)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temporary, &self.path)
+        write(&self.path, &snapshot())
     }
+}
+
+/// A file that cannot be opened by this user, or makes no sense, counts as
+/// none. One that cannot be read for another reason is an error, so that it is
+/// not overwritten.
+fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    let sealed = match fs::read(path) {
+        Ok(sealed) => sealed,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let value = unprotect(&sealed)
+        .ok()
+        .and_then(|plain| serde_json::from_slice(&plain).ok());
+    if value.is_none() {
+        let name = path.file_name().unwrap_or_default().display();
+        log::warn!("{name} is unreadable; starting without it");
+    }
+    Ok(value)
+}
+
+fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let sealed = protect(&serde_json::to_vec(value)?)?;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // Renaming replaces the old file in one step; whatever happens before that
+    // leaves it as it was.
+    let temporary = path.with_extension("tmp");
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(&sealed)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)
 }
 
 fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
@@ -186,6 +207,18 @@ mod tests {
 
         let raw = fs::read(&store.path).expect("the file");
         assert!(!raw.windows(6).any(|part| part == b"secret"));
+    }
+
+    #[test]
+    fn an_identity_is_made_once() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let first = saved_identity(dir.path(), Identity::random).expect("saved");
+        let again = saved_identity(dir.path(), Identity::random).expect("loaded");
+        assert!(first == again);
+
+        let raw = fs::read(dir.path().join(DEVICE)).expect("the file");
+        let id = first.device_id.as_bytes();
+        assert!(!raw.windows(id.len()).any(|part| part == id));
     }
 
     #[test]

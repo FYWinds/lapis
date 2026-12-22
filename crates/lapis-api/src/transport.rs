@@ -130,6 +130,8 @@ impl Reply {
 struct Received {
     headers: HeaderMap,
     body: Vec<u8>,
+    /// For the log: how the request went out, and how long it took.
+    note: String,
 }
 
 pub struct Transport {
@@ -180,16 +182,17 @@ impl Transport {
 
     /// Repeats a request whose connection failed, and says "offline" when that
     /// does not help.
-    async fn deliver(&self, request: reqwest::Request, path: &str) -> Result<Received> {
+    async fn deliver(&self, request: reqwest::Request, path: &str) -> Result<(HeaderMap, Vec<u8>)> {
         let mut attempt = 1;
         loop {
             let copy = request
                 .try_clone()
                 .expect("a body that is text can be sent again");
             let error = match self.attempt(copy).await {
-                Ok((StatusCode::OK, received)) => return Ok(received),
-                Ok((status, _)) => {
+                Ok((StatusCode::OK, headers, body)) => return Ok((headers, body)),
+                Ok((status, ..)) => {
                     let detail = format!("{path}: HTTP {}", status.as_u16());
+                    log::debug!("{detail}");
                     return Err(Error::new(ErrorKind::Server, detail));
                 }
                 Err(error) => error,
@@ -206,12 +209,12 @@ impl Transport {
     async fn attempt(
         &self,
         request: reqwest::Request,
-    ) -> Result<(StatusCode, Received), reqwest::Error> {
+    ) -> Result<(StatusCode, HeaderMap, Vec<u8>), reqwest::Error> {
         let mut response = self.http.execute(request).await?;
         let status = response.status();
         let headers = std::mem::take(response.headers_mut());
         let body = response.bytes().await?.into();
-        Ok((status, Received { headers, body }))
+        Ok((status, headers, body))
     }
 }
 
@@ -250,7 +253,7 @@ impl Client {
             reply.code = code;
         }
         reply.message = message;
-        log::debug!("{path}: code {}", reply.code);
+        log::debug!("{path}: HTTP 200, code {}, {}", reply.code, received.note);
         Ok(reply)
     }
 
@@ -292,8 +295,8 @@ impl Client {
                 .signing
                 .as_ref()
                 .map_or(Health::Local, |signing| signing.gate().health());
-            let state = if signed { None } else { Some(health.reason()) };
-            let headers = self.headers(engine, request, jar, &target, state)?;
+            let reason = if signed { None } else { Some(health.reason()) };
+            let headers = self.headers(engine, request, jar, &target, reason)?;
             let url = format!(
                 "{}{target}{}",
                 self.tuning.base,
@@ -307,23 +310,24 @@ impl Client {
             *http.body_mut() = Some(body.into());
 
             let started = Instant::now();
-            let received = self.transport.deliver(http, &request.path).await?;
-            log::debug!(
-                "{form} {}{}: {} bytes in {} ms",
-                request.path,
-                state
-                    .map(|reason| format!(" ({reason})"))
-                    .unwrap_or_default(),
-                received.body.len(),
+            let (headers, body) = self.transport.deliver(http, &request.path).await?;
+            let note = format!(
+                "{form} {}, {} ms",
+                reason.unwrap_or("signed"),
                 started.elapsed().as_millis()
             );
-            if signed && !self.judge(engine, &received.headers) && route == Route::ByHealth {
+            if signed && !self.judge(engine, &headers) && route == Route::ByHealth {
                 // The server did not take the signature. Without one it answers
                 // the same question.
+                log::debug!("{}: HTTP 200, turned down, {note}", request.path);
                 route = Route::Unsigned;
                 continue;
             }
-            return Ok(received);
+            return Ok(Received {
+                headers,
+                body,
+                note,
+            });
         }
     }
 

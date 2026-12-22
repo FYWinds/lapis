@@ -25,6 +25,9 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
 | Crate | Purpose |
 |---|---|
 | `lapis` | The application: window, pages, routing |
+| `lapis-api` | Talks to the music service: request format, sign-in, playlists, songs, stream addresses. `cargo run -p lapis-api --example console` tries it on the terminal |
+| `lapis-device` | The device identity shown to the service, derived from the machine or made up |
+| `lapis-player` | The play queue and play modes, and getting the sound of the current song |
 | `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
 | `lapis-devtools` | Development mode. Linked only with the `devtools` feature |

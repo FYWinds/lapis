@@ -8,9 +8,9 @@ use std::{
 
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use lapis_model::{
-    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Container, Error, ErrorKind, Media, Playlist,
-    PlaylistId, PlaylistKind, PlaylistSummary, Quality, Result, Song, SongId, TrackEntry, Trial,
-    UserId, UserRef,
+    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Container, Error, ErrorKind, Media,
+    MediaRequest, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, Quality, Result, Scene,
+    Song, SongId, TrackEntry, Trial, UserId, UserRef,
 };
 
 use crate::{
@@ -31,9 +31,17 @@ const SONG_REQUESTS_AT_ONCE: usize = 4;
 const LIKED_SONGS: i64 = 5;
 const PRIVATE: i64 = 10;
 
-/// Where songs are played or listed from: the liked songs, or nothing special.
-const FROM_LIKED: &str = "43";
-const FROM_ANYWHERE: &str = "-1";
+/// How the service counts the places songs are played or listed from.
+fn scene_number(scene: Scene) -> i64 {
+    match scene {
+        Scene::Daily => 35,
+        Scene::Roam => 36,
+        Scene::Heartbeat => 40,
+        Scene::Search => 42,
+        Scene::Liked => 43,
+        Scene::Elsewhere => -1,
+    }
+}
 
 impl Client {
     pub async fn my_playlists(self: Arc<Self>) -> Result<Vec<PlaylistSummary>> {
@@ -88,7 +96,7 @@ impl Client {
                 .with("s", 0)
                 .with("newStyle", true);
             if kind == PlaylistKind::Liked {
-                params = params.with("trialMode", FROM_LIKED);
+                params = params.with("trialMode", scene_number(Scene::Liked));
             }
             Request::new("/api/v6/playlist/detail", params).checked()
         } else {
@@ -188,7 +196,7 @@ impl Client {
             "/api/v3/song/detail",
             Params::default()
                 .with("c", format!("[{}]", list.join(",")))
-                .with("trialMode", FROM_ANYWHERE),
+                .with("trialMode", scene_number(Scene::Elsewhere)),
         )
         .on_page("playlistDetailGetAction");
         let reply = self.call(&request).await?;
@@ -222,7 +230,17 @@ impl Client {
             .collect()
     }
 
-    pub async fn media(self: Arc<Self>, song: SongId, quality: Quality) -> Result<Media> {
+    pub async fn media(self: Arc<Self>, wanted: MediaRequest) -> Result<Media> {
+        let MediaRequest {
+            song,
+            quality,
+            scene,
+        } = wanted;
+        // The other places exist only for an account.
+        let scene = match self.state().account() {
+            Some(_) => scene,
+            None => Scene::Elsewhere,
+        };
         let flags = if is_special(quality) {
             self.flags(song).await?
         } else {
@@ -243,7 +261,7 @@ impl Client {
                 .with("level", quality_name(asked))
                 .with("immerseType", immersion)
                 .with("encodeType", "mp3")
-                .with("trialMode", FROM_ANYWHERE),
+                .with("trialMode", scene_number(scene)),
         );
         let reply = self.call(&request).await?;
         let reply: wire::MediaReply = reply.read(&request.path)?;
