@@ -7,6 +7,7 @@ mod backend;
 mod catalogue;
 mod pictures;
 mod playlists;
+mod podcasts;
 mod session;
 mod sound;
 mod talk;
@@ -14,6 +15,8 @@ mod talk;
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
 pub use pictures::load as load_picture;
+#[cfg(feature = "devtools")]
+pub use podcasts::episode;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 pub use sound::Silence;
