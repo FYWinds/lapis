@@ -11,7 +11,7 @@ use lapis_model::{
 use lapis_ui::format::{count, thousands};
 use lapis_ui::{Card, CardShape, ChartCard, IconName};
 
-use crate::things::{self, Kind, Thing};
+use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, navigator, song_marks};
 
 /// A card of anything: it opens it, plays it, and has its menu.
@@ -140,6 +140,7 @@ pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App)
         kind: Kind::Person(person.user.id),
         title: person.user.name.clone(),
         artwork: person.user.avatar.clone(),
+        summary: Summary::Unknown,
     };
     let card = of(thing, CardShape::Round, width, window, cx);
     match (&person.signature, person.fan_count) {
@@ -193,6 +194,7 @@ fn thing(kind: Kind, title: &Arc<str>, artwork: &Artwork) -> Thing {
         kind,
         title: title.clone(),
         artwork: artwork.clone(),
+        summary: Summary::Unknown,
     }
 }
 
@@ -210,19 +212,28 @@ impl From<&PlaylistCard> for Thing {
 
 impl From<&AlbumSummary> for Thing {
     fn from(it: &AlbumSummary) -> Self {
-        thing(Kind::Album(it.id), &it.title, &it.artwork)
+        Self {
+            summary: Summary::Album(Arc::new(it.clone())),
+            ..thing(Kind::Album(it.id), &it.title, &it.artwork)
+        }
     }
 }
 
 impl From<&ArtistSummary> for Thing {
     fn from(it: &ArtistSummary) -> Self {
-        thing(Kind::Artist(it.id), &it.name, &it.artwork)
+        Self {
+            summary: Summary::Artist(Arc::new(it.clone())),
+            ..thing(Kind::Artist(it.id), &it.name, &it.artwork)
+        }
     }
 }
 
 impl From<&PodcastSummary> for Thing {
     fn from(it: &PodcastSummary) -> Self {
-        thing(Kind::Podcast(it.id), &it.title, &it.artwork)
+        Self {
+            summary: Summary::Podcast(Arc::new(it.clone())),
+            ..thing(Kind::Podcast(it.id), &it.title, &it.artwork)
+        }
     }
 }
 

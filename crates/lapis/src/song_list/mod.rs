@@ -34,6 +34,7 @@ use lapis_ui::{
 };
 
 use self::drag::Drag;
+pub use self::keys::is_elsewhere;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
 pub use self::order::{Entry, File, Group, Headed, Sorting};

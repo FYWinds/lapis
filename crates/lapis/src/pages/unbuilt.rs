@@ -27,6 +27,7 @@ pub fn place(route: Route) -> (IconName, &'static str) {
         Route::Settings => (IconName::Settings, "设置"),
         Route::Search => (IconName::Search, "搜索"),
         Route::NowPlaying => (IconName::Disc, "正在播放"),
+        Route::Chart(_) => (IconName::Chart, "排行榜"),
         Route::Playlist(_) => (IconName::ListMusic, "歌单"),
         Route::Album(_) => (IconName::Disc, "专辑"),
         Route::Artist(_) => (IconName::MicVocal, "歌手"),

@@ -21,7 +21,8 @@ impl Rgb {
         r.max(g).max(b) - r.min(g).min(b)
     }
 
-    fn mix(self, other: Self, amount: f32) -> Self {
+    /// Part of the way from `self` to `other`.
+    pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut out = self.0;
         for (value, other) in out.iter_mut().zip(other.0) {
             *value += (other - *value) * amount;

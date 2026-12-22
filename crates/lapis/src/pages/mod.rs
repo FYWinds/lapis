@@ -1,6 +1,7 @@
 mod charts;
 #[cfg(feature = "devtools")]
 mod gallery;
+mod home;
 mod liked;
 mod playlist;
 mod unbuilt;
@@ -25,6 +26,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Settings | Route::Person(_) => {
             let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Home => {
+            let page = cx.new(home::HomePage::new);
             OpenPage::new(route, page, cx)
         }
         Route::Charts => {

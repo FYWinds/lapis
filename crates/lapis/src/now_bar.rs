@@ -18,7 +18,7 @@ use crate::now::{self, Now};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::SidePanel;
-use crate::{artwork, navigator};
+use crate::{artwork, navigator, roaming};
 
 /// How far the buttons beside the large one jump in a podcast.
 pub const LEAP: Duration = Duration::from_secs(15);
@@ -431,7 +431,7 @@ impl NowBar {
                     MenuItem::new(reason.label.clone())
                         .icon(icon)
                         .on_select(move |_, cx| {
-                            player(cx).dislike(reason.clone());
+                            roaming::dislike(reason.clone(), cx);
                         }),
                 )
             })
