@@ -427,11 +427,11 @@ mod tests {
     fn leaves_out_what_tells_about_the_user() {
         let cases = [
             (
-                r#"cannot open "D:\\Music\\晴天 - 周杰伦.flac": denied"#,
+                r#"cannot open "D:\\Music\\曲名 - 歌手.flac": denied"#,
                 r#"cannot open "<path>": denied"#,
             ),
             (
-                r"cannot open D:\Music\晴天 - 周杰伦.flac: denied",
+                r"cannot open D:\Music\曲名 - 歌手.flac: denied",
                 "cannot open <path>",
             ),
             (r"cannot open \\nas\music\a.flac", "cannot open <path>"),
@@ -453,12 +453,12 @@ mod tests {
 
     #[test]
     fn a_panic_does_not_quote_the_text_it_is_about() {
-        let title = "晴天 (live)";
+        let title = "曲名 (live)";
         let caught = std::panic::catch_unwind(|| title[..1].len());
         let payload = caught.expect_err("not between two characters");
         let said = payload.downcast_ref::<String>().expect("a message");
-        assert!(said.contains('晴'));
-        assert!(!about_code(said).contains('晴'));
+        assert!(said.contains('曲'));
+        assert!(!about_code(said).contains('曲'));
     }
 
     #[test]
