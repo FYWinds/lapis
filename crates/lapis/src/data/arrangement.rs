@@ -10,6 +10,7 @@ use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
 use crate::services::services;
+use crate::text::{common, data as text};
 
 pub struct Arrangement {
     layout: Layout,
@@ -175,9 +176,9 @@ fn ask_name(pin: Pin, backend: &dyn Backend) -> Answer<Arc<str>> {
 pub fn pin_item(what: Pin, name: SharedString, cx: &App) -> MenuItem {
     let is_pinned = services(cx).arrangement.read(cx).is_pinned(what);
     let (icon, label) = if is_pinned {
-        (IconName::PinOff, "从侧栏取消")
+        (IconName::PinOff, text::unpin())
     } else {
-        (IconName::Pin, "钉到侧栏")
+        (IconName::Pin, text::pin())
     };
     let item = MenuItem::new(label).icon(icon);
     item.on_select(move |_, cx| pin(what, !is_pinned, name.clone(), cx))
@@ -203,11 +204,11 @@ pub fn pin(pin: Pin, on: bool, name: SharedString, cx: &mut App) {
         );
     });
     let said = if on {
-        Toast::new(format!("已把「{name}」钉到侧栏")).icon(IconName::Pin)
+        Toast::new(text::pin_said(name)).icon(IconName::Pin)
     } else {
-        Toast::new(format!("已从侧栏取消「{name}」")).icon(IconName::PinOff)
+        Toast::new(text::unpin_said(name)).icon(IconName::PinOff)
     };
-    let undo = said.action("撤销", move |_, cx| {
+    let undo = said.action(common::undo(), move |_, cx| {
         let pins = before.clone();
         arrangement.update(cx, |this, cx| {
             this.change(|layout| layout.pins = pins, cx);

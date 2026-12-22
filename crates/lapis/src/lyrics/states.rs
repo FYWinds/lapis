@@ -8,6 +8,7 @@ use gpui::{
 use lapis_model::{Error, PlayState};
 use lapis_ui::{ActiveTheme, Icon, IconName, Levels};
 
+use crate::text::{common, lyrics as text};
 use crate::{services::services, words};
 
 /// Why there is nothing to sing along with.
@@ -20,15 +21,15 @@ pub enum Lack {
 impl Lack {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Missing => "暂无歌词",
-            Self::Instrumental => "纯音乐",
+            Self::Missing => text::missing(),
+            Self::Instrumental => text::instrumental(),
         }
     }
 
     pub fn text(self) -> &'static str {
         match self {
-            Self::Missing => "还没有人上传这首歌的歌词",
-            Self::Instrumental => "这首曲子没有人声，请欣赏",
+            Self::Missing => text::missing_hint(),
+            Self::Instrumental => text::instrumental_hint(),
         }
     }
 
@@ -143,13 +144,13 @@ pub(super) fn failure(place: Place, error: &Error, cx: &App) -> AnyElement {
                 .size(px(13.))
                 .color(theme.text),
         )
-        .child("重试");
+        .child(common::retry());
     let sign = Icon::new(IconName::CircleAlert)
         .size(px(22.))
         .color(theme.ink(0.7));
     place.block(
         sign.into_any_element(),
-        "歌词加载失败",
+        text::not_loaded(),
         words::trouble(error),
         Some(retry.into_any_element()),
         cx,
@@ -206,7 +207,7 @@ pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
                         .size(px(14.))
                         .color(theme.ink(0.55)),
                 )
-                .child("正在加载歌词"),
+                .child(text::loading()),
         );
     div()
         .absolute()

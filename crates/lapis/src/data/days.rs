@@ -1,18 +1,32 @@
 //! What day it is for things that are new every day, and what part of it.
 
 use gpui::Context;
-use jiff::{Timestamp, ToSpan as _, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{
+    Timestamp, ToSpan as _, ZonedDateTime,
+    civil::{Date, Weekday},
+    tz::TimeZone,
+};
 use lapis_model::{DailySong, Origin, Scene};
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::clock;
 
 use crate::data::asked::{Asked, HOUR};
+use crate::text::{common, data as text};
 
 /// The songs of a day come at this hour.
 const MORNING: i8 = 6;
 
-pub const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+/// From Monday on, where there is little room.
+pub const WEEKDAYS: [fn() -> &'static str; 7] = [
+    text::monday_short,
+    text::tuesday_short,
+    text::wednesday_short,
+    text::thursday_short,
+    text::friday_short,
+    text::saturday_short,
+    text::sunday_short,
+];
 
 /// This moment as it is written down, in milliseconds since the epoch.
 pub fn stamp() -> i64 {
@@ -62,13 +76,21 @@ pub fn of(at: i64) -> Date {
 
 /// `12 月 22 日`.
 pub fn date(day: Date) -> String {
-    format!("{} 月 {} 日", day.month(), day.day())
+    text::date(day.month(), day.day())
 }
 
 /// `星期二`.
 pub fn weekday(day: Date) -> String {
-    let name = WEEKDAYS[day.weekday().to_monday_zero_offset() as usize];
-    format!("星期{name}")
+    match day.weekday() {
+        Weekday::Monday => text::monday(),
+        Weekday::Tuesday => text::tuesday(),
+        Weekday::Wednesday => text::wednesday(),
+        Weekday::Thursday => text::thursday(),
+        Weekday::Friday => text::friday(),
+        Weekday::Saturday => text::saturday(),
+        Weekday::Sunday => text::sunday(),
+    }
+    .to_owned()
 }
 
 /// Today's songs. Those of another day are not shown while they load.
@@ -86,7 +108,7 @@ pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
 pub fn source() -> Source {
     Source {
         origin: Origin::Daily,
-        name: "每日推荐".into(),
+        name: common::daily().into(),
         scene: Scene::Daily,
     }
 }

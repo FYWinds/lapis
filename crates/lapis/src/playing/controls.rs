@@ -25,6 +25,7 @@ use crate::playing::roaming::{self, Reasons};
 use crate::playing::transport::{self, Back, Buttons, SPEEDS, player, queue};
 use crate::services::services;
 use crate::settings::{self, Section};
+use crate::text::{common, playing, playing_controls as text};
 
 /// What the speed can be set to.
 const SLOWEST: f32 = 0.5;
@@ -223,8 +224,8 @@ impl Controls {
         let roam = queue(cx).is_roaming().then(|| queue(cx).roam().repeats());
         let mode = services(cx).playback.read(cx).mode();
         let (icon, name) = match roam {
-            Some(true) => (IconName::RepeatOne, "关闭单曲循环"),
-            Some(false) => (IconName::RepeatOne, "单曲循环"),
+            Some(true) => (IconName::RepeatOne, text::stop_repeating()),
+            Some(false) => (IconName::RepeatOne, playing::mode_loop_one()),
             None => (now::mode_icon(mode), now::mode_name(mode)),
         };
         let style = morph(services(cx).settings.read(cx).now_playing.mode_animation);
@@ -237,9 +238,9 @@ impl Controls {
                 if let Some(repeats) = roam {
                     player(cx).set_roam_repeat(!repeats);
                     return if repeats {
-                        "继续漫游"
+                        playing::keep_roaming()
                     } else {
-                        "单曲循环"
+                        playing::mode_loop_one()
                     }
                     .into();
                 }
@@ -268,7 +269,7 @@ impl Controls {
                 now::speed_name(speed),
             ))
             .on(speed != 1.)
-            .tooltip("播放速度");
+            .tooltip(text::speed());
         self.speed_popover(fit.id("speed"), button)
             .over(&fit.region)
     }
@@ -296,7 +297,7 @@ impl Controls {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("播放速度"),
+                                .child(text::speed()),
                         )
                         .child(
                             div()
@@ -329,7 +330,7 @@ impl Controls {
             Back::Previous => {
                 let button = BarButton::new(fit.id("previous"), IconName::SkipBackFilled);
                 fit.large(button, cx)
-                    .tooltip("上一首")
+                    .tooltip(common::previous())
                     .act(|_, cx| {
                         player(cx).previous();
                         None
@@ -347,7 +348,7 @@ impl Controls {
             .button("dislike-button", IconName::ThumbsDown)
             .size(fit.skip)
             .icon_size(fit.icon + px(1.))
-            .tooltip("不喜欢");
+            .tooltip(common::dislike());
         DropdownMenu::new(fit.id("dislike"), button, move |_, cx| match &reasons {
             Some(reasons) => roaming::reasons_menu(reasons, roaming::dislike, cx),
             None => Menu::new(),
@@ -358,9 +359,9 @@ impl Controls {
 
 fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
     let (name, tip) = if back {
-        ("leap-back", "快退 15 秒")
+        ("leap-back", text::leap_back())
     } else {
-        ("leap-on", "快进 15 秒")
+        ("leap-on", text::leap_on())
     };
     // The arrow goes around the number, so it is larger than a plain icon.
     fit.large(BarButton::leap(fit.id(name), back), cx)
@@ -382,7 +383,7 @@ pub fn forward(fit: &Fit, cx: &App) -> BarButton {
         BarButton::new(fit.id("next"), IconName::SkipForwardFilled),
         cx,
     )
-    .tooltip("下一首")
+    .tooltip(common::next())
     .disabled(buttons.is_waiting)
     .act(|_, cx| {
         player(cx).next();
@@ -394,9 +395,9 @@ pub fn forward(fit: &Fit, cx: &App) -> BarButton {
 pub fn sleep_button(fit: &Fit, cx: &App) -> DropdownMenu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
     let tip = match timer {
-        None => "定时关闭".into(),
-        Some(Timer::TrackEnd) => "播完这一期就停".into(),
-        Some(Timer::At(at)) => format!("{} 后停止播放", rest(at)),
+        None => text::sleep().into(),
+        Some(Timer::TrackEnd) => text::after_episode_said().into(),
+        Some(Timer::At(at)) => text::sleep_stops(rest(at)),
     };
     let sleep = fit
         .button("sleep-button", IconName::Timer)
@@ -417,8 +418,8 @@ pub fn morph(animation: ModeAnimation) -> MorphStyle {
 pub fn sleep_text(cx: &App) -> Option<String> {
     let timer = services(cx).playback.read(cx).snapshot().timer?;
     Some(match timer {
-        Timer::TrackEnd if is_episode(cx) => "播完这一期".to_owned(),
-        Timer::TrackEnd => "播完这首".to_owned(),
+        Timer::TrackEnd if is_episode(cx) => text::after_episode().to_owned(),
+        Timer::TrackEnd => text::after_song().to_owned(),
         Timer::At(at) => rest(at),
     })
 }
@@ -432,13 +433,13 @@ fn rest(at: Instant) -> String {
 pub fn sleep_menu(cx: &App) -> Menu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
     let (track_end, till_then) = if is_episode(cx) {
-        ("播完这一期", "播完这一期就停")
+        (text::after_episode(), text::after_episode_said())
     } else {
-        ("播完这首", "播完这首就停")
+        (text::after_song(), text::after_song_said())
     };
     let title = match timer {
-        Some(Timer::At(at)) => format!("定时关闭，还有 {}", rest(at)),
-        _ => "定时关闭".to_owned(),
+        Some(Timer::At(at)) => text::sleep_left(rest(at)),
+        _ => text::sleep().to_owned(),
     };
     let say = |text: String, cx: &mut App| toast(cx, Toast::new(text).icon(IconName::Timer));
     let menu = Menu::new().label(title).item(
@@ -451,20 +452,20 @@ pub fn sleep_menu(cx: &App) -> Menu {
     );
     let menu = SLEEPS.into_iter().fold(menu, |menu, minutes| {
         menu.item(
-            MenuItem::new(format!("{minutes} 分钟后"))
+            MenuItem::new(text::after_minutes(minutes))
                 .chosen(false)
                 .on_select(move |_, cx| {
                     player(cx).stop_in(Duration::from_secs(minutes * 60));
-                    say(format!("{minutes} 分钟后停止播放"), cx);
+                    say(text::after_minutes_said(minutes), cx);
                 }),
         )
     });
     if timer.is_none() {
         return menu;
     }
-    let cancel = MenuItem::new("取消定时").on_select(move |_, cx| {
+    let cancel = MenuItem::new(text::cancel_sleep()).on_select(move |_, cx| {
         player(cx).cancel_timer();
-        say("已取消定时关闭".to_owned(), cx);
+        say(text::cancel_sleep_said().to_owned(), cx);
     });
     menu.separator().item(cancel)
 }
@@ -475,9 +476,9 @@ pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
     fit.button("desktop-lyrics", IconName::Captions)
         .on(shown)
         .tooltip(if shown {
-            "关闭桌面歌词"
+            text::hide_lyrics()
         } else {
-            "打开桌面歌词"
+            text::show_lyrics()
         })
         .act(|_, cx| Some(transport::toggle_desktop_lyrics(cx).into()))
 }
@@ -486,7 +487,7 @@ pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
 pub fn sound_button(fit: &Fit) -> DropdownMenu {
     let sound = fit
         .button("sound-button", IconName::Sliders)
-        .tooltip("输出设备与音效");
+        .tooltip(text::sound());
     DropdownMenu::new(fit.id("sound"), sound, |_, cx| sound_menu(cx)).over(&fit.region)
 }
 
@@ -499,9 +500,9 @@ pub fn queue_button(
     fit.button("queue-button", IconName::ListMusic)
         .on(shown)
         .tooltip(if shown {
-            "收起播放队列"
+            text::hide_queue()
         } else {
-            "播放队列"
+            common::queue()
         })
         .act(move |window, cx| {
             toggle(window, cx);
@@ -513,8 +514,8 @@ pub fn queue_button(
 fn sound_menu(cx: &App) -> Menu {
     let settings = services(cx).settings.read(cx).clone();
     let chosen = settings.sound.output.as_ref().map(|output| &output.id);
-    let menu = Menu::new().label("输出设备").item(
-        MenuItem::new("跟随系统默认")
+    let menu = Menu::new().label(text::output()).item(
+        MenuItem::new(text::output_default())
             .chosen(chosen.is_none())
             .stays()
             .on_select(|_, cx| {
@@ -539,16 +540,16 @@ fn sound_menu(cx: &App) -> Menu {
     });
     let (normalize, fades) = (settings.sound.normalize, settings.crossfade.seconds > 0);
     menu.separator()
-        .label("音效")
+        .label(text::effects())
         .item(
-            MenuItem::new("响度均衡")
+            MenuItem::new(text::normalize())
                 .switch(normalize)
                 .on_select(move |_, cx| {
                     crate::settings::change(cx, |settings| settings.sound.normalize = !normalize);
                 }),
         )
         .item(
-            MenuItem::new("淡入淡出")
+            MenuItem::new(text::crossfade())
                 .switch(fades)
                 .on_select(move |_, cx| {
                     let seconds = if fades { 0 } else { FADE };
@@ -556,13 +557,14 @@ fn sound_menu(cx: &App) -> Menu {
                 }),
         )
         .item(
-            MenuItem::new("均衡器")
+            MenuItem::new(text::equalizer())
                 .hint(settings::equalizer_name(&settings.equalizer))
                 .on_select(|_, cx| settings::open_at(Section::Equalizer, "", cx)),
         )
         .separator()
         .item(
-            MenuItem::new("声音设置").on_select(|_, cx| settings::open_at(Section::Sound, "", cx)),
+            MenuItem::new(text::sound_settings())
+                .on_select(|_, cx| settings::open_at(Section::Sound, "", cx)),
         )
 }
 

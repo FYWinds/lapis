@@ -27,6 +27,7 @@ use super::{
 };
 use crate::playing::playback::Playback;
 use crate::services::services;
+use crate::text::lyrics as text;
 
 /// How far a singing line and a scrolled one swing, and how fast.
 const SINGING: Pull = Pull(150., 0.8);
@@ -1122,7 +1123,7 @@ impl LyricsView {
                 this.follow_singing(cx);
             }))
             .child(Icon::new(icon).size(px(15.)).color(theme.text))
-            .child("回到当前歌词");
+            .child(text::to_current());
         let width = self.column.end - self.column.start;
         let row = div()
             .absolute()

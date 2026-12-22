@@ -12,6 +12,7 @@ use crate::playing::playback::Playback;
 use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator;
+use crate::text::{common, playing as text};
 
 /// How one song came to follow another.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -134,7 +135,7 @@ pub fn set_familiar(familiar: bool, cx: &mut App) -> bool {
         fastrand::shuffle(&mut liked);
         liked.truncate(LIKE);
         if liked.is_empty() {
-            toast(cx, Toast::new("还没有喜欢的歌"));
+            toast(cx, Toast::new(text::no_likes()));
             return false;
         }
         liked
@@ -192,9 +193,9 @@ pub fn reasons_menu(
     if load.error().is_some() {
         let reasons = reasons.clone();
         return menu
-            .item(MenuItem::new("没能加载出来").disabled(true))
+            .item(MenuItem::new(common::not_loaded()).disabled(true))
             .item(
-                MenuItem::new("重试")
+                MenuItem::new(common::retry())
                     .icon(IconName::RotateCw)
                     .stays()
                     .on_select(move |_, cx| {
@@ -202,7 +203,7 @@ pub fn reasons_menu(
                     }),
             );
     }
-    menu.item(MenuItem::new("正在加载…").disabled(true))
+    menu.item(MenuItem::new(text::reasons_loading()).disabled(true))
 }
 
 /// Tells the service, goes on to the next one, and lets the user take it back.
@@ -221,15 +222,15 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
         return;
     }
     let said = match about {
-        _ if !is_undoable => "最近不再放这首歌",
-        DislikeAbout::Song => "不会再放这首歌",
-        DislikeAbout::Artist => "不会再放这位歌手的歌",
+        _ if !is_undoable => text::song_rests(),
+        DislikeAbout::Song => text::song_banned(),
+        DislikeAbout::Artist => text::artist_banned(),
     };
     let said = Toast::new(said).icon(IconName::ThumbsDown);
     toast(
         cx,
         if is_undoable {
-            said.action("撤销", move |_, cx| {
+            said.action(common::undo(), move |_, cx| {
                 turn(Way::Back, cx);
                 if !services(cx).engine.player().undo_dislike(disliked) {
                     turn(Way::On, cx);

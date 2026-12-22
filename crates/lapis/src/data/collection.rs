@@ -18,6 +18,7 @@ use crate::data::asked::or_kept;
 use crate::data::switch::{self, Switch, Telling};
 use crate::playing::playback::Turned;
 use crate::shell::route::Route;
+use crate::text::{common, data as text};
 use crate::{services::services, words};
 
 /// One kind of them.
@@ -409,7 +410,7 @@ pub fn keep<T: Collected>(item: T, on: bool, cx: &mut App) {
     let said = if on {
         said
     } else {
-        said.action("撤销", move |_, cx| {
+        said.action(common::undo(), move |_, cx| {
             collection.update(cx, |this, cx| switch::set(item.clone(), true, this, cx));
         })
     };
@@ -443,17 +444,17 @@ impl Collected for AlbumSummary {
 
     fn said(&self, on: bool) -> Toast {
         if on {
-            Toast::new("已收藏专辑").icon(IconName::Check)
+            Toast::new(text::album_saved()).icon(IconName::Check)
         } else {
-            Toast::new("已取消收藏").icon(IconName::HeartOff)
+            Toast::new(text::album_unsaved()).icon(IconName::HeartOff)
         }
     }
 
     fn refused(on: bool) -> &'static str {
         if on {
-            "没能收藏"
+            text::album_not_saved()
         } else {
-            "没能取消收藏"
+            text::album_not_unsaved()
         }
     }
 }
@@ -499,17 +500,17 @@ impl Collected for ArtistSummary {
 /// What is said when the user follows somebody or no longer does.
 pub fn followed(name: &Arc<str>, on: bool) -> Toast {
     if on {
-        Toast::new(format!("已关注{name}")).icon(IconName::UserCheck)
+        Toast::new(text::followed(name)).icon(IconName::UserCheck)
     } else {
-        Toast::new(format!("已取消关注{name}")).icon(IconName::UserX)
+        Toast::new(text::unfollowed(name)).icon(IconName::UserX)
     }
 }
 
 pub fn not_followed(on: bool) -> &'static str {
     if on {
-        "没能关注"
+        text::not_followed()
     } else {
-        "没能取消关注"
+        text::not_unfollowed()
     }
 }
 
@@ -547,17 +548,17 @@ impl Collected for PodcastSummary {
 
     fn said(&self, on: bool) -> Toast {
         if on {
-            Toast::new(format!("已订阅「{}」", self.title)).icon(IconName::Check)
+            Toast::new(text::subscribed(&self.title)).icon(IconName::Check)
         } else {
-            Toast::new("已取消订阅").icon(IconName::Podcast)
+            Toast::new(text::unsubscribed()).icon(IconName::Podcast)
         }
     }
 
     fn refused(on: bool) -> &'static str {
         if on {
-            "没能订阅"
+            text::not_subscribed()
         } else {
-            "没能取消订阅"
+            text::not_unsubscribed()
         }
     }
 

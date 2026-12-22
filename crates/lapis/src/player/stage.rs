@@ -34,6 +34,7 @@ use crate::playing::{
     track_menu, transport,
 };
 use crate::services::services;
+use crate::text::{common, playing as text};
 
 /// How long the parts take to their places when lyrics come or go.
 const REARRANGE: Duration = Duration::from_millis(720);
@@ -222,7 +223,7 @@ impl Stage {
         let more = DropdownMenu::new(
             fit.id("more"),
             fit.button("more-button", IconName::Ellipsis)
-                .tooltip("更多"),
+                .tooltip(common::more()),
             track_menu::current,
         )
         .over(&self.region);
@@ -231,7 +232,7 @@ impl Stage {
             .items_center()
             .gap(px(2.))
             .children(like)
-            .child(tipped("page-comments-tip", "评论", comments))
+            .child(tipped("page-comments-tip", common::comments(), comments))
             .child(more)
     }
 
@@ -582,7 +583,7 @@ impl Stage {
                 .group("small-cover")
                 .child(div().absolute().inset_0().child(tipped(
                     "small-cover-tip",
-                    "收起播放页",
+                    text::close_page(),
                     close,
                 )))
         });

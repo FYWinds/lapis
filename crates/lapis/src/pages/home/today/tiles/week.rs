@@ -76,7 +76,7 @@ pub(super) fn week(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     };
     let bars = now.iter().enumerate().map(|(at, time)| {
         let is_today = at == 6;
-        let day = days::WEEKDAYS[(today + 1 + at) % 7];
+        let day = days::WEEKDAYS[(today + 1 + at) % 7]();
         let tip = if is_today {
             text::week_today(length(*time))
         } else {

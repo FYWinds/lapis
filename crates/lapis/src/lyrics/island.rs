@@ -17,6 +17,7 @@ use super::{CurrentLyrics, choices};
 use crate::{
     services::services,
     settings::{self, Section},
+    text::lyrics as text,
 };
 
 /// The pointer is near from here on.
@@ -48,17 +49,17 @@ fn distance(bounds: Bounds<Pixels>, point: Point<Pixels>) -> f32 {
 
 fn next_size(size: LyricSize) -> (LyricSize, &'static str) {
     match size {
-        LyricSize::Small => (LyricSize::Medium, "中"),
-        LyricSize::Medium => (LyricSize::Large, "大"),
-        LyricSize::Large => (LyricSize::Small, "小"),
+        LyricSize::Small => (LyricSize::Medium, text::medium()),
+        LyricSize::Medium => (LyricSize::Large, text::large()),
+        LyricSize::Large => (LyricSize::Small, text::small()),
     }
 }
 
 fn size_name(size: LyricSize) -> &'static str {
     match size {
-        LyricSize::Small => "小",
-        LyricSize::Medium => "中",
-        LyricSize::Large => "大",
+        LyricSize::Small => text::small(),
+        LyricSize::Medium => text::medium(),
+        LyricSize::Large => text::large(),
     }
 }
 
@@ -72,9 +73,9 @@ fn next_alignment(alignment: LyricAlignment) -> LyricAlignment {
 
 fn alignment(alignment: LyricAlignment) -> (IconName, &'static str) {
     match alignment {
-        LyricAlignment::Left => (IconName::AlignStart, "居左"),
-        LyricAlignment::Center => (IconName::AlignCenter, "居中"),
-        LyricAlignment::Right => (IconName::AlignEnd, "居右"),
+        LyricAlignment::Left => (IconName::AlignStart, text::left()),
+        LyricAlignment::Center => (IconName::AlignCenter, text::center()),
+        LyricAlignment::Right => (IconName::AlignEnd, text::right()),
     }
 }
 
@@ -183,7 +184,11 @@ impl Render for Island {
         let toggled = |on: bool| if on { lit } else { dim };
         if has_translation {
             let on = choices.translation;
-            let tip = if on { "隐藏翻译" } else { "显示翻译" };
+            let tip = if on {
+                text::translation_hide()
+            } else {
+                text::translation_show()
+            };
             let act = move |_: &mut Window, cx: &mut App| {
                 change(cx, |lyrics| lyrics.translation = !on);
                 Some(tip.into())
@@ -194,11 +199,15 @@ impl Render for Island {
                 tip: tip.into(),
                 color: toggled(on),
             };
-            parts.push(self.button(key, "译", act, window, cx));
+            parts.push(self.button(key, text::translation(), act, window, cx));
         }
         if has_romanization {
             let on = choices.romanization;
-            let tip = if on { "隐藏音译" } else { "显示音译" };
+            let tip = if on {
+                text::romanization_hide()
+            } else {
+                text::romanization_show()
+            };
             let act = move |_: &mut Window, cx: &mut App| {
                 change(cx, |lyrics| lyrics.romanization = !on);
                 Some(tip.into())
@@ -209,7 +218,7 @@ impl Render for Island {
                 tip: tip.into(),
                 color: toggled(on),
             };
-            parts.push(self.button(key, "音", act, window, cx));
+            parts.push(self.button(key, text::romanization(), act, window, cx));
         }
         if !parts.is_empty() && has_look {
             parts.push(rule(cx).into_any_element());
@@ -231,9 +240,9 @@ impl Render for Island {
                 });
             let act = move |_: &mut Window, cx: &mut App| {
                 change(cx, |lyrics| lyrics.size = next);
-                Some(format!("歌词字号：{next_name}").into())
+                Some(text::size(next_name).into())
             };
-            let tip = format!("歌词字号：{name}（点击切换）");
+            let tip = text::size_tip(name);
             let key = Key {
                 at: 2,
                 id: "size",
@@ -247,9 +256,9 @@ impl Render for Island {
             let face = Icon::new(icon).size(px(side)).color(usual);
             let act = move |_: &mut Window, cx: &mut App| {
                 change(cx, |lyrics| lyrics.alignment = next);
-                Some(format!("歌词对齐：{}", alignment(next).1).into())
+                Some(text::alignment(alignment(next).1).into())
             };
-            let tip = format!("歌词对齐：{name}（点击切换）");
+            let tip = text::alignment_tip(name);
             let key = Key {
                 at: 3,
                 id: "alignment",
@@ -270,7 +279,7 @@ impl Render for Island {
             let key = Key {
                 at: 4,
                 id: "settings",
-                tip: "播放页设置".into(),
+                tip: text::page_settings().into(),
                 color: usual,
             };
             parts.push(self.button(key, face, act, window, cx));

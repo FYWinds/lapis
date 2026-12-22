@@ -5,6 +5,8 @@ use std::{sync::Arc, time::Duration};
 use lapis_model::{LyricCredit, LyricLine, LyricWord, Lyrics};
 use lapis_ui::TimedWord;
 
+use crate::text::lyrics as text;
+
 /// This long without singing, in seconds, is worth telling about.
 const LONG: f32 = 5.;
 
@@ -59,9 +61,9 @@ pub struct Gap {
 impl Gap {
     pub fn name(&self) -> &'static str {
         match self.kind {
-            GapKind::Intro => "前奏",
-            GapKind::Interlude => "间奏",
-            GapKind::Outro => "尾奏",
+            GapKind::Intro => text::intro(),
+            GapKind::Interlude => text::interlude(),
+            GapKind::Outro => text::outro(),
         }
     }
 
