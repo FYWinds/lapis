@@ -26,6 +26,8 @@ use lapis_model::{
 use super::{
     catalogue::{self, Size},
     connection::Signing,
+    devices::SignedIn,
+    downloads,
     playlists::{self, Shelf},
     session::{Ends, Look, Phone},
     sound::{self, Silence},
@@ -141,6 +143,7 @@ struct State {
     signing: Arc<Signing>,
     silence: Silence,
     trials: Arc<Trials>,
+    devices: SignedIn,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -170,14 +173,14 @@ fn nothing_yet<T: Send + 'static>() -> Answer<T> {
     ))))
 }
 
-fn now() -> i64 {
+pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
 }
 
 /// Answers after so many milliseconds.
-fn after<T: Send + 'static>(
+pub(super) fn after<T: Send + 'static>(
     delay: u64,
     answer: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Answer<T> {
@@ -238,6 +241,16 @@ impl FakeBackend {
     /// What there is to play on.
     pub fn silence(&self) -> Silence {
         self.state().silence.clone()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn listing(&self) -> super::devices::Listing {
+        self.state().devices.how
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_listing(&self, how: super::devices::Listing) {
+        self.state().devices.how = how;
     }
 
     /// Who signs what is asked for.
@@ -327,7 +340,13 @@ impl Accounts for FakeBackend {
 
     fn refresh_account(&self) -> Answer<Account> {
         let me = self.me();
-        after(300, || me.ok_or_else(|| failed(ErrorKind::SignedOut)))
+        let is_offline = self.scene() == Scene::Offline;
+        after(300, move || {
+            if is_offline {
+                return Err(failed(ErrorKind::Offline));
+            }
+            me.ok_or_else(|| failed(ErrorKind::SignedOut))
+        })
     }
 
     fn login_code(&self) -> Answer<LoginCode> {
@@ -400,11 +419,14 @@ impl Accounts for FakeBackend {
     }
 
     fn devices(&self) -> Answer<Devices> {
-        nothing_yet()
+        match self.me() {
+            Some(me) => self.state().devices.list(me.membership),
+            None => after(10, || Err(failed(ErrorKind::SignedOut))),
+        }
     }
 
-    fn remove_device(&self, _: &DeviceKey) -> Answer<()> {
-        nothing_yet()
+    fn remove_device(&self, device: &DeviceKey) -> Answer<()> {
+        self.state().devices.remove(device)
     }
 }
 
@@ -608,8 +630,8 @@ impl Catalog for FakeBackend {
         nothing_yet()
     }
 
-    fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
-        nothing_yet()
+    fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {
+        downloads::lyric_text(song)
     }
 
     fn identify(&self, _: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
@@ -786,8 +808,12 @@ impl Playback for FakeBackend {
         after(1, || Ok(()))
     }
 
-    fn download(&self, _: Track, _: Quality) -> Answer<Download> {
-        nothing_yet()
+    fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
+        downloads::download(self.media(MediaRequest {
+            track,
+            quality,
+            scene: Default::default(),
+        }))
     }
 
     fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {

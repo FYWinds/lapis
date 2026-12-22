@@ -418,3 +418,20 @@ pub fn dots<T: Copy + PartialEq + 'static>(
         .collect();
     div().id(id).flex().gap(px(6.)).children(dots)
 }
+
+/// How far something has come, from 0 to 1.
+pub fn bar(part: f32, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .h(px(4.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(theme.track)
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(part.clamp(0., 1.)))
+                .rounded_full()
+                .bg(theme.accent),
+        )
+}

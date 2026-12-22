@@ -291,3 +291,21 @@ fn another_device_is_nothing_to_whoever_is_not_signed_in() -> Outcome {
     assert_eq!(engine.player().snapshot().state, PlayState::Playing);
     Ok(())
 }
+
+#[test]
+fn another_signer_is_connected_only_once() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    let signing = lapis_store::settings::Signing {
+        url: Some("http://127.0.0.1:7410".into()),
+        token: lapis_store::settings::Secret::new("k3v9-tide-lamp"),
+        extension: None,
+    };
+    let answer = engine.set_signing(signing.clone());
+    assert_eq!(engine.preferences().get().signing, signing);
+    // It would connect again if it saw a change.
+    assert!(engine.follow_settings().is_empty());
+    let status = block_on(answer)?;
+    assert!(matches!(status, lapis_api::SigningStatus::Working(_)));
+    Ok(())
+}

@@ -19,6 +19,7 @@ mod network;
 mod now;
 mod now_bar;
 mod onboarding;
+mod outside;
 mod pages;
 mod playback;
 mod qr_code;
@@ -37,6 +38,7 @@ mod tag_picker;
 mod thumbs;
 mod top_bar;
 mod track_menu;
+mod updates;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};
@@ -232,8 +234,10 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_outputs(backend, cx);
         offer_trials(backend, cx);
         offer_first_start(cx);
+        fixtures::offer_made_up(backend, cx);
     }
     offer_tracks(cx);
+    fixtures::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
 }
 

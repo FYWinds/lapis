@@ -6,10 +6,14 @@
 mod backend;
 mod catalogue;
 mod connection;
+mod devices;
+mod downloads;
 #[cfg(feature = "devtools")]
 mod folders;
 mod pictures;
 mod playlists;
+#[cfg(feature = "devtools")]
+mod pretend;
 mod session;
 mod sound;
 mod talk;
@@ -22,6 +26,8 @@ pub use connection::Signer;
 #[cfg(feature = "devtools")]
 pub use folders::next_folder;
 pub use pictures::load as load_picture;
+#[cfg(feature = "devtools")]
+pub use pretend::{Releases, offer, offer_made_up, pretend};
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 #[cfg(feature = "devtools")]

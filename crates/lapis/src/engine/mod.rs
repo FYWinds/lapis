@@ -46,7 +46,7 @@ use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 #[cfg(any(test, feature = "devtools"))]
 use crate::fixtures::{self, FakeBackend};
 
-pub use around::{Connection, is_proxy};
+pub use around::{Cached, Connection, is_proxy};
 pub use pictures::Pictures;
 pub use session::{Change, Changed};
 

@@ -21,6 +21,8 @@ const TOGETHER: Duration = Duration::from_millis(1500);
 pub struct Library {
     /// `None` while nobody is signed in.
     account: Option<Account>,
+    /// When the service last said who that is and what they may do.
+    seen_at: Option<i64>,
     /// In the order of the service: the liked songs, own ones, subscribed ones.
     playlists: Load<Vec<PlaylistSummary>>,
     /// As the user wants them to be.
@@ -55,6 +57,7 @@ impl Library {
     pub fn new(account: Option<Account>) -> Self {
         Self {
             account,
+            seen_at: None,
             playlists: Load::default(),
             liked: HashSet::new(),
             telling: HashMap::new(),
@@ -66,6 +69,15 @@ impl Library {
 
     pub fn user(&self) -> Option<&Account> {
         self.account.as_ref()
+    }
+
+    pub fn seen_at(&self) -> Option<i64> {
+        self.seen_at
+    }
+
+    pub fn set_seen_at(&mut self, at: Option<i64>, cx: &mut Context<Self>) {
+        self.seen_at = at;
+        cx.notify();
     }
 
     pub fn playlists(&self) -> &Load<Vec<PlaylistSummary>> {
@@ -87,6 +99,7 @@ impl Library {
             self.playlists.clear();
             self.liked.clear();
             self.telling.clear();
+            self.seen_at = None;
         }
         self.account = account;
         cx.notify();

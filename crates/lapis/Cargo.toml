@@ -4,6 +4,7 @@ description = "A gpui desktop music client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [features]
@@ -33,6 +34,7 @@ lapis-devtools = { workspace = true, optional = true }
 lapis-disk.workspace = true
 lapis-experiments.workspace = true
 lapis-files.workspace = true
+lapis-licenses.workspace = true
 lapis-model.workspace = true
 lapis-player.workspace = true
 lapis-store.workspace = true
