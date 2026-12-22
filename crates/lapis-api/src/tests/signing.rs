@@ -4,7 +4,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use lapis_model::{Catalog, Library, SongId};
 use lapis_signer_api::{
-    API_VERSION, KeyRequestIn, KeyRequestOut, KeyRequestType, SealKey, SealRequestIn,
+    API_VERSION, KeyRequestIn, KeyRequestOut, KeyRequestType, SealKey, SealRequestIn, Session,
 };
 use serde_json::{Value, json};
 
@@ -438,7 +438,8 @@ fn a_change_somebody_answered_is_not_sent_again() {
 }
 
 /// `LAPIS_SIGN_LIBRARY` names a sign library, `LAPIS_SIGN_URL` and
-/// `LAPIS_SIGN_TOKEN` a running sign server.
+/// `LAPIS_SIGN_TOKEN` a running sign server. `LAPIS_SIGN_KEY` is key material for
+/// the version they act as; nobody here can make any.
 #[test]
 #[ignore = "needs real sign backends"]
 fn real_backends_speak_the_contract() {
@@ -483,6 +484,23 @@ fn real_backends_speak_the_contract() {
                 data: json!({"made": "up"}),
             };
             assert!(signer.open_key_response(&forged).await.is_err());
+
+            let session = Session {
+                key: "k".repeat(32),
+                id: "session".to_owned(),
+            };
+            for key in [
+                SealKey::Session(session),
+                SealKey::Spare("AAAAAAAAAAAAAAAAAAAAAA==".to_owned()),
+            ] {
+                let input = SealRequestIn {
+                    query: "ids=1".to_owned(),
+                    key_blob: var("LAPIS_SIGN_KEY"),
+                    key,
+                };
+                let body = signer.seal(&input).await.expect("a signed body");
+                assert!(!body.contains(&input.query));
+            }
             wanted.path
         });
 
