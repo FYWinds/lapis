@@ -191,6 +191,8 @@ struct State {
     gallery: Gallery,
     drive: Drive,
     verses: Verses,
+    /// The songs whose words were asked for, the latest last.
+    sung: Vec<SongId>,
     /// The songs that were reported as played, the latest last.
     heard: Vec<Played<Song>>,
 }
@@ -203,13 +205,6 @@ pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
-}
-
-fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
-    match verses.lyrics(song) {
-        Some(lyrics) => after(400, || lyrics.map_err(failed)),
-        None => Box::pin(future::pending()),
-    }
 }
 
 /// Answers after so many milliseconds.
@@ -307,6 +302,11 @@ impl FakeBackend {
     /// What the songs are given to be sung from now on.
     pub fn set_verses(&self, verses: Verses) {
         self.state().verses = verses;
+    }
+
+    /// The songs whose words were asked for so far.
+    pub fn sung(&self) -> Vec<SongId> {
+        self.state().sung.clone()
     }
 
     pub fn session_stays(&self) -> bool {
@@ -488,6 +488,18 @@ impl FakeBackend {
             (Scene::Loading, _) => Box::pin(future::pending()),
             (_, Some(kind)) => after(350, move || Err(failed(kind))),
             _ => after(350, move || answer(scene)),
+        }
+    }
+
+    fn sing(&self, song: SongId) -> Answer<Lyrics> {
+        let mut state = self.state();
+        state.sung.push(song);
+        if state.scene == Scene::Offline {
+            return after(400, || Err(failed(ErrorKind::Offline)));
+        }
+        match state.verses.lyrics(song) {
+            Some(lyrics) => after(400, || lyrics.map_err(failed)),
+            None => Box::pin(future::pending()),
         }
     }
 
@@ -827,10 +839,7 @@ impl Catalog for FakeBackend {
     }
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
-        if self.scene() == Scene::Offline {
-            return after(400, || Err(failed(ErrorKind::Offline)));
-        }
-        verses(self.state().verses, song)
+        self.sing(song)
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {
@@ -1361,6 +1370,6 @@ impl Cloud for FakeBackend {
     }
 
     fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
-        verses(self.state().verses, song)
+        self.sing(song)
     }
 }

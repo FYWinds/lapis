@@ -74,6 +74,12 @@ impl Engine {
         }
     }
 
+    /// Removes what the pages showed, so that all of it is asked for again.
+    #[cfg(feature = "devtools")]
+    pub fn clear_pages(&self) {
+        drop(self.store.clear_cache());
+    }
+
     /// Whether the service can be reached this way. `None` if this is no proxy
     /// at all.
     pub fn try_proxy(&self, proxy: &stored::Proxy) -> Option<Answer<()>> {
