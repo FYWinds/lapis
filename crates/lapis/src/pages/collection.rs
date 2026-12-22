@@ -747,7 +747,7 @@ impl CollectionPage {
                 let rows: Vec<_> = (0..group.episodes.len())
                     .map(|at| {
                         let episode = &group.episodes[at];
-                        let ago = calendar.ago(episode.published_at);
+                        let ago = episode.published_at.map(|at| calendar.ago(at));
                         let line = episodes::podcast_link(episode);
                         let row = group.row(at, &calendar, window, cx).line(line);
                         let theme = cx.theme();
@@ -756,7 +756,7 @@ impl CollectionPage {
                                 .flex_none()
                                 .text_size(theme.text_small)
                                 .text_color(theme.text_tertiary)
-                                .child(ago),
+                                .children(ago),
                         )
                     })
                     .collect();

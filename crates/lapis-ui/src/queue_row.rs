@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use crate::{
-    ActiveTheme, Badge, BadgeTone, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton,
-    IconName, Levels, Skeleton, component_meta, format,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton, IconName,
+    Levels, Skeleton, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("QueueRow");
@@ -22,8 +22,8 @@ pub struct QueueEntry {
     pub title: SharedString,
     pub by: SharedString,
     pub length: std::time::Duration,
-    /// The service recommended it.
-    pub recommended: bool,
+    /// A word about it before who made it.
+    pub mark: Option<Badge>,
 }
 
 /// A track of the queue. Fill the width of the list with it.
@@ -215,13 +215,7 @@ impl RenderOnce for QueueRow {
                     .min_w_0()
                     .text_size(theme.text_small)
                     .text_color(theme.text_secondary)
-                    .when(entry.recommended, |by| {
-                        by.child(
-                            div()
-                                .mr(px(5.))
-                                .child(Badge::new("推荐").small().tone(BadgeTone::Line)),
-                        )
-                    })
+                    .children((entry.mark).map(|mark| div().mr(px(5.)).child(mark.small())))
                     .child(div().min_w_0().truncate().child(entry.by)),
             );
         let removable = self.on_remove.is_some();

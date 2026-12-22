@@ -5,9 +5,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, SharedString};
+use gpui::{App, SharedString, Window};
 use lapis_files::{DownloadId, Downloaded, FileState, Item, LocalSong, Problem};
-use lapis_model::{CloudFile, FileId, FolderId, Quality, SongId, Track};
+use lapis_model::{Answer, CloudFile, Error, FileId, FolderId, Quality, SongId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, size, thousands};
 use lapis_ui::{
@@ -15,10 +15,11 @@ use lapis_ui::{
     toast,
 };
 
-use super::dialogs::{self, Facts, Question, Removal};
+use super::dialogs::{self, Facts, Removal};
 use super::shelf::{format_name, shelf};
 use super::{choose_paths, matching, name_of, shown};
 use crate::account;
+use crate::dialogs::{Question, ask};
 use crate::episodes;
 use crate::now::{self, quality_name};
 use crate::outside::{Wanted, reveal};
@@ -68,7 +69,7 @@ fn no_match(what: &'static str, song: Option<Arc<LocalSong>>, cx: &mut App) {
     toast(cx, said);
 }
 
-fn title_of(song: &LocalSong) -> Arc<str> {
+pub fn title_of(song: &LocalSong) -> Arc<str> {
     match song.online.song() {
         Some(online) => online.title.clone(),
         None => song.tags.title.clone(),
@@ -124,12 +125,12 @@ async fn found_again(song: Arc<LocalSong>, path: PathBuf, cx: &mut gpui::AsyncAp
             clock(is),
             matching::difference(is, was).unwrap_or_default(),
         );
-        dialogs::ask(
+        ask(
             Question {
                 title: format!("还要用「{}」吗？", name_of(&path)).into(),
                 text: text.into(),
-                ok: "就用它",
-                danger: false,
+                yes: "就用它".into(),
+                is_danger: false,
                 then: Rc::new(move |cx| relocate(&song, path.clone(), cx)),
             },
             cx,
@@ -189,45 +190,72 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
     let ids: Vec<FileId> = songs.iter().map(|song| song.id).collect();
     let title = songs.first().map(|song| title_of(song));
     let answer = services(cx).engine.local().remove(ids.clone(), files);
-    cx.spawn(async move |cx| {
-        let answer = answer.await;
-        cx.update(|cx| {
-            let failed = match answer {
-                Ok(failed) => failed,
-                Err(error) => return toast(cx, words::failed("没能移除", &error)),
-            };
-            let stays: Vec<FileId> = failed.iter().map(|(id, _)| *id).collect();
-            let gone: Vec<FileId> = ids.into_iter().filter(|id| !stays.contains(id)).collect();
-            if let Some((_, error)) = failed.first() {
-                let said = format!("有 {} 首没能放进回收站，还在列表里", stays.len());
-                toast(cx, words::failed(said, error));
-            }
-            if gone.is_empty() {
-                return;
-            }
-            let mut said = did(word, title.as_deref(), gone.len(), "首歌");
-            if files {
-                said.push_str("，文件在回收站");
-            }
-            let said = Toast::new(said).icon(IconName::Trash);
-            toast(
-                cx,
-                said.action("撤销", move |_, cx| {
-                    let answer = services(cx).engine.local().restore(gone.clone());
-                    not_back(answer, files, cx);
-                }),
-            );
-        });
-    })
-    .detach();
+    let said = move |count| {
+        let said = did(word, title.as_deref(), count, "首歌");
+        said + if files { "，文件在回收站" } else { "" }
+    };
+    let off = Off {
+        ids,
+        went: files,
+        failed: "没能移除",
+        unit: "首",
+        back: |ids, cx| services(cx).engine.local().restore(ids),
+    };
+    off.tell(answer, said, cx);
+}
+
+/// Those that something could not be done with, and why.
+type Failed<T> = Vec<(T, Error)>;
+
+/// Things that are taken off a list, and maybe their files with them.
+struct Off<T: 'static> {
+    ids: Vec<T>,
+    /// Their files are in the recycle bin now.
+    went: bool,
+    /// What is said if none of them went.
+    failed: &'static str,
+    unit: &'static str,
+    back: fn(Vec<T>, &App) -> Answer<Failed<T>>,
+}
+
+impl<T: Copy + PartialEq + Send> Off<T> {
+    /// Says how it went, with a way back. `said` is told how many are gone.
+    fn tell(
+        self,
+        answer: Answer<Failed<T>>,
+        said: impl FnOnce(usize) -> String + 'static,
+        cx: &mut App,
+    ) {
+        cx.spawn(async move |cx| {
+            let answer = answer.await;
+            cx.update(|cx| {
+                let failed = match answer {
+                    Ok(failed) => failed,
+                    Err(error) => return toast(cx, words::failed(self.failed, &error)),
+                };
+                if let Some((_, error)) = failed.first() {
+                    let (count, unit) = (failed.len(), self.unit);
+                    let said = format!("有 {count} {unit}没能放进回收站，还在列表里");
+                    toast(cx, words::failed(said, error));
+                }
+                let stays = |id: &T| failed.iter().any(|(it, _)| it == id);
+                let gone: Vec<T> = self.ids.into_iter().filter(|id| !stays(id)).collect();
+                if gone.is_empty() {
+                    return;
+                }
+                let said = Toast::new(said(gone.len())).icon(IconName::Trash);
+                let undo = move |_: &mut Window, cx: &mut App| {
+                    not_back((self.back)(gone.clone(), cx), self.went, cx);
+                };
+                toast(cx, said.action("撤销", undo));
+            });
+        })
+        .detach();
+    }
 }
 
 /// Says so when files did not come back that went into the recycle bin.
-fn not_back<T: Send + 'static>(
-    answer: lapis_model::Answer<Vec<(T, lapis_model::Error)>>,
-    went: bool,
-    cx: &mut App,
-) {
+pub fn not_back<T: Send + 'static>(answer: Answer<Failed<T>>, went: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
@@ -464,17 +492,9 @@ impl DownloadKind {
     }
 }
 
-fn title(item: &Item) -> Arc<str> {
-    match item {
-        Item::Song(song) => song.title.clone(),
-        Item::Cloud(file) => file.song.title.clone(),
-        Item::Episode(episode) => episode.title.clone(),
-    }
-}
-
 fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App) {
     let ids: Vec<DownloadId> = files.iter().map(|file| file.id).collect();
-    let name = files.first().map(|file| title(&file.item));
+    let name = files.first().map(|file| file.item.title().clone());
     let answer = services(cx).engine.downloads().redo(ids, quality);
     cx.spawn(async move |cx| {
         let answer = answer.await;
@@ -500,7 +520,7 @@ pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
     };
     let question = match &*files {
         [] => return,
-        [one] => format!("删除《{}》？", title(&one.item)),
+        [one] => format!("删除《{}》？", one.item.title()),
         many => format!("删除 {} {noun}？", thousands(many.len())),
     };
     let here = files.iter().filter(|file| !file.missing);
@@ -527,40 +547,25 @@ pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
 
 fn delete(files: &[Arc<Downloaded>], with_files: bool, noun: &'static str, cx: &mut App) {
     let ids: Vec<DownloadId> = files.iter().map(|file| file.id).collect();
-    let name = files.first().map(|file| title(&file.item));
+    let name = files.first().map(|file| file.item.title().clone());
     let is_there = files.iter().any(|file| !file.missing);
     let answer = (services(cx).engine.downloads()).remove(ids.clone(), with_files);
-    cx.spawn(async move |cx| {
-        let answer = answer.await;
-        cx.update(|cx| {
-            let failed = match answer {
-                Ok(failed) => failed,
-                Err(error) => return toast(cx, words::failed("没能删除", &error)),
-            };
-            let stays: Vec<DownloadId> = failed.iter().map(|(id, _)| *id).collect();
-            let gone: Vec<_> = ids.into_iter().filter(|id| !stays.contains(id)).collect();
-            if let Some((_, error)) = failed.first() {
-                let said = format!("有 {} 个文件没能放进回收站，还在列表里", stays.len());
-                toast(cx, words::failed(said, error));
-            }
-            if gone.is_empty() {
-                return;
-            }
-            let mut said = did("已删除", name.as_deref(), gone.len(), noun);
-            if !with_files && is_there {
-                said.push_str("，文件还在");
-            }
-            let said = Toast::new(said).icon(IconName::Trash);
-            toast(
-                cx,
-                said.action("撤销", move |_, cx| {
-                    let answer = services(cx).engine.downloads().restore(gone.clone());
-                    not_back(answer, with_files && is_there, cx);
-                }),
-            );
-        });
-    })
-    .detach();
+    let said = move |count| {
+        let said = did("已删除", name.as_deref(), count, noun);
+        said + if !with_files && is_there {
+            "，文件还在"
+        } else {
+            ""
+        }
+    };
+    let off = Off {
+        ids,
+        went: with_files && is_there,
+        failed: "没能删除",
+        unit: "个文件",
+        back: |ids, cx| services(cx).engine.downloads().restore(ids),
+    };
+    off.tell(answer, said, cx);
 }
 
 fn download_facts(file: &Downloaded, cx: &mut App) {
@@ -569,18 +574,13 @@ fn download_facts(file: &Downloaded, cx: &mut App) {
     if let Some(bitrate) = bitrate(file.bitrate) {
         format = format!("{format} · {bitrate}");
     }
-    let length = match &*file.item {
-        Item::Song(song) => song.duration,
-        Item::Cloud(cloud) => cloud.song.duration,
-        Item::Episode(episode) => episode.duration,
-    };
     let mut rows: Vec<(&str, SharedString)> = vec![
         ("名字", name_of(&file.path).into()),
         ("位置", shown(folder).into()),
         ("音质", quality_name(file.quality).into()),
         ("格式", sealed_note(format, file.sealed).into()),
         ("大小", size(file.size).into()),
-        ("时长", clock(length).into()),
+        ("时长", clock(file.item.duration()).into()),
         ("下载时间", day(file.finished_at)),
     ];
     match &*file.item {
@@ -616,10 +616,10 @@ impl Kind for DownloadKind {
             return row;
         };
         let mut row = match &*file.item {
-            Item::Episode(episode) if episode.published_at > 0 => {
-                row.note(day(episode.published_at))
-            }
-            Item::Episode(_) => row,
+            Item::Episode(episode) => match episode.published_at {
+                Some(at) => row.note(day(at)),
+                None => row,
+            },
             _ if drawn.song.artists.is_empty() => row.note("没有歌手信息"),
             _ => drawn.artists(row),
         };
@@ -740,15 +740,15 @@ fn cloud_facts(file: &CloudFile, cx: &mut App) {
     } else {
         "没有匹配".to_owned()
     };
-    let rows = vec![
+    let mut rows = vec![
         ("名字", file.name.clone().into()),
         ("位置", "云盘".into()),
         ("格式", format.into()),
         ("大小", size(file.size).into()),
         ("时长", clock(file.song.duration).into()),
-        ("上传时间", day(file.added_at)),
-        ("线上的歌", online.into()),
     ];
+    rows.extend(file.added_at.map(|at| ("上传时间", day(at))));
+    rows.push(("线上的歌", online.into()));
     dialogs::tell(Facts { rows, path: None }, cx);
 }
 

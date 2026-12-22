@@ -285,11 +285,7 @@ fn say_done(finished: Vec<Arc<Item>>, cx: &mut App) {
         _ => "个",
     };
     let title = format!("下载好了 {} {unit}", finished.len());
-    let names = finished.iter().take(3).map(|item| match &**item {
-        Item::Song(song) => &*song.title,
-        Item::Episode(episode) => &*episode.title,
-        Item::Cloud(file) => &*file.song.title,
-    });
+    let names = finished.iter().take(3).map(|item| &**item.title());
     let mut body = names.collect::<Vec<_>>().join("、");
     if finished.len() > 3 {
         body.push_str("……");

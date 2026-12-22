@@ -484,7 +484,7 @@ impl DailyPage {
         let this = cx.entity();
         let pick = (!narrow).then(|| {
             // It is in the menu as well.
-            Listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
+            listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
         });
         div()
             .pt(px(8.))

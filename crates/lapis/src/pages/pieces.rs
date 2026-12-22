@@ -2,7 +2,9 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Context, Entity, IntoElement, Pixels, Task, Window, canvas, div, prelude::*, px};
+use gpui::{
+    App, Context, Div, Entity, IntoElement, Pixels, Task, Window, canvas, div, prelude::*, px,
+};
 use lapis_model::{Answer, Cursor, Error, Page};
 use lapis_ui::{ActiveTheme, Button, IconName, Message, Spinner, metrics};
 
@@ -148,6 +150,19 @@ pub fn at_end<T: 'static>(
     )
 }
 
+/// What stands under a list whose next piece could not be had.
+pub fn rest_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
+    let again = Button::new("next-piece", "再试一次")
+        .small()
+        .on_click(move |_, window, cx| again(window, cx));
+    let failed = Message::new(IconName::CircleAlert, "后面的没能加载出来");
+    end().child(failed.line().action(again))
+}
+
+fn end() -> Div {
+    div().px(px(metrics::GUTTER)).py(px(10.))
+}
+
 /// What stands under a list: that more is on its way, or could not be had, or
 /// that this is all.
 pub fn end_row<T: 'static>(
@@ -158,14 +173,10 @@ pub fn end_row<T: 'static>(
     const FEW: usize = 12;
     let state = pieces.read(cx);
     let theme = cx.theme();
-    let row = div().px(px(metrics::GUTTER)).py(px(10.));
     if state.error.is_some() {
         let pieces = pieces.clone();
-        let again = Button::new("next-piece", "再试一次")
-            .small()
-            .on_click(move |_, _, cx| pieces.update(cx, |it, cx| it.retry(cx)));
-        let failed = Message::new(IconName::CircleAlert, "后面的没能加载出来");
-        return Some(row.child(failed.line().action(again)));
+        let retry = move |_: &mut Window, cx: &mut App| pieces.update(cx, |it, cx| it.retry(cx));
+        return Some(rest_failed(retry));
     }
     let line = div()
         .h(px(36.))
@@ -179,8 +190,8 @@ pub fn end_row<T: 'static>(
             .text_color(theme.text_secondary)
             .child(Spinner::new(px(14.), theme.text_secondary))
             .child("正在加载");
-        return Some(row.child(loading));
+        return Some(end().child(loading));
     }
-    let end = line.text_color(theme.text_tertiary).child("没有更多了");
-    (state.items.len() > FEW).then(|| row.child(end))
+    let all = line.text_color(theme.text_tertiary).child("没有更多了");
+    (state.items.len() > FEW).then(|| end().child(all))
 }

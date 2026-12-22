@@ -951,33 +951,21 @@ impl Carrier for DownloadCarrier {
         let state = services(cx).engine.downloads().state();
         let is_stuck = downloads_stuck(&state, cx).is_some();
         let line = |job: &Arc<lapis_files::Job>| {
-            let (title, about, picture, length) = match &*job.item {
-                Item::Song(song) => (
-                    song.title.clone(),
-                    names(&song.artists),
-                    picture(song),
-                    song.duration,
-                ),
-                Item::Cloud(file) => (
-                    file.song.title.clone(),
-                    names(&file.song.artists),
-                    picture(&file.song),
-                    file.song.duration,
-                ),
+            let (about, picture) = match &*job.item {
+                Item::Song(song) => (names(&song.artists), picture(song)),
+                Item::Cloud(file) => (names(&file.song.artists), picture(&file.song)),
                 Item::Episode(episode) => (
-                    episode.title.clone(),
                     episode.podcast.title.clone().into(),
                     (crate::episodes::picture(episode).clone(), episode.id.0),
-                    episode.duration,
                 ),
             };
             let size = match &*job.item {
                 Item::Cloud(file) => file.size,
-                _ => guess_size(job.quality, length),
+                _ => guess_size(job.quality, job.item.duration()),
             };
             Line {
                 id: job.id.0,
-                title: title.into(),
+                title: job.item.title().clone().into(),
                 about,
                 picture: Some(picture),
                 size,

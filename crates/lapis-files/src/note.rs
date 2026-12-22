@@ -126,7 +126,7 @@ impl Note {
                 format: file.format,
             },
             dj_avatar_url: host.map_or("", |host| address(&host.avatar)),
-            create_time: episode.published_at,
+            create_time: episode.published_at.unwrap_or_default(),
             program_desc: episode.description.as_deref().unwrap_or(""),
             radio_id: episode.podcast.id.to_string(),
             radio_name: &episode.podcast.title,

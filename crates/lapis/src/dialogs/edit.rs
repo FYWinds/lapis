@@ -335,7 +335,9 @@ impl EditPlaylist {
                         }),
                 )
         };
-        let button = Unveil::new("cover", over).child(Cover::new(art, px(COVER)).radius(radius));
+        let button = Unveil::new("cover", over)
+            .radius(radius)
+            .child(Cover::new(art, px(COVER)).radius(radius));
         div()
             .flex_none()
             .w(px(COVER))

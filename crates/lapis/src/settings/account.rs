@@ -19,8 +19,9 @@ use lapis_ui::{
 
 use super::item::{Group, Item};
 use super::parts::{busy, button, quiet_button};
-use super::{Question, Shows, ask, close, is_open};
+use super::{Shows, close, is_open};
 use crate::account::{avatar, membership};
+use crate::dialogs::{Question, ask};
 use crate::route::Route;
 use crate::services::{refresh_account, services};
 use crate::{days, login, navigator, words};
@@ -477,7 +478,7 @@ impl Row {
         let when = if device.current {
             Some("正在使用".to_owned())
         } else {
-            (device.last_active > 0).then(|| Calendar::now().ago(device.last_active))
+            device.last_active.map(|at| Calendar::now().ago(at))
         };
         let known = |text: &Option<std::sync::Arc<str>>| {
             let text = text.as_deref().map(str::trim);
@@ -575,7 +576,7 @@ fn confirm(device: &Device, this: &WeakEntity<Content>, cx: &mut App) {
         text: "它会退出登录，要用时得重新登录。".into(),
         yes: "移除".into(),
         is_danger: true,
-        then: Rc::new(move |_, cx| {
+        then: Rc::new(move |cx| {
             let device = device.clone();
             let _ = this.update(cx, |this, cx| this.remove(device, cx));
         }),
