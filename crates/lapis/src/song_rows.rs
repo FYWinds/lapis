@@ -106,7 +106,13 @@ impl Group {
         let Pick { track, song, .. } = &self.picks[at];
         let id = ElementId::NamedInteger("song".into(), song.id.0);
         let size = SongRow::cover_size();
-        let cover = artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
+        let cover = artwork::cover(
+            &song.album.artwork,
+            artwork::seed(&song.album),
+            size,
+            window,
+            cx,
+        );
         let playback = services(cx).playback.read(cx);
         let is_current = playback.track() == Some(*track);
         let playing = is_current.then(|| playback.is_playing());

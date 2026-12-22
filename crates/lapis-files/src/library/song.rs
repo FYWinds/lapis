@@ -1,14 +1,11 @@
 use std::{cmp::Ordering, path::Path, sync::Arc, time::Duration};
 
-use lapis_model::{
-    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, FileId, FileTags, Song, SongId,
-};
+use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, Song, SongId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     note::NotedSong,
     tags::{Format, Problem, Tags, joined},
-    text,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -46,7 +43,6 @@ pub struct LocalSong {
     pub online: Online,
     /// The service was asked which song it is.
     pub asked: bool,
-    pub(super) keys: Keys,
 }
 
 impl LocalSong {
@@ -75,11 +71,11 @@ impl LocalSong {
             ),
             None => {
                 let artists = tags.artists.iter().map(|name| ArtistRef {
-                    id: ArtistId(0),
+                    id: None,
                     name: name.clone(),
                 });
                 let album = AlbumRef {
-                    id: AlbumId(0),
+                    id: None,
                     name: tags.album.clone(),
                     artwork: cover,
                 };
@@ -195,66 +191,6 @@ impl OnlineSong {
     }
 }
 
-/// Made once for every song, because a list is sorted and searched often.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Keys {
-    title: Box<[u8]>,
-    artist: Box<[u8]>,
-    album: Box<[u8]>,
-    /// Everything that is searched.
-    words: Box<str>,
-}
-
-impl Keys {
-    pub fn new(tags: &Tags) -> Self {
-        let artist = joined(&tags.artists);
-        let words = [&*tags.title, &artist, &tags.album].join("\n");
-        Self {
-            title: text::sort_key(&tags.title),
-            artist: text::sort_key(&artist),
-            album: text::sort_key(&tags.album),
-            words: text::fold(&words).into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SongOrder {
-    Title,
-    Artist,
-    /// The songs of an album in its own order.
-    Album,
-    Added,
-    Size,
-    Format,
-    Duration,
-}
-
-/// Sorts a list. Names go by their sound, and what has none comes last either
-/// way.
-pub fn sort_songs(songs: &mut [Arc<LocalSong>], order: SongOrder, descending: bool) {
-    let turn = |order: Ordering| if descending { order.reverse() } else { order };
-    let named = |a: &[u8], b: &[u8]| {
-        let empty = a.is_empty().cmp(&b.is_empty());
-        empty.then_with(|| turn(a.cmp(b)))
-    };
-    songs.sort_by(|a, b| {
-        let title = || a.keys.title.cmp(&b.keys.title);
-        let first = match order {
-            SongOrder::Title => named(&a.keys.title, &b.keys.title),
-            SongOrder::Artist => named(&a.keys.artist, &b.keys.artist),
-            SongOrder::Album => named(&a.keys.album, &b.keys.album).then_with(|| in_album(a, b)),
-            SongOrder::Added => turn(a.added_at.cmp(&b.added_at)),
-            SongOrder::Size => turn(a.size.cmp(&b.size)),
-            SongOrder::Format => {
-                turn((a.format as u8, a.bitrate).cmp(&(b.format as u8, b.bitrate)))
-            }
-            SongOrder::Duration => turn(a.duration.cmp(&b.duration)),
-        };
-        first.then_with(title).then_with(|| a.id.cmp(&b.id))
-    });
-}
-
 /// The place on an album; what has no number comes after what has one.
 pub(super) fn in_album(a: &LocalSong, b: &LocalSong) -> Ordering {
     let place = |song: &LocalSong| {
@@ -262,12 +198,4 @@ pub(super) fn in_album(a: &LocalSong, b: &LocalSong) -> Ordering {
         (tags.disc.max(1), tags.number.wrapping_sub(1))
     };
     place(a).cmp(&place(b))
-}
-
-/// The songs that have all of the words in their title, artists or album.
-pub fn find_songs(songs: &[Arc<LocalSong>], words: &str) -> Vec<Arc<LocalSong>> {
-    let words = text::fold(words);
-    let words: Vec<&str> = words.split_whitespace().collect();
-    let has = |song: &&Arc<LocalSong>| words.iter().all(|word| song.keys.words.contains(word));
-    songs.iter().filter(has).cloned().collect()
 }

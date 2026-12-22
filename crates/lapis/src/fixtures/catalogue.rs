@@ -266,7 +266,7 @@ pub fn song(id: SongId) -> Option<Song> {
     let album = mix(dice >> 7) % ALBUMS;
     let artist = mix(album) % ARTISTS.len() as u64;
     let credit = |index: u64| ArtistRef {
-        id: ArtistId(1 + index % ARTISTS.len() as u64),
+        id: Some(ArtistId(1 + index % ARTISTS.len() as u64)),
         name: pick(&ARTISTS, index).into(),
     };
     let artists: Arc<[ArtistRef]> = if dice.is_multiple_of(5) {
@@ -356,7 +356,7 @@ pub fn song(id: SongId) -> Option<Song> {
 /// `album` counts from zero.
 pub fn album_ref(album: u64) -> AlbumRef {
     AlbumRef {
-        id: AlbumId(1 + album),
+        id: Some(AlbumId(1 + album)),
         name: format!(
             "{}{}",
             pick(&ALBUM_HEADS, mix(album + 1)),

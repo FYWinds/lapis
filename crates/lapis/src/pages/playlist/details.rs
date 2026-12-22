@@ -72,9 +72,10 @@ impl Details {
         let mut times: HashMap<ArtistId, (usize, usize, &Arc<str>)> = HashMap::new();
         let named = songs.read(cx).songs(cx);
         let named = named.flat_map(|song| song.artists.iter());
-        for (place, artist) in named.filter(|artist| artist.id.0 != 0).enumerate() {
+        let named = named.filter_map(|artist| Some((artist.id?, &artist.name)));
+        for (place, (id, name)) in named.enumerate() {
             // The one that comes first goes first among equals.
-            let entry = times.entry(artist.id).or_insert((0, place, &artist.name));
+            let entry = times.entry(id).or_insert((0, place, name));
             entry.0 += 1;
         }
         let mut often: Vec<_> = (times.into_iter())

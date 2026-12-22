@@ -2,24 +2,18 @@ use gpui::{
     App, Bounds, Context, Entity, IntoElement, Pixels, Render, Subscription, Window, prelude::*, px,
 };
 use lapis_model::PlayState;
-use lapis_player::Player;
-use lapis_player::queue::Queue;
 use lapis_ui::{
     BarState, FloatRegion, IconName, Link, NowPlaying, PlayerBar, TipAnchor, Toast, toast,
 };
 use std::rc::Rc;
-use std::time::Duration;
 
-use crate::controls::{self, Controls, Fit, SPEEDS, set_speed};
+use crate::controls::{self, Controls, Fit};
 use crate::now::{self, Now};
 use crate::player::{self, From};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::SidePanel;
-use crate::{artwork, navigator, track_menu};
-
-/// How far the buttons beside the large one jump in a podcast.
-pub const LEAP: Duration = Duration::from_secs(15);
+use crate::{artwork, navigator, track_menu, transport};
 
 /// The player bar: what plays, and the controls for it.
 pub struct NowBar {
@@ -33,35 +27,6 @@ pub struct NowBar {
     heart: TipAnchor,
     controls: Entity<Controls>,
     _watching: [Subscription; 5],
-}
-
-pub fn player(cx: &App) -> &Player {
-    services(cx).engine.player()
-}
-
-pub fn queue(cx: &App) -> &Queue {
-    &services(cx).playback.read(cx).snapshot().queue
-}
-
-/// Jumps to a place in the track, from 0 to 1.
-pub fn seek(to: f32, cx: &App) {
-    let player = player(cx);
-    if let Some(length) = player.position().length {
-        player.seek(length.mul_f32(to.clamp(0., 1.)));
-    }
-}
-
-/// Jumps on by some time, or back.
-pub fn leap(by: Duration, back: bool, cx: &App) {
-    let player = player(cx);
-    let at = player.position();
-    let to = if back {
-        at.at.saturating_sub(by)
-    } else {
-        at.length
-            .map_or(at.at + by, |length| (at.at + by).min(length))
-    };
-    player.seek(to);
 }
 
 impl NowBar {
@@ -163,25 +128,6 @@ impl NowBar {
     }
 }
 
-/// Podcasts go on at the next speed there is.
-pub fn next_speed(cx: &App) {
-    let speed = services(cx).settings.read(cx).remembered.podcast_speed;
-    let faster = SPEEDS.iter().find(|it| **it > speed + 0.001);
-    set_speed(*faster.unwrap_or(&SPEEDS[0]), cx);
-}
-
-/// Shows the lyrics on the desktop or hides them, and says which.
-pub fn toggle_desktop_lyrics(cx: &App) -> &'static str {
-    let preferences = services(cx).engine.preferences();
-    let shown = !preferences.get().desktop_lyrics.shown;
-    preferences.update(|settings| settings.desktop_lyrics.shown = shown);
-    if shown {
-        "桌面歌词已打开"
-    } else {
-        "桌面歌词已关闭"
-    }
-}
-
 impl Render for NowBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let there = Now::get(cx);
@@ -203,7 +149,7 @@ impl Render for NowBar {
             .forward(controls::forward(&fit, cx))
             .volume(controls.volume(&fit))
             .on_play_pause(|_, cx| services(cx).playback.read(cx).toggle(cx))
-            .on_seek(|to, _, cx| seek(to, cx));
+            .on_seek(|to, _, cx| transport::seek(to, cx));
         let chapters = services(cx).playback.read(cx).chapters().cloned();
         let bar = match chapters {
             Some(chapters) => bar.naming(move |at| chapters.name_at(at)),
@@ -220,14 +166,4 @@ impl Render for NowBar {
             panel.update(cx, |panel, cx| panel.toggle_queue(cx));
         }))
     }
-}
-
-/// The volume a step up or down, by a key.
-pub fn turn_volume(by: i16, cx: &App) {
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| {
-        let volume = i16::from(settings.remembered.volume) + by;
-        settings.remembered.volume = volume.clamp(0, 100) as u8;
-        settings.remembered.muted = false;
-    });
 }

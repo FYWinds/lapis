@@ -44,8 +44,6 @@ pub struct Songs {
     failures: usize,
     again: Task<()>,
     open: usize,
-    /// Changes when everything is forgotten; answers from before do not count.
-    era: usize,
 }
 
 impl Songs {
@@ -59,7 +57,6 @@ impl Songs {
             failures: 0,
             again: Task::ready(()),
             open: 0,
-            era: 0,
         }
     }
 
@@ -106,7 +103,6 @@ impl Songs {
         self.known.clear();
         self.asked.clear();
         self.on_screen.clear();
-        self.era += 1;
         // Answers that were on their way do not count, so what is needed is
         // asked for again.
         self.wait(cx);
@@ -202,7 +198,7 @@ impl Songs {
     fn request(&mut self, ids: Vec<SongId>, on_screen: bool, cx: &mut Context<Self>) -> Task<()> {
         self.asked.extend(&ids);
         let answer = services(cx).backend().songs(ids.clone());
-        let era = self.era;
+        let era = services(cx).era();
         let (done, finished) = async_channel::bounded::<()>(1);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -210,7 +206,7 @@ impl Songs {
                 if on_screen {
                     this.open -= 1;
                 }
-                if this.era != era {
+                if services(cx).era() != era {
                     return;
                 }
                 network::heard(&answer, cx);
@@ -278,11 +274,11 @@ impl Songs {
             return Task::ready(Some(song.clone()));
         }
         let answer = services(cx).backend().songs(vec![id]);
-        let era = self.era;
+        let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let song = answer.await.ok()?.into_iter().next()?;
             this.update(cx, |this, cx| {
-                if this.era == era {
+                if services(cx).era() == era {
                     this.add(vec![song], cx);
                 }
                 this.song(id).cloned()

@@ -762,8 +762,8 @@ impl Hub {
         self.wait_again(&[id]);
     }
 
-    pub fn cancel(self: &Rc<Self>, ids: Option<Vec<JobId>>) {
-        let ids = self.which(ids, |_| true);
+    pub fn cancel(self: &Rc<Self>, ids: Vec<JobId>) {
+        let ids = self.which(Some(ids), |_| true);
         let wanted: HashSet<_> = ids.iter().collect();
         let running: Vec<_> = {
             let lists = self.lists();

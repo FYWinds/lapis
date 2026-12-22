@@ -514,7 +514,13 @@ impl QueuePane {
             }
         }?;
         Some(QueueEntry {
-            cover: artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx),
+            cover: artwork::cover(
+                &song.album.artwork,
+                artwork::seed(&song.album),
+                size,
+                window,
+                cx,
+            ),
             title: song.title.clone().into(),
             by: artists_text(&song),
             length: song.duration,

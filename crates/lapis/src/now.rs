@@ -39,16 +39,15 @@ pub struct Now {
 }
 
 /// A name that leads to its page. What only a file says has none.
-fn link(name: &Arc<str>, id: u64, route: Route) -> Link {
-    if id == 0 {
-        Link::plain(name.clone())
-    } else {
-        Link::new(name.clone(), move |_, cx| navigator::go(route, cx))
+fn link(name: &Arc<str>, page: Option<Route>) -> Link {
+    match page {
+        Some(page) => Link::new(name.clone(), move |_, cx| navigator::go(page, cx)),
+        None => Link::plain(name.clone()),
     }
 }
 
 fn artist(artist: &ArtistRef) -> Link {
-    link(&artist.name, artist.id.0, Route::Artist(artist.id))
+    link(&artist.name, artist.id.map(Route::Artist))
 }
 
 /// The names of the artists in one line.
@@ -87,10 +86,10 @@ impl Now {
             by: song.artists.iter().map(artist).collect(),
             from: (!song.album.name.is_empty()).then(|| {
                 let album = &song.album;
-                link(&album.name, album.id.0, Route::Album(album.id))
+                link(&album.name, album.id.map(Route::Album))
             }),
             artwork: song.album.artwork.clone(),
-            seed: song.album.id.0,
+            seed: artwork::seed(&song.album),
             song: (song.id.0 != 0).then_some(song.id),
             length: song.duration,
         })
@@ -98,7 +97,8 @@ impl Now {
 
     fn episode(track: Track, episode: &Episode) -> Self {
         let podcast = &episode.podcast;
-        let name = link(&podcast.title, podcast.id.0, Route::Podcast(podcast.id));
+        let page = episodes::podcast_of(episode).map(Route::Podcast);
+        let name = link(&podcast.title, page);
         Self {
             track,
             title: episode.title.clone().into(),

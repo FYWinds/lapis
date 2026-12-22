@@ -15,13 +15,12 @@ use lapis_ui::{
 use crate::desktop;
 use crate::dialogs;
 use crate::keys::{
-    self, DesktopLyrics, FocusSearch, GoBack, GoForward, LeapBack, LeapOn, Like, Next, OpenPlayer,
-    OpenSettings, PlayPause, Previous, ToggleQueue, VolumeDown, VolumeUp,
+    self, FocusSearch, GoBack, GoForward, Like, OpenPlayer, OpenSettings, ToggleQueue,
 };
 use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now::Now;
-use crate::now_bar::{self, NowBar};
+use crate::now_bar::NowBar;
 use crate::onboarding::Onboarding;
 use crate::playback::Turned;
 use crate::player::{self, PlayerPage, Sheet};
@@ -31,6 +30,7 @@ use crate::settings::{self, SettingsLayer};
 use crate::side_panel::{self, SidePanel};
 use crate::sidebar::Sidebar;
 use crate::top_bar::TopBar;
+use crate::transport;
 
 static META: ComponentMeta = component_meta!("Shell");
 
@@ -265,7 +265,6 @@ impl Shell {
         with_effect(behind, Effect::new().scale(1. - 0.035 * covered)).into_any_element()
     }
 
-    /// Jumps a little, further in a podcast.
     /// To the page before or after; the full page is one to go back from.
     fn go(&self, forward: bool, cx: &mut Context<Self>) {
         let page = &self.player;
@@ -282,16 +281,6 @@ impl Shell {
                 it.go_back(cx);
             }
         });
-    }
-
-    fn leap(&mut self, back: bool, cx: &mut Context<Self>) {
-        let is_episode = services(cx).playback.read(cx).episode().is_some();
-        let by = if is_episode {
-            now_bar::LEAP
-        } else {
-            keys::STEP
-        };
-        now_bar::leap(by, back, cx);
     }
 }
 
@@ -336,7 +325,7 @@ impl Render for Shell {
         let uncovered = self.player.read(cx).uncovered();
         let behind = uncovered.map(|back| self.behind(back, window, cx));
         let theme = cx.theme();
-        let root = div()
+        let root = transport::on_keys(div())
             .id("shell")
             .relative()
             .size_full()
@@ -355,17 +344,9 @@ impl Render for Shell {
                 this.top_bar
                     .update(cx, |top_bar, cx| top_bar.focus_search(window, cx));
             }))
-            .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
-            .on_action(|_: &Previous, _, cx| now_bar::player(cx).previous())
-            .on_action(|_: &Next, _, cx| now_bar::player(cx).next())
-            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(keys::VOLUME_STEP, cx))
-            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-keys::VOLUME_STEP, cx))
             .on_action(cx.listener(|this, _: &Like, window, cx| {
                 this.now_bar.update(cx, |bar, cx| bar.like(window, cx));
             }))
-            .on_action(|_: &DesktopLyrics, _, cx| {
-                now_bar::toggle_desktop_lyrics(cx);
-            })
             .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
             // Whoever is closer to the focus has had it before.
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
@@ -383,8 +364,6 @@ impl Render for Shell {
                 }
             }))
             .on_action(|_: &OpenSettings, _, cx| settings::open(cx))
-            .on_action(cx.listener(|this, _: &LeapBack, _, cx| this.leap(true, cx)))
-            .on_action(cx.listener(|this, _: &LeapOn, _, cx| this.leap(false, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 let MouseButton::Navigate(direction) = event.button else {
                     return;
