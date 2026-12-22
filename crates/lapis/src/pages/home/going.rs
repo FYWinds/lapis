@@ -10,7 +10,6 @@ use lapis_store::{ListProgress, UnfinishedEpisode};
 use lapis_ui::format::length;
 
 use super::data::HomeData;
-use crate::listened;
 use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{episodes, route::Route};
@@ -160,7 +159,7 @@ impl Left {
     pub fn playing(&self, cx: &App) -> Option<bool> {
         match &self.what {
             What::List { thing, .. } => thing.kind.playing(cx),
-            What::Episode(episode) => listened::is_playing(episode.id, cx),
+            What::Episode(episode) => episodes::playing(episode.id, cx),
         }
     }
 

@@ -12,7 +12,6 @@ use lapis_ui::format::{count, thousands};
 use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 
 use crate::episodes::Group;
-use crate::listened::is_playing;
 use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, episodes, navigator, song_marks};
@@ -155,7 +154,7 @@ pub fn episode(
     let (played, group) = (group.clone(), group.clone());
     let card = Card::new(("episode", id.0), shape, width, episode.title.clone())
         .cover(cover)
-        .playing(is_playing(id, cx))
+        .playing(episodes::playing(id, cx))
         .on_play(move |_, _, cx| played.toggle(at, cx))
         .menu(move |_, cx| group.menu(at, cx));
     let card = if shape == CardShape::Row {

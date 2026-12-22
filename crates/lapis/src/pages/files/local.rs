@@ -251,7 +251,7 @@ impl Local {
     }
 
     pub fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(Origin::Local, cx) == Some(true)
+        services(cx).playback.read(cx).plays_from(Origin::Local) == Some(true)
     }
 
     fn start_picking(&mut self, cx: &mut Context<Self>) {

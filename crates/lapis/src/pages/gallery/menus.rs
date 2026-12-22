@@ -7,8 +7,9 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_ui::{
-    ActiveTheme, Button, DropdownMenu, FloatRegion, Glass, Icon, IconButton, IconName, Menu,
-    MenuItem, MenuPanel, Popover, PopoverHandle, SliderState, TrackRow, VolumeButton,
+    ActiveTheme, Button, DropdownMenu, FloatRegion, Glass, Icon, IconButton, IconName, LinkText,
+    Menu, MenuItem, MenuPanel, Popover, PopoverHandle, SliderState, TrackColumn, TrackRow,
+    VolumeButton,
 };
 
 /// Rows in the context menu card.
@@ -380,9 +381,9 @@ impl Render for MenusDemo {
                 TrackRow::new(("menu-demo-row", index), index)
                     .cover(index as u64)
                     .title(title(index))
-                    .artists(ARTISTS[index % ARTISTS.len()])
-                    .album(ALBUMS[index % ALBUMS.len()])
-                    .duration(duration(index))
+                    .artists(LinkText::new("artists").text(ARTISTS[index % ARTISTS.len()]))
+                    .cell(TrackColumn::Album, ALBUMS[index % ALBUMS.len()])
+                    .cell(TrackColumn::Duration, duration(index))
                     .selected(self.selected == Some(index))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.selected = Some(index);

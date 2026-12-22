@@ -67,6 +67,12 @@ impl Error {
             ..self
         }
     }
+
+    /// There is no such thing, at least not for this account. What was kept of
+    /// it is of no use either.
+    pub fn is_gone(&self) -> bool {
+        matches!(self.kind, ErrorKind::NotFound | ErrorKind::Denied)
+    }
 }
 
 impl fmt::Display for Error {

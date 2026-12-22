@@ -20,14 +20,15 @@ use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu,
     IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageHeader, PageScroll, Popover,
-    ShownToast, Tabs, Toast, ToastTone, TrackRow, TrackTable, component_meta, metrics, page_width,
-    show_toast, toast,
+    ShownToast, Tabs, Toast, TrackRow, TrackTable, component_meta, metrics, page_width, show_toast,
+    toast,
 };
 
 use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
+use crate::asked::or_kept;
 use crate::comments::Comments;
 use crate::library::{LibraryEvent, SongsChange};
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
@@ -147,7 +148,8 @@ impl PlaylistPage {
             .then(|| services.engine.profile().cached_playlist(self.id));
         let answer = services.ask(|it| it.playlist(self.id));
         self.asking = cx.spawn(async move |this, cx| {
-            let answer = common::ask(kept, answer, |playlist| {
+            let answer = or_kept(kept, answer, |kept| {
+                let playlist = kept.value;
                 let _ = this.update(cx, |this, cx| {
                     this.show(playlist, cx);
                     this.playlist.begin();
@@ -174,7 +176,7 @@ impl PlaylistPage {
                 self.show(playlist, cx);
             }
             Err(error) => {
-                if common::is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.playlist.clear();
                     self.listing.clear();
@@ -269,7 +271,7 @@ impl PlaylistPage {
                         }
                         Ok(()) => {}
                         Err(error) => {
-                            complain("没能撤销", &error, cx);
+                            toast(cx, words::failed("没能撤销", &error));
                             let _ = list.update(cx, |list, cx| list.leave_out(&gone, cx));
                         }
                     });
@@ -282,7 +284,7 @@ impl PlaylistPage {
                 cx.update(|cx| {
                     said.withdraw(cx);
                     let _ = list.update(cx, |list, cx| list.put_back(&gone, cx));
-                    complain("没能从歌单移除", &error, cx);
+                    toast(cx, words::failed("没能从歌单移除", &error));
                 });
             }
         })
@@ -361,7 +363,7 @@ impl PlaylistPage {
         cx.spawn(async move |cx| {
             if let Err(error) = answer.await {
                 cx.update(|cx| {
-                    complain("没能撤销", &error, cx);
+                    toast(cx, words::failed("没能撤销", &error));
                     let _ = page.update(cx, |page, cx| page.load(cx));
                 });
             }
@@ -381,7 +383,7 @@ impl PlaylistPage {
             toast(cx, Toast::new("歌单在别处改过，已经换成最新的"));
             let _ = page.update(cx, |page, cx| page.load(cx));
         } else {
-            complain("顺序没存上", error, cx);
+            toast(cx, words::failed("顺序没存上", error));
         }
     }
 
@@ -664,7 +666,7 @@ impl PlaylistPage {
                     }
                     Err(error) => {
                         this.filter = None;
-                        complain("没能取到标签", &error, cx);
+                        toast(cx, words::failed("没能取到标签", &error));
                     }
                 }
             });
@@ -849,11 +851,6 @@ fn taken(gone: &Gone, word: &str) -> Toast {
         ([_], Some(title)) => Toast::new(format!("{word}《{title}》")),
         (songs, _) => Toast::new(format!("{word} {} 首歌", songs.len())),
     }
-}
-
-fn complain(title: &'static str, error: &lapis_model::Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
 }
 
 impl Page for PlaylistPage {

@@ -6,7 +6,6 @@ use lapis_model::{
 use lapis_player::queue::{Candidate, Source as List};
 
 use super::*;
-use crate::fixtures;
 
 type Outcome = std::result::Result<(), Box<dyn Error>>;
 
@@ -36,7 +35,7 @@ fn open(
     Ok(Arc::new(engine))
 }
 
-fn as_scene(scene: fixtures::Scene) -> Arc<FakeBackend> {
+fn as_scene(scene: lapis_fixtures::Scene) -> Arc<FakeBackend> {
     let backend = Arc::<FakeBackend>::default();
     backend.set_scene(scene);
     backend
@@ -51,7 +50,7 @@ const PLAYLIST: Origin = Origin::Playlist(PlaylistId(2));
 
 /// Plays the fourth of some songs until a bit of it was heard.
 fn play(engine: &Engine) -> std::result::Result<Track, Box<dyn Error>> {
-    let songs = fixtures::picks(SongId(100_000), 6).songs;
+    let songs = lapis_fixtures::picks(SongId(100_000), 6).songs;
     let track = Track::Song(songs[3].id);
     let source = List {
         origin: PLAYLIST,
@@ -80,7 +79,7 @@ fn heard(profile: &Profile) -> std::result::Result<u128, Box<dyn Error>> {
 #[test]
 fn everything_is_there_at_the_next_start() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::Usual);
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
     let track = play(&engine)?;
     engine.player().set_mode(PlayMode::LoopOne);
@@ -120,7 +119,7 @@ fn everything_is_there_at_the_next_start() -> Outcome {
 #[test]
 fn a_list_that_is_over_is_not_gone_on_with() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
     play(&engine)?;
     let player = engine.player();
     player.set_mode(PlayMode::Sequence);
@@ -169,7 +168,7 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
         Ok(engine.player().position().at)
     };
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::Usual);
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     assert!(start(&engine)? < LEFT);
@@ -181,7 +180,7 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     assert!(start(&engine)? >= LEFT);
 
     // Nobody else goes on there.
-    backend.set_scene(fixtures::Scene::SomebodyElse);
+    backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
     let friend = backend.me().ok_or("nobody")?;
     let _ = block_on(engine.change(Change::SignedIn(friend)));
     // Late news about somebody who is no longer there.
@@ -189,7 +188,7 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
     assert!(start(&engine)? < LEFT);
 
     // It is the current one again, does not play, and is left like that.
-    backend.set_scene(fixtures::Scene::Usual);
+    backend.set_scene(lapis_fixtures::Scene::Usual);
     let _ = block_on(engine.change(Change::SignedIn(me)));
     assert_eq!(engine.player().snapshot().state, PlayState::Paused);
     play(&engine)?;
@@ -205,13 +204,13 @@ fn an_episode_goes_on_where_it_was_left() -> Outcome {
 #[test]
 fn an_account_gets_its_own_queue_and_plays() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::Usual);
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     let mine = engine.profile();
     let track = play(&engine)?;
 
-    backend.set_scene(fixtures::Scene::SomebodyElse);
+    backend.set_scene(lapis_fixtures::Scene::SomebodyElse);
     let friend = backend.me().ok_or("nobody")?;
     let changed = block_on(engine.change(Change::SignedIn(friend.clone())));
     let new_account = Changed::Account {
@@ -238,12 +237,12 @@ fn an_account_gets_its_own_queue_and_plays() -> Outcome {
 #[test]
 fn signing_in_goes_on_with_what_plays() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::SignedOut);
+    let backend = as_scene(lapis_fixtures::Scene::SignedOut);
     let engine = open(dir.path(), &backend)?;
     assert_eq!(engine.account(), None);
     let track = play(&engine)?;
 
-    backend.set_scene(fixtures::Scene::Usual);
+    backend.set_scene(lapis_fixtures::Scene::Usual);
     let me = backend.me().ok_or("nobody")?;
     let _ = block_on(engine.change(Change::SignedIn(me)));
     assert_eq!(current(&engine), Some(track));
@@ -259,7 +258,7 @@ fn signing_in_goes_on_with_what_plays() -> Outcome {
 #[test]
 fn the_service_decides_whether_the_queue_goes() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::Usual);
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     let track = play(&engine)?;
@@ -283,7 +282,7 @@ fn the_service_decides_whether_the_queue_goes() -> Outcome {
 #[test]
 fn the_player_goes_by_the_settings() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
     engine.preferences().update(|settings| {
         settings.remembered.volume = 50;
         settings.remembered.podcast_speed = 1.5;
@@ -322,7 +321,7 @@ fn a_second_one_leaves_the_directory_alone() -> Outcome {
 #[test]
 fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::Usual);
+    let backend = as_scene(lapis_fixtures::Scene::Usual);
     let engine = open(dir.path(), &backend)?;
     let me = backend.me().ok_or("nobody")?;
     let held = || engine.downloads().state().held;
@@ -349,7 +348,7 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
 #[test]
 fn another_device_means_nobody_is_signed_in() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
     play(&engine)?;
 
     let _ = block_on(engine.change(Change::RandomDevice(true)));
@@ -362,7 +361,7 @@ fn another_device_means_nobody_is_signed_in() -> Outcome {
 #[test]
 fn another_device_is_nothing_to_whoever_is_not_signed_in() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let backend = as_scene(fixtures::Scene::SignedOut);
+    let backend = as_scene(lapis_fixtures::Scene::SignedOut);
     let engine = open(dir.path(), &backend)?;
     let track = play(&engine)?;
     let is_random = || engine.preferences().get().privacy.random_device;
@@ -384,7 +383,7 @@ fn another_device_is_nothing_to_whoever_is_not_signed_in() -> Outcome {
 #[test]
 fn another_signer_is_connected_only_once() -> Outcome {
     let dir = tempfile::tempdir()?;
-    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    let engine = open(dir.path(), &as_scene(lapis_fixtures::Scene::Usual))?;
     let signing = lapis_store::settings::Signing {
         url: Some("http://127.0.0.1:7410".into()),
         token: lapis_store::settings::Secret::new("k3v9-tide-lamp"),

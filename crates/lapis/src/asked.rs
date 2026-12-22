@@ -2,12 +2,14 @@
 //! asked for by itself, shows what was kept from last time until the answer is
 //! there, and can fail and be asked for again without the others.
 
+use std::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{AppContext as _, Context, EventEmitter, Task};
-use lapis_model::{Answer, Backend, ErrorKind, Load, Playlist, PlaylistId, Result};
+use futures_lite::future::or;
+use gpui::{Context, EventEmitter, Task};
+use lapis_model::{Answer, Backend, Error, ErrorKind, Load, Playlist, PlaylistId, Result};
 use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -36,6 +38,40 @@ pub struct Asked<T> {
 pub struct Answered;
 
 impl<T: 'static> EventEmitter<Answered> for Asked<T> {}
+
+/// What is there could not be brought up to date.
+pub struct Stale(pub Error);
+
+impl<T: 'static> EventEmitter<Stale> for Asked<T> {}
+
+/// Waits for an answer. What is kept from last time is shown until then, or in
+/// its place if there is none; but not after it.
+pub async fn or_kept<K, T>(
+    kept: Option<impl Future<Output = Result<Option<Cached<K>>>>>,
+    answer: Answer<T>,
+    show: impl FnOnce(Cached<K>),
+) -> Result<T> {
+    enum First<K, T> {
+        Kept(Option<Cached<K>>),
+        Answer(Result<T>),
+    }
+    let mut answer = pin!(answer);
+    let mut kept = pin!(async { kept?.await.ok().flatten() });
+    let first = or(async { First::Kept(kept.as_mut().await) }, async {
+        First::Answer(answer.as_mut().await)
+    });
+    match first.await {
+        First::Answer(Ok(answer)) => Ok(answer),
+        First::Answer(Err(error)) => {
+            kept.await.map(show);
+            Err(error)
+        }
+        First::Kept(kept) => {
+            kept.map(show);
+            answer.await
+        }
+    }
+}
 
 impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
     /// Asks at once. `key` is what the answer is kept as.
@@ -124,7 +160,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         if let Some(value) = self.load.value_mut() {
             change(value);
             let value = value.clone();
-            self.keep(&value, cx);
+            self.keep(services(cx).engine.profile(), value);
             cx.notify();
         }
     }
@@ -135,32 +171,24 @@ impl<T: Clone + Send + 'static> Asked<T> {
         cx.notify();
         let services = services(cx);
         let answer = services.ask(&*self.ask);
+        // Somebody else may be signed in when the answer is there.
+        let profile = services.engine.profile();
         let kept = (self.shelf.as_ref()).filter(|_| self.load.value().is_none());
-        let kept = kept.map(|shelf| (shelf.read)(services.engine.profile()));
+        let kept = kept.map(|shelf| (shelf.read)(profile.clone()));
         let fresh_since = self.fresh_since;
         self.asking = cx.spawn(async move |this, cx| {
-            let mut answer = std::pin::pin!(answer);
-            // What is kept only counts while it is the first to be there.
-            let kept = async {
-                if let Some(kept) = kept
-                    && let Ok(Some(kept)) = kept.await
-                    && kept.saved_at >= fresh_since
-                {
-                    let _ = this.update(cx, |this, cx| {
-                        this.load = Load::ready(kept.value);
-                        this.load.begin();
-                        cx.emit(Answered);
-                        cx.notify();
-                    });
+            let answer = or_kept(kept, answer, |kept| {
+                if kept.saved_at < fresh_since {
+                    return;
                 }
-                None
-            };
-            let first = futures_lite::future::or(kept, async { Some((&mut answer).await) }).await;
-            let answer = match first {
-                Some(answer) => answer,
-                None => answer.await,
-            };
-            let _ = this.update(cx, |this, cx| this.answered(answer, cx));
+                let _ = this.update(cx, |this, cx| {
+                    this.load = Load::kept(kept.value);
+                    cx.emit(Answered);
+                    cx.notify();
+                });
+            });
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.answered(answer, profile, cx));
         });
     }
 
@@ -173,26 +201,126 @@ impl<T: Clone + Send + 'static> Asked<T> {
         self.shelf = shelf;
     }
 
-    fn answered(&mut self, answer: Result<T>, cx: &mut Context<Self>) {
-        if let Ok(value) = &answer {
-            self.keep(value, cx);
-            if self.load.value().is_none() {
-                self.came = Some(Instant::now());
+    fn answered(&mut self, answer: Result<T>, profile: Profile, cx: &mut Context<Self>) {
+        match &answer {
+            Ok(value) => {
+                self.keep(profile, value.clone());
+                if self.load.value().is_none() {
+                    self.came = Some(Instant::now());
+                }
             }
+            Err(error) if error.is_gone() => self.load.clear(),
+            Err(error) if self.load.value().is_some() => cx.emit(Stale(error.clone())),
+            Err(_) => {}
         }
         self.load.finish(answer);
         cx.emit(Answered);
         cx.notify();
     }
 
-    fn keep(&self, value: &T, cx: &Context<Self>) {
-        let Some(shelf) = &self.shelf else { return };
-        let kept = (shelf.write)(services(cx).engine.profile(), value.clone());
-        cx.background_spawn(async move {
-            if let Err(error) = kept.await {
-                log::warn!("an answer was not kept: {error}");
+    fn keep(&self, profile: Profile, value: T) {
+        if let Some(shelf) = &self.shelf {
+            // It is written whether or not anybody waits.
+            drop((shelf.write)(profile, value));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::future::ready;
+
+    use futures_lite::future::{block_on, yield_now};
+
+    use super::*;
+
+    async fn kept(times: usize) -> Result<Option<Cached<u32>>> {
+        for _ in 0..times {
+            yield_now().await;
+        }
+        Ok(Some(Cached {
+            value: 1,
+            saved_at: 0,
+        }))
+    }
+
+    fn see(
+        kept: impl Future<Output = Result<Option<Cached<u32>>>>,
+        answer: Result<u32>,
+    ) -> (Vec<u32>, Result<u32>) {
+        let shown = RefCell::new(Vec::new());
+        let answer = or_kept(Some(kept), Box::pin(ready(answer)), |kept| {
+            shown.borrow_mut().push(kept.value);
+        });
+        let answer = block_on(answer);
+        (shown.into_inner(), answer)
+    }
+
+    #[test]
+    fn what_is_kept_comes_before_the_answer_or_not_at_all() {
+        assert_eq!(see(kept(0), Ok(2)), (vec![1], Ok(2)));
+        assert_eq!(see(kept(3), Ok(2)), (vec![], Ok(2)));
+    }
+
+    #[test]
+    fn what_is_kept_is_waited_for_when_there_is_no_answer() {
+        let failure = Error::new(ErrorKind::Offline, "made up");
+        let (shown, answer) = see(kept(3), Err(failure.clone()));
+        assert_eq!((shown, answer), (vec![1], Err(failure)));
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod window_tests {
+    use std::cell::{Cell, RefCell};
+
+    use gpui::{AppContext as _, TestAppContext};
+    use lapis_model::SongId;
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn old_content_stays_until_the_thing_is_gone(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let failure = Rc::new(Cell::new(None::<ErrorKind>));
+        let answer = {
+            let failure = failure.clone();
+            move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
+                let answer = failure
+                    .get()
+                    .map_or(Ok(vec![SongId(7)]), |kind| Err(Error::new(kind, "")));
+                Box::pin(std::future::ready(answer))
             }
-        })
-        .detach();
+        };
+        let key = CacheKey::liked_songs;
+        let asked = cx.new(|cx| Asked::new(key, answer, cx));
+        let stale = Rc::new(RefCell::new(Vec::new()));
+        let heard = stale.clone();
+        cx.update(|cx| {
+            cx.subscribe(&asked, move |_, Stale(error), _| {
+                heard.borrow_mut().push(error.kind)
+            })
+            .detach();
+        });
+        let mut again = |now: Option<ErrorKind>| {
+            failure.set(now);
+            asked.update(cx, |asked, cx| asked.again(cx));
+            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
+            asked.read_with(cx, |asked, _| {
+                (
+                    asked.value().map(Vec::len),
+                    asked.load().error().map(|it| it.kind),
+                )
+            })
+        };
+
+        assert_eq!(again(None), (Some(1), None));
+        let server = ErrorKind::Server;
+        assert_eq!(again(Some(server)), (Some(1), Some(server)));
+        let gone = ErrorKind::NotFound;
+        assert_eq!(again(Some(gone)), (None, Some(gone)));
+        assert_eq!(*stale.borrow(), [server]);
     }
 }

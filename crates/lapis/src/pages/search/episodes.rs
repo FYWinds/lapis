@@ -9,7 +9,7 @@ use gpui::{App, IntoElement, SharedString};
 use lapis_model::{Episode, EpisodeId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, count};
-use lapis_ui::{Menu, TrackRow};
+use lapis_ui::{Cell, Menu, TrackColumn, TrackRow};
 
 use crate::episodes;
 use crate::navigator;
@@ -60,10 +60,12 @@ impl Kind for Episodes {
         let day = Calendar::now().date(episode.published_at);
         let mut row = row
             .under(episodes::podcast_link(&episode).into_any_element())
-            .plays(count(episode.play_count))
-            .heard(listened.read(cx).mark(id, cx))
-            .published(day, false)
+            .cell(TrackColumn::Plays, count(episode.play_count))
+            .cell(TrackColumn::Published, day)
             .on_title(move |_, _, cx| navigator::go(Route::Episode(id), cx));
+        if let Some(mark) = listened.read(cx).mark(id, cx) {
+            row = row.cell(TrackColumn::Heard, Cell::Any(mark.into_any_element()));
+        }
         if let Some(badge) = episodes::badge(&episode) {
             row = row.mark(badge, None::<SharedString>);
         }

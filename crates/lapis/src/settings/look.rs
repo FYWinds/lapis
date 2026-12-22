@@ -1,12 +1,11 @@
 //! Colours, sizes, motion, and which of the home pages.
 
 use gpui::{Context, Window};
-use lapis_store::Settings;
 use lapis_store::settings::{Accent, Appearance, Home, Motion, TextSize, Theme};
 use lapis_ui::IconName;
 
 use super::item::{Group, Item, setting};
-use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button, segments};
+use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
 use crate::route::Route;
 use crate::services::looks;
@@ -32,7 +31,6 @@ fn scheme(accent: Accent) -> lapis_ui::ColorScheme {
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).appearance.clone();
-        let theme = now.theme;
         let themes = Item::block("theme", "深色、浅色", move |window, cx| {
             let width = art::card_width(window);
             let choices = [
@@ -40,11 +38,11 @@ impl Shows for Content {
                 Picture::new(Theme::Light, "浅色", art::window(false, cx)),
                 Picture::new(Theme::Dark, "深色", art::window(true, cx)),
             ];
-            let set = |settings: &mut Settings, theme| settings.appearance.theme = theme;
-            pictures("theme", Framing::Framed, choices, theme, set, window, cx)
+            let field = setting!(appearance.theme);
+            pictures("theme", Framing::Framed, choices, field, window, cx)
         })
         .words("主题 夜间 黑 白 暗色 模式")
-        .of([setting!(appearance.theme)]);
+        .of(setting!(appearance.theme));
 
         let accent = now.accent;
         let accents = Item::row("accent", "主色", move |window, cx| {
@@ -55,47 +53,40 @@ impl Shows for Content {
             dots(
                 "accent",
                 choices,
-                accent,
+                setting!(appearance.accent),
                 None,
-                |settings, accent| settings.appearance.accent = accent,
                 window,
                 cx,
             )
         })
         .hint(scheme(accent).name)
         .words("颜色 配色 主题色 强调色")
-        .of([setting!(appearance.accent)]);
+        .of(setting!(appearance.accent));
 
-        let size = Item::row("text-size", "字体大小", move |_, _| {
-            segments(
-                "text-size",
-                &[
-                    (TextSize::Small, "小"),
-                    (TextSize::Standard, "标准"),
-                    (TextSize::Large, "大"),
-                    (TextSize::ExtraLarge, "特大"),
-                ],
-                now.text_size,
-                |settings, size| settings.appearance.text_size = size,
-            )
-        })
-        .words("字号 放大")
-        .of([setting!(appearance.text_size)]);
+        let size = Item::segments(
+            "text-size",
+            "字体大小",
+            setting!(appearance.text_size),
+            &[
+                (TextSize::Small, "小"),
+                (TextSize::Standard, "标准"),
+                (TextSize::Large, "大"),
+                (TextSize::ExtraLarge, "特大"),
+            ],
+        )
+        .words("字号 放大");
 
-        let motion = Item::row("motion", "动画", move |_, _| {
-            segments(
-                "motion",
-                &[
-                    (Motion::System, "跟随系统"),
-                    (Motion::Full, "完整"),
-                    (Motion::Reduced, "减少"),
-                ],
-                now.motion,
-                |settings, motion| settings.appearance.motion = motion,
-            )
-        })
-        .words("动效 过渡 减少动效")
-        .of([setting!(appearance.motion)]);
+        let motion = Item::segments(
+            "motion",
+            "动画",
+            setting!(appearance.motion),
+            &[
+                (Motion::System, "跟随系统"),
+                (Motion::Full, "完整"),
+                (Motion::Reduced, "减少"),
+            ],
+        )
+        .words("动效 过渡 减少动效");
 
         let sidebar = Item::row("sidebar", "侧栏", |_, _| {
             button("edit-sidebar", "编辑侧栏", |_, cx| {
@@ -112,11 +103,11 @@ impl Shows for Content {
                 .iter()
                 .map(|&home| Picture::new(home, home_name(home), art::home(home, &covers, cx)));
             let choices: Vec<_> = choices.collect();
-            let set = |settings: &mut Settings, home| settings.appearance.home = home;
-            pictures("home", Framing::Framed, choices, now.home, set, window, cx)
+            let field = setting!(appearance.home);
+            pictures("home", Framing::Framed, choices, field, window, cx)
         })
         .words("主页 布局 样式 货架 今天 封面 推荐")
-        .of([setting!(appearance.home)]);
+        .of(setting!(appearance.home));
 
         let look = quiet_button("see-home", "打开看看", IconName::House, |_, cx| {
             close(cx);

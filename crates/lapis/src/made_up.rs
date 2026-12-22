@@ -10,8 +10,8 @@ use lapis_ui::Looks;
 use tempfile::TempDir;
 
 use crate::engine::{Engine, Ground, Source, Taken};
-use crate::fixtures::{FakeBackend, Scene};
 use crate::services;
+use lapis_fixtures::{FakeBackend, Scene};
 
 /// Hold on to it for as long as anything is asked.
 pub struct World {

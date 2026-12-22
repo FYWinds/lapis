@@ -1,10 +1,9 @@
 //! What was searched for before. Whoever shows or changes it asks here, so all
 //! of them have the same.
 
-use gpui::{App, Context, Task};
-use lapis_model::Error;
+use gpui::{Context, Task};
 use lapis_store::{PastSearch, Reply};
-use lapis_ui::{IconName, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Toast, toast};
 
 use crate::services::services;
 use crate::words;
@@ -62,7 +61,7 @@ impl History {
         &mut self,
         done: Reply<()>,
         cx: &mut Context<Self>,
-        then: impl FnOnce(Result<(), Error>, &mut Context<Self>) + 'static,
+        then: impl FnOnce(lapis_model::Result<()>, &mut Context<Self>) + 'static,
     ) {
         self.reading = Task::ready(());
         cx.notify();
@@ -102,9 +101,9 @@ impl History {
         gone: Vec<PastSearch>,
         cx: &mut Context<Self>,
     ) {
-        self.once(done, cx, move |done, cx| {
+        self.once(done, cx, move |done, cx: &mut Context<Self>| {
             if let Err(error) = done {
-                return complain(failed, &error, cx);
+                return toast(cx, words::failed(failed, &error));
             }
             let this = cx.weak_entity();
             let said = Toast::new(said).icon(IconName::Trash);
@@ -119,20 +118,15 @@ impl History {
         let restored = services(cx).engine.profile().restore_searches(gone);
         self.once(restored, cx, |restored, cx| {
             if let Err(error) = restored {
-                complain("没能撤销", &error, cx);
+                toast(cx, words::failed("没能撤销", &error));
             }
         });
     }
 }
 
-fn complain(title: &'static str, error: &Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
-}
-
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
-    use gpui::{Entity, TestAppContext};
+    use gpui::{App, Entity, TestAppContext};
 
     use super::*;
     use crate::made_up;

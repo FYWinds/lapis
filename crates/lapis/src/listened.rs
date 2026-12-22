@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Task};
-use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PlayState, PodcastId, Track};
+use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
 
@@ -491,16 +491,6 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
     })
 }
 
-/// Whether it is on its way through this episode.
-pub fn is_playing(id: EpisodeId, cx: &App) -> Option<bool> {
-    let playback = services(cx).playback.read(cx);
-    let is_it = playback.track() == Some(Track::Episode(id));
-    is_it.then(|| {
-        let state = &playback.snapshot().state;
-        matches!(state, PlayState::Playing | PlayState::Loading)
-    })
-}
-
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::TestAppContext;
@@ -515,7 +505,7 @@ mod tests {
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
             mark: Some(EpisodeMark::Paid),
-            ..crate::fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+            ..lapis_fixtures::episode(EpisodeId(id), now()).expect("it is made up")
         };
         let (first, second) = (paid(10_127), paid(10_126));
         let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);

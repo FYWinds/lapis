@@ -13,7 +13,7 @@ use lapis_ui::{ActiveTheme, IconName, Toast, toast};
 
 use super::Shows;
 use super::item::{Group, Item, setting};
-use super::parts::{self, Slide, button, dots, segments, switch};
+use super::parts::{self, Slide, button, dots};
 use crate::desktop::lyrics::ink::{self, Ink};
 use crate::now::Now;
 
@@ -27,13 +27,7 @@ impl Content {
         // One of the colours is that of the cover.
         cx.observe(&artwork, |_, _, cx| cx.notify()).detach();
         Self {
-            size: Slide::new(
-                (20., 72., 2.),
-                &[],
-                |settings| settings.desktop_lyrics.size.into(),
-                |settings, size| settings.desktop_lyrics.size = size as u8,
-                cx,
-            ),
+            size: Slide::new((20., 72., 2.), &[], setting!(desktop_lyrics.size), cx),
         }
     }
 }
@@ -293,48 +287,38 @@ impl Shows for Content {
             .get(Action::DesktopLyrics, Reach::Global)
             .filter(|_| shortcuts.global_enabled)
             .map(|keys| format!("随时可以按 {} 开关", crate::keys::written(keys)));
-        let shown = Item::row("desktop-shown", "显示桌面歌词", move |_, _| {
-            switch("desktop-shown", now.shown, |settings, on| {
-                settings.desktop_lyrics.shown = on;
-            })
-        })
-        .hint(keys.unwrap_or_default())
-        .of([setting!(desktop_lyrics.shown)]);
-        let locked = Item::row("desktop-locked", "锁定位置", move |_, _| {
-            switch("desktop-locked", now.locked, |settings, on| {
-                settings.desktop_lyrics.locked = on;
-            })
-        })
+        let shown = Item::switch(
+            "desktop-shown",
+            "显示桌面歌词",
+            setting!(desktop_lyrics.shown),
+        )
+        .hint(keys.unwrap_or_default());
+        let locked = Item::switch(
+            "desktop-locked",
+            "锁定位置",
+            setting!(desktop_lyrics.locked),
+        )
         .hint("锁定后鼠标会穿过歌词，点到后面的窗口")
-        .words("穿透 固定")
-        .of([setting!(desktop_lyrics.locked)]);
+        .words("穿透 固定");
 
-        let second = Item::row("desktop-second", "第二行", move |_, _| {
-            segments(
-                "desktop-second",
-                &[
-                    (SecondLine::None, "不显示"),
-                    (SecondLine::Next, "下一句"),
-                    (SecondLine::Translation, "翻译"),
-                    (SecondLine::Romanization, "音译"),
-                ],
-                now.second_line,
-                |settings, second| settings.desktop_lyrics.second_line = second,
-            )
-        })
+        let second = Item::segments(
+            "desktop-second",
+            "第二行",
+            setting!(desktop_lyrics.second_line),
+            &[
+                (SecondLine::None, "不显示"),
+                (SecondLine::Next, "下一句"),
+                (SecondLine::Translation, "翻译"),
+                (SecondLine::Romanization, "音译"),
+            ],
+        )
         .hint(match now.second_line {
             SecondLine::Translation | SecondLine::Romanization => "这首歌没有时，显示下一句",
             _ => "",
         })
-        .words("双行 单行 翻译 音译")
-        .of([setting!(desktop_lyrics.second_line)]);
-        let size = Item::row(
-            "desktop-size",
-            "字号",
-            self.size.draw(format!("{} px", now.size)),
-        )
-        .words("大小")
-        .of([setting!(desktop_lyrics.size)]);
+        .words("双行 单行 翻译 音译");
+        let said = format!("{} px", now.size);
+        let size = self.size.item("desktop-size", "字号", said).words("大小");
         let colors = Item::row("desktop-color", "唱过的颜色", move |window, cx| {
             let choices: Vec<_> = LyricColor::ALL
                 .iter()
@@ -345,73 +329,57 @@ impl Shows for Content {
             dots(
                 "desktop-color",
                 choices,
-                now.color,
+                setting!(desktop_lyrics.color),
                 Some(ring),
-                |settings, color| settings.desktop_lyrics.color = color,
                 window,
                 cx,
             )
         })
-        .of([setting!(desktop_lyrics.color)]);
-        let direction = Item::row("desktop-direction", "方向", move |_, _| {
-            segments(
-                "desktop-direction",
-                &[
-                    (LyricDirection::Horizontal, "横排"),
-                    (LyricDirection::Vertical, "竖排"),
-                ],
-                now.direction,
-                |settings, direction| settings.desktop_lyrics.direction = direction,
-            )
-        })
-        .words("竖着")
-        .of([setting!(desktop_lyrics.direction)]);
+        .of(setting!(desktop_lyrics.color));
+        let direction = Item::segments(
+            "desktop-direction",
+            "方向",
+            setting!(desktop_lyrics.direction),
+            &[
+                (LyricDirection::Horizontal, "横排"),
+                (LyricDirection::Vertical, "竖排"),
+            ],
+        )
+        .words("竖着");
         let (start, end) = match now.direction {
             LyricDirection::Horizontal => ("居左", "居右"),
             LyricDirection::Vertical => ("靠上", "靠下"),
         };
-        let alignment = Item::row("desktop-alignment", "对齐", move |_, _| {
-            segments(
-                "desktop-alignment",
-                &[
-                    (DesktopAlignment::Start, start),
-                    (DesktopAlignment::Center, "居中"),
-                    (DesktopAlignment::End, end),
-                ],
-                now.alignment,
-                |settings, alignment| settings.desktop_lyrics.alignment = alignment,
-            )
-        })
-        .words("居中 左 右")
-        .of([setting!(desktop_lyrics.alignment)]);
-        let outline = Item::row("desktop-outline", "文字描边", move |_, _| {
-            switch("desktop-outline", now.outline, |settings, on| {
-                settings.desktop_lyrics.outline = on;
-            })
-        })
+        let alignment = Item::segments(
+            "desktop-alignment",
+            "对齐",
+            setting!(desktop_lyrics.alignment),
+            &[
+                (DesktopAlignment::Start, start),
+                (DesktopAlignment::Center, "居中"),
+                (DesktopAlignment::End, end),
+            ],
+        )
+        .words("居中 左 右");
+        let outline = Item::switch(
+            "desktop-outline",
+            "文字描边",
+            setting!(desktop_lyrics.outline),
+        )
         .hint("壁纸很亮或很花时也看得清")
-        .words("阴影")
-        .of([setting!(desktop_lyrics.outline)]);
+        .words("阴影");
 
-        let full_screen = Item::row(
+        let full_screen = Item::switch(
             "desktop-full-screen",
             "有全屏程序时隐藏",
-            move |_, _| {
-                switch(
-                    "desktop-full-screen",
-                    now.hide_in_full_screen,
-                    |settings, on| settings.desktop_lyrics.hide_in_full_screen = on,
-                )
-            },
+            setting!(desktop_lyrics.hide_in_full_screen),
         )
-        .words("游戏 视频")
-        .of([setting!(desktop_lyrics.hide_in_full_screen)]);
-        let paused = Item::row("desktop-paused", "暂停时隐藏", move |_, _| {
-            switch("desktop-paused", now.hide_when_paused, |settings, on| {
-                settings.desktop_lyrics.hide_when_paused = on;
-            })
-        })
-        .of([setting!(desktop_lyrics.hide_when_paused)]);
+        .words("游戏 视频");
+        let paused = Item::switch(
+            "desktop-paused",
+            "暂停时隐藏",
+            setting!(desktop_lyrics.hide_when_paused),
+        );
         let place = Item::row("desktop-place", "位置", |_, _| {
             button("desktop-place", "放回屏幕底部", |_, cx| {
                 parts::change(cx, |settings| {
