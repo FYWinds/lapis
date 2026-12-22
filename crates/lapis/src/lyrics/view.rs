@@ -1059,8 +1059,12 @@ impl LyricsView {
         };
         let theme = cx.theme();
         let em = self.em;
-        let right = self.align() > 0.75;
+        let align = self.align();
+        let right = align > 0.75;
         let pad = self.metrics.pad;
+        // The ground is as small as its line.
+        let reach = (self.column.end - self.column.start) * align.max(1. - align) + pad;
+        let inside = 10. - pad + reach * (1. - item.scale);
         let room = self.layout.as_ref()?.room.width.as_f32();
         let time = div()
             .absolute()
@@ -1079,7 +1083,6 @@ impl LyricsView {
                     .color(theme.ink(0.6)),
             )
             .child(format::clock(sheet.lines[*number].start));
-        let inside = 10. - pad;
         Some(
             if right {
                 time.left(px(self.column.start + inside))
