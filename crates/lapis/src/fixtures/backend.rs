@@ -19,9 +19,9 @@ use lapis_model::{
     PlayEvent, PlayReport, Playability, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
     PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
     Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
-    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, SessionEnds, Social, Song, SongId,
-    SongTagGroup, Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep,
-    Uploading, UserId, UserProfile,
+    Roamed, Search, SearchOverview, SearchQuery, SessionEnds, Social, Song, SongId, SongTagGroup,
+    Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading,
+    UserId, UserProfile,
 };
 
 use super::{
@@ -325,7 +325,7 @@ impl FakeBackend {
 
     /// Signs the account out from the far side.
     #[cfg(feature = "devtools")]
-    pub fn end_session(&self, end: SessionEnd) {
+    pub fn end_session(&self, end: lapis_model::SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
     }
