@@ -9,10 +9,6 @@ use std::{
 use lapis_model::{Answer, Error, ErrorKind};
 
 /// What becomes of a request that goes through the proxy.
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Way {
     #[default]
@@ -25,7 +21,6 @@ pub enum Way {
 
 impl Way {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 3] = [
         (Self::Open, "open", "能连上"),
         (Self::Closed, "closed", "连不上"),
@@ -48,25 +43,18 @@ impl Trials {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(feature = "devtools")]
     pub fn way(&self) -> Way {
         self.state().way
     }
 
-    #[cfg(feature = "devtools")]
     pub fn set_way(&self, way: Way) {
         self.state().way = way;
     }
 
-    #[cfg(feature = "devtools")]
     pub fn keeps_device(&self) -> bool {
         self.state().keeps_device
     }
 
-    #[cfg_attr(
-        not(any(test, feature = "devtools")),
-        allow(dead_code, reason = "only the development panel sets it")
-    )]
     pub fn set_keeps_device(&self, keeps: bool) {
         self.state().keeps_device = keeps;
     }

@@ -4,13 +4,11 @@
 use gpui::{App, Global};
 use lapis_devtools::Choice;
 use lapis_files::Item;
+use lapis_fixtures::{PictureLine, Traffic, Way};
 use lapis_model::SongId;
 
 use super::{deeds, made_up};
-use crate::{
-    fixtures::{self, PictureLine, Traffic, Way},
-    services::services,
-};
+use crate::services::services;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Pretend {
@@ -110,12 +108,12 @@ pub fn offer_made_up(cx: &mut App) {
             let items: Vec<_> = match load {
                 None => return,
                 Some(Load::Songs) => {
-                    let songs = fixtures::picks(SongId(100_321), 6).songs;
+                    let songs = lapis_fixtures::picks(SongId(100_321), 6).songs;
                     songs.into_iter().map(Item::Song).collect()
                 }
                 Some(Load::Episodes) => {
                     let now = jiff::Timestamp::now().as_millisecond();
-                    let episodes = (120..150).map(|id| fixtures::some_episode(id, now));
+                    let episodes = (120..150).map(|id| lapis_fixtures::some_episode(id, now));
                     episodes.map(Item::Episode).collect()
                 }
             };

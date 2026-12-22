@@ -32,7 +32,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use futures_lite::future::block_on;
-use lapis_api::{Api, Upkeep};
+use lapis_api::{Api, Connection, Upkeep};
 use lapis_disk::{InstanceLock, Locked, Watch};
 use lapis_files::{
     DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
@@ -46,14 +46,10 @@ use lapis_player::{
 };
 use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 
-#[cfg(feature = "devtools")]
-use crate::fixtures;
 #[cfg(any(test, feature = "devtools"))]
-use crate::fixtures::FakeBackend;
+use lapis_fixtures::FakeBackend;
 
-pub use around::{Cached, Connection, is_proxy};
-#[cfg(any(test, feature = "devtools"))]
-pub use pictures::Fetch;
+pub use around::{Cached, is_proxy};
 pub use pictures::Pictures;
 pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
@@ -224,7 +220,7 @@ fn start_player(source: &Source, config: Config) -> std::result::Result<Player, 
     match source {
         Source::Service => Player::new(config),
         #[cfg(feature = "devtools")]
-        Source::Quiet(_) => Player::with_host(|| Ok(fixtures::Silence::default()), config),
+        Source::Quiet(_) => Player::with_host(|| Ok(lapis_fixtures::Silence::default()), config),
         #[cfg(any(test, feature = "devtools"))]
         Source::MadeUp { backend, .. } => {
             let silence = backend.silence();
