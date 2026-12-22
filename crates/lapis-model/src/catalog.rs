@@ -24,6 +24,10 @@ pub trait Catalog: Send + Sync + 'static {
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics>;
 
+    /// The lines with their times, exactly as the service has them, for a file
+    /// beside a downloaded song. `None` without lyrics.
+    fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>>;
+
     /// Which songs these files are, by what they say about themselves. The
     /// answer has a place for every file, in the same order.
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>>;
