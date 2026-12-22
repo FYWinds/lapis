@@ -105,6 +105,21 @@ impl Pictures {
         unblock(move || fs::remove_file(path)).detach();
     }
 
+    /// How many bytes the kept ones have.
+    pub fn kept(&self) -> impl Future<Output = u64> + Send + use<> {
+        let shelf = self.shelf.clone();
+        unblock(move || shelf.size())
+    }
+
+    /// Removes the kept ones. Gives the bytes that are left.
+    pub fn clear(&self) -> impl Future<Output = u64> + Send + use<> {
+        let shelf = self.shelf.clone();
+        unblock(move || {
+            shelf.clear();
+            shelf.size()
+        })
+    }
+
     /// From the next picture on.
     pub fn set_proxy(&self, proxy: &settings::Proxy) {
         if let Some(web) = &self.web {
@@ -184,6 +199,21 @@ impl Shelf {
             now
         });
         Ok(())
+    }
+
+    fn size(&self) -> u64 {
+        // There is no directory before there is a picture.
+        let files = self.files().unwrap_or_default();
+        files.iter().map(|file| file.size).sum()
+    }
+
+    fn clear(&self) {
+        let mut used = lock(&self.used);
+        for file in self.files().unwrap_or_default() {
+            // One that is being read stays.
+            let _ = fs::remove_file(file.path);
+        }
+        *used = None;
     }
 
     fn files(&self) -> io::Result<Vec<Kept>> {

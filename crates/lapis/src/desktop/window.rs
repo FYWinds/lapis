@@ -72,6 +72,11 @@ impl Handle {
         unsafe { GetForegroundWindow() == self.0 }
     }
 
+    #[cfg(feature = "devtools")]
+    pub fn is_shown(self) -> bool {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.0).as_bool() }
+    }
+
     pub fn rect(self) -> RECT {
         let mut rect = RECT::default();
         // Fails only for a window that is gone, which covers nothing.

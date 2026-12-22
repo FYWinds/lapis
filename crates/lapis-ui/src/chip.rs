@@ -112,7 +112,15 @@ impl RenderOnce for Chip {
                 } else {
                     chip.bg(if self.held { pressed } else { theme.hover })
                         .text_color(theme.text_secondary)
-                        .hover(move |style| style.bg(pressed).text_color(text))
+                }
+            })
+            // Without one while it is chosen, it would not notice that the
+            // pointer leaves, and stay bright.
+            .hover(move |style| {
+                if chosen {
+                    style
+                } else {
+                    style.bg(pressed).text_color(text)
                 }
             })
             .children(self.before.map(|icon| Icon::new(icon).size(px(13.))))

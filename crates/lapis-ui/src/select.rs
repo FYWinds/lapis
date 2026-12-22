@@ -70,6 +70,7 @@ pub struct Select {
     options: Vec<SelectOption>,
     selected: usize,
     disabled: bool,
+    width: Option<Pixels>,
     on_change: Option<ChangeHandler>,
     usage: ComponentUse,
 }
@@ -82,6 +83,7 @@ impl Select {
             options: Vec::new(),
             selected,
             disabled: false,
+            width: None,
             on_change: None,
             usage: ComponentUse::new(&META),
         }
@@ -94,6 +96,12 @@ impl Select {
 
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Otherwise it is as wide as its longest label.
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -215,6 +223,7 @@ impl RenderOnce for Select {
             .items_center()
             .gap(px(8.))
             .h(px(32.))
+            .when_some(self.width, |trigger, width| trigger.w(width))
             .pl(px(12.))
             .pr(px(8.))
             .rounded(theme.radius_md)
@@ -243,10 +252,11 @@ impl RenderOnce for Select {
                 // As wide as the longest label, so choosing does not resize it.
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .whitespace_nowrap()
-                    .children(current.clone())
+                    .child(div().truncate().children(current.clone()))
                     .child(
                         div()
                             .h(px(0.))

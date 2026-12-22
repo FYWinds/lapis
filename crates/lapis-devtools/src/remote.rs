@@ -19,8 +19,11 @@
 //! pad X Y PIXELS
 //! key ctrl-a
 //! text WORDS
+//! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
+//! carry X Y PATH           a file or folder of another program, still held
+//! drop X Y                 lets go of it
 //! burst NAME COUNT TIME [X Y W H]
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
@@ -35,9 +38,10 @@ use std::str::SplitWhitespace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px,
+    size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -235,11 +239,46 @@ async fn run(
             });
             send(window, cx, [event]).await?;
         }
+        "carry" => {
+            let position = place(&mut words)?;
+            let path = words.collect::<Vec<_>>().join(" ");
+            let paths = ExternalPaths([PathBuf::from(path)].into_iter().collect());
+            let events = [
+                FileDropEvent::Entered { position, paths },
+                FileDropEvent::Pending { position },
+            ];
+            send(window, cx, events.map(PlatformInput::FileDrop)).await?;
+        }
+        "drop" => {
+            // Not the event for it: that brings the window to the front.
+            let manner = Manner::of("".split_whitespace());
+            send(window, cx, [manner.up(place(&mut words)?, 1)]).await?;
+            window.update(cx, |_, window, cx| {
+                let over = PlatformInput::FileDrop(FileDropEvent::Exited);
+                window.dispatch_event(over, cx);
+            })?;
+        }
         "key" => {
             let key = words.next().ok_or("no key")?;
             let key = Keystroke::parse_with_os(key, OperatingSystem::Windows)
                 .map_err(|error| error.to_string())?;
             press(window, key, cx)?;
+        }
+        "hold" => {
+            let held = words.next().ok_or("nothing to hold")?;
+            let modifiers = match held {
+                "none" => Modifiers::default(),
+                held => {
+                    let key =
+                        Keystroke::parse_with_os(&format!("{held}-a"), OperatingSystem::Windows);
+                    key.map_err(|error| error.to_string())?.modifiers
+                }
+            };
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers,
+                ..ModifiersChangedEvent::default()
+            });
+            send(window, cx, [event]).await?;
         }
         "text" => {
             let text = line.strip_prefix("text").unwrap_or_default().trim();
@@ -308,7 +347,7 @@ async fn run(
         "theme" => {
             let mode = words.next().and_then(AppearanceMode::from_id);
             let mode = mode.ok_or("no such theme")?;
-            cx.update(|cx| crate::set_appearance_mode(cx, mode));
+            cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
         }
         "say" => {
             let report = window.update(cx, |_, window, cx| {

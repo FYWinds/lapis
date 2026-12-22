@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, IntoElement, PathPromptOptions, Render,
-    RenderImage, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, RenderImage,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use lapis_model::{Artwork, Playlist, PlaylistEdit, Song};
 use lapis_ui::{
@@ -15,6 +15,7 @@ use lapis_ui::{
 };
 
 use super::reopen;
+use crate::outside::{self, Wanted};
 use crate::services::services;
 use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::{artwork, words};
@@ -258,18 +259,10 @@ impl EditPlaylist {
     }
 
     fn choose_file(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("选一张图片".into()),
-        });
+        let chosen = outside::choose(Wanted::File, "选一张图片", cx);
         let scale = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
+            let Some(path) = chosen.await.pop() else {
                 return;
             };
             let _ = scale.update(cx, |_, window, cx| {

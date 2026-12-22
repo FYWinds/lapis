@@ -7,7 +7,8 @@ use gpui::{
 use gpui_base::spring;
 
 use crate::focus::{STEERED, focus_of, focus_ring};
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
+use crate::tip::tipped;
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Segmented");
 
@@ -19,7 +20,9 @@ type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
 pub struct Segmented {
     id: ElementId,
     items: Vec<SharedString>,
+    icons: Vec<IconName>,
     selected: usize,
+    snug: bool,
     on_change: Option<ChangeHandler>,
     usage: ComponentUse,
 }
@@ -30,7 +33,9 @@ impl Segmented {
         Self {
             id: id.into(),
             items: Vec::new(),
+            icons: Vec::new(),
             selected,
+            snug: false,
             on_change: None,
             usage: ComponentUse::new(&META),
         }
@@ -38,6 +43,18 @@ impl Segmented {
 
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.items = items.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Each choice only as wide as it has to be; the marker does not slide then.
+    pub fn snug(mut self) -> Self {
+        self.snug = true;
+        self
+    }
+
+    /// Shows these instead of the words, which are the tips then.
+    pub fn icons(mut self, icons: impl IntoIterator<Item = IconName>) -> Self {
+        self.icons = icons.into_iter().collect();
         self
     }
 
@@ -67,14 +84,27 @@ impl RenderOnce for Segmented {
             self.items.len().saturating_sub(1),
         );
 
+        let (snug, id) = (self.snug, self.id.clone());
+        let icons = &self.icons;
         let segments = self.items.iter().enumerate().map(|(index, label)| {
             let on_change = self.on_change.clone();
-            div()
+            let segment = div()
                 .id(index)
-                .flex_1()
-                .min_w(px(48.))
+                .map(|segment| {
+                    if snug {
+                        segment
+                            .flex_none()
+                            .px(px(10.))
+                            .rounded_full()
+                            .whitespace_nowrap()
+                            .when(index == selected, |segment| {
+                                segment.bg(theme.marker).shadow(theme.shadow_marker())
+                            })
+                    } else {
+                        segment.flex_1().min_w(px(48.)).px(px(14.))
+                    }
+                })
                 .h_full()
-                .px(px(14.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -91,8 +121,16 @@ impl RenderOnce for Segmented {
                     if let Some(on_change) = &on_change {
                         on_change(index, window, cx);
                     }
-                })
-                .child(label.clone())
+                });
+            match icons.get(index) {
+                None => segment.child(label.clone()).into_any_element(),
+                Some(icon) => tipped(
+                    ElementId::from((id.clone(), label.clone())),
+                    label.clone(),
+                    segment.child(Icon::new(*icon).size(px(14.))),
+                )
+                .into_any_element(),
+            }
         });
 
         let control = div()
@@ -125,17 +163,19 @@ impl RenderOnce for Segmented {
                     .relative()
                     .h_full()
                     .flex()
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .w(relative(1. / count))
-                            .left(relative(position / count))
-                            .rounded_full()
-                            .bg(theme.marker)
-                            .shadow(theme.shadow_thumb()),
-                    )
+                    .when(!snug, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .w(relative(1. / count))
+                                .left(relative(position / count))
+                                .rounded_full()
+                                .bg(theme.marker)
+                                .shadow(theme.shadow_thumb()),
+                        )
+                    })
                     .children(segments),
             )
             .children(ring);

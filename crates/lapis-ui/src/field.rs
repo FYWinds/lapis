@@ -12,7 +12,7 @@ use gpui_base::{Input, InputBase, SliderIndicator, SliderThumb, SliderTrack, Tex
 
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, component_meta,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconButton, IconName, component_meta,
     metrics::CAPSULE,
 };
 
@@ -136,6 +136,8 @@ struct Frame {
     count: Option<(usize, usize)>,
     error: Option<SharedString>,
     area: bool,
+    icon: Option<IconName>,
+    clear: Option<AnyElement>,
 }
 
 impl Frame {
@@ -185,7 +187,12 @@ impl Frame {
                 // Keeps a focusable ancestor from taking the focus back.
                 window.prevent_default();
             })
+            .children(
+                self.icon
+                    .map(|icon| Icon::new(icon).size(px(15.)).color(theme.text_tertiary)),
+            )
             .child(div().flex_1().min_w_0().child(input))
+            .children(self.clear.map(|clear| div().mr(px(-4.)).child(clear)))
             .map(|field| {
                 if area {
                     let count = count.map(|count| count.absolute().right(px(10.)).bottom(px(5.)));
@@ -219,6 +226,8 @@ pub struct TextField {
     id: ElementId,
     state: Entity<InputState>,
     max: Option<usize>,
+    icon: Option<IconName>,
+    clears: bool,
     error: Option<SharedString>,
     usage: ComponentUse,
 }
@@ -230,9 +239,23 @@ impl TextField {
             id: id.into(),
             state: state.clone(),
             max: None,
+            icon: None,
+            clears: false,
             error: None,
             usage: ComponentUse::new(&TEXT),
         }
+    }
+
+    /// What kind of thing is typed.
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// A button empties it, once there is something.
+    pub fn clears(mut self) -> Self {
+        self.clears = true;
+        self
     }
 
     /// Takes no more characters than this, and says how many there are.
@@ -260,11 +283,26 @@ impl RenderOnce for TextField {
             }
         }
         let state = self.state.read(cx);
+        let cleared = self.state.clone();
+        let clear = (self.clears && !state.value().is_empty()).then(|| {
+            IconButton::new("clear", IconName::X)
+                .size(px(20.))
+                .icon_size(px(12.))
+                .on_click(move |_, window, cx| {
+                    cleared.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.focus_handle(cx).focus(window, cx);
+                    });
+                })
+                .into_any_element()
+        });
         let frame = Frame {
             focus: state.focus_handle(cx),
             count: self.max.map(|max| (state.value().chars().count(), max)),
             error: self.error,
             area: false,
+            icon: self.icon,
+            clear,
         };
         let field = frame.render(
             self.id,
@@ -329,6 +367,8 @@ impl RenderOnce for TextArea {
             count: self.max.map(|max| (state.value().chars().count(), max)),
             error: self.error,
             area: true,
+            icon: None,
+            clear: None,
         };
         // The lines of 13 with a height of 1.55.
         let input = div()
@@ -347,6 +387,8 @@ impl RenderOnce for TextArea {
 #[derive(IntoElement)]
 pub struct Slider {
     state: Entity<SliderState>,
+    large: bool,
+    marks: Vec<f32>,
     usage: ComponentUse,
 }
 
@@ -355,57 +397,109 @@ impl Slider {
     pub fn new(state: &Entity<SliderState>) -> Self {
         Self {
             state: state.clone(),
+            large: false,
+            marks: Vec::new(),
             usage: ComponentUse::new(&SLIDER),
         }
+    }
+
+    /// For one that is a setting: the thumb is larger, and has a halo under the
+    /// pointer.
+    pub fn large(mut self) -> Self {
+        self.large = true;
+        self
+    }
+
+    /// Small lines at these values.
+    pub fn marks(mut self, marks: impl IntoIterator<Item = f32>) -> Self {
+        self.marks = marks.into_iter().collect();
+        self
     }
 }
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let fraction = self.state.read(cx).percentage().end;
+        let state = self.state.read(cx);
+        let fraction = state.percentage().end;
+        let (min, max) = (state.min_value(), state.max_value());
         let id = ElementId::from(("slider-focus", self.state.entity_id()));
         let focus = focus_of(&id, window, cx).tab_stop(true);
-        let ring = focus_ring(&focus, px(6.), window, cx);
+        let ring = focus_ring(&focus, px(7.), window, cx);
         let theme = cx.theme();
-        let rail = || div().absolute().top(px(6.)).left_0().w_full().h(px(4.));
+        let (height, thumb) = if self.large { (24., 14.) } else { (16., 12.) };
+        let (rail, halo) = ((height - 4.) / 2., theme.accent_soft);
+        // The value is where the pointer is, so the ends are those of the track.
+        let marks = self.marks.iter().map(|mark| {
+            div()
+                .absolute()
+                .top(px(rail - 3.))
+                .left(relative((mark - min) / (max - min)))
+                .ml(px(-1.))
+                .w(px(2.))
+                .h(px(10.))
+                .rounded(px(1.))
+                .bg(theme.track)
+        });
+        let line = || {
+            div()
+                .absolute()
+                .top(px(rail))
+                .left_0()
+                .h(px(4.))
+                .rounded_full()
+        };
 
         let slider = gpui_base::Slider::new(&self.state)
             .track_focus(&focus)
             .w_full()
-            .h(px(16.))
+            .h(px(height))
+            .cursor_pointer()
             .child(
                 SliderTrack::new(&self.state)
+                    .group("slider")
                     .relative()
                     .size_full()
-                    .child(rail().rounded_full().bg(theme.track))
+                    .children(marks)
+                    .child(line().w_full().bg(theme.track))
                     .child(
                         SliderIndicator::new(&self.state)
                             .absolute()
-                            .top(px(6.))
+                            .top(px(rail))
                             .left_0()
                             .w_full()
                             .h(px(4.))
                             .child(
-                                div()
-                                    .absolute()
+                                line()
                                     .top_0()
-                                    .bottom_0()
-                                    .left_0()
                                     .right(relative(1. - fraction))
-                                    .rounded_full()
                                     .bg(theme.accent),
                             ),
                     )
                     .child(
                         SliderThumb::new(&self.state)
                             .absolute()
-                            .top(px(2.))
+                            .top(px((height - thumb) / 2.))
                             .left(relative(fraction))
-                            .ml(px(-6.))
-                            .size(px(12.))
+                            .ml(px(-thumb / 2.))
+                            .size(px(thumb))
                             .rounded_full()
-                            .bg(theme.thumb)
-                            .shadow(theme.shadow_thumb())
+                            .when(self.large, |thumb| {
+                                thumb.child(
+                                    div()
+                                        .absolute()
+                                        .inset(px(-5.))
+                                        .rounded_full()
+                                        .group_hover("slider", move |style| style.bg(halo)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded_full()
+                                    .bg(theme.thumb)
+                                    .shadow(theme.shadow_thumb()),
+                            )
                             .children(ring),
                     ),
             );
