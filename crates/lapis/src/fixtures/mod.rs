@@ -17,8 +17,6 @@ mod people;
 mod pictures;
 mod playlists;
 mod podcasts;
-#[cfg(feature = "devtools")]
-mod pretend;
 mod search;
 mod session;
 mod sound;
@@ -32,15 +30,15 @@ pub use catalogue::picks;
 #[cfg(feature = "devtools")]
 pub use connection::Signer;
 #[cfg(feature = "devtools")]
+pub use devices::Listing;
+#[cfg(feature = "devtools")]
 pub use files::Traffic;
 #[cfg(feature = "devtools")]
-pub use past::{past, set_past};
+pub use past::past;
 #[cfg(feature = "devtools")]
 pub use pictures::PictureLine;
 #[cfg(feature = "devtools")]
-pub use podcasts::episode;
-#[cfg(feature = "devtools")]
-pub use pretend::{Releases, offer, offer_made_up, pretend};
+pub use podcasts::{episode, some_episode};
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 #[cfg(feature = "devtools")]

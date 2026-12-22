@@ -24,6 +24,7 @@ use lapis_ui::{
 use super::places::Size;
 use super::{Period, Today};
 use crate::asked::Asked;
+use crate::pages::files;
 use crate::pages::home::data::{DAYS, HomeData};
 use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
@@ -2012,16 +2013,11 @@ fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             None,
         );
     }
-    let source = Source {
-        origin: Origin::Local,
-        name: "本地音乐".into(),
-        scene: Scene::Elsewhere,
-    };
     Set {
         title: "本地音乐",
         route: Route::Local,
         count: format!("{} 首", thousands(files.len())),
-        group: Group::of_files(files, source),
+        group: Group::of_files(files, files::local_source()),
         foot: None,
     }
     .draw(frame, window, cx)
@@ -2038,7 +2034,7 @@ fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         title: "下载好的歌",
         route: Route::Downloads,
         count: format!("{} 首", thousands(songs.len())),
-        group: Group::new(songs, item::downloads_source()),
+        group: Group::new(songs, files::downloads_source()),
         foot: None,
     }
     .draw(frame, window, cx)

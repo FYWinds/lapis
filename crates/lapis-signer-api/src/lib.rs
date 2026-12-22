@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Version of this contract, reported by [`Describe::api`].
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// Version of the in-process module's C interface.
 pub const ABI_VERSION: u32 = 1;
@@ -47,7 +47,13 @@ impl Op {
         Op::ALL.into_iter().find(|op| op.code() == code)
     }
 
-    /// Path on the remote service. `Describe` is a `GET`, the rest are `POST`.
+    /// Whether it is given anything to work on. The remote service takes a
+    /// `POST` then, and a `GET` otherwise.
+    pub const fn takes_input(self) -> bool {
+        !matches!(self, Op::Describe)
+    }
+
+    /// Path on the remote service.
     pub const fn path(self) -> &'static str {
         match self {
             Op::Describe => "/v1/describe",
@@ -78,10 +84,16 @@ pub enum KeyRequestType {
     Passive,
 }
 
+// Nothing below that holds keys or what a user asks for can be printed: it would
+// end up in a log.
+
 /// Input of [`Op::KeyRequest`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct KeyRequestIn {
-    /// The cached key material, if any.
+    /// The version the client acts as, from [`Describe::appver`]. The backend
+    /// may have moved on to another one since.
+    pub appver: String,
+    /// The cached key material for this version, if any.
     pub key_blob: Option<String>,
     pub request_type: KeyRequestType,
     pub device_id: String,
@@ -91,7 +103,7 @@ pub struct KeyRequestIn {
 
 /// Output of [`Op::KeyRequest`]: a request for the client to send as an
 /// ordinary unsigned request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct KeyRequestOut {
     /// Logical path of the endpoint.
     pub path: String,
@@ -104,7 +116,7 @@ pub struct KeyRequestOut {
 }
 
 /// Input of [`Op::OpenKeyResponse`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct OpenKeyResponseIn {
     pub ctx: String,
     /// The `data` object of the decrypted response, unchanged.
@@ -112,7 +124,7 @@ pub struct OpenKeyResponseIn {
 }
 
 /// Output of [`Op::OpenKeyResponse`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct OpenKeyResponseOut {
     /// Key material. Store it per device and per `appver`; drop it when
     /// either changes.
@@ -120,22 +132,29 @@ pub struct OpenKeyResponseOut {
 }
 
 /// A session handed out by the server in response headers.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
     pub key: String,
     pub id: String,
 }
 
-/// Input of [`Op::SealRequest`]. Exactly one of `session` and `nosession_key`
-/// is set. The output is the request body, as text.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What a request is encrypted with.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SealKey {
+    Session(Session),
+    /// Until there is a session: standard base64 of 16 random bytes, generated
+    /// and reused by the client.
+    Spare(String),
+}
+
+/// Input of [`Op::SealRequest`]. The output is the request body, as text.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SealRequestIn {
     /// The serialized request parameters.
     pub query: String,
     pub key_blob: String,
-    pub session: Option<Session>,
-    /// Standard base64 of 16 random bytes, generated and reused by the client.
-    pub nosession_key: Option<String>,
+    pub key: SealKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,4 +191,39 @@ pub struct ErrorInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub error: ErrorInfo,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two sides are built apart, so what one writes the other has to read.
+    #[test]
+    fn a_request_is_sealed_with_one_key() {
+        let input = |key| SealRequestIn {
+            query: "a=1".to_owned(),
+            key_blob: "blob".to_owned(),
+            key,
+        };
+        let session = Session {
+            key: "k".to_owned(),
+            id: "i".to_owned(),
+        };
+        for (key, wire) in [
+            (
+                SealKey::Session(session),
+                r#"{"session":{"key":"k","id":"i"}}"#,
+            ),
+            (SealKey::Spare("s".to_owned()), r#"{"spare":"s"}"#),
+        ] {
+            assert_eq!(
+                serde_json::to_string(&input(key)).expect("JSON"),
+                format!(r#"{{"query":"a=1","key_blob":"blob","key":{wire}}}"#)
+            );
+        }
+
+        let both = r#"{"query":"a=1","key_blob":"blob",
+            "key":{"session":{"key":"k","id":"i"},"spare":"s"}}"#;
+        assert!(serde_json::from_str::<SealRequestIn>(both).is_err());
+    }
 }

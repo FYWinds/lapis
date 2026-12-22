@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use lapis_signer_api::Session;
+use lapis_signer_api::{SealKey, Session};
 
 use crate::signing::{SignerKind, SigningStatus, SigningTrouble};
 
@@ -46,14 +46,6 @@ pub struct Verdict {
     pub refresh_key: bool,
     /// Signing was just given up; somebody has to find out when it works again.
     pub start_probing: bool,
-}
-
-/// What a request is signed with.
-pub struct Keys {
-    pub blob: Arc<str>,
-    pub session: Option<Session>,
-    /// Set exactly when there is no session.
-    pub spare: Option<String>,
 }
 
 pub struct Gate {
@@ -120,19 +112,15 @@ impl Gate {
         }
     }
 
-    /// `None` when there is nothing to sign with, whatever the state of health.
-    pub fn keys(&mut self, now: Instant) -> Option<Keys> {
+    /// The key material, and what to encrypt the next request with. `None` when
+    /// there is nothing to sign with, whatever the state of health.
+    pub fn keys(&mut self, now: Instant) -> Option<(Arc<str>, SealKey)> {
         let blob = self.key.clone().filter(|_| !self.broken)?;
-        let session = self.session.clone();
-        let spare = match &session {
-            Some(_) => None,
-            None => Some(self.spare(now)?),
+        let key = match &self.session {
+            Some(session) => SealKey::Session(session.clone()),
+            None => SealKey::Spare(self.spare(now)?),
         };
-        Some(Keys {
-            blob,
-            session,
-            spare,
-        })
+        Some((blob, key))
     }
 
     /// One key serves every request without a session for a minute, however
@@ -358,10 +346,9 @@ mod tests {
     fn the_spare_key_lasts_a_minute_and_yields_to_a_session() {
         let start = Instant::now();
         let mut gate = gate();
-        let mut spare = |seconds| {
-            gate.keys(after(start, seconds))
-                .and_then(|keys| keys.spare)
-                .expect("no session yet")
+        let mut spare = |seconds| match gate.keys(after(start, seconds)) {
+            Some((_, SealKey::Spare(key))) => key,
+            _ => panic!("no session yet"),
         };
         let first = spare(0);
         assert_eq!(first, spare(59));
@@ -371,10 +358,9 @@ mod tests {
         assert_eq!(second, spare(61));
 
         gate.set_session("", "id");
-        assert!(gate.keys(start).expect("a key").session.is_none());
+        assert!(matches!(gate.keys(start), Some((_, SealKey::Spare(_)))));
         gate.set_session("k", "id");
-        let keys = gate.keys(start).expect("a key");
-        assert!(keys.session.is_some() && keys.spare.is_none());
+        assert!(matches!(gate.keys(start), Some((_, SealKey::Session(_)))));
     }
 
     #[test]

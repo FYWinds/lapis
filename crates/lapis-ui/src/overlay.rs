@@ -4,14 +4,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Backdrop, Effect, ElementId, IntoElement, MouseButton, ParentElement, Pixels,
-    RenderOnce, SharedString, Size, Window, div, point, prelude::*, px, with_effect,
+    AnyElement, App, Backdrop, Effect, ElementId, IntoElement, MouseButton, Pixels, RenderOnce,
+    SharedString, Size, Window, div, point, prelude::*, px, with_effect,
 };
 
 use crate::modal::{Handler, Shown, hold_focus, parting, shown};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion, window_controls};
 
 type Escape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+type Content = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 static META: ComponentMeta = component_meta!("Overlay");
 
@@ -19,15 +20,15 @@ static META: ComponentMeta = component_meta!("Overlay");
 const AROUND: (f32, f32) = (96., 112.);
 
 /// The owner holds whether it is open and closes it from `on_close`. The
-/// children are laid out in a column that fills the box; what may not fit into
-/// a low window has to scroll by itself.
+/// content fills the box; what may not fit into a low window has to scroll by
+/// itself.
 #[derive(IntoElement)]
 pub struct Overlay {
     id: ElementId,
     open: bool,
     label: SharedString,
     size: Size<Pixels>,
-    children: Vec<AnyElement>,
+    content: Option<Content>,
     on_close: Option<Handler>,
     on_escape: Option<Escape>,
     usage: ComponentUse,
@@ -42,7 +43,7 @@ impl Overlay {
             open,
             label: label.into(),
             size: gpui::size(px(880.), px(620.)),
-            children: Vec::new(),
+            content: None,
             on_close: None,
             on_escape: None,
             usage: ComponentUse::new(&META),
@@ -52,6 +53,17 @@ impl Overlay {
     /// The box is this large wherever the window has the room.
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.size = gpui::size(px(width), px(height));
+        self
+    }
+
+    /// What is in it. Only made while there is something of it to see.
+    pub fn content<E: IntoElement>(
+        mut self,
+        content: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.content = Some(Box::new(|window, cx| {
+            content(window, cx).into_any_element()
+        }));
         self
     }
 
@@ -69,12 +81,6 @@ impl Overlay {
     }
 }
 
-impl ParentElement for Overlay {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
-    }
-}
-
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.open;
@@ -83,6 +89,7 @@ impl RenderOnce for Overlay {
         // Out of the flow, so that it takes no room while it is closed.
         let mut root = div().id(self.id.clone()).absolute();
         if let Some(Shown { opacity, grown }) = shown {
+            let content = self.content.map(|content| content(window, cx));
             let theme = cx.theme();
             let viewport = window.viewport_size();
             let press_close = self.on_close.clone();
@@ -127,7 +134,7 @@ impl RenderOnce for Overlay {
                 .font(theme.font())
                 .text_size(theme.text_body)
                 .text_color(theme.text)
-                .children(self.children);
+                .children(content);
             let panel = with_effect(
                 div()
                     .rounded(theme.radius_xl)

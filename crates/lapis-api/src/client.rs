@@ -1,5 +1,5 @@
-//! What all requests share: who is signed in, how requests are signed, and what
-//! happens when the service no longer accepts either.
+//! What all requests share: who is signed in, what requests are made up with, and
+//! what happens when the service no longer accepts who is signed in.
 
 use std::{
     io,
@@ -11,7 +11,6 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{Account, Error, ErrorKind, Membership, Result, SessionEnd, SessionEndCause};
-use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
     sync::Mutex as AsyncMutex,
@@ -27,22 +26,18 @@ use crate::{
     crypto,
     discovery::Waiting,
     ending::Ending,
-    gate::Gate,
     known::{Catalogue, Known},
     params::Params,
     playback::Reports,
     refusal,
-    signer::{Patience, Signer, SignerConfig},
-    signing::{Board, SigningTrouble},
-    store::{self, Saved, SavedKey, Store},
-    transport::{Device, Reply, Request, Route, Transport},
+    signer::Patience,
+    signing::{Board, Search, Signing, SigningTrouble},
+    store::{self, Saved, Store},
+    transport::{Device, Reply, Request, Transport},
     version::Version,
 };
 
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
-/// The sign service names the endpoint itself.
-const KEY_REQUEST: &str = "key request";
-
 const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
 
 /// Failed checks in a row that end a sign-in.
@@ -128,8 +123,6 @@ pub struct Client {
     upkeep: Upkeep,
     pub store: Store,
     state: Mutex<State>,
-    /// Held while a sign service is looked for.
-    pub connecting: AsyncMutex<()>,
     /// Held while the sign-in is checked or refreshed: the answer to one would
     /// be about a token the other has just replaced.
     watch: AsyncMutex<Watch>,
@@ -148,7 +141,7 @@ pub struct Epoch(u64);
 pub struct State {
     /// Everything here is for this one.
     pub device: Arc<Device>,
-    pub signer: SignerConfig,
+    pub search: Search,
     /// Missing until the first request.
     pub engine: Option<Arc<Engine>>,
     pub saved: Saved,
@@ -199,7 +192,7 @@ impl State {
         }
     }
 
-    fn is_current(&self, engine: &Engine) -> bool {
+    pub fn is_current(&self, engine: &Engine) -> bool {
         let current = self.engine.as_deref();
         current.is_some_and(|current| ptr::eq(current, engine))
     }
@@ -219,26 +212,13 @@ impl State {
 pub struct Engine {
     pub device: Arc<Device>,
     pub version: Version,
-    pub signing: Result<Signing, NotSigning>,
+    /// `None` when no sign service was set up; else why and when none was found.
+    pub signing: Result<Option<Signing>, (SigningTrouble, SystemTime)>,
 }
-
-/// When and why no sign service was found; no reason if none was set up.
-pub type NotSigning = Option<(SigningTrouble, SystemTime)>;
 
 impl Engine {
     pub fn signing(&self) -> Option<&Signing> {
-        self.signing.as_ref().ok()
-    }
-}
-
-pub struct Signing {
-    pub signer: Signer,
-    gate: Mutex<Gate>,
-}
-
-impl Signing {
-    pub fn gate(&self) -> MutexGuard<'_, Gate> {
-        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+        self.signing.as_ref().ok()?.as_ref()
     }
 }
 
@@ -255,11 +235,6 @@ struct SignInVerdict {
     message: Option<Arc<str>>,
     /// One: the queue is to be emptied as well.
     follow_action: Option<i64>,
-}
-
-#[derive(Deserialize)]
-struct KeyReply {
-    data: serde_json::Value,
 }
 
 /// For what an answer is worth having without.
@@ -294,7 +269,7 @@ impl Client {
         let identity = store::identity(&config.data_dir, config.random_device, tuning.machine)?;
         let mut state = State {
             device: Arc::new(Device::new(identity, &transport)),
-            signer: config.signer,
+            search: Search::new(config.signer, &config.data_dir),
             engine: None,
             saved: store.load()?,
             epoch: Epoch(0),
@@ -330,7 +305,6 @@ impl Client {
             upkeep: config.upkeep,
             store,
             state: Mutex::new(state),
-            connecting: AsyncMutex::default(),
             watch: AsyncMutex::default(),
             listing: AsyncMutex::default(),
             login: Arc::default(),
@@ -356,88 +330,6 @@ impl Client {
             log::error!("the session cannot be saved: {error}");
         }
         result
-    }
-
-    /// What requests are made up with. The first caller finds the sign service;
-    /// the others wait for it, so that nobody sees two versions at once.
-    pub async fn start(self: &Arc<Self>) -> Arc<Engine> {
-        if let Some(engine) = &self.state().engine {
-            return engine.clone();
-        }
-        let engine = {
-            let _turn = self.connecting.lock().await;
-            if let Some(engine) = &self.state().engine {
-                return engine.clone();
-            }
-            let engine = self.connect().await;
-            if self.state().account().is_some() {
-                self.keep_signed_in(Duration::ZERO);
-            }
-            engine
-        };
-        self.tell_signing();
-        engine
-    }
-
-    /// Looks for the sign service again. Requests go on as before until it is
-    /// settled.
-    pub async fn reconnect(self: Arc<Self>) {
-        {
-            let _turn = self.connecting.lock().await;
-            self.tell_signing();
-            self.connect().await;
-        }
-        self.tell_signing();
-    }
-
-    /// The caller holds `connecting`.
-    async fn connect(self: &Arc<Self>) -> Arc<Engine> {
-        loop {
-            let (config, device) = {
-                let state = self.state();
-                (state.signer.clone(), state.device.clone())
-            };
-            let connected = Signer::connect(&config, &self.data_dir, self.tuning.signer).await;
-
-            let (engine, news) = {
-                let mut state = self.state();
-                if state.signer != config || !Arc::ptr_eq(&state.device, &device) {
-                    // It was for something else. Once more.
-                    continue;
-                }
-                let before = state.saved.version.clone();
-                let (version, signing) = match connected {
-                    Ok((signer, describe)) => {
-                        let version = Version::from(describe);
-                        let saved = &mut state.saved;
-                        saved.key.take_if(|key| key.appver != version.appver);
-                        saved.version = Some(version.clone());
-                        let key = saved.key.as_ref().map(|key| key.blob.as_str().into());
-                        let gate = Mutex::new(Gate::new(key));
-                        (version, Ok(Signing { signer, gate }))
-                    }
-                    Err(trouble) => (
-                        before.clone().unwrap_or_else(Version::builtin),
-                        Err(trouble.map(|trouble| (trouble, SystemTime::now()))),
-                    ),
-                };
-                let engine = Arc::new(Engine {
-                    device,
-                    version,
-                    signing,
-                });
-                state.engine = Some(engine.clone());
-                (engine, state.saved.version != before)
-            };
-            if news {
-                // Only a head start for the next run; `save` logs failures.
-                let _ = self.save();
-            }
-            if engine.signing.is_ok() {
-                self.renew_key(&engine, KeyRequestType::Active);
-            }
-            return engine;
-        }
     }
 
     /// Whether new requests are made up with it.
@@ -726,117 +618,5 @@ impl Client {
         let request = Request::new("/api/login/token/refresh", Params::default()).once();
         let reply = self.send(&self.start().await, &request).await?;
         reply.accept().map(drop)
-    }
-
-    /// Gets key material in the background. A failure leaves things as they
-    /// are: with an old key it goes on being used, without one requests stay
-    /// unsigned.
-    pub fn renew_key(self: &Arc<Self>, engine: &Arc<Engine>, kind: KeyRequestType) {
-        let (client, engine) = (self.clone(), engine.clone());
-        tokio::spawn(async move {
-            if let Err(error) = client.request_key(&engine, kind).await {
-                log::warn!("no new key material: {error}");
-                if let Some(signing) = engine.signing() {
-                    signing.gate().no_key();
-                }
-            }
-            client.tell_signing();
-        });
-    }
-
-    async fn request_key(
-        self: &Arc<Self>,
-        engine: &Arc<Engine>,
-        kind: KeyRequestType,
-    ) -> Result<()> {
-        let refused = |error| Error::new(ErrorKind::Server, format!("sign service: {error}"));
-        let Some(signing) = engine.signing() else {
-            return Ok(());
-        };
-        let key_blob = {
-            let mut gate = signing.gate();
-            if !gate.may_request_key(Instant::now()) {
-                return Ok(());
-            }
-            gate.key().map(str::to_owned)
-        };
-        let uid = self
-            .state()
-            .account()
-            .map(|account| account.user.id.to_string())
-            .unwrap_or_default();
-        let input = KeyRequestIn {
-            key_blob,
-            request_type: kind,
-            device_id: engine.device.identity.device_id.clone(),
-            uid,
-        };
-        let wanted: KeyRequestOut = signing
-            .signer
-            .request(Op::KeyRequest, &input)
-            .await
-            .map_err(refused)?;
-
-        let params = wanted
-            .params
-            .into_iter()
-            .fold(Params::default(), |params, (name, value)| {
-                params.with(name, value)
-            });
-        let mut request = Request::to(wanted.path.into(), KEY_REQUEST, params)
-            .with_check_token(wanted.check_token);
-        if kind == KeyRequestType::Active {
-            // It belongs to the start, before anything is signed.
-            request = request.routed(Route::Unsigned);
-        }
-        let reply = self.send(engine, &request).await?.accept()?;
-        let data = reply.read::<KeyReply>()?.data;
-        if data.get("code").and_then(serde_json::Value::as_i64) != Some(refusal::OK) {
-            return Err(Error::new(ErrorKind::Server, "no key in the answer"));
-        }
-        let opened = signing
-            .signer
-            .open_key_response(&OpenKeyResponseIn {
-                ctx: wanted.ctx,
-                data,
-            })
-            .await
-            .map_err(refused)?;
-
-        let key = opened.key_blob.as_str().into();
-        let is_current = {
-            let mut state = self.state();
-            let is_current = state.is_current(engine);
-            if is_current {
-                state.saved.key = Some(SavedKey {
-                    appver: engine.version.appver.clone(),
-                    blob: opened.key_blob,
-                });
-            }
-            is_current
-        };
-        if is_current {
-            // Only a head start for the next run; `save` logs failures.
-            let _ = self.save();
-        }
-        signing.gate().set_key(key);
-        Ok(())
-    }
-
-    /// The sign service failed for good. Its key goes too: if that was the
-    /// cause, the next run would fail the same way.
-    pub fn stop_signing(&self, engine: &Engine) {
-        if let Some(signing) = engine.signing() {
-            signing.gate().give_up();
-        }
-        let had_key = {
-            let mut state = self.state();
-            state.is_current(engine) && state.saved.key.take().is_some()
-        };
-        if had_key {
-            // `save` logs failures.
-            let _ = self.save();
-        }
-        self.tell_signing();
     }
 }

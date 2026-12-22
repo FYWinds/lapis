@@ -24,6 +24,7 @@ use lapis_ui::{
 
 use self::covers::Covers;
 use self::data::HomeData;
+pub use self::data::Past;
 use self::shelves::Shelves;
 use self::today::Today;
 use crate::navigator;

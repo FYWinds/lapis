@@ -19,6 +19,7 @@ use lapis_ui::{
 
 use super::data::HomeData;
 use super::item;
+use crate::pages::files;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -514,12 +515,7 @@ impl Below {
             .child(message);
         let columns = song_columns(page_width(window, cx).as_f32());
         let songs = item::downloaded(cx).into_iter().take(SONGS);
-        let source = Source {
-            origin: Origin::Local,
-            name: "下载".into(),
-            scene: Scene::Elsewhere,
-        };
-        let group = Group::new(songs, source);
+        let group = Group::new(songs, files::downloads_source());
         let rows: Vec<_> = (0..group.picks.len())
             .map(|at| group.row(at, window, cx))
             .collect();

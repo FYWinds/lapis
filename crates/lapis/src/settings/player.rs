@@ -18,6 +18,8 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, pick, pictures, quiet_button, segments, switch};
 use super::{Shows, art, close};
 use crate::controls;
+use crate::lyrics::family;
+use crate::playback::Turned;
 use crate::player::{self, Door};
 use crate::services::services;
 
@@ -45,7 +47,8 @@ impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let playback = services(cx).playback.clone();
         // The pictures show the cover of what plays.
-        cx.observe(&playback, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
         let fonts = cx.text_system().clone();
         let looking = cx.background_spawn(async move { fonts.all_font_names() });
         Self {
@@ -71,17 +74,6 @@ impl Content {
             }),
         }
     }
-}
-
-/// What the system calls it. `None` for the font of the interface.
-fn family(font: LyricFont) -> Option<&'static str> {
-    Some(match font {
-        LyricFont::Interface => return None,
-        LyricFont::Song => "SimSun",
-        LyricFont::Kai => "KaiTi",
-        LyricFont::FangSong => "FangSong",
-        LyricFont::DengXian => "DengXian",
-    })
 }
 
 fn font_name(font: LyricFont) -> &'static str {
