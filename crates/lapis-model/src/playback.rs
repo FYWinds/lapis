@@ -39,8 +39,11 @@ pub struct Media {
     pub size: u64,
     /// Bits per second.
     pub bitrate: u32,
-    /// Loudness correction in dB.
-    pub gain: f32,
+    /// Loudness correction in dB; missing when it was not measured.
+    pub gain: Option<f32>,
+    /// The loudest sample, 1 being full scale. Without it the sound cannot be
+    /// made louder safely.
+    pub peak: Option<f32>,
     /// Lower-case hex digest of the file; names it in the cache.
     pub md5: Option<Arc<str>>,
     /// When the address stops working, counted from the answer.
