@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use futures_lite::future::block_on;
 use lapis_model::{
     Access, AlbumId, AlbumRef, Artwork, Episode, EpisodeId, FileId, HomeContent, HomeKind,
-    HomeSection, Origin, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId,
+    HomeSection, Lyrics, Origin, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId,
     PodcastRef, Song, SongId, Track, TrackEntry,
 };
 use tempfile::TempDir;
@@ -543,6 +543,24 @@ fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
     assert_eq!(titles[&origins[1]], None);
     let others = store.profile(None).cached_episodes(vec![EpisodeId(1)]);
     assert!(get(others).is_empty());
+}
+
+#[test]
+fn the_words_of_songs_are_there_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(&dir);
+    let profile = store.profile(ME);
+    let song = SongId(1);
+    // The drive has numbers of its own for what only it knows.
+    drop(profile.cache(CacheKey::lyrics(song), Lyrics::Instrumental));
+    drop(profile.cache(CacheKey::cloud_lyrics(song), Lyrics::Missing));
+    drop((store, profile));
+
+    let profile = open(&dir).profile(ME);
+    let kept = |key| get(profile.cached(key)).map(|kept| kept.value);
+    assert_eq!(kept(CacheKey::lyrics(song)), Some(Lyrics::Instrumental));
+    assert_eq!(kept(CacheKey::cloud_lyrics(song)), Some(Lyrics::Missing));
+    assert_eq!(kept(CacheKey::lyrics(SongId(2))), None);
 }
 
 #[test]

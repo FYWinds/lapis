@@ -7,9 +7,10 @@
 use std::{marker::PhantomData, sync::Arc};
 
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
-    EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played, Playlist, PlaylistId,
-    PlaylistSummary, Podcast, PodcastCategory, PodcastId, PodcastSummary, Song, SongId, UserId,
+    Album, AlbumId, AlbumSummary, Artist, ArtistId, ArtistSummary, Artwork, ChartGroup, CloudFiles,
+    DailySong, Episode, EpisodeId, HomeKind, HomeSection, Lyrics, Page, Person, Played, Playlist,
+    PlaylistId, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
+    PodcastSummary, RankedSong, RankingSpan, Song, SongId, SongTagGroup, TagGroup, UserId,
     UserProfile,
 };
 use rusqlite::{CachedStatement, Connection, OptionalExtension, params};
@@ -60,11 +61,31 @@ keys! {
     charts() -> Vec<ChartGroup> = "charts";
     album(id: AlbumId) -> Album = "album/{id}";
     artist(id: ArtistId) -> Artist = "artist/{id}";
+    /// The picture of an artist, where nothing else of them is shown.
+    portrait(id: ArtistId) -> Artwork = "portrait/{id}";
+    /// The first page.
+    artist_songs(id: ArtistId) -> Page<Song> = "artist_songs/{id}";
+    /// The first page.
+    artist_albums(id: ArtistId) -> Page<AlbumSummary> = "artist_albums/{id}";
+    similar_artists(id: ArtistId) -> Vec<ArtistSummary> = "similar_artists/{id}";
+    similar_songs(id: SongId) -> Vec<Song> = "similar_songs/{id}";
     lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
+    /// Of a song that only the drive of the account has.
+    cloud_lyrics(song: SongId) -> Lyrics = "cloud_lyrics/{song}";
+    /// The first page.
+    cloud_files() -> CloudFiles = "cloud_files";
+
+    /// What playlists can be tagged with.
+    playlist_tags() -> Vec<TagGroup> = "playlist_tags";
+    tagged_playlists(tag: &str) -> Vec<PlaylistSummary> = "tagged_playlists/{tag}";
+    /// The tags of the songs in a playlist.
+    song_tags(id: PlaylistId) -> Vec<SongTagGroup> = "song_tags/{id}";
 
     podcast(id: PodcastId) -> Podcast = "podcast/{id}";
     /// The first page, the latest episode first.
     podcast_episodes(id: PodcastId) -> Page<Episode> = "podcast_episodes/{id}";
+    /// The first page, the earliest episode first.
+    earliest_episodes(id: PodcastId) -> Page<Episode> = "earliest_episodes/{id}";
     /// The first page.
     podcast_updates() -> Page<Episode> = "podcast_updates";
     podcast_categories() -> Vec<PodcastCategory> = "podcast_categories";
@@ -86,6 +107,8 @@ keys! {
 
     user(id: UserId) -> UserProfile = "user/{id}";
     user_playlists(id: UserId) -> Vec<PlaylistSummary> = "user_playlists/{id}";
+    /// Whom they follow.
+    user_follows(id: UserId) -> Vec<Person> = "user_follows/{id}";
     /// When the service last said who is signed in.
     account_seen() -> () = "account_seen";
 }
@@ -105,6 +128,27 @@ impl CacheKey<Option<HomeSection>> {
             HomeKind::EpisodePicks => "episode_picks",
         };
         Self::new(format!("home/{kind}"))
+    }
+}
+
+impl CacheKey<Vec<RankedSong>> {
+    pub fn listening_ranking(id: UserId, span: RankingSpan) -> Self {
+        // These names are in files.
+        let span = match span {
+            RankingSpan::Week => "week",
+            RankingSpan::AllTime => "all_time",
+        };
+        Self::new(format!("listening_ranking/{id}/{span}"))
+    }
+}
+
+impl CacheKey<Page<PodcastSummary>> {
+    /// The first page of a category, or of a part of it.
+    pub fn podcasts_in(category: &PodcastCategoryId, part: Option<&PodcastCategoryId>) -> Self {
+        Self::new(match part {
+            Some(part) => format!("podcasts_in/{category}/{part}"),
+            None => format!("podcasts_in/{category}"),
+        })
     }
 }
 
