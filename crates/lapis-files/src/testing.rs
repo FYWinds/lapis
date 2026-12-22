@@ -475,6 +475,8 @@ impl Catalog for Service {
                 company: None,
                 songs: Vec::new(),
                 stats: None,
+                unreleased: 0,
+                bought: None,
             })
         })
     }
