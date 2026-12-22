@@ -11,6 +11,7 @@ use windows::{
     core::Result,
 };
 
+/// Of a square of pixels, for as long as it is kept.
 pub struct Icon(HICON);
 
 impl Icon {

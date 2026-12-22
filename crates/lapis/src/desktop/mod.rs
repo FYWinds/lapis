@@ -51,6 +51,7 @@ struct Desktop {
     /// The taskbar and the media controls are extras: lapis runs without.
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
+    _icons: Option<[Icon; 2]>,
     /// From when the engine runs.
     running: Option<Running>,
 }
@@ -123,12 +124,22 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     };
     let events = async_channel::unbounded();
     let buttons = buttons(&Shown::default(), cx);
+    let icons = [16., 32.].map(|side| (side * window.scale_factor()) as i32);
+    let icons = icons.map(|side| Icon::new(side, &mark(side, cx)));
+    let icons = match icons {
+        [Ok(small), Ok(large)] => Some([small, large]),
+        _ => None,
+    };
+    if let Some([small, large]) = &icons {
+        handle.set_icon(small, large);
+    }
     let taskbar = Taskbar::new(handle.hwnd(), buttons, events.0.clone());
     cx.set_global(Desktop {
         main: window.window_handle(),
         handle,
         taskbar: taskbar.map_err(unavailable("the taskbar")).ok(),
         events,
+        _icons: icons,
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {

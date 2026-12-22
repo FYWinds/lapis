@@ -102,7 +102,7 @@ pub fn open(cx: &mut App) {
     };
     let menu = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);
-        let menu = cx.new(|cx| TrayMenu::new(takes_focus, window, cx));
+        let menu = cx.new(|cx| TrayMenu::new(window, cx));
         cx.new(|cx| Root::new(menu, window, cx))
     });
     cx.spawn(async move |cx| {
@@ -150,7 +150,7 @@ struct TrayMenu {
 }
 
 impl TrayMenu {
-    fn new(takes_focus: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (playback, library, thumbs, settings, artwork) = {
             let services = services(cx);
             (
@@ -192,13 +192,11 @@ impl TrayMenu {
                 }
             }),
         ];
-        if takes_focus {
-            watching.push(cx.observe_window_activation(window, |_, window, cx| {
-                if !window.is_window_active() {
-                    close(window, cx);
-                }
-            }));
-        }
+        watching.push(cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                close(window, cx);
+            }
+        }));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
@@ -574,7 +572,10 @@ impl Render for TrayMenu {
             .flex()
             .flex_col()
             // What is behind the window shows through, blurred by the system.
-            .bg(theme.window.opacity(0.86))
+            // What is behind shows more through a light one.
+            .bg(theme
+                .window
+                .opacity(if theme.is_dark() { 0.86 } else { 0.94 }))
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
