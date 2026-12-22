@@ -14,7 +14,7 @@ use gpui::{
     IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, div, point, prelude::*,
     px, with_effect,
 };
-use lapis_model::{Phase, PlayState, Reactions, Track};
+use lapis_model::{Phase, PlayState};
 use lapis_store::settings::PageStyle;
 use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, motion};
 
@@ -26,7 +26,9 @@ use self::{
 };
 use crate::{
     artwork,
+    comments::{self, CommentsPane},
     controls::Controls,
+    episode_view::{self, EpisodeView},
     lyrics::{CurrentLyrics, FocusPoint, Island, LyricsView},
     navigator,
     now::{self, Now},
@@ -94,8 +96,10 @@ pub struct PlayerPage {
     lyrics: Entity<LyricsView>,
     island: Entity<Island>,
     queue: Entity<QueuePane>,
-    reactions: Option<(Track, Reactions)>,
-    asking: gpui::Task<()>,
+    /// In the place of the lyrics while an episode plays.
+    about: Entity<EpisodeView>,
+    /// From when they were first looked at.
+    comments: Option<Entity<CommentsPane>>,
     /// The size of the window the lyrics were laid out in.
     laid_out: Option<(Geometry, PageStyle)>,
     /// How many pages the shell had turned when this one opened.
@@ -194,7 +198,6 @@ impl PlayerPage {
                 if playback.read(cx).track().is_none() && this.is_open() {
                     this.close(cx);
                 }
-                this.ask(cx);
             }),
             cx.observe(&words, |_, _, cx| cx.notify()),
             cx.observe(&settings, |this, settings, cx| {
@@ -235,8 +238,11 @@ impl PlayerPage {
             left_sheet: None,
             grounds,
             stages,
-            reactions: None,
-            asking: gpui::Task::ready(()),
+            about: cx.new(|cx| {
+                let metrics = geometry.lyrics(style).metrics;
+                EpisodeView::new(episode_view::Surface::Full, metrics, cx)
+            }),
+            comments: None,
             laid_out: None,
             turns: navigator::installed(cx).map_or(0, |it| it.read(cx).turns()),
             _watching: watching
@@ -265,7 +271,6 @@ impl PlayerPage {
         }
         self.way.go(1.);
         self.turns = navigator::installed(cx).map_or(0, |it| it.read(cx).turns());
-        self.ask(cx);
         self.set_flying(true, cx);
         cx.notify();
     }
@@ -368,38 +373,6 @@ impl PlayerPage {
         }
     }
 
-    /// Finds out how much was written about the track.
-    fn ask(&mut self, cx: &mut Context<Self>) {
-        if self.way.target() == 0. {
-            return;
-        }
-        let track = match self.playback.read(cx).track() {
-            Some(Track::File(_)) => Now::get(cx).and_then(|now| now.song).map(Track::Song),
-            track => track,
-        };
-        let Some(track) = track.filter(|&track| {
-            let known = self.reactions.as_ref().map(|(of, _)| *of);
-            known != Some(track)
-        }) else {
-            return;
-        };
-        let nothing = Reactions {
-            comment_count: 0,
-            like_count: 0,
-            liked: false,
-        };
-        self.reactions = Some((track, nothing));
-        let answer = services(cx).backend().reactions(track);
-        self.asking = cx.spawn(async move |this, cx| {
-            if let Ok(reactions) = answer.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.reactions = Some((track, reactions));
-                    cx.notify();
-                });
-            }
-        });
-    }
-
     /// Where the cover is in a style.
     fn cover_place(&self, style: PageStyle, geometry: &Geometry, bare: bool, cx: &App) -> Rect {
         let sounds = self.playback.read(cx).snapshot().state == PlayState::Playing;
@@ -487,18 +460,46 @@ impl PlayerPage {
     }
 
     /// The queue or the comments, over the right side of the page.
-    fn sheet(&mut self, geometry: &Geometry, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn sheet(
+        &mut self,
+        geometry: &Geometry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let done = self.sheet.value();
         if done <= 0. {
             return None;
         }
         let at = geometry.sheet(self.style);
+        if self.in_sheet == Sheet::Comments {
+            let pane = match &self.comments {
+                Some(pane) => pane.clone(),
+                None => {
+                    // What was begun to be written in the panel goes on here.
+                    let comments = (self.panel).update(cx, |panel, cx| panel.comments(window, cx));
+                    let this = cx.weak_entity();
+                    let pane = cx.new(|cx| {
+                        CommentsPane::new(comments, comments::Surface::Sheet, cx).on_close(
+                            move |_, cx| {
+                                let _ = this.update(cx, Self::close_sheet);
+                            },
+                        )
+                    });
+                    self.comments.insert(pane).clone()
+                }
+            };
+            pane.update(cx, |pane, _| pane.set_width(px(at.width)));
+        }
+        let comments = self.comments.clone();
         let away = (1. - done) * (at.width + 32.);
         let theme = cx.theme();
         let pane = |sheet: Sheet, opacity: f32, left: f32| {
             let content: AnyElement = match sheet {
                 Sheet::Queue => self.queue.clone().into_any_element(),
-                Sheet::Comments => div().into_any_element(),
+                Sheet::Comments => div()
+                    .size_full()
+                    .children(comments.clone())
+                    .into_any_element(),
             };
             div()
                 .absolute()
@@ -671,6 +672,7 @@ impl Render for PlayerPage {
                 lyrics.set_metrics(stand.metrics);
                 lyrics.prepare(area.bounds(), window, cx);
             });
+            (self.about).update(cx, |about, cx| about.set_metrics(stand.metrics, cx));
             self.laid_out = Some((geometry, style));
         }
 
@@ -727,12 +729,7 @@ impl Render for PlayerPage {
         }
 
         // What the parts are told.
-        let comments = (self.reactions.as_ref())
-            .filter(|(of, _)| {
-                let track = self.playback.read(cx).track();
-                matches!(track, Some(Track::File(_))) || Some(*of) == track
-            })
-            .map(|(_, reactions)| reactions.comment_count);
+        let comments = self.panel.read(cx).comment_count(cx);
         let sheet = (self.sheet.target() == 1.).then_some(self.in_sheet);
         let mut changed = [false; 3];
         for (at, stage) in self.stages.iter().enumerate() {
@@ -821,7 +818,12 @@ impl Render for PlayerPage {
         };
         let lyrics = (words_seen > 0.).then(|| {
             let bounds = area.bounds();
-            let view = div().size_full().child(self.lyrics.clone());
+            let is_episode = Now::get(cx).is_some_and(|now| now.is_episode());
+            let view = div().size_full().child(if is_episode {
+                AnyView::from(self.about.clone())
+            } else {
+                self.lyrics.clone().into()
+            });
             let to = self.lyrics.read(cx).focus_point();
             let eye = to.at - bounds.origin;
             let effect = Effect::new().origin(eye.x, eye.y);
@@ -876,7 +878,7 @@ impl Render for PlayerPage {
             .w_full()
             .h(px(STRIP))
             .child(self.strip(cx));
-        let sheet = self.sheet(&geometry, cx);
+        let sheet = self.sheet(&geometry, window, cx);
 
         let content = div()
             .size_full()

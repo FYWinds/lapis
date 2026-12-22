@@ -118,6 +118,7 @@ icons! {
     Repeat => "repeat",
     RepeatOne => "repeat-1",
     Rewind => "rewind",
+    RotateCcw => "rotate-ccw",
     RotateCw => "rotate-cw",
     Search => "search",
     Settings => "settings",

@@ -42,7 +42,108 @@ pub(crate) fn tipped<E: StatefulInteractiveElement + IntoElement + FluentBuilder
 
 enum Face {
     Icon(IconName, Pixels),
+    /// Some seconds back or on: an arrow around their number.
+    Leap(bool, Pixels),
     Text(SharedString),
+}
+
+/// How long the arrow of a leap turns, how far, and how large its number is.
+const TURN: Duration = Duration::from_millis(360);
+const TURNED: f32 = 40. / 360.;
+const SECONDS: f32 = 8.;
+
+/// When a button that leaps was last pressed.
+#[derive(Clone)]
+pub struct Leap(Rc<Cell<Option<Instant>>>);
+
+impl Leap {
+    /// That of the button with this id. Only while drawing.
+    pub fn of(id: &ElementId, window: &mut Window, cx: &mut App) -> Self {
+        let pressed = window.use_keyed_state((id.clone(), "leap"), cx, |_, _| Self(Rc::default()));
+        pressed.read(cx).clone()
+    }
+
+    /// The arrow turns now.
+    pub fn press(&self, window: &mut Window) {
+        self.0.set(Some(Instant::now()));
+        window.refresh();
+    }
+}
+
+/// Fifteen seconds back, or on: an arrow around the number, which turns a
+/// little when its button is pressed.
+#[derive(IntoElement)]
+pub struct LeapIcon {
+    back: bool,
+    leap: Leap,
+    size: Pixels,
+    color: Hsla,
+    hovered: Option<(SharedString, Hsla)>,
+}
+
+impl LeapIcon {
+    pub fn new(back: bool, leap: &Leap, size: Pixels, color: Hsla) -> Self {
+        Self {
+            back,
+            leap: leap.clone(),
+            size,
+            color,
+            hovered: None,
+        }
+    }
+
+    /// Another colour while the pointer is over this group.
+    pub fn hovered(mut self, group: SharedString, color: Hsla) -> Self {
+        self.hovered = Some((group, color));
+        self
+    }
+}
+
+impl RenderOnce for LeapIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let turn = self.leap.0.get().map_or(0., |since| {
+            let done = motion::since(since, TURN, motion::EMPHASIZED_OUT, window, cx);
+            TURNED * (1. - (2. * done - 1.).abs())
+        });
+        let (icon, turn) = if self.back {
+            (IconName::RotateCcw, -turn)
+        } else {
+            (IconName::RotateCw, turn)
+        };
+        let hovered = self.hovered;
+        let arrow = svg()
+            .path(icon.path())
+            .size(self.size)
+            .text_color(self.color)
+            .when(turn != 0., |arrow| {
+                let angle = gpui::radians(turn * std::f32::consts::TAU);
+                arrow.with_transformation(Transformation::rotate(angle))
+            });
+        let number = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(SECONDS))
+            .line_height(px(SECONDS))
+            .font_weight(gpui::FontWeight::BOLD)
+            .text_color(self.color)
+            .child("15");
+        let (arrow, number) = match hovered {
+            Some((group, color)) => (
+                arrow.group_hover(group.clone(), move |style| style.text_color(color)),
+                number.group_hover(group, move |style| style.text_color(color)),
+            ),
+            None => (arrow, number),
+        };
+        div()
+            .relative()
+            .flex_none()
+            .size(self.size)
+            .child(arrow)
+            .child(number)
+    }
 }
 
 /// A round button on the player bar. Its icon becomes clearer under the
@@ -74,6 +175,13 @@ impl BarButton {
         Self::with_face(id, Face::Text(text.into()))
     }
 
+    /// Fifteen seconds back, or on. The arrow turns a little when it is
+    /// pressed.
+    #[track_caller]
+    pub fn leap(id: impl Into<ElementId>, back: bool) -> Self {
+        Self::with_face(id, Face::Leap(back, px(21.)))
+    }
+
     #[track_caller]
     fn with_face(id: impl Into<ElementId>, face: Face) -> Self {
         Self {
@@ -103,7 +211,7 @@ impl BarButton {
     }
 
     pub fn icon_size(mut self, size: Pixels) -> Self {
-        if let Face::Icon(_, own) = &mut self.face {
+        if let Face::Icon(_, own) | Face::Leap(_, own) = &mut self.face {
             *own = size;
         }
         self
@@ -154,6 +262,10 @@ impl MenuTrigger for BarButton {
 
 impl RenderOnce for BarButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let leap = match self.face {
+            Face::Leap(..) => Some(Leap::of(&self.id, window, cx)),
+            _ => None,
+        };
         let focus = focus::focus_of(&self.id, window, cx);
         let ring = focus::focus_ring(&focus, self.size / 2., window, cx);
         let theme = cx.theme();
@@ -176,6 +288,16 @@ impl RenderOnce for BarButton {
                     icon.group_hover(group.clone(), move |style| style.text_color(clear))
                 })
                 .into_any_element(),
+            Face::Leap(back, size) => {
+                let leap = Leap::of(&self.id, window, cx);
+                let icon = LeapIcon::new(back, &leap, size, color);
+                if live {
+                    icon.hovered(group.clone(), clear)
+                } else {
+                    icon
+                }
+                .into_any_element()
+            }
             Face::Text(text) => div()
                 .text_size(theme.text_small)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -218,6 +340,9 @@ impl RenderOnce for BarButton {
             .when(live && (act.is_some() || on_click.is_some()), |button| {
                 let at = bounds.clone();
                 button.on_click(move |event, window, cx| {
+                    if let Some(leap) = &leap {
+                        leap.press(window);
+                    }
                     if let Some(on_click) = &on_click {
                         on_click(event, window, cx);
                     }

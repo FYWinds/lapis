@@ -16,8 +16,8 @@ use gpui::{
 };
 use gpui_base::transition;
 
-use crate::seek_bar::{Dragged, Progress};
-use crate::{ActiveTheme, floating, format, motion};
+use crate::seek_bar::{Dragged, Naming, Progress, time_tip};
+use crate::{ActiveTheme, floating, motion};
 
 /// The shader draws this far beyond the bar, for the glow.
 const MARGIN: f32 = 12.;
@@ -223,6 +223,7 @@ pub struct ProgressRim {
     dragged: Dragged,
     corner: Pixels,
     opacity: f32,
+    naming: Option<Naming>,
     on_seek: SeekHandler,
 }
 
@@ -241,12 +242,18 @@ impl ProgressRim {
             dragged,
             corner,
             opacity: 1.,
+            naming: None,
             on_seek: Rc::new(on_seek),
         }
     }
 
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
+        self
+    }
+
+    pub fn naming(mut self, naming: Option<Naming>) -> Self {
+        self.naming = naming;
         self
     }
 }
@@ -287,6 +294,7 @@ impl RenderOnce for ProgressRim {
             progress: self.progress,
             dragged: self.dragged,
             opacity: self.opacity,
+            naming: self.naming,
             corner: self.corner.as_f32(),
             hot,
             light,
@@ -303,6 +311,7 @@ struct RimElement {
     progress: Progress,
     dragged: Dragged,
     opacity: f32,
+    naming: Option<Naming>,
     corner: f32,
     hot: f32,
     light: [f32; 4],
@@ -452,17 +461,18 @@ impl Element for RimElement {
         }
 
         let areas: Rc<[Hitbox]> = areas.drain(..).collect();
-        let (state, dragged, view, id, length) = (
+        let (state, dragged, view, id, length, naming) = (
             self.pointer.clone(),
             self.dragged.clone(),
             self.view,
             self.id.clone(),
             self.progress.length,
+            self.naming.clone(),
         );
         let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
-            let text = format::clock(length.mul_f32(fraction));
+            let text = time_tip(length.mul_f32(fraction), naming.as_ref());
             let at = rim.point(fraction) - point(px(0.), px(4.));
-            floating::point_tip(&id, at, text.into(), window, cx);
+            floating::point_tip(&id, at, text, window, cx);
         });
         {
             let (state, dragged) = (state.clone(), dragged.clone());

@@ -1,0 +1,92 @@
+//! What is said about a song beside its name, wherever songs are listed.
+
+use gpui::SharedString;
+use lapis_model::{ArtistRef, Block, Playability, Quality, Song, Tag};
+use lapis_ui::{Badge, BadgeTone, LinkText};
+
+use crate::route::Route;
+use crate::{navigator, words};
+
+/// The artists, each with the way to their page. Names of files on this machine
+/// lead nowhere.
+pub fn artists(artists: &[ArtistRef]) -> LinkText {
+    artists
+        .iter()
+        .fold(LinkText::new("artists"), |line, artist| {
+            let line = if line.is_empty() {
+                line
+            } else {
+                line.text(" / ")
+            };
+            let (id, name) = (artist.id, artist.name.clone());
+            if id.0 == 0 {
+                line.text(name)
+            } else {
+                line.link(name, move |_, cx| navigator::go(Route::Artist(id), cx))
+            }
+        })
+}
+
+/// The same in plain words.
+pub fn names(artists: &[ArtistRef]) -> String {
+    let names: Vec<&str> = artists.iter().map(|artist| &*artist.name).collect();
+    names.join(" / ")
+}
+
+/// What keeps a song from playing, in a word.
+fn block(why: Block) -> &'static str {
+    match why {
+        Block::NoCopyright => "无版权",
+        Block::Region => "地区限制",
+        Block::Payment => "要购买",
+        Block::DownloadOnly => "仅限下载",
+        Block::Unreleased => "专辑未发行",
+        Block::Unsupported | Block::Unknown => "不能播放",
+    }
+}
+
+/// What stops a song from playing first, then what it costs, then its quality,
+/// each with a word about it.
+pub fn marks(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+    marks_without_quality(song).chain(quality(song))
+}
+
+fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
+    let name = match song.access.best {
+        Some(Quality::Lossless) => "无损",
+        Some(Quality::HiRes) => "Hi-Res",
+        _ => return None,
+    };
+    let mark = Badge::new(name).tone(BadgeTone::Line);
+    Some((mark, Some(format!("最高音质：{name}").into())))
+}
+
+/// The same for rows with little room.
+pub fn marks_without_quality(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+    let access = &song.access;
+    let blocked = match access.play {
+        // The mark of the price says that already.
+        Playability::Blocked(Block::Payment) if access.tag == Some(Tag::Paid) => None,
+        Playability::Blocked(why) => {
+            let mark = Badge::new(block(why)).tone(BadgeTone::Neutral);
+            Some((mark, Some(words::blocked(why).into())))
+        }
+        Playability::Playable => None,
+    };
+    let is_blocked = access.play != Playability::Playable;
+    let tag = access.tag.and_then(|tag| {
+        let (name, tone, tip) = match tag {
+            Tag::Paid => ("专辑付费", BadgeTone::Accent, "买了这张专辑才能听完整的歌"),
+            _ if is_blocked => return None,
+            Tag::Vip => ("VIP", BadgeTone::Accent, "会员歌曲"),
+            Tag::Trial => ("试听", BadgeTone::Line, "不是会员时只能听一段"),
+            Tag::LimitedFree => ("限免", BadgeTone::Line, "现在免费，过些时候就要会员"),
+        };
+        Some((Badge::new(name).tone(tone), Some(tip.into())))
+    });
+    let line = |name: &'static str| Badge::new(name).tone(BadgeTone::Line);
+    let exclusive = access
+        .exclusive
+        .then(|| (line("独家"), Some("只有网易云音乐有".into())));
+    [blocked, tag, exclusive].into_iter().flatten()
+}

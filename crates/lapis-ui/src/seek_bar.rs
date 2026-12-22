@@ -10,7 +10,7 @@ use gpui::{
     App, Bounds, Corners, CursorStyle, CustomShader, DispatchPhase, Element, ElementId, EntityId,
     GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, Rgba,
-    ShaderUniforms, Style, Window, point, px, relative, size,
+    ShaderUniforms, SharedString, Style, Window, point, px, relative, size,
 };
 use gpui_base::transition;
 
@@ -101,6 +101,16 @@ impl Progress {
 /// Where it is dragged to, from 0 to 1, by whatever shows the same progress.
 pub(crate) type Dragged = Rc<Cell<Option<f32>>>;
 
+/// What a moment of the track is called, for the tip that says its time.
+pub(crate) type Naming = Rc<dyn Fn(Duration) -> Option<SharedString>>;
+
+pub(crate) fn time_tip(at: Duration, naming: Option<&Naming>) -> SharedString {
+    match naming.and_then(|naming| naming(at)) {
+        Some(name) => format!("{}  {name}", format::clock(at)).into(),
+        None => format::clock(at).into(),
+    }
+}
+
 /// A bar that moves on by itself while the track plays, and seeks once it is
 /// let go.
 #[derive(IntoElement)]
@@ -109,6 +119,7 @@ pub struct SeekBar {
     progress: Progress,
     dragged: Option<Dragged>,
     ink: Option<Hsla>,
+    naming: Option<Naming>,
     on_seek: SeekHandler,
 }
 
@@ -123,6 +134,7 @@ impl SeekBar {
             progress,
             dragged: None,
             ink: None,
+            naming: None,
             on_seek: Rc::new(on_seek),
         }
     }
@@ -136,6 +148,12 @@ impl SeekBar {
 
     pub(crate) fn dragged(mut self, dragged: Dragged) -> Self {
         self.dragged = Some(dragged);
+        self
+    }
+
+    /// What a moment is called, for the tip that says its time.
+    pub fn naming(mut self, naming: impl Fn(Duration) -> Option<SharedString> + 'static) -> Self {
+        self.naming = Some(Rc::new(naming));
         self
     }
 }
@@ -164,6 +182,7 @@ impl RenderOnce for SeekBar {
             hot,
             near,
             dragged,
+            naming: self.naming,
             view: window.current_view(),
             on_seek: self.on_seek,
         }
@@ -177,6 +196,7 @@ struct SeekElement {
     hot: f32,
     near: Rc<Cell<bool>>,
     dragged: Dragged,
+    naming: Option<Naming>,
     view: EntityId,
     on_seek: SeekHandler,
 }
@@ -265,13 +285,14 @@ impl Element for SeekElement {
             ((position.x - bounds.left()).as_f32() / width.max(1.)).clamp(0., 1.)
         };
         let (id, length) = (self.id.clone(), self.progress.length);
+        let naming = self.naming.clone();
         let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
             let at = point(
                 bounds.left() + bounds.size.width * fraction,
                 bounds.top() + px(2.),
             );
-            let text = format::clock(length.mul_f32(fraction));
-            floating::point_tip(&id, at, text.into(), window, cx);
+            let text = time_tip(length.mul_f32(fraction), naming.as_ref());
+            floating::point_tip(&id, at, text, window, cx);
         });
         let (near, dragged, view) = (self.near.clone(), self.dragged.clone(), self.view);
         {

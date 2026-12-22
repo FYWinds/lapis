@@ -12,6 +12,7 @@ use gpui::{
 use gpui_base::Easing;
 use lapis_experiments::registry::TrackRowDensity;
 
+use crate::measure::text_width;
 use crate::rows::{Rows, StickyHead};
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
@@ -30,6 +31,10 @@ const HEAD_GAP: f32 = 2.;
 const GROUP: &str = "track-row";
 /// How long the heart jumps after it was pressed.
 const POP: Duration = Duration::from_millis(320);
+/// A name keeps room for six characters, whatever else is on its line; the
+/// artists after it are not worth less than this.
+const LEAST_TITLE: f32 = 90.;
+const LEAST_BY: f32 = 48.;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
@@ -902,7 +907,7 @@ impl TrackRow {
 
     fn cell(
         &mut self,
-        column: TrackColumn,
+        (column, width): (TrackColumn, f32),
         columns: &TrackColumns,
         window: &mut Window,
         cx: &App,
@@ -934,7 +939,7 @@ impl TrackRow {
         match column {
             TrackColumn::Index => self.position(cx),
             TrackColumn::Cover => self.picture(columns, cx),
-            TrackColumn::Title => self.name(columns, cx),
+            TrackColumn::Title => self.name(columns, width, window, cx),
             TrackColumn::Artists => text(self.artists.clone()),
             TrackColumn::Album => text(self.album.clone()),
             TrackColumn::Plays => quiet(self.plays.clone()),
@@ -1126,17 +1131,49 @@ impl TrackRow {
     }
 
     /// The title and what stands under it or after it, and the row's buttons.
-    fn name(&mut self, columns: &TrackColumns, cx: &App) -> AnyElement {
+    fn name(
+        &mut self,
+        columns: &TrackColumns,
+        width: f32,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.theme();
         let missing = self.content == Content::Missing;
+        let one_line = columns.dense || columns.has(TrackColumn::Artists);
+        let is_alone = columns.has(TrackColumn::Artists);
+        let natural = text_width(
+            self.title.clone(),
+            theme.text_body,
+            FontWeight::MEDIUM,
+            window,
+            cx,
+        );
+        let natural = natural.as_f32();
+        let least = natural.min(LEAST_TITLE).ceil();
+        let buttons = self.buttons_out(width - least, cx);
+        let room = width - buttons.map_or(0., |all| self.buttons_width(all));
+        // What the name shares its line with goes first, the marks before the
+        // artists.
+        let by = self.artists.width(theme.text_small, window, cx).as_f32();
+        let by = if is_alone { 0. } else { by.min(LEAST_BY) };
+        let marks: f32 = (self.marks.iter())
+            .map(|(mark, _)| mark.width(window, cx) + 6.)
+            .sum();
+        let marks = marks + if self.cloud { 19. } else { 0. };
+        let taken = if one_line { natural + 6. } else { 0. };
+        if taken + marks + by > room {
+            self.marks.clear();
+            self.cloud = false;
+        }
+        let artists_fit = is_alone || !one_line || room - least - 6. >= LEAST_BY.min(by.max(1.));
         let ink = match self.playing {
             _ if self.greyed => theme.text_tertiary,
             Some(_) => theme.accent,
             None => theme.text,
         };
-        let one_line = columns.dense || columns.has(TrackColumn::Artists);
         let title = div()
-            .min_w_0()
+            .min_w(px(least))
             .truncate()
             .text_color(ink)
             .when(!missing, |title| title.font_weight(FontWeight::MEDIUM))
@@ -1168,6 +1205,7 @@ impl TrackRow {
             cell.child(
                 div()
                     .min_w_0()
+                    .flex_shrink(100.)
                     .text_size(theme.text_small)
                     .text_color(if self.greyed {
                         theme.text_tertiary
@@ -1183,7 +1221,7 @@ impl TrackRow {
             first
         } else if one_line {
             let first = first.children(marks).children(cloud);
-            if columns.has(TrackColumn::Artists) {
+            if is_alone || !artists_fit {
                 first
             } else {
                 artists(first)
@@ -1203,19 +1241,34 @@ impl TrackRow {
             .flex()
             .items_center()
             .child(text.flex_1())
-            .children(self.buttons(cx))
+            .children(self.buttons(buttons, cx))
             .into_any_element()
+    }
+
+    /// Whether the buttons are out, and if so whether all of them: with too
+    /// little room only the one for the menu is, which has the others in it.
+    fn buttons_out(&self, room: f32, cx: &App) -> Option<bool> {
+        let open = floating::is_open(&self.menu_id("more"), cx);
+        let some = !self.acts.is_empty() || self.menu.is_some();
+        ((self.pointed || open) && some)
+            .then(|| self.menu.is_none() || self.buttons_width(true) <= room)
+    }
+
+    fn buttons_width(&self, all: bool) -> f32 {
+        let acts = if all { self.acts.len() } else { 0 };
+        8. + 28. * (acts + usize::from(self.menu.is_some())) as f32
     }
 
     /// The buttons after the title. They are out only under the pointer, or
     /// while the menu of the row is open; without that they take no room from
     /// the title either.
-    fn buttons(&mut self, cx: &App) -> Option<AnyElement> {
+    fn buttons(&mut self, all: Option<bool>, cx: &App) -> Option<AnyElement> {
+        let all = all?;
         let id = self.menu_id("more");
         let open = floating::is_open(&id, cx);
-        let acts = std::mem::take(&mut self.acts);
-        if !(self.pointed || open) || (acts.is_empty() && self.menu.is_none()) {
-            return None;
+        let mut acts = std::mem::take(&mut self.acts);
+        if !all {
+            acts.clear();
         }
         let button =
             |name: &'static str, icon| IconButton::new(name, icon).size(px(28.)).icon_size(px(15.));
@@ -1284,7 +1337,7 @@ impl RenderOnce for TrackRow {
                     .items_center()
                     .when(column.is_end_aligned(), |cell| cell.justify_end())
                     .when(column.is_centred(), |cell| cell.justify_center())
-                    .child(self.cell(column, &columns, window, cx))
+                    .child(self.cell((column, width), &columns, window, cx))
             })
             .collect();
 

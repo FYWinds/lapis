@@ -203,6 +203,11 @@ impl Render for NowBar {
             .volume(controls.volume(&fit, cx))
             .on_play_pause(|_, cx| services(cx).playback.read(cx).toggle(cx))
             .on_seek(|to, _, cx| seek(to, cx));
+        let chapters = services(cx).playback.read(cx).chapters().cloned();
+        let bar = match chapters {
+            Some(chapters) => bar.naming(move |at| chapters.name_at(at)),
+            None => bar,
+        };
         let panel = self.panel.clone();
         bar.tool(if is_episode {
             controls::sleep_button(&fit, cx).into_any_element()

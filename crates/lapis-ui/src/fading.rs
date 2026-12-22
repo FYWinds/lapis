@@ -2,8 +2,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Effect, IntoElement, LinearMask, MaskStop, Pixels, RenderOnce, Window,
-    canvas, div, point, prelude::*, px, with_effect,
+    AnyElement, App, Bounds, Effect, IntoElement, LinearMask, Pixels, RenderOnce, Window, canvas,
+    div, mask_stop, point, prelude::*, px, with_effect,
 };
 
 /// Fades what it holds out towards its lower end, instead of cutting it off
@@ -11,6 +11,8 @@ use gpui::{
 #[derive(IntoElement)]
 pub struct FadingEnd {
     length: Pixels,
+    /// Where it begins to show at the upper end, and where it is all there.
+    start: Option<(Pixels, Pixels)>,
     child: AnyElement,
 }
 
@@ -18,8 +20,16 @@ impl FadingEnd {
     pub fn new(length: Pixels, child: impl IntoElement) -> Self {
         Self {
             length,
+            start: None,
             child: child.into_any_element(),
         }
+    }
+
+    /// Fades its upper end as well, over `length` below what covers `covered`
+    /// of it.
+    pub fn start(mut self, covered: Pixels, length: Pixels) -> Self {
+        self.start = Some((covered, covered + length));
+        self
     }
 }
 
@@ -44,20 +54,23 @@ impl RenderOnce for FadingEnd {
             .inset_0(),
         );
         let end = height.get();
-        let mask = LinearMask::new(
-            point(px(0.), end - self.length),
-            point(px(0.), end),
-            &[
-                MaskStop {
-                    offset: 0.,
-                    alpha: 1.,
-                },
-                MaskStop {
-                    offset: 1.,
-                    alpha: 0.,
-                },
-            ],
-        );
+        let from = point(px(0.), px(0.));
+        let to = point(px(0.), end);
+        let at = |y: Pixels| (y / end.max(px(1.))).clamp(0., 1.);
+        let fades = at(end - self.length);
+        let mask = match self.start {
+            None => LinearMask::new(from, to, &[mask_stop(fades, 1.), mask_stop(1., 0.)]),
+            Some((covered, shown)) => LinearMask::new(
+                from,
+                to,
+                &[
+                    mask_stop(at(covered), 0.),
+                    mask_stop(at(shown).min(fades), 1.),
+                    mask_stop(fades, 1.),
+                    mask_stop(1., 0.),
+                ],
+            ),
+        };
         with_effect(content, Effect::new().mask(mask))
     }
 }

@@ -466,7 +466,7 @@ pub fn episode(id: EpisodeId) -> Episode {
     ];
     let dice = mix(id.0);
     let podcast = id.0 / 40;
-    Episode {
+    super::episodes::describe(Episode {
         id,
         title: TITLES[id.0 as usize % TITLES.len()].into(),
         artwork: picture(2_000 + podcast),
@@ -482,7 +482,7 @@ pub fn episode(id: EpisodeId) -> Episode {
         duration: Duration::from_secs(1_500 + dice % 2_400),
         description: None,
         songs: Vec::new(),
-    }
+    })
 }
 
 pub fn reactions(track: Track) -> Reactions {

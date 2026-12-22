@@ -300,10 +300,14 @@ impl Stage {
     }
 
     fn seek(&self, now: &Now, cx: &App) -> SeekBar {
-        SeekBar::new("page-seek", now.progress(cx), |to, _, cx| {
+        let bar = SeekBar::new("page-seek", now.progress(cx), |to, _, cx| {
             now_bar::seek(to, cx);
         })
-        .ink(cx.theme().text)
+        .ink(cx.theme().text);
+        match self.playback.read(cx).chapters().cloned() {
+            Some(chapters) => bar.naming(move |at| chapters.name_at(at)),
+            None => bar,
+        }
     }
 
     /// How far it is, and how long the whole is.

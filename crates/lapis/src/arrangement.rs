@@ -3,7 +3,7 @@
 use gpui::{App, Context, Entity, SharedString, Task};
 use lapis_model::{PlaylistId, UserId};
 use lapis_store::{Layout, Pin, SidebarSection};
-use lapis_ui::{IconName, Toast, toast};
+use lapis_ui::{IconName, MenuItem, Toast, toast};
 
 use crate::services::services;
 
@@ -78,6 +78,18 @@ impl Arrangement {
             cx,
         );
     }
+}
+
+/// The item of a menu that does it. `name` is what it is called there.
+pub fn pin_item(what: Pin, name: SharedString, cx: &App) -> MenuItem {
+    let is_pinned = services(cx).arrangement.read(cx).is_pinned(what);
+    let (icon, label) = if is_pinned {
+        (IconName::PinOff, "从侧栏取消")
+    } else {
+        (IconName::Pin, "钉到侧栏")
+    };
+    let item = MenuItem::new(label).icon(icon);
+    item.on_select(move |_, cx| pin(what, !is_pinned, name.clone(), cx))
 }
 
 /// Pins something to the sidebar or takes it off, and says so. `name` is what

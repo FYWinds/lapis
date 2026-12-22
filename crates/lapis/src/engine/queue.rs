@@ -2,11 +2,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use lapis_model::{Origin, PlayState, Track};
+use lapis_model::{EpisodeId, Origin, PlayState, PodcastId, Track, UserId};
 use lapis_player::queue::Queue;
-use lapis_store::{ListSpot, Profile};
+use lapis_store::{EpisodeProgress, ListSpot, Profile};
 
 use super::{Engine, lock, now};
+
+/// Episodes that are known to go on where they were left. Whoever begins more
+/// than this has forgotten the first ones as well.
+const PLACES: u32 = 200;
 
 /// A queue to go on with.
 pub struct Restored {
@@ -44,6 +48,16 @@ pub fn save(profile: &Profile, queue: &Queue, at: Duration) {
         Ok(data) => drop(profile.save_queue(data, at)),
         Err(error) => log::error!("the queue cannot be saved: {error}"),
     }
+}
+
+/// How far an episode was heard, and by whom.
+#[derive(Debug, Clone, Copy)]
+pub struct EpisodeSpot {
+    pub episode: EpisodeId,
+    podcast: PodcastId,
+    pub at: Duration,
+    length: Duration,
+    user: Option<UserId>,
 }
 
 impl Engine {
@@ -93,6 +107,66 @@ impl Engine {
             };
             drop(profile.save_list(source.origin, spot));
         }
+    }
+
+    /// Has every episode that was begun go on where it was left, however it
+    /// comes to be played.
+    pub(super) async fn recall_episodes(&self) {
+        let begun = match self.profile().unfinished_episodes(PLACES).await {
+            Ok(begun) => begun,
+            Err(error) => return log::error!("nobody knows where episodes were left: {error}"),
+        };
+        let queue = self.player.snapshot().queue;
+        let current = queue.current().map(|entry| entry.track);
+        for one in begun {
+            let track = Track::Episode(one.progress.episode);
+            // The queue knows better about that one.
+            if Some(track) != current {
+                self.player.set_start(track, Some(one.progress.resume_at()));
+            }
+        }
+    }
+
+    /// How far the current episode is at this moment, if it is one.
+    pub fn episode_spot(&self) -> Option<EpisodeSpot> {
+        let position = self.player.position();
+        let queue = self.player.snapshot().queue;
+        let current = queue.current()?;
+        let Track::Episode(episode) = current.track else {
+            return None;
+        };
+        Some(EpisodeSpot {
+            episode,
+            podcast: current.podcast?,
+            at: position.at,
+            length: position.length?,
+            user: lock(&self.profile).user(),
+        })
+    }
+
+    /// Writes down how far an episode was heard.
+    pub fn keep_episode(&self, spot: &EpisodeSpot) {
+        let profile = lock(&self.profile);
+        // Somebody else may have signed in since.
+        if profile.user() == spot.user {
+            drop(profile.save_episode(spot.episode, spot.podcast, spot.at, spot.length));
+        }
+    }
+
+    /// The same once another track is the current one, and has the episode go
+    /// on there. One that was left right at its beginning is where it was
+    /// `before`.
+    pub fn leave_episode(&self, spot: &EpisodeSpot, before: Option<Duration>) {
+        if lock(&self.profile).user() != spot.user {
+            return;
+        }
+        self.keep_episode(spot);
+        let start = if spot.at < EpisodeProgress::BEGUN {
+            before
+        } else {
+            (spot.at + EpisodeProgress::REST <= spot.length).then_some(spot.at)
+        };
+        self.player.set_start(Track::Episode(spot.episode), start);
     }
 
     /// Both, before the end.

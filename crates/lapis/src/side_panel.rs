@@ -12,10 +12,12 @@ use lapis_model::Track;
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
-    Glass, Icon, IconName, Links, Message, Mist, Palette, PanelEdge, PanelTabs, TroubleLine,
-    component_meta, motion,
+    Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta,
+    motion,
 };
 
+use crate::comments::{self, Comments, CommentsPane};
+use crate::episode_view::{self, EpisodeView};
 use crate::lyrics::{self, CurrentLyrics, FocusPoint, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
 use crate::playback::{Playback, Turned};
@@ -57,6 +59,10 @@ pub struct SidePanel {
     lyrics: Entity<CurrentLyrics>,
     verses: Entity<LyricsView>,
     island: Entity<Island>,
+    /// What is there instead while an episode plays.
+    about_episode: Entity<EpisodeView>,
+    /// Made when it is first looked at.
+    written: Option<Entity<CommentsPane>>,
     comments: Option<u64>,
     /// The track that is about.
     about: Option<Track>,
@@ -72,7 +78,7 @@ pub struct SidePanel {
     /// How much of the lyrics is seen: on the way, those of the full page are
     /// in their place.
     verses_seen: f32,
-    _watching: [Subscription; 4],
+    _watching: [Subscription; 5],
 }
 
 struct Shown(WeakEntity<SidePanel>);
@@ -88,13 +94,14 @@ pub fn show_queue(cx: &mut App) {
 
 impl SidePanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (playback, lyrics, library, artwork) = {
+        let (playback, lyrics, library, artwork, thumbs) = {
             let services = services(cx);
             (
                 services.playback.clone(),
                 services.lyrics.clone(),
                 services.library.clone(),
                 services.artwork.clone(),
+                services.thumbs.clone(),
             )
         };
         let mut this = Self {
@@ -105,6 +112,9 @@ impl SidePanel {
             width: None,
             verses: cx.new(|cx| LyricsView::new(Metrics::PANEL, cx)),
             island: cx.new(|cx| Island::new(true, cx)),
+            about_episode: cx
+                .new(|cx| EpisodeView::new(episode_view::Surface::Panel, Metrics::PANEL, cx)),
+            written: None,
             comments: None,
             about: None,
             palette: Palette::NEUTRAL,
@@ -122,6 +132,7 @@ impl SidePanel {
                 cx.observe(&library, |_, _, cx| cx.notify()),
                 cx.observe(&lyrics, |_, _, cx| cx.notify()),
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
+                cx.observe(&thumbs, |_, _, cx| cx.notify()),
             ],
             playback,
             lyrics,
@@ -380,11 +391,14 @@ impl SidePanel {
         let side = gpui_base::spring("panel-cover-side", px(side), motion::smooth(), window, cx);
         let cover = self.cover(now, side, window, cx);
         let mark = (!now.is_episode()).then(|| now.quality_mark(None, cx));
-        let like = now
-            .like_button("panel-like", cx)
-            .map(|like| like.size(px(28.)));
+        let like = (now.like_button("panel-like", cx))
+            .map(|like| like.size(px(28.)).into_any_element())
+            .or_else(|| {
+                let thumb = now.thumb_button("panel-thumb", cx)?;
+                Some(thumb.size(px(28.)).into_any_element())
+            });
         let trouble = now::trouble(cx);
-        let count = now::comments(self.comments);
+        let count = now::comments(self.comment_count(cx));
         let comments = {
             let theme = cx.theme();
             let (hover, clear) = (theme.hover, theme.text);
@@ -514,7 +528,7 @@ impl SidePanel {
         let mut tabs = vec![
             (Tab::Lyrics, words, SharedString::default()),
             (Tab::Queue, "播放队列", queued),
-            (Tab::Comments, "评论", now::comments(self.comments)),
+            (Tab::Comments, "评论", now::comments(self.comment_count(cx))),
         ];
         if bare {
             tabs.remove(0);
@@ -536,9 +550,38 @@ impl SidePanel {
         )
     }
 
-    fn pane(&self, tab: Tab) -> AnyElement {
+    /// What people write about what plays. What one writes here is there on the
+    /// full page as well.
+    pub fn comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Comments> {
+        let pane = self.written(window, cx);
+        pane.read(cx).comments().clone()
+    }
+
+    /// The list knows best, as the user may have added to it.
+    pub fn comment_count(&self, cx: &App) -> Option<u64> {
+        let listed = self
+            .written
+            .as_ref()
+            .and_then(|pane| pane.read(cx).count(cx));
+        listed.or(self.comments)
+    }
+
+    fn written(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommentsPane> {
+        if let Some(pane) = &self.written {
+            return pane.clone();
+        }
+        let comments = cx.new(|cx| Comments::empty(window, cx));
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        let pane = cx.new(|cx| CommentsPane::new(comments, comments::Surface::Panel, cx));
+        self.written.insert(pane).clone()
+    }
+
+    fn pane(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match tab {
             Tab::Queue => self.queue.clone().into_any_element(),
+            Tab::Lyrics if matches!(self.playback.read(cx).track(), Some(Track::Episode(_))) => {
+                self.about_episode.clone().into_any_element()
+            }
             Tab::Lyrics => div()
                 .relative()
                 .size_full()
@@ -556,9 +599,12 @@ impl SidePanel {
                         .child(self.island.clone()),
                 )
                 .into_any_element(),
-            Tab::Comments => Message::new(IconName::MessageCircle, "评论")
-                .text("这一页还没做")
-                .into_any_element(),
+            Tab::Comments => {
+                let width = self.width(window.viewport_size().width);
+                let pane = self.written(window, cx);
+                pane.update(cx, |pane, _| pane.set_width(width));
+                pane.into_any_element()
+            }
         }
     }
 }
@@ -621,8 +667,10 @@ impl Render for SidePanel {
                 .opacity(opacity)
                 .child(pane)
         };
-        let old = leaving.map(|(tab, gone)| page(self.pane(tab), 1. - gone, side(tab) * gone));
-        let new = page(self.pane(shown), entered.0, side(shown) * (1. - entered.1));
+        let old = leaving
+            .map(|(tab, gone)| page(self.pane(tab, window, cx), 1. - gone, side(tab) * gone));
+        let new = self.pane(shown, window, cx);
+        let new = page(new, entered.0, side(shown) * (1. - entered.1));
 
         let covers = Self::covers(window.viewport_size().width);
         let theme = cx.theme();
