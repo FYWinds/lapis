@@ -9,8 +9,8 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Chart, ChartEntry,
     ChartGroup, DailySong, Episode, EpisodeOrder, Error, Feature, HomeContent, HomeKind,
-    HomeSection, LastRank, Page, Playlist, PlaylistCard, PlaylistId, PlaylistSummary, PodcastId,
-    PodcastSummary, Result, Song, SongId, TagGroup, Track,
+    HomeSection, LastRank, Page, Playlist, PlaylistCard, PlaylistId, PlaylistSummary, Podcast,
+    PodcastId, Result, Song, SongId, TagGroup, Track,
 };
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
@@ -44,6 +44,7 @@ pub struct HomeData {
     daily: Option<Entity<Asked<Vec<DailySong>>>>,
     albums: HashMap<AlbumId, Entity<Asked<Album>>>,
     playlists: HashMap<PlaylistId, Entity<Asked<Playlist>>>,
+    podcasts: HashMap<PodcastId, Entity<Asked<Podcast>>>,
     episodes: HashMap<PodcastId, Entity<Asked<Page<Episode>>>>,
     /// Episodes that were left in the middle, the latest first. `None` until
     /// that is known.
@@ -223,6 +224,15 @@ impl HomeData {
         (entries.collect(), is_coming)
     }
 
+    pub fn podcast(&mut self, id: PodcastId, cx: &mut Context<Self>) -> Entity<Asked<Podcast>> {
+        let podcast = self.podcasts.entry(id).or_insert_with(|| {
+            let podcast = cx.new(|cx| Asked::fleeting(move |service| service.podcast(id), cx));
+            cx.observe(&podcast, |_, _, cx| cx.notify()).detach();
+            podcast
+        });
+        podcast.clone()
+    }
+
     pub fn episodes(
         &mut self,
         id: PodcastId,
@@ -351,12 +361,13 @@ impl HomeData {
         }
     }
 
-    pub fn podcasts(&self, cx: &App) -> Vec<PodcastSummary> {
-        match self.content(HomeKind::Podcasts, cx) {
+    /// The episodes that are suggested.
+    pub fn picks(&self, cx: &App) -> Vec<Episode> {
+        match self.content(HomeKind::EpisodePicks, cx) {
             Some(HomeSection {
-                content: HomeContent::Podcasts(podcasts),
+                content: HomeContent::Episodes(episodes),
                 ..
-            }) => podcasts,
+            }) => episodes,
             _ => Vec::new(),
         }
     }

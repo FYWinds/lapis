@@ -1282,7 +1282,7 @@ impl Covers {
             HomeKind::Today,
             HomeKind::NewReleases,
             HomeKind::Playlists,
-            HomeKind::Podcasts,
+            HomeKind::EpisodePicks,
         ];
         self.data.read(cx).progress(&kinds, cx).is_waiting
     }

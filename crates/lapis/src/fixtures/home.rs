@@ -384,9 +384,9 @@ pub fn section(kind: HomeKind) -> HomeSection {
             "音乐播客".into(),
             HomeContent::Episodes(podcasts::about_music(now())),
         ),
-        HomeKind::Podcasts => {
-            let podcasts = podcasts::recommended(batch, now());
-            ("播客".into(), HomeContent::Podcasts(podcasts))
+        HomeKind::EpisodePicks => {
+            let episodes = podcasts::recommended(batch, now());
+            ("播客".into(), HomeContent::Episodes(episodes))
         }
     };
     HomeSection {

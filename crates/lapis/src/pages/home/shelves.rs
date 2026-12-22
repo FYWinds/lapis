@@ -15,7 +15,7 @@ use gpui::{
 };
 use lapis_model::{
     ArtistRef, Artwork, Chart, ChartEntry, Episode, HomeContent, HomeKind, HomeSection, Origin,
-    PlaylistSummary, PodcastSummary, Scene, Song, Track,
+    PlaylistSummary, Scene, Song, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::HomeShelf;
@@ -267,7 +267,7 @@ impl Shelves {
         *self.turns.entry(shelf).or_default() += 1;
         let kind = match shelf {
             HomeShelf::Playlists => Some(HomeKind::Playlists),
-            HomeShelf::Podcasts => Some(HomeKind::Podcasts),
+            HomeShelf::Podcasts => Some(HomeKind::EpisodePicks),
             // The other two begin with something else the next time.
             HomeShelf::SimilarSongs if self.seeds(cx).len() > 1 => None,
             HomeShelf::SimilarSongs => Some(HomeKind::SimilarSongs),
@@ -1127,34 +1127,19 @@ impl Shelves {
         let pending = Shelf::new("podcasts-pending", 4, |_, _, _, cx| talk_loading(cx));
         let pending = pending.shape(CardShape::Row).lift(18.);
         let row = Row::new(pending.into_any_element()).more(Route::Podcasts);
-        let (section, row, came) = self.section(HomeKind::Podcasts, row, cx);
-        let podcasts = match section {
+        let (section, row, came) = self.section(HomeKind::EpisodePicks, row, cx);
+        let episodes = match section {
             Some(HomeSection {
-                content: HomeContent::Podcasts(podcasts),
+                content: HomeContent::Episodes(episodes),
                 ..
-            }) if !podcasts.is_empty() => podcasts,
+            }) if !episodes.is_empty() => episodes,
             Some(_) => return row.none(),
             None => return row,
         };
-        let data = self.data.clone();
+        let episodes: Vec<_> = episodes.into_iter().map(Arc::new).collect();
         let calendar = Calendar::now();
-        let shelf = Shelf::new("podcasts", podcasts.len(), move |at, _, window, cx| {
-            let podcast = &podcasts[at];
-            // Only of those in view.
-            let episodes = data.update(cx, |data, cx| data.episodes(podcast.id, cx));
-            let episodes = episodes.read(cx).load();
-            let latest = episodes.value().and_then(|page| page.items.first());
-            match latest.cloned() {
-                Some(episode) => talk(podcast, Arc::new(episode), &calendar, window, cx),
-                None if episodes.error().is_none() && episodes.value().is_none() => {
-                    talk_loading(cx)
-                }
-                None => {
-                    let about = podcast.description.clone().map(Into::into);
-                    cards::podcast(podcast, about, 0, CardShape::Row, px(300.), window, cx)
-                        .into_any_element()
-                }
-            }
+        let shelf = Shelf::new("podcasts", episodes.len(), move |at, _, window, cx| {
+            talk(&episodes[at], &calendar, window, cx)
         });
         row.ready(shelf.shape(CardShape::Row).lift(18.), came)
     }
@@ -1805,12 +1790,12 @@ fn talk_loading(cx: &App) -> AnyElement {
 
 /// Talk is chosen by what it is about: words first, the picture small.
 fn talk(
-    podcast: &PodcastSummary,
-    episode: Arc<Episode>,
+    episode: &Arc<Episode>,
     calendar: &Calendar,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let podcast = &episode.podcast;
     let artwork = match &podcast.artwork {
         Artwork::None => &episode.artwork,
         artwork => artwork,
@@ -1819,13 +1804,13 @@ fn talk(
     let playing = crate::listened::is_playing(episode.id, cx);
     let (id, of) = (episode.id, podcast.id);
     let source = episodes::source(podcast.id, &podcast.title);
-    let group = episodes::Group::new([episode.clone()], source.clone());
-    let about = podcast.description.clone().unwrap_or_default();
-    let note = format!(
-        "{} · {}",
-        length(episode.duration),
-        calendar.ago(episode.published_at)
-    );
+    let group = episodes::Group::new([episode.clone()], source);
+    let (played, opened) = (group.clone(), episode.clone());
+    let about = episode.description.clone().unwrap_or_default();
+    let mut note = calendar.ago(episode.published_at);
+    if !episode.duration.is_zero() {
+        note = format!("{} · {note}", length(episode.duration));
+    }
     let theme = cx.theme();
     let over = theme.ink(0.07);
     let foot = div()
@@ -1856,22 +1841,16 @@ fn talk(
                 .child(div().truncate().text_color(theme.text_tertiary).child(note)),
         )
         .child(
-            PlayButton::new("talk-play", 34., move |_, _, cx| {
-                if crate::listened::is_playing(id, cx).is_some() {
-                    services(cx).playback.read(cx).toggle(cx);
-                } else {
-                    group.play(0, cx);
-                }
-            })
-            .still()
-            .plain()
-            .playing(playing == Some(true)),
+            PlayButton::new("talk-play", 34., move |_, _, cx| played.toggle(0, cx))
+                .still()
+                .plain()
+                .playing(playing == Some(true)),
         );
     let card = talk_frame(cx)
         .id(("talk", id.0))
         .cursor_pointer()
         .hover(move |style| style.bg(over))
-        .on_click(move |_, _, cx| navigator::go(Route::Episode(id), cx))
+        .on_click(move |_, _, cx| episodes::open(&opened, cx))
         .child(
             div()
                 .text_size(theme.text_section)
@@ -1893,12 +1872,7 @@ fn talk(
                 .child(SharedString::from(about)),
         )
         .child(foot);
-    ContextMenu::new(("talk-menu", id.0), card, move |_, cx| {
-        let group = episodes::Group::new([episode.clone()], source.clone());
-        let start: crate::song_list::Start = Rc::new(move |cx: &mut App| group.play(0, cx));
-        episodes::menu(vec![episode.clone()], source.clone(), start, cx)
-    })
-    .into_any_element()
+    ContextMenu::new(("talk-menu", id.0), card, move |_, cx| group.menu(0, cx)).into_any_element()
 }
 
 impl Render for Shelves {

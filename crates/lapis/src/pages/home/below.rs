@@ -446,25 +446,24 @@ impl Below {
     }
 
     fn podcasts(&self, window: &mut Window, cx: &mut App) -> Option<Section> {
-        let (content, state, came) = self.section(HomeKind::Podcasts, cx);
+        let (content, state, came) = self.section(HomeKind::EpisodePicks, cx);
         let state = match content {
             Some(HomeSection {
-                content: HomeContent::Podcasts(podcasts),
+                content: HomeContent::Episodes(episodes),
                 ..
-            }) if !podcasts.is_empty() => {
-                let count = podcasts.len().min(6);
+            }) if !episodes.is_empty() => {
+                let episodes: Vec<_> = episodes.into_iter().take(6).map(Arc::new).collect();
+                let count = episodes.len();
                 let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
-                    let podcast = &podcasts[at];
-                    let about = podcast.description.clone().map(Into::into);
-                    cards::podcast(podcast, about, 0, CardShape::Row, width, window, cx)
+                    cards::episode(&episodes[at], CardShape::Row, width, window, cx)
                         .into_any_element()
                 });
                 let data = self.data.clone();
                 let again = move |_: &mut Window, cx: &mut App| {
-                    data.update(cx, |data, cx| data.another(HomeKind::Podcasts, cx));
+                    data.update(cx, |data, cx| data.another(HomeKind::EpisodePicks, cx));
                 };
                 // Another batch comes where the last one goes.
-                let is_leaving = self.data.read(cx).awaits_another(HomeKind::Podcasts);
+                let is_leaving = self.data.read(cx).awaits_another(HomeKind::EpisodePicks);
                 let shown = f32::from(!is_leaving);
                 let shown = transition("podcasts-batch", shown, motion::fade(), window, cx);
                 State::Ready {
@@ -491,7 +490,7 @@ impl Below {
             "播客",
             "播客",
             state,
-            self.again(HomeKind::Podcasts),
+            self.again(HomeKind::EpisodePicks),
             loading,
             window,
             cx,

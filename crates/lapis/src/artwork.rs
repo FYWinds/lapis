@@ -2,6 +2,7 @@
 //! as large as they are drawn, given up when that is scrolled away, and
 //! forgotten when many others came since.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,7 +48,12 @@ type Waiting = Vec<(EntityId, Instant)>;
 
 enum Slot {
     /// Somebody shows its place.
-    Coming { by: Waiting, stage: Stage },
+    Coming {
+        by: Waiting,
+        /// By `clock`, when it was drawn last.
+        order: u64,
+        stage: Stage,
+    },
     Ready {
         picture: Arc<RenderImage>,
         used: u64,
@@ -91,6 +97,8 @@ pub struct ArtworkCache {
     drawn: HashMap<EntityId, Instant>,
     /// Whether `start` runs once this frame is drawn.
     will_start: bool,
+    /// When what was drawn since the last `start` was drawn: all of it at once.
+    frame: Instant,
     bytes: usize,
     /// Counts uses, to tell which picture was not used the longest.
     clock: u64,
@@ -209,6 +217,7 @@ impl ArtworkCache {
             palettes: HashMap::new(),
             drawn: HashMap::new(),
             will_start: false,
+            frame: Instant::now(),
             bytes: 0,
             clock: 0,
         }
@@ -221,7 +230,10 @@ impl ArtworkCache {
         view: EntityId,
         cx: &mut Context<Self>,
     ) -> Option<CoverArt> {
-        let seen = self.look(&(artwork.clone(), pixels), view, Instant::now());
+        if !self.will_start {
+            self.frame = Instant::now();
+        }
+        let seen = self.look(&(artwork.clone(), pixels), view, self.frame);
         if matches!(seen, Seen::Coming | Seen::Doubtful) && !self.will_start {
             self.will_start = true;
             // Once everything was drawn it is known what is the largest of it.
@@ -250,10 +262,15 @@ impl ArtworkCache {
                 return Seen::Ready(picture.clone());
             }
             Some(Slot::Missing) => return Seen::Missing,
-            Some(Slot::Failed(by) | Slot::Coming { by, .. }) => wait(by, view, now),
+            Some(Slot::Failed(by)) => wait(by, view, now),
+            Some(Slot::Coming { by, order, .. }) => {
+                wait(by, view, now);
+                *order = self.clock;
+            }
             None => {
                 let slot = Slot::Coming {
                     by: vec![(view, now)],
+                    order: self.clock,
                     stage: Stage::New,
                 };
                 self.slots.insert(key.clone(), slot);
@@ -354,17 +371,18 @@ impl ArtworkCache {
         left
     }
 
-    /// Of all in some stage the largest, and of those the one that was drawn
-    /// last.
+    /// Of all in some stage the largest, of those what was on screen last, and
+    /// of that the first on the page.
     fn first(&self, is_it: impl Fn(&Stage) -> bool) -> Option<Key> {
         let all = self.slots.iter().filter_map(|(key, slot)| match slot {
-            Slot::Coming { by, stage } if is_it(stage) => {
-                Some((key.1, by.iter().map(|(_, at)| *at).max(), key))
+            Slot::Coming { by, order, stage } if is_it(stage) => {
+                let at = by.iter().map(|(_, at)| *at).max();
+                Some(((key.1, at, Reverse(*order)), key))
             }
             _ => None,
         });
-        let first = all.max_by_key(|(pixels, at, _)| (*pixels, *at));
-        first.map(|(_, _, key)| key.clone())
+        let first = all.max_by_key(|(rank, _)| *rank);
+        first.map(|(_, key)| key.clone())
     }
 
     /// How large those in some stage are.
@@ -642,6 +660,21 @@ mod tests {
         assert_eq!(asked(&mut cache).len(), AT_ONCE);
         cache.look(&key(100, LARGE), front, start + GONE / 4);
         assert_eq!(asked(&mut cache), [key(100, LARGE)]);
+    }
+
+    #[test]
+    fn a_page_fills_from_its_top() {
+        let (page, start) = (view(1), Instant::now());
+        let mut cache = ArtworkCache::new();
+        for number in 0..4 {
+            cache.look(&key(number, SMALL), page, start);
+        }
+        // Scrolled by one row since.
+        for number in 1..5 {
+            cache.look(&key(number, SMALL), page, start + GONE / 4);
+        }
+        let order = [1, 2, 3, 4, 0].map(|number| key(number, SMALL));
+        assert_eq!(asked(&mut cache), order);
     }
 
     #[test]

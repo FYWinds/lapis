@@ -32,7 +32,7 @@ use crate::playback::Turned;
 use crate::route::{CategoryNumber, Route};
 use crate::services::services;
 use crate::song_list::Start;
-use crate::{account, login, navigator};
+use crate::{account, cards, login, navigator};
 
 static META: ComponentMeta = component_meta!("PodcastsPage");
 
@@ -63,7 +63,7 @@ pub struct FrontPage {
     /// What is drawn of all that. `None` where there is nothing.
     going: Option<Group>,
     news: Option<Group>,
-    suggested: Option<Rc<[PodcastSummary]>>,
+    suggested: Option<Rc<[Arc<Episode>]>>,
     about_music: Option<Group>,
     best: Option<Rc<[PodcastSummary]>>,
     hottest: Option<Group>,
@@ -109,13 +109,15 @@ impl FrontPage {
             .detach();
             updates
         });
-        let picks = home(HomeKind::Podcasts, cx);
+        let picks = home(HomeKind::EpisodePicks, cx);
         cx.observe(&picks, |this, picks, cx| {
             this.suggested = match picks.read(cx).value() {
                 Some(Some(HomeSection {
-                    content: HomeContent::Podcasts(podcasts),
+                    content: HomeContent::Episodes(episodes),
                     ..
-                })) if !podcasts.is_empty() => Some(podcasts.iter().take(PICKS).cloned().collect()),
+                })) if !episodes.is_empty() => {
+                    Some(episodes.iter().take(PICKS).cloned().map(Arc::new).collect())
+                }
                 _ => None,
             };
             cx.notify();
@@ -429,10 +431,10 @@ impl FrontPage {
     }
 
     fn suggestions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
-        let body = self.suggested.clone().map(|podcasts| {
-            let count = podcasts.len();
+        let body = self.suggested.clone().map(|episodes| {
+            let count = episodes.len();
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
-                let card = parts::card(&podcasts[at], 0, width, window, cx);
+                let card = cards::episode(&episodes[at], CardShape::Square, width, window, cx);
                 card.into_any_element()
             };
             // Another batch comes where the last one goes.

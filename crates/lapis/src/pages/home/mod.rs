@@ -123,7 +123,7 @@ impl HomePage {
             HomeKind::SimilarSongs,
             HomeKind::NewReleases,
             HomeKind::StyleSongs,
-            HomeKind::Podcasts,
+            HomeKind::EpisodePicks,
         ];
         let progress = self.data.read(cx).progress(&kinds, cx);
         if progress.has_some || progress.is_waiting {
