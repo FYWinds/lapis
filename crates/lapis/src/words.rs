@@ -1,0 +1,49 @@
+//! What is said about things that do not work.
+
+use gpui::SharedString;
+use lapis_model::{Block, Error, ErrorKind};
+use lapis_player::queue::Refused;
+
+/// Why a song does not play.
+pub fn blocked(why: Block) -> &'static str {
+    match why {
+        Block::NoCopyright => "没有版权，暂时不能播放",
+        Block::Region => "所在的地区不能播放",
+        Block::Payment => "要购买后才能播放",
+        Block::DownloadOnly => "买了之后要下载才能播放",
+        Block::Unreleased => "还没有发行",
+        Block::Unsupported | Block::Unknown => "暂时不能播放",
+    }
+}
+
+/// Why a list does not play.
+pub fn refused(why: Refused) -> &'static str {
+    match why {
+        Refused::Empty => "这里还没有歌",
+        Refused::Blocked(why) => blocked(why),
+    }
+}
+
+/// What went wrong, in one line. The service knows best, if it says something.
+pub fn trouble(error: &Error) -> SharedString {
+    if let Some(notice) = &error.notice {
+        return notice.clone().into();
+    }
+    match error.kind {
+        ErrorKind::Offline => "没有网络",
+        ErrorKind::Server => "服务器没有回应，再试一次通常就好",
+        ErrorKind::SignedOut => "要先登录",
+        ErrorKind::Denied => "没有权限",
+        ErrorKind::NotFound => "它已经不在了",
+        ErrorKind::Expired | ErrorKind::Outdated => "内容已经变了，再试一次",
+        ErrorKind::Verification => "要先在官方客户端或网页上通过验证",
+        ErrorKind::PhoneNeeded => "账号要先绑定手机号",
+        ErrorKind::Duplicate => "已经有了",
+        ErrorKind::Limit => "已经到上限了",
+        ErrorKind::Refused => "服务器不允许这样做",
+        ErrorKind::Protocol => "看不懂服务器的回答，可能要更新 lapis",
+        ErrorKind::Storage => "这台电脑上的文件读写不了",
+        ErrorKind::NoOutput => "没有可以播放声音的设备",
+    }
+    .into()
+}

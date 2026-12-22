@@ -1,12 +1,15 @@
-//! Made-up data for building the interface before the network layer exists: a
-//! [`Backend`](lapis_model::Backend) that invents a catalogue and can be told
-//! to misbehave. Every name in it is invented; none comes from a real service.
+//! Made-up data for building the interface without an account and without the
+//! network: a [`Backend`](lapis_model::Backend) that invents a catalogue and
+//! can be told to misbehave, and an output nobody hears. Every name in it is
+//! invented; none comes from a real service.
 
 mod backend;
 mod catalogue;
 mod pictures;
+mod sound;
 
-pub use backend::FakeBackend;
-#[cfg(feature = "devtools")]
-pub use backend::Scene;
+pub use backend::{FakeBackend, Scene};
+#[cfg(test)]
+pub use catalogue::picks;
 pub use pictures::load as load_picture;
+pub use sound::Silence;

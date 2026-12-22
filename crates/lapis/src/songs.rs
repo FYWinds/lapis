@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, Task};
-use lapis_model::{Backend, Song, SongId};
+use lapis_model::{Block, Playability, Song, SongId, Track};
+use lapis_player::queue::Candidate;
+
+use crate::services::services;
 
 /// Rows on their way across the window are not asked for: only what is still
 /// wanted after this long.
@@ -23,7 +26,6 @@ pub enum Known {
 
 /// Every song seen since the last sign-in, filled in as lists show them.
 pub struct Songs {
-    backend: Arc<dyn Backend>,
     known: HashMap<SongId, Known>,
     asked: HashSet<SongId>,
     /// Of the list on screen, the ones to ask for.
@@ -35,9 +37,8 @@ pub struct Songs {
 }
 
 impl Songs {
-    pub fn new(backend: Arc<dyn Backend>) -> Self {
+    pub fn new() -> Self {
         Self {
-            backend,
             known: HashMap::new(),
             asked: HashSet::new(),
             wanted: Vec::new(),
@@ -58,8 +59,22 @@ impl Songs {
         }
     }
 
-    /// Songs that came along with something else.
-    pub fn add(&mut self, songs: impl IntoIterator<Item = Song>, cx: &mut Context<Self>) {
+    /// The song on its way into the queue.
+    pub fn candidate(&self, id: SongId) -> Candidate {
+        match self.known.get(&id) {
+            Some(Known::Song(song)) => Candidate::from(&**song),
+            Some(Known::Gone) => Candidate {
+                track: Track::Song(id),
+                play: Some(Playability::Blocked(Block::NoCopyright)),
+            },
+            Some(Known::Failed) | None => id.into(),
+        }
+    }
+
+    /// Songs that came along with something else. The player is told, too: it
+    /// passes over the ones that turn out not to play.
+    pub fn add(&mut self, songs: Vec<Song>, cx: &mut Context<Self>) {
+        services(cx).engine.player().learn(&songs);
         let songs = songs
             .into_iter()
             .map(|song| (song.id, Known::Song(Arc::new(song))));
@@ -112,7 +127,7 @@ impl Songs {
         }
         self.asked.extend(&ids);
         self.open += 1;
-        let answer = self.backend.songs(ids.clone());
+        let answer = services(cx).backend().songs(ids.clone());
         let era = self.era;
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -143,13 +158,13 @@ impl Songs {
         if let Some(song) = self.song(id) {
             return Task::ready(Some(song.clone()));
         }
-        let answer = self.backend.songs(vec![id]);
+        let answer = services(cx).backend().songs(vec![id]);
         let era = self.era;
         cx.spawn(async move |this, cx| {
             let song = answer.await.ok()?.into_iter().next()?;
             this.update(cx, |this, cx| {
                 if this.era == era {
-                    this.add([song], cx);
+                    this.add(vec![song], cx);
                 }
                 this.song(id).cloned()
             })

@@ -1,54 +1,269 @@
-//! What every page reaches for: where data comes from and what is shared.
+//! What every page reaches for, and what keeps the engine going: the interface
+//! and the engine meet here and nowhere else.
+//!
+//! A page gets data from [`Services::engine`], and shares what others may have
+//! already through the entities. The entities notify; the engine only tells
+//! that something has changed, and is followed here.
 
 use std::sync::Arc;
 
-use gpui::{App, AppContext as _, Entity, Global};
-use lapis_model::Backend;
+use async_channel::{Receiver, Sender};
+use gpui::{App, AppContext as _, Context, Entity, Global};
+use lapis_disk::Watch;
+use lapis_model::{Backend, SessionEnd};
+use lapis_store::Settings;
+use lapis_ui::{Toast, ToastTone, toast};
 
-use crate::artwork::{ArtworkCache, LoadPicture};
-use crate::library::Library;
-use crate::player::Player;
-use crate::songs::Songs;
+use crate::{
+    artwork::ArtworkCache,
+    engine::{Change, Changed, Engine, Notice},
+    library::Library,
+    navigator,
+    playback::Playback,
+    route::Route,
+    songs::Songs,
+};
 
 pub struct Services {
-    pub backend: Arc<dyn Backend>,
-    /// Who is signed in, their playlists, what they like.
+    /// Not to be kept: whoever has it when the program ends keeps the engine
+    /// from ending in order.
+    pub engine: Arc<Engine>,
+    /// Change them with [`Engine::preferences`]; whoever goes by them is told.
+    pub settings: Entity<Arc<Settings>>,
+    /// The account, its playlists, what it likes.
     pub library: Entity<Library>,
     /// The songs known so far.
     pub songs: Entity<Songs>,
     pub artwork: Entity<ArtworkCache>,
-    pub player: Entity<Player>,
+    /// What plays.
+    pub playback: Entity<Playback>,
+    changes: Sender<Change>,
 }
 
 impl Global for Services {}
 
-/// Call once, before the first window opens.
-pub fn install(backend: Arc<dyn Backend>, pictures: LoadPicture, cx: &mut App) {
-    let services = Services {
-        library: cx.new(|_| Library::new(backend.clone())),
-        songs: cx.new(|_| Songs::new(backend.clone())),
-        artwork: cx.new(|_| ArtworkCache::new(pictures)),
-        player: cx.new(|_| Player::new()),
-        backend,
-    };
-    cx.set_global(services);
-    reload(cx);
+impl Services {
+    pub fn backend(&self) -> &dyn Backend {
+        &**self.engine.backend()
+    }
 }
 
+/// Only after [`install`]. No page is drawn before that.
 pub fn services(cx: &App) -> &Services {
     cx.global::<Services>()
 }
 
-/// Forgets what was playing and asks for everything again: what one may see
-/// and play depends on who is signed in.
+/// Call once, when the engine runs.
+pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
+    let engine = Arc::new(engine);
+    let (changes, happened) = async_channel::unbounded();
+    let settings = cx.new(|_| engine.preferences().get());
+    follow(&settings, engine.watch_settings(), cx, |settings, cx| {
+        let now = services(cx).engine.preferences().get();
+        if now != *settings {
+            *settings = now;
+            cx.notify();
+        }
+    });
+    let playback = cx.new(|_| Playback::new(&engine));
+    follow(&playback, engine.player().watch(), cx, Playback::follow);
+    let services = Services {
+        settings,
+        library: cx.new(|_| Library::new(engine.account())),
+        songs: cx.new(|_| Songs::new()),
+        artwork: cx.new(|_| ArtworkCache::new()),
+        playback: playback.clone(),
+        changes,
+        engine,
+    };
+    let engine = services.engine.clone();
+    let library = services.library.clone();
+    cx.set_global(services);
+
+    keep_records(&engine, cx);
+    follow_account(&engine, happened, cx);
+    cx.spawn(async move |cx| {
+        while let Ok(notice) = notices.recv().await {
+            cx.update(|cx| toast(cx, words(notice)));
+        }
+    })
+    .detach();
+    library.update(cx, |library, cx| library.reload(cx));
+    playback.update(cx, |playback, cx| playback.start(cx));
+}
+
+#[cfg(feature = "devtools")]
+pub fn are_installed(cx: &App) -> bool {
+    cx.has_global::<Services>()
+}
+
+/// For closing it once the interface is gone. `None` if it never came to run.
+pub fn engine(cx: &App) -> Option<Arc<Engine>> {
+    let services = cx.try_global::<Services>()?;
+    Some(services.engine.clone())
+}
+
+/// Has the account signed in, or out. It is done in the background, and
+/// everything that is on screen follows.
+pub fn change_account(change: Change, cx: &App) {
+    // Fails only when the program is about to end.
+    let _ = services(cx).changes.try_send(change);
+}
+
+/// Forgets everything that was loaded, and asks for what is always there
+/// again.
 pub fn reload(cx: &mut App) {
     let services = services(cx);
-    let (library, songs, player) = (
-        services.library.clone(),
-        services.songs.clone(),
-        services.player.clone(),
-    );
-    player.update(cx, |player, cx| player.clear(cx));
+    let account = services.engine.account();
+    let (library, songs) = (services.library.clone(), services.songs.clone());
     songs.update(cx, |songs, cx| songs.clear(cx));
-    library.update(cx, |library, cx| library.reload(cx));
+    library.update(cx, |library, cx| {
+        library.set_account(account, cx);
+        library.reload(cx);
+    });
+}
+
+/// Calls `then` whenever there is a change, as long as the entity is there.
+fn follow<T: 'static>(
+    entity: &Entity<T>,
+    mut watch: Watch,
+    cx: &App,
+    mut then: impl FnMut(&mut T, &mut Context<T>) + 'static,
+) {
+    let entity = entity.downgrade();
+    cx.spawn(
+        async move |cx| {
+            while watch.changed().await && entity.update(cx, &mut then).is_ok() {}
+        },
+    )
+    .detach();
+}
+
+/// Has the queue written down and the settings obeyed, away from the interface.
+fn keep_records(engine: &Arc<Engine>, cx: &App) {
+    let (mut player, mut settings) = (engine.player().watch(), engine.watch_settings());
+    let (for_queue, for_settings) = (Arc::downgrade(engine), Arc::downgrade(engine));
+    cx.background_spawn(async move {
+        while player.changed().await {
+            let Some(engine) = for_queue.upgrade() else {
+                return;
+            };
+            engine.keep_queue();
+        }
+    })
+    .detach();
+    let executor = cx.background_executor().clone();
+    cx.background_spawn(async move {
+        // The first time for what has changed since the engine was opened.
+        while let Some(engine) = for_settings.upgrade() {
+            let work = engine.follow_settings();
+            drop(engine);
+            for answer in work {
+                let answer = async move {
+                    if let Err(error) = answer.await {
+                        log::warn!("a setting was not taken: {error}");
+                    }
+                };
+                executor.spawn(answer).detach();
+            }
+            if !settings.changed().await {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Has everything done that happens to the account, one after the other.
+fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
+    let changes = services(cx).changes.clone();
+    let backend = engine.backend();
+    let refreshed = engine.account().map(|_| backend.refresh_account());
+    let mut ended = backend.session_ended();
+    let engine = Arc::downgrade(engine);
+    cx.spawn({
+        let changes = changes.clone();
+        async move |_| match refreshed?.await {
+            Ok(account) => changes.try_send(Change::Refreshed(account)).ok(),
+            Err(error) => {
+                log::warn!("the account may have changed: {error}");
+                None
+            }
+        }
+    })
+    .detach();
+    cx.spawn({
+        let engine = engine.clone();
+        async move |_| {
+            // An error means that the service is gone.
+            while let Ok(end) = ended.await {
+                let next = engine.upgrade().map(|it| it.backend().session_ended());
+                let (Some(next), Ok(())) = (next, changes.try_send(Change::Ended(end))) else {
+                    return;
+                };
+                ended = next;
+            }
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        while let Ok(change) = happened.recv().await {
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            let end = match &change {
+                Change::Ended(end) => Some(end.clone()),
+                _ => None,
+            };
+            let work = cx.background_spawn(async move { engine.change(change).await });
+            let changed = work.await;
+            cx.update(|cx| show(changed, end, cx));
+        }
+    })
+    .detach();
+}
+
+/// Brings the interface to where the account is.
+fn show(changed: Changed, end: Option<SessionEnd>, cx: &mut App) {
+    match changed {
+        Changed::Nothing => {}
+        Changed::Looks => {
+            let account = services(cx).engine.account();
+            let library = services(cx).library.clone();
+            library.update(cx, |library, cx| library.set_account(account, cx));
+        }
+        Changed::Rights => {
+            reload(cx);
+            navigator::restart(None, cx);
+        }
+        Changed::Account { session_left } => {
+            reload(cx);
+            navigator::restart(Some(Route::Start), cx);
+            if session_left {
+                let left = Toast::new("已退出，但这台电脑上的登录信息没能删掉")
+                    .description("下次打开时可能还在，到时候再退出一次");
+                toast(cx, left.tone(ToastTone::Error));
+            }
+        }
+    }
+    if let Some(end) = end {
+        let title = end.title.unwrap_or_else(|| "登录已经失效".into());
+        let text = end.message.unwrap_or_else(|| "要重新登录".into());
+        let ended = Toast::new(title).description(text);
+        toast(cx, ended.tone(ToastTone::Error));
+    }
+}
+
+fn words(notice: Notice) -> Toast {
+    let toast = match notice {
+        Notice::SettingsReplaced(old) => Toast::new("设置文件坏了，读不懂的部分换成了默认值")
+            .description(format!("原来的文件留在 {}", old.display())),
+        Notice::RecordsReplaced(old) => Toast::new("本机的记录坏了，换成了新的")
+            .description(format!("原来的文件留在 {}", old.display())),
+        Notice::RecordsUnusable => {
+            Toast::new("本机的记录用不了").description("这次听到哪儿、搜过什么，关掉以后不会留下")
+        }
+        Notice::BadProxy => Toast::new("代理的地址或端口不对").description("改好之前不会连接网络"),
+    };
+    toast.tone(ToastTone::Error)
 }

@@ -4,6 +4,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
+use bytes::Bytes;
 use image::{ImageFormat, Rgb, RgbImage};
 use lapis_model::{Answer, Error, ErrorKind};
 
@@ -26,7 +27,7 @@ static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
 const SIDE: u32 = 320;
 
 /// The file behind the address of a made-up picture.
-pub fn load(address: Arc<str>, _pixels: u32) -> Answer<Vec<u8>> {
+pub fn load(address: Arc<str>) -> Answer<Bytes> {
     Box::pin(async move {
         let missing = || Error::new(ErrorKind::NotFound, address.clone());
         let name = address.strip_prefix("made-up:").ok_or_else(missing)?;
@@ -37,7 +38,7 @@ pub fn load(address: Arc<str>, _pixels: u32) -> Answer<Vec<u8>> {
             _ => {
                 let number: u64 = name.parse().map_err(|_| missing())?;
                 if let Some(path) = FOLDER.get(number as usize % FOLDER.len().max(1)) {
-                    return std::fs::read(path).map_err(|_| missing());
+                    return std::fs::read(path).map(Bytes::from).map_err(|_| missing());
                 }
                 draw(number)
             }
@@ -46,7 +47,7 @@ pub fn load(address: Arc<str>, _pixels: u32) -> Answer<Vec<u8>> {
         picture
             .write_to(&mut file, ImageFormat::Png)
             .map_err(|error| Error::new(ErrorKind::Protocol, error.to_string()))?;
-        Ok(file.into_inner())
+        Ok(file.into_inner().into())
     })
 }
 

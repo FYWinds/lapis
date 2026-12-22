@@ -12,7 +12,7 @@ use lapis_ui::{
 use crate::artwork;
 use crate::navigator::{self, Navigator};
 use crate::now_bar::NowBar;
-use crate::player::Turned;
+use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::sidebar::Sidebar;
@@ -33,7 +33,7 @@ pub struct Shell {
     now_bar: Entity<NowBar>,
     /// The colours of what plays, or of what played before until those arrive.
     palette: Palette,
-    _watching: [Subscription; 3],
+    _watching: [Subscription; 5],
 }
 
 /// Call once; the keys work in every window that shows the shell.
@@ -52,17 +52,28 @@ impl Shell {
         let focus = cx.focus_handle();
         // The keys have to land somewhere from the start.
         window.focus(&focus, cx);
-        let player = services(cx).player.clone();
+        let playback = services(cx).playback.clone();
         let artwork = services(cx).artwork.clone();
+        let engine = &services(cx).engine;
+        engine.player().set_window(window.is_window_active(), false);
+        engine.set_display_scale(window.scale_factor());
         Self {
             sidebar: cx.new(|cx| Sidebar::new(navigator.clone(), cx)),
             top_bar: cx.new(|cx| TopBar::new(navigator.clone(), window, cx)),
             now_bar: cx.new(NowBar::new),
             _watching: [
                 cx.observe(&navigator, |_, _, cx| cx.notify()),
-                cx.subscribe(&player, |_, _, _: &Turned, cx| cx.notify()),
+                cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 // The colours of the playing cover arrive with the cover.
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
+                cx.observe_window_activation(window, |_, window, cx| {
+                    let is_active = window.is_window_active();
+                    services(cx).engine.player().set_window(is_active, false);
+                }),
+                cx.observe_window_bounds(window, |_, window, cx| {
+                    let scale = window.scale_factor();
+                    services(cx).engine.set_display_scale(scale);
+                }),
             ],
             navigator,
             focus,
@@ -72,7 +83,7 @@ impl Shell {
 
     /// The colours of what plays.
     fn palette(cx: &App) -> Option<Palette> {
-        match services(cx).player.read(cx).song() {
+        match services(cx).playback.read(cx).song() {
             Some(song) => artwork::palette(&song.album.artwork, song.album.id.0, cx),
             None => Some(Palette::NEUTRAL),
         }

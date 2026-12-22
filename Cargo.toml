@@ -10,10 +10,18 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+lapis-api = { path = "crates/lapis-api" }
+lapis-audio = { path = "crates/lapis-audio" }
 lapis-dev-bridge = { path = "crates/lapis-dev-bridge" }
 lapis-devtools = { path = "crates/lapis-devtools" }
+lapis-device = { path = "crates/lapis-device" }
+lapis-disk = { path = "crates/lapis-disk" }
 lapis-experiments = { path = "crates/lapis-experiments" }
+lapis-files = { path = "crates/lapis-files" }
 lapis-model = { path = "crates/lapis-model" }
+lapis-player = { path = "crates/lapis-player" }
+lapis-signer-api = { path = "crates/lapis-signer-api" }
+lapis-store = { path = "crates/lapis-store" }
 lapis-ui = { path = "crates/lapis-ui" }
 
 base64 = "0.23.1"
@@ -34,6 +42,10 @@ debug = "line-tables-only"
 
 # Dependencies are built once; unoptimized gpui renders too slowly to judge the UI.
 [profile.dev.package."*"]
+opt-level = 2
+
+# Mixes and filters every sample in real time, in development builds as well.
+[profile.dev.package.lapis-audio]
 opt-level = 2
 
 [profile.release]

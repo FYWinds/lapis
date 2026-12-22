@@ -1,0 +1,228 @@
+[
+ {
+  "name": "pregap",
+  "cue": "REM GENRE Pop\nPERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    PERFORMER \"甲\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 00 03:20:50\n    INDEX 01 03:22:37\n  TRACK 03 AUDIO\n    TITLE \"三\"\n    INDEX 01 06:40:74\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "甲",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 202493.333
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 202493.333,
+    "duration_ms": 198493.333
+   },
+   {
+    "number": 3,
+    "title": "三",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 400986.667,
+    "duration_ms": 199013.333
+   }
+  ]
+ },
+ {
+  "name": "utf8-bom",
+  "cue": "﻿PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "blank-line",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "lowercase",
+  "cue": "PERFORMER \"群星\"\ntitle \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "single-track",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 600000
+   }
+  ]
+ },
+ {
+  "name": "first-not-zero",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:33\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 440,
+    "duration_ms": 199560
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "number-gap",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\n  TRACK 03 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 3,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "trailing-space",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"disc.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00 \n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 03:20:00\n",
+  "files_ms": {
+   "disc.flac": 600000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "disc.flac",
+    "start_ms": 200000,
+    "duration_ms": 400000
+   }
+  ]
+ },
+ {
+  "name": "multi-file",
+  "cue": "PERFORMER \"群星\"\nTITLE \"测试专辑\"\nFILE \"01.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    INDEX 01 00:00:00\nFILE \"02.flac\" WAVE\n  TRACK 02 AUDIO\n    TITLE \"二\"\n    INDEX 01 00:00:00\n",
+  "files_ms": {
+   "01.flac": 200000,
+   "02.flac": 180000
+  },
+  "suggested": [
+   {
+    "number": 1,
+    "title": "一",
+    "artist": "群星",
+    "file": "01.flac",
+    "start_ms": 0,
+    "duration_ms": 200000
+   },
+   {
+    "number": 2,
+    "title": "二",
+    "artist": "群星",
+    "file": "02.flac",
+    "start_ms": 0,
+    "duration_ms": 180000
+   }
+  ]
+ }
+]

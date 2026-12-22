@@ -1,0 +1,332 @@
+//! What the service's client writes into a file to know its song again: a line
+//! of text in the comment tag, or in front of the sound of an `.ncm` file.
+//!
+//! Anybody can write one, so it is a hint and no proof.
+
+use std::{sync::Arc, time::Duration};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use lapis_model::{
+    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Episode, EpisodeLabel, Label, Quality, Song,
+    SongId,
+};
+use serde::{Serialize, Serializer};
+use serde_json::{Number, Value};
+
+use crate::ncm::{open_blocks, seal_blocks};
+
+const MARK: &str = "163 key(Don't modify):";
+const KEY: &[u8; 16] = br"#14ljk_!\]&0U<'(";
+
+/// The content of such a line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Note {
+    pub kind: NoteKind,
+    /// As it was written.
+    pub json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoteKind {
+    Song,
+    Episode,
+    /// A video, or something newer than this client.
+    Other(String),
+}
+
+impl Note {
+    pub fn is_note(text: &str) -> bool {
+        text.starts_with(MARK)
+    }
+
+    /// `None` for any other text, and for a note that was cut off or changed.
+    pub fn parse(text: &str) -> Option<Self> {
+        let sealed = text.strip_prefix(MARK)?.trim_end_matches(['\0', ' ']);
+        let plain = open_blocks(KEY, STANDARD.decode(sealed).ok()?)?;
+        let plain = String::from_utf8(plain).ok()?;
+        let (kind, json) = plain.split_once(':')?;
+        Some(Self {
+            kind: match kind {
+                "music" => NoteKind::Song,
+                "dj" => NoteKind::Episode,
+                other => NoteKind::Other(other.into()),
+            },
+            json: json.trim_matches(char::is_control).into(),
+        })
+    }
+
+    /// The line to be written.
+    pub fn text(&self) -> String {
+        let kind = match &self.kind {
+            NoteKind::Song => "music",
+            NoteKind::Episode => "dj",
+            NoteKind::Other(other) => other,
+        };
+        let plain = format!("{kind}:{}", self.json);
+        let sealed = seal_blocks(KEY, plain.into_bytes());
+        let mut text = String::with_capacity(MARK.len() + sealed.len().div_ceil(3) * 4);
+        text.push_str(MARK);
+        STANDARD.encode_string(sealed, &mut text);
+        text
+    }
+
+    /// For the file of a song. `sealed` is for the note inside an `.ncm` file.
+    pub fn of_song(song: &Song, label: &Label, file: &FileFacts, sealed: bool) -> Self {
+        let json = to_json(&SongNote {
+            music_id: song.id.to_string(),
+            music_name: song.title.trim(),
+            artist: song.artists.iter().map(name_and_id).collect(),
+            album_id: song.album.id.to_string(),
+            album: &song.album.name,
+            album_pic_doc_id: label.artwork.to_string(),
+            album_pic: address(&song.album.artwork),
+            bitrate: file.bitrate,
+            mp3_doc_id: file.md5,
+            duration: song.duration.as_millis() as u64,
+            mv_id: match label.video {
+                0 => String::new(),
+                video => video.to_string(),
+            },
+            alias: &label.aliases,
+            trans_names: &label.translations,
+            format: file.format,
+            fee: label.fee,
+            volume_delta: file.gain,
+            privilege: sealed.then_some(Rights { flag: label.flag }),
+        });
+        Self {
+            kind: NoteKind::Song,
+            json,
+        }
+    }
+
+    /// For the file of an episode.
+    pub fn of_episode(
+        episode: &Episode,
+        label: &Label,
+        more: &EpisodeLabel,
+        file: &FileFacts,
+    ) -> Self {
+        let host = episode.host.as_ref();
+        let json = to_json(&EpisodeNote {
+            program_id: episode.id.to_string(),
+            dj_id: host.map_or(0, |host| host.id.0).to_string(),
+            dj_name: host.map_or("", |host| &host.name),
+            program_name: &episode.title,
+            brand: &more.brand,
+            serial: more.serial,
+            main_music: MainMusic {
+                music_id: more.sound.to_string(),
+                music_name: &episode.title,
+                album_pic_doc_id: label.artwork.to_string(),
+                album_pic: address(&episode.artwork),
+                bitrate: file.bitrate,
+                mp3_doc_id: file.md5,
+                duration: episode.duration.as_millis() as u64,
+                format: file.format,
+            },
+            dj_avatar_url: host.map_or("", |host| address(&host.avatar)),
+            create_time: episode.published_at,
+            program_desc: episode.description.as_deref().unwrap_or(""),
+            radio_id: episode.podcast.id.to_string(),
+            radio_name: &episode.podcast.title,
+            radio_desc: &more.podcast_description,
+            radio_category_id: more.category,
+            radio_category: &more.category_name,
+            radio_fee_type: more.podcast_fee,
+            radio_fee_scope: more.podcast_fee_scope,
+            volume_delta: file.gain,
+        });
+        Self {
+            kind: NoteKind::Episode,
+            json,
+        }
+    }
+
+    /// The song that is meant. Files of all ages have different fields, with
+    /// numbers as text or as numbers.
+    pub fn song(&self) -> Option<NotedSong> {
+        if self.kind != NoteKind::Song {
+            return None;
+        }
+        let json: Value = serde_json::from_str(&self.json).ok()?;
+        let artists = json["artist"].as_array().map(Vec::as_slice);
+        let artists = artists.unwrap_or_default().iter().filter_map(|artist| {
+            Some(ArtistRef {
+                name: artist.get(0)?.as_str()?.into(),
+                id: ArtistId(artist.get(1).and_then(number).unwrap_or(0)),
+            })
+        });
+        let text = |key: &str| json[key].as_str().unwrap_or("");
+        Some(NotedSong {
+            id: SongId(number(&json["musicId"]).filter(|id| *id > 0)?),
+            title: text("musicName").into(),
+            artists: artists.collect(),
+            album: AlbumRef {
+                id: AlbumId(number(&json["albumId"]).unwrap_or(0)),
+                name: text("album").into(),
+                artwork: match text("albumPic") {
+                    "" => Artwork::None,
+                    address => Artwork::Remote(address.into()),
+                },
+            },
+            duration: Duration::from_millis(number(&json["duration"]).unwrap_or(0)),
+            md5: json["mp3DocId"].as_str().map(Into::into),
+            // Zero says that it is not known.
+            gain: json["volumeDelta"]
+                .as_f64()
+                .filter(|gain| *gain != 0.0)
+                .map(|gain| gain as f32),
+        })
+    }
+}
+
+/// The song a note tells about. What is missing is empty or zero.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotedSong {
+    pub id: SongId,
+    pub title: Arc<str>,
+    pub artists: Arc<[ArtistRef]>,
+    pub album: AlbumRef,
+    pub duration: Duration,
+    /// Of the file as the service sent it, before anything was written into it.
+    pub md5: Option<Arc<str>>,
+    /// Loudness correction in dB.
+    pub gain: Option<f32>,
+}
+
+/// What goes into a note about the file itself.
+#[derive(Debug, Clone, Copy)]
+pub struct FileFacts<'a> {
+    /// Bits per second; see [`nominal_bitrate`].
+    pub bitrate: u32,
+    /// Before anything was written into it.
+    pub md5: &'a str,
+    /// The extension.
+    pub format: &'a str,
+    /// Loudness correction in dB.
+    pub gain: Option<f32>,
+}
+
+/// The number the service uses for a quality, not the real bit rate.
+pub fn nominal_bitrate(quality: Quality) -> u32 {
+    match quality {
+        Quality::Standard => 128_000,
+        Quality::Higher => 192_000,
+        Quality::ExHigh => 320_000,
+        Quality::Lossless => 999_000,
+        Quality::HiRes => 1_999_000,
+        Quality::Dolby => 2_999_000,
+        Quality::JyEffect => 3_999_000,
+        Quality::JyMaster => 4_999_000,
+        Quality::Sky => 5_999_000,
+        Quality::Vivid => 6_999_000,
+    }
+}
+
+fn number(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn name_and_id(artist: &ArtistRef) -> (&str, Value) {
+    let id = match artist.id.0 {
+        0 => Value::from(0),
+        id => Value::from(id.to_string()),
+    };
+    (artist.name.trim(), id)
+}
+
+fn address(artwork: &Artwork) -> &str {
+    match artwork {
+        Artwork::Remote(address) => address,
+        Artwork::None | Artwork::File(_) => "",
+    }
+}
+
+fn to_json(note: &impl Serialize) -> String {
+    serde_json::to_string(note).expect("texts and numbers only")
+}
+
+/// Without a value it is zero, and whole numbers have no fraction.
+fn gain<S: Serializer>(gain: &Option<f32>, to: S) -> Result<S::Ok, S::Error> {
+    let gain = gain.unwrap_or(0.0);
+    if gain.fract() == 0.0 {
+        return Number::from(gain as i64).serialize(to);
+    }
+    to.serialize_f32(gain)
+}
+
+// The fields in the order that the service's client writes them in.
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SongNote<'a> {
+    music_id: String,
+    music_name: &'a str,
+    artist: Vec<(&'a str, Value)>,
+    album_id: String,
+    album: &'a str,
+    album_pic_doc_id: String,
+    album_pic: &'a str,
+    bitrate: u32,
+    mp3_doc_id: &'a str,
+    duration: u64,
+    mv_id: String,
+    alias: &'a [Arc<str>],
+    trans_names: &'a [Arc<str>],
+    format: &'a str,
+    fee: i32,
+    #[serde(serialize_with = "gain")]
+    volume_delta: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    privilege: Option<Rights>,
+}
+
+#[derive(Serialize)]
+struct Rights {
+    flag: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EpisodeNote<'a> {
+    program_id: String,
+    dj_id: String,
+    dj_name: &'a str,
+    program_name: &'a str,
+    brand: &'a str,
+    serial: i64,
+    main_music: MainMusic<'a>,
+    dj_avatar_url: &'a str,
+    create_time: i64,
+    program_desc: &'a str,
+    radio_id: String,
+    radio_name: &'a str,
+    radio_desc: &'a str,
+    radio_category_id: u64,
+    radio_category: &'a str,
+    radio_fee_type: i32,
+    radio_fee_scope: i32,
+    #[serde(serialize_with = "gain")]
+    volume_delta: Option<f32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MainMusic<'a> {
+    music_id: String,
+    music_name: &'a str,
+    album_pic_doc_id: String,
+    album_pic: &'a str,
+    bitrate: u32,
+    mp3_doc_id: &'a str,
+    duration: u64,
+    format: &'a str,
+}
+
+#[cfg(test)]
+mod tests;

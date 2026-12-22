@@ -1,0 +1,232 @@
+use std::{error::Error, path::Path, thread, time::Instant};
+
+use lapis_model::{Origin, PlayMode, PlayState, PlaylistId, Scene, SessionEnd, SongId, Track};
+use lapis_player::queue::{Candidate, Source as List};
+
+use super::*;
+use crate::fixtures;
+
+type Outcome = std::result::Result<(), Box<dyn Error>>;
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+#[track_caller]
+fn until(what: &str, is: impl Fn() -> bool) {
+    let begun = Instant::now();
+    while !is() {
+        assert!(begun.elapsed() < PATIENCE, "never came: {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn open(
+    dir: &Path,
+    backend: &Arc<FakeBackend>,
+) -> std::result::Result<Arc<Engine>, Box<dyn Error>> {
+    let source = Source::MadeUp {
+        backend: backend.clone(),
+        dir: dir.join("data"),
+    };
+    let Taken::Ours(ground) = Ground::take(&source)? else {
+        return Err("somebody has the directory".into());
+    };
+    let (engine, _notices) = block_on(Engine::open(Arc::new(ground), source))?;
+    Ok(Arc::new(engine))
+}
+
+fn as_scene(scene: fixtures::Scene) -> Arc<FakeBackend> {
+    let backend = Arc::<FakeBackend>::default();
+    backend.set_scene(scene);
+    backend
+}
+
+fn current(engine: &Engine) -> Option<Track> {
+    let queue = engine.player().snapshot().queue;
+    queue.current().map(|entry| entry.track)
+}
+
+const PLAYLIST: Origin = Origin::Playlist(PlaylistId(2));
+
+/// Plays the fourth of some songs until a bit of it was heard.
+fn play(engine: &Engine) -> std::result::Result<Track, Box<dyn Error>> {
+    let songs = fixtures::picks(SongId(100_000), 6).songs;
+    let track = Track::Song(songs[3].id);
+    let source = List {
+        origin: PLAYLIST,
+        name: "通勤路上".into(),
+        scene: Scene::Elsewhere,
+    };
+    let list = songs.iter().map(Candidate::from).collect();
+    engine
+        .play(list, Some(3), source)
+        .map_err(|why| format!("{why:?}"))?;
+    until("sound", || {
+        // More than is asked for later: records are in whole milliseconds.
+        engine.player().position().at > Duration::from_millis(300)
+    });
+    assert_eq!(current(engine), Some(track));
+    Ok(track)
+}
+
+/// In milliseconds, by the statistics of this machine.
+fn heard(profile: &Profile) -> std::result::Result<u128, Box<dyn Error>> {
+    let times = block_on(profile.listening_time(vec![0, i64::MAX]))?;
+    Ok(times.iter().map(Duration::as_millis).sum())
+}
+
+#[test]
+fn everything_is_there_at_the_next_start() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let track = play(&engine)?;
+    engine.player().set_mode(PlayMode::LoopOne);
+    engine
+        .preferences()
+        .update(|settings| settings.remembered.volume = 40);
+    engine.keep_position();
+    Engine::close(engine);
+
+    let engine = open(dir.path(), &backend)?;
+    let snapshot = engine.player().snapshot();
+    assert_eq!(current(&engine), Some(track));
+    assert_eq!(snapshot.state, PlayState::Paused);
+    assert_eq!(snapshot.queue.mode(), PlayMode::LoopOne);
+    assert_eq!(snapshot.queue.upcoming().count(), 5);
+    assert_eq!(snapshot.settings.volume, 0.4);
+    assert!(engine.player().position().at > Duration::from_millis(200));
+    // The song that played at the end was heard as well.
+    assert!(heard(&engine.profile())? > 100);
+    let lists = block_on(engine.profile().lists(5))?;
+    let spot = lists.first().ok_or("no list")?;
+    assert_eq!(spot.origin, PLAYLIST);
+    assert_eq!((spot.spot.index, spot.spot.count), (3, 6));
+
+    // How far the list has come is still known.
+    engine.player().next();
+    engine.player().resume();
+    until("the next start", || {
+        engine.player().snapshot().state == PlayState::Playing
+    });
+    engine.keep_position();
+    let lists = block_on(engine.profile().lists(5))?;
+    assert_eq!(lists.first().map(|list| list.spot.index), Some(4));
+    Ok(())
+}
+
+#[test]
+fn an_account_gets_its_own_queue_and_plays() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("nobody")?;
+    let mine = engine.profile();
+    let track = play(&engine)?;
+
+    backend.set_scene(fixtures::Scene::SomebodyElse);
+    let friend = backend.me().ok_or("nobody")?;
+    let changed = block_on(engine.change(Change::SignedIn(friend.clone())));
+    let new_account = Changed::Account {
+        session_left: false,
+    };
+    assert_eq!(changed, new_account);
+    assert_eq!(engine.account(), Some(friend));
+    assert_eq!(current(&engine), None);
+    let mine = heard(&mine)?;
+    assert!(mine > 100, "{mine}");
+    assert_eq!(heard(&engine.profile())?, 0);
+
+    // An answer about who was there before.
+    let late = block_on(engine.change(Change::Refreshed(me.clone())));
+    assert_eq!(late, Changed::Nothing);
+
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    assert_eq!(current(&engine), Some(track));
+    assert_eq!(engine.player().snapshot().state, PlayState::Paused);
+    assert!(engine.player().position().at > Duration::from_millis(200));
+    Ok(())
+}
+
+#[test]
+fn signing_in_goes_on_with_what_plays() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::SignedOut);
+    let engine = open(dir.path(), &backend)?;
+    assert_eq!(engine.account(), None);
+    let track = play(&engine)?;
+
+    backend.set_scene(fixtures::Scene::Usual);
+    let me = backend.me().ok_or("nobody")?;
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    assert_eq!(current(&engine), Some(track));
+    assert_eq!(engine.player().snapshot().state, PlayState::Playing);
+
+    // The queue belongs to the account now, also at the next start.
+    Engine::close(engine);
+    let engine = open(dir.path(), &backend)?;
+    assert_eq!(current(&engine), Some(track));
+    Ok(())
+}
+
+#[test]
+fn the_service_decides_whether_the_queue_goes() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("nobody")?;
+    let track = play(&engine)?;
+    let _ = block_on(engine.change(Change::Ended(SessionEnd::default())));
+    assert_eq!(engine.account(), None);
+    assert_eq!(current(&engine), Some(track));
+    until("the downloads stop", || engine.downloads().state().held);
+
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    let end = SessionEnd {
+        clear_queue: true,
+        ..SessionEnd::default()
+    };
+    let _ = block_on(engine.change(Change::Ended(end)));
+    // What nobody was signed in for is still there from before.
+    assert_eq!(current(&engine), Some(track));
+    assert_eq!(engine.player().snapshot().state, PlayState::Paused);
+    Ok(())
+}
+
+#[test]
+fn the_player_goes_by_the_settings() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    engine.preferences().update(|settings| {
+        settings.remembered.volume = 50;
+        settings.remembered.podcast_speed = 1.5;
+        settings.equalizer.enabled = true;
+        settings.equalizer.gains.0[0] = 3.0;
+    });
+    assert!(engine.follow_settings().is_empty());
+    let settings = engine.player().snapshot().settings;
+    assert_eq!((settings.volume, settings.podcast_speed), (0.5, 1.5));
+    assert_eq!(settings.equalizer.preamp, -3.0);
+
+    engine
+        .preferences()
+        .update(|settings| settings.remembered.muted = true);
+    drop(engine.follow_settings());
+    assert_eq!(engine.player().snapshot().settings.volume, 0.0);
+    Ok(())
+}
+
+#[test]
+fn a_second_one_leaves_the_directory_alone() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let source = Source::MadeUp {
+        backend: Arc::default(),
+        dir: dir.path().join("data"),
+    };
+    let first = Ground::take(&source)?;
+    assert!(matches!(first, Taken::Ours(_)));
+    let second = Ground::take(&source)?;
+    assert!(matches!(second, Taken::Running(at) if at == dir.path().join("data")));
+    drop(first);
+    assert!(matches!(Ground::take(&source)?, Taken::Ours(_)));
+    Ok(())
+}

@@ -5,23 +5,63 @@
 //! these types, through [`Backend`].
 //!
 //! Text is `Arc<str>`: records are cloned into views on every frame, and gpui's
-//! `SharedString` takes an `Arc<str>` without copying.
+//! `SharedString` takes an `Arc<str>` without copying. Points in time are
+//! milliseconds since the epoch.
 
+mod accounts;
 mod backend;
 mod catalog;
+mod cloud;
+mod discovery;
 mod error;
 mod id;
+mod library;
 mod load;
+mod lyrics;
+mod page;
 mod playback;
+mod podcasts;
+mod search;
+mod social;
 mod user;
 
-pub use backend::{Answer, Backend, LoginCode, LoginStep};
+pub use accounts::{
+    Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd, SessionEndCause,
+};
+pub use backend::{Answer, Backend};
 pub use catalog::{
-    Access, AlbumRef, ArtistRef, Artwork, Block, Playability, Playlist, PlaylistKind,
-    PlaylistSummary, Quality, Song, Tag, TrackEntry,
+    Access, Album, AlbumKind, AlbumRef, AlbumStats, AlbumSummary, Artist, ArtistRef, ArtistSummary,
+    Artwork, Block, Catalog, FileTags, Playability, Playlist, PlaylistKind, PlaylistSummary,
+    Quality, Song, Tag, TrackEntry,
+};
+pub use cloud::{Cloud, CloudFile, CloudFiles, CloudSpace, Upload, UploadStep, Uploading};
+pub use discovery::{
+    Chart, ChartEntry, ChartGroup, DailySong, Discovery, Feature, FeatureTarget, HomeContent,
+    HomeKind, HomeSection, LastRank, PlaylistCard,
 };
 pub use error::{Error, ErrorKind, Result};
-pub use id::{AlbumId, ArtistId, PlaylistId, SongId, UserId};
+pub use id::{
+    AlbumId, ArtistId, CommentId, EpisodeId, FileId, PlaylistId, PodcastCategoryId, PodcastId,
+    SongId, UserId,
+};
+pub use library::{Library, NewPlaylist, Played, PlaylistEdit, SongTag, SongTagGroup, TagGroup};
 pub use load::{Load, Phase};
-pub use playback::{Container, Media, PlayMode, PlayState, Trial};
-pub use user::{Account, Membership, UserRef};
+pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
+pub use page::{Cursor, Page};
+pub use playback::{
+    AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, EpisodeLabel,
+    Label, Media, MediaRequest, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode, PlayReport,
+    PlayState, Playback, Purpose, Roamed, Scene, Track, Trial,
+};
+pub use podcasts::{
+    Episode, EpisodeMark, EpisodeOrder, Podcast, PodcastCategory, PodcastFee, PodcastRef,
+    PodcastSubcategory, PodcastSummary, Podcasts,
+};
+pub use search::{
+    BestMatch, Correction, Exact, Excerpt, HotMark, HotSearch, LyricMatch, Search, SearchOverview,
+    SearchQuery, Suggestion, Suggestions,
+};
+pub use social::{
+    Comment, CommentOrder, Comments, Quote, RankedSong, RankingSpan, Reactions, Social, Thread,
+};
+pub use user::{Account, DeviceKind, Membership, Person, UserProfile, UserRef};

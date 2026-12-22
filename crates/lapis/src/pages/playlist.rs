@@ -4,7 +4,7 @@ use std::time::Duration;
 use gpui::{
     App, ClipboardItem, Context, Entity, IntoElement, Render, Task, Window, prelude::*, px,
 };
-use lapis_model::{Load, Phase, Playlist, PlaylistId, PlaylistKind, SongId};
+use lapis_model::{Load, Origin, Phase, Playlist, PlaylistId, PlaylistKind, SongId};
 use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
     Button, ButtonVariant, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Menu,
@@ -14,7 +14,7 @@ use lapis_ui::{
 
 use crate::artwork;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::player::Turned;
+use crate::playback::{self, Turned};
 use crate::services::services;
 use crate::song_list::SongList;
 
@@ -37,8 +37,8 @@ pub struct PlaylistPage {
 impl PlaylistPage {
     pub fn new(id: PlaylistId, cx: &mut Context<Self>) -> Self {
         // The buttons say whether this playlist is the one that plays.
-        let player = services(cx).player.clone();
-        cx.subscribe(&player, |_, _, _: &Turned, cx| cx.notify())
+        let playback = services(cx).playback.clone();
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         let mut this = Self {
             id,
@@ -54,7 +54,7 @@ impl PlaylistPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.playlist.begin();
         cx.notify();
-        let answer = services(cx).backend.playlist(self.id);
+        let answer = services(cx).backend().playlist(self.id);
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
@@ -63,12 +63,12 @@ impl PlaylistPage {
 
     fn loaded(&mut self, answer: lapis_model::Result<Playlist>, cx: &mut Context<Self>) {
         let answer = answer.map(|mut playlist| {
-            let (id, scroll) = (self.id, self.scroll.clone());
+            let (source, scroll) = (playback::source(&playlist.summary), self.scroll.clone());
             let entries = playlist.entries.clone();
             let known = std::mem::take(&mut playlist.songs);
             let songs = services(cx).songs.clone();
             songs.update(cx, |songs, cx| songs.add(known, cx));
-            self.songs = Some(cx.new(|cx| SongList::new(entries, id, scroll, cx)));
+            self.songs = Some(cx.new(|cx| SongList::new(entries, source, scroll, cx)));
             playlist
         });
         self.playlist.finish(answer);
@@ -76,8 +76,8 @@ impl PlaylistPage {
     }
 
     fn is_playing(&self, cx: &App) -> bool {
-        let player = services(cx).player.read(cx);
-        player.source() == Some(self.id) && player.is_playing()
+        let playback = services(cx).playback.read(cx);
+        playback.is_from(Origin::Playlist(self.id)) && playback.is_playing()
     }
 
     /// The length of all songs together, if all are known.

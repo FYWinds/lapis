@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lapis_model::{
-    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, Playability, Playlist,
-    PlaylistId, PlaylistKind, PlaylistSummary, Quality, Song, SongId, Tag, TrackEntry, UserId,
-    UserRef,
+    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, LastRank, Pick, Picks,
+    Playability, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, Quality, Song, SongId, Tag,
+    TrackEntry, UserId, UserRef,
 };
 
 const HEADS: [&str; 24] = [
@@ -216,6 +216,34 @@ fn picture(name: impl std::fmt::Display) -> Artwork {
     Artwork::Remote(format!("made-up:{name}").into())
 }
 
+/// Songs the service would choose after this one, the same ones each time.
+pub fn picks(after: SongId, count: u64) -> Picks {
+    let songs: Vec<_> = (1..)
+        .map(|step| SongId(FIRST + mix(after.0 + step * 7_919) % SONGS))
+        .filter_map(song)
+        .filter(|song| song.access.play == Playability::Playable)
+        .take(count as usize)
+        .collect();
+    let picks = songs.iter().map(|song| Pick {
+        song: song.id,
+        play: Some(song.access.play),
+        recommended: true,
+        alg: Some("made-up".into()),
+    });
+    Picks {
+        picks: picks.collect(),
+        songs,
+    }
+}
+
+pub fn somebody_else() -> UserRef {
+    UserRef {
+        id: UserId(2),
+        name: "借电脑的朋友".into(),
+        avatar: Artwork::None,
+    }
+}
+
 pub fn me() -> UserRef {
     UserRef {
         id: UserId(1),
@@ -295,6 +323,9 @@ pub fn song(id: SongId) -> Option<Song> {
             artwork,
         },
         duration: Duration::from_secs(95 + (dice >> 30) % 260),
+        disc: 1,
+        number: 1 + (dice >> 50) as u32 % 12,
+        released_at: Some(1_700_000_000_000 - (album * 31) as i64 * DAY),
         in_cloud: dice % 23 == 5,
         access: Access {
             best: Some(match (dice >> 40) % 3 {
@@ -327,7 +358,8 @@ fn summary(index: usize, outline: &Outline, count: usize) -> PlaylistSummary {
         owner: Some(owner),
         kind: outline.kind,
         private: outline.title == "深夜写代码",
-        song_count: count as u32,
+        song_count: Some(count as u32),
+        songs_changed_at: None,
         play_count: outline.plays,
     }
 }
@@ -377,6 +409,7 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
             TrackEntry {
                 song: SongId(song),
                 added_at: Some(now - position as i64 * pace - jitter),
+                last_rank: LastRank::Unknown,
             }
         })
         .collect();
@@ -391,6 +424,9 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
         tags: Arc::new([]),
         created_at: now - count as i64 * pace - 40 * DAY,
         updated_at: now - DAY,
+        subscriber_count: outline.plays / 700,
+        share_count: outline.plays / 9_000,
+        comment_count: outline.plays / 4_000,
         entries,
         songs,
     })

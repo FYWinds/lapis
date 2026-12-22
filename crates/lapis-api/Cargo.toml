@@ -1,0 +1,65 @@
+[package]
+name = "lapis-api"
+description = "Talks to the music service: request format, sign-in, catalogue and stream addresses"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Asking endpoints as they are, to find out what they answer. Never in the app.
+probe = []
+
+[dependencies]
+aes = "0.9.4"
+base64.workspace = true
+bytes = "1.12.2"
+chacha20 = "0.10.2"
+flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
+getrandom = "0.4.4"
+hmac = "0.13.0"
+http-body-util = "0.1.5"
+httpdate = "1.0.4"
+# For the one request whose headers have to be exactly those they should be; the
+# rest goes through "reqwest", which is made of the same parts.
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-tls = "0.6.0"
+hyper-util = { version = "0.1.22", features = ["client-legacy", "client-proxy", "client-proxy-system", "http1", "tokio"] }
+lapis-device.workspace = true
+lapis-disk.workspace = true
+lapis-model.workspace = true
+lapis-signer-api.workspace = true
+libloading = "0.8.9"
+log = "0.4.35"
+md-5 = "0.11.0"
+native-tls = "0.2.18"
+num-bigint = "0.4.8"
+percent-encoding = "2.3.2"
+# The system's own TLS: no C code to build, and the certificates the user trusts.
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "native-tls", "socks", "system-proxy"] }
+# "raw_value": one malformed record must not take the whole list with it.
+serde_json = { workspace = true, features = ["raw_value"] }
+serde.workspace = true
+sha1 = "0.11.0"
+tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+tower-service = "0.3.3"
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+# The files that reports are sent in are one stream of it, cut into pieces.
+zstd = { version = "0.14.3", default-features = false }
+
+[[example]]
+name = "probe"
+required-features = ["probe"]
+
+[[example]]
+name = "tour"
+required-features = ["probe"]
+
+[[example]]
+name = "changes"
+required-features = ["probe"]
+
+[dev-dependencies]
+qrcode = { version = "0.15.0", default-features = false }
+tempfile = "3.27.0"

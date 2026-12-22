@@ -1,0 +1,276 @@
+//! Paths as Windows compares them, and moving files about.
+
+use std::{
+    collections::HashMap,
+    fs, io,
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use lapis_model::{Error, ErrorKind};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
+
+/// Milliseconds since the epoch.
+pub(crate) fn now() -> i64 {
+    millis(SystemTime::now())
+}
+
+pub(crate) fn millis(time: SystemTime) -> i64 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_millis() as i64,
+        Err(before) => -(before.duration().as_millis() as i64),
+    }
+}
+
+/// An id that was never given before, also not by another process that works
+/// with the same records.
+pub(crate) fn next_id(last: &mut u64) -> u64 {
+    /// The time goes above these bits, which are different everywhere.
+    const RANDOM: u32 = 20;
+    let time = now().max(0) as u64;
+    let new = time << RANDOM | fastrand::u64(..1 << RANDOM);
+    *last = new.max(*last + 1);
+    *last
+}
+
+/// The same for all ways to write the case of a path.
+pub(crate) fn key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+/// Whether a path is this one or somewhere below it. Both are keys.
+pub(crate) fn is_within(key: &str, root: &str) -> bool {
+    key.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\') || root.ends_with('\\'))
+}
+
+/// Complete, and without what makes no difference.
+pub(crate) fn tidy(path: &Path) -> io::Result<PathBuf> {
+    Ok(std::path::absolute(path)?.components().collect())
+}
+
+/// For functions of the system that would not take a long path otherwise.
+fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    let path = std::path::absolute(path)?;
+    let text = path.as_os_str();
+    let mut wide: Vec<u16> = text.encode_wide().collect();
+    let given = path.to_string_lossy();
+    if !given.starts_with(r"\\?\") && !given.starts_with(r"\\.\") {
+        let (prefix, skipped) = match given.starts_with(r"\\") {
+            true => (r"\\?\UNC\", 2),
+            false => (r"\\?\", 0),
+        };
+        wide.splice(..skipped, prefix.encode_utf16());
+    }
+    wide.push(0);
+    Ok(wide)
+}
+
+/// Moves a file within a disk. Fails with [`io::ErrorKind::AlreadyExists`] if
+/// there is something at the other end, which `fs::rename` would replace.
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from)?, wide(to)?);
+    // SAFETY: both end with a zero.
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if moved == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Bytes on the disk of a directory: what is free for this user, and all.
+pub(crate) fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
+    // It may not have been made yet.
+    let dir = dir.ancestors().find(|dir| dir.is_dir());
+    let dir = wide(dir.ok_or(io::ErrorKind::NotFound)?)?;
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: the path ends with a zero, and the numbers outlive the call.
+    let known = unsafe {
+        GetDiskFreeSpaceExW(
+            dir.as_ptr(),
+            &raw mut free,
+            &raw mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    if known == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((free, total))
+}
+
+pub(crate) fn storage(error: impl std::fmt::Display) -> Error {
+    Error::new(ErrorKind::Storage, error.to_string())
+}
+
+/// Puts files into the recycle bin and says which ones did not go, and why.
+/// What is not there counts as gone.
+pub(crate) fn recycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+    let gone = |path: PathBuf| {
+        if !path.exists() {
+            return None;
+        }
+        let result = bin::put(&path);
+        result.err().map(|error| (path, error))
+    };
+    paths.into_iter().filter_map(gone).collect()
+}
+
+/// Takes files out of the recycle bin again, the one that was put there last if
+/// there are several, and says which ones did not come, and why.
+pub(crate) fn unrecycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+    let (mut wanted, mut failed) = (Vec::new(), Vec::new());
+    for path in paths.into_iter().filter(|path| !path.exists()) {
+        // Its directory may have become empty and been removed.
+        match path.parent().map_or(Ok(()), fs::create_dir_all) {
+            Ok(()) => wanted.push(path),
+            Err(error) => failed.push((path, storage(error))),
+        }
+    }
+    if !wanted.is_empty() {
+        failed.extend(bin::take(wanted));
+    }
+    failed
+}
+
+fn not_in_the_bin() -> Error {
+    Error::new(ErrorKind::NotFound, "not in the recycle bin")
+}
+
+mod real_bin {
+    use super::*;
+
+    pub fn put(path: &Path) -> Result<(), Error> {
+        trash::delete(path).map_err(storage)
+    }
+
+    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+        let mut items = match trash::os_limited::list() {
+            Ok(items) => items,
+            Err(error) => {
+                let error = storage(error);
+                return paths
+                    .into_iter()
+                    .map(|path| (path, error.clone()))
+                    .collect();
+            }
+        };
+        items.sort_by_key(|item| item.time_deleted);
+        let mut last: HashMap<_, _> = items
+            .into_iter()
+            .map(|item| (key(&item.original_path()), item))
+            .collect();
+        let take = |path: PathBuf| {
+            let item = last.remove(&key(&path)).ok_or_else(not_in_the_bin);
+            // One by one: a failure ends the whole call.
+            let taken = item.and_then(|i| trash::os_limited::restore_all([i]).map_err(storage));
+            taken.err().map(|error| (path, error))
+        };
+        paths.into_iter().filter_map(take).collect()
+    }
+}
+
+#[cfg(not(test))]
+use real_bin as bin;
+
+/// Tests must not fill the recycle bin of whoever runs them.
+#[cfg(test)]
+mod bin {
+    use std::sync::{LazyLock, Mutex};
+
+    use super::*;
+
+    static FILES: LazyLock<Mutex<HashMap<String, Vec<u8>>>> = LazyLock::new(Mutex::default);
+
+    pub fn put(path: &Path) -> Result<(), Error> {
+        let bytes = fs::read(path).map_err(storage)?;
+        fs::remove_file(path).map_err(storage)?;
+        FILES.lock().unwrap().insert(key(path), bytes);
+        Ok(())
+    }
+
+    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+        let take = |path: PathBuf| {
+            let bytes = FILES.lock().unwrap().remove(&key(&path));
+            let taken = bytes
+                .ok_or_else(not_in_the_bin)
+                .and_then(|bytes| fs::write(&path, bytes).map_err(storage));
+            taken.err().map(|error| (path, error))
+        };
+        paths.into_iter().filter_map(take).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_is_not_within_one_whose_name_it_begins_with() {
+        assert!(is_within(r"d:\a\b", r"d:\a") && is_within(r"d:\a", r"d:\a"));
+        assert!(!is_within(r"d:\ab", r"d:\a"));
+        assert!(is_within(r"d:\a", r"d:\"));
+    }
+
+    #[test]
+    fn moving_does_not_replace() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        let error = move_new(&a, &b).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&b).unwrap(), b"b");
+        fs::remove_file(&b).unwrap();
+        move_new(&a, &b).unwrap();
+        assert!(!a.exists() && fs::read(&b).unwrap() == b"a");
+    }
+
+    /// `cargo test -p lapis-files -- --ignored bin`
+    #[test]
+    #[ignore = "uses the recycle bin of the system"]
+    fn the_recycle_bin_gives_back_what_was_put_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lapis test.txt");
+        fs::write(&path, "content").unwrap();
+        real_bin::put(&path).unwrap();
+        assert!(!path.exists());
+        let other = dir.path().join("other");
+        let failed = real_bin::take(vec![other.clone(), path.clone()]);
+        assert_eq!(fs::read(&path).unwrap(), b"content");
+        assert_eq!((failed.len(), &failed[0].0), (1, &other));
+    }
+
+    #[test]
+    fn what_is_in_the_bin_comes_back_without_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["a", "b", "c"].map(|name| dir.path().join(name));
+        fs::write(&files[0], "a").unwrap();
+        fs::write(&files[2], "c").unwrap();
+        assert!(recycle(files.to_vec()).is_empty());
+        let failed = unrecycle(files.to_vec());
+        assert!(files[0].exists() && files[2].exists());
+        assert_eq!((failed.len(), &failed[0].0), (1, &files[1]));
+        assert_eq!(failed[0].1.kind, ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn ids_only_grow() {
+        let mut last = u64::MAX >> 1;
+        assert_eq!(next_id(&mut last), (u64::MAX >> 1) + 1);
+        let (mut one, mut other) = (0, 0);
+        let first = next_id(&mut one);
+        assert!(next_id(&mut one) > first && i64::try_from(first).is_ok());
+        assert_ne!(next_id(&mut one), next_id(&mut other));
+    }
+
+    #[test]
+    fn a_disk_has_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let (free, total) = disk_space(&dir.path().join("not/there")).unwrap();
+        assert!(free > 0 && free <= total);
+    }
+}

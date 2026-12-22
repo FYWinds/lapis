@@ -1,0 +1,257 @@
+//! What the tests of several modules need: sources, tones and an allocator that
+//! knows when it must not be used.
+
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    f64::consts::TAU,
+    io,
+    sync::{Arc, Mutex},
+    task::{Context, Poll, Waker},
+};
+
+use crate::ByteSource;
+
+pub const TONE: f64 = 1000.0;
+/// Where the tone in the files `first.*` and `second.*` is cut.
+pub const CUT: usize = 33333;
+pub const SECOND: usize = 20000;
+
+/// One of the files in `tests/audio`.
+pub fn audio(name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/audio/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+}
+
+/// A stereo WAV file.
+pub fn wav(rate: u32, samples: &[f32]) -> Vec<u8> {
+    let data = samples.len() as u32 * 4;
+    let mut file = Vec::new();
+    file.extend(b"RIFF");
+    file.extend((36 + data).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    // IEEE float, two channels.
+    file.extend([3, 0, 2, 0]);
+    file.extend(rate.to_le_bytes());
+    file.extend((rate * 8).to_le_bytes());
+    file.extend([8, 0, 32, 0]);
+    file.extend(b"data");
+    file.extend(data.to_le_bytes());
+    file.extend(samples.iter().flat_map(|sample| sample.to_le_bytes()));
+    file
+}
+
+/// Stereo, both channels alike, from sample `from` of an endless tone.
+pub fn tone(frequency: f64, rate: u32, amplitude: f64, from: usize, frames: usize) -> Vec<f32> {
+    (from..from + frames)
+        .flat_map(|n| {
+            let sample = amplitude * (TAU * frequency * n as f64 / f64::from(rate)).sin();
+            [sample as f32; 2]
+        })
+        .collect()
+}
+
+pub fn left(samples: &[f32]) -> Vec<f64> {
+    samples.iter().step_by(2).map(|&s| f64::from(s)).collect()
+}
+
+pub fn right(samples: &[f32]) -> Vec<f64> {
+    left(&samples[1..])
+}
+
+pub fn rms(samples: &[f64]) -> f64 {
+    (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt()
+}
+
+pub fn db(ratio: f64) -> f64 {
+    20.0 * ratio.log10()
+}
+
+/// A tone found in samples.
+#[derive(Debug, Clone, Copy)]
+pub struct Tone {
+    pub amplitude: f64,
+    /// At the first sample.
+    pub phase: f64,
+    /// RMS of what is left without it.
+    pub rest: f64,
+}
+
+/// The tone of a known frequency that fits best.
+pub fn fit(samples: &[f64], frequency: f64, rate: u32) -> Tone {
+    let step = TAU * frequency / f64::from(rate);
+    let (mut ss, mut sc, mut cc, mut xs, mut xc) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for (n, x) in samples.iter().enumerate() {
+        let (s, c) = (step * n as f64).sin_cos();
+        ss += s * s;
+        sc += s * c;
+        cc += c * c;
+        xs += x * s;
+        xc += x * c;
+    }
+    let determinant = ss * cc - sc * sc;
+    let a = (xs * cc - xc * sc) / determinant;
+    let b = (xc * ss - xs * sc) / determinant;
+    let rest: Vec<f64> = samples
+        .iter()
+        .enumerate()
+        .map(|(n, x)| {
+            let (s, c) = (step * n as f64).sin_cos();
+            x - a * s - b * c
+        })
+        .collect();
+    Tone {
+        amplitude: a.hypot(b),
+        phase: b.atan2(a),
+        rest: rms(&rest),
+    }
+}
+
+/// The exact frequency of a tone that is close to `about`, from how far its
+/// phase drifts between the two halves.
+pub fn frequency(samples: &[f64], about: f64, rate: u32) -> f64 {
+    let half = samples.len() / 2;
+    let (a, b) = (
+        fit(&samples[..half], about, rate).phase,
+        fit(&samples[half..2 * half], about, rate).phase,
+    );
+    let expected = TAU * about * half as f64 / f64::from(rate);
+    let drift = (b - a - expected).rem_euclid(TAU);
+    let drift = if drift > TAU / 2.0 {
+        drift - TAU
+    } else {
+        drift
+    };
+    about + drift * f64::from(rate) / TAU / half as f64
+}
+
+/// A file of which only the first bytes have arrived so far, or a complete one.
+pub struct Memory {
+    data: Vec<u8>,
+    state: Mutex<Loading>,
+}
+
+struct Loading {
+    there: usize,
+    broken: bool,
+    waker: Option<Waker>,
+    /// Offsets that were asked for and do not follow the read before.
+    jumps: Vec<u64>,
+    end: u64,
+}
+
+impl Memory {
+    pub fn complete(data: Vec<u8>) -> Arc<Self> {
+        let there = data.len();
+        Self::partial(data, there)
+    }
+
+    pub fn partial(data: Vec<u8>, there: usize) -> Arc<Self> {
+        Arc::new(Self {
+            data,
+            state: Mutex::new(Loading {
+                there,
+                broken: false,
+                waker: None,
+                jumps: Vec::new(),
+                end: 0,
+            }),
+        })
+    }
+
+    pub fn arrive(&self, there: usize) {
+        let mut state = self.state.lock().unwrap();
+        state.there = there.min(self.data.len());
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    pub fn fail(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.broken = true;
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Whether a reader is waiting for bytes that are not there.
+    pub fn is_waited_for(&self) -> bool {
+        self.state.lock().unwrap().waker.is_some()
+    }
+
+    pub fn jumps(&self) -> Vec<u64> {
+        std::mem::take(&mut self.state.lock().unwrap().jumps)
+    }
+}
+
+impl ByteSource for Memory {
+    fn size(&self) -> u64 {
+        self.data.len() as u64
+    }
+
+    fn poll_read_at(
+        &self,
+        cx: &mut Context<'_>,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let mut state = self.state.lock().unwrap();
+        let start = offset as usize;
+        if start >= state.there {
+            if state.broken {
+                return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
+            }
+            state.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        if offset != state.end {
+            state.jumps.push(offset);
+        }
+        let end = (start + buf.len()).min(state.there);
+        buf[..end - start].copy_from_slice(&self.data[start..end]);
+        state.end = end as u64;
+        Poll::Ready(Ok(end - start))
+    }
+}
+
+struct Watchful;
+
+thread_local! {
+    static FORBIDDEN: Cell<bool> = const { Cell::new(false) };
+    static ALLOCATIONS: Cell<u32> = const { Cell::new(0) };
+}
+
+#[global_allocator]
+static ALLOCATOR: Watchful = Watchful;
+
+fn note() {
+    if FORBIDDEN.get() {
+        ALLOCATIONS.set(ALLOCATIONS.get() + 1);
+    }
+}
+
+// SAFETY: everything is passed on to the system's allocator unchanged.
+unsafe impl GlobalAlloc for Watchful {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note();
+        // SAFETY: the caller's promise is passed on.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, memory: *mut u8, layout: Layout) {
+        note();
+        // SAFETY: as above.
+        unsafe { System.dealloc(memory, layout) }
+    }
+}
+
+/// Runs `f` and tells how often it allocated or freed memory.
+pub fn allocations<T>(f: impl FnOnce() -> T) -> (T, u32) {
+    ALLOCATIONS.set(0);
+    FORBIDDEN.set(true);
+    let result = f();
+    FORBIDDEN.set(false);
+    (result, ALLOCATIONS.get())
+}

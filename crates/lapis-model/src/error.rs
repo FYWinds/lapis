@@ -2,12 +2,16 @@ use std::{fmt, sync::Arc};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Why something could not be had, as far as the interface has to tell cases
-/// apart. `detail` is for logs and the "copy details" action, not for reading.
+/// Why something could not be had or done, as far as the interface has to tell
+/// cases apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     pub kind: ErrorKind,
+    /// For logs and the "copy details" action, not for reading.
     pub detail: Arc<str>,
+    /// What the service wants the user to be told. It knows more about the case
+    /// than `kind` does, so it goes before words of one's own.
+    pub notice: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,10 +26,28 @@ pub enum ErrorKind {
     Denied,
     /// Deleted, or never existed.
     NotFound,
+    /// The address no longer works; a new one may.
+    Expired,
     /// The service wants a human check first.
     Verification,
+    /// The service wants a phone number on the account first.
+    PhoneNeeded,
+    /// It is there already.
+    Duplicate,
+    /// No more of this for the account: it follows too many people, the cloud
+    /// drive is full, the downloads of the month are used up.
+    Limit,
+    /// It was changed elsewhere meanwhile, and the change asked for was made for
+    /// how it was before.
+    Outdated,
+    /// The service understood and will not do it. Trying again does not help.
+    Refused,
     /// This client does not understand the answer.
     Protocol,
+    /// Something on this machine could not be read or written.
+    Storage,
+    /// There is nothing to play sound on.
+    NoOutput,
 }
 
 impl Error {
@@ -33,6 +55,14 @@ impl Error {
         Self {
             kind,
             detail: detail.into(),
+            notice: None,
+        }
+    }
+
+    pub fn with_notice(self, notice: impl Into<Arc<str>>) -> Self {
+        Self {
+            notice: Some(notice.into()),
+            ..self
         }
     }
 }

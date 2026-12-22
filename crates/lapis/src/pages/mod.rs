@@ -1,6 +1,7 @@
 #[cfg(feature = "devtools")]
 mod gallery;
 mod playlist;
+mod start;
 
 use gpui::{App, AppContext as _, Window};
 use lapis_model::Error;
@@ -9,12 +10,17 @@ use lapis_ui::{Button, IconName, Message};
 
 use crate::navigator::OpenPage;
 use crate::route::Route;
+use crate::words;
 
 /// Builds the page of a route.
 pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
     #[cfg(not(feature = "devtools"))]
     let _ = &window;
     match route {
+        Route::Start => {
+            let page = cx.new(start::StartPage::new);
+            OpenPage::new(route, page, cx)
+        }
         Route::Playlist(id) => {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, cx));
             OpenPage::new(route, page, cx)
@@ -31,28 +37,23 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
 /// where that may help.
 fn failure(error: &Error, retry: impl Fn(&mut Window, &mut App) + 'static) -> Message {
     let (icon, title, text) = match error.kind {
-        ErrorKind::Offline => (IconName::WifiOff, "没有网络", "连上网络后再试一次"),
-        ErrorKind::Server | ErrorKind::Protocol => (
-            IconName::CircleAlert,
-            "没能加载出来",
-            "服务器没有回应，再试一次通常就好",
-        ),
+        ErrorKind::Offline => (IconName::WifiOff, "没有网络", Some("连上网络后再试一次")),
         ErrorKind::SignedOut => (
             IconName::CircleUser,
             "登录后才能看到",
-            "登录后，你的歌单和收藏会同步过来",
+            Some("登录后，你的歌单和收藏会同步过来"),
         ),
         ErrorKind::Denied => (
             IconName::Lock,
             "没有权限查看",
-            "对方把这里设成了只有自己可见",
+            Some("对方把这里设成了只有自己可见"),
         ),
-        ErrorKind::NotFound => (IconName::Inbox, "这里已经没有了", "它可能已经被删除"),
-        ErrorKind::Verification => (
-            IconName::CircleAlert,
-            "要先通过验证",
-            "用官方客户端或网页登录一次，通过验证后再试",
-        ),
+        ErrorKind::NotFound => (IconName::Inbox, "这里已经没有了", Some("它可能已经被删除")),
+        _ => (IconName::CircleAlert, "没能加载出来", None),
+    };
+    let text = match text.filter(|_| error.notice.is_none()) {
+        Some(text) => text.into(),
+        None => words::trouble(error),
     };
     let message = Message::new(icon, title).text(text).page();
     match error.kind {

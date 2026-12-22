@@ -87,15 +87,25 @@ impl DevTools {
     }
 }
 
-/// Call once, after `lapis_ui::init` and before opening a window. Installs the
-/// experiments with the local overrides applied.
-pub fn init(cx: &mut App, info: AppInfo) {
-    let dir = std::env::var_os("LAPIS_DEV_DIR")
+fn dir() -> PathBuf {
+    std::env::var_os("LAPIS_DEV_DIR")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| lapis_dev_bridge::local_state_dir().map(|dir| dir.join("dev")))
-        .unwrap_or_else(|| std::env::temp_dir().join("lapis-dev"));
+        .unwrap_or_else(|| std::env::temp_dir().join("lapis-dev"))
+}
 
+/// What was chosen last for a [`Choice`], by its identifier. Also works before
+/// [`init`], for what has to be known earlier.
+pub fn saved_choice(id: &str) -> Option<String> {
+    let mut state = DevState::load(&dir().join("state.json"));
+    state.choices.remove(id)
+}
+
+/// Call once, after `lapis_ui::init` and before opening a window. Installs the
+/// experiments with the local overrides applied.
+pub fn init(cx: &mut App, info: AppInfo) {
+    let dir = dir();
     cx.set_global(ActiveExperiments(load_experiments(
         &dir.join("experiments.json"),
     )));

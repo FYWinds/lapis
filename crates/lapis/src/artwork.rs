@@ -1,52 +1,60 @@
 //! Pictures: asked for when something that shows them is drawn, made exactly
-//! as large as they are drawn, and forgotten when many others came since.
+//! as large as they are drawn, given up when that is scrolled away, and
+//! forgotten when many others came since.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Window};
+use bytes::Bytes;
+use gpui::{
+    App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Task, Window,
+};
 use image::imageops::FilterType;
-use lapis_model::{Answer, Artwork};
+use lapis_model::{Answer, Artwork, Error, ErrorKind};
 use lapis_ui::{CoverArt, Palette};
 
 use crate::services::services;
 
-/// Gets the file behind the address of a picture, about so many pixels wide.
-pub type LoadPicture = fn(Arc<str>, u32) -> Answer<Vec<u8>>;
-
 /// Files asked for at the same time.
 const AT_ONCE: usize = 6;
-/// What was not drawn for this long is not worth starting any more.
-const STALE: Duration = Duration::from_millis(400);
+/// When a view was drawn again for so long without a picture, it no longer
+/// shows it.
+const GONE: Duration = Duration::from_millis(400);
+/// What could not be loaded is asked for again after this long, if somebody
+/// still wants it.
+const AGAIN: Duration = Duration::from_secs(20);
 /// How much memory decoded pictures may take.
 const ROOM: usize = 96 << 20;
 /// The side of the copy the colours are taken from.
 const SAMPLE: u32 = 48;
 
-type Key = (Arc<str>, u32);
+type Key = (Artwork, u32);
+
+/// The views that wait for a picture, and when each last drew it.
+type Waiting = Vec<(EntityId, Instant)>;
 
 enum Slot {
-    /// Waits to be asked for: last wanted then, by these views.
-    Wanted {
-        at: Instant,
-        by: Vec<EntityId>,
-    },
+    Wanted(Waiting),
     Asked {
-        by: Vec<EntityId>,
+        by: Waiting,
+        /// Dropping it gives up on the picture.
+        _loading: Task<()>,
     },
     Ready {
         picture: Arc<RenderImage>,
         used: u64,
     },
-    Failed,
+    /// There is no such picture, or none before this time.
+    Failed(Option<Instant>),
 }
 
 /// The pictures in memory.
 pub struct ArtworkCache {
-    load: LoadPicture,
     slots: HashMap<Key, Slot>,
-    palettes: HashMap<Arc<str>, Palette>,
+    palettes: HashMap<Artwork, Palette>,
+    /// When a view last drew any picture.
+    drawn: HashMap<EntityId, Instant>,
     loading: usize,
     bytes: usize,
     /// Counts uses, to tell which picture was not used the longest.
@@ -79,12 +87,31 @@ fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
     Some(Decoded { picture, palette })
 }
 
+/// Gets the file of a picture that is drawn so many pixels wide.
+fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
+    let engine = &services(cx).engine;
+    let none = |what| Error::new(ErrorKind::NotFound, what);
+    match artwork {
+        Artwork::Remote(address) => engine.pictures().get(address, pixels),
+        Artwork::File(id) => {
+            let cover = engine.local_cover(*id);
+            Box::pin(async move {
+                let cover = cover.await?;
+                cover
+                    .map(Bytes::from)
+                    .ok_or_else(|| none("the file has no cover"))
+            })
+        }
+        Artwork::None => Box::pin(async move { Err(none("no picture")) }),
+    }
+}
+
 impl ArtworkCache {
-    pub fn new(load: LoadPicture) -> Self {
+    pub fn new() -> Self {
         Self {
-            load,
             slots: HashMap::new(),
             palettes: HashMap::new(),
+            drawn: HashMap::new(),
             loading: 0,
             bytes: 0,
             clock: 0,
@@ -93,103 +120,131 @@ impl ArtworkCache {
 
     fn get(
         &mut self,
-        address: &Arc<str>,
+        artwork: &Artwork,
         pixels: u32,
         view: EntityId,
         cx: &mut Context<Self>,
     ) -> Option<CoverArt> {
         self.clock += 1;
-        let wait = |by: &mut Vec<EntityId>| {
-            if !by.contains(&view) {
-                by.push(view);
-            }
+        let now = Instant::now();
+        self.drawn.insert(view, now);
+        let wait = |by: &mut Waiting| match by.iter_mut().find(|(other, _)| *other == view) {
+            Some((_, at)) => *at = now,
+            None => by.push((view, now)),
         };
-        match self.slots.get_mut(&(address.clone(), pixels)) {
+        let key = (artwork.clone(), pixels);
+        match self.slots.get_mut(&key) {
             Some(Slot::Ready { picture, used }) => {
                 *used = self.clock;
                 return Some(CoverArt::Picture(picture.clone()));
             }
-            Some(Slot::Failed) => return None,
-            Some(Slot::Asked { by }) => wait(by),
-            Some(Slot::Wanted { at, by }) => {
-                *at = Instant::now();
-                wait(by);
+            Some(Slot::Failed(until)) => {
+                if until.is_none_or(|until| now < until) {
+                    return None;
+                }
+                self.slots.insert(key, Slot::Wanted(vec![(view, now)]));
             }
+            Some(Slot::Asked { by, .. } | Slot::Wanted(by)) => wait(by),
             None => {
-                let slot = Slot::Wanted {
-                    at: Instant::now(),
-                    by: vec![view],
-                };
-                self.slots.insert((address.clone(), pixels), slot);
+                self.slots.insert(key, Slot::Wanted(vec![(view, now)]));
             }
         }
         self.start(cx);
         Some(CoverArt::Loading)
     }
 
+    /// Gives up on what nobody shows any more.
+    fn give_up(&mut self) {
+        let (drawn, loading) = (&self.drawn, &mut self.loading);
+        let mut waits = false;
+        self.slots.retain(|_, slot| {
+            let (by, is_asked) = match slot {
+                Slot::Wanted(by) => (by, false),
+                Slot::Asked { by, .. } => (by, true),
+                Slot::Ready { .. } | Slot::Failed(_) => return true,
+            };
+            by.retain(|(view, at)| drawn.get(view).is_some_and(|last| *last - *at <= GONE));
+            let stays = !by.is_empty();
+            *loading -= usize::from(is_asked && !stays);
+            waits |= stays;
+            stays
+        });
+        if !waits {
+            self.drawn.clear();
+        }
+    }
+
     /// Asks for what is wanted, the latest first, as far as there is room.
     fn start(&mut self, cx: &mut Context<Self>) {
+        self.give_up();
         while self.loading < AT_ONCE {
-            let now = Instant::now();
             let latest = self
                 .slots
                 .iter()
                 .filter_map(|(key, slot)| match slot {
-                    Slot::Wanted { at, .. } => Some((*at, key)),
+                    Slot::Wanted(by) => Some((by.iter().map(|(_, at)| *at).max(), key)),
                     _ => None,
                 })
                 .max_by_key(|(at, _)| *at)
-                .map(|(at, key)| (at, key.clone()));
-            let Some((at, key)) = latest else {
+                .map(|(_, key)| key.clone());
+            let Some(key) = latest else {
                 return;
             };
-            if now - at > STALE {
-                // The rest was scrolled past even longer ago. Whoever shows
-                // one of them again asks again.
-                self.slots
-                    .retain(|_, slot| !matches!(slot, Slot::Wanted { .. }));
-                return;
-            }
-            let Some(slot) = self.slots.get_mut(&key) else {
+            let Some(Slot::Wanted(by)) = self.slots.remove(&key) else {
                 return;
             };
-            if let Slot::Wanted { by, .. } = slot {
-                *slot = Slot::Asked {
-                    by: std::mem::take(by),
-                };
-            }
             self.loading += 1;
-            let file = (self.load)(key.0.clone(), key.1);
-            cx.spawn(async move |this, cx| {
-                let pixels = key.1;
-                let decoded = cx
-                    .background_spawn(async move { decode(&file.await.ok()?, pixels) })
-                    .await;
-                let _ = this.update(cx, |this, cx| this.finish(key, decoded, cx));
-            })
-            .detach();
+            let asked = key.clone();
+            let file = file(&key.0, key.1, cx);
+            let loading = cx.spawn(async move |this, cx| {
+                let pixels = asked.1;
+                let decoded = cx.background_spawn(async move {
+                    let file = file.await?;
+                    let nonsense = || Error::new(ErrorKind::Protocol, "not a picture");
+                    decode(&file, pixels).ok_or_else(nonsense)
+                });
+                let decoded = decoded.await;
+                let _ = this.update(cx, |this, cx| this.finish(asked, decoded, cx));
+            });
+            let slot = Slot::Asked {
+                by,
+                _loading: loading,
+            };
+            self.slots.insert(key, slot);
         }
     }
 
-    fn finish(&mut self, key: Key, decoded: Option<Decoded>, cx: &mut Context<Self>) {
+    fn finish(&mut self, key: Key, decoded: Result<Decoded, Error>, cx: &mut Context<Self>) {
         self.loading -= 1;
         self.clock += 1;
+        let (artwork, pixels) = &key;
         let slot = match decoded {
-            Some(Decoded { picture, palette }) => {
-                self.palettes.insert(key.0.clone(), palette);
-                self.bytes += size_of(key.1);
+            Ok(Decoded { picture, palette }) => {
+                self.palettes.insert(artwork.clone(), palette);
+                self.bytes += size_of(*pixels);
                 Slot::Ready {
                     picture,
                     used: self.clock,
                 }
             }
-            None => Slot::Failed,
+            Err(error) => {
+                log::debug!("a picture: {error}");
+                if let (Artwork::Remote(address), ErrorKind::Protocol) = (artwork, error.kind) {
+                    services(cx).engine.pictures().forget(address, *pixels);
+                }
+                let is_final = matches!(error.kind, ErrorKind::NotFound | ErrorKind::Protocol);
+                Slot::Failed((!is_final).then(|| Instant::now() + AGAIN))
+            }
         };
-        if let Some(Slot::Asked { by }) = self.slots.insert(key, slot) {
-            for view in by {
+        if let Some(Slot::Asked { by, _loading }) = self.slots.insert(key, slot) {
+            // This is the end of that task, which must not be dropped while it
+            // runs.
+            _loading.detach();
+            for (view, _) in by {
                 App::notify(cx, view);
             }
         }
+        cx.notify();
         self.make_room(cx);
         self.start(cx);
     }
@@ -234,14 +289,14 @@ pub fn cover(
     window: &mut Window,
     cx: &mut App,
 ) -> CoverArt {
-    let Artwork::Remote(address) = artwork else {
+    if *artwork == Artwork::None {
         return CoverArt::Seed(seed);
-    };
+    }
     let pixels = (size.as_f32() * window.scale_factor()).round() as u32;
     let view = window.current_view();
     let cache = services(cx).artwork.clone();
     cache
-        .update(cx, |cache, cx| cache.get(address, pixels, view, cx))
+        .update(cx, |cache, cx| cache.get(artwork, pixels, view, cx))
         .unwrap_or(CoverArt::Seed(seed))
 }
 
@@ -249,6 +304,6 @@ pub fn cover(
 pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
     match artwork {
         Artwork::None => Some(Palette::from_seed(seed)),
-        Artwork::Remote(address) => services(cx).artwork.read(cx).palettes.get(address).copied(),
+        _ => services(cx).artwork.read(cx).palettes.get(artwork).copied(),
     }
 }

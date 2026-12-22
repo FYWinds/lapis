@@ -9,7 +9,8 @@ use gpui::{
     App, ClickEvent, ClipboardItem, Context, Entity, IntoElement, Render, SharedString,
     Subscription, Window, px,
 };
-use lapis_model::{Playability, PlaylistId, Quality, Song, SongId, Tag, TrackEntry};
+use lapis_model::{PlayMode, Playability, Quality, Song, SongId, Tag, TrackEntry};
+use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock};
 use lapis_ui::{
     Badge, BadgeTone, IconName, ListGuide, Menu, MenuItem, PageScroll, Place, Toast, ToastTone,
@@ -17,7 +18,7 @@ use lapis_ui::{
 };
 
 use crate::artwork;
-use crate::player::{self, Turned};
+use crate::playback::Turned;
 use crate::services::services;
 use crate::songs::Known;
 
@@ -31,7 +32,7 @@ const LONG: usize = 400;
 
 pub struct SongList {
     entries: Arc<[TrackEntry]>,
-    source: PlaylistId,
+    source: Source,
     scroll: PageScroll,
     /// The first row of each month, for a long list in order of time.
     months: Rc<[Place]>,
@@ -82,16 +83,16 @@ fn months(entries: &[TrackEntry]) -> Rc<[Place]> {
 impl SongList {
     pub fn new(
         entries: Arc<[TrackEntry]>,
-        source: PlaylistId,
+        source: Source,
         scroll: PageScroll,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (songs, library, player) = {
+        let (songs, library, playback) = {
             let services = services(cx);
             (
                 services.songs.clone(),
                 services.library.clone(),
-                services.player.clone(),
+                services.playback.clone(),
             )
         };
         Self {
@@ -103,15 +104,16 @@ impl SongList {
             _watching: [
                 cx.observe(&songs, |_, _, cx| cx.notify()),
                 cx.observe(&library, |_, _, cx| cx.notify()),
-                cx.subscribe(&player, |_, _, _: &Turned, cx| cx.notify()),
+                cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
             ],
         }
     }
 
     /// For the frame the list is in.
     pub fn guide(&self, cx: &App) -> ListGuide {
-        let player = services(cx).player.read(cx);
-        let playing = player
+        let playing = services(cx)
+            .playback
+            .read(cx)
             .current()
             .and_then(|song| self.entries.iter().position(|entry| entry.song == song));
         ListGuide {
@@ -120,57 +122,41 @@ impl SongList {
         }
     }
 
-    fn ids(&self) -> Vec<SongId> {
-        self.entries.iter().map(|entry| entry.song).collect()
+    /// Has the player play the list, which says why if it cannot.
+    fn start(&self, at: Option<usize>, cx: &mut App) {
+        let playback = services(cx).playback.clone();
+        let songs = self.entries.iter().map(|entry| entry.song);
+        playback.update(cx, |playback, cx| {
+            playback.play(songs, at, self.source.clone(), cx);
+        });
     }
 
     /// Plays the list from a row on. The row that plays pauses and goes on.
     pub fn play(&self, row: usize, cx: &mut App) {
-        let player = services(cx).player.clone();
-        let song = self.entries.get(row).map(|entry| entry.song);
-        player.update(cx, |player, cx| {
-            if song.is_some() && player.current() == song {
-                player.toggle(cx);
-            } else {
-                player.play(self.ids(), row, self.source, cx);
-            }
-        });
+        let Some(entry) = self.entries.get(row) else {
+            return;
+        };
+        let playback = services(cx).playback.read(cx);
+        if playback.current() == Some(entry.song) {
+            playback.toggle(cx);
+        } else {
+            self.start(Some(row), cx);
+        }
     }
 
-    /// Plays the list from its top, or goes on with it.
+    /// Plays the list as a whole, or goes on with it.
     pub fn play_all(&self, cx: &mut App) {
-        let player = services(cx).player.clone();
-        player.update(cx, |player, cx| {
-            if player.source() == Some(self.source) && player.song().is_some() {
-                player.toggle(cx);
-            } else {
-                player.play(self.ids(), 0, self.source, cx);
-            }
-        });
+        let playback = services(cx).playback.read(cx);
+        if playback.is_from(self.source.origin) && playback.song().is_some() {
+            playback.toggle(cx);
+        } else {
+            self.start(None, cx);
+        }
     }
 
     pub fn play_shuffled(&self, cx: &mut App) {
-        let player = services(cx).player.clone();
-        player.update(cx, |player, cx| {
-            player.play_shuffled(self.ids(), self.source, cx);
-        });
-    }
-
-    /// Plays a song by hand: unlike the queue, it says why one does not play.
-    fn try_play(this: &Entity<Self>, row: usize, cx: &mut App) {
-        let id = this.read(cx).entries[row].song;
-        let why = services(cx)
-            .songs
-            .read(cx)
-            .song(id)
-            .and_then(|song| match song.access.play {
-                Playability::Playable => None,
-                Playability::Blocked(why) => Some(player::blocked(why)),
-            });
-        match why {
-            Some(why) => toast(cx, Toast::new(why).icon(IconName::Ban)),
-            None => this.update(cx, |this, cx| this.play(row, cx)),
-        }
+        services(cx).engine.player().set_mode(PlayMode::Shuffle);
+        self.start(None, cx);
     }
 
     fn row(
@@ -204,8 +190,8 @@ impl SongList {
             }
             None => return TrackRow::loading(index, index),
         };
-        let player = services.player.read(cx);
-        let playing = (player.current() == Some(entry.song)).then(|| player.is_playing());
+        let playback = services.playback.read(cx);
+        let playing = (playback.current() == Some(entry.song)).then(|| playback.is_playing());
         let liked = services.library.read(cx).is_liked(entry.song);
         let cover = artwork::cover(
             &song.album.artwork,
@@ -239,14 +225,14 @@ impl SongList {
         let (select, play, menu) = (this.clone(), this.clone(), this.clone());
         row.on_click(move |event: &ClickEvent, _, cx| {
             if event.click_count() == 2 {
-                Self::try_play(&select, index, cx);
+                select.update(cx, |this, cx| this.play(index, cx));
             }
             select.update(cx, |this, cx| {
                 this.selected = Some(index);
                 cx.notify();
             });
         })
-        .on_play(move |_, _, cx| Self::try_play(&play, index, cx))
+        .on_play(move |_, _, cx| play.update(cx, |this, cx| this.play(index, cx)))
         .on_like(move |_, _, cx| like(entry.song, !liked, cx))
         .menu(move |_, cx| Self::menu(&menu, index, &song, cx))
     }
@@ -256,6 +242,7 @@ impl SongList {
         let liked = services.library.read(cx).is_liked(song.id);
         let playable = song.access.play == Playability::Playable;
         let (id, title) = (song.id, song.title.clone());
+        let source = this.read(cx).source.clone();
         let this = this.clone();
         let line = format!("{} - {}", song.title, artists(song));
         let heart = if liked {
@@ -268,15 +255,16 @@ impl SongList {
                 MenuItem::new("播放")
                     .icon(IconName::Play)
                     .disabled(!playable)
-                    .on_select(move |_, cx| Self::try_play(&this, row, cx)),
+                    .on_select(move |_, cx| this.update(cx, |this, cx| this.play(row, cx))),
             )
             .item(
                 MenuItem::new("下一首播放")
                     .icon(IconName::ListStart)
                     .disabled(!playable)
                     .on_select(move |_, cx| {
-                        let player = crate::services::services(cx).player.clone();
-                        player.update(cx, |player, cx| player.play_next(id, cx));
+                        let services = crate::services::services(cx);
+                        let song = services.songs.read(cx).candidate(id);
+                        services.engine.player().play_next([song], source.clone());
                         toast(
                             cx,
                             Toast::new(format!("接下来播放《{title}》")).icon(IconName::ListStart),
@@ -367,6 +355,8 @@ impl Render for SongList {
 
 #[cfg(test)]
 mod tests {
+    use lapis_model::LastRank;
+
     use super::*;
 
     const DAY: i64 = 86_400_000;
@@ -376,6 +366,7 @@ mod tests {
             .map(|index| TrackEntry {
                 song: SongId(index as u64),
                 added_at: added(index),
+                last_rank: LastRank::Unknown,
             })
             .collect()
     }

@@ -1,0 +1,257 @@
+//! What the account collected and what it played.
+
+mod changes;
+mod covers;
+mod recent;
+mod saved;
+mod tags;
+
+use std::{collections::HashSet, sync::Arc};
+
+use bytes::Bytes;
+use lapis_model::{
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, Episode, Error,
+    ErrorKind, Library, NewPlaylist, Page, Played, PlaylistEdit, PlaylistId, PlaylistKind,
+    PlaylistSummary, PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup, TrackEntry,
+    UserId,
+};
+use serde::Deserialize;
+
+use crate::{
+    Api,
+    client::Client,
+    params::Params,
+    records::{
+        json::{List, loose},
+        playlists::{PlaylistRecord, TrackId},
+    },
+    transport::Request,
+};
+
+impl Library for Api {
+    fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
+        self.run(async |client: Arc<Client>| client.my_playlists().await)
+    }
+
+    fn liked_songs(&self) -> Answer<Vec<SongId>> {
+        self.run(Client::liked_songs)
+    }
+
+    fn set_liked(&self, song: SongId, liked: bool) -> Answer<()> {
+        self.run(move |client| client.set_liked(song, liked))
+    }
+
+    fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary> {
+        self.run(|client| client.create_playlist(playlist))
+    }
+
+    fn edit_playlist(&self, id: PlaylistId, edit: PlaylistEdit) -> Answer<()> {
+        self.run(move |client| client.edit_playlist(id, edit))
+    }
+
+    fn delete_playlist(&self, id: PlaylistId) -> Answer<()> {
+        self.run(move |client| client.delete_playlist(id))
+    }
+
+    fn playlist_tags(&self) -> Answer<Vec<TagGroup>> {
+        self.run(Client::playlist_tags)
+    }
+
+    fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.add_to_playlist(id, songs))
+    }
+
+    fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.remove_from_playlist(id, songs))
+    }
+
+    fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.order_playlist(id, songs))
+    }
+
+    fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()> {
+        self.run(move |client| client.set_playlist_subscribed(id, subscribed))
+    }
+
+    fn set_playlist_cover(&self, id: PlaylistId, picture: Bytes) -> Answer<Artwork> {
+        self.run(move |client| client.set_playlist_cover(id, picture))
+    }
+
+    fn publish_playlist(&self, id: PlaylistId) -> Answer<()> {
+        self.run(move |client| client.publish_playlist(id))
+    }
+
+    fn saved_albums(&self, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
+        self.run(|client| client.saved_albums(from))
+    }
+
+    fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()> {
+        self.run(move |client| client.set_album_saved(id, saved))
+    }
+
+    fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>> {
+        self.run(|client| client.followed_artists(from))
+    }
+
+    fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()> {
+        self.run(move |client| client.set_artist_followed(id, followed))
+    }
+
+    fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
+        self.run(|client| client.song_tags(entries))
+    }
+
+    fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
+        self.run(Client::recent_songs)
+    }
+
+    fn recent_playlists(&self) -> Answer<Vec<Played<PlaylistSummary>>> {
+        self.run(Client::recent_playlists)
+    }
+
+    fn recent_albums(&self) -> Answer<Vec<Played<AlbumSummary>>> {
+        self.run(Client::recent_albums)
+    }
+
+    fn recent_podcasts(&self) -> Answer<Vec<Played<PodcastSummary>>> {
+        self.run(Client::recent_podcasts)
+    }
+
+    fn recent_episodes(&self) -> Answer<Vec<Played<Episode>>> {
+        self.run(Client::recent_episodes)
+    }
+}
+
+const LISTS_PER_PAGE: usize = 1000;
+
+#[derive(Deserialize)]
+struct PlaylistsReply {
+    #[serde(default, deserialize_with = "loose")]
+    more: bool,
+    #[serde(default)]
+    playlist: List<PlaylistRecord>,
+}
+
+#[derive(Deserialize)]
+struct EntriesReply {
+    playlist: PlaylistRecord,
+}
+
+impl Client {
+    async fn my_playlists(self: &Arc<Self>) -> Result<Vec<PlaylistSummary>> {
+        let (user, epoch) = {
+            let state = self.state();
+            (state.signed_in()?.user.id, state.epoch)
+        };
+        let mut lists: Vec<PlaylistSummary> = self
+            .playlists_of(user)
+            .await?
+            .into_iter()
+            .map(|list| {
+                let kind = list.kind_in_list_of(user);
+                list.into_summary(kind)
+            })
+            .collect();
+        // Stable: within a kind the order stays the one the user gave them.
+        lists.sort_by_key(|list| match list.kind {
+            PlaylistKind::Liked => 0,
+            PlaylistKind::Own => 1,
+            PlaylistKind::Subscribed | PlaylistKind::Other => 2,
+        });
+
+        let mut state = self.state();
+        if state.epoch == epoch {
+            state.known.lists = Some(lists.iter().map(|list| (list.id, list.kind)).collect());
+        }
+        Ok(lists)
+    }
+
+    /// Those somebody made and those they subscribed to, in their order.
+    pub async fn playlists_of(self: &Arc<Self>, user: UserId) -> Result<Vec<PlaylistRecord>> {
+        let mut lists = Vec::new();
+        let mut seen = HashSet::new();
+        for page in 0.. {
+            let request = Request::new(
+                "/api/user/playlist",
+                Params::default()
+                    .with("uid", user.to_string())
+                    .with("offset", page * LISTS_PER_PAGE)
+                    .with("limit", LISTS_PER_PAGE),
+            );
+            let reply: PlaylistsReply = self.ask(&request).await?;
+            let mut records = reply.playlist.usable(request.label())?;
+            records.retain(|list| seen.insert(list.id));
+            // A page of nothing new would be followed by more of them.
+            let done = !reply.more || records.is_empty();
+            lists.append(&mut records);
+            if done {
+                break;
+            }
+        }
+        Ok(lists)
+    }
+
+    /// What a playlist is to the account. The two kinds have endpoints of their
+    /// own, so the account's lists have to be known before asking for one.
+    pub async fn kind_of(self: &Arc<Self>, id: PlaylistId) -> Result<PlaylistKind> {
+        let known = {
+            let state = self.state();
+            match (&state.known.lists, state.account()) {
+                (Some(lists), _) => Some(lists.get(&id).copied()),
+                (None, None) => Some(None),
+                (None, Some(_)) => None,
+            }
+        };
+        let kind = match known {
+            Some(kind) => kind,
+            None => self
+                .my_playlists()
+                .await?
+                .iter()
+                .find(|list| list.id == id)
+                .map(|list| list.kind),
+        };
+        Ok(kind.unwrap_or(PlaylistKind::Other))
+    }
+
+    /// The playlist the liked songs are in; an account without one likes none.
+    pub async fn liked_list(self: &Arc<Self>) -> Result<Option<PlaylistId>> {
+        let known = {
+            let state = self.state();
+            state.signed_in()?;
+            state.known.liked_list()
+        };
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let lists = self.my_playlists().await?;
+        Ok(lists
+            .iter()
+            .find(|list| list.kind == PlaylistKind::Liked)
+            .map(|list| list.id))
+    }
+
+    pub async fn liked_songs(self: Arc<Self>) -> Result<Vec<SongId>> {
+        let Some(id) = self.liked_list().await? else {
+            return Ok(Vec::new());
+        };
+        let entries = self.entries(id).await?.usable("/api/v6/playlist/detail")?;
+        Ok(entries.iter().map(|entry| SongId(entry.id)).collect())
+    }
+
+    /// Which songs are in a playlist of the account now.
+    async fn entries(self: &Arc<Self>, id: PlaylistId) -> Result<List<TrackId>> {
+        let request = Request::new(
+            "/api/v6/playlist/detail",
+            Params::default()
+                .with("id", id.to_string())
+                .with("n", 0)
+                .with("newStyle", true),
+        );
+        let reply: EntriesReply = self.ask(&request).await?;
+        reply.playlist.track_ids.ok_or_else(|| {
+            let detail = format!("{}: no songs in the answer", request.label());
+            Error::new(ErrorKind::Protocol, detail)
+        })
+    }
+}

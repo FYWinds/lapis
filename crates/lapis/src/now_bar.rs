@@ -4,7 +4,8 @@ use gpui::{
     App, Context, Entity, IntoElement, Render, SharedString, Subscription, Window, div, prelude::*,
     px,
 };
-use lapis_model::{PlayMode, Quality, Song};
+use lapis_model::{PlayMode, Quality, Song, Track};
+use lapis_player::Player;
 use lapis_ui::format;
 use lapis_ui::{
     ActiveTheme, Cover, FloatRegion, IconButton, IconName, Menu, MenuItem, ModeButton, MorphStyle,
@@ -12,7 +13,7 @@ use lapis_ui::{
 };
 
 use crate::artwork;
-use crate::player::{MODES, Player, QUALITIES};
+use crate::playback::{MODES, QUALITIES};
 use crate::services::services;
 use crate::song_list::{artists, like};
 
@@ -25,14 +26,13 @@ pub struct ModeMotion(pub MorphStyle);
 
 impl gpui::Global for ModeMotion {}
 
-/// The player bar: what [`Player`] is doing, and the controls for it.
+/// The player bar: what plays, and the controls for it.
 pub struct NowBar {
-    /// From 0 to 100. Nothing listens to it before there is sound.
+    /// From 0 to 100, as in the settings.
     volume: Entity<SliderState>,
-    muted: bool,
     /// The whole bar: what opens from it opens above it.
     region: FloatRegion,
-    _watching: [Subscription; 3],
+    _watching: [Subscription; 4],
 }
 
 fn mode_icon(mode: PlayMode) -> IconName {
@@ -72,29 +72,53 @@ fn quality_name(quality: Quality) -> &'static str {
 
 impl NowBar {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let volume = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(70.));
-        let (player, library) = {
+        let (playback, library, settings) = {
             let services = services(cx);
-            (services.player.clone(), services.library.clone())
+            (
+                services.playback.clone(),
+                services.library.clone(),
+                services.settings.clone(),
+            )
         };
+        let percent = settings.read(cx).remembered.volume;
+        let volume = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .default_value(f32::from(percent))
+        });
         Self {
             _watching: [
-                cx.observe(&player, |_, _, cx| cx.notify()),
+                cx.observe(&playback, |_, _, cx| cx.notify()),
                 cx.observe(&library, |_, _, cx| cx.notify()),
-                cx.observe(&volume, |_, _, cx| cx.notify()),
+                cx.observe(&settings, |_, _, cx| cx.notify()),
+                cx.observe(&volume, |_, volume, cx| {
+                    let percent = volume.read(cx).value().end().round() as u8;
+                    let preferences = services(cx).engine.preferences();
+                    if preferences.get().remembered.volume != percent {
+                        preferences.update(|settings| settings.remembered.volume = percent);
+                    }
+                    cx.notify();
+                }),
             ],
             volume,
-            muted: false,
             region: FloatRegion::new(),
         }
     }
 
     fn now(&self, window: &mut Window, cx: &mut App) -> Option<NowPlaying> {
-        let player = services(cx).player.read(cx);
-        let song = player.song()?.clone();
-        let (position, quality) = (player.position(), player.quality());
-        // No song sounds better than the catalogue has it.
-        let quality = song.access.best.map_or(quality, |best| best.min(quality));
+        let playback = services(cx).playback.read(cx);
+        let song = playback.song()?.clone();
+        let snapshot = playback.snapshot();
+        // Until something plays, no better than the catalogue has the song.
+        let quality = snapshot.stream.map_or_else(
+            || {
+                let wanted = snapshot.settings.quality;
+                song.access.best.map_or(wanted, |best| best.min(wanted))
+            },
+            |stream| stream.quality,
+        );
+        let position = playback.position(cx);
         let liked = services(cx).library.read(cx).is_liked(song.id);
         let cover = artwork::cover(&song.album.artwork, song.album.id.0, px(48.), window, cx);
         Some(NowPlaying {
@@ -102,8 +126,8 @@ impl NowBar {
             title: song.title.clone().into(),
             artists: artists(&song),
             liked,
-            position,
-            length: song.duration,
+            position: position.at,
+            length: position.length.unwrap_or(song.duration),
             quality: Some(QualityMark::new(
                 quality_name(quality),
                 quality >= Quality::Lossless,
@@ -113,22 +137,18 @@ impl NowBar {
     }
 
     fn volume_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (asked, changed) = (cx.entity(), cx.entity().downgrade());
-        // Read straight from here: the entity cannot be read while it draws.
-        let muted = self.muted;
+        let is_muted = |cx: &App| services(cx).settings.read(cx).remembered.muted;
         VolumeButton::new(
             "volume",
             &self.volume,
             &self.region,
-            muted,
-            move |cx| asked.read(cx).muted,
-            move |muted, _, cx| {
-                let _ = changed.update(cx, |this, cx| {
-                    if this.muted != muted {
-                        this.muted = muted;
-                        cx.notify();
-                    }
-                });
+            is_muted(cx),
+            is_muted,
+            |muted, _, cx| {
+                let preferences = services(cx).engine.preferences();
+                if preferences.get().remembered.muted != muted {
+                    preferences.update(|settings| settings.remembered.muted = muted);
+                }
             },
         )
     }
@@ -145,13 +165,20 @@ impl NowBar {
     }
 }
 
-fn with_player(cx: &mut App, act: impl FnOnce(&mut Player, &mut Context<Player>)) {
-    let player = services(cx).player.clone();
-    player.update(cx, act);
+fn player(cx: &App) -> &Player {
+    services(cx).engine.player()
+}
+
+/// Jumps to a place in the song, from 0 to 1.
+fn seek(to: f32, cx: &App) {
+    let player = player(cx);
+    if let Some(length) = player.position().length {
+        player.seek(length.mul_f32(to.clamp(0., 1.)));
+    }
 }
 
 fn quality_menu(cx: &App) -> Menu {
-    let chosen = services(cx).player.read(cx).quality();
+    let chosen = services(cx).settings.read(cx).sound.quality;
     QUALITIES
         .into_iter()
         .fold(Menu::new().label("播放音质"), |menu, quality| {
@@ -159,20 +186,21 @@ fn quality_menu(cx: &App) -> Menu {
                 MenuItem::new(quality_name(quality))
                     .chosen(quality == chosen)
                     .on_select(move |_, cx| {
-                        with_player(cx, |player, cx| player.set_quality(quality, cx));
+                        let preferences = services(cx).engine.preferences();
+                        preferences.update(|settings| settings.sound.quality = quality);
                     }),
             )
         })
 }
 
 fn mode_menu(cx: &App) -> Menu {
-    let chosen = services(cx).player.read(cx).mode();
+    let chosen = services(cx).playback.read(cx).snapshot().queue.mode();
     MODES.into_iter().fold(Menu::new(), |menu, mode| {
         menu.item(
             MenuItem::new(mode_name(mode))
                 .icon(mode_icon(mode))
                 .chosen(mode == chosen)
-                .on_select(move |_, cx| with_player(cx, |player, cx| player.set_mode(mode, cx))),
+                .on_select(move |_, cx| player(cx).set_mode(mode)),
         )
     })
 }
@@ -180,9 +208,14 @@ fn mode_menu(cx: &App) -> Menu {
 /// What comes next, in a panel over the bar.
 fn queue(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     let services = services(cx);
-    let next = services.player.read(cx).upcoming();
-    let count = next.len();
-    let ids: Vec<_> = next.iter().take(UPCOMING).copied().collect();
+    let queue = &services.playback.read(cx).snapshot().queue;
+    let next = queue.upcoming().filter_map(|entry| match entry.track {
+        Track::Song(id) => Some(id),
+        Track::Episode(_) | Track::File(_) => None,
+    });
+    let mut ids: Vec<_> = next.collect();
+    let count = ids.len();
+    ids.truncate(UPCOMING);
     let songs = services.songs.clone();
     songs.update(cx, |songs, cx| songs.want(ids.iter().copied(), cx));
     let known: Vec<_> = ids
@@ -204,9 +237,7 @@ fn queue(window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
                 .rounded(cx.theme().radius_md)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
-                .on_click(move |_, _, cx| {
-                    with_player(cx, |player, cx| player.skip_to(id, cx));
-                })
+                .on_click(move |_, _, cx| player(cx).jump(Track::Song(id)))
                 .children(row)
         })
         .collect();
@@ -276,9 +307,9 @@ impl Render for NowBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = self.now(window, cx);
         let volume = self.volume_button(cx);
-        let player = services(cx).player.read(cx);
-        let (playing, mode) = (player.is_playing(), player.mode());
-        let heart = player.song().map(|song| song.id).zip(now.as_ref());
+        let playback = services(cx).playback.read(cx);
+        let (playing, mode) = (playback.is_playing(), playback.snapshot().queue.mode());
+        let heart = playback.song().map(|song| song.id).zip(now.as_ref());
         let heart = heart.map(|(id, now)| (id, now.liked));
         let style = cx
             .try_global::<ModeMotion>()
@@ -291,7 +322,7 @@ impl Render for NowBar {
             move |_, cx| {
                 let at = MODES.iter().position(|&other| other == mode).unwrap_or(0);
                 let next = MODES[(at + 1) % MODES.len()];
-                with_player(cx, |player, cx| player.set_mode(next, cx));
+                player(cx).set_mode(next);
                 mode_name(next).into()
             },
         )
@@ -303,10 +334,10 @@ impl Render for NowBar {
             .mode(mode)
             .volume(volume)
             .tool(self.queue_button())
-            .on_play_pause(|_, _, cx| with_player(cx, Player::toggle))
-            .on_previous(|_, _, cx| with_player(cx, |player, cx| player.skip(-1, cx)))
-            .on_next(|_, _, cx| with_player(cx, |player, cx| player.skip(1, cx)))
-            .on_seek(|to, _, cx| with_player(cx, |player, cx| player.seek(to, cx)));
+            .on_play_pause(|_, _, cx| services(cx).playback.read(cx).toggle(cx))
+            .on_previous(|_, _, cx| player(cx).previous())
+            .on_next(|_, _, cx| player(cx).next())
+            .on_seek(|to, _, cx| seek(to, cx));
         match heart {
             Some((id, liked)) => bar.on_like(move |_, _, cx| like(id, !liked, cx)),
             None => bar,

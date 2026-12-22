@@ -1,0 +1,555 @@
+//! What audio files say about themselves.
+
+use std::{
+    borrow::Cow,
+    io::{self, BufReader, Cursor, Read, Seek},
+    panic::{self, AssertUnwindSafe},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+
+use lofty::{
+    TextEncoding,
+    aac::AacFile,
+    config::{ParseOptions, ParsingMode},
+    file::{AudioFile as _, FileType, TaggedFileExt},
+    id3::v2::{Frame, FrameId, Id3v2Tag, TextInformationFrame},
+    mp4::{Mp4Codec, Mp4File},
+    mpeg::MpegFile,
+    picture::PictureType,
+    probe::Probe,
+    properties::FileProperties,
+    tag::{Accessor, ItemKey, Tag},
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{ncm::AudioFile, note::Note, text};
+
+/// Kinds of files that are music, whether or not they play.
+const EXTENSIONS: [&str; 13] = [
+    "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "amr", "mid", "midi", "ncm",
+];
+
+pub(crate) fn is_music(extension: &str) -> bool {
+    let mut all = EXTENSIONS.iter();
+    all.any(|other| extension.eq_ignore_ascii_case(other))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Mp3,
+    M4a,
+    Flac,
+    Wav,
+    Aac,
+    Ogg,
+    Opus,
+    Ape,
+    Wma,
+    Amr,
+    Midi,
+    Other,
+}
+
+impl Format {
+    fn of_type(kind: FileType) -> Self {
+        match kind {
+            FileType::Mpeg => Self::Mp3,
+            FileType::Mp4 => Self::M4a,
+            FileType::Flac => Self::Flac,
+            FileType::Wav => Self::Wav,
+            FileType::Aac => Self::Aac,
+            FileType::Vorbis => Self::Ogg,
+            FileType::Opus => Self::Opus,
+            FileType::Ape => Self::Ape,
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn of_extension(path: &Path) -> Self {
+        let extension = path.extension().unwrap_or_default().to_string_lossy();
+        match &*extension.to_ascii_lowercase() {
+            "mp3" => Self::Mp3,
+            "m4a" | "mp4" => Self::M4a,
+            "flac" => Self::Flac,
+            "wav" => Self::Wav,
+            "aac" => Self::Aac,
+            "ogg" => Self::Ogg,
+            "opus" => Self::Opus,
+            "ape" => Self::Ape,
+            "wma" => Self::Wma,
+            "amr" => Self::Amr,
+            "mid" | "midi" => Self::Midi,
+            _ => Self::Other,
+        }
+    }
+
+    /// The extension that goes with it.
+    pub fn extension(self) -> Option<&'static str> {
+        Some(match self {
+            Self::Mp3 => "mp3",
+            Self::M4a => "m4a",
+            Self::Flac => "flac",
+            Self::Wav => "wav",
+            Self::Aac => "aac",
+            Self::Ogg => "ogg",
+            Self::Opus => "opus",
+            Self::Ape => "ape",
+            Self::Wma => "wma",
+            Self::Amr => "amr",
+            Self::Midi => "mid",
+            Self::Other => return None,
+        })
+    }
+
+    /// Whether the decoder of lapis knows it.
+    pub fn plays(self) -> bool {
+        matches!(
+            self,
+            Self::Mp3 | Self::M4a | Self::Flac | Self::Wav | Self::Aac
+        )
+    }
+}
+
+/// What is known about an audio file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FileInfo {
+    /// By its content, and for an `.ncm` file that of the sound in it.
+    pub format: Format,
+    /// The sound is inside an `.ncm` file.
+    pub sealed: bool,
+    pub tags: Tags,
+    pub duration: Option<Duration>,
+    /// Bits per second; zero when unknown.
+    pub bitrate: u32,
+    /// Loudness correction in dB, and the loudest sample, 1 being full scale.
+    #[serde(default)]
+    pub gain: Option<f32>,
+    #[serde(default)]
+    pub peak: Option<f32>,
+    /// See [`Note::parse`].
+    pub note: Option<Arc<str>>,
+    pub problem: Option<Problem>,
+}
+
+/// Text that is missing is empty, and a number that is missing is zero.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tags {
+    pub title: Arc<str>,
+    pub artists: Arc<[Arc<str>]>,
+    pub album: Arc<str>,
+    pub album_artist: Arc<str>,
+    pub disc: u32,
+    pub number: u32,
+}
+
+impl Tags {
+    /// Takes over what is missing here.
+    fn fill(&mut self, other: Self) {
+        let text = |to: &mut Arc<str>, from: Arc<str>| {
+            if to.is_empty() {
+                *to = from;
+            }
+        };
+        text(&mut self.title, other.title);
+        text(&mut self.album, other.album);
+        text(&mut self.album_artist, other.album_artist);
+        if self.artists.is_empty() {
+            self.artists = other.artists;
+        }
+        if self.number == 0 {
+            self.number = other.number;
+        }
+        if self.disc == 0 {
+            self.disc = other.disc;
+        }
+    }
+}
+
+/// The ones that say something.
+fn clean(texts: Vec<String>) -> impl Iterator<Item = Arc<str>> {
+    let texts = texts.into_iter().map(|text| {
+        let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+        Arc::<str>::from(text)
+    });
+    texts.filter(|text| !text.is_empty())
+}
+
+fn first(texts: Vec<String>) -> Arc<str> {
+    clean(texts).next().unwrap_or_default()
+}
+
+/// Why a file does not play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Problem {
+    /// A kind of file that lapis has no decoder for.
+    Unsupported,
+    /// It is not what it says it is, or broken.
+    Damaged,
+}
+
+impl FileInfo {
+    /// For a file that cannot be made sense of.
+    pub(crate) fn damaged(path: &Path) -> Self {
+        Self {
+            format: Format::of_extension(path),
+            sealed: false,
+            tags: Tags::default(),
+            duration: None,
+            bitrate: 0,
+            gain: None,
+            peak: None,
+            note: None,
+            problem: Some(Problem::Damaged),
+        }
+    }
+}
+
+/// Reads what a file says about itself. Fails only when the file cannot be
+/// read at all; what is wrong with its content is a [`Problem`].
+///
+/// Reads from the disk while the caller waits.
+pub fn read(path: &Path) -> io::Result<FileInfo> {
+    guarded(|| try_read(path)).unwrap_or_else(|| Ok(FileInfo::damaged(path)))
+}
+
+/// The files are what they are, and the parsers of all these formats are not
+/// ours. One file must not end what goes on with all others. `None` if a parser
+/// failed badly.
+pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let result = panic::catch_unwind(AssertUnwindSafe(work));
+    if result.is_err() {
+        log::error!("a parser failed badly");
+    }
+    result.ok()
+}
+
+fn try_read(path: &Path) -> io::Result<FileInfo> {
+    let damaged = |format| FileInfo {
+        format,
+        ..FileInfo::damaged(path)
+    };
+    let claimed = Format::of_extension(path);
+    let file = match AudioFile::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(damaged(claimed)),
+        Err(error) => return Err(error),
+    };
+    let kind = probe(&file, claimed)?;
+    let format = match kind {
+        Some(kind) => Format::of_type(kind),
+        None => claimed,
+    };
+    // Not every tag that others wrote is right. The sound may still be.
+    let found = kind.and_then(|kind| {
+        let read = |tags| parse(&mut BufReader::new(file.reader()), kind, tags).ok();
+        read(true).or_else(|| read(false))
+    });
+    let misplaced = file.misplaced_tag()?;
+    let mut info = match found {
+        Some(found) => {
+            let properties = &found.properties;
+            let duration = Some(properties.duration()).filter(|length| !length.is_zero());
+            let kbps = properties.audio_bitrate().filter(|kbps| *kbps > 0);
+            let bitrate = kbps.map_or_else(
+                || average_bitrate(file.size(), duration),
+                |kbps| kbps.saturating_mul(1000),
+            );
+            let problem = match (format.plays() && found.plays, duration) {
+                (false, _) => Some(Problem::Unsupported),
+                // One that is made of fragments does not say.
+                (true, None) if format == Format::M4a => None,
+                (true, None) => Some(Problem::Damaged),
+                (true, Some(_)) => None,
+            };
+            FileInfo {
+                tags: found.tags,
+                duration,
+                bitrate,
+                gain: found.gain,
+                peak: found.peak,
+                note: found.note.map(Into::into),
+                problem,
+                ..damaged(format)
+            }
+        }
+        // Nothing here can read those, damaged or not.
+        None if !claimed.plays() => FileInfo {
+            problem: Some(Problem::Unsupported),
+            ..damaged(claimed)
+        },
+        None => damaged(format),
+    };
+    if let Some(tag) = misplaced.and_then(|tag| parse_tag(tag, false)) {
+        let mut more = Collected::default();
+        more.add_id3v2(&tag);
+        info.tags.fill(more.tags);
+        info.note = info.note.or(more.note.map(Into::into));
+    }
+    if let Some(ncm) = file.ncm() {
+        info.sealed = true;
+        info.note = ncm.note().map(Into::into).or(info.note);
+    }
+    complete(&mut info);
+    Ok(info)
+}
+
+fn average_bitrate(size: u64, duration: Option<Duration>) -> u32 {
+    duration.map_or(0, |length| {
+        (size as f64 * 8.0 / length.as_secs_f64()).min(f64::from(u32::MAX)) as u32
+    })
+}
+
+/// What the tags do not say, the service's note may. It also knows the artists
+/// one by one, where the tags have them in one text.
+fn complete(info: &mut FileInfo) {
+    let note = info.note.as_deref().and_then(Note::parse);
+    let Some(noted) = note.and_then(|note| note.song()) else {
+        return;
+    };
+    let tags = &mut info.tags;
+    let names: Arc<[Arc<str>]> = noted.artists.iter().map(|a| a.name.clone()).collect();
+    if matches!(&*tags.artists, [one] if **one == *joined(&names)) {
+        tags.artists = Arc::default();
+    }
+    tags.fill(Tags {
+        title: noted.title,
+        artists: names,
+        album: noted.album.name,
+        ..Tags::default()
+    });
+    info.gain = info.gain.or(noted.gain);
+    info.duration = info
+        .duration
+        .or(Some(noted.duration).filter(|length| !length.is_zero()));
+}
+
+/// Several names as one text, the way the service's client writes it.
+pub(crate) fn joined(names: &[Arc<str>]) -> String {
+    names.join("/")
+}
+
+/// There may be more in front of the sound than the search looks through. Then
+/// it is what its name says, if it is anything.
+fn probe(file: &AudioFile, claimed: Format) -> io::Result<Option<FileType>> {
+    let probe = Probe::new(BufReader::new(file.reader())).guess_file_type()?;
+    Ok(probe.file_type().or(match claimed {
+        Format::Mp3 => Some(FileType::Mpeg),
+        Format::Aac => Some(FileType::Aac),
+        _ => None,
+    }))
+}
+
+struct Found {
+    tags: Tags,
+    note: Option<String>,
+    gain: Option<f32>,
+    peak: Option<f32>,
+    properties: FileProperties,
+    plays: bool,
+}
+
+fn options(tags: bool, pictures: bool) -> ParseOptions {
+    ParseOptions::new()
+        .parsing_mode(ParsingMode::Relaxed)
+        .read_tags(tags)
+        .read_cover_art(pictures)
+        .to_owned()
+}
+
+fn parse(
+    from: &mut (impl Read + Seek),
+    kind: FileType,
+    tags: bool,
+) -> Result<Found, Box<dyn std::error::Error>> {
+    from.rewind()?;
+    let options = options(tags, false);
+    let mut found = Collected::default();
+    let mut plays = true;
+    let properties = match kind {
+        // The only ones whose text can be in an encoding that they do not name.
+        FileType::Mpeg => {
+            let file = MpegFile::read_from(from, options)?;
+            file.id3v2().iter().for_each(|tag| found.add_id3v2(tag));
+            let ape = file.ape().cloned().map(Tag::from);
+            ape.iter().for_each(|tag| found.add(tag, false));
+            let old = file.id3v1().cloned().map(Tag::from);
+            old.iter().for_each(|tag| found.add(tag, true));
+            FileProperties::from(*file.properties())
+        }
+        FileType::Aac => {
+            let file = AacFile::read_from(from, options)?;
+            file.id3v2().iter().for_each(|tag| found.add_id3v2(tag));
+            let old = file.id3v1().cloned().map(Tag::from);
+            old.iter().for_each(|tag| found.add(tag, true));
+            FileProperties::from(*file.properties())
+        }
+        FileType::Mp4 => {
+            let file = Mp4File::read_from(from, options)?;
+            let tag = file.ilst().cloned().map(Tag::from);
+            tag.iter().for_each(|tag| found.add(tag, false));
+            let properties = file.properties().clone();
+            plays = matches!(
+                properties.codec(),
+                Some(Mp4Codec::AAC | Mp4Codec::MP3 | Mp4Codec::FLAC)
+            );
+            FileProperties::from(properties)
+        }
+        _ => {
+            let file = Probe::with_file_type(from, kind).options(options).read()?;
+            file.tags().iter().for_each(|tag| found.add(tag, false));
+            file.properties().clone()
+        }
+    };
+    Ok(Found {
+        tags: found.tags,
+        note: found.note,
+        gain: found.gain,
+        peak: found.peak,
+        properties,
+        plays,
+    })
+}
+
+/// Reads a tag that is not where it belongs.
+fn parse_tag(mut tag: Vec<u8>, pictures: bool) -> Option<Id3v2Tag> {
+    // The parser looks for others at the end, and there has to be one.
+    tag.resize(tag.len() + 1024, 0);
+    let options = options(true, pictures).read_properties(false).to_owned();
+    let mut file = MpegFile::read_from(&mut Cursor::new(tag), options).ok()?;
+    file.remove_id3v2()
+}
+
+/// Puts together what several tags of a file say; the first one to say
+/// something is right.
+#[derive(Default)]
+struct Collected {
+    tags: Tags,
+    note: Option<String>,
+    gain: Option<f32>,
+    peak: Option<f32>,
+}
+
+impl Collected {
+    fn add(&mut self, tag: &Tag, old: bool) {
+        let mend = |value: &str| if old { text::mend(value) } else { value.into() };
+        let texts = |key| tag.get_strings(key).map(mend).collect::<Vec<_>>();
+        self.tags.fill(Tags {
+            title: first(texts(ItemKey::TrackTitle)),
+            artists: clean(texts(ItemKey::TrackArtist)).collect(),
+            album: first(texts(ItemKey::AlbumTitle)),
+            album_artist: first(texts(ItemKey::AlbumArtist)),
+            number: tag.track().unwrap_or(0),
+            disc: tag.disk().unwrap_or(0),
+        });
+        let note = tag.items().filter_map(|item| item.value().text());
+        self.take_note(note);
+        self.take_loudness(
+            tag.get_string(ItemKey::ReplayGainTrackGain),
+            tag.get_string(ItemKey::ReplayGainTrackPeak),
+        );
+    }
+
+    fn add_id3v2(&mut self, tag: &Id3v2Tag) {
+        let texts = |id| {
+            let frame = tag.get(&FrameId::Valid(Cow::Borrowed(id)));
+            let Some(Frame::Text(TextInformationFrame {
+                value, encoding, ..
+            })) = frame
+            else {
+                return Vec::new();
+            };
+            let parts = value.split('\0');
+            if *encoding == TextEncoding::Latin1 {
+                parts.map(text::mend).collect()
+            } else {
+                parts.map(Into::into).collect()
+            }
+        };
+        self.tags.fill(Tags {
+            title: first(texts("TIT2")),
+            artists: clean(texts("TPE1")).collect(),
+            album: first(texts("TALB")),
+            album_artist: first(texts("TPE2")),
+            number: tag.track().unwrap_or(0),
+            disc: tag.disk().unwrap_or(0),
+        });
+        self.take_note(tag.into_iter().filter_map(|frame| match frame {
+            Frame::Comment(comment) => Some(&*comment.content),
+            Frame::UserText(text) => Some(&*text.content),
+            _ => None,
+        }));
+        let user_text = |name: &str| {
+            let mut texts = tag.into_iter().filter_map(|frame| match frame {
+                Frame::UserText(text) => Some(text),
+                _ => None,
+            });
+            let found = texts.find(|text| text.description.eq_ignore_ascii_case(name));
+            found.map(|text| &*text.content)
+        };
+        self.take_loudness(
+            user_text("REPLAYGAIN_TRACK_GAIN"),
+            user_text("REPLAYGAIN_TRACK_PEAK"),
+        );
+    }
+
+    /// The same measure that the service uses: what brings a song to -18 LUFS.
+    fn take_loudness(&mut self, gain: Option<&str>, peak: Option<&str>) {
+        let number = |text: Option<&str>| {
+            let text = text?.trim().trim_end_matches(['d', 'D', 'b', 'B', ' ']);
+            text.parse::<f32>().ok().filter(|number| number.is_finite())
+        };
+        self.gain = self.gain.or(number(gain).filter(|gain| gain.abs() < 60.0));
+        self.peak = self.peak.or(number(peak).filter(|peak| *peak > 0.0));
+    }
+
+    fn take_note<'a>(&mut self, mut texts: impl Iterator<Item = &'a str>) {
+        if self.note.is_none() {
+            self.note = texts.find(|text| Note::is_note(text)).map(Into::into);
+        }
+    }
+}
+
+/// The picture inside a file. Reads from the disk while the caller waits.
+pub fn cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    guarded(|| try_cover(path)).unwrap_or(Ok(None))
+}
+
+fn try_cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let file = AudioFile::open(path)?;
+    if let Some(cover) = file.ncm().map(|ncm| ncm.cover()).transpose()?.flatten() {
+        return Ok(Some(cover));
+    }
+    let Some(kind) = probe(&file, Format::of_extension(path))? else {
+        return Ok(None);
+    };
+    if let Some(tag) = file.misplaced_tag()?.and_then(|tag| parse_tag(tag, true)) {
+        let mut pictures = tag.into_iter().filter_map(|frame| match frame {
+            Frame::Picture(frame) => Some(frame.picture.data().to_vec()),
+            _ => None,
+        });
+        if let Some(picture) = pictures.next() {
+            return Ok(Some(picture));
+        }
+    }
+    let options = options(true, true).read_properties(false).to_owned();
+    let from = BufReader::new(file.reader());
+    let read = Probe::with_file_type(from, kind).options(options).read();
+    let Ok(read) = read else {
+        return Ok(None);
+    };
+    // The front, or else any other.
+    let pictures = || read.tags().iter().flat_map(Tag::pictures);
+    let front = pictures().find(|picture| picture.pic_type() == PictureType::CoverFront);
+    let best = front.or_else(|| pictures().next());
+    Ok(best
+        .map(|picture| picture.data().to_vec())
+        .filter(|data| !data.is_empty()))
+}
+
+#[cfg(test)]
+mod tests;

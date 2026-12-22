@@ -6,12 +6,13 @@ use gpui_base::{MotionReveal, spring};
 use lapis_model::{PlaylistId, PlaylistKind, PlaylistSummary};
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, ContextMenu, Glass, Icon, IconName, Menu, MenuItem,
-    NavItem, Skeleton, component_meta, metrics, motion,
+    NavItem, Skeleton, Toast, ToastTone, component_meta, metrics, motion, toast,
 };
 
 use crate::navigator::{self, Navigator};
 use crate::route::Route;
 use crate::services::services;
+use crate::words;
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
@@ -164,7 +165,7 @@ impl Sidebar {
             .selected(self.navigator.read(cx).current().route == route)
             .held(ContextMenu::is_open(menu_id.clone(), cx))
             .on_click(move |_, _, cx| navigator::go(route, cx));
-        let (id, empty) = (playlist.id, playlist.song_count == 0);
+        let (id, empty) = (playlist.id, playlist.song_count == Some(0));
         ContextMenu::new(menu_id, item, move |_, _| {
             Menu::new()
                 .item(
@@ -274,7 +275,7 @@ impl Sidebar {
     fn lists(&self, open: [f32; 2], low: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let library = services(cx).library.read(cx);
         let known = library.playlists().value().is_some();
-        let nobody = matches!(library.account().value(), Some(None));
+        let nobody = library.user().is_none();
         let liked = library
             .playlists()
             .value()
@@ -328,20 +329,12 @@ impl Sidebar {
 /// Plays a playlist without opening it.
 fn play(id: PlaylistId, cx: &mut App) {
     let services = services(cx);
-    let (answer, player, songs) = (
-        services.backend.playlist(id),
-        services.player.clone(),
-        services.songs.clone(),
-    );
+    let (answer, playback) = (services.backend().playlist(id), services.playback.clone());
     cx.spawn(async move |cx| match answer.await {
-        Ok(playlist) => {
-            songs.update(cx, |songs, cx| songs.add(playlist.songs, cx));
-            let ids = playlist.entries.iter().map(|entry| entry.song).collect();
-            player.update(cx, |player, cx| player.play(ids, 0, id, cx));
-        }
-        Err(_) => cx.update(|cx| {
-            let failed = lapis_ui::Toast::new("没能播放这个歌单");
-            lapis_ui::toast(cx, failed.tone(lapis_ui::ToastTone::Error));
+        Ok(playlist) => playback.update(cx, |it, cx| it.play_playlist(playlist, cx)),
+        Err(error) => cx.update(|cx| {
+            let failed = Toast::new("没能播放这个歌单").description(words::trouble(&error));
+            toast(cx, failed.tone(ToastTone::Error));
         }),
     })
     .detach();

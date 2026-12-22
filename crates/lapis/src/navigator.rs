@@ -106,13 +106,24 @@ pub fn go(route: Route, cx: &mut App) {
     });
 }
 
-/// Forgets the way here and opens the page again, for a change of account.
-pub fn restart(cx: &mut App) {
-    with_window(cx, |this, window, cx| {
+/// Forgets the way here and opens a page, or the current one again, for a
+/// change of account.
+pub fn restart(route: Option<Route>, cx: &mut App) {
+    with_window(cx, move |this, window, cx| {
         this.back.clear();
         this.forward.clear();
-        this.current = pages::open(this.current.route, window, cx);
+        this.current = pages::open(route.unwrap_or(this.current.route), window, cx);
         this.turned(false, cx);
+    });
+}
+
+/// Opens a page in place of the current one, if that is still `from`.
+pub fn replace(from: Route, to: Route, cx: &mut App) {
+    with_window(cx, move |this, window, cx| {
+        if this.current.route == from {
+            this.current = pages::open(to, window, cx);
+            this.turned(false, cx);
+        }
     });
 }
 

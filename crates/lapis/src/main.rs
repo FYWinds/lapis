@@ -1,12 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod artwork;
+mod engine;
+#[cfg(any(test, feature = "devtools"))]
 mod fixtures;
 mod library;
+mod main_window;
 mod navigator;
 mod now_bar;
 mod pages;
-mod player;
+mod playback;
 mod route;
 mod services;
 mod shell;
@@ -14,71 +17,149 @@ mod sidebar;
 mod song_list;
 mod songs;
 mod top_bar;
+mod words;
 
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
-use gpui::{App, AppContext as _, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use async_channel::Receiver;
+use gpui::{
+    App, AppContext as _, TitlebarOptions, WindowBounds, WindowHandle, WindowOptions, px, size,
+};
 use gpui_base::Root;
+use lapis_store::settings::Theme;
+use lapis_ui::AppearanceMode;
 
+use engine::{Engine, Ground, Source, Taken, instance};
+use main_window::MainWindow;
 use route::Route;
-use shell::Shell;
 
 fn main() {
+    let source = source();
+    let ground = match Ground::take(&source) {
+        Ok(Taken::Ours(ground)) => Arc::new(ground),
+        Ok(Taken::Running(dir)) => {
+            if !instance::call(&dir) {
+                instance::complain(
+                    "lapis 已经开着，但没有回应。在任务管理器里结束它，再打开一次。",
+                );
+            }
+            return;
+        }
+        Err(error) => {
+            instance::complain(&format!(
+                "没能打开存放数据的文件夹，所以启动不了。\n\n{error}"
+            ));
+            return;
+        }
+    };
+    let (ring, rings) = async_channel::unbounded();
+    let answering = instance::answer(ground.dir(), move || {
+        // Fails only when the program is about to end.
+        let _ = ring.try_send(());
+    });
+    if let Err(error) = answering {
+        log::error!("a second start will not find this window: {error}");
+    }
+
+    let engine = Rc::new(Cell::new(None));
+    let left = engine.clone();
     gpui_platform::application()
         .with_assets(lapis_ui::Assets)
-        .run(|cx: &mut App| {
-            lapis_ui::init(
-                cx,
-                lapis_ui::AppearanceMode::default(),
-                lapis_ui::ColorScheme::default(),
-            );
-            install_experiments(cx);
-            shell::bind_keys(cx);
-
-            let backend = Arc::new(fixtures::FakeBackend::new(cx.background_executor().clone()));
-            services::install(backend.clone(), fixtures::load_picture, cx);
-            #[cfg(feature = "devtools")]
-            offer_choices(backend, cx);
-
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
+        .run(move |cx: &mut App| {
+            // Closing takes longer than anything may take in there, so it
+            // happens below, when the window is gone.
+            cx.on_app_quit(move |cx| {
+                left.set(services::engine(cx));
+                async {}
             })
             .detach();
-
-            let (route, bounds) = startup(cx);
-            let options = WindowOptions {
-                window_bounds: Some(bounds),
-                window_min_size: Some(size(px(960.), px(600.))),
-                // The shell draws the title bar.
-                titlebar: Some(TitlebarOptions {
-                    title: Some("lapis".into()),
-                    appears_transparent: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            };
-            #[cfg(feature = "devtools")]
-            let options = lapis_devtools::window_options(options, cx);
-            let window = cx.open_window(options, move |window, cx| {
-                lapis_ui::prepare_window(window, cx);
-                #[cfg(feature = "devtools")]
-                lapis_devtools::attach_main_window(window, cx);
-                window
-                    .observe_window_appearance(|_, cx| lapis_ui::system_appearance_changed(cx))
-                    .detach();
-                let shell = cx.new(|cx| Shell::new(route, window, cx));
-                cx.new(|cx| Root::new(shell, window, cx))
-            });
-            // Dropping the task would cancel opening the window.
-            cx.foreground_executor()
-                .spawn(async move {
-                    window.await.expect("the main window opens");
-                })
-                .detach();
+            start(ground, source, rings, cx);
         });
+    if let Some(engine) = engine.take() {
+        Engine::close(engine);
+    }
 }
+
+fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
+    let theme = ground.preferences().get().appearance.theme;
+    let mode = match theme {
+        Theme::System => AppearanceMode::System,
+        Theme::Light => AppearanceMode::Light,
+        Theme::Dark => AppearanceMode::Dark,
+    };
+    lapis_ui::init(cx, mode, lapis_ui::ColorScheme::default());
+    install_experiments(cx);
+    shell::bind_keys(cx);
+    #[cfg(feature = "devtools")]
+    offer_choices(&source, cx);
+
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+
+    let (route, bounds) = startup(&source, cx);
+    let options = WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(960.), px(600.))),
+        // The shell draws the title bar.
+        titlebar: Some(TitlebarOptions {
+            title: Some("lapis".into()),
+            appears_transparent: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    #[cfg(feature = "devtools")]
+    let options = lapis_devtools::window_options(options, cx);
+    let window = cx.open_window(options, move |window, cx| {
+        lapis_ui::prepare_window(window, cx);
+        #[cfg(feature = "devtools")]
+        lapis_devtools::attach_main_window(window, cx);
+        window
+            .observe_window_appearance(|_, cx| lapis_ui::system_appearance_changed(cx))
+            .detach();
+        let main = cx.new(|cx| MainWindow::new(ground, source, route, window, cx));
+        cx.new(|cx| Root::new(main, window, cx))
+    });
+    // Dropping the task would cancel opening the window.
+    cx.spawn(async move |cx| {
+        let window: WindowHandle<Root> = window.await.expect("the main window opens");
+        while rings.recv().await.is_ok() {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
+    })
+    .detach();
+}
+
+/// The service, unless a development build is told to make everything up: by
+/// `LAPIS_DEV_DATA`, or else in the development panel.
+#[cfg(feature = "devtools")]
+fn source() -> Source {
+    let wanted = std::env::var("LAPIS_DEV_DATA").ok();
+    if wanted
+        .or_else(|| lapis_devtools::saved_choice("data"))
+        .as_deref()
+        != Some(MADE_UP)
+    {
+        return Source::Service;
+    }
+    let dir = std::env::var_os("LAPIS_DEV_DIR").map(std::path::PathBuf::from);
+    Source::MadeUp {
+        backend: Arc::default(),
+        dir: dir.unwrap_or_else(std::env::temp_dir).join("lapis-made-up"),
+    }
+}
+
+#[cfg(not(feature = "devtools"))]
+fn source() -> Source {
+    Source::Service
+}
+
+#[cfg(feature = "devtools")]
+const MADE_UP: &str = "made-up";
 
 #[cfg(feature = "devtools")]
 fn install_experiments(cx: &mut App) {
@@ -98,31 +179,29 @@ fn install_experiments(cx: &mut App) {
 
 /// What the development panel can change about the app.
 #[cfg(feature = "devtools")]
-fn offer_choices(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
-    use fixtures::Scene;
+fn offer_choices(source: &Source, cx: &mut App) {
     use lapis_devtools::Choice;
     use lapis_ui::MorphStyle;
     use now_bar::ModeMotion;
 
-    let now = backend.clone();
+    let is_made_up = matches!(source, Source::MadeUp { .. });
     lapis_devtools::offer(
         cx,
         Choice {
-            id: "scene",
-            title: "假数据",
-            note: "编造的服务怎么回答。切换后重新打开当前页面",
-            options: Scene::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            id: "data",
+            title: "数据从哪里来",
+            note: "下次启动时生效。假数据不联网、不出声，存在单独的临时目录里",
+            options: vec![("service", "网易云音乐"), (MADE_UP, "假数据")],
             current: Box::new(move |_| {
-                let scene = now.scene();
-                Scene::ALL.iter().position(|it| it.0 == scene).unwrap_or(0)
+                let saved = lapis_devtools::saved_choice("data");
+                saved.map_or(is_made_up, |saved| saved == MADE_UP).into()
             }),
-            choose: std::rc::Rc::new(move |index, cx| {
-                backend.set_scene(Scene::ALL[index].0);
-                services::reload(cx);
-                navigator::restart(cx);
-            }),
+            choose: Rc::new(|_, _| {}),
         },
     );
+    if let Source::MadeUp { backend, .. } = source {
+        offer_scenes(backend.clone(), cx);
+    }
     lapis_devtools::offer(
         cx,
         Choice {
@@ -137,7 +216,43 @@ fn offer_choices(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
                 let is = |it: &MorphStyle| Some(*it) == style;
                 MorphStyle::ALL.iter().position(is).unwrap_or(0)
             }),
-            choose: std::rc::Rc::new(|index, cx| cx.set_global(ModeMotion(MorphStyle::ALL[index]))),
+            choose: Rc::new(|index, cx| cx.set_global(ModeMotion(MorphStyle::ALL[index]))),
+        },
+    );
+}
+
+#[cfg(feature = "devtools")]
+fn offer_scenes(backend: Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use engine::Change;
+    use fixtures::Scene;
+
+    let now = backend.clone();
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "scene",
+            title: "假数据",
+            note: "编造的服务怎么回答。切换后重新打开当前页面",
+            options: Scene::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let scene = now.scene();
+                Scene::ALL.iter().position(|it| it.0 == scene).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                let before = backend.me();
+                backend.set_scene(Scene::ALL[index].0);
+                if !services::are_installed(cx) {
+                    return;
+                }
+                match backend.me() {
+                    now if now == before => {
+                        services::reload(cx);
+                        navigator::restart(None, cx);
+                    }
+                    Some(account) => services::change_account(Change::SignedIn(account), cx),
+                    None => services::change_account(Change::Ended(Default::default()), cx),
+                }
+            }),
         },
     );
 }
@@ -150,11 +265,13 @@ fn install_experiments(cx: &mut App) {
 
 /// The page and window frame to start with. A development build comes back to
 /// where its last run ended.
-fn startup(cx: &App) -> (Route, WindowBounds) {
+fn startup(source: &Source, cx: &App) -> (Route, WindowBounds) {
     let default_bounds = WindowBounds::centered(None, size(px(1180.), px(760.)), cx);
     #[cfg(feature = "devtools")]
     {
+        // Made-up pages mean nothing to the service, and the other way round.
         let route = lapis_devtools::saved_route(cx)
+            .filter(|_| matches!(source, Source::MadeUp { .. }))
             .and_then(|id| Route::from_id(&id))
             .unwrap_or_default();
         (
@@ -164,6 +281,7 @@ fn startup(cx: &App) -> (Route, WindowBounds) {
     }
     #[cfg(not(feature = "devtools"))]
     {
+        let _ = source;
         (Route::default(), default_bounds)
     }
 }

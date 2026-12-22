@@ -1,0 +1,330 @@
+//! Downloading songs and episodes into a folder.
+
+mod hub;
+mod job;
+mod naming;
+#[cfg(test)]
+mod tests;
+mod transfer;
+
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Arc, PoisonError},
+};
+
+use blocking::unblock;
+use bytes::Bytes;
+use lapis_disk::Watch;
+use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Track};
+use lapis_store::{
+    Database, Opened, Schema,
+    settings::{FileName, Subfolders},
+};
+
+pub use job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState};
+
+use self::hub::{Hub, ProgressMap, Shelf};
+use crate::{
+    Failure, Progress, paths,
+    signal::Shown,
+    transfers::Pace,
+    worker::{Hub as _, Worker},
+};
+
+/// The tables of [`Downloads`].
+pub const SCHEMA: Schema = Schema {
+    name: "downloads",
+    steps: &[|file| {
+        file.execute_batch(
+            "CREATE TABLE download_jobs (
+                id INTEGER NOT NULL PRIMARY KEY,
+                record TEXT NOT NULL
+            );
+            CREATE TABLE download_files (
+                id INTEGER NOT NULL PRIMARY KEY,
+                record TEXT NOT NULL
+            );",
+        )
+    }],
+};
+
+/// Loads a picture from exactly this address.
+pub type Pictures = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
+
+pub struct DownloadsConfig {
+    /// Has to be opened with [`SCHEMA`].
+    pub database: Database,
+    pub playback: Arc<dyn Playback>,
+    /// For the lyrics beside a song.
+    pub catalog: Arc<dyn Catalog>,
+    /// For the user's own files.
+    pub cloud: Arc<dyn Cloud>,
+    pub pictures: Pictures,
+    pub settings: DownloadSettings,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DownloadSettings {
+    /// Unfinished files are in here, too, in a directory of their own.
+    pub folder: PathBuf,
+    /// How many are loaded at the same time, from 1 to 5.
+    pub at_once: usize,
+    pub file_name: FileName,
+    pub subfolders: Subfolders,
+    /// Write the lyrics into a file beside the song.
+    pub lyrics: bool,
+    /// Pixels of the screen for one of the interface. Covers are made for it.
+    pub display_scale: f32,
+}
+
+impl DownloadSettings {
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: folder.into(),
+            at_once: 3,
+            file_name: FileName::ArtistTitle,
+            subfolders: Subfolders::None,
+            lyrics: true,
+            display_scale: 1.0,
+        }
+    }
+}
+
+/// How the downloads are at a moment. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct DownloadsState {
+    /// The records of the last time are there. Until then everything is empty.
+    pub loaded: bool,
+    /// Whether they were lost, or are not kept.
+    pub opened: Opened,
+    /// In the order they are loaded in.
+    pub jobs: Arc<[Arc<Job>]>,
+    shelf: Shelf,
+    /// Why nothing goes on although there is something waiting. It is over when
+    /// the user goes on with anything, or takes another folder; when it is the
+    /// network, it also ends by itself.
+    pub stopped: Option<Failure>,
+    /// By [`Downloads::hold`].
+    pub held: bool,
+    pub folder: PathBuf,
+}
+
+impl DownloadsState {
+    /// What is done, the last one at the end.
+    pub fn files(&self) -> &Arc<[Arc<Downloaded>]> {
+        &self.shelf.files
+    }
+
+    /// The file of a song or an episode, if it is there: then it can be played
+    /// without the network. Can be asked for every row of a long list.
+    pub fn file_of(&self, track: Track) -> Option<&Arc<Downloaded>> {
+        self.shelf.files.get(*self.shelf.places.get(&track)?)
+    }
+}
+
+/// What became of a list to download.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Added {
+    pub jobs: Vec<JobId>,
+    /// How many are downloaded or on their way already.
+    pub already: usize,
+}
+
+/// In bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    /// By the files that were downloaded and are still there.
+    pub used: u64,
+    /// On the disk of the folder.
+    pub free: u64,
+    pub total: u64,
+}
+
+/// Loads files, a few at a time, and puts them into a folder with everything
+/// that the service's client writes into them.
+///
+/// All calls return at once, and what they ask for happens in the background,
+/// whether or not anybody waits for the answer. [`Downloads::watch`] tells when
+/// something came of it.
+///
+/// After a restart, what was not done is paused and goes on where it was. The
+/// address of a song is only asked for when its turn comes: that may count for
+/// a limit.
+pub struct Downloads {
+    shown: Arc<Shown<DownloadsState>>,
+    progress: ProgressMap,
+    worker: Worker<Hub>,
+}
+
+impl Downloads {
+    pub fn open(config: DownloadsConfig) -> Self {
+        Self::build(config, Pace::default())
+    }
+
+    fn build(config: DownloadsConfig, pace: Pace) -> Self {
+        let shown = Arc::new(Shown::new(DownloadsState {
+            loaded: false,
+            opened: Opened::AsLeft,
+            jobs: Arc::default(),
+            shelf: Shelf::default(),
+            stopped: None,
+            held: false,
+            folder: config.settings.folder.clone(),
+        }));
+        let progress = ProgressMap::default();
+        let worker = Worker::start("lapis downloads", {
+            let (shown, progress) = (shown.clone(), progress.clone());
+            move |executor| Hub::new(config, pace, shown, progress, executor)
+        });
+        Self {
+            shown,
+            progress,
+            worker,
+        }
+    }
+
+    pub fn state(&self) -> Arc<DownloadsState> {
+        self.shown.get()
+    }
+
+    /// Tells about changes of the state from now on, though not about
+    /// [`Downloads::progress`].
+    pub fn watch(&self) -> Watch {
+        self.shown.watch()
+    }
+
+    /// How far all of them have come at this moment.
+    pub fn progress(&self) -> HashMap<JobId, Progress> {
+        let progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
+        progress.clone()
+    }
+
+    pub fn set_settings(&self, settings: DownloadSettings) {
+        self.worker.tell(move |hub| hub.set_settings(settings));
+    }
+
+    /// Nothing is loaded while this is on, for as long as there is no network
+    /// or nobody is signed in. Turning it off goes on, also if it was not on.
+    pub fn hold(&self, held: bool) {
+        self.worker.tell(move |hub| hub.hold(held));
+    }
+
+    // What is on its way.
+
+    /// Puts songs at the end of the queue. What is here already or on its way
+    /// is left out.
+    pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
+        self.worker.ask(move |hub| hub.add(items, quality))
+    }
+
+    pub fn pause(&self, jobs: Vec<JobId>) {
+        self.worker.tell(move |hub| hub.pause(Some(jobs)));
+    }
+
+    pub fn pause_all(&self) {
+        self.worker.tell(|hub| hub.pause(None));
+    }
+
+    /// Goes on with what is paused, and tries again what failed.
+    pub fn resume(&self, jobs: Vec<JobId>) {
+        self.worker.tell(move |hub| hub.resume(Some(jobs)));
+    }
+
+    /// Goes on with everything that is paused.
+    pub fn resume_all(&self) {
+        self.worker.tell(|hub| hub.resume(None));
+    }
+
+    /// Tries everything again that failed and can end better.
+    pub fn retry_all(&self) {
+        self.worker.tell(|hub| hub.retry_failed());
+    }
+
+    /// Loads this one now. If there is no room for one more, the last one that
+    /// began waits again.
+    pub fn load_first(&self, job: JobId) {
+        self.worker.tell(move |hub| hub.first(job));
+    }
+
+    /// Takes them off the list, with what has come so far.
+    pub fn cancel(&self, jobs: Vec<JobId>) {
+        self.worker.tell(move |hub| hub.cancel(Some(jobs)));
+    }
+
+    pub fn cancel_all(&self) {
+        self.worker.tell(|hub| hub.cancel(None));
+    }
+
+    /// Takes back a cancellation; those begin again. Works until the next
+    /// start.
+    pub fn restore_jobs(&self, jobs: Vec<JobId>) {
+        self.worker.tell(move |hub| hub.restore_jobs(jobs));
+    }
+
+    // What is here.
+
+    /// Loads files again, in another quality if one is given. The old file goes
+    /// into the recycle bin once the new one is there.
+    pub fn redo(&self, files: Vec<DownloadId>, quality: Option<Quality>) -> Answer<Vec<JobId>> {
+        self.worker.ask(move |hub| hub.redo(&files, quality))
+    }
+
+    /// Takes files off the list. With `recycle` they go into the recycle bin,
+    /// with the lyrics that came with them. Answers with the ones that could not go, which are
+    /// still on the list.
+    pub fn remove(
+        &self,
+        files: Vec<DownloadId>,
+        recycle: bool,
+    ) -> Answer<Vec<(DownloadId, Error)>> {
+        self.worker
+            .ask_async(async move |hub| Ok(hub.remove(&files, recycle).await))
+    }
+
+    /// Takes back [`Downloads::remove`]. The files come out of the recycle bin.
+    /// Answers with the ones that did not, which are missing then. Works until
+    /// the next start.
+    pub fn restore(&self, files: Vec<DownloadId>) -> Answer<Vec<(DownloadId, Error)>> {
+        self.worker
+            .ask_async(async move |hub| Ok(hub.restore(files).await))
+    }
+
+    /// Looks which files are still there. That also happens at the start.
+    pub fn check_files(&self) {
+        self.worker.tell(|hub| hub.spawn(Hub::check_files));
+    }
+
+    pub fn space(&self) -> Answer<Space> {
+        let state = self.state();
+        let files = state.files().iter().filter(|file| !file.missing);
+        let used = files.map(|file| file.size).sum();
+        let folder = state.folder.clone();
+        Box::pin(async move {
+            let space = unblock(move || paths::disk_space(&folder)).await;
+            let (free, total) = space.map_err(paths::storage)?;
+            Ok(Space { used, free, total })
+        })
+    }
+}
+
+/// Whether songs can be downloaded into a folder, for when the user chooses
+/// one. It is made if it is not there.
+pub fn check_folder(folder: impl Into<PathBuf>) -> impl Future<Output = Result<(), Failure>> {
+    let folder = folder.into();
+    unblock(move || {
+        let is_used = transfer::has_parts_dir(&folder);
+        transfer::prepare(&folder)?;
+        if !is_used {
+            transfer::remove_parts_dir(&folder);
+        }
+        Ok(())
+    })
+}
+
+impl Drop for Downloads {
+    fn drop(&mut self) {
+        self.worker.stop();
+        self.shown.close();
+    }
+}

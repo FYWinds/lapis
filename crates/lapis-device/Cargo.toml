@@ -1,0 +1,29 @@
+[package]
+name = "lapis-device"
+description = "The device identity a lapis client presents, derived from the machine or made up"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+getrandom = "0.4.4"
+md-5 = "0.11.0"
+serde.workspace = true
+sha1 = "0.11.0"
+windows-registry = "0.6.1"
+windows-sys = { version = "0.101.0", features = [
+    "Wdk_System_SystemServices",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

@@ -1,0 +1,342 @@
+//! From a track to something that can be played.
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use blocking::unblock;
+use lapis_audio::{ByteSource, Loudness, Part};
+use lapis_model::{
+    Error, ErrorKind, FileId, Media, MediaRequest, Playback, Quality, Result, Track, Trial,
+};
+
+use crate::{
+    Listener, LocalFile, LocalFiles,
+    cache::{Asked, Cache, Entry, Hit, Meta, length},
+    clock::Clock,
+    data::Data,
+    download::{Download, Loader, storage},
+};
+
+/// How many answers are remembered.
+const RECENT: usize = 6;
+/// The service gives the gain that brings a song to this loudness, in LUFS.
+const GAIN_REFERENCE: f32 = -18.0;
+/// Far more than any song or episode has, in bytes. A larger size is a mistake
+/// of the service, and must not fill up the disk.
+const LARGEST: u64 = 2 << 30;
+
+/// The latest answers of the service, for as long as their addresses work.
+#[derive(Default)]
+pub(crate) struct Recent(Mutex<VecDeque<Answered>>);
+
+/// What the service is asked, and for whom.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Question {
+    pub request: MediaRequest,
+    pub by: Option<Listener>,
+}
+
+impl Question {
+    fn is_same(&self, other: &Self) -> bool {
+        let key = |of: &Self| (of.request.track, of.request.quality, of.by);
+        key(self) == key(other)
+    }
+
+    fn asked(&self, now: i64) -> Asked {
+        Asked {
+            by: self.by,
+            quality: self.request.quality,
+            at: now,
+        }
+    }
+}
+
+struct Answered {
+    question: Question,
+    media: Media,
+    at: Instant,
+}
+
+impl Recent {
+    pub fn get(&self, question: &Question, now: Instant) -> Option<Media> {
+        let recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let fits = |answered: &&Answered| {
+            answered.question.is_same(question)
+                && now.duration_since(answered.at) < answered.media.valid_for
+        };
+        recent.iter().find(fits).map(|found| found.media.clone())
+    }
+
+    pub fn put(&self, question: Question, media: &Media, now: Instant) {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.retain(|old| !old.question.is_same(&question));
+        recent.truncate(RECENT - 1);
+        recent.push_front(Answered {
+            question,
+            media: media.clone(),
+            at: now,
+        });
+    }
+
+    pub fn clear(&self) {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.clear();
+    }
+}
+
+/// What plays, as opposed to what was asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stream {
+    pub quality: Quality,
+    /// Bits per second.
+    pub bitrate: u32,
+    /// Only this part of the track plays. Positions count from its start.
+    pub trial: Option<Trial>,
+}
+
+/// Something the engine can play.
+#[derive(Clone)]
+pub(crate) struct Sound {
+    pub stream: Stream,
+    pub size: u64,
+    /// Of the whole track, also when only a part of it plays.
+    pub duration: Option<Duration>,
+    pub loudness: Option<Loudness>,
+    pub source: Arc<dyn ByteSource>,
+    pub part: Part,
+    pub kind: Kind,
+}
+
+#[derive(Clone)]
+pub(crate) enum Kind {
+    Cached(Arc<Entry>),
+    Download(Arc<Download>),
+    /// On this machine. With what the service knows it as, if it does.
+    File(Option<Track>),
+}
+
+/// A file that turned out not to play.
+pub(crate) enum Bad {
+    Cached(Arc<Entry>),
+    /// The user's, so it stays, but is of no use for now.
+    Downloaded(Track),
+}
+
+impl Sound {
+    fn cached(hit: Hit) -> Self {
+        let meta = &hit.entry.meta;
+        Self {
+            stream: Stream {
+                quality: meta.quality,
+                bitrate: meta.bitrate,
+                trial: None,
+            },
+            size: hit.source.size(),
+            duration: meta.duration,
+            loudness: loudness(meta.gain, meta.peak),
+            source: Arc::new(hit.source),
+            part: Part::default(),
+            kind: Kind::Cached(hit.entry),
+        }
+    }
+
+    fn local(file: LocalFile, known: Option<Track>) -> Self {
+        Self {
+            stream: Stream {
+                quality: file.quality.unwrap_or_else(|| nearest(file.bitrate)),
+                bitrate: file.bitrate,
+                trial: None,
+            },
+            size: file.source.size(),
+            duration: file.duration,
+            loudness: loudness(file.gain, file.peak),
+            source: file.source,
+            part: file.part,
+            kind: Kind::File(known),
+        }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        match &self.kind {
+            Kind::Cached(_) | Kind::File(_) => true,
+            Kind::Download(download) => download.is_complete(),
+        }
+    }
+}
+
+fn loudness(gain: Option<f32>, peak: Option<f32>) -> Option<Loudness> {
+    gain.map(|gain| Loudness {
+        integrated: GAIN_REFERENCE - gain,
+        peak,
+    })
+}
+
+/// The level that a file of this many bits per second comes closest to.
+fn nearest(bitrate: u32) -> Quality {
+    match bitrate {
+        0..=150_000 => Quality::Standard,
+        150_001..=300_000 => Quality::Higher,
+        300_001..=400_000 => Quality::ExHigh,
+        400_001..1_999_000 => Quality::Lossless,
+        1_999_000.. => Quality::HiRes,
+    }
+}
+
+pub(crate) struct Fetcher {
+    pub backend: Arc<dyn Playback>,
+    pub clock: Arc<dyn Clock>,
+    pub cache: Option<Arc<Cache>>,
+    pub recent: Arc<Recent>,
+    pub files: Option<Arc<dyn LocalFiles>>,
+}
+
+impl Fetcher {
+    async fn file(&self, id: FileId) -> Result<Sound> {
+        let Some(files) = self.files.clone() else {
+            let error = "there is no music library";
+            return Err(Error::new(ErrorKind::NotFound, error));
+        };
+        let file = unblock(move || files.open(id)).await?;
+        let known = file.song.map(Track::Song);
+        Ok(Sound::local(file, known))
+    }
+
+    async fn downloaded(&self, track: Track) -> Option<Sound> {
+        let files = self.files.clone()?;
+        if !files.has_download(track) {
+            return None;
+        }
+        match unblock(move || files.open_download(track)).await {
+            Ok(file) => Some(Sound::local(file, Some(track))),
+            Err(error) => {
+                log::warn!("a downloaded file does not open: {error}");
+                None
+            }
+        }
+    }
+
+    /// Finds the sound of a track. With a loader, that has to run for it to be
+    /// there. `duration` is that of the track if it is known, and `bad` a file
+    /// that turned out not to play.
+    pub async fn open(
+        &self,
+        question: Question,
+        duration: Option<Duration>,
+        bad: Option<Bad>,
+    ) -> Result<(Sound, Option<Loader>)> {
+        let now = self.clock.wall();
+        let Question { request, by } = question;
+        let MediaRequest { track, quality, .. } = request;
+        let mut spoilt = false;
+        match bad {
+            Some(Bad::Cached(entry)) => {
+                self.disk(move |cache| {
+                    cache.remove(&entry);
+                    None
+                })
+                .await;
+            }
+            Some(Bad::Downloaded(bad)) => spoilt = bad == track,
+            None => {}
+        }
+        if let Track::File(id) = track {
+            return Ok((self.file(id).await?, None));
+        }
+        if !spoilt && let Some(sound) = self.downloaded(track).await {
+            return Ok((sound, None));
+        }
+
+        let media = match self.recent.get(&question, self.clock.now()) {
+            Some(media) => media,
+            None => {
+                let found = self.disk(move |cache| cache.find(track, quality, by, now));
+                if let Some(hit) = found.await {
+                    return Ok((Sound::cached(hit), None));
+                }
+                match self.backend.media(request).await {
+                    Ok(media) if media.size > LARGEST => {
+                        let error = format!("an audio file of {} bytes", media.size);
+                        return Err(Error::new(ErrorKind::Protocol, error));
+                    }
+                    Ok(media) => {
+                        self.recent.put(question, &media, self.clock.now());
+                        media
+                    }
+                    Err(error) if error.kind == ErrorKind::Offline => {
+                        let hit = self.disk(move |cache| cache.find_any(track, by)).await;
+                        return hit.map(|hit| (Sound::cached(hit), None)).ok_or(error);
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
+        let asked = question.asked(now);
+        if let Some(meta) = Meta::new(&media)
+            && let Some(hit) = self.disk(move |cache| cache.find_same(&meta, asked)).await
+        {
+            return Ok((Sound::cached(hit), None));
+        }
+
+        let size = media.size;
+        let cache = self.cache.clone();
+        let data = unblock(move || match cache {
+            Some(cache) => cache.part(size),
+            None => Data::memory(size),
+        });
+        let data = data.await.map_err(|error| storage(&error))?;
+        let download = Download::new(size, data);
+        let sound = Sound {
+            stream: Stream {
+                quality: media.quality,
+                bitrate: media.bitrate,
+                trial: media.trial,
+            },
+            size,
+            duration: media.duration,
+            loudness: loudness(media.gain, media.peak),
+            source: download.clone(),
+            part: Part::default(),
+            kind: Kind::Download(download.clone()),
+        };
+        let plays = match media.trial {
+            Some(trial) => trial.end.checked_sub(trial.start),
+            None => sound.duration.or(duration),
+        };
+        let loader = Loader {
+            download,
+            backend: self.backend.clone(),
+            clock: self.clock.clone(),
+            recent: self.recent.clone(),
+            duration: plays.or(length(size, media.bitrate)).unwrap_or_default(),
+            media,
+            question,
+            refreshes: Vec::new(),
+        };
+        Ok((sound, Some(loader)))
+    }
+
+    async fn disk(&self, work: impl FnOnce(&Cache) -> Option<Hit> + Send + 'static) -> Option<Hit> {
+        let cache = self.cache.clone()?;
+        unblock(move || work(&cache)).await
+    }
+
+    /// Puts a complete download into the cache.
+    pub async fn keep(&self, download: Arc<Download>, media: Media, question: Question) {
+        let meta = Meta::new(&media);
+        let (Some(cache), Some(meta)) = (self.cache.clone(), meta) else {
+            return;
+        };
+        let asked = question.asked(self.clock.wall());
+        unblock(move || match cache.keep(&download.data, meta, asked) {
+            Ok(Some(entry)) => {
+                let _ = download.kept.set(entry);
+            }
+            Ok(None) => {}
+            Err(error) => log::warn!("an audio file was not kept: {error}"),
+        })
+        .await;
+    }
+}

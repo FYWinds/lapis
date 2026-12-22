@@ -1,0 +1,187 @@
+use std::{io, path::Path, sync::Arc, time::Duration};
+
+use lapis_model::{Access, CloudFile, Episode, Error, ErrorKind, Quality, Song, Track};
+use serde::{Deserialize, Serialize};
+
+use crate::{Failure, tags::Format};
+
+/// Something to download.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Item {
+    /// What the account may do with it is not kept: it says nothing about a
+    /// file on this machine.
+    Song(Song),
+    /// Without the songs heard in it.
+    Episode(Episode),
+    /// The user's own file, as it is.
+    Cloud(CloudFile),
+}
+
+impl Item {
+    pub fn track(&self) -> Track {
+        match self {
+            Self::Song(song) => Track::Song(song.id),
+            Self::Episode(episode) => Track::Episode(episode.id),
+            Self::Cloud(file) => Track::Song(file.song.id),
+        }
+    }
+
+    /// As much of it as is kept.
+    pub(super) fn plain(mut self) -> Self {
+        match &mut self {
+            Self::Song(song) => song.access = Access::FREE,
+            Self::Episode(episode) => episode.songs.clear(),
+            Self::Cloud(file) => file.song.access = Access::FREE,
+        }
+        self
+    }
+
+    /// The same for the same file, and whether it is one of the user's own.
+    pub(super) fn key(&self) -> (Track, bool) {
+        (self.track(), matches!(self, Self::Cloud(_)))
+    }
+
+    pub(super) fn duration(&self) -> Duration {
+        match self {
+            Self::Song(song) => song.duration,
+            Self::Episode(episode) => episode.duration,
+            Self::Cloud(file) => file.song.duration,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub u64);
+
+/// A download that is not done.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Job {
+    pub id: JobId,
+    pub item: Arc<Item>,
+    /// The most that is wanted.
+    pub quality: Quality,
+    pub state: JobState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JobState {
+    /// For others that come first, or for what holds up all of them.
+    Waiting,
+    Running,
+    /// By the user, or because the program was closed.
+    Paused,
+    Failed(Failure),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FailureKind {
+    /// The connection is gone, or breaks again and again.
+    Network,
+    /// The service does not do what it should.
+    Service,
+    SignedOut,
+    /// Not to be had as a file, or not for this account.
+    NotOffered,
+    /// No more downloads for this month.
+    Limit,
+    /// What arrives is not the file that was promised.
+    Damaged,
+    DiskFull,
+    /// The folder cannot be written to.
+    NoPermission,
+    /// The folder is not there, like one on a disk that is not connected.
+    NoFolder,
+    /// Something else is wrong with the disk.
+    Disk,
+}
+
+impl FailureKind {
+    /// Whether the same can end well another time.
+    pub fn can_retry(self) -> bool {
+        self != Self::NotOffered
+    }
+
+    /// Whether every other download would fail the same way.
+    pub(super) fn stops_all(self) -> bool {
+        matches!(
+            self,
+            Self::SignedOut | Self::Limit | Self::DiskFull | Self::NoPermission | Self::NoFolder
+        )
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        let kind = match error.kind {
+            ErrorKind::Offline => FailureKind::Network,
+            ErrorKind::SignedOut => FailureKind::SignedOut,
+            ErrorKind::Denied | ErrorKind::NotFound | ErrorKind::Refused => FailureKind::NotOffered,
+            ErrorKind::Limit => FailureKind::Limit,
+            ErrorKind::Storage => FailureKind::Disk,
+            _ => FailureKind::Service,
+        };
+        Self::of(kind, error)
+    }
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::new(FailureKind::of(&error), error.to_string())
+    }
+}
+
+impl FailureKind {
+    pub(super) fn of(error: &io::Error) -> Self {
+        /// "The media is write protected" and "the handle has no room": two
+        /// that have no kind of their own.
+        const WRITE_PROTECT: i32 = 19;
+        const HANDLE_DISK_FULL: i32 = 39;
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => FailureKind::DiskFull,
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                FailureKind::NoPermission
+            }
+            _ => match error.raw_os_error() {
+                Some(WRITE_PROTECT) => FailureKind::NoPermission,
+                Some(HANDLE_DISK_FULL) => FailureKind::DiskFull,
+                _ => FailureKind::Disk,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DownloadId(pub u64);
+
+/// A file that was downloaded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Downloaded {
+    pub id: DownloadId,
+    pub item: Arc<Item>,
+    /// What came, which may be less than what was wanted.
+    pub quality: Quality,
+    pub path: Arc<Path>,
+    /// Bytes.
+    pub size: u64,
+    /// Of the sound, also when that is in an `.ncm` file.
+    pub format: Format,
+    /// It is an `.ncm` file.
+    pub sealed: bool,
+    /// Bits per second.
+    pub bitrate: u32,
+    /// Loudness correction in dB, and the loudest sample; as in
+    /// [`Media`](lapis_model::Media).
+    pub gain: Option<f32>,
+    pub peak: Option<f32>,
+    pub finished_at: i64,
+    /// The sound is right, but its tags could not be written.
+    pub untagged: bool,
+    /// The lyrics beside it were written with it.
+    #[serde(default)]
+    pub lyrics: bool,
+    /// Somebody took the file away.
+    #[serde(skip)]
+    pub missing: bool,
+}

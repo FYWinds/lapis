@@ -4,6 +4,7 @@ use gpui::{
 };
 use gpui_base::{Presence, spring};
 use lapis_model::Membership;
+use lapis_store::settings::Theme;
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Avatar, Badge, BadgeTone, ButtonVariant, ComponentMeta,
@@ -11,8 +12,9 @@ use lapis_ui::{
     InputState, Menu, MenuItem, ScrollEdge, SearchField, component_meta, motion,
 };
 
-use crate::navigator::{self, HEADLINE_COVER, Navigator};
-use crate::services::{self, services};
+use crate::engine::Change;
+use crate::navigator::{HEADLINE_COVER, Navigator};
+use crate::services::{change_account, services};
 
 static META: ComponentMeta = component_meta!("TopBar");
 static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
@@ -224,28 +226,18 @@ impl TopBar {
     }
 }
 
-#[cfg(feature = "devtools")]
 fn set_appearance(mode: AppearanceMode, cx: &mut gpui::App) {
+    let theme = match mode {
+        AppearanceMode::System => Theme::System,
+        AppearanceMode::Dark => Theme::Dark,
+        AppearanceMode::Light => Theme::Light,
+    };
+    let preferences = services(cx).engine.preferences();
+    preferences.update(|settings| settings.appearance.theme = theme);
+    #[cfg(feature = "devtools")]
     lapis_devtools::set_appearance_mode(cx, mode);
-}
-
-#[cfg(not(feature = "devtools"))]
-fn set_appearance(mode: AppearanceMode, cx: &mut gpui::App) {
+    #[cfg(not(feature = "devtools"))]
     lapis_ui::set_appearance_mode(cx, mode);
-}
-
-/// Forgets the session and everything that came with it.
-fn sign_out(cx: &mut gpui::App) {
-    let answer = services(cx).backend.sign_out();
-    cx.spawn(async move |cx| {
-        // It is forgotten here even if the service was not told.
-        let _ = answer.await;
-        cx.update(|cx| {
-            services::reload(cx);
-            navigator::restart(cx);
-        });
-    })
-    .detach();
 }
 
 impl Render for TopBar {
@@ -272,7 +264,7 @@ impl Render for TopBar {
             .title("退出登录？")
             .description("设置留在这台电脑上，歌单和收藏下次登录还在。")
             .confirm_label("退出登录")
-            .on_confirm(|_, cx| sign_out(cx))
+            .on_confirm(|_, cx| change_account(Change::SignOut, cx))
             .on_close(move |_, cx| {
                 let _ = close.update(cx, |this, cx| {
                     this.leaving = false;
