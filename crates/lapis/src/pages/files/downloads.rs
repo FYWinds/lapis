@@ -9,8 +9,8 @@ use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement,
     SharedString, Task, Window, div, prelude::*, px,
 };
-use lapis_files::{DownloadId, Failure, FailureKind, Item, MoveState, Space};
-use lapis_model::Playability;
+use lapis_files::{DownloadId, FailureKind, Item, MoveState, Space};
+use lapis_model::{Origin, Playability};
 use lapis_store::Opened;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
@@ -25,7 +25,7 @@ use super::local::{Half, file_columns, found_elsewhere, pending};
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
-use super::{Meter, PlaceButton, coming, disk_of, name_of, shown};
+use super::{Meter, PlaceButton, coming, disk_of, download_folder, name_of, shown};
 use crate::navigator;
 use crate::outside::open_folder;
 use crate::playback::Turned;
@@ -72,7 +72,7 @@ pub struct Downloads {
 impl EventEmitter<Cross> for Downloads {}
 
 fn spec(tab: Tab) -> ListSpec {
-    let source = groups::source(DOWNLOADS);
+    let source = groups::downloads_source();
     let mut spec = ListSpec::new(source.clone());
     spec.kind = Some(Rc::new(DownloadKind { source }));
     spec.taking_out = Some(TakingOut {
@@ -292,7 +292,7 @@ impl Downloads {
     }
 
     pub fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(&groups::source(DOWNLOADS), cx) == Some(true)
+        groups::playing(Origin::Downloads, cx) == Some(true)
     }
 
     /// The largest first, to see what one could do without.
@@ -526,7 +526,7 @@ impl Downloads {
                         );
                         (
                             format!("还有 {} 个文件没搬过来", thousands(moving.left)),
-                            Some(move_trouble(failure, &disk_of(&state.folder))),
+                            Some(download_folder::trouble(failure).into()),
                         )
                     }
                     MoveState::Done => {
@@ -541,7 +541,7 @@ impl Downloads {
                         );
                         (
                             format!("有 {} 个文件没搬过来", thousands(moving.failed.len())),
-                            Some(move_trouble(failure, &disk_of(&state.folder))),
+                            Some(download_folder::trouble(failure).into()),
                         )
                     }
                 }
@@ -714,15 +714,5 @@ impl Downloads {
             guide: is_listed.then(|| list.read(cx).guide(cx)),
             above: SongList::above(&list, window, cx),
         }
-    }
-}
-
-fn move_trouble(failure: &Failure, disk: &str) -> SharedString {
-    match failure.kind {
-        FailureKind::DiskFull => format!("{disk}空间不够").into(),
-        FailureKind::NoPermission => "没有权限写入现在的文件夹".into(),
-        FailureKind::NoFolder => "现在的文件夹打不开，磁盘可能没有连接".into(),
-        FailureKind::InUse => "文件正被别的程序占用".into(),
-        _ => "有的文件读不出来，或者写不进去".into(),
     }
 }

@@ -391,12 +391,11 @@ impl Client {
             // It was written. Any other kind would say that it was not.
             .map_err(|error| Error::new(ErrorKind::Server, error.detail))?
             .comment;
-        let state = self.state();
-        let account = state.signed_in()?;
+        let (account, _) = self.signed_in()?;
         let id = CommentId(record.comment_id);
         let mut comment = record.into_comment().unwrap_or_else(|| Comment {
             id,
-            author: account.user.clone(),
+            author: account.user,
             by_member: account.membership != Membership::None,
             text: Arc::default(),
             posted_at: 0,

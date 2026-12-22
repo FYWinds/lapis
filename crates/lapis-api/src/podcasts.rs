@@ -228,7 +228,7 @@ struct Place {
 
 impl Client {
     async fn my_podcasts(self: Arc<Self>) -> Result<Vec<PodcastSummary>> {
-        let user = self.state().signed_in()?.user.id;
+        let user = self.signed_in()?.0.user.id;
         let request = Request::new(
             "/api/djradio/get/subed",
             Params::default()
@@ -303,7 +303,7 @@ impl Client {
     }
 
     async fn podcast_updates(self: Arc<Self>, from: Option<Cursor>) -> Result<Page<Episode>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let mut params = Params::default();
         if let Some(from) = &from {
             params = params.with("updateTime", from.as_str());

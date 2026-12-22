@@ -6,7 +6,7 @@
 #[cfg(feature = "devtools")]
 pub mod dev;
 mod hover;
-mod ink;
+pub mod ink;
 mod lines;
 mod place;
 mod scene;

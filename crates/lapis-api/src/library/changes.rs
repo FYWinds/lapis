@@ -3,14 +3,15 @@
 use std::{collections::HashMap, sync::Arc};
 
 use lapis_model::{
-    Artwork, Error, ErrorKind, NewPlaylist, PlaylistEdit, PlaylistId, PlaylistKind,
+    Account, Artwork, Error, ErrorKind, NewPlaylist, PlaylistEdit, PlaylistId, PlaylistKind,
     PlaylistSummary, Result, SongId,
 };
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 
+use super::ENTRIES;
 use crate::{
-    client::Client,
+    client::{Client, Epoch},
     params::{Params, id_list},
     records::{
         json::{Head, loose, number},
@@ -35,15 +36,12 @@ struct NewPlaylistReply {
 
 impl Client {
     pub(super) async fn set_liked(self: Arc<Self>, song: SongId, liked: bool) -> Result<()> {
-        let (user, epoch) = {
-            let state = self.state();
-            (state.signed_in()?.user.id, state.epoch)
-        };
+        let (account, epoch) = self.signed_in()?;
         let request = Request::new(
             "/api/song/like",
             Params::default()
                 .with("trackId", song.to_string())
-                .with("userid", user.to_string())
+                .with("userid", account.user.id.to_string())
                 .with("like", liked),
         )
         .during(epoch);
@@ -54,10 +52,7 @@ impl Client {
         self: Arc<Self>,
         playlist: NewPlaylist,
     ) -> Result<PlaylistSummary> {
-        let (user, epoch) = {
-            let state = self.state();
-            (state.signed_in()?.user.clone(), state.epoch)
-        };
+        let (Account { user, .. }, epoch) = self.signed_in()?;
         let request = Request::new(
             "/api/playlist/create",
             Params::default()
@@ -150,7 +145,7 @@ impl Client {
         id: PlaylistId,
         subscribed: bool,
     ) -> Result<()> {
-        let epoch = self.state().epoch;
+        let epoch = self.state().epoch();
         let path = if subscribed {
             "/api/playlist/subscribe"
         } else {
@@ -178,12 +173,9 @@ impl Client {
     /// Makes sure that a playlist is one the account made itself, and says in
     /// which epoch that was. The liked songs are not: what can be done to the
     /// others would be the end of them.
-    pub(super) async fn own_list(self: &Arc<Self>, id: PlaylistId) -> Result<u64> {
-        let (epoch, was_known) = {
-            let state = self.state();
-            state.signed_in()?;
-            (state.epoch, state.known.lists.is_some())
-        };
+    pub(super) async fn own_list(self: &Arc<Self>, id: PlaylistId) -> Result<Epoch> {
+        let (_, epoch) = self.signed_in()?;
+        let was_known = self.state().known().lists.is_some();
         let mut kind = self.kind_of(id).await?;
         if kind == PlaylistKind::Other && was_known {
             // It may be younger than what is known here.
@@ -204,9 +196,8 @@ impl Client {
         id: PlaylistId,
         songs: Vec<SongId>,
     ) -> Result<()> {
-        let epoch = self.state().epoch;
-        let label = "/api/v6/playlist/detail";
-        let entries = self.entries(id).await?.complete(label)?;
+        let epoch = self.state().epoch();
+        let entries = self.entries(id).await?.complete(ENTRIES)?;
         let mut there: Vec<u64> = entries.iter().map(|entry| entry.id).collect();
         let mut wanted: Vec<u64> = songs.iter().map(|song| song.0).collect();
         there.sort_unstable();
@@ -223,7 +214,7 @@ impl Client {
         id: PlaylistId,
         mut songs: Vec<SongId>,
     ) -> Result<()> {
-        let epoch = self.state().epoch;
+        let epoch = self.state().epoch();
         // The service puts one after the other in front of all the rest, so that
         // the last one ends up first.
         songs.reverse();
@@ -235,13 +226,13 @@ impl Client {
         id: PlaylistId,
         songs: Vec<SongId>,
     ) -> Result<()> {
-        let epoch = self.state().epoch;
+        let epoch = self.state().epoch();
         self.change_tracks(epoch, id, "del", songs).await
     }
 
     async fn change_tracks(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         id: PlaylistId,
         change: &'static str,
         songs: Vec<SongId>,
@@ -264,16 +255,11 @@ impl Client {
 
     /// Keeps what is known of the account's lists right, since where to ask for
     /// a playlist depends on it.
-    pub fn note_list(&self, epoch: u64, id: PlaylistId, kind: Option<PlaylistKind>) {
+    pub fn note_list(&self, epoch: Epoch, id: PlaylistId, kind: Option<PlaylistKind>) {
         let mut state = self.state();
-        if state.epoch != epoch {
-            return;
-        }
-        if let Some(lists) = &mut state.known.lists {
-            match kind {
-                Some(kind) => lists.insert(id, kind),
-                None => lists.remove(&id),
-            };
+        let known = state.known_in(epoch);
+        if let Some(lists) = known.and_then(|known| known.lists.as_mut()) {
+            Arc::make_mut(lists).note(id, kind);
         }
     }
 }

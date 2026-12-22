@@ -61,6 +61,16 @@ fn liked_songs_are_the_entries_of_their_playlist() {
 }
 
 #[test]
+fn the_lists_are_asked_for_once_for_everybody() {
+    let bench = Bench::signed_in();
+    let answers: Vec<_> = (0..6).map(|_| bench.api.liked_songs()).collect();
+    for answer in answers {
+        block_on(answer).expect("songs");
+    }
+    assert_eq!(bench.service.count("/api/user/playlist"), 1);
+}
+
+#[test]
 fn playlists_without_end_come_to_one() {
     let bench = Bench::signed_in();
     let page = json!({"code": 200, "more": true, "playlist": [{"id": 1, "name": "again"}]});
