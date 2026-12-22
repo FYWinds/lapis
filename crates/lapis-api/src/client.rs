@@ -343,8 +343,13 @@ impl Client {
         request: Request,
         known: &[(i64, ErrorKind)],
     ) -> Result<Reply> {
-        self.state().signed_in()?;
-        self.call(&request.once()).await?.accept_change(known)
+        let epoch = {
+            let state = self.state();
+            state.signed_in()?;
+            request.epoch().unwrap_or(state.epoch)
+        };
+        let request = request.once().during(epoch);
+        self.call(&request).await?.accept_change(known)
     }
 
     /// Sends something as whoever is signed in. The answer can be a refusal.

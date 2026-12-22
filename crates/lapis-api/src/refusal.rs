@@ -5,6 +5,8 @@ use lapis_model::{Error, ErrorKind};
 pub const OK: i64 = 200;
 /// Some changes are confirmed with this instead.
 pub const DONE: i64 = 201;
+/// For the changes that are not: there it is no success.
+pub const NOT_DONE: [(i64, ErrorKind); 1] = [(DONE, ErrorKind::Refused)];
 pub const SIGN_IN_OVER: i64 = 301;
 
 /// The service's own client does not show what comes with this one.

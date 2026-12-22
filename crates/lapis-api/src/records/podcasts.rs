@@ -7,7 +7,7 @@ use lapis_model::{
 use serde::Deserialize;
 
 use super::{
-    json::{List, loose, number, text},
+    json::{List, loose, number, optional_number, text},
     pictures::picture,
     songs::EitherSong,
     users::UserRecord,
@@ -135,7 +135,7 @@ pub struct EpisodeRecord {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnchorRecord {
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "optional_number")]
     pub user_id: Option<u64>,
     #[serde(default, deserialize_with = "loose")]
     pub user_name: Arc<str>,

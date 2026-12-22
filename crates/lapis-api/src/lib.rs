@@ -52,6 +52,7 @@ use tokio::{
 };
 
 use crate::client::{Client, Tuning};
+pub use library::changes::PLAYLIST_CHANGED;
 pub use signer::{SignServer, SignerConfig};
 pub use store::saved_identity;
 

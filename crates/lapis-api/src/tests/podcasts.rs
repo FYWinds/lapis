@@ -1,7 +1,8 @@
 //! Podcasts and their episodes.
 
 use lapis_model::{
-    EpisodeId, EpisodeOrder, ErrorKind, PodcastCategoryId, PodcastFee, PodcastId, Podcasts,
+    EpisodeId, EpisodeMark, EpisodeOrder, ErrorKind, PodcastCategoryId, PodcastFee, PodcastId,
+    Podcasts,
 };
 use serde_json::{Value, json};
 
@@ -125,7 +126,12 @@ fn episodes_are_numbered_by_the_service_or_by_their_place() {
 fn an_episode_comes_with_its_songs_if_they_can_be_had() {
     let bench = Bench::new();
     let ask = || block_on(bench.api.episode(EpisodeId(5)));
+    let rights = json!({"code": 200, "data": [{"id": 9, "st": -200}]});
+    bench
+        .service
+        .say("/api/song/enhance/privilege", Say::json(rights));
     let episode = ask().expect("an episode");
+    assert!(episode.songs[0].access.greyed);
     assert_eq!((episode.number, episode.songs.len()), (Some(3), 1));
     assert_eq!(episode.podcast.id, PodcastId(1));
 
@@ -234,8 +240,18 @@ fn charts_are_in_the_order_of_their_ranks() {
     let reply = json!({"code": 200, "data": [
         {"voiceMetaVO": {"id": 5, "radioName": "Podcast", "playCount": 3}}]});
     bench.service.say(episodes, Say::json(reply));
-    let top = block_on(bench.api.top_episodes()).expect("episodes");
+    let whole = "/api/dj/program/batch/detail";
+    bench.service.say(whole, Say::json(json!({"code": 500})));
+    let ask = || block_on(bench.api.top_episodes()).expect("episodes");
+    let top = ask();
     assert_eq!((&*top[0].podcast.title, top[0].play_count), ("Podcast", 3));
+    // Which podcast that is stands elsewhere.
+    let episode = json!({"id": 5, "radio": {"id": 1, "name": "Podcast", "radioFeeType": 2}});
+    let reply = json!({"code": 200, "data": [episode]});
+    bench.service.say(whole, Say::json(reply));
+    let top = ask();
+    assert_eq!((top[0].podcast.id, top[0].play_count), (PodcastId(1), 3));
+    assert_eq!(top[0].mark, Some(EpisodeMark::Paid));
     assert_eq!(
         bench.service.last(episodes).business(),
         json!({"chartType": "3"})
@@ -247,17 +263,20 @@ fn categories_lead_to_their_podcasts() {
     let bench = Bench::new();
     let list = "/api/dj/radio/category/list";
     let reply = json!({"code": 200, "data": {"parentCategoryVoList": [
-        {"id": "10", "name": "a", "subCategoryVO": [{"id": "11", "name": "b"}, {"id": "?"}]},
+        {"id": "10", "name": "a", "coverUrl": "p", "desc": "d",
+         "subCategoryVO": [{"id": "000", "name": "all"}, {"id": "11", "name": "b"}, {"id": "?"}]},
         {"id": 12, "name": "c", "subCategoryVO": null}]}});
     bench.service.say(list, Say::json(reply));
     let categories = block_on(bench.api.podcast_categories()).expect("categories");
     assert_eq!(categories.len(), 2);
     assert_eq!(categories[0].parts.len(), 1);
+    // The one for all is no part.
     assert_eq!(categories[0].parts[0].id, PodcastCategoryId(11));
 
     let path = "/api/dj/radio/category/radio/list";
     let reply = json!({"code": 200, "data": {"page": {"cursor": "20", "more": true},
-        "radioList": [{"id": "1", "name": "Podcast", "creatorName": "host"}]}});
+        "radioList": [{"id": "1", "name": "Podcast", "creatorName": "host", "score": "9.5",
+            "programCount": 3, "radioType": "podcast", "lastProgram": {"id": 5, "createTime": 6}}]}});
     bench.service.say(path, Say::json(reply));
     let ask = |category, part: Option<u64>, from| {
         let part = part.map(PodcastCategoryId);
@@ -272,12 +291,12 @@ fn categories_lead_to_their_podcasts() {
     assert_eq!(bench.service.last(path).business(), expected);
     assert_eq!(first.items[0].id, PodcastId(1));
 
-    // All of them go by the name of the first part.
+    // All of them go by the name of the first part, as it is written.
     let listed = bench.service.count(list);
     let first = ask(10, None, None).expect("podcasts");
-    assert_eq!(bench.service.last(path).params["subId"], "11");
+    assert_eq!(bench.service.last(path).params["subId"], "000");
     let second = ask(10, None, first.next).expect("podcasts");
-    let expected = json!({"cursor": "20", "limit": "20", "parentId": "10", "subId": "11"});
+    let expected = json!({"cursor": "20", "limit": "20", "parentId": "10", "subId": "000"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert_eq!(bench.service.count(list), listed + 1);
     // The same place again would never end.

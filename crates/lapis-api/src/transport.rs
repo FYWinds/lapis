@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     fmt::{Display, Write},
     io,
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -27,7 +27,7 @@ use crate::{
     crypto, endpoints,
     gate::{Health, Keys},
     params::{Extras, Params},
-    records::json::Head,
+    records::json::{Head, what_is_wrong, without_repetition},
     refusal,
     version::Version,
 };
@@ -49,6 +49,8 @@ pub struct Request {
     route: Route,
     /// Not to be repeated when the connection breaks.
     once: bool,
+    /// Whose request it is; it does not go out as anybody else's.
+    epoch: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,6 +85,7 @@ impl Request {
             check_token,
             route: Route::ByHealth,
             once: false,
+            epoch: None,
         }
     }
 
@@ -105,6 +108,17 @@ impl Request {
         self.once = true;
         self
     }
+
+    /// For the last step of several: only for whoever was signed in at the
+    /// first one.
+    pub fn during(mut self, epoch: u64) -> Self {
+        self.epoch = Some(epoch);
+        self
+    }
+
+    pub fn epoch(&self) -> Option<u64> {
+        self.epoch
+    }
 }
 
 pub struct Reply {
@@ -114,6 +128,8 @@ pub struct Reply {
     pub message: Option<String>,
     label: &'static str,
     body: String,
+    /// The body once more, when it had to be put right.
+    merged: OnceLock<String>,
 }
 
 impl Reply {
@@ -129,6 +145,7 @@ impl Reply {
             message: None,
             label,
             body,
+            merged: OnceLock::new(),
         };
         let head: Head = reply.read()?;
         let message = head.msg.or(head.message);
@@ -151,7 +168,8 @@ impl Reply {
     }
 
     pub fn accept_change(self, known: &[(i64, ErrorKind)]) -> Result<Self> {
-        if matches!(self.code, refusal::OK | refusal::DONE) {
+        let is_known = known.iter().any(|(code, _)| *code == self.code);
+        if self.code == refusal::OK || self.code == refusal::DONE && !is_known {
             return Ok(self);
         }
         Err(refusal::of_change(
@@ -163,13 +181,20 @@ impl Reply {
     }
 
     pub fn read<'a, T: Deserialize<'a>>(&'a self) -> Result<T> {
-        serde_json::from_str(&self.body).map_err(|error| {
-            // The error quotes values; its place in the text is enough.
+        let read = serde_json::from_str(&self.body).or_else(|error| {
+            match without_repetition(&self.body, &error) {
+                Some(merged) => serde_json::from_str(self.merged.get_or_init(|| merged)),
+                None => Err(error),
+            }
+        });
+        read.map_err(|error| {
+            // The error itself quotes values.
             let detail = format!(
-                "{}: unexpected answer at {}:{}",
+                "{}: unexpected answer at {}:{}: {}",
                 self.label,
                 error.line(),
-                error.column()
+                error.column(),
+                what_is_wrong(&error)
             );
             Error::new(ErrorKind::Protocol, detail)
         })
@@ -405,7 +430,8 @@ impl Client {
     }
 
     /// Asks a host of the service that wants requests in another form than the
-    /// usual one: `form` makes the rest of the request. Sent once.
+    /// usual one: `form` makes the rest of the request. Sent once, and only as
+    /// whoever was signed in during `epoch`.
     ///
     /// `target` is the path as it goes out, `label` the endpoint's own.
     pub async fn ask_elsewhere(
@@ -413,11 +439,12 @@ impl Client {
         host: &str,
         target: &str,
         label: &'static str,
+        epoch: u64,
         form: impl FnOnce(RequestBuilder) -> RequestBuilder,
     ) -> Result<Reply> {
         let version = &self.start().await.version;
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let mut cookie = header(self.cookie_line(version, None, path))?;
+        let mut cookie = header(self.cookies_of(version, Some(epoch), path)?)?;
         cookie.set_sensitive(true);
         let request = self
             .transport
@@ -543,7 +570,10 @@ impl Client {
             r#"{{"{}":{{"version":0,"appver":"{}"}}}}"#,
             version.mconfig_key, version.appver
         );
-        let mut cookie = header(self.cookie_line(version, jar, target))?;
+        let mut cookie = header(match jar {
+            Some(jar) => self.cookie_line(version, jar, target),
+            None => self.cookies_of(version, request.epoch, target)?,
+        })?;
         cookie.set_sensitive(true);
 
         let mut headers = HeaderMap::with_capacity(12);
@@ -595,16 +625,30 @@ impl Client {
         Ok(headers)
     }
 
-    pub fn cookie_line(&self, version: &Version, jar: Option<&Jar>, target: &str) -> String {
+    /// The cookies kept here, unless `epoch` is over.
+    pub fn cookies_of(
+        &self,
+        version: &Version,
+        epoch: Option<u64>,
+        target: &str,
+    ) -> Result<String> {
+        // Compared under the same lock: whoever signs in next is not to be
+        // the one who asks.
+        let state = self.state();
+        if epoch.is_some_and(|epoch| epoch != state.epoch) {
+            let detail = "somebody else is signed in by now";
+            return Err(Error::new(ErrorKind::SignedOut, detail));
+        }
+        Ok(self.cookie_line(version, &state.saved.cookies, target))
+    }
+
+    fn cookie_line(&self, version: &Version, jar: &Jar, target: &str) -> String {
         let Transport { device, visit, .. } = &self.transport;
         let mut line = String::with_capacity(2048);
         // Writing to a string cannot fail.
         let _ = write!(line, "{device}; appver={}; {visit}", version.appver);
         let now = cookies::now();
-        match jar {
-            Some(jar) => jar.write(target, now, &mut line),
-            None => self.state().saved.cookies.write(target, now, &mut line),
-        }
+        jar.write(target, now, &mut line);
         line
     }
 

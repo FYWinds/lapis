@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use lapis_model::{Device, DeviceKey, DeviceKind, Devices, ErrorKind, Membership, Result};
+use lapis_model::{Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Membership, Result};
 use serde::Deserialize;
 
 use crate::{
@@ -121,6 +121,10 @@ impl Client {
     }
 
     pub(super) async fn remove_device(self: Arc<Self>, device: DeviceKey) -> Result<()> {
+        if *device.0 == *self.identity.device_id {
+            let detail = "this is the device itself; signing out is what it takes";
+            return Err(Error::new(ErrorKind::Refused, detail));
+        }
         let request = Request::new(
             "/api/middle/user/security/device/kickoff",
             Params::default().with("deviceKey", &*device.0),

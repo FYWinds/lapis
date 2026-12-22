@@ -11,7 +11,7 @@ use lapis_model::{
     PodcastCategory, PodcastCategoryId, PodcastId, PodcastSubcategory, PodcastSummary, Podcasts,
     Result, Thread,
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -19,10 +19,10 @@ use crate::{
     client::{Client, aside},
     params::Params,
     records::{
-        json::{List, loose, number},
+        json::{List, digits, loose, number, some_of},
         pages,
         podcasts::{EpisodeRecord, PodcastRecord},
-        songs::EitherSong,
+        songs::{AnySong, EitherSong},
     },
     social::thread_name,
     transport::Request,
@@ -83,7 +83,7 @@ impl Podcasts for Api {
     }
 
     fn podcast_categories(&self) -> Answer<Vec<PodcastCategory>> {
-        self.run(async |client: Arc<Client>| client.podcast_categories().await)
+        self.run(Client::podcast_categories)
     }
 
     fn podcasts_in(
@@ -102,6 +102,8 @@ const PODCASTS_PER_PAGE: u32 = 20;
 /// The service takes no more at once.
 const EPISODES_PER_REQUEST: usize = 500;
 const EPISODE_REQUESTS_AT_ONCE: usize = 4;
+const EPISODES: &str = "/api/dj/program/batch/detail";
+const CATEGORIES: &str = "/api/dj/radio/category/list";
 
 /// The charts of podcasts everybody should hear and of today's episodes.
 const PODCAST_CHART: u32 = 7;
@@ -124,6 +126,7 @@ struct Data<T> {
 }
 
 #[derive(Deserialize)]
+#[serde(bound = "T: DeserializeOwned")]
 struct ListReply<T> {
     #[serde(default = "List::default")]
     data: List<T>,
@@ -204,9 +207,19 @@ struct CategoryRecord {
 
 #[derive(Deserialize)]
 struct PartRecord {
-    #[serde(deserialize_with = "number")]
-    id: u64,
+    /// As the service writes it, which can be with zeros in front.
+    #[serde(deserialize_with = "digits")]
+    id: String,
     name: Arc<str>,
+}
+
+impl PartRecord {
+    /// `None` for what a number cannot say. The part that stands for all of a
+    /// category is like that; it is had by leaving the part out.
+    fn number(&self) -> Option<u64> {
+        let number: u64 = self.id.parse().ok()?;
+        (number.to_string() == self.id).then_some(number)
+    }
 }
 
 #[derive(Deserialize)]
@@ -350,7 +363,23 @@ impl Client {
         let reply: ListReply<EpisodePlace> = self.ask(&request).await?;
         let mut places = reply.data.usable(request.label())?;
         places.sort_by_key(|entry| entry.place.rank);
-        Ok(self.episodes_from(places.into_iter().map(|entry| entry.episode).collect()))
+        let mut episodes =
+            self.episodes_from(places.into_iter().map(|entry| entry.episode).collect());
+        // The chart does not say which podcast they are from, nor what they cost.
+        let ids = episodes.iter().map(|episode| episode.id).collect();
+        let whole = aside(self.clone().episodes(ids).await).unwrap_or_default();
+        let mut whole: HashMap<_, _> = whole
+            .into_iter()
+            .map(|episode| (episode.id, episode))
+            .collect();
+        for episode in &mut episodes {
+            if let Some(whole) = whole.remove(&episode.id) {
+                episode.podcast = whole.podcast;
+                episode.mark = whole.mark;
+                episode.number = whole.number;
+            }
+        }
+        Ok(episodes)
     }
 
     async fn find_episodes(
@@ -374,9 +403,16 @@ impl Client {
         if let Some(tracks) = tracks.filter(|tracks| !tracks.items.is_empty()) {
             record.songs = tracks;
         }
-        let songs = std::mem::take(&mut record.songs).items;
+        let (songs, _) = std::mem::take(&mut record.songs).readable("songs of an episode");
+        let mut privileges = None;
+        if !songs.is_empty() {
+            // They come without, and would all look as if they could be played.
+            let ids = songs.iter().map(AnySong::id);
+            privileges = aside(self.privileges(ids).await);
+        }
+        let songs = self.songs_from(songs, privileges.unwrap_or_default());
         let number = believable(record.serial_num);
-        let episode = record.into_episode(self.songs_from(songs, List::default()));
+        let episode = record.into_episode(songs);
         Ok(Episode { number, ..episode })
     }
 
@@ -419,26 +455,26 @@ impl Client {
             .chunks(EPISODES_PER_REQUEST)
             .map(|batch| self.episode_batch(batch))
             .collect();
-        let found: Vec<Vec<Episode>> = stream::iter(batches)
+        let found: Vec<(Vec<Episode>, usize)> = stream::iter(batches)
             .buffered(EPISODE_REQUESTS_AT_ONCE)
             .try_collect()
             .await?;
-        let found: HashMap<EpisodeId, Episode> = found
+        let skipped = found.iter().map(|(_, skipped)| skipped).sum();
+        // As at `Client::songs`.
+        let found = found.into_iter().flat_map(|(episodes, _)| episodes);
+        let found: HashMap<EpisodeId, Episode> = some_of(found.collect(), skipped, EPISODES)?
             .into_iter()
-            .flatten()
             .map(|episode| (episode.id, episode))
             .collect();
         Ok(ids.iter().filter_map(|id| found.get(id).cloned()).collect())
     }
 
-    async fn episode_batch(self: &Arc<Self>, ids: &[EpisodeId]) -> Result<Vec<Episode>> {
+    /// The episodes, and how many could not be read.
+    async fn episode_batch(self: &Arc<Self>, ids: &[EpisodeId]) -> Result<(Vec<Episode>, usize)> {
         let ids: Vec<u64> = ids.iter().map(|id| id.0).collect();
-        let request = Request::new(
-            "/api/dj/program/batch/detail",
-            Params::default().with("programIds", ids),
-        );
+        let request = Request::new(EPISODES, Params::default().with("programIds", ids));
         let reply: ListReply<EpisodeRecord> = self.ask(&request).await?;
-        let records = reply.data.usable(request.label())?;
+        let (records, skipped) = reply.data.readable(EPISODES);
         let numbers: Vec<_> = records
             .iter()
             .map(|record| believable(record.serial_num))
@@ -447,26 +483,33 @@ impl Client {
         for (episode, number) in episodes.iter_mut().zip(numbers) {
             episode.number = number;
         }
-        Ok(episodes)
+        Ok((episodes, skipped))
     }
 
-    async fn podcast_categories(self: &Arc<Self>) -> Result<Vec<PodcastCategory>> {
-        let request = Request::new("/api/dj/radio/category/list", Params::default());
+    async fn category_records(self: &Arc<Self>) -> Result<Vec<CategoryRecord>> {
+        let request = Request::new(CATEGORIES, Params::default());
         let reply: Data<Categories> = self.ask(&request).await?;
-        let categories = reply.data.parent_category_vo_list;
-        Ok(categories
-            .usable(request.label())?
+        reply.data.parent_category_vo_list.usable(request.label())
+    }
+
+    async fn podcast_categories(self: Arc<Self>) -> Result<Vec<PodcastCategory>> {
+        Ok(self
+            .category_records()
+            .await?
             .into_iter()
             .map(|category| PodcastCategory {
                 id: PodcastCategoryId(category.id),
                 name: category.name,
                 parts: category
                     .parts
-                    .items
+                    .readable(CATEGORIES)
+                    .0
                     .into_iter()
-                    .map(|part| PodcastSubcategory {
-                        id: PodcastCategoryId(part.id),
-                        name: part.name,
+                    .filter_map(|part| {
+                        Some(PodcastSubcategory {
+                            id: PodcastCategoryId(part.number()?),
+                            name: part.name,
+                        })
                     })
                     .collect(),
             })
@@ -486,7 +529,7 @@ impl Client {
             Some(None) => return Err(pages::foreign()),
             None => match part {
                 Some(part) => (part.to_string(), None),
-                None => (self.whole_of(category).await?.to_string(), None),
+                None => (self.whole_of(category).await?, None),
             },
         };
         let request = Request::new(
@@ -512,12 +555,12 @@ impl Client {
 
     /// The part that stands for all of a category. The service wants one named,
     /// and puts this one first.
-    async fn whole_of(self: &Arc<Self>, category: PodcastCategoryId) -> Result<PodcastCategoryId> {
-        let categories = self.podcast_categories().await?;
-        categories
-            .iter()
-            .find(|known| known.id == category)
-            .and_then(|known| known.parts.first())
+    async fn whole_of(self: &Arc<Self>, category: PodcastCategoryId) -> Result<String> {
+        self.category_records()
+            .await?
+            .into_iter()
+            .find(|known| known.id == category.0)
+            .and_then(|known| known.parts.items.into_iter().next())
             .map(|part| part.id)
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such category of podcasts"))
     }

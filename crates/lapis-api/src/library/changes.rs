@@ -13,20 +13,28 @@ use crate::{
     client::Client,
     params::{Params, id_list},
     records::{
-        json::{Head, loose},
+        json::{Head, loose, number},
         playlists::{PRIVATE, PlaylistRecord},
     },
     refusal,
     transport::Request,
 };
 
-const PUBLIC: i64 = 0;
+const PUBLIC: u64 = 0;
+
+/// The detail of the error with which [`Library::order_playlist`] turns down an
+/// order that does not have the songs of the playlist: it was changed
+/// elsewhere, or not all of it was known. It has to be read again first.
+///
+/// [`Library::order_playlist`]: lapis_model::Library::order_playlist
+pub const PLAYLIST_CHANGED: &str = "the playlist has other songs by now";
 
 const PHONE_NEEDED: i64 = 521;
 const IN_IT_ALREADY: i64 = 502;
 
 #[derive(Deserialize)]
 struct NewPlaylistReply {
+    #[serde(deserialize_with = "number")]
     id: u64,
     #[serde(default, deserialize_with = "loose")]
     playlist: Option<PlaylistRecord>,
@@ -34,14 +42,18 @@ struct NewPlaylistReply {
 
 impl Client {
     pub(super) async fn set_liked(self: Arc<Self>, song: SongId, liked: bool) -> Result<()> {
-        let user = self.state().signed_in()?.user.id;
+        let (user, epoch) = {
+            let state = self.state();
+            (state.signed_in()?.user.id, state.epoch)
+        };
         let request = Request::new(
             "/api/song/like",
             Params::default()
                 .with("trackId", song.to_string())
                 .with("userid", user.to_string())
                 .with("like", liked),
-        );
+        )
+        .during(epoch);
         self.change(request, &[]).await.map(drop)
     }
 
@@ -59,7 +71,8 @@ impl Client {
                 .with("uid", user.id.to_string())
                 .with("name", &*playlist.title)
                 .with("privacy", if playlist.private { PRIVATE } else { PUBLIC }),
-        );
+        )
+        .during(epoch);
         let reply = self
             .change(request, &[(PHONE_NEEDED, ErrorKind::PhoneNeeded)])
             .await?;
@@ -88,22 +101,28 @@ impl Client {
         id: PlaylistId,
         edit: PlaylistEdit,
     ) -> Result<()> {
-        let parts = [
+        let tags = edit.tags.map(|tags| tags.join(";").into());
+        let parts: Vec<(&str, &str, Arc<str>)> = [
             ("/api/playlist/update/name", "name", edit.title),
-            (
-                "/api/playlist/tags/update",
-                "tags",
-                edit.tags.join(";").into(),
-            ),
+            ("/api/playlist/tags/update", "tags", tags),
             ("/api/playlist/desc/update", "desc", edit.description),
-        ];
+        ]
+        .into_iter()
+        .filter_map(|(path, name, text)| Some((path, name, text?)))
+        .collect();
+        if parts.is_empty() {
+            return Ok(());
+        }
+        let epoch = self.own_list(id).await?;
         let params = parts
             .iter()
             .fold(Params::default(), |params, (path, name, text)| {
                 let text = Value::from(&**text);
                 params.with(*path, format!(r#"{{"id":"{id}","{name}":{text}}}"#))
             });
-        let reply = self.change(Request::new("/api/batch", params), &[]).await?;
+        let reply = self
+            .change(Request::new("/api/batch", params).during(epoch), &[])
+            .await?;
 
         // The whole counts as done even when none of its parts is.
         let answers: HashMap<String, &RawValue> = reply.read()?;
@@ -122,11 +141,12 @@ impl Client {
     }
 
     pub(super) async fn delete_playlist(self: Arc<Self>, id: PlaylistId) -> Result<()> {
-        let epoch = self.state().epoch;
+        let epoch = self.own_list(id).await?;
         let request = Request::new(
             "/api/playlist/delete",
             Params::default().with("pid", id.to_string()),
-        );
+        )
+        .during(epoch);
         self.change(request, &[]).await?;
         self.note_list(epoch, id, None);
         Ok(())
@@ -143,25 +163,80 @@ impl Client {
         } else {
             "/api/playlist/unsubscribe"
         };
-        let request = Request::new(path, Params::default().with("id", id.to_string()));
+        let request =
+            Request::new(path, Params::default().with("id", id.to_string())).during(epoch);
         self.change(request, &[]).await?;
         self.note_list(epoch, id, subscribed.then_some(PlaylistKind::Subscribed));
         Ok(())
     }
 
     pub(super) async fn publish_playlist(self: Arc<Self>, id: PlaylistId) -> Result<()> {
+        let epoch = self.own_list(id).await?;
         let request = Request::new(
             "/api/playlist/update/privacy",
             Params::default()
                 .with("id", id.to_string())
                 .with("privacy", PUBLIC),
-        );
+        )
+        .during(epoch);
         self.change(request, &[]).await.map(drop)
     }
 
-    /// Adds songs, takes them out, or puts them in the order of `songs`.
-    pub(super) async fn change_tracks(
+    /// Makes sure that a playlist is one the account made itself, and says in
+    /// which epoch that was. The liked songs are not: what can be done to the
+    /// others would be the end of them.
+    pub(super) async fn own_list(self: &Arc<Self>, id: PlaylistId) -> Result<u64> {
+        let (epoch, was_known) = {
+            let state = self.state();
+            state.signed_in()?;
+            (state.epoch, state.known.lists.is_some())
+        };
+        let mut kind = self.kind_of(id).await?;
+        if kind == PlaylistKind::Other && was_known {
+            // It may be younger than what is known here.
+            self.my_playlists().await?;
+            kind = self.kind_of(id).await?;
+        }
+        if kind != PlaylistKind::Own {
+            let detail = "not a playlist the account made";
+            return Err(Error::new(ErrorKind::Refused, detail));
+        }
+        Ok(epoch)
+    }
+
+    /// Puts the songs of a playlist in the order of `songs`, which have to be
+    /// all of them: nobody knows what becomes of one that is left out.
+    pub(super) async fn order_playlist(
         self: Arc<Self>,
+        id: PlaylistId,
+        songs: Vec<SongId>,
+    ) -> Result<()> {
+        let epoch = self.state().epoch;
+        let label = "/api/v6/playlist/detail";
+        let entries = self.entries(id).await?.complete(label)?;
+        let mut there: Vec<u64> = entries.iter().map(|entry| entry.id).collect();
+        let mut wanted: Vec<u64> = songs.iter().map(|song| song.0).collect();
+        there.sort_unstable();
+        wanted.sort_unstable();
+        if there != wanted {
+            return Err(Error::new(ErrorKind::Refused, PLAYLIST_CHANGED));
+        }
+        self.change_tracks(epoch, id, "update", songs).await
+    }
+
+    pub(super) async fn add_or_remove(
+        self: Arc<Self>,
+        id: PlaylistId,
+        change: &'static str,
+        songs: Vec<SongId>,
+    ) -> Result<()> {
+        let epoch = self.state().epoch;
+        self.change_tracks(epoch, id, change, songs).await
+    }
+
+    async fn change_tracks(
+        self: &Arc<Self>,
+        epoch: u64,
         id: PlaylistId,
         change: &'static str,
         songs: Vec<SongId>,
@@ -175,7 +250,8 @@ impl Client {
                 .with("op", change)
                 .with("pid", id.to_string())
                 .with("trackIds", id_list(songs)),
-        );
+        )
+        .during(epoch);
         self.change(request, &[(IN_IT_ALREADY, ErrorKind::Duplicate)])
             .await
             .map(drop)
@@ -183,7 +259,7 @@ impl Client {
 
     /// Keeps what is known of the account's lists right, since where to ask for
     /// a playlist depends on it.
-    fn note_list(&self, epoch: u64, id: PlaylistId, kind: Option<PlaylistKind>) {
+    pub fn note_list(&self, epoch: u64, id: PlaylistId, kind: Option<PlaylistKind>) {
         let mut state = self.state();
         if state.epoch != epoch {
             return;

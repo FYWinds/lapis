@@ -193,6 +193,10 @@ fn a_start_and_an_end_look_like_those_of_the_reference() {
 
     let request = bench.service.last(PATH);
     assert_eq!(request.target, format!("{PATH}?multiupload=true"));
+    let names: Vec<_> = request.headers.iter().map(|(name, _)| &**name).collect();
+    let order = "host connection content-length content-type cookie user-agent referer \
+        accept-encoding accept-language";
+    assert_eq!(names.join(" "), order);
     assert_eq!(request.header("referer"), "https://music.163.com/di");
     let mut cookies = String::new();
     let sent = file.cookies.as_object().expect("an object");
@@ -222,7 +226,7 @@ fn nothing_is_told_while_it_is_off() {
     assert_eq!(bench.service.seen().len(), sent);
 
     // What waits is thrown away, and the numbers go on.
-    bench.service.say(PATH, Say::Status(500));
+    bench.service.say(PATH, Say::Goodbye);
     block_on(bench.api.set_reporting(true)).expect("on");
     bench.report(started(1));
     eventually("an attempt", || bench.service.count(PATH) > 0);
@@ -271,7 +275,7 @@ fn a_file_is_sent_until_it_is_taken() {
 #[test]
 fn what_was_not_sent_waits_for_the_next_run() {
     let mut bench = Bench::reporting();
-    bench.service.say(PATH, Say::Status(500));
+    bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
     eventually("an attempt", || bench.service.count(PATH) > 0);
     bench.reopen(SignerConfig::default(), STILL);
@@ -290,7 +294,7 @@ fn what_was_not_sent_waits_for_the_next_run() {
 #[test]
 fn reports_go_out_as_those_of_who_listened() {
     let bench = Bench::reporting();
-    bench.service.say(PATH, Say::Status(500));
+    bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
     block_on(bench.api.sign_out()).expect("signed out");
     sleep(A_WHILE);
@@ -421,4 +425,81 @@ fn an_excerpt_is_told_from_the_whole_song() {
     ] {
         assert_eq!(report[name], value, "{name}");
     }
+}
+
+#[test]
+fn a_service_that_wants_no_reports_is_left_alone() {
+    let mut bench = Bench::reporting();
+    let failure = Say::Bytes(br#"{"code":400,"data":null}"#.to_vec());
+    for (say, rounds) in [
+        (Say::Status(500), 3),
+        // From then on one attempt a run.
+        (failure, 1),
+        (answer(&[]), 1),
+    ] {
+        bench.service.say(PATH, say);
+        let count = bench.service.count(PATH);
+        bench.report(started(1));
+        eventually("the attempts", || {
+            bench.service.count(PATH) >= count + rounds
+        });
+        sleep(A_WHILE);
+        assert_eq!(bench.service.count(PATH), count + rounds);
+        // Written down for later all the same.
+        bench.report(started(2));
+        bench.reopen(SignerConfig::default(), STILL);
+        block_on(bench.api.set_reporting(true)).expect("on");
+    }
+
+    bench.service.usual(PATH);
+    eventually("everything", || {
+        let files = bench.uploaded();
+        let taken = files.last().is_some_and(|file| file.reports.len() == 1);
+        taken && bench.service.count(PATH) > 5
+    });
+    // It is welcome again: the next refusal is only the first one.
+    sleep(A_WHILE);
+    bench.service.say(PATH, Say::Status(500));
+    let count = bench.service.count(PATH);
+    bench.report(started(3));
+    bench.service.count(PATH);
+    eventually("three attempts", || bench.service.count(PATH) == count + 3);
+}
+
+#[test]
+fn what_was_chosen_counts_where_the_file_is_the_lossless_one() {
+    let bench = Bench::reporting();
+    let path = "/api/song/enhance/player/url/v1";
+    let song = json!({"id": 1, "code": 200, "url": "http://m/a.flac", "br": 900_000, "size": 9,
+        "type": "flac", "level": "lossless", "md5": "0", "time": 1000});
+    bench
+        .service
+        .say(path, Say::json(json!({"code": 200, "data": [song]})));
+    let flags = json!({"code": 200, "data": [{"id": 1, "flag": 1 << 17}]});
+    bench
+        .service
+        .say("/api/song/enhance/privilege", Say::json(flags));
+    let play = |quality| {
+        let media = block_on(bench.api.media(super::sound(1, quality, Scene::Elsewhere)));
+        assert_eq!(media.expect("an address").quality, Quality::Lossless);
+        bench.report(PlayReport {
+            quality: Quality::Lossless,
+            ..started(1)
+        });
+    };
+    play(Quality::JyEffect);
+    play(Quality::Lossless);
+    let reports = || -> Vec<_> {
+        let files = bench.uploaded();
+        let reports = files.into_iter().flat_map(|file| file.reports);
+        reports.map(|(_, report)| report).collect()
+    };
+    eventually("both", || reports().len() == 2);
+    let read = reports();
+    let read = read
+        .iter()
+        .map(|report| (&report["bitrate"], &report["bitrate_level"]));
+    let (effect, lossless) = (json!("jyeffect"), json!("lossless"));
+    let (much, less) = (json!(3999), json!(999));
+    assert!(read.eq([(&much, &effect), (&less, &lossless)]));
 }

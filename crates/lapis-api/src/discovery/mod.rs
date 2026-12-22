@@ -264,7 +264,8 @@ impl Client {
                 name: group.name,
                 charts: group
                     .list
-                    .items
+                    .readable(request.label())
+                    .0
                     .into_iter()
                     .filter(ChartRecord::is_playlist)
                     .map(ChartRecord::into_chart)

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use lapis_model::{EpisodeId, PlaylistId, PlaylistKind, SongId};
+use lapis_model::{EpisodeId, PlaylistId, PlaylistKind, Quality, SongId};
 
 use crate::records::access::Privilege;
 
@@ -23,6 +23,8 @@ pub struct KnownSong {
     /// What the catalogue has of it, as the service's bit set.
     pub flags: Option<i64>,
     pub terms: Option<Terms>,
+    /// What it was asked for in, when that is more than what came.
+    pub asked: Option<Quality>,
 }
 
 /// What reports repeat about a song, as the service sent it.

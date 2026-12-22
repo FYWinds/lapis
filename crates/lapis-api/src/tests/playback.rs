@@ -430,6 +430,13 @@ fn a_dislike_goes_there_and_back() {
         bench.service.last(UNDO).business(),
         json!({"contentType": "artist", "contentIdList": "[22]"})
     );
+    // It names somebody else: nobody is taken off the list in their place.
+    let artists = json!([{"id": 21, "name": "A"}]);
+    let song = json!({"code": 200, "songs": [{"id": 1, "ar": artists}]});
+    bench.service.say("/api/v3/song/detail", Say::json(song));
+    let sent = bench.service.count(UNDO);
+    undo(by_artist).expect_err("nobody it could be");
+    assert_eq!(bench.service.count(UNDO), sent);
     assert_eq!(
         undo(opinion).expect_err("for good").kind,
         ErrorKind::Refused

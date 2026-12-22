@@ -40,8 +40,10 @@ impl Api {
 
     /// From here on requests go out one at a time, each at least `pause` after
     /// the answer to the one before. After an [`alarm`], or an answer with
-    /// another status than 200, nothing is sent any more.
+    /// another status than 200, nothing is sent any more until this is called
+    /// again.
     pub fn careful(&self, pause: Duration) {
+        lock(&self.client.transport.care.pace).alarm = None;
         *lock(&self.client.transport.care.pause) = Some(pause);
     }
 
@@ -118,102 +120,99 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Parts of paths that change something, sign somebody in or out, or use up a
-/// quota. Requests in a batch hide their paths, so it counts, too.
-const WRITES: [&str; 58] = [
-    "add",
-    "batch",
-    "black",
-    "buy",
-    "captcha",
-    "clear",
-    "clientlog",
-    "close",
-    "collect",
-    "consume",
-    "create",
-    "del",
-    "download/url",
-    "edit",
-    "exchange",
-    "feedback",
-    "follow",
-    "forward",
-    "hug",
-    "import",
-    "join",
-    "key/get",
-    "kickoff",
-    "like",
-    "log/",
-    "login",
-    "logout",
-    "manipulate",
-    "modify",
-    "move",
-    "order",
-    "pay/",
-    "privacy",
-    "publish",
-    "punch",
-    "receive",
-    "refresh",
-    "register",
-    "relay",
-    "remove",
-    "rename",
-    "reply",
-    "report",
-    "save",
-    "scrobble",
-    "send",
-    "sent",
-    "set/",
-    "share",
-    "sign",
-    "skip",
-    "sms",
-    "sub",
-    "trash",
-    "update",
-    "upload",
-    "vote",
-    "weblog",
-];
-
-/// Reads that contain one of them all the same. An entry that ends in a slash
-/// stands for everything below it.
-const READS: [&str; 10] = [
+/// Endpoints that leave everything as it is, as far as is known. An entry that
+/// ends in a slash stands for what is right below it and has a number in its
+/// name: words can be something else. What is not in here has to be looked into
+/// first: names do not always tell.
+const READS: [&str; 74] = [
+    "/api/album/detail/dynamic",
+    "/api/album/privilege",
     "/api/album/sublist",
+    "/api/album/v3/detail",
+    "/api/artist/albums/",
+    "/api/artist/detail/dynamic",
+    "/api/artist/v3/detail",
+    "/api/charts/voice",
+    "/api/charts/voicelist",
+    "/api/cloud/dowonload",
+    "/api/cloud/lyric/get",
     "/api/common/resource/dislike/reason",
+    "/api/discovery/simiArtist",
+    "/api/dj/play/url/check",
     "/api/dj/program/batch/detail",
+    "/api/dj/program/detail",
+    "/api/dj/radio/category/list",
+    "/api/dj/radio/category/radio/list",
+    "/api/dj/radio/program/search",
     "/api/djradio/get/subed",
-    "/api/music/dislike/get",
+    "/api/djradio/v3/get",
+    "/api/homepage/block/page",
+    "/api/middle/user/device/list",
+    "/api/music-vip-membership/client/vip/info",
+    "/api/pc/daily/rcmd/block",
+    "/api/pc/version",
+    "/api/pc/voicelist/rcmd/list",
+    "/api/play-record/album/list",
+    "/api/play-record/djradio/list",
+    "/api/play-record/playlist/list",
+    "/api/play-record/song/list",
+    "/api/play-record/voice/list",
+    "/api/playlist/category/list",
+    "/api/playlist/tags",
+    "/api/playlist/v4/detail",
+    "/api/playmode/intelligence/list",
+    "/api/podcast/ranklist/square/ranklist/get/v2",
+    "/api/resource/commentInfo/list",
+    "/api/search/match/new",
+    "/api/search/pc/chart/list",
+    "/api/search/pc/complex/page/v3",
+    "/api/search/pc/suggest/keyword/get",
+    "/api/search/resource/lyric",
+    "/api/search/song/list/page",
+    "/api/search/voice/get",
+    "/api/search/voicelist/get",
     "/api/social/my/recent/update/voice/list/v1",
+    "/api/song/enhance/player/url/v1",
+    "/api/song/enhance/privilege",
+    "/api/song/lyric/v1",
+    "/api/star/song/filter/tag/list",
+    "/api/toplist/detail/v2",
     "/api/user/follow/users/mixed/get/v2",
     "/api/user/getfollows/",
-    "/api/playlist/subscribers",
-    "/api/artist/sublist",
+    "/api/user/playlist",
+    "/api/v1/cloud/get",
+    "/api/v1/cloud/music/status",
+    "/api/v1/discovery/simiSong",
+    "/api/v1/dj/program/tracks",
+    "/api/v1/play/record",
+    "/api/v1/radio/get",
+    "/api/v1/resource/comments/",
+    "/api/v1/resource/hotcomments/",
+    "/api/v1/search/album/get",
+    "/api/v1/search/artist/get",
+    "/api/v1/search/playlist/get",
+    "/api/v1/search/user/get",
+    "/api/v2/artist/songs",
+    "/api/v3/discovery/recommend/songs",
+    "/api/v3/song/detail",
+    "/api/v6/dj/program/byradio",
+    "/api/v6/playlist/detail",
+    "/api/w/nuser/account/get",
+    "/api/w/v1/user/detail/",
 ];
 
-/// Whether asking this path leaves everything as it is, as far as its name
-/// tells.
+/// Whether asking this path is known to leave everything as it is.
 pub fn is_read(path: &str) -> bool {
-    let is_plain = path.starts_with("/api/")
-        && !path.contains("//")
-        && path
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"/-_".contains(&byte));
-    let is_known = READS.iter().any(|read| {
-        path == *read
-            || path
-                .strip_prefix(read)
-                .is_some_and(|last| read.ends_with('/') && !last.is_empty() && !last.contains('/'))
-    });
-    let path = path.to_ascii_lowercase();
-    // A slash behind the end, for the entries that have one.
-    let path = path.trim_end_matches('/').to_owned() + "/";
-    is_plain && (is_known || !WRITES.iter().any(|write| path.contains(write)))
+    READS.iter().any(|read| match path.strip_prefix(read) {
+        Some("") => !read.ends_with('/'),
+        Some(last) => {
+            let is_name = |byte: u8| byte.is_ascii_alphanumeric() || b"-_".contains(&byte);
+            read.ends_with('/')
+                && last.bytes().all(is_name)
+                && last.bytes().any(|byte| byte.is_ascii_digit())
+        }
+        None => false,
+    })
 }
 
 /// The answers so far, by the name of what was asked.
@@ -294,7 +293,7 @@ pub fn alarm(answer: &Value) -> Option<i64> {
         .flatten()
         .chain(records)
         .filter_map(own_code)
-        .find(|code| matches!(code, 301 | 8821 | -460 | -462))
+        .find(|code| matches!(code, 301 | 405 | 406 | 8821 | -460 | -462))
 }
 
 /// How many records of a list are drawn. The rest is counted.

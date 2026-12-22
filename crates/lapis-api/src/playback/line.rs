@@ -3,7 +3,8 @@
 use std::{borrow::Cow, time::Duration};
 
 use lapis_model::{
-    Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Result, Scene,
+    Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, Result,
+    Scene,
 };
 use serde::Serialize;
 
@@ -22,6 +23,7 @@ pub struct Context {
     /// The playlist with the liked songs, if it is known.
     pub liked: Option<PlaylistId>,
     pub terms: Option<Terms>,
+    pub quality: Quality,
 }
 
 /// In the order the service's own client writes them. It leaves none out, only
@@ -108,7 +110,7 @@ pub fn line(report: &PlayReport, context: &Context) -> Result<String> {
         }
     };
     let seconds = end.map(|(_, seconds)| seconds);
-    let rate = nominal_rate(report.quality);
+    let rate = nominal_rate(context.quality);
     let line = Line {
         mode,
         download: report.from_file.into(),
@@ -130,7 +132,7 @@ pub fn line(report: &PlayReport, context: &Context) -> Result<String> {
         lyric_effect: end.map(|_| "default"),
         display_mode: end.map(|_| "classic"),
         rate_at_end: end.map(|_| rate),
-        bitrate_level: quality_name(report.quality),
+        bitrate_level: quality_name(context.quality),
         vip_type: member_number(context.membership).to_string(),
         is_audition: report.trial.map(|_| 1),
         fee: context.terms.map(|terms| terms.fee),
@@ -209,7 +211,7 @@ pub fn with_fee(line: &str, terms: Option<Terms>) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{Quality, SongId, Track};
+    use lapis_model::{SongId, Track};
 
     use super::*;
 
@@ -243,6 +245,7 @@ mod tests {
             membership: Membership::None,
             liked: None,
             terms: None,
+            quality: Quality::ExHigh,
         };
         let terms = Terms {
             fee: 8,

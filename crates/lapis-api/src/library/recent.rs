@@ -28,20 +28,20 @@ const SONGS: usize = 300;
 const LISTS: usize = 100;
 
 #[derive(Deserialize)]
-#[serde(bound = "T: Deserialize<'de>")]
+#[serde(bound = "T: DeserializeOwned")]
 struct RecentReply<T> {
     data: Recent<T>,
 }
 
 #[derive(Deserialize)]
-#[serde(bound = "T: Deserialize<'de>")]
+#[serde(bound = "T: DeserializeOwned")]
 struct Recent<T> {
     #[serde(default)]
     list: List<PlayedRecord<T>>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", bound = "T: Deserialize<'de>")]
+#[serde(rename_all = "camelCase", bound = "T: DeserializeOwned")]
 struct PlayedRecord<T> {
     #[serde(default, deserialize_with = "optional_number")]
     resource_id: Option<u64>,
@@ -58,6 +58,13 @@ struct PlayedRecord<T> {
 struct Terminal {
     #[serde(default, deserialize_with = "loose")]
     os: Option<Arc<str>>,
+}
+
+/// An episode is a layer deeper than everything else.
+#[derive(Deserialize)]
+struct PlayedEpisode {
+    #[serde(rename = "pubDJProgramData")]
+    episode: EpisodeRecord,
 }
 
 impl<T> PlayedRecord<T> {
@@ -143,10 +150,11 @@ impl Client {
         // That is all it wants to be told.
         let params = Params::default().with(user.to_string(), "");
         let records = self
-            .recent::<EpisodeRecord>("/api/play-record/voice/list", params)
+            .recent::<PlayedEpisode>("/api/play-record/voice/list", params)
             .await?;
         let (played, episodes): (Vec<_>, Vec<_>) =
             records.into_iter().map(PlayedRecord::split).unzip();
+        let episodes = episodes.into_iter().map(|played| played.episode).collect();
         let episodes = self.episodes_from(episodes);
         Ok(played
             .into_iter()

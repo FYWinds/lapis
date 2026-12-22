@@ -157,6 +157,7 @@ impl Found {
         let mut records = List {
             items: Vec::with_capacity(block.resources.items.len()),
             skipped: block.resources.skipped,
+            reason: block.resources.reason,
         };
         for resource in block.resources.items {
             match read(resource.base_info) {

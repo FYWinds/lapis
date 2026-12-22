@@ -527,4 +527,10 @@ fn a_device_may_need_a_code_to_be_removed() {
         bench.service.say(path, Say::json(json!({"code": code})));
         assert_eq!(remove().expect_err("not removed").kind, kind);
     }
+
+    let sent = bench.service.count(path);
+    let this = DeviceKey(super::identity().device_id.into());
+    let error = block_on(bench.api.remove_device(&this)).expect_err("this one");
+    assert_eq!(error.kind, ErrorKind::Refused);
+    assert_eq!(bench.service.count(path), sent);
 }

@@ -1,6 +1,6 @@
 //! What the account collected and what it played.
 
-mod changes;
+pub mod changes;
 mod covers;
 mod recent;
 mod saved;
@@ -10,9 +10,10 @@ use std::{collections::HashSet, sync::Arc};
 
 use bytes::Bytes;
 use lapis_model::{
-    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, Episode, Library,
-    NewPlaylist, Page, Played, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary,
-    PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup, TrackEntry, UserId,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, Episode, Error,
+    ErrorKind, Library, NewPlaylist, Page, Played, PlaylistEdit, PlaylistId, PlaylistKind,
+    PlaylistSummary, PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup, TrackEntry,
+    UserId,
 };
 use serde::Deserialize;
 
@@ -22,7 +23,7 @@ use crate::{
     params::Params,
     records::{
         json::{List, loose},
-        playlists::PlaylistRecord,
+        playlists::{PlaylistRecord, TrackId},
     },
     transport::Request,
 };
@@ -57,15 +58,15 @@ impl Library for Api {
     }
 
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.change_tracks(id, "add", songs))
+        self.run(move |client| client.add_or_remove(id, "add", songs))
     }
 
     fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.change_tracks(id, "del", songs))
+        self.run(move |client| client.add_or_remove(id, "del", songs))
     }
 
     fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.change_tracks(id, "update", songs))
+        self.run(move |client| client.order_playlist(id, songs))
     }
 
     fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()> {
@@ -234,6 +235,12 @@ impl Client {
         let Some(id) = self.liked_list().await? else {
             return Ok(Vec::new());
         };
+        let entries = self.entries(id).await?.usable("/api/v6/playlist/detail")?;
+        Ok(entries.iter().map(|entry| SongId(entry.id)).collect())
+    }
+
+    /// Which songs are in a playlist of the account now.
+    async fn entries(self: &Arc<Self>, id: PlaylistId) -> Result<List<TrackId>> {
         let request = Request::new(
             "/api/v6/playlist/detail",
             Params::default()
@@ -242,7 +249,9 @@ impl Client {
                 .with("newStyle", true),
         );
         let reply: EntriesReply = self.ask(&request).await?;
-        let entries = reply.playlist.track_ids.usable(request.label())?;
-        Ok(entries.iter().map(|entry| SongId(entry.id)).collect())
+        reply.playlist.track_ids.ok_or_else(|| {
+            let detail = format!("{}: no songs in the answer", request.label());
+            Error::new(ErrorKind::Protocol, detail)
+        })
     }
 }

@@ -99,7 +99,7 @@ impl Client {
         let groups = reply.data.reason_options.usable(request.label())?;
         Ok(groups
             .into_iter()
-            .flat_map(|group| group.child_options.items)
+            .flat_map(|group| group.child_options.readable(request.label()).0)
             .filter_map(ReasonRecord::into_reason)
             .collect())
     }
@@ -141,20 +141,16 @@ impl Client {
                 let (_, whom) = parts(&reason)?;
                 let songs = self.clone().songs(vec![song]).await?;
                 let artists = songs.iter().flat_map(|song| song.artists.iter());
-                let mut ids: Vec<_> = artists
-                    .filter(|artist| artist.id.0 != 0)
-                    .map(|artist| artist.id.to_string())
-                    .collect();
                 // The reason seems to name the artist, but nothing says that it
-                // always does. Without that it was about all of them.
-                if ids.iter().any(|id| id == whom) {
-                    ids.retain(|id| id == whom);
-                }
-                if ids.is_empty() {
-                    let detail = "nobody known made this song";
-                    return Err(Error::new(ErrorKind::NotFound, detail));
-                }
-                ("artist", ids)
+                // always does. Anybody else may have been disliked before.
+                let id = artists
+                    .map(|artist| artist.id.to_string())
+                    .find(|id| id == whom)
+                    .ok_or_else(|| {
+                        let detail = "the reason names nobody who made this song";
+                        Error::new(ErrorKind::NotFound, detail)
+                    })?;
+                ("artist", vec![id])
             }
         };
         let request = Request::new(

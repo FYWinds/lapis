@@ -21,6 +21,7 @@ use crate::{
         songs::EitherSong,
         users::UserRecord,
     },
+    refusal,
     transport::{Reply, Request},
 };
 
@@ -51,6 +52,10 @@ impl Social for Api {
         text: Arc<str>,
     ) -> Answer<Comment> {
         self.run(move |client| client.reply_to_comment(thread, comment, text))
+    }
+
+    fn delete_comment(&self, thread: Thread, comment: CommentId) -> Answer<()> {
+        self.run(move |client| client.delete_comment(thread, comment))
     }
 
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()> {
@@ -408,6 +413,16 @@ impl Client {
         Ok(comment)
     }
 
+    async fn delete_comment(self: Arc<Self>, thread: Thread, comment: CommentId) -> Result<()> {
+        let request = Request::new(
+            "/api/resource/comments/delete",
+            Params::default()
+                .with("commentId", comment.to_string())
+                .with("threadId", thread_name(thread)),
+        );
+        self.change(request, &[]).await.map(drop)
+    }
+
     async fn set_comment_liked(
         self: Arc<Self>,
         thread: Thread,
@@ -521,7 +536,12 @@ impl Client {
             )
         };
         let known = [(315, ErrorKind::Denied), (320, ErrorKind::Limit)];
-        self.change(request, &known).await.map(drop)
+        let known = if followed {
+            &known[..]
+        } else {
+            &refusal::NOT_DONE
+        };
+        self.change(request, known).await.map(drop)
     }
 
     async fn listening_ranking(

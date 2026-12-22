@@ -215,8 +215,11 @@ fn overview() -> Value {
         one("search_block_playlist", json!({"pubPlaylistData": {"id": 12}, "playCount": 9})),
         one("search_block_album", json!({"albumData": "?"})),
         one("search_block_artist", json!({"artistDTO": {"id": 5, "name": "A"}})),
-        one("search_block_voicelist", json!({"pubDJRadioData": {"id": 4, "name": "Show"}})),
-        one("search_block_voice", json!({"pubDJProgramData": {"id": 41, "name": "Talk"}})),
+        one("search_block_voicelist", json!({"pubDJRadioData": {"id": 4, "name": "Show",
+            "category": "", "categoryId": 0, "desc": "", "shortName": "", "subed": false}})),
+        one("search_block_voice", json!({"pubDJProgramData": {"id": 41, "name": "Talk",
+            "songs": null, "category": null,
+            "radio": {"id": 4, "name": "Show", "dj": null, "subed": false}}})),
         one("search_block_user", json!({"pubUserProfileData": {"userId": 8, "nickname": "o"}})),
         one("search_block_new", json!(null)),
         {},
@@ -356,4 +359,27 @@ fn who_asked_does_not_get_into_errors_and_logs() {
     }
     let log = LOG.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(log.contains(lyrics) && !log.contains(SECRET));
+}
+
+#[test]
+fn podcasts_are_found_although_the_service_repeats_itself() {
+    let bench = Bench::new();
+    // `json!` cannot write a field twice.
+    let podcast = r#"{"id":4,"name":"Show","subed":false,"programCount":2,"subed":false}"#;
+    let blocks = format!(
+        r#"[{{"blockCode":"search_block_voicelist","more":{{"text":"查看全部41个播客","totalHit":null}},
+             "resources":[{{"baseInfo":{{"pubDJRadioData":{podcast}}}}}]}},
+            {{"blockCode":"search_block_voice","resources":[
+                {{"baseInfo":{{"pubDJProgramData":{{"id":41,"name":"Talk","radio":{podcast}}}}}}}]}}]"#
+    );
+    let answer = format!(r#"{{"code":200,"data":{{"blocks":{blocks}}}}}"#);
+    bench.service.say(OVERVIEW, Say::text(&answer));
+    let found = block_on(bench.api.search(query())).expect("an overview");
+    assert_eq!(
+        (found.podcasts.items.len(), found.podcasts.total),
+        (1, Some(41))
+    );
+    assert_eq!(found.podcasts.items[0].episode_count, 2);
+    let podcast = &found.episodes.items[0].podcast;
+    assert_eq!((podcast.id, &*podcast.title), (PodcastId(4), "Show"));
 }

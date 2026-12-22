@@ -9,7 +9,7 @@ use super::{Bench, block_on, server::Say};
 use crate::probe::{Answers, alarm, code, fill, is_read, references, shape};
 
 #[test]
-fn paths_that_change_something_are_refused() {
+fn only_known_reads_are_let_through() {
     for path in [
         "/api/song/like",
         "/api/playlist/subscribe",
@@ -35,6 +35,11 @@ fn paths_that_change_something_are_refused() {
         "/api/middle/account/token/refresh",
         "/api/middle/user/security/device/kickoff",
         "/api/Song/LIKE",
+        // Nothing in their names warns of these.
+        "/api/playlist/track/insert",
+        "/api/play/record/empty",
+        "/api/cloud/pub/v2",
+        "/api/v1/something/new",
         // Ways around.
         "/api/song/lik%65",
         "/api/x?y=/api/djradio/get/subed",
@@ -120,6 +125,7 @@ fn values_come_from_earlier_answers() {
 fn alarms_are_found_on_answers_and_records() {
     assert_eq!(alarm(&json!({"code": 301})), Some(301));
     assert_eq!(alarm(&json!({"code": "8821"})), Some(8821));
+    assert_eq!(alarm(&json!({"code": 405})), Some(405));
     let record = json!({"code": 200, "data": [{"code": 200}, {"code": -460}]});
     assert_eq!(alarm(&record), Some(-460));
     assert_eq!(alarm(&json!({"code": 404, "data": {"code": 400}})), None);
@@ -238,4 +244,8 @@ fn with_care_requests_keep_apart_and_end_at_an_alarm() {
         block_on(bench.api.my_playlists()).expect_err("a refusal");
         assert_eq!(bench.api.pace().alarm.is_none(), goes_on, "{code}");
     }
+    // Somebody has looked at it.
+    bench.api.careful(pause);
+    bench.service.usual(path);
+    block_on(bench.api.my_playlists()).expect("playlists");
 }

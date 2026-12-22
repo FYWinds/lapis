@@ -42,9 +42,9 @@ impl Cloud for Api {
 
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
         let (song, matched) = (file.song.id, file.matched);
-        let (bitrate, size) = (file.bitrate, file.size);
+        let (bitrate, size, name) = (file.bitrate, file.size, file.name.clone());
         self.run(async move |client: Arc<Client>| {
-            let media = client.cloud_media(song, bitrate, size).await?;
+            let media = client.cloud_media(song, bitrate, size, &name).await?;
             // The user's own file: never sealed, and worth having without this.
             let label = if matched {
                 aside(client.label(song).await)
@@ -275,7 +275,13 @@ impl Client {
         Ok(lyrics::from_text(reply.lrc))
     }
 
-    async fn cloud_media(self: &Arc<Self>, song: SongId, bitrate: u32, size: u64) -> Result<Media> {
+    async fn cloud_media(
+        self: &Arc<Self>,
+        song: SongId,
+        bitrate: u32,
+        size: u64,
+        name: &str,
+    ) -> Result<Media> {
         self.state().signed_in()?;
         let request = Request::new(
             "/api/cloud/dowonload",
@@ -291,9 +297,9 @@ impl Client {
             track: Track::Song(song),
             url: encrypted(url).into(),
             quality: quality_of_rate(bitrate).unwrap_or(Quality::Standard),
-            container: reply
-                .name
-                .rsplit_once('.')
+            container: [reply.name.trim(), name.trim()]
+                .into_iter()
+                .find_map(|name| name.rsplit_once('.'))
                 .map(|(_, ending)| container(ending)),
             size: if reply.size > 0 { reply.size } else { size },
             bitrate,

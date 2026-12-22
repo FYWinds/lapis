@@ -4,7 +4,7 @@ use lapis_model::{Person, UserId, UserRef};
 use serde::Deserialize;
 
 use super::{
-    json::{loose, text},
+    json::{loose, optional_number, text},
     pictures::picture,
 };
 
@@ -13,7 +13,7 @@ use super::{
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserRecord {
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "optional_number")]
     pub user_id: Option<u64>,
     #[serde(default, deserialize_with = "loose")]
     pub nickname: Arc<str>,

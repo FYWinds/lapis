@@ -277,6 +277,7 @@ impl Client {
         let mut resources = List {
             items: Vec::new(),
             skipped: block.creatives.skipped,
+            reason: block.creatives.reason,
         };
         for card in block.creatives.items {
             resources.skipped += card.resources.skipped;

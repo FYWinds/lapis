@@ -11,8 +11,8 @@ use std::{
 
 use futures_util::stream::{self, StreamExt, TryStreamExt};
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, Catalog, Cursor, FileTags, Lyrics,
-    Page, Playlist, PlaylistId, PlaylistKind, Result, Scene, Song, SongId,
+    Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, Catalog, Cursor, Error, ErrorKind,
+    FileTags, Lyrics, Page, Playlist, PlaylistId, PlaylistKind, Result, Scene, Song, SongId,
 };
 use serde::Deserialize;
 
@@ -21,7 +21,12 @@ use crate::{
     client::Client,
     params::{Params, id_list},
     playback::scene_number,
-    records::{access::Privilege, json::List, playlists::PlaylistRecord, songs::SongRecord},
+    records::{
+        access::Privilege,
+        json::{List, some_of},
+        playlists::PlaylistRecord,
+        songs::SongRecord,
+    },
     transport::Request,
 };
 
@@ -75,12 +80,14 @@ struct PlaylistReply {
 }
 
 #[derive(Deserialize)]
-struct SongsReply {
+pub struct SongsReply {
     #[serde(default)]
-    songs: List<SongRecord>,
+    pub songs: List<SongRecord>,
     #[serde(default)]
-    privileges: List<Privilege>,
+    pub privileges: List<Privilege>,
 }
+
+const SONGS: &str = "/api/v3/song/detail";
 
 /// About songs that came without.
 #[derive(Default, Deserialize)]
@@ -92,6 +99,46 @@ struct PrivilegesReply {
 impl Client {
     async fn playlist(self: Arc<Self>, id: PlaylistId) -> Result<Playlist> {
         let kind = self.kind_of(id).await?;
+        let reply = self.playlist_as(id, kind).await?;
+        let mine = {
+            let state = self.state();
+            let user = state.account().map(|account| account.user.id);
+            user.filter(|user| reply.playlist.user_id == Some(user.0))
+                .map(|user| (user, state.epoch))
+        };
+        let (kind, reply) = match mine {
+            // Made elsewhere after the account's lists were asked for.
+            Some((user, epoch)) if kind == PlaylistKind::Other => {
+                let kind = reply.playlist.kind_in_list_of(user);
+                self.note_list(epoch, id, Some(kind));
+                (kind, self.playlist_as(id, kind).await?)
+            }
+            _ => (kind, reply),
+        };
+
+        let PlaylistReply {
+            mut playlist,
+            privileges,
+        } = reply;
+        let label = "playlist";
+        let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
+        if own && !playlist.is_whole() {
+            let detail = "a playlist of the account cannot be read as a whole";
+            return Err(Error::new(ErrorKind::Protocol, detail));
+        }
+        let tracks = std::mem::take(&mut playlist.tracks).usable(label)?;
+        let entries = playlist.track_ids.take().unwrap_or_default();
+        // A list that is shorter without a word would be taken for the whole.
+        let entries = entries.complete(label)?;
+        let songs = self.songs_from(tracks, privileges);
+        Ok(playlist.into_playlist(kind, entries, songs))
+    }
+
+    async fn playlist_as(
+        self: &Arc<Self>,
+        id: PlaylistId,
+        kind: PlaylistKind,
+    ) -> Result<PlaylistReply> {
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         let request = if own {
             let mut params = Params::default()
@@ -110,33 +157,22 @@ impl Client {
                 .with("s", 0);
             Request::new("/api/playlist/v4/detail", params)
         };
-        let PlaylistReply {
-            mut playlist,
-            privileges,
-        } = self.ask(&request).await?;
-        let tracks = std::mem::take(&mut playlist.tracks).usable(request.label())?;
-        let entries = std::mem::take(&mut playlist.track_ids).usable(request.label())?;
-        let songs = self.songs_from(tracks, privileges);
-        Ok(playlist.into_playlist(kind, entries, songs))
+        self.ask(&request).await
     }
 
     /// The records of songs, and what the account may do with them.
-    pub async fn song_records(
-        self: &Arc<Self>,
-        ids: &[SongId],
-    ) -> Result<(Vec<SongRecord>, List<Privilege>)> {
+    pub async fn song_records(self: &Arc<Self>, ids: &[SongId]) -> Result<SongsReply> {
         let list: Vec<String> = ids
             .iter()
             .map(|id| format!(r#"{{"id":"{id}","v":0}}"#))
             .collect();
         let request = Request::new(
-            "/api/v3/song/detail",
+            SONGS,
             Params::default()
                 .with("c", format!("[{}]", list.join(",")))
                 .with("trialMode", scene_number(Scene::Elsewhere)),
         );
-        let reply: SongsReply = self.ask(&request).await?;
-        Ok((reply.songs.usable(request.label())?, reply.privileges))
+        self.ask(&request).await
     }
 
     /// Only what the account may do with them.
@@ -160,13 +196,15 @@ impl Client {
             .chunks(SONGS_PER_REQUEST)
             .map(|batch| self.song_batch(batch))
             .collect();
-        let found: Vec<Vec<Song>> = stream::iter(batches)
+        let found: Vec<(Vec<Song>, usize)> = stream::iter(batches)
             .buffered(SONG_REQUESTS_AT_ONCE)
             .try_collect()
             .await?;
-        let found: HashMap<SongId, Song> = found
+        let skipped = found.iter().map(|(_, skipped)| skipped).sum();
+        // A small batch of nothing but these does not spoil the others.
+        let found = found.into_iter().flat_map(|(songs, _)| songs).collect();
+        let found: HashMap<SongId, Song> = some_of(found, skipped, SONGS)?
             .into_iter()
-            .flatten()
             .map(|song| (song.id, song))
             .collect();
         Ok(ids
@@ -175,8 +213,10 @@ impl Client {
             .collect())
     }
 
-    async fn song_batch(self: &Arc<Self>, ids: &[SongId]) -> Result<Vec<Song>> {
-        let (songs, privileges) = self.song_records(ids).await?;
-        Ok(self.songs_from(songs, privileges))
+    /// The songs, and how many could not be read.
+    async fn song_batch(self: &Arc<Self>, ids: &[SongId]) -> Result<(Vec<Song>, usize)> {
+        let reply = self.song_records(ids).await?;
+        let (songs, skipped) = reply.songs.readable(SONGS);
+        Ok((self.songs_from(songs, reply.privileges), skipped))
     }
 }

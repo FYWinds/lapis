@@ -8,6 +8,7 @@ mod heartbeat;
 mod line;
 mod media;
 pub mod ncbl;
+mod post;
 mod reports;
 mod roam;
 

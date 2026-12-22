@@ -10,7 +10,7 @@ use lapis_model::{
     Suggestions,
 };
 use serde::{Deserialize, de::DeserializeOwned};
-use serde_json::value::RawValue;
+use serde_json::{Deserializer, value::RawValue};
 
 use self::overview::Info;
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
     records::{
         albums::AlbumRecord,
         artists::ArtistRecord,
-        json::{List, loose},
+        json::{List, loose, optional_number},
         pages,
         playlists::PlaylistRecord,
         podcasts::{EpisodeRecord, PodcastRecord},
@@ -490,7 +490,10 @@ impl Client {
             .and_then(|list| serde_json::from_str(list).ok())
             .unwrap_or_default();
         let received = list.received();
-        let total: Option<u32> = field(total).and_then(|total| serde_json::from_str(total).ok());
+        let total = field(total)
+            .and_then(|total| optional_number(&mut Deserializer::from_str(total)).ok())
+            .flatten()
+            .and_then(|total| u32::try_from(total).ok());
         // Not every endpoint tells, and `more` can be false where there is more.
         let more = field("hasMore")
             .and_then(|more| serde_json::from_str(more).ok())

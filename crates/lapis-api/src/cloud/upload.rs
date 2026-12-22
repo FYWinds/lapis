@@ -272,7 +272,10 @@ impl Client {
         upload: Upload,
         steps: UnboundedSender<UploadStep>,
     ) -> Result<CloudFile> {
-        let user = self.state().signed_in()?.user.id;
+        let (user, epoch) = {
+            let state = self.state();
+            (state.signed_in()?.user.id, state.epoch)
+        };
         let Upload {
             path,
             tags,
@@ -302,6 +305,7 @@ impl Client {
         tell(&steps, UploadStep::Sent(0));
         let checked = self
             .ask_uploads(
+                epoch,
                 MAIN_HOST,
                 "/api/cloud/upload/check",
                 json!({
@@ -328,7 +332,10 @@ impl Client {
         let stored = if checked.need_upload {
             let file_name = format!("{stem}.{ending}");
             let whose = (user, digest.clone());
-            Some(self.store(&content, &file_name, whose, &steps).await?)
+            Some(
+                self.store(epoch, &content, &file_name, whose, &steps)
+                    .await?,
+            )
         } else {
             None
         };
@@ -359,21 +366,21 @@ impl Client {
             }
         }
         let cover = block_in_place(|| cover_beside(&path, &stem, &tags.album));
-        if let Some(cover) = self.store_beside(cover, "image").await {
+        if let Some(cover) = self.store_beside(epoch, cover, "image").await {
             entry["coverid"] = cover.into();
         }
         let lyrics = block_in_place(|| lyrics_beside(&path, &stem));
-        if let Some(lyrics) = self.store_beside(lyrics, "txt").await {
+        if let Some(lyrics) = self.store_beside(epoch, lyrics, "txt").await {
             entry["lyricid"] = lyrics.into();
             entry["lyrictype"] = "lrc".into();
         }
-        let (song, wait) = self.enter(entry).await?;
+        let (song, wait) = self.enter(epoch, entry).await?;
         self.uploads.change(|places| places.remove(&(user, digest)));
         if let Some(wait) = wait {
             self.until_ready(song, wait).await?;
         }
 
-        let mut record = self.publish(song).await?;
+        let mut record = self.publish(epoch, song).await?;
         record.song_id = song.0;
         record.file_name = Some(name.as_str().into());
         if record.file_size == 0 {
@@ -418,12 +425,13 @@ impl Client {
     /// attempt got to.
     async fn store(
         self: &Arc<Self>,
+        epoch: u64,
         content: &Content,
         name: &str,
         whose: Whose,
         steps: &UnboundedSender<UploadStep>,
     ) -> Result<Stored> {
-        let slot = self.slot(name, &whose.1).await?;
+        let slot = self.slot(epoch, name, &whose.1).await?;
         let earlier = self.uploads.change(|places| {
             places
                 .get(&whose)
@@ -536,7 +544,7 @@ impl Client {
         }
     }
 
-    async fn slot(self: &Arc<Self>, name: &str, digest: &str) -> Result<SlotRecord> {
+    async fn slot(self: &Arc<Self>, epoch: u64, name: &str, digest: &str) -> Result<SlotRecord> {
         let mut form = String::new();
         for (field, value) in [
             ("bizKey", "9af6516d"),
@@ -553,10 +561,12 @@ impl Client {
         }
         let path = "/api/whale/token/alloc";
         let mut reply = self
-            .send_uploads(UPLOAD_HOST, path, None, form.clone())
+            .send_uploads(epoch, UPLOAD_HOST, path, None, form.clone())
             .await;
         if is_worth_repeating(&reply) {
-            reply = self.send_uploads(UPLOAD_HOST, path, None, form).await;
+            reply = self
+                .send_uploads(epoch, UPLOAD_HOST, path, None, form)
+                .await;
         }
         Ok(reply?.accept_change(&[])?.read::<SlotReply>()?.data)
     }
@@ -595,9 +605,14 @@ impl Client {
 
     /// Stores a picture or lyrics that lie beside a song, and returns the
     /// service's name for them. A song is worth uploading without them.
-    async fn store_beside(self: &Arc<Self>, path: Option<PathBuf>, kind: &str) -> Option<String> {
+    async fn store_beside(
+        self: &Arc<Self>,
+        epoch: u64,
+        path: Option<PathBuf>,
+        kind: &str,
+    ) -> Option<String> {
         let path = path?;
-        match self.store_small(&path, kind).await {
+        match self.store_small(epoch, &path, kind).await {
             Ok(name) => Some(name),
             Err(error) => {
                 log::warn!("a song goes without its {kind}: {error}");
@@ -606,7 +621,7 @@ impl Client {
         }
     }
 
-    async fn store_small(self: &Arc<Self>, path: &Path, kind: &str) -> Result<String> {
+    async fn store_small(self: &Arc<Self>, epoch: u64, path: &Path, kind: &str) -> Result<String> {
         let ending = match words(path.extension()).to_lowercase().as_str() {
             "jpg" => "jpeg".to_owned(),
             ending => ending.to_owned(),
@@ -622,9 +637,11 @@ impl Client {
             "type": kind,
         });
         let path = "/api/nos/token/alloc";
-        let mut reply = self.ask_uploads(UPLOAD_HOST, path, wanted.clone()).await;
+        let mut reply = self
+            .ask_uploads(epoch, UPLOAD_HOST, path, wanted.clone())
+            .await;
         if is_worth_repeating(&reply) {
-            reply = self.ask_uploads(UPLOAD_HOST, path, wanted).await;
+            reply = self.ask_uploads(epoch, UPLOAD_HOST, path, wanted).await;
         }
         let slot = reply?.accept_change(&[])?.read::<SmallSlotReply>()?.result;
         let hosts = self.storage_hosts(&slot.bucket).await?;
@@ -646,9 +663,13 @@ impl Client {
 
     /// Tells the service what the file is. Returns its song, and how long to
     /// wait before asking about it; `None` when it is ready.
-    async fn enter(self: &Arc<Self>, entry: Value) -> Result<(SongId, Option<Duration>)> {
+    async fn enter(
+        self: &Arc<Self>,
+        epoch: u64,
+        entry: Value,
+    ) -> Result<(SongId, Option<Duration>)> {
         let mut answer = self
-            .ask_uploads(UPLOAD_HOST, "/api/upload/cloud/info/v2", entry)
+            .ask_uploads(epoch, UPLOAD_HOST, "/api/upload/cloud/info/v2", entry)
             .await?;
         let entered = answer.read::<EnteredReply>();
         if answer.code == 409
@@ -724,11 +745,12 @@ impl Client {
         }
     }
 
-    async fn publish(self: &Arc<Self>, song: SongId) -> Result<FileRecord> {
+    async fn publish(self: &Arc<Self>, epoch: u64, song: SongId) -> Result<FileRecord> {
         let request = Request::new(
             "/api/cloud/pub/v2",
             Params::default().with("songid", song.to_string()),
-        );
+        )
+        .during(epoch);
         let reply = self
             .change(request, &[(NO_SPACE, ErrorKind::Limit)])
             .await?;
@@ -743,6 +765,7 @@ impl Client {
     /// another form than the usual host does, and answer without encryption.
     async fn ask_uploads(
         self: &Arc<Self>,
+        epoch: u64,
         host: &str,
         path: &'static str,
         mut params: Value,
@@ -758,12 +781,14 @@ impl Client {
             "requestId": format!("{:08}", u32::from_le_bytes(number) % 100_000_000),
         });
         let body = crypto::unsigned_body(path, &params.to_string());
-        self.send_uploads(host, path, Some("/eapi/"), body).await
+        self.send_uploads(epoch, host, path, Some("/eapi/"), body)
+            .await
     }
 
     /// `form` takes the place of `/api/` in the address.
     async fn send_uploads(
         self: &Arc<Self>,
+        epoch: u64,
         host: &str,
         path: &'static str,
         form: Option<&str>,
@@ -774,7 +799,7 @@ impl Client {
             None => path.to_owned(),
         };
         let kind = HeaderValue::from_static("application/x-www-form-urlencoded");
-        self.ask_elsewhere(host, &target, path, |request| {
+        self.ask_elsewhere(host, &target, path, epoch, |request| {
             request
                 .timeout(REQUEST_LIMIT)
                 .header(CONTENT_TYPE, kind)

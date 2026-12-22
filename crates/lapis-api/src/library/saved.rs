@@ -15,6 +15,7 @@ use crate::{
         json::{List, loose, text},
         pages,
     },
+    refusal,
     transport::Request,
 };
 
@@ -144,6 +145,11 @@ impl Client {
             let params = Params::default().with("artistIds", vec![id.to_string()]);
             Request::new("/api/artist/unsub", params)
         };
-        self.change(request, &[]).await.map(drop)
+        let known = if followed {
+            &[][..]
+        } else {
+            &refusal::NOT_DONE
+        };
+        self.change(request, known).await.map(drop)
     }
 }

@@ -4,9 +4,10 @@ use lapis_model::{
     LastRank, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, Song, SongId, TrackEntry, UserId,
 };
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use super::{
-    json::{List, loose, text},
+    json::{List, loose, number, optional_number, text},
     pictures::picture,
     songs::SongRecord,
     users::UserRecord,
@@ -14,16 +15,17 @@ use super::{
 use crate::client::Client;
 
 /// The songs somebody likes.
-const LIKED_SONGS: i64 = 5;
-const CHART: i64 = 10;
+const LIKED_SONGS: u64 = 5;
+const CHART: u64 = 10;
 
-pub const PRIVATE: i64 = 10;
+pub const PRIVATE: u64 = 10;
 
 /// A playlist, in lists and by itself. Only by itself does it come with its
 /// songs.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistRecord {
+    #[serde(deserialize_with = "number")]
     pub id: u64,
     #[serde(default, deserialize_with = "loose")]
     pub name: Arc<str>,
@@ -31,7 +33,7 @@ pub struct PlaylistRecord {
     pub cover_img_url: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub creator: Option<UserRecord>,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "optional_number")]
     pub user_id: Option<u64>,
     #[serde(default, deserialize_with = "loose")]
     pub create_time: i64,
@@ -55,23 +57,26 @@ pub struct PlaylistRecord {
     pub share_count: u64,
     #[serde(default, deserialize_with = "loose")]
     pub comment_count: u64,
-    #[serde(default, deserialize_with = "loose")]
-    pub description: Option<Arc<str>>,
+    /// Read by [`Self::description`].
+    #[serde(default)]
+    description: Option<Box<RawValue>>,
     #[serde(default)]
     pub tags: List<Arc<str>>,
-    #[serde(default, deserialize_with = "loose")]
-    pub privacy: i64,
-    #[serde(default, deserialize_with = "loose")]
-    pub special_type: i64,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub privacy: Option<u64>,
+    #[serde(default, deserialize_with = "optional_number")]
+    pub special_type: Option<u64>,
     /// Some of the first ones.
     #[serde(default)]
     pub tracks: List<SongRecord>,
+    /// Missing where it does not come by itself.
     #[serde(default)]
-    pub track_ids: List<TrackId>,
+    pub track_ids: Option<List<TrackId>>,
 }
 
 #[derive(Deserialize)]
 pub struct TrackId {
+    #[serde(deserialize_with = "number")]
     pub id: u64,
     #[serde(default, deserialize_with = "loose")]
     pub at: Option<i64>,
@@ -81,8 +86,10 @@ pub struct TrackId {
 }
 
 impl TrackId {
-    fn last_rank(&self) -> LastRank {
+    /// `tells` is whether the chart has a last place for any of its songs.
+    fn last_rank(&self, tells: bool) -> LastRank {
         match self.lr {
+            None if tells => LastRank::New,
             None => LastRank::Unknown,
             Some(before) => match u32::try_from(before) {
                 Ok(before) => LastRank::At(before.saturating_add(1)),
@@ -98,11 +105,27 @@ impl PlaylistRecord {
     pub fn kind_in_list_of(&self, user: UserId) -> PlaylistKind {
         if self.user_id != Some(user.0) {
             PlaylistKind::Subscribed
-        } else if self.special_type == LIKED_SONGS {
+        } else if self.special_type == Some(LIKED_SONGS) {
             PlaylistKind::Liked
         } else {
             PlaylistKind::Own
         }
+    }
+
+    fn description(&self) -> serde_json::Result<Option<Arc<str>>> {
+        match &self.description {
+            Some(text) => serde_json::from_str(text.get()),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether everything the account can change about its list can be read. It
+    /// goes back to the service as it is shown, and what is missing here would
+    /// be gone there.
+    pub fn is_whole(&self) -> bool {
+        self.track_ids.as_ref().is_some_and(|ids| ids.skipped == 0)
+            && self.tags.skipped == 0
+            && self.description().is_ok()
     }
 
     pub fn into_summary(self, kind: PlaylistKind) -> PlaylistSummary {
@@ -113,7 +136,7 @@ impl PlaylistRecord {
             artwork: picture(self.cover_img_url),
             owner: self.creator.and_then(UserRecord::into_ref),
             kind,
-            private: self.privacy == PRIVATE,
+            private: self.privacy == Some(PRIVATE),
             song_count: self
                 .track_count
                 .map(|count| count.saturating_add(self.cloud_track_count)),
@@ -129,21 +152,22 @@ impl PlaylistRecord {
         entries: Vec<TrackId>,
         songs: Vec<Song>,
     ) -> Playlist {
-        let is_chart = self.special_type == CHART;
+        let is_chart = self.special_type == Some(CHART);
+        let tells = entries.iter().any(|track| track.lr.is_some());
         let entries: Arc<[TrackEntry]> = entries
             .into_iter()
             .map(|track| TrackEntry {
                 song: SongId(track.id),
                 added_at: track.at.filter(|&at| at > 0),
                 last_rank: if is_chart {
-                    track.last_rank()
+                    track.last_rank(tells)
                 } else {
                     LastRank::Unknown
                 },
             })
             .collect();
         let tags = std::mem::take(&mut self.tags).items.into();
-        let description = text(self.description.take());
+        let description = text(self.description().unwrap_or_default());
         Playlist {
             description,
             tags,
@@ -236,7 +260,7 @@ mod tests {
                 {"id":1,"lr":0},{"id":2,"lr":7},{"id":3,"lr":-1},{"id":4,"lr":null},{"id":5}]}"#,
         )
         .expect("a record");
-        let entries = std::mem::take(&mut record.track_ids).items;
+        let entries = record.track_ids.take().unwrap_or_default().items;
         let list = record.into_playlist(PlaylistKind::Other, entries, Vec::new());
         let ranks: Vec<LastRank> = list.entries.iter().map(|entry| entry.last_rank).collect();
         assert_eq!(
@@ -245,10 +269,19 @@ mod tests {
                 LastRank::At(1),
                 LastRank::At(8),
                 LastRank::New,
-                LastRank::Unknown,
-                LastRank::Unknown,
+                LastRank::New,
+                LastRank::New,
             ]
         );
+
+        let mut record: PlaylistRecord = serde_json::from_str(
+            r#"{"id":1,"specialType":10,"trackIds":[{"id":1,"lr":null},{"id":2}]}"#,
+        )
+        .expect("a record");
+        let entries = record.track_ids.take().unwrap_or_default().items;
+        let list = record.into_playlist(PlaylistKind::Other, entries, Vec::new());
+        let mut entries = list.entries.iter();
+        assert!(entries.all(|entry| entry.last_rank == LastRank::Unknown));
     }
 
     #[test]

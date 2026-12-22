@@ -103,6 +103,21 @@ fn many_songs_come_in_batches_and_in_order() {
     sizes.sort_unstable();
     assert_eq!(sizes, [100, 500, 500]);
 
+    // A batch of nothing readable does not take the others along.
+    bench.service.on("/api/v3/song/detail", |request| {
+        let wanted = request.params["c"].as_str().expect("text");
+        if wanted.contains(r#""3""#) {
+            return Say::json(json!({"code": 200, "songs": [{"name": "?"}]}));
+        }
+        Say::json(self::songs(wanted))
+    });
+    let ids: Vec<SongId> = (1001..1501).chain([3]).map(SongId).collect();
+    assert_eq!(
+        block_on(bench.api.songs(ids)).expect("the others").len(),
+        496 - 1
+    );
+    block_on(bench.api.songs(vec![SongId(3)])).expect_err("nothing at all");
+
     let sent = bench.service.seen().len();
     assert_eq!(block_on(bench.api.songs(Vec::new())), Ok(Vec::new()));
     assert_eq!(bench.service.seen().len(), sent);

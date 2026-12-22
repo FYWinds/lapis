@@ -174,10 +174,13 @@ fn a_file_has_an_address() {
     assert_eq!(media.container, Some(Container::Flac));
     assert_eq!((media.quality, media.bitrate), (Quality::Lossless, 900_000));
 
-    // The file can be had all the same.
+    // The file can be had all the same, and has a name in the list.
     bench.service.say(detail, Say::json(json!({"code": 500})));
+    let reply = json!({"code": 200, "name": "", "size": 11, "url": "http://m7.example/a"});
+    bench.service.say(path, Say::json(reply));
     let found = block_on(bench.api.cloud_download(file)).expect("an address");
     assert_eq!(found.label, Label::default());
+    assert_eq!(found.media.container, Some(Container::Flac));
 
     // The catalogue has never heard of this one.
     let asked = bench.service.count(detail);

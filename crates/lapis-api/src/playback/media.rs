@@ -121,7 +121,14 @@ impl Client {
             }
             return Err(error);
         }
-        record.into_media(track, asked, request.label())
+        let media = record.into_media(track, asked, request.label())?;
+        // For these the service's own client takes the lossless file and does
+        // the rest itself. It counts as having played what was chosen.
+        let is_made_up_for = matches!(asked, Quality::JyEffect | Quality::JyMaster)
+            && media.quality == Quality::Lossless;
+        let mut state = self.state();
+        state.known.songs.entry(song).or_default().asked = is_made_up_for.then_some(asked);
+        Ok(media)
     }
 
     /// The quality to ask for, and the form surround sound should have.

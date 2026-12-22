@@ -48,6 +48,11 @@ impl Say {
         Self::json_with(Vec::new(), value)
     }
 
+    /// For JSON that [`Value`] cannot hold.
+    pub fn text(text: &str) -> Self {
+        Self::Bytes(seal_answer(text, true))
+    }
+
     pub fn json_with(headers: Vec<(&'static str, String)>, value: Value) -> Self {
         Self::Full {
             headers,

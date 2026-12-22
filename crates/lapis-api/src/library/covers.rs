@@ -63,8 +63,8 @@ impl Client {
         id: PlaylistId,
         file: Bytes,
     ) -> Result<Artwork> {
-        self.state().signed_in()?;
-        let place = self.cover_place().await?;
+        let epoch = self.own_list(id).await?;
+        let place = self.cover_place(epoch).await?;
         let digest = hex(&Md5::digest(&file));
         let target = Target {
             hosts: &[STORAGE_HOST.to_owned()],
@@ -81,18 +81,19 @@ impl Client {
             Params::default()
                 .with("id", id.to_string())
                 .with("coverImgId", place.doc_id.to_string()),
-        );
+        )
+        .during(epoch);
         let reply = self.change(request, &[]).await?;
         // It is done, whatever the answer looks like.
         let url = reply.read::<CoverReply>().ok().and_then(|reply| reply.url);
         Ok(picture(text(url).or(place.outer_url)))
     }
 
-    async fn cover_place(self: &Arc<Self>) -> Result<Place> {
+    async fn cover_place(self: &Arc<Self>, epoch: u64) -> Result<Place> {
         let agent = header(self.start().await.version.user_agent.clone())?;
         let target = format!("{PLACE}?{PLACE_QUERY}");
         let reply = self
-            .ask_elsewhere(PLACE_HOST, &target, PLACE, |request| {
+            .ask_elsewhere(PLACE_HOST, &target, PLACE, epoch, |request| {
                 request.timeout(PLACE_TIMEOUT).header(USER_AGENT, agent)
             })
             .await?

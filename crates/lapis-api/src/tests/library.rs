@@ -12,6 +12,8 @@ use lapis_model::{
 };
 use serde_json::json;
 
+use crate::PLAYLIST_CHANGED;
+
 use super::{
     Bench, block_on,
     server::{Listener, Say, Service},
@@ -148,9 +150,9 @@ fn an_edit_is_done_when_all_its_parts_are() {
     );
     let edit = || {
         let edit = PlaylistEdit {
-            title: "A \"b\"".into(),
-            description: "".into(),
-            tags: vec!["x".into(), "y".into()],
+            title: Some("A \"b\"".into()),
+            description: Some("".into()),
+            tags: Some(vec!["x".into(), "y".into()]),
         };
         block_on(bench.api.edit_playlist(PlaylistId(11), edit))
     };
@@ -177,6 +179,22 @@ fn an_edit_is_done_when_all_its_parts_are() {
 
     bench.service.say(path, ok());
     assert_eq!(edit().expect_err("no answer").kind, ErrorKind::Protocol);
+
+    // What is not mentioned stays as it is.
+    let edit = |edit| block_on(bench.api.edit_playlist(PlaylistId(11), edit));
+    bench
+        .service
+        .say(path, Say::json(json!({"code": 200, words: done})));
+    let only_words = PlaylistEdit {
+        description: Some("w".into()),
+        ..PlaylistEdit::default()
+    };
+    assert_eq!(edit(only_words), Ok(()));
+    let expected = json!({words: r#"{"id":"11","desc":"w"}"#});
+    assert_eq!(bench.service.last(path).business(), expected);
+    let sent = bench.service.seen().len();
+    assert_eq!(edit(PlaylistEdit::default()), Ok(()));
+    assert_eq!(bench.service.seen().len(), sent);
 }
 
 #[test]
@@ -186,6 +204,11 @@ fn songs_go_in_and_out_and_change_places() {
     bench.service.say(path, ok());
     let list = PlaylistId(11);
     let songs = || vec![SongId(2), SongId(1)];
+    let there = json!({"id": 11, "trackIds": [{"id": 1}, {"id": "2"}]});
+    let detail = "/api/v6/playlist/detail";
+    bench
+        .service
+        .say(detail, Say::json(json!({"code": 200, "playlist": there})));
     let api = &bench.api;
     for (answer, change) in [
         (api.add_to_playlist(list, songs()), "add"),
@@ -401,13 +424,17 @@ fn other_things_were_played_too() {
     let path = "/api/play-record/voice/list";
     recent(
         path,
-        json!({"id": 41, "name": "First", "radio": {"id": 40, "name": "Talk"}}),
+        json!({"commentCount": 0, "icon": null, "replaceName": null, "pubDJProgramData":
+            {"id": 41, "name": "First", "songs": null, "serialNum": 1_700_000_000_000_u64,
+             "radio": {"id": 40, "name": "Talk", "dj": null, "extProperties": {"subed": false}}}}),
     );
     let episodes = block_on(bench.api.recent_episodes()).expect("episodes");
     assert_eq!((episodes.len(), &*episodes[0].item.title), (1, "First"));
+    let podcast = &episodes[0].item.podcast;
+    assert_eq!((podcast.id.0, &*podcast.title), (40, "Talk"));
     assert_eq!(bench.service.last(path).business(), json!({"7": ""}));
 
-    recent(path, json!({"name": "no number"}));
+    recent(path, json!({"id": 41, "name": "not in its place"}));
     let error = block_on(bench.api.recent_episodes()).expect_err("unreadable");
     assert_eq!(error.kind, ErrorKind::Protocol);
 }
@@ -542,4 +569,129 @@ fn a_cover_goes_to_the_storage_first() {
     let error = set(&bench).expect_err("refused");
     assert_eq!(error.notice.as_deref(), Some("words"));
     assert_eq!(bench.service.count(path), 1);
+}
+
+#[test]
+fn an_order_has_to_have_every_song() {
+    let bench = Bench::signed_in();
+    let path = "/api/v1/playlist/manipulate/tracks";
+    bench.service.say(path, ok());
+    let order = |there: serde_json::Value, songs: &[u64]| {
+        let reply = json!({"code": 200, "playlist": {"id": 11, "trackIds": there}});
+        bench
+            .service
+            .say("/api/v6/playlist/detail", Say::json(reply));
+        let songs = songs.iter().copied().map(SongId).collect();
+        block_on(bench.api.order_playlist(PlaylistId(11), songs))
+    };
+    let three = || json!([{"id": 1}, {"id": 2}, {"id": 3}]);
+    for songs in [&[3, 1][..], &[3, 2, 1, 4], &[3, 2, 2], &[]] {
+        let error = order(three(), songs).expect_err("not all of them");
+        assert_eq!(
+            (error.kind, &*error.detail),
+            (ErrorKind::Refused, PLAYLIST_CHANGED)
+        );
+    }
+    for there in [json!([{"id": 1}, {"id": "?"}]), json!(null)] {
+        let error = order(there, &[1]).expect_err("nobody can tell");
+        assert_eq!(error.kind, ErrorKind::Protocol);
+    }
+    assert_eq!(bench.service.count(path), 0);
+    assert_eq!(order(three(), &[3, 1, 2]), Ok(()));
+}
+
+#[test]
+fn only_a_list_of_ones_own_making_is_changed_as_a_whole() {
+    let bench = Bench::signed_in();
+    let mut asked = 0;
+    for (id, refused) in [(10, true), (12, true), (30, true), (11, false)] {
+        let (api, id) = (&bench.api, PlaylistId(id));
+        let edit = PlaylistEdit {
+            title: Some("t".into()),
+            ..PlaylistEdit::default()
+        };
+        let changes: [(&str, &dyn Fn() -> _); 3] = [
+            ("/api/batch", &|| api.edit_playlist(id, edit.clone())),
+            ("/api/playlist/update/privacy", &|| api.publish_playlist(id)),
+            ("/api/playlist/delete", &|| api.delete_playlist(id)),
+        ];
+        for (path, change) in changes {
+            let done = json!({"code": 200, "/api/playlist/update/name": {"code": 200}});
+            bench.service.say(path, Say::json(done));
+            let answer = block_on(change()).map_err(|error| error.kind);
+            assert_eq!(
+                answer,
+                if refused {
+                    Err(ErrorKind::Refused)
+                } else {
+                    Ok(())
+                }
+            );
+            asked += usize::from(!refused);
+            let count = |path| bench.service.count(path);
+            let all = count("/api/batch")
+                + count("/api/playlist/update/privacy")
+                + count("/api/playlist/delete");
+            assert_eq!(all, asked, "{path} {id}");
+        }
+        if refused {
+            let error = block_on(api.set_playlist_cover(id, Bytes::from_static(b"jpeg")));
+            assert_eq!(error.expect_err("refused").kind, ErrorKind::Refused);
+        }
+    }
+}
+
+#[test]
+fn a_list_made_on_another_device_is_ones_own() {
+    let bench = Bench::signed_in();
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let list = json!({"id": 40, "name": "Phone", "userId": "7", "specialType": "0"});
+    let reply = json!({"code": 200, "playlist": list});
+    bench
+        .service
+        .say("/api/playlist/v4/detail", Say::json(reply));
+    let list = json!({"id": 40, "name": "Phone", "userId": 7, "trackIds": [{"id": 1}]});
+    let own = "/api/v6/playlist/detail";
+    bench
+        .service
+        .say(own, Say::json(json!({"code": 200, "playlist": list})));
+    let list = block_on(bench.api.playlist(PlaylistId(40))).expect("a playlist");
+    assert_eq!(
+        (list.summary.kind, list.entries.len()),
+        (PlaylistKind::Own, 1)
+    );
+
+    // Something of one's own that cannot be read whole is not shown shorter.
+    for (field, value) in [
+        ("trackIds", json!([{"id": 1}, {"id": null}])),
+        ("trackIds", json!(null)),
+        ("description", json!(5)),
+        ("tags", json!([{}])),
+    ] {
+        let mut list = json!({"id": 40, "name": "Phone", "userId": 7, "trackIds": []});
+        list[field] = value;
+        bench
+            .service
+            .say(own, Say::json(json!({"code": 200, "playlist": list})));
+        let error = block_on(bench.api.playlist(PlaylistId(40))).expect_err("a part is missing");
+        assert_eq!(error.kind, ErrorKind::Protocol, "{field}");
+    }
+}
+
+#[test]
+fn a_change_that_was_made_is_not_reported_as_failed() {
+    let bench = Bench::signed_in();
+    let reply = json!({"code": 200, "id": "20", "message": 0, "msg": {}});
+    bench.service.say("/api/playlist/create", Say::json(reply));
+    let new = NewPlaylist {
+        title: "New".into(),
+        private: true,
+    };
+    let list = block_on(bench.api.create_playlist(new)).expect("a playlist");
+    assert_eq!(list.id, PlaylistId(20));
+
+    let leave = "/api/artist/unsub";
+    bench.service.say(leave, Say::json(json!({"code": 201})));
+    let error = block_on(bench.api.set_artist_followed(ArtistId(5), false));
+    assert_eq!(error.expect_err("only 200 is").kind, ErrorKind::Refused);
 }

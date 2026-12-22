@@ -87,8 +87,9 @@ impl Client {
 
     /// What a file of a song says besides what the song does.
     pub async fn label(self: &Arc<Self>, song: SongId) -> Result<Label> {
-        let (songs, _) = self.song_records(&[song]).await?;
+        let songs = self.song_records(&[song]).await?.songs;
         songs
+            .items
             .iter()
             .find(|record| record.id == song.0)
             .map(|record| record.label())

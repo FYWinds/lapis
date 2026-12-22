@@ -112,6 +112,17 @@ impl LyricsReply {
             )
         };
         if lines.is_empty() {
+            // Nobody has said when they are sung.
+            lines.extend(untimed_text(&self.lrc.lyric).map(|text| LyricLine {
+                start: Duration::ZERO,
+                end: None,
+                text: text.into(),
+                words: Arc::default(),
+                translation: None,
+                romanization: None,
+            }));
+        }
+        if lines.is_empty() {
             return Lyrics::Missing;
         }
         lines.sort_by_key(|line| line.start);
@@ -191,6 +202,14 @@ fn credits(track: &str) -> Vec<LyricCredit> {
             })
         })
         .collect()
+}
+
+/// Lines that are text: neither credits, nor times or remarks without any.
+fn untimed_text(track: &str) -> impl Iterator<Item = &str> {
+    track.lines().map(str::trim).filter(|line| {
+        let is_remark = line.starts_with('[') && line.ends_with(']');
+        !line.is_empty() && !line.starts_with('{') && !is_remark
+    })
 }
 
 /// `[00:01.50][00:09.00]Text`: a text and when it is sung. Lines without a time
@@ -473,5 +492,25 @@ mod tests {
         for text in nothing {
             assert_eq!(read(text), Lyrics::Missing, "{text}");
         }
+    }
+
+    #[test]
+    fn text_without_times_is_still_text() {
+        let sheet = sheet(LyricsReply {
+            lrc: track(
+                "[ti:示例]\n{\"t\":0,\"c\":[{\"tx\":\"作词: \"},{\"tx\":\"甲\"}]}\n第一行\n\n第二行\n",
+            ),
+            ..LyricsReply::default()
+        });
+        let lines: Vec<_> = sheet
+            .lines
+            .iter()
+            .map(|line| (millis(line), &*line.text))
+            .collect();
+        assert_eq!(lines, [(0, "第一行"), (0, "第二行")]);
+        assert_eq!(sheet.credits.len(), 1);
+
+        let nothing = from_text("[ti:示例]\n[00:01.00]\n".to_owned());
+        assert_eq!(nothing, Lyrics::Missing);
     }
 }

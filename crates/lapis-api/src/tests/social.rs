@@ -155,6 +155,12 @@ fn a_comment_is_written_once_and_known_afterwards() {
 fn comments_are_replied_to_and_liked() {
     let bench = Bench::signed_in();
     let (song, id) = (Thread::Song(SongId(1)), CommentId(2));
+    let path = "/api/resource/comments/delete";
+    bench.service.say(path, Say::json(json!({"code": 200})));
+    assert_eq!(block_on(bench.api.delete_comment(song, id)), Ok(()));
+    let expected = json!({"threadId": "R_SO_4_1", "commentId": "2"});
+    assert_eq!(bench.service.last(path).business(), expected);
+
     let path = "/api/v1/resource/comments/reply";
     bench.service.say(path, Say::json(json!({"code": 404})));
     let error = block_on(bench.api.reply_to_comment(song, id, "words".into())).expect_err("gone");
@@ -258,6 +264,11 @@ fn people_are_followed_and_left() {
     bench.service.say(leave, Say::json(json!({"code": 200})));
     assert_eq!(set(false), Ok(()));
     assert_eq!(bench.service.last(leave).business(), json!({}));
+    bench.service.say(leave, Say::json(json!({"code": 201})));
+    assert_eq!(
+        set(false).expect_err("only 200 is").kind,
+        ErrorKind::Refused
+    );
 }
 
 #[test]

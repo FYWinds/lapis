@@ -1,22 +1,15 @@
 //! What is kept between two runs, in files only this Windows user can read.
 
 use std::{
-    fs, io,
-    io::Write,
+    io,
     path::{Path, PathBuf},
-    ptr,
     sync::{Mutex, PoisonError},
 };
 
 use lapis_device::Identity;
+use lapis_disk::{Protected, put_aside, read_protected, write_protected};
 use lapis_model::Account;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use windows_sys::Win32::{
-    Foundation::LocalFree,
-    Security::Cryptography::{
-        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-    },
-};
 
 use crate::{cookies::Jar, version::Version};
 
@@ -79,109 +72,31 @@ impl Store {
     }
 }
 
-/// A file that cannot be opened by this user, or makes no sense, counts as
-/// none. One that cannot be read for another reason is an error, so that it is
-/// not overwritten.
+/// A file that makes no sense counts as none, and is put aside: it may be good
+/// again once Windows has its keys back. One that cannot be read is an error,
+/// so that it is not overwritten.
 pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
-    let sealed = match fs::read(path) {
-        Ok(sealed) => sealed,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let value = match read_protected(path)? {
+        Protected::Missing => return Ok(None),
+        Protected::Open(plain) => serde_json::from_slice(&plain).ok(),
+        Protected::Unreadable => None,
     };
-    let value = unprotect(&sealed)
-        .ok()
-        .and_then(|plain| serde_json::from_slice(&plain).ok());
     if value.is_none() {
+        put_aside(path)?;
         let name = path.file_name().unwrap_or_default().display();
-        log::warn!("{name} is unreadable; starting without it");
+        log::warn!("{name} is unreadable and was put aside; starting without it");
     }
     Ok(value)
 }
 
 pub fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let sealed = protect(&serde_json::to_vec(value)?)?;
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    // Renaming replaces the old file in one step; whatever happens before that
-    // leaves it as it was.
-    let temporary = path.with_extension("tmp");
-    let mut file = fs::File::create(&temporary)?;
-    file.write_all(&sealed)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&temporary, path)
-}
-
-fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
-    let input = blob(plain)?;
-    let mut output = EMPTY;
-    // SAFETY: `input` points at `plain` for the whole call and is only read;
-    // the optional pointers may be null; `output` receives an allocation that
-    // `take` copies and frees.
-    unsafe {
-        let ok = CryptProtectData(
-            &input,
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        take(ok, output)
-    }
-}
-
-fn unprotect(sealed: &[u8]) -> io::Result<Vec<u8>> {
-    let input = blob(sealed)?;
-    let mut output = EMPTY;
-    // SAFETY: as in `protect`.
-    unsafe {
-        let ok = CryptUnprotectData(
-            &input,
-            ptr::null_mut(),
-            ptr::null(),
-            ptr::null(),
-            ptr::null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        );
-        take(ok, output)
-    }
-}
-
-const EMPTY: CRYPT_INTEGER_BLOB = CRYPT_INTEGER_BLOB {
-    cbData: 0,
-    pbData: ptr::null_mut(),
-};
-
-fn blob(data: &[u8]) -> io::Result<CRYPT_INTEGER_BLOB> {
-    Ok(CRYPT_INTEGER_BLOB {
-        cbData: u32::try_from(data.len()).map_err(io::Error::other)?,
-        pbData: data.as_ptr().cast_mut(),
-    })
-}
-
-/// # Safety
-///
-/// `ok` and `output` must come from the same successful or failed call of one of
-/// the two functions above.
-unsafe fn take(ok: i32, output: CRYPT_INTEGER_BLOB) -> io::Result<Vec<u8>> {
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: on success the system allocated `cbData` bytes at `pbData`, and
-    // they are ours to free.
-    unsafe {
-        let data = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(data)
-    }
+    write_protected(path, &serde_json::to_vec(value)?)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -227,5 +142,10 @@ mod tests {
         let store = Store::new(dir.path());
         fs::write(&store.path, b"garbage").expect("written");
         assert!(store.load().expect("loaded").account.is_none());
+        store.save(Saved::default).expect("saved");
+        // It is still there.
+        let files = fs::read_dir(dir.path()).expect("a directory").flatten();
+        let mut contents = files.map(|file| fs::read(file.path()).expect("a file"));
+        assert!(contents.any(|content| content == b"garbage"));
     }
 }

@@ -17,11 +17,11 @@ use std::{
 use bytes::Bytes;
 use flate2::read::GzDecoder;
 use lapis_model::{
-    Error, ErrorKind, Membership, PlayReport, PlaylistId, Result, SongId, Track, UserId,
+    Error, ErrorKind, Membership, PlayReport, PlaylistId, Quality, Result, SongId, Track, UserId,
 };
 use reqwest::header::{
-    ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONNECTION, CONTENT_TYPE, COOKIE, HOST, HeaderMap,
-    HeaderValue, REFERER, USER_AGENT,
+    ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST,
+    HeaderMap, HeaderValue, REFERER, USER_AGENT,
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -33,6 +33,7 @@ use tokio::{
 use super::{
     line::{Context, line, with_fee},
     ncbl::{self, Secrets},
+    post::Post,
 };
 use crate::{
     client::{Client, Engine, Tuning},
@@ -41,7 +42,7 @@ use crate::{
     params::Params,
     records::json::{Code, List, loose},
     refusal, store,
-    transport::{Request, describe, header},
+    transport::{Request, header},
 };
 
 const JOURNAL: &str = "reports.dat";
@@ -64,11 +65,14 @@ const SHORTEST_PAUSE: u64 = 5000;
 /// Rounds that may fail before the pauses get longer, and how often those
 /// double.
 const PATIENCE: u32 = 3;
+/// Rounds in a row the service may turn down before nothing is sent any more in
+/// this run. The next run gets one round to see whether that has changed.
+const REFUSED_ROUNDS: u32 = 3;
 const DOUBLINGS: u32 = 6;
 
 pub struct Reports {
     path: PathBuf,
-    http: reqwest::Client,
+    post: Post,
     desk: Mutex<Desk>,
     news: Notify,
 }
@@ -90,6 +94,8 @@ struct Journal {
     next: u32,
     fresh: Vec<Report>,
     files: Vec<File>,
+    /// The service has turned down everything lately.
+    unwelcome: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -176,16 +182,9 @@ impl Journal {
 
 impl Reports {
     pub fn new(dir: &Path, tuning: &Tuning) -> io::Result<Self> {
-        let http = reqwest::Client::builder()
-            .http1_only()
-            .http1_title_case_headers()
-            .connect_timeout(tuning.connect_timeout)
-            .read_timeout(tuning.read_timeout)
-            .redirect(reqwest::redirect::Policy::none());
-        let http = if tuning.proxy { http } else { http.no_proxy() };
         Ok(Self {
             path: dir.join(JOURNAL),
-            http: http.build().map_err(io::Error::other)?,
+            post: Post::new(&tuning.logs, tuning)?,
             desk: Mutex::default(),
             news: Notify::new(),
         })
@@ -241,7 +240,10 @@ struct UploadRecord {
 enum Round {
     /// There was nothing to send.
     Idle,
+    /// Some of it was taken.
     Done(UploadRecord),
+    /// There was an answer, and nothing was taken.
+    Refused,
 }
 
 impl Client {
@@ -283,8 +285,9 @@ impl Client {
         let (owner, context) = {
             let state = self.state();
             let account = state.account();
+            let known = song.and_then(|song| state.known.songs.get(&song));
             let terms = match song {
-                Some(song) => state.known.songs.get(&song).and_then(|song| song.terms),
+                Some(_) => known.and_then(|song| song.terms),
                 // Paying for the others works in another way.
                 None => Some(Terms::default()),
             };
@@ -293,6 +296,10 @@ impl Client {
                 membership: account.map_or(Membership::None, |account| account.membership),
                 liked: state.known.liked_list().flatten(),
                 terms,
+                quality: match known.and_then(|song| song.asked) {
+                    Some(asked) if report.quality == Quality::Lossless => asked,
+                    _ => report.quality,
+                },
             };
             (account.map(|account| account.user.id), context)
         };
@@ -330,16 +337,29 @@ impl Client {
         let mut pause = self.tuning.report_pause;
         let mut at_once = FILES_AT_ONCE;
         let mut failures = 0_u32;
+        let mut refused = if self.reports.desk().journal.unwelcome {
+            REFUSED_ROUNDS - 1
+        } else {
+            0
+        };
         loop {
             let doublings = failures.saturating_sub(PATIENCE).min(DOUBLINGS);
             sleep(pause * (1 << doublings)).await;
             match self.send_round(at_once).await {
                 Ok(Round::Idle) => {
-                    failures = 0;
                     self.reports.news.notified().await;
+                }
+                Ok(Round::Refused) => {
+                    failures = failures.saturating_add(1);
+                    refused += 1;
+                    if refused == REFUSED_ROUNDS {
+                        log::warn!("the service takes no reports; no more are sent in this run");
+                        return;
+                    }
                 }
                 Ok(Round::Done(answer)) => {
                     failures = 0;
+                    refused = 0;
                     if answer.rate > SHORTEST_PAUSE {
                         pause = Duration::from_millis(answer.rate);
                     }
@@ -385,31 +405,29 @@ impl Client {
         }
         self.learn_fees(&files).await;
 
-        let jar = self.cookie_line(&engine.version, None, PATH);
+        let jar = self.cookies_of(&engine.version, Some(epoch), PATH)?;
         let jar = LogCookies::from_line(&jar);
         let body = self.report_body(&files, &jar)?;
-        let headers = self.report_headers(engine, &jar)?;
+        let headers = self.report_headers(engine, &jar, body.len())?;
         if whose() != (owner, epoch) {
             return Err(unsent(ErrorKind::SignedOut, "somebody else is signed in"));
         }
         let answer = self.send_files(headers, body).await?;
-        if answer.code.0 != Some(refusal::OK) {
-            return Err(unsent(ErrorKind::Server, "not a success"));
-        }
-        let taken = &answer.data.successfiles.items;
-        let all = files.iter().all(|file| taken.contains(&file.name));
+        let taken = &answer.successfiles.items;
+        let nothing = !files.iter().any(|file| taken.contains(&file.name));
         {
             let mut desk = reports.desk();
             if desk.sender.is_some() {
                 desk.journal.settle(&files, taken);
+                desk.journal.unwelcome = nothing;
                 reports.save(&desk.journal)?;
             }
         }
-        if all {
-            Ok(Round::Done(answer.data))
+        Ok(if nothing {
+            Round::Refused
         } else {
-            Err(unsent(ErrorKind::Refused, "not all files were taken"))
-        }
+            Round::Done(answer)
+        })
     }
 
     /// Asks for what the lines lack. They can go without.
@@ -462,24 +480,21 @@ impl Client {
         Ok(body)
     }
 
-    async fn send_files(&self, headers: HeaderMap, body: Vec<u8>) -> Result<UploadReply> {
-        let broken = |error: reqwest::Error| unsent(ErrorKind::Offline, describe(&error));
-        let response = self
-            .reports
-            .http
-            .post(format!("{}{PATH}?multiupload=true", self.tuning.logs))
-            .headers(headers)
-            .body(body)
-            .send()
+    /// An answer that is no success is one that takes nothing.
+    async fn send_files(&self, headers: HeaderMap, body: Vec<u8>) -> Result<UploadRecord> {
+        let url = format!("{}{PATH}?multiupload=true", self.tuning.logs);
+        let post = &self.reports.post;
+        let (status, body) = post
+            .send(&url, headers, body)
             .await
-            .map_err(broken)?;
-        let status = response.status().as_u16();
-        let body = response.bytes().await.map_err(broken)?;
-        log::debug!("{PATH}: HTTP {status}, {} bytes", body.len());
-        if status != 200 {
-            return Err(unsent(ErrorKind::Server, &format!("HTTP {status}")));
-        }
-        read_answer(&body).ok_or_else(|| unsent(ErrorKind::Protocol, "unexpected answer"))
+            .map_err(|why| unsent(ErrorKind::Offline, why))?;
+        let reply = read_answer(&body).filter(|_| status == 200);
+        let code = reply.as_ref().and_then(|reply| reply.code.0);
+        log::debug!("{PATH}: HTTP {status}, {} bytes, code {code:?}", body.len());
+        Ok(reply
+            .filter(|_| code == Some(refusal::OK))
+            .map(|reply| reply.data)
+            .unwrap_or_default())
     }
 }
 
@@ -525,16 +540,22 @@ fn read_answer(body: &Bytes) -> Option<UploadReply> {
 
 impl Client {
     /// In the order the service's own client sends them.
-    fn report_headers(&self, engine: &Engine, jar: &LogCookies<'_>) -> Result<HeaderMap> {
+    fn report_headers(
+        &self,
+        engine: &Engine,
+        jar: &LogCookies<'_>,
+        length: usize,
+    ) -> Result<HeaderMap> {
         let logs = &self.tuning.logs;
         let host = logs.split_once("://").map_or(&**logs, |(_, host)| host);
         let mut cookie = header(jar.line())?;
         cookie.set_sensitive(true);
         let content = format!("multipart/form-data;boundary={BOUNDARY}");
 
-        let mut headers = HeaderMap::with_capacity(8);
+        let mut headers = HeaderMap::with_capacity(9);
         headers.insert(HOST, header(host.to_owned())?);
         headers.insert(CONNECTION, HeaderValue::from_static("keep-alive"));
+        headers.insert(CONTENT_LENGTH, length.into());
         headers.insert(CONTENT_TYPE, header(content)?);
         headers.insert(COOKIE, cookie);
         headers.insert(USER_AGENT, header(engine.version.user_agent.clone())?);

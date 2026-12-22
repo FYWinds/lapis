@@ -4,7 +4,7 @@ use lapis_model::{Access, Block, Playability, Quality, Tag};
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::json::{lax, text_only};
+use super::json::{anything, lax};
 
 /// What the account may do with a song.
 #[derive(Default, Deserialize)]
@@ -40,7 +40,9 @@ pub struct FreeTrial {
     pub res_consumable: bool,
     #[serde(default, deserialize_with = "lax")]
     pub user_consumable: bool,
-    #[serde(default, deserialize_with = "text_only")]
+    /// Text or a number; what the numbers mean is not known, only that there is
+    /// something.
+    #[serde(default, deserialize_with = "anything")]
     pub free_limit_tag_type: Option<String>,
 }
 
@@ -364,7 +366,7 @@ mod tests {
     #[test]
     fn a_tag_of_another_type_does_not_spoil_the_record() {
         for (tag, read) in [
-            ("3", None),
+            ("3", Some("3")),
             ("null", None),
             (r#""FREE_TAG""#, Some("FREE_TAG")),
         ] {
