@@ -85,7 +85,8 @@ impl Client {
         })
     }
 
-    async fn label(self: &Arc<Self>, song: SongId) -> Result<Label> {
+    /// What a file of a song says besides what the song does.
+    pub async fn label(self: &Arc<Self>, song: SongId) -> Result<Label> {
         let (songs, _) = self.song_records(&[song]).await?;
         songs
             .iter()

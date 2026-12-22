@@ -16,6 +16,7 @@ lapis-dev-bridge = { path = "crates/lapis-dev-bridge" }
 lapis-devtools = { path = "crates/lapis-devtools" }
 lapis-device = { path = "crates/lapis-device" }
 lapis-experiments = { path = "crates/lapis-experiments" }
+lapis-files = { path = "crates/lapis-files" }
 lapis-model = { path = "crates/lapis-model" }
 lapis-signer-api = { path = "crates/lapis-signer-api" }
 lapis-store = { path = "crates/lapis-store" }

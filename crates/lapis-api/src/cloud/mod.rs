@@ -9,8 +9,8 @@ use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
     Access, AlbumId, AlbumRef, Answer, ArtistId, ArtistRef, Artwork, Cloud, CloudFile, CloudFiles,
-    CloudSpace, Cursor, Error, ErrorKind, Lyrics, Media, Quality, Result, Song, SongId, Track,
-    Upload, Uploading,
+    CloudSpace, Cursor, Download, Error, ErrorKind, Lyrics, Media, Quality, Result, Song, SongId,
+    Track, Upload, Uploading,
 };
 use reqwest::Url;
 use serde::Deserialize;
@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::{
     Api,
     catalog::lyrics,
-    client::Client,
+    client::{Client, aside},
     params::Params,
     records::{
         files::{container, encrypted, quality_of_rate},
@@ -40,9 +40,23 @@ impl Cloud for Api {
         self.run(|client| client.delete_cloud_files(songs))
     }
 
-    fn cloud_download(&self, file: &CloudFile) -> Answer<Media> {
-        let (song, bitrate, size) = (file.song.id, file.bitrate, file.size);
-        self.run(move |client| client.cloud_download(song, bitrate, size))
+    fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
+        let (song, matched) = (file.song.id, file.matched);
+        let (bitrate, size) = (file.bitrate, file.size);
+        self.run(async move |client: Arc<Client>| {
+            let media = client.cloud_media(song, bitrate, size).await?;
+            // The user's own file: never sealed, and worth having without this.
+            let label = if matched {
+                aside(client.label(song).await)
+            } else {
+                None
+            };
+            Ok(Download {
+                media,
+                label: label.unwrap_or_default(),
+                episode: None,
+            })
+        })
     }
 
     fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
@@ -261,12 +275,7 @@ impl Client {
         Ok(lyrics::from_text(reply.lrc))
     }
 
-    async fn cloud_download(
-        self: Arc<Self>,
-        song: SongId,
-        bitrate: u32,
-        size: u64,
-    ) -> Result<Media> {
+    async fn cloud_media(self: &Arc<Self>, song: SongId, bitrate: u32, size: u64) -> Result<Media> {
         self.state().signed_in()?;
         let request = Request::new(
             "/api/cloud/dowonload",

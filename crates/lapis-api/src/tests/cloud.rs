@@ -11,8 +11,8 @@ use std::{
 
 use futures_util::StreamExt;
 use lapis_model::{
-    Cloud, CloudFile, Container, Error, ErrorKind, FileTags, Lyrics, Quality, SongId, Upload,
-    UploadStep, Uploading,
+    Cloud, CloudFile, Container, Error, ErrorKind, FileTags, Label, Lyrics, Quality, SongId,
+    Upload, UploadStep, Uploading,
 };
 use serde_json::{Value, json};
 
@@ -161,11 +161,29 @@ fn a_file_has_an_address() {
     let path = "/api/cloud/dowonload";
     let reply = json!({"code": 200, "name": "a.FLAC", "size": 11, "url": "http://m7.example/a"});
     bench.service.say(path, Say::json(reply));
-    let media = block_on(bench.api.cloud_download(file)).expect("an address");
+    let detail = "/api/v3/song/detail";
+    let song = json!({"id": 1, "alia": ["a"], "mv": 3, "fee": 1, "al": {"id": 3, "pic": 9}});
+    let songs = json!({"code": 200, "songs": [song]});
+    bench.service.say(detail, Say::json(songs));
+    let found = block_on(bench.api.cloud_download(file)).expect("an address");
+    let (media, label) = (found.media, found.label);
+    assert_eq!((label.artwork, label.video, label.fee), (9, 3, 1));
+    assert!(label.aliases.len() == 1 && !label.sealed && found.episode.is_none());
     assert_eq!(bench.service.last(path).business(), json!({"songId": "1"}));
     assert_eq!((&*media.url, media.size), ("https://m7.example/a", 11));
     assert_eq!(media.container, Some(Container::Flac));
     assert_eq!((media.quality, media.bitrate), (Quality::Lossless, 900_000));
+
+    // The file can be had all the same.
+    bench.service.say(detail, Say::json(json!({"code": 500})));
+    let found = block_on(bench.api.cloud_download(file)).expect("an address");
+    assert_eq!(found.label, Label::default());
+
+    // The catalogue has never heard of this one.
+    let asked = bench.service.count(detail);
+    let found = block_on(bench.api.cloud_download(&files.page.items[1])).expect("an address");
+    assert_eq!(found.label, Label::default());
+    assert_eq!(bench.service.count(detail), asked);
 
     bench
         .service
