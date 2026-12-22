@@ -20,7 +20,7 @@ use async_executor::Executor;
 use blocking::unblock;
 use event_listener::Event;
 use futures_lite::future::block_on;
-use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, OutputError};
+use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError};
 use lapis_model::{Backend, PlayMode, PlayState, Quality, Song};
 
 use self::core::Core;
@@ -185,6 +185,17 @@ impl Player {
     pub fn new(config: Config) -> Result<Self, OutputError> {
         Self::build(config, Arc::new(SystemClock), |on_event| {
             Engine::new(on_event)
+        })
+    }
+
+    /// Plays on other outputs than the ones of this computer. `host` is called
+    /// on the thread that the outputs are used from.
+    pub fn with_host<H: Host + 'static>(
+        host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        config: Config,
+    ) -> Result<Self, OutputError> {
+        Self::build(config, Arc::new(SystemClock), |on_event| {
+            Engine::with_host(host, on_event)
         })
     }
 

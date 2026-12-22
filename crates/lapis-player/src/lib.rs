@@ -18,7 +18,7 @@ mod testing;
 pub use cache::CacheConfig;
 pub use fetch::Stream;
 pub use lapis_audio::{
-    BAND_FREQUENCIES, BANDS, Curve, Device, DeviceId, Equalizer, MAX_BAND_GAIN, MAX_CROSSFADE,
-    OutputError,
+    BAND_FREQUENCIES, BANDS, Curve, Device, DeviceId, Equalizer, Host, MAX_BAND_GAIN,
+    MAX_CROSSFADE, OutputError,
 };
 pub use player::{Config, Fade, Player, Position, Settings, Snapshot, Watch};

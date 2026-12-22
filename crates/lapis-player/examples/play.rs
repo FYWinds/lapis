@@ -1,5 +1,6 @@
 //! Plays songs of one of the account's playlists, on the terminal, with the
-//! session that the console of `lapis-api` signed in with.
+//! session that the console of `lapis-api` signed in with. Without `--aloud`
+//! everything happens as usual, but no sound device is opened.
 //!
 //! Sends nothing without `--live`, and logs every request with it. The first
 //! thing that goes wrong ends it: from then on nothing is sent.
@@ -20,6 +21,7 @@ use std::{
 
 use futures_lite::{StreamExt, future::block_on};
 use lapis_api::{Api, Config as ApiConfig, SignServer, SignerConfig, Upkeep, saved_identity};
+use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError};
 use lapis_device::Identity;
 use lapis_model::{
     Account, Answer, AudioRequest, AudioStream, Backend, Error, ErrorKind, LoginCode, LoginStep,
@@ -41,6 +43,7 @@ cargo run -p lapis-player --example play -- [options]
   --song <n>        begin with its nth entry (default: 1)
   --songs <n>       stop after this many songs (default: 1)
   --seconds <n>     go to the next song after this long (default: at its end)
+  --aloud           use the sound device; without it nothing is heard
   --volume <0..1>   amplitude (default: 0.05)
   --quality <name>  standard, higher, exhigh, lossless or hires (default: exhigh)
   --cache           keep the files, in <data>\\audio
@@ -60,6 +63,7 @@ struct Options {
     song: usize,
     songs: usize,
     seconds: Option<Duration>,
+    aloud: bool,
     volume: f32,
     quality: Quality,
     cache: bool,
@@ -110,7 +114,7 @@ fn run(options: &Options) -> Outcome<()> {
         return Err("no such song".into());
     }
 
-    let player = Player::new(Config {
+    let config = Config {
         backend: backend.clone(),
         cache: options
             .cache
@@ -122,7 +126,12 @@ fn run(options: &Options) -> Outcome<()> {
             quality: options.quality,
             ..Settings::default()
         },
-    })?;
+    };
+    let player = if options.aloud {
+        Player::new(config)?
+    } else {
+        Player::with_host(|| Ok(Nowhere), config)?
+    };
     let songs = details(&*backend, &playlist, first, options.songs)?;
     player.learn(&songs);
     let entries = playlist.entries.iter().map(|entry| entry.song);
@@ -138,6 +147,55 @@ fn run(options: &Options) -> Outcome<()> {
         .play(entries.map(Candidate::from), Some(first), source)
         .map_err(|refused| format!("this song cannot be played: {refused:?}"))?;
     listen(&player, options, &songs)
+}
+
+/// An output that takes the samples as fast as they would be heard and throws
+/// them away.
+struct Nowhere;
+
+struct Running(Arc<AtomicBool>);
+
+impl lapis_audio::Stream for Running {}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+impl Host for Nowhere {
+    fn devices(&mut self) -> Vec<Device> {
+        vec![Device {
+            id: DeviceId("nowhere".into()),
+            name: "nowhere".into(),
+            is_default: true,
+        }]
+    }
+
+    fn watch(&mut self, _: Box<dyn Fn() + Send + Sync>) {}
+
+    fn open(
+        &mut self,
+        _: &DeviceId,
+        renderer: MakeRenderer<'_>,
+        _: Box<dyn Fn() + Send>,
+    ) -> std::result::Result<Box<dyn lapis_audio::Stream>, OutputError> {
+        const RATE: u32 = 48_000;
+        const FRAMES: u32 = 480;
+        let mut renderer = renderer(RATE);
+        let running = Arc::new(AtomicBool::new(true));
+        let goes_on = running.clone();
+        thread::spawn(move || {
+            let mut block = [0.0; 2 * FRAMES as usize];
+            let mut due = Instant::now();
+            while goes_on.load(Ordering::Relaxed) {
+                renderer.render(&mut block, 2, Duration::ZERO);
+                due += Duration::from_secs(1) * FRAMES / RATE;
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+            }
+        });
+        Ok(Box::new(Running(running)))
+    }
 }
 
 /// Prints how it goes every second until enough was played.
@@ -369,6 +427,7 @@ fn options() -> std::result::Result<Options, String> {
         song: 1,
         songs: 1,
         seconds: None,
+        aloud: false,
         volume: 0.05,
         quality: Quality::ExHigh,
         cache: false,
@@ -388,6 +447,7 @@ fn options() -> std::result::Result<Options, String> {
                 let seconds = number(value()?)?;
                 options.seconds = Some(Duration::from_secs(seconds as u64));
             }
+            "--aloud" => options.aloud = true,
             "--volume" => {
                 let text = value()?;
                 let volume = text.parse().ok();
