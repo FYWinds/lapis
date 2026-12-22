@@ -3,7 +3,7 @@ use super::*;
 /// Roaming at the first of 1, 2, 3.
 fn roaming() -> Queue {
     let mut queue = Queue::new(1);
-    assert_eq!(queue.start_roam(), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
     assert_eq!(queue.restock(picks(1..=3), 0), play(1));
     queue
 }
@@ -15,19 +15,19 @@ fn restock(id: u64) -> Step {
 #[test]
 fn a_list_goes_on_until_the_first_songs_are_there() {
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
-    assert_eq!(queue.start_roam(), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
     assert_eq!((queue.is_roaming(), queue.next(0)), (false, play(2)));
     assert_eq!(queue.restock(None, 0), Step::Stay);
     assert_eq!((queue.is_roaming(), now(&queue)), (false, 2));
 
-    assert_eq!(queue.start_roam(), Step::Restock(None));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
     assert_eq!(queue.restock(picks(11..=13), 0), play(11));
     assert!(queue.is_roaming());
     assert_eq!(queue.source(), None);
 
     // Another list was started before they came.
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 0);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     let _ = queue.play(candidates([5]), None, playlist(1));
     assert_eq!(queue.restock(picks(11..=13), 0), Step::Stay);
     assert_eq!(now(&queue), 5);
@@ -40,7 +40,7 @@ fn songs_fetched_ahead_of_time_do_not_start() {
     assert_eq!(now(&queue), 1);
     assert_eq!(queue.roam().current().unwrap().track, song(11));
     assert!(!queue.roam().has_begun());
-    assert_eq!(queue.start_roam(), play(11));
+    assert_eq!(queue.start_roam(vec![]), play(11));
     assert!(queue.roam().has_begun());
 }
 
@@ -81,7 +81,7 @@ fn more_songs_are_asked_for_at_every_second_of_three() {
 #[test]
 fn only_ten_songs_are_kept_behind() {
     let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=30), 0);
     for index in 1..=15 {
         assert_eq!(queue.next(index * 1000), play(index as u64 + 1));
@@ -102,7 +102,7 @@ fn songs_it_has_already_keep_their_place() {
 #[test]
 fn a_short_answer_is_followed_by_one_more_question() {
     let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     assert_eq!(queue.restock(picks([1]), 0), Step::Restock(None));
     assert!(!queue.is_roaming());
     assert_eq!(queue.restock(picks([2]), 0), play(1));
@@ -157,7 +157,7 @@ fn its_own_repeat_is_apart_from_the_play_modes() {
 #[test]
 fn blocked_songs_are_passed_over() {
     let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     let mut answer = picks(1..=6).unwrap();
     answer[1].play = Some(BLOCKED);
     let _ = queue.restock(Some(answer), 0);
@@ -176,7 +176,7 @@ fn failures_in_a_row_end_roaming_too() {
 #[test]
 fn a_dislike_leads_on_and_can_be_undone() {
     let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=9), 0);
     assert_eq!(queue.dislike(1000, |_| false), play(2));
     assert_eq!(queue.undo_dislike(), play(1));
@@ -210,8 +210,33 @@ fn roaming_goes_on_where_it_was_left() {
         "alg 2"
     );
     let _ = queue.next(0);
-    assert_eq!(queue.start_roam(), play(2));
+    assert_eq!(queue.start_roam(vec![]), play(2));
     assert_eq!(queue.next(1000), play(3));
+}
+
+#[test]
+fn songs_like_others_take_the_place_of_what_would_have_come() {
+    let like = |id| vec![SongId(id)];
+    let mut queue = roaming();
+    let _ = queue.play_last(candidates([70]), playlist(1));
+    assert_eq!(queue.start_roam(vec![]), Step::Stay);
+    // The current song plays on, and what the user put in stays.
+    assert_eq!(queue.start_roam(like(90)), Step::Restock(None));
+    assert!(!queue.roam().is_exhausted());
+    assert_eq!((now(&queue), queue.following()), (1, Some(song(70))));
+    assert_eq!(queue.restock(picks(4..=6), 0), Step::Stay);
+    assert_eq!(queue.roam().like(), like(90));
+    assert_eq!(queue.start_roam(like(90)), Step::Stay);
+
+    // Left and taken up again: the same goes on, something else starts anew.
+    let _ = queue.play(candidates([50]), None, playlist(1));
+    assert!(!queue.prepare_roam(like(90)));
+    assert_eq!(queue.start_roam(like(90)), play(1));
+    let _ = queue.play(candidates([50]), None, playlist(1));
+    assert!(queue.prepare_roam(vec![]));
+    assert_eq!(queue.start_roam(vec![]), Step::Restock(None));
+    assert_eq!((queue.is_roaming(), now(&queue)), (false, 50));
+    assert_eq!(queue.restock(picks(7..=9), 0), play(7));
 }
 
 #[test]
@@ -220,7 +245,7 @@ fn roaming_ends_the_heartbeat_mode() {
     let seed = queue.start_heartbeat(candidates([1])).unwrap();
     let _ = queue.finish_heartbeat(seed, picks([8, 9]));
     let _ = queue.restock(picks(11..=13), 0);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     assert_eq!(
         (queue.heartbeat(), queue.mode()),
         (None, PlayMode::Sequence)

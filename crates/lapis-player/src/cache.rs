@@ -99,6 +99,8 @@ impl Meta {
         let track = match self.track {
             Track::Song(id) => id.to_string(),
             Track::Episode(id) => format!("e{id}"),
+            // Never comes here, and must not look like the others if it did.
+            Track::File(id) => format!("f{id}"),
         };
         format!("{track}-{:?}-{}", self.quality, self.md5).to_lowercase()
     }

@@ -32,7 +32,7 @@ use symphonia::{
 };
 
 use self::mp3::Mp3;
-use crate::{Error, Result, Unsupported, source::SourceReader};
+use crate::{Error, Part, Result, Unsupported, source::SourceReader};
 
 /// Damaged packets in a row after which the file is given up: about a second.
 const MAX_DAMAGED: u32 = 50;
@@ -207,6 +207,25 @@ impl Decoder {
             }),
             codec,
         })
+    }
+
+    /// Leaves only a part of the recording: from here on everything counts from
+    /// its start.
+    pub fn cut(&mut self, part: Part) -> Result<()> {
+        let rate = self.format.sample_rate;
+        let end = part.end.map(|end| sample_at(end, rate));
+        let end = self.length.into_iter().chain(end).min();
+        let start = sample_at(part.start, rate).min(end.unwrap_or(u64::MAX));
+        self.skip += start;
+        self.length = end.map(|end| end - start);
+        self.format.duration = match self.length {
+            Some(length) => Some(duration(length, rate)),
+            None => self
+                .format
+                .duration
+                .map(|all| all.saturating_sub(part.start)),
+        };
+        if start > 0 { self.seek(0) } else { Ok(()) }
     }
 
     pub fn format(&self) -> &Format {
@@ -482,6 +501,11 @@ fn is_end(error: &Symphonia) -> bool {
 pub(crate) fn duration(samples: u64, rate: u32) -> Duration {
     let nanos = u128::from(samples) * 1_000_000_000 / u128::from(rate);
     Duration::from_nanos(nanos as u64)
+}
+
+/// The sample nearest to a point in time.
+pub(crate) fn sample_at(time: Duration, rate: u32) -> u64 {
+    ((time.as_nanos() * u128::from(rate) + 500_000_000) / 1_000_000_000) as u64
 }
 
 /// How much of each channel goes to the left and to the right (ITU-R BS.775,

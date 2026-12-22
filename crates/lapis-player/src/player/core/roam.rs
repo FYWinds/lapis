@@ -12,19 +12,31 @@ pub(super) struct Disliked {
 }
 
 impl Core {
+    pub fn start_roam(&mut self, like: Vec<SongId>) {
+        self.step(|queue| queue.start_roam(like));
+        if self.out_of_songs && self.failed.is_some() {
+            // It gave up on more songs before.
+            self.resume();
+        }
+    }
+
     /// Gets the first songs before anybody wants to hear them.
-    pub fn prepare_roam(&mut self) {
-        if self.queue.roam().current().is_none() {
+    pub fn prepare_roam(&mut self, like: Vec<SongId>) {
+        if self.queue().prepare_roam(like) {
             self.ask_for_songs();
         }
     }
 
     pub(super) fn ask_for_songs(&mut self) {
-        if self.asking.is_none() {
-            let backend = self.fetcher.backend.clone();
-            let work = async move { backend.roam().await };
-            self.asking = Some(self.spawn(work, Self::restocked));
+        let like = self.queue.roam().like();
+        if self.asking.as_ref().is_some_and(|(asked, _)| asked == like) {
+            return;
         }
+        // An answer to another question is of no use any more.
+        let (like, backend) = (like.to_vec(), self.fetcher.backend.clone());
+        let asked = like.clone();
+        let work = async move { backend.roam(like).await };
+        self.asking = Some((asked, self.spawn(work, Self::restocked)));
     }
 
     fn restocked(&mut self, answer: Result<Picks>) {
@@ -214,11 +226,11 @@ impl Core {
             Err(error) => return (None, Some(error)),
         };
         for song in songs {
-            self.know(&song);
+            self.know(Track::Song(song.id), &song);
             self.picked.insert(song.id, song);
         }
         for pick in &mut picks {
-            let detail = self.details.get(&pick.song);
+            let detail = self.details.get(&Track::Song(pick.song));
             pick.play = pick.play.or(detail.map(|detail| detail.play));
         }
         (Some(picks), None)

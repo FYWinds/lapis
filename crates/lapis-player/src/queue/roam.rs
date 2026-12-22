@@ -1,6 +1,6 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, mem, sync::Arc};
 
-use lapis_model::Track;
+use lapis_model::{SongId, Track};
 use serde::{Deserialize, Serialize};
 
 use super::{Entry, Source, Step, Stop, lineup::Blocked};
@@ -25,6 +25,8 @@ pub struct Roam {
     /// The current one in `songs`. Means nothing while that is empty.
     pub(super) at: usize,
     repeat: bool,
+    #[serde(default)]
+    like: Vec<SongId>,
     begun: bool,
     /// Milliseconds since the epoch.
     stocked_at: i64,
@@ -85,6 +87,16 @@ impl Roam {
     /// next does nothing then.
     pub fn is_waiting(&self) -> bool {
         self.waiting.is_some()
+    }
+
+    /// Whether it waits for more songs without one to play.
+    pub fn is_exhausted(&self) -> bool {
+        self.waiting == Some(Waiting::Next)
+    }
+
+    /// The songs that all of it is to be like; empty for anything.
+    pub fn like(&self) -> &[SongId] {
+        &self.like
     }
 
     pub(super) fn set_repeat(&mut self, repeat: bool) {
@@ -193,6 +205,28 @@ impl Roam {
         track.map_or(Step::Stop(Stop::End), Step::Play)
     }
 
+    /// Chooses what the songs to come are like, and forgets those that are not.
+    /// False if nothing changes.
+    pub(super) fn set_like(&mut self, like: Vec<SongId>, playing: bool) -> bool {
+        if self.like == like {
+            return false;
+        }
+        if playing {
+            let ahead = self.songs.split_off((self.at + 1).min(self.songs.len()));
+            let added = ahead.into_iter().filter(|song| song.source.is_some());
+            self.songs.extend(added);
+            self.waiting.get_or_insert(Waiting::Current);
+            self.asked_again = false;
+        } else {
+            *self = Self {
+                repeat: self.repeat,
+                ..Self::default()
+            };
+        }
+        self.like = like;
+        true
+    }
+
     /// `goes` is asked about its own songs that would have come.
     pub(super) fn dislike(&mut self, blocked: &Blocked, goes: impl Fn(Track) -> bool) -> Step {
         // It stays in the list, behind: were it gone, it could be taken in
@@ -244,6 +278,7 @@ impl Roam {
         } else {
             *self = Self {
                 repeat: self.repeat,
+                like: mem::take(&mut self.like),
                 ..Self::default()
             };
         }

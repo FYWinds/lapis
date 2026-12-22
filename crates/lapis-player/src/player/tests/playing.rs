@@ -335,7 +335,10 @@ fn without_a_device_the_song_waits() {
 #[test]
 fn episodes_play_from_where_they_were_left() {
     let episode = |id| Track::Episode(EpisodeId(id));
-    let rig = Rig::with_songs(1..=2);
+    let rig = Rig::with_songs(2..=2);
+    // Long enough that preloading the other one, however slow the machine, is
+    // over well before this one is.
+    rig.sell([1], 20.0);
     let half = Duration::from_millis(500);
     rig.player.set_start(episode(1), Some(half));
     rig.player.set_start(episode(2), Some(half));
@@ -357,7 +360,7 @@ fn episodes_play_from_where_they_were_left() {
     let heard = rig.desk.heard();
     assert_eq!(songs(&heard), [1, 2]);
     assert!(
-        heard.len().abs_diff(2 * RATE as usize) < 10,
+        heard.len().abs_diff(20 * RATE as usize) < 10,
         "{}",
         heard.len()
     );

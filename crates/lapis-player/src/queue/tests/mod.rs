@@ -7,6 +7,7 @@ mod saving;
 use lapis_model::{EpisodeId, Origin, PlaylistId};
 
 use super::*;
+use crate::testing::number as id;
 
 const BLOCKED: Playability = Playability::Blocked(Block::NoCopyright);
 
@@ -57,13 +58,6 @@ fn pick(id: u64, recommended: bool) -> Pick {
 
 fn picks(ids: impl IntoIterator<Item = u64>) -> Option<Vec<Pick>> {
     Some(ids.into_iter().map(|id| pick(id, true)).collect())
-}
-
-fn id(track: Track) -> u64 {
-    match track {
-        Track::Song(id) => id.0,
-        Track::Episode(id) => id.0,
-    }
 }
 
 fn now(queue: &Queue) -> u64 {

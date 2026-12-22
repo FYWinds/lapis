@@ -44,14 +44,20 @@ impl Core {
         let Some(sound) = &load.sound else {
             return;
         };
+        let (track, from_file) = match (entry.track, &sound.kind) {
+            (_, Kind::File(Some(song))) => (Track::Song(*song), true),
+            // Nobody else knows it.
+            (_, Kind::File(None)) => return,
+            (track, _) => (track, false),
+        };
         let duration = sound
             .duration
             .or_else(|| self.detail(entry.track).map(|detail| detail.duration))
             .or_else(|| self.plays(load));
         let report = PlayReport {
             event: PlayEvent::Started,
-            track: entry.track,
-            origin: entry.source.map_or(Origin::Other, |source| source.origin),
+            track,
+            origin: entry.source.map_or(Origin::Roam, |source| source.origin),
             scene: self.queue.scene(entry.track),
             whole_list: entry.whole_list,
             mode: self.queue.mode(),
@@ -59,14 +65,15 @@ impl Core {
             quality: sound.stream.quality,
             duration: duration.unwrap_or_default(),
             trial: sound.stream.trial,
-            from_file: false,
+            from_file,
             focused: self.window.focused,
             mini: self.window.mini,
         };
         self.report(report.clone());
-        if report.whole_list
-            && let Some(playlist) = self.uncounted.take()
+        if let Some(playlist) = self.uncounted
+            && report.origin == Origin::Playlist(playlist)
         {
+            self.uncounted = None;
             self.count_play(playlist);
         }
         self.hearing = Some(Hearing {
@@ -117,11 +124,27 @@ impl Core {
         }
     }
 
+    /// Whether what is heard comes from there. Not for places where one list
+    /// looks like another.
+    pub(super) fn plays_from(&self, origin: Origin) -> bool {
+        let is_place = match origin {
+            Origin::Playlist(_)
+            | Origin::Album(_)
+            | Origin::Artist(_)
+            | Origin::Podcast(_)
+            | Origin::Daily
+            | Origin::Roam
+            | Origin::Recent
+            | Origin::Cloud => true,
+            Origin::Search | Origin::Local | Origin::Other => false,
+        };
+        let hearing = self.hearing.as_ref();
+        is_place && hearing.is_some_and(|hearing| hearing.report.origin == origin)
+    }
+
     /// A list from there was started.
     pub(super) fn end_for(&mut self, origin: Origin) {
-        // Another track of the same page is no other list.
-        let same = |hearing: &Hearing| hearing.report.origin == origin && origin != Origin::Other;
-        self.end(if self.hearing.as_ref().is_some_and(same) {
+        self.end(if self.plays_from(origin) {
             PlayEnd::Skipped
         } else {
             PlayEnd::Replaced

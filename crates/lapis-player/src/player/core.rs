@@ -19,7 +19,7 @@ use lapis_audio::{
     self as audio, Crossfade, Curve, Device, DeviceId, Engine, Equalizer, State, TrackId,
 };
 use lapis_model::{
-    AlbumId, Error, ErrorKind, Media, MediaRequest, Origin, PlayEnd, PlayReport, PlayState,
+    AlbumRef, Error, ErrorKind, Media, MediaRequest, Origin, PlayEnd, PlayReport, PlayState,
     Playability, PlaylistId, Purpose, Quality, Result, Song, SongId, Track,
 };
 
@@ -70,7 +70,7 @@ pub(super) struct Core {
 
     queue: Arc<Queue>,
     settings: Settings,
-    details: HashMap<SongId, Detail>,
+    details: HashMap<Track, Detail>,
     /// Where tracks start that do not start at the beginning.
     starts: HashMap<Track, Duration>,
 
@@ -94,8 +94,8 @@ pub(super) struct Core {
 
     /// The last song to roam is over, or was left, and no other is there yet.
     out_of_songs: bool,
-    /// More songs to roam are asked for.
-    asking: Option<Task<()>>,
+    /// More songs to roam are asked for, which are to be like these.
+    asking: Option<(Vec<SongId>, Task<()>)>,
     heartbeat: Option<Task<()>>,
     /// Songs that came with an answer of the service, not with a list.
     picked: HashMap<SongId, Song>,
@@ -104,7 +104,7 @@ pub(super) struct Core {
     disliked: Option<Disliked>,
 
     hearing: Option<Hearing>,
-    /// This playlist was started as a whole, and nothing of it was heard yet.
+    /// This playlist was started, and nothing of it was heard yet.
     uncounted: Option<PlaylistId>,
     window: Window,
     reports: Sender<PlayReport>,
@@ -116,7 +116,7 @@ pub(super) struct Core {
 
 /// What is known about a song.
 struct Detail {
-    album: AlbumId,
+    album: AlbumRef,
     duration: Duration,
     play: Playability,
 }
@@ -244,6 +244,12 @@ impl Core {
         }
     }
 
+    /// Stops, and takes no more reports than there are.
+    pub fn quit(&mut self) {
+        self.close();
+        self.reports.close();
+    }
+
     /// Drops everything that has to do with playing.
     pub fn close(&mut self) {
         self.engine.stop();
@@ -337,10 +343,7 @@ impl Core {
     }
 
     fn detail(&self, track: Track) -> Option<&Detail> {
-        match track {
-            Track::Song(song) => self.details.get(&song),
-            Track::Episode(_) => None,
-        }
+        self.details.get(&track)
     }
 
     fn queue(&mut self) -> &mut Queue {
@@ -379,9 +382,11 @@ impl Core {
         let list = list.into_iter().map(|candidate| judged(details, candidate));
         let origin = source.origin;
         let step = Arc::make_mut(&mut self.queue).play(list, start, source)?;
+        // Another track of the playlist that plays is no new start of it.
+        let goes_on = start.is_some() && self.plays_from(origin);
         self.end_for(origin);
         self.uncounted = match origin {
-            Origin::Playlist(id) if start.is_none() => Some(id),
+            Origin::Playlist(id) if !goes_on => Some(id),
             _ => None,
         };
         self.obey(step, true);
@@ -412,23 +417,24 @@ impl Core {
         self.plan();
     }
 
-    pub fn learn<'a>(&mut self, songs: impl IntoIterator<Item = &'a Song>) {
+    pub fn learn<'a>(&mut self, songs: impl IntoIterator<Item = (Track, &'a Song)>) {
         let mut known = Vec::new();
-        for song in songs {
-            known.push(Candidate::from(song));
-            self.know(song);
+        for (track, song) in songs {
+            let play = Some(song.access.play);
+            known.push(Candidate { track, play });
+            self.know(track, song);
         }
         self.queue().update(known);
         self.plan();
     }
 
-    fn know(&mut self, song: &Song) {
+    fn know(&mut self, track: Track, song: &Song) {
         let detail = Detail {
-            album: song.album.id,
+            album: song.album.clone(),
             duration: song.duration,
             play: song.access.play,
         };
-        self.details.insert(song.id, detail);
+        self.details.insert(track, detail);
     }
 
     pub fn set_start(&mut self, track: Track, start: Option<Duration>) {
@@ -548,10 +554,9 @@ impl Core {
         }
         let track = match step {
             Step::Play(track) | Step::Restock(Some(track)) => track,
-            Step::Restock(None) if self.queue.is_roaming() => {
+            Step::Restock(None) if self.queue.roam().is_exhausted() => {
                 return self.wait_for_songs(by_hand);
             }
-            // The list goes on until there is something to roam.
             Step::Restock(None) | Step::Stay => return,
             Step::Stop(_) => {
                 self.close();
@@ -986,8 +991,12 @@ impl Core {
 
     fn is_same_album(&self, one: Track, other: Track) -> bool {
         match (self.detail(one), self.detail(other)) {
-            // Zero is no album.
-            (Some(one), Some(other)) => one.album == other.album && one.album.0 != 0,
+            (Some(one), Some(other)) => {
+                let (one, other) = (&one.album, &other.album);
+                // Zero is no album of the catalogue. Then only the name tells.
+                one.id == other.id
+                    && (one.id.0 != 0 || one.name == other.name && !one.name.is_empty())
+            }
             _ => {
                 let source = self.queue.source();
                 source.is_some_and(|source| matches!(source.origin, Origin::Album(_)))
@@ -996,9 +1005,9 @@ impl Core {
     }
 }
 
-fn judged(details: &HashMap<SongId, Detail>, mut candidate: Candidate) -> Candidate {
-    if let (Track::Song(song), None) = (candidate.track, candidate.play) {
-        candidate.play = details.get(&song).map(|detail| detail.play);
+fn judged(details: &HashMap<Track, Detail>, mut candidate: Candidate) -> Candidate {
+    if candidate.play.is_none() {
+        candidate.play = details.get(&candidate.track).map(|detail| detail.play);
     }
     candidate
 }
@@ -1007,6 +1016,7 @@ fn engine_track(id: TrackId, sound: &Sound, from: Duration) -> audio::Track {
     audio::Track {
         id,
         source: sound.source.clone(),
+        part: sound.part,
         from,
         loudness: sound.loudness,
     }

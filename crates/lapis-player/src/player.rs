@@ -19,15 +19,15 @@ use async_channel::Sender;
 use async_executor::Executor;
 use blocking::unblock;
 use event_listener::Event;
-use futures_lite::future::block_on;
+use futures_lite::future::{self, block_on};
 use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, Host, OutputError};
 use lapis_model::{
-    DislikeReason, Error, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
+    DislikeReason, Error, FileId, PlayMode, PlayState, Playback, Quality, Song, SongId, Track,
 };
 
 use self::core::Core;
 use crate::{
-    CacheConfig, Stream,
+    CacheConfig, LocalFiles, Stream,
     cache::Cache,
     clock::{Clock, SystemClock},
     fetch::{Fetcher, Recent},
@@ -38,12 +38,17 @@ pub struct Config {
     pub backend: Arc<dyn Playback>,
     /// Without one, files are kept in memory while they are played.
     pub cache: Option<CacheConfig>,
+    /// Without it, a [`Track::File`] does not play.
+    pub files: Option<Arc<dyn LocalFiles>>,
     /// A new one, or one that was saved. That is paused.
     pub queue: Queue,
     /// Where in its current track to go on.
     pub from: Duration,
     pub settings: Settings,
 }
+
+/// How long leaving may take when the backend does not take the last reports.
+const PARTING: Duration = Duration::from_secs(1);
 
 /// What stays the same from song to song.
 #[derive(Debug, Clone, PartialEq)]
@@ -250,18 +255,19 @@ impl Player {
                 }
             }
         };
-        executor.spawn(report).detach();
+        let reporting = executor.spawn(report);
         let fetcher = Fetcher {
             backend: config.backend,
             clock: clock.clone(),
             cache,
             recent: Arc::new(Recent::default()),
+            files: config.files,
         };
         let shared = Arc::new_cyclic(|me: &Weak<Shared>| Shared {
             core: Mutex::new(Core::new(
                 me.clone(),
                 executor.clone(),
-                clock,
+                clock.clone(),
                 fetcher,
                 engine,
                 config.queue,
@@ -290,6 +296,9 @@ impl Player {
             .spawn(move || {
                 // Ends with an error when the player closes its end.
                 let _ = block_on(executor.run(stopped.recv()));
+                // What was played before that must not be lost.
+                let done = future::or(reporting, clock.sleep(PARTING));
+                block_on(executor.run(done));
             })
             .map_err(failure)?;
         Ok(Self {
@@ -396,7 +405,14 @@ impl Player {
     /// Tells the details of songs as they become known. Songs in the queue that
     /// turn out blocked are passed over.
     pub fn learn<'a>(&self, songs: impl IntoIterator<Item = &'a Song>) {
+        let songs = songs.into_iter().map(|song| (Track::Song(song.id), song));
         self.shared.update(|core| core.learn(songs));
+    }
+
+    /// The same for songs in the music library of this machine.
+    pub fn learn_files<'a>(&self, files: impl IntoIterator<Item = (FileId, &'a Song)>) {
+        let files = files.into_iter().map(|(id, song)| (Track::File(id), song));
+        self.shared.update(|core| core.learn(files));
     }
 
     /// Where a track starts from now on, for episodes that were not heard to
@@ -423,13 +439,14 @@ impl Player {
     // Roaming.
 
     /// See [`Queue::start_roam`]. More songs are asked for in time.
-    pub fn start_roam(&self) {
-        self.shared.update(|core| core.step(Queue::start_roam));
+    pub fn start_roam(&self, like: Vec<SongId>) {
+        self.shared.update(|core| core.start_roam(like));
     }
 
     /// Gets the first songs to roam, if there are none, without playing them.
-    pub fn prepare_roam(&self) {
-        self.shared.update(Core::prepare_roam);
+    /// `like` is what it will be started with.
+    pub fn prepare_roam(&self, like: Vec<SongId>) {
+        self.shared.update(|core| core.prepare_roam(like));
     }
 
     /// See [`Queue::set_roam_repeat`].
@@ -498,7 +515,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.shared.core().close();
+        self.shared.core().quit();
         self.running.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();

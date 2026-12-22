@@ -17,7 +17,8 @@ use std::{
 };
 
 use lapis_audio::{
-    BAND_FREQUENCIES, ByteSource, Crossfade, Curve, Engine, Equalizer, Event, FileSource, Track,
+    BAND_FREQUENCIES, ByteSource, Crossfade, Curve, Engine, Equalizer, Event, FileSource, Part,
+    Track,
 };
 
 const USAGE: &str = "play [options] files...
@@ -54,6 +55,7 @@ impl Player {
             Ok(source) => Some(Track {
                 id: index as u64,
                 source,
+                part: Part::default(),
                 from: Duration::ZERO,
                 loudness: None,
             }),

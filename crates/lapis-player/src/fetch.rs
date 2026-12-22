@@ -7,10 +7,13 @@ use std::{
 };
 
 use blocking::unblock;
-use lapis_audio::{ByteSource, Loudness};
-use lapis_model::{ErrorKind, Media, MediaRequest, Playback, Quality, Result, Track, Trial};
+use lapis_audio::{ByteSource, Loudness, Part};
+use lapis_model::{
+    Error, ErrorKind, FileId, Media, MediaRequest, Playback, Quality, Result, SongId, Track, Trial,
+};
 
 use crate::{
+    LocalFiles,
     cache::{Cache, Entry, Hit, Meta, length},
     clock::Clock,
     data::Data,
@@ -81,6 +84,7 @@ pub(crate) struct Sound {
     pub duration: Option<Duration>,
     pub loudness: Option<Loudness>,
     pub source: Arc<dyn ByteSource>,
+    pub part: Part,
     pub kind: Kind,
 }
 
@@ -88,6 +92,8 @@ pub(crate) struct Sound {
 pub(crate) enum Kind {
     Cached(Arc<Entry>),
     Download(Arc<Download>),
+    /// Of the user's own. With the song it is in the catalogue.
+    File(Option<SongId>),
 }
 
 impl Sound {
@@ -103,13 +109,14 @@ impl Sound {
             duration: meta.duration,
             loudness: loudness(meta.gain, meta.peak),
             source: Arc::new(hit.source),
+            part: Part::default(),
             kind: Kind::Cached(hit.entry),
         }
     }
 
     pub fn is_complete(&self) -> bool {
         match &self.kind {
-            Kind::Cached(_) => true,
+            Kind::Cached(_) | Kind::File(_) => true,
             Kind::Download(download) => download.is_complete(),
         }
     }
@@ -122,14 +129,47 @@ fn loudness(gain: Option<f32>, peak: Option<f32>) -> Option<Loudness> {
     })
 }
 
+/// The level that a file of this many bits per second comes closest to.
+fn nearest(bitrate: u32) -> Quality {
+    match bitrate {
+        0..=150_000 => Quality::Standard,
+        150_001..=300_000 => Quality::Higher,
+        300_001..=400_000 => Quality::ExHigh,
+        400_001..1_999_000 => Quality::Lossless,
+        1_999_000.. => Quality::HiRes,
+    }
+}
+
 pub(crate) struct Fetcher {
     pub backend: Arc<dyn Playback>,
     pub clock: Arc<dyn Clock>,
     pub cache: Option<Arc<Cache>>,
     pub recent: Arc<Recent>,
+    pub files: Option<Arc<dyn LocalFiles>>,
 }
 
 impl Fetcher {
+    async fn file(&self, id: FileId) -> Result<Sound> {
+        let Some(files) = self.files.clone() else {
+            let error = "there is no music library";
+            return Err(Error::new(ErrorKind::NotFound, error));
+        };
+        let file = unblock(move || files.open(id)).await?;
+        Ok(Sound {
+            stream: Stream {
+                quality: nearest(file.bitrate),
+                bitrate: file.bitrate,
+                trial: None,
+            },
+            size: file.source.size(),
+            duration: file.duration,
+            loudness: loudness(file.gain, file.peak),
+            source: file.source,
+            part: file.part,
+            kind: Kind::File(file.song),
+        })
+    }
+
     /// Finds the sound of a track. With a loader, that has to run for it to be
     /// there. `duration` is that of the track if it is known, and `bad` a file
     /// that turned out not to play.
@@ -147,6 +187,9 @@ impl Fetcher {
                 None
             })
             .await;
+        }
+        if let Track::File(id) = track {
+            return Ok((self.file(id).await?, None));
         }
 
         let media = match self.recent.get(request, self.clock.now()) {
@@ -192,6 +235,7 @@ impl Fetcher {
             duration: media.duration,
             loudness: loudness(media.gain, media.peak),
             source: download.clone(),
+            part: Part::default(),
             kind: Kind::Download(download.clone()),
         };
         let plays = match media.trial {

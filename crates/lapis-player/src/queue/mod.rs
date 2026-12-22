@@ -47,8 +47,9 @@ pub enum Step {
     Play(Track),
     /// Ask for more songs to roam and hand the answer to [`Queue::restock`],
     /// which says what to do then. The track, if there is one, plays from the
-    /// start in the meantime. Without one there is nothing to play while
-    /// roaming; before that, the list goes on.
+    /// start in the meantime. Without one, whatever plays goes on, unless the
+    /// roaming [is exhausted](Roam::is_exhausted): then there is nothing to
+    /// play.
     Restock(Option<Track>),
     /// Go on with whatever is going on.
     Stay,
@@ -629,12 +630,31 @@ impl Queue {
 
 /// Roaming.
 impl Queue {
+    /// Whether songs have to be asked for to have some when roaming starts with
+    /// this `like`. Does nothing while roaming.
+    pub fn prepare_roam(&mut self, like: Vec<SongId>) -> bool {
+        if !self.roaming {
+            self.roam.set_like(like, false);
+        }
+        self.roam.track().is_none()
+    }
+
     /// Goes on roaming where it was left, in place of the list that plays. If
     /// there are no songs yet, that list goes on until they are there.
-    pub fn start_roam(&mut self) -> Step {
+    ///
+    /// `like` is for [`Playback::roam`](lapis_model::Playback::roam), now and
+    /// whenever more songs are asked for. Another one than before drops the
+    /// songs that were chosen by that; while roaming, the current song plays on
+    /// and what comes after it is asked for anew.
+    pub fn start_roam(&mut self, like: Vec<SongId>) -> Step {
         if self.roaming {
-            return Step::Stay;
+            return if self.roam.set_like(like, true) {
+                Step::Restock(None)
+            } else {
+                Step::Stay
+            };
         }
+        self.roam.set_like(like, false);
         let Some(track) = self.roam.track() else {
             self.roam.wait_to_start();
             return Step::Restock(None);

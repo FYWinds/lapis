@@ -195,7 +195,7 @@ pub enum Call {
         range: Range<u64>,
         purpose: Purpose,
     },
-    Roam,
+    Roam(Vec<u64>),
     Heartbeat(u64),
     Skipped(Roamed, Duration),
     Disliked(Roamed, Arc<str>),
@@ -235,6 +235,8 @@ pub struct Shop {
     pub refuse_dislike: Option<ErrorKind>,
     pub reports: Vec<PlayReport>,
     pub refuse_reports: Option<ErrorKind>,
+    /// Reports are not answered.
+    pub hold_reports: bool,
     /// Playlists that were played once more.
     pub counted: Vec<u64>,
     wakers: Vec<Waker>,
@@ -511,8 +513,9 @@ impl Playback for TestBackend {
         })
     }
 
-    fn roam(&self) -> Answer<Picks> {
-        self.change(|shop| shop.calls.push(Call::Roam));
+    fn roam(&self, like: Vec<SongId>) -> Answer<Picks> {
+        let like = like.into_iter().map(|song| song.0).collect();
+        self.change(|shop| shop.calls.push(Call::Roam(like)));
         Box::pin(self.when(|shop| shop.roams.pop_front()))
     }
 
@@ -539,7 +542,11 @@ impl Playback for TestBackend {
             shop.reports.push(report);
             shop.refuse_reports.map_or(Ok(()), |kind| Err(error(kind)))
         });
-        Box::pin(async { answer })
+        let taken = self.when(|shop| (!shop.hold_reports).then_some(()));
+        Box::pin(async {
+            taken.await;
+            answer
+        })
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
@@ -569,11 +576,12 @@ fn unused<T>() -> T {
     unreachable!("the player has no use for this")
 }
 
-/// The number of a song or an episode.
+/// The number of whatever it is.
 pub fn number(track: Track) -> u64 {
     match track {
         Track::Song(id) => id.0,
         Track::Episode(id) => id.0,
+        Track::File(id) => id.0,
     }
 }
 

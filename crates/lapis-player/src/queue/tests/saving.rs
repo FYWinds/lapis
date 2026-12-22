@@ -46,7 +46,7 @@ fn the_heartbeat_mode_is_still_on_and_can_be_left() {
 #[test]
 fn roaming_goes_on_after_loading() {
     let mut queue = Queue::new(1);
-    let _ = queue.start_roam();
+    let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=3), 0);
     let _ = queue.next(0);
     // Saved while waiting: the answer is not going to come.

@@ -227,6 +227,7 @@ fn from_source(id: TrackId, source: Arc<Memory>) -> Track {
     Track {
         id,
         source,
+        part: Part::default(),
         from: Duration::ZERO,
         loudness: None,
     }
@@ -264,6 +265,51 @@ fn check_smooth(samples: &[f32], frequency: f64, amplitude: f64) {
         "a click of {rough} at {at} of {}, not {most}",
         samples.len()
     );
+}
+
+#[test]
+fn the_parts_of_one_file_are_tracks_of_their_own() {
+    // Where sheets cut: at whole frames of a CD, 75 of which are a second.
+    let frames = |count: u64| Duration::from_nanos(count * 1_000_000_000 / 75);
+    let cut = |frames: usize| 2 * frames * 588;
+    let file = tone(TONE, 44_100, 0.5, 0, 3 * 44_100);
+    let source = Memory::complete(wav(44_100, &file));
+    let part = |id, start, end: Option<u64>| Track {
+        part: Part {
+            start: frames(start),
+            end: end.map(frames),
+        },
+        ..from_source(id, source.clone())
+    };
+    let rig = Rig::new(&[("speakers", 44_100)]);
+    rig.engine.play(part(1, 40, Some(101)), None);
+    rig.engine.set_next(Some((part(2, 101, Some(172)), None)));
+    let length = rig.until(|event| match event {
+        Event::Opened { track: 1, format } => Some(format.duration),
+        _ => None,
+    });
+    assert_eq!(length, Some(crate::decode::duration(61 * 588, 44_100)));
+    rig.until_started(1);
+    rig.until_finished(1);
+    rig.until_started(2);
+    rig.until_finished(2);
+    let heard = rig.heard();
+    let expected = &file[cut(40)..cut(172)];
+    let first = expected.iter().position(|&sample| sample != 0.0).unwrap();
+    let expected = &expected[first / 2 * 2..];
+    assert!(expected.len().abs_diff(heard.len()) <= 2);
+    assert!(worst(&heard, expected) < 1e-6);
+
+    // The last one lasts until the end of the file. A place in it counts from
+    // its own start.
+    let rig = Rig::new(&[("speakers", 44_100)]);
+    let mut last = part(3, 200, None);
+    last.from = frames(15);
+    rig.engine.play(last, None);
+    rig.until_started(3);
+    rig.until_finished(3);
+    let played = rig.heard().len() / 2;
+    assert!(played.abs_diff(10 * 588) < 3, "{played}");
 }
 
 #[test]

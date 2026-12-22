@@ -14,8 +14,8 @@ use std::{
 use rtrb::Producer;
 
 use crate::{
-    Error, Format,
-    decode::Decoder,
+    Error, Format, Part,
+    decode::{Decoder, sample_at},
     render::{End, Feed},
     resample::Resampler,
     source::{ByteSource, Interrupt, SourceReader},
@@ -107,6 +107,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Deck {
     pub fn open(
         source: Arc<dyn ByteSource>,
+        part: Part,
         report: impl Fn(DeckEvent) + Send + 'static,
     ) -> io::Result<Self> {
         let mailbox = Arc::new(Mailbox::default());
@@ -116,7 +117,10 @@ impl Deck {
             .spawn(move || {
                 let work = || {
                     let reader = SourceReader::new(source, worker.interrupt.clone());
-                    let decoder = Decoder::open(reader)?;
+                    let mut decoder = Decoder::open(reader)?;
+                    if part != Part::default() {
+                        decoder.cut(part)?;
+                    }
                     report(DeckEvent::Opened(decoder.format().clone()));
                     serve(&worker, decoder, &report);
                     Ok(())
@@ -224,8 +228,7 @@ fn serve(mailbox: &Mailbox, mut decoder: Decoder, report: &dyn Fn(DeckEvent)) {
 
 fn play(mailbox: &Mailbox, decoder: &mut Decoder, mut job: Job) -> Result<(), Stop> {
     let source_rate = decoder.format().sample_rate;
-    let from = (job.from.as_nanos() * u128::from(source_rate) + 500_000_000) / 1_000_000_000;
-    let from = from as u64;
+    let from = sample_at(job.from, source_rate);
     if decoder.position() != from {
         decoder.seek(from)?;
     }

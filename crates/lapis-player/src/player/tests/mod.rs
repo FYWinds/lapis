@@ -1,5 +1,6 @@
 mod caching;
 mod failing;
+mod files;
 mod loading;
 mod playing;
 mod reporting;
@@ -33,6 +34,7 @@ struct Rig {
 struct Setup {
     backend: TestBackend,
     cache: Option<CacheConfig>,
+    files: Option<Arc<dyn LocalFiles>>,
     queue: Queue,
     from: Duration,
     settings: Settings,
@@ -44,6 +46,7 @@ impl Default for Setup {
         Self {
             backend: TestBackend::new(),
             cache: None,
+            files: None,
             queue: Queue::new(1),
             from: Duration::ZERO,
             settings: Settings::default(),
@@ -67,6 +70,7 @@ impl Setup {
         let config = Config {
             backend: Arc::new(self.backend.clone()),
             cache: self.cache,
+            files: self.files,
             queue: self.queue,
             from: self.from,
             settings: self.settings,

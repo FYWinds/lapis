@@ -207,7 +207,8 @@ impl Run {
                 }
             }
             94 if self.rng.u8(..3) == 0 => {
-                let _ = self.queue.start_roam();
+                let like = self.rng.u64(..2);
+                let _ = self.queue.start_roam(vec![SongId(like)]);
             }
             94..99 => {
                 let picks = self.picks();

@@ -54,14 +54,14 @@ impl Rig {
 
     fn roams(&self) -> usize {
         let calls = self.calls().into_iter();
-        calls.filter(|call| *call == Call::Roam).count()
+        calls.filter(|call| matches!(call, Call::Roam(_))).count()
     }
 
     /// With all these songs there to be bought, at the first of three.
     fn roaming() -> Self {
         let rig = Self::with_songs((1..=9).chain(100..=101));
         rig.answer(picks(1..=3));
-        rig.player.start_roam();
+        rig.player.start_roam(vec![]);
         rig.until_song(1);
         rig
     }
@@ -130,7 +130,7 @@ fn a_short_answer_makes_it_ask_once_more() {
     let rig = Rig::with_songs(1..=2);
     rig.answer(picks([1]));
     rig.answer(picks([2]));
-    rig.player.start_roam();
+    rig.player.start_roam(vec![]);
     rig.until_song(1);
     assert_eq!(rig.roams(), 2);
 }
@@ -166,16 +166,72 @@ fn without_songs_to_roam_it_fails_until_told_to_go_on() {
 }
 
 #[test]
+fn the_kind_of_roaming_changes_behind_the_current_song() {
+    let rig = Rig::roaming();
+    rig.until_next_is(2);
+    rig.player.next();
+    rig.until_next_is(3);
+    let asked = |rig: &Rig| {
+        let calls = rig.calls().into_iter().filter_map(|call| match call {
+            Call::Roam(like) => Some(like),
+            _ => None,
+        });
+        calls.collect::<Vec<_>>()
+    };
+    // More of the old kind are on their way, and are not wanted any more.
+    rig.player.start_roam(vec![SongId(8), SongId(9)]);
+    rig.backend.0.until("the question", |shop| {
+        shop.calls.contains(&Call::Roam(vec![8, 9]))
+    });
+    assert_eq!(rig.song(), 2);
+    rig.until("nothing is next", |core| core.next_in_engine().is_none());
+    rig.answer(picks(4..=6));
+    rig.until_next_is(4);
+    assert_eq!(rig.song(), 2);
+
+    // It stays that kind.
+    let second = Duration::from_secs(1);
+    for song in [4, 5] {
+        rig.clock.pass(second);
+        rig.player.next();
+        assert_eq!(rig.song(), song);
+    }
+    rig.backend.0.until("another question", |shop| {
+        let roams = shop.calls.iter();
+        roams.filter(|call| matches!(call, Call::Roam(_))).count() == 4
+    });
+    assert_eq!(asked(&rig), [vec![], vec![], vec![8, 9], vec![8, 9]]);
+    rig.until_playing();
+}
+
+#[test]
+fn another_kind_of_roaming_is_another_try() {
+    let rig = Rig::with_songs(1..=9);
+    rig.answer(picks(1..=3));
+    rig.player.start_roam(vec![]);
+    rig.until_song(1);
+    rig.player.clear_upcoming();
+    rig.answer(failure(ErrorKind::Offline));
+    rig.player.next();
+    rig.until_failed(ErrorKind::Offline);
+    rig.player.start_roam(vec![SongId(9)]);
+    assert_eq!(rig.player.snapshot().state, PlayState::Loading);
+    rig.answer(picks(4..=6));
+    rig.until_song(4);
+    rig.until_playing();
+}
+
+#[test]
 fn a_list_goes_on_until_there_is_something_to_roam() {
     let rig = Rig::with_songs(1..=9);
     rig.play(1..=2);
     rig.until_next_is(2);
     rig.answer(failure(ErrorKind::Server));
-    rig.player.start_roam();
+    rig.player.start_roam(vec![]);
     let first = rig.until_set_back(SetbackKind::Roam, ErrorKind::Server);
     assert_eq!(rig.song(), 1);
     rig.answer(failure(ErrorKind::Server));
-    rig.player.start_roam();
+    rig.player.start_roam(vec![]);
     rig.until("another one", |core| {
         core.snapshot().setback.is_some_and(|it| it.number != first)
     });
@@ -183,13 +239,13 @@ fn a_list_goes_on_until_there_is_something_to_roam() {
 
     // Fetched ahead of time, they do not start by themselves.
     rig.answer(picks(4..=6));
-    rig.player.prepare_roam();
+    rig.player.prepare_roam(vec![]);
     rig.until("songs", |core| {
         core.snapshot().queue.roam().current().is_some()
     });
     assert_eq!((rig.song(), rig.roams()), (1, 3));
-    rig.player.prepare_roam();
-    rig.player.start_roam();
+    rig.player.prepare_roam(vec![]);
+    rig.player.start_roam(vec![]);
     assert_eq!((rig.song(), rig.roams()), (4, 3));
     rig.until_playing();
 }
@@ -198,7 +254,7 @@ fn a_list_goes_on_until_there_is_something_to_roam() {
 fn the_service_learns_what_is_skipped_and_disliked() {
     let rig = Rig::with_songs((1..=9).chain(100..=101));
     rig.answer(picks([1, 2, 7, 100, 4, 101, 5, 6]));
-    rig.player.start_roam();
+    rig.player.start_roam(vec![]);
     let second = Duration::from_secs(1);
     let told = |rig: &Rig, count: usize| {
         let about = |call: &Call| matches!(call, Call::Skipped(..) | Call::Disliked(..));
@@ -263,7 +319,7 @@ fn the_service_learns_what_is_skipped_and_disliked() {
 fn a_dislike_is_taken_back_after_it_was_told() {
     let rig = Rig::with_songs(1..=9);
     rig.answer(picks(1..=9));
-    rig.player.start_roam();
+    rig.player.start_roam(vec![]);
     rig.until_song(1);
     let second = Duration::from_secs(1);
     // Not every reason can be taken back.

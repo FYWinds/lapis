@@ -19,10 +19,11 @@ impl Core {
         next.is_some_and(|next| next.id.is_some() && next.length.is_some())
     }
 
-    /// The engine has opened the current track.
+    /// The engine has opened the current track and is at it.
     pub fn is_open(&self) -> bool {
-        let load = self.load.as_ref();
-        load.is_some_and(|load| load.id.is_some() && load.length.is_some())
+        let load = self.load.as_ref().filter(|load| load.length.is_some());
+        let id = load.and_then(|load| load.id);
+        id.is_some() && self.engine.position().map(|position| position.track) == id
     }
 
     pub fn is_complete(&self) -> bool {

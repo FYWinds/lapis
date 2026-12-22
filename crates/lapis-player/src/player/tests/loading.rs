@@ -25,11 +25,12 @@ fn seeking_loads_from_there_and_nothing_twice() {
 
     // From further on there is another transfer. Once that is at the end, the
     // part that was left out follows.
-    rig.player.seek(Duration::from_secs(15));
+    let far = Duration::from_secs(15);
+    rig.player.seek(far);
+    rig.until("the engine goes there", |core| core.position().at >= far);
     rig.hear(0.5);
-    // A little of it may have been the old place.
-    let at = rig.player.position().at.as_secs_f64();
-    assert!((15.0..15.55).contains(&at), "{at}");
+    let at = rig.player.position().at;
+    assert!(at.abs_diff(Duration::from_millis(15_500)) < Duration::from_millis(50));
     rig.backend.change(|shop| shop.stop_at.clear());
     rig.until("all of the file", |core| core.is_complete());
     let shop = rig.backend.0.get();

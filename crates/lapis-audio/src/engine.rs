@@ -41,9 +41,20 @@ pub type TrackId = u64;
 pub struct Track {
     pub id: TrackId,
     pub source: Arc<dyn ByteSource>,
+    /// Positions and durations are those of the part.
+    pub part: Part,
     /// Where to start.
     pub from: Duration,
     pub loudness: Option<Loudness>,
+}
+
+/// What of a file is the track, for files that hold several, like a whole CD.
+/// The default is all of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Part {
+    pub start: Duration,
+    /// `None` for the end of the file.
+    pub end: Option<Duration>,
 }
 
 /// Measured loudness of a whole track.
@@ -547,7 +558,7 @@ impl Control {
         let report = move |event| {
             let _ = orders.send(Message::Deck(key, event));
         };
-        let deck = match Deck::open(track.source, report) {
+        let deck = match Deck::open(track.source, track.part, report) {
             Ok(deck) => deck,
             Err(error) => {
                 self.emit(Event::Failed {

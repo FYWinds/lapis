@@ -119,6 +119,7 @@ fn run(options: &Options) -> Outcome<()> {
         cache: options
             .cache
             .then(|| CacheConfig::new(options.data.join("audio"))),
+        files: None,
         queue: Queue::new(seed()),
         from: Duration::ZERO,
         settings: Settings {
@@ -133,7 +134,7 @@ fn run(options: &Options) -> Outcome<()> {
         Player::with_host(|| Ok(Nowhere), config)?
     };
     if options.roam {
-        player.start_roam();
+        player.start_roam(Vec::new());
         return listen(&player, options, &[]);
     }
 
@@ -350,8 +351,8 @@ impl Playback for OneStrike {
         self.pass(|api| api.heartbeat(seed))
     }
 
-    fn roam(&self) -> Answer<Picks> {
-        self.pass(Api::roam)
+    fn roam(&self, like: Vec<SongId>) -> Answer<Picks> {
+        self.pass(|api| api.roam(like))
     }
 
     fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()> {

@@ -118,24 +118,96 @@ fn every_song_is_reported_when_it_starts_and_when_it_ends() {
 }
 
 #[test]
-fn a_playlist_that_is_started_as_a_whole_counts_once() {
-    let rig = Rig::with_songs(2..=3);
+fn a_playlist_counts_once_each_time_it_is_started() {
+    let rig = Rig::with_songs(2..=4);
     let counted = || rig.backend.0.get().counted.clone();
-    let list = || [1, 2, 3].map(|id| SongId(id).into());
-    rig.play(2..=3);
-    rig.until_playing();
-    rig.player.play(list(), None, album()).unwrap();
+    let play = |start, source| {
+        let list = [1, 2, 3, 4].map(|id| SongId(id).into());
+        rig.player.play(list, start, source).unwrap();
+    };
+    play(None, album());
     rig.until_failed(ErrorKind::NotFound);
-    rig.player.play(list(), None, source()).unwrap();
+    play(None, source());
     rig.until_failed(ErrorKind::NotFound);
     assert_eq!(counted(), [0; 0], "nothing was heard");
     rig.player.next();
     rig.until_playing();
     rig.backend.0.until("the count", |shop| shop.counted == [1]);
+
+    // Going to other songs of it is not starting it.
     rig.player.next();
+    rig.until_playing();
+    play(Some(3), source());
     rig.until_playing();
     rig.reports::<1>(5);
     assert_eq!(counted(), [1]);
+
+    // Coming from elsewhere is, also with one of its songs, and so is playing
+    // all of it anew.
+    play(Some(1), album());
+    rig.until_playing();
+    play(Some(2), source());
+    rig.until_playing();
+    rig.backend
+        .0
+        .until("the second", |shop| shop.counted == [1, 1]);
+    play(None, source());
+    rig.player.next();
+    rig.until_playing();
+    rig.backend
+        .0
+        .until("the third", |shop| shop.counted == [1, 1, 1]);
+}
+
+#[test]
+fn one_search_is_not_the_other() {
+    for (origin, expected) in [
+        (Origin::Search, PlayEnd::Replaced),
+        (Origin::Local, PlayEnd::Replaced),
+        (Origin::Recent, PlayEnd::Skipped),
+    ] {
+        let rig = Rig::with_songs(1..=2);
+        for song in 1..=2 {
+            let source = Source { origin, ..album() };
+            let list = [SongId(song).into()];
+            rig.player.play(list, Some(0), source).unwrap();
+            rig.until_playing();
+        }
+        let [end, _] = rig.reports(3);
+        assert_eq!(end.event, ended(expected, Duration::ZERO), "{origin:?}");
+    }
+}
+
+#[test]
+fn the_last_reports_are_handed_over_before_leaving() {
+    for answers in [true, false] {
+        let rig = Rig::with_songs(1..=3);
+        rig.backend.change(|shop| shop.hold_reports = true);
+        rig.play(1..=3);
+        rig.until_playing();
+        rig.player.next();
+        rig.until_playing();
+        // The first one is on its way, two more wait behind it.
+        rig.reports::<1>(1);
+        let Rig {
+            player,
+            backend,
+            clock,
+            ..
+        } = rig;
+        let leaving = thread::spawn(move || drop(player));
+        clock.until_asleep(SECOND);
+        if answers {
+            backend.change(|shop| shop.hold_reports = false);
+            leaving.join().unwrap();
+            assert_eq!(backend.0.get().reports.len(), 3);
+        } else {
+            // Nobody waits forever.
+            clock.pass(SECOND);
+            leaving.join().unwrap();
+            assert_eq!(backend.0.get().reports.len(), 1);
+        }
+    }
 }
 
 #[test]
