@@ -44,6 +44,9 @@ pub struct Entry {
     /// Stands under the title: a line of its words, and which bytes of that
     /// were looked for.
     pub line: Option<(SharedString, Vec<Range<usize>>)>,
+    /// How many places it climbed on a chart. Those that are new climbed more
+    /// than any other.
+    pub climbed: Option<i32>,
 }
 
 /// What a list of files says besides the song.
@@ -68,6 +71,7 @@ impl Entry {
             group: 0,
             device: None,
             line: None,
+            climbed: None,
         }
     }
 
@@ -305,7 +309,13 @@ impl Question {
             TrackColumn::Format => {
                 sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.rank));
             }
+            TrackColumn::Move => {
+                sort_by_key(view, from_end, |it| {
+                    Some(std::cmp::Reverse(given(it).climbed?))
+                });
+            }
             TrackColumn::Index
+            | TrackColumn::Reason
             | TrackColumn::Cover
             | TrackColumn::Like
             | TrackColumn::Guests
@@ -365,6 +375,12 @@ fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) ->
     });
     view.clear();
     view.extend(keyed.into_iter().map(|(_, entry)| entry));
+}
+
+/// Puts anything in the order of its name.
+pub fn sort_by_name<T>(items: &mut [T], name: impl Fn(&T) -> &str) {
+    let names = Names::new();
+    items.sort_by_cached_key(|item| names.key(name(item)));
 }
 
 /// Names in the order a Chinese dictionary has them: Chinese by pinyin before

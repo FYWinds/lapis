@@ -41,6 +41,8 @@ struct Introduction {
 
 struct Owner {
     name: SharedString,
+    /// Whether a letter stands in for a missing picture.
+    has_letter: bool,
     avatar: Option<gpui::ImageSource>,
     open: Option<ClickHandler>,
 }
@@ -186,9 +188,18 @@ impl PageHeader {
     ) -> Self {
         self.owner = Some(Owner {
             name: name.into(),
+            has_letter: true,
             avatar,
             open: Some(Box::new(open)),
         });
+        self
+    }
+
+    /// Nothing stands in for a picture of the owner that is not there.
+    pub fn without_letter(mut self) -> Self {
+        if let Some(owner) = &mut self.owner {
+            owner.has_letter = false;
+        }
         self
     }
 
@@ -248,7 +259,7 @@ impl PageHeader {
                     .child(line(20., bar(120.)))
                     .child(line(18., Skeleton::new().w(relative(0.56))).max_w(px(INTRODUCTION)))
                     .child(line(17., bar(170.)))
-                    .child(actions().child(button()).child(button())),
+                    .child(actions(window, cx).child(button()).child(button())),
             )
     }
 }
@@ -275,13 +286,13 @@ fn column() -> gpui::Div {
         .line_height(relative(LINE))
 }
 
-fn actions() -> gpui::Div {
-    div()
-        .pt(px(8.))
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.))
+fn actions(window: &Window, cx: &App) -> gpui::Div {
+    let row = div().pt(px(8.)).flex().items_center();
+    if is_narrow(window, cx) {
+        row.gap(px(4.))
+    } else {
+        row.flex_wrap().gap(px(8.))
+    }
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -464,8 +475,8 @@ impl RenderOnce for PageHeader {
                 .children(self.owner.map(|owner| {
                     let avatar = Avatar::new(px(20.)).name(owner.name.clone());
                     let avatar = match owner.avatar {
-                        Some(image) => avatar.image(image),
-                        None => avatar,
+                        Some(image) => Some(avatar.image(image)),
+                        None => owner.has_letter.then_some(avatar),
                     };
                     div()
                         .id("owner")
@@ -481,7 +492,7 @@ impl RenderOnce for PageHeader {
                                 .hover(move |style| style.text_color(text))
                                 .on_click(open)
                         })
-                        .child(avatar)
+                        .children(avatar)
                         .child(div().min_w_0().truncate().child(owner.name))
                 }))
                 .children(self.others.map(|others| {
@@ -525,7 +536,7 @@ impl RenderOnce for PageHeader {
             .children(introduction)
             .children(facts)
             .children(badges)
-            .child(actions().children(self.actions));
+            .child(actions(window, cx).children(self.actions));
         let header = frame
             .id(self.id)
             .when(open, |header| header.items_start())

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Pixels, Window};
 use lapis_files::Item;
@@ -151,13 +152,29 @@ pub fn download(episodes: &[Arc<Episode>], cx: &mut App) {
 }
 
 /// Says that episodes were heard to their end, or not at all, and offers to
-/// take it back. `who` stands before that.
-pub fn mark(episodes: &[Arc<Episode>], who: &str, finished: bool, cx: &mut App) {
+/// take it back.
+pub fn mark(episodes: &[Arc<Episode>], finished: bool, cx: &mut App) {
+    mark_as(episodes, finished, true, cx);
+}
+
+/// The same with one that stands on its own, so that nobody has to be told
+/// which one it was.
+pub fn finish(episode: &Arc<Episode>, cx: &mut App) {
+    mark_as(std::slice::from_ref(episode), true, false, cx);
+}
+
+fn mark_as(episodes: &[Arc<Episode>], finished: bool, named: bool, cx: &mut App) {
     let listened = services(cx).listened.clone();
     let before = listened.update(cx, |listened, cx| listened.set(episodes, finished, cx));
-    if before.is_empty() {
-        return;
-    }
+    let who = match &*before {
+        [] => return,
+        [(id, _)] => {
+            let one = episodes.iter().find(|episode| episode.id == *id);
+            let number = one.filter(|_| named).and_then(|episode| episode.number);
+            number.map_or_else(String::new, |number| format!("第 {number} 期"))
+        }
+        many => format!("{} 期", many.len()),
+    };
     let done = if finished {
         "标成听完了"
     } else {
@@ -177,15 +194,6 @@ pub fn mark(episodes: &[Arc<Episode>], who: &str, finished: bool, cx: &mut App) 
     );
 }
 
-fn who(episodes: &[Arc<Episode>]) -> String {
-    match episodes {
-        [one] => one
-            .number
-            .map_or_else(String::new, |number| format!("第 {number} 期")),
-        many => format!("{} 期", many.len()),
-    }
-}
-
 /// Changes how far episodes were heard: to nothing if all of them were heard
 /// to the end, else to that.
 pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
@@ -201,7 +209,7 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         MenuItem::new("标成听完").icon(IconName::Check)
     };
     item.disabled(others.is_empty())
-        .on_select(move |_, cx| mark(&others, &who(&others), !all, cx))
+        .on_select(move |_, cx| mark(&others, !all, cx))
 }
 
 /// Of one episode or of several. `start` plays them.
@@ -283,6 +291,26 @@ impl Group {
 
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
+    }
+
+    /// From a moment of one of them on, whatever plays now.
+    pub fn play_from(&self, at: usize, moment: Duration, cx: &mut App) {
+        let episode = &self.episodes[at];
+        let track = Track::Episode(episode.id);
+        let is_current = is_playing(episode.id, cx).is_some();
+        if !is_current && stops(episode, cx) {
+            return;
+        }
+        let services = services(cx);
+        let player = services.engine.player();
+        if is_current {
+            player.seek(moment);
+            return player.resume();
+        }
+        player.set_start(track, Some(moment));
+        let playback = services.playback.clone();
+        playback.update(cx, |playback, _| playback.place(track));
+        self.play(at, cx);
     }
 
     /// One of them, with its podcast, its day and its length under the title.

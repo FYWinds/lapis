@@ -8,14 +8,16 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px, white,
 };
 use gpui_base::Easing;
-use lapis_model::{Lyrics, Track};
+use lapis_model::Track;
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, Glass, Icon,
-    IconName, Links, Message, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta,
-    motion,
+    IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, component_meta, motion,
 };
 
+use crate::comments::{self, Comments, CommentsPane};
+use crate::episode_view::{self, EpisodeView};
+use crate::lyrics::{self, CurrentLyrics, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
 use crate::pages::files;
 use crate::playback::{Playback, Turned};
@@ -43,15 +45,6 @@ pub enum Tab {
     Comments,
 }
 
-/// What the service has to sing along with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Words {
-    Unknown,
-    Missing,
-    Instrumental,
-    Written,
-}
-
 pub struct SidePanel {
     playback: Entity<Playback>,
     queue: Entity<QueuePane>,
@@ -63,16 +56,21 @@ pub struct SidePanel {
     left: Option<(Tab, Instant)>,
     /// As the user made it.
     width: Option<Pixels>,
-    /// The width is being changed by hand and is to follow at once.
-    words: Words,
+    lyrics: Entity<CurrentLyrics>,
+    verses: Entity<LyricsView>,
+    island: Entity<Island>,
+    /// What is there instead while an episode plays.
+    about_episode: Entity<EpisodeView>,
+    /// Made when it is first looked at.
+    written: Option<Entity<CommentsPane>>,
     comments: Option<u64>,
-    /// The track these two are about.
+    /// The track that is about.
     about: Option<Track>,
     palette: Palette,
     /// How high the head is, for the colours behind it.
     head: Pixels,
     asking: Task<()>,
-    _watching: [Subscription; 3],
+    _watching: [Subscription; 5],
 }
 
 struct Shown(WeakEntity<SidePanel>);
@@ -88,12 +86,14 @@ pub fn show_queue(cx: &mut App) {
 
 impl SidePanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let (playback, library, artwork) = {
+        let (playback, lyrics, library, artwork, thumbs) = {
             let services = services(cx);
             (
                 services.playback.clone(),
+                services.lyrics.clone(),
                 services.library.clone(),
                 services.artwork.clone(),
+                services.thumbs.clone(),
             )
         };
         let mut this = Self {
@@ -102,7 +102,11 @@ impl SidePanel {
             tab: Tab::Queue,
             left: None,
             width: None,
-            words: Words::Unknown,
+            verses: cx.new(|cx| LyricsView::new(Metrics::PANEL, cx)),
+            island: cx.new(|cx| Island::new(true, cx)),
+            about_episode: cx
+                .new(|cx| EpisodeView::new(episode_view::Surface::Panel, Metrics::PANEL, cx)),
+            written: None,
             comments: None,
             about: None,
             palette: Palette::NEUTRAL,
@@ -114,9 +118,12 @@ impl SidePanel {
                     cx.notify();
                 }),
                 cx.observe(&library, |_, _, cx| cx.notify()),
+                cx.observe(&lyrics, |_, _, cx| cx.notify()),
                 cx.observe(&artwork, |_, _, cx| cx.notify()),
+                cx.observe(&thumbs, |_, _, cx| cx.notify()),
             ],
             playback,
+            lyrics,
         };
         // The state changes without a turn as well: loading, a failure.
         cx.observe(&this.playback, |this, playback, cx| {
@@ -136,31 +143,31 @@ impl SidePanel {
     }
 
     /// The tab on screen.
-    pub fn tab(&self) -> Tab {
-        match (self.tab, self.words) {
-            (Tab::Lyrics, Words::Missing | Words::Instrumental) => Tab::Queue,
-            (tab, _) => tab,
+    pub fn tab(&self, cx: &App) -> Tab {
+        match self.tab {
+            Tab::Lyrics if self.lyrics.read(cx).lack().is_some() => Tab::Queue,
+            tab => tab,
         }
     }
 
     /// Whether the queue is what is seen.
-    pub fn shows_queue(&self) -> bool {
-        self.open && self.tab() == Tab::Queue
+    pub fn shows_queue(&self, cx: &App) -> bool {
+        self.open && self.tab(cx) == Tab::Queue
     }
 
     /// Opens at the queue, goes there from another tab, or closes.
     fn open_queue(&mut self, cx: &mut Context<Self>) {
-        if !self.shows_queue() {
+        if !self.shows_queue(cx) {
             self.toggle_queue(cx);
         }
     }
 
     pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        if self.shows_queue() {
+        if self.shows_queue(cx) {
             self.open = false;
         } else if self.playback.read(cx).track().is_some() {
             if self.open {
-                self.go_to(Tab::Queue);
+                self.go_to(Tab::Queue, cx);
             }
             self.tab = Tab::Queue;
             self.open = true;
@@ -168,10 +175,10 @@ impl SidePanel {
         cx.notify();
     }
 
-    fn go_to(&mut self, tab: Tab) {
-        let before = self.tab();
+    fn go_to(&mut self, tab: Tab, cx: &App) {
+        let before = self.tab(cx);
         self.tab = tab;
-        if self.tab() != before {
+        if self.tab(cx) != before {
             self.left = Some((before, Instant::now()));
         }
     }
@@ -193,7 +200,6 @@ impl SidePanel {
             return;
         }
         self.about = track;
-        self.words = Words::Unknown;
         self.comments = None;
         let Some(track) = track else {
             return;
@@ -208,23 +214,7 @@ impl SidePanel {
             Track::Episode(_) => Some(backend.reactions(track)),
             _ => song.map(|id| backend.reactions(Track::Song(id))),
         };
-        let lyrics = song.map(|id| backend.lyrics(id));
-        if lyrics.is_none() && !matches!(track, Track::Episode(_)) {
-            self.words = Words::Missing;
-        }
         self.asking = cx.spawn(async move |this, cx| {
-            if let Some(lyrics) = lyrics
-                && let Ok(lyrics) = lyrics.await
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.words = match lyrics {
-                        Lyrics::Missing => Words::Missing,
-                        Lyrics::Instrumental => Words::Instrumental,
-                        Lyrics::Written(_) => Words::Written,
-                    };
-                    cx.notify();
-                });
-            }
             if let Some(reactions) = reactions
                 && let Ok(reactions) = reactions.await
             {
@@ -392,7 +382,8 @@ impl SidePanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let short = height < 540.;
-        let bare = matches!(self.words, Words::Missing | Words::Instrumental);
+        let lack = self.lyrics.read(cx).lack();
+        let bare = lack.is_some();
         let side = if bare {
             (height - 430.)
                 .clamp(132., 300_f32.min(width - 96.))
@@ -407,11 +398,14 @@ impl SidePanel {
         let side = gpui_base::spring("panel-cover-side", px(side), motion::smooth(), window, cx);
         let cover = self.cover(now, side, window, cx);
         let mark = (!now.is_episode()).then(|| now.quality_mark(None, cx));
-        let like = now
-            .like_button("panel-like", cx)
-            .map(|like| like.size(px(28.)));
+        let like = (now.like_button("panel-like", cx))
+            .map(|like| like.size(px(28.)).into_any_element())
+            .or_else(|| {
+                let thumb = now.thumb_button("panel-thumb", cx)?;
+                Some(thumb.size(px(28.)).into_any_element())
+            });
         let trouble = now::trouble(cx);
-        let count = now::comments(self.comments);
+        let count = now::comments(self.comment_count(cx));
         let comments = {
             let theme = cx.theme();
             let (hover, clear) = (theme.hover, theme.text);
@@ -428,7 +422,7 @@ impl SidePanel {
                 .text_color(theme.text_on_glass)
                 .hover(move |style| style.bg(hover).text_color(clear))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.go_to(Tab::Comments);
+                    this.go_to(Tab::Comments, cx);
                     cx.notify();
                 }))
                 .child(Icon::new(IconName::MessageCircle).size(px(15.)))
@@ -510,19 +504,11 @@ impl SidePanel {
                     .child(comments)
                     .child(more),
             );
-        let status = bare.then(|| {
+        let status = lack.map(|lack| {
             div()
                 .mt(px(14.))
                 .mx(px(20.))
-                .flex()
-                .justify_center()
-                .text_size(theme.text_small)
-                .text_color(theme.text_secondary)
-                .child(if self.words == Words::Instrumental {
-                    "纯音乐"
-                } else {
-                    "暂无歌词"
-                })
+                .child(lyrics::lack_row(lack, cx))
         });
         div()
             .child(self.header(short, cx))
@@ -540,7 +526,7 @@ impl SidePanel {
     }
 
     fn tabs(&self, now: &Now, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let bare = matches!(self.words, Words::Missing | Words::Instrumental);
+        let bare = self.lyrics.read(cx).lack().is_some();
         let queued = match self.queue.read(cx).count() {
             0 => SharedString::default(),
             count => count.to_string().into(),
@@ -549,12 +535,12 @@ impl SidePanel {
         let mut tabs = vec![
             (Tab::Lyrics, words, SharedString::default()),
             (Tab::Queue, "播放队列", queued),
-            (Tab::Comments, "评论", now::comments(self.comments)),
+            (Tab::Comments, "评论", now::comments(self.comment_count(cx))),
         ];
         if bare {
             tabs.remove(0);
         }
-        let shown = self.tab();
+        let shown = self.tab(cx);
         let selected = tabs.iter().position(|(tab, ..)| *tab == shown);
         let order: Vec<Tab> = tabs.iter().map(|(tab, ..)| *tab).collect();
         let this = cx.entity().downgrade();
@@ -564,22 +550,63 @@ impl SidePanel {
             selected.unwrap_or(0),
             move |index, _, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    this.go_to(order[index]);
+                    this.go_to(order[index], cx);
                     cx.notify();
                 });
             },
         )
     }
 
-    fn pane(&self, tab: Tab) -> AnyElement {
+    /// What people write about what plays. What one writes here is there on the
+    /// full page as well.
+    pub fn comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Comments> {
+        let pane = self.written(window, cx);
+        pane.read(cx).comments().clone()
+    }
+
+    /// The list knows best, as the user may have added to it.
+    fn comment_count(&self, cx: &App) -> Option<u64> {
+        let listed = self
+            .written
+            .as_ref()
+            .and_then(|pane| pane.read(cx).count(cx));
+        listed.or(self.comments)
+    }
+
+    fn written(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommentsPane> {
+        if let Some(pane) = &self.written {
+            return pane.clone();
+        }
+        let comments = cx.new(|cx| Comments::empty(window, cx));
+        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
+        let pane = cx.new(|cx| CommentsPane::new(comments, comments::Surface::Panel, cx));
+        self.written.insert(pane).clone()
+    }
+
+    fn pane(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match tab {
             Tab::Queue => self.queue.clone().into_any_element(),
-            Tab::Lyrics => Message::new(IconName::MicVocal, "歌词")
-                .text("这一页还没做")
+            Tab::Lyrics if matches!(self.playback.read(cx).track(), Some(Track::Episode(_))) => {
+                self.about_episode.clone().into_any_element()
+            }
+            Tab::Lyrics => div()
+                .relative()
+                .size_full()
+                .child(self.verses.clone())
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(12.))
+                        .bottom(px(12.))
+                        .child(self.island.clone()),
+                )
                 .into_any_element(),
-            Tab::Comments => Message::new(IconName::MessageCircle, "评论")
-                .text("这一页还没做")
-                .into_any_element(),
+            Tab::Comments => {
+                let width = self.width(window.viewport_size().width);
+                let pane = self.written(window, cx);
+                pane.update(cx, |pane, _| pane.set_width(width));
+                pane.into_any_element()
+            }
         }
     }
 }
@@ -594,6 +621,8 @@ fn now_route(source: &lapis_player::queue::Source, cx: &mut App) -> Option<Route
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),
+        Origin::Daily => Some(Route::Daily),
+        Origin::Roam => Some(Route::Roam),
         _ => None,
     }
 }
@@ -608,7 +637,7 @@ impl Render for SidePanel {
             self.palette = palette;
         }
         let playing = self.playback.read(cx).snapshot().state == lapis_model::PlayState::Playing;
-        let shown = self.tab();
+        let shown = self.tab(cx);
         let top = now.map(|now| {
             let head = self.head(&now, height, width.as_f32(), window, cx);
             let tabs = self.tabs(&now, cx);
@@ -656,8 +685,10 @@ impl Render for SidePanel {
                 .opacity(opacity)
                 .child(pane)
         };
-        let old = leaving.map(|(tab, gone)| page(self.pane(tab), 1. - gone, side(tab) * gone));
-        let new = page(self.pane(shown), entered.0, side(shown) * (1. - entered.1));
+        let old = leaving
+            .map(|(tab, gone)| page(self.pane(tab, window, cx), 1. - gone, side(tab) * gone));
+        let new = self.pane(shown, window, cx);
+        let new = page(new, entered.0, side(shown) * (1. - entered.1));
 
         let covers = Self::covers(window.viewport_size().width);
         let theme = cx.theme();

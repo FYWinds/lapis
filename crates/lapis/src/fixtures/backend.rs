@@ -34,6 +34,7 @@ use super::{
     session::{Ends, Look, Phone},
     sound,
     talk::Talk,
+    verses::Verses,
     world::World,
 };
 
@@ -79,7 +80,7 @@ pub enum Scene {
     NoPodcasts,
     /// Artists, podcasts and playlists have something new.
     News,
-    /// Some sections of the home page fail.
+    /// Some sections of a page fail that has several.
     HalfHome,
     /// And some the service does not have.
     ThinHome,
@@ -112,7 +113,7 @@ impl Scene {
         (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
         (Self::NoPodcasts, "no-podcasts", "没订阅播客"),
         (Self::News, "news", "有更新"),
-        (Self::HalfHome, "half-home", "首页一部分取不到"),
+        (Self::HalfHome, "half-home", "页面一部分取不到"),
         (Self::ThinHome, "thin-home", "首页少给了几样"),
     ];
 
@@ -177,6 +178,7 @@ struct State {
     world: World,
     traffic: Traffic,
     drive: Drive,
+    verses: Verses,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -195,6 +197,13 @@ pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as i64)
+}
+
+fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
+    match verses.lyrics(song) {
+        Some(lyrics) => after(400, || lyrics.map_err(failed)),
+        None => Box::pin(future::pending()),
+    }
 }
 
 /// Answers after so many milliseconds.
@@ -246,6 +255,17 @@ impl FakeBackend {
     #[cfg(feature = "devtools")]
     pub fn set_membership(&self, membership: Membership) {
         self.state().membership = Some(membership);
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn verses(&self) -> Verses {
+        self.state().verses
+    }
+
+    /// What the songs are given to be sung from now on.
+    #[cfg(feature = "devtools")]
+    pub fn set_verses(&self, verses: Verses) {
+        self.state().verses = verses;
     }
 
     #[cfg(feature = "devtools")]
@@ -375,6 +395,14 @@ impl FakeBackend {
             Some(kind) if !(is_public && kind == ErrorKind::SignedOut) => Err(failed(kind)),
             _ => make(&world, scene == Scene::Empty).ok_or_else(|| failed(ErrorKind::NotFound)),
         })
+    }
+
+    /// A section of a page that is there without it.
+    fn part<T: Send + 'static>(&self, make: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+        if self.scene() == Scene::HalfHome {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
+        self.show(true, |_, _| Some(make()))
     }
 
     /// A list of the account's own, which can be empty.
@@ -723,7 +751,7 @@ impl Catalog for FakeBackend {
     }
 
     fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
-        after(200, move || Ok(catalogue::lyrics(song)))
+        verses(self.state().verses, song)
     }
 
     fn album(&self, id: AlbumId) -> Answer<Album> {
@@ -741,9 +769,7 @@ impl Catalog for FakeBackend {
     }
 
     fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
-        self.show(true, move |_, _| {
-            Some(albums::artist_albums(id, from.as_ref()))
-        })
+        self.part(move || albums::artist_albums(id, from.as_ref()))
     }
 
     fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
@@ -792,7 +818,7 @@ impl Discovery for FakeBackend {
     }
 
     fn similar_artists(&self, id: ArtistId) -> Answer<Vec<ArtistSummary>> {
-        self.show(true, move |_, _| Some(albums::similar_artists(id)))
+        self.part(move || albums::similar_artists(id))
     }
 
     fn daily_dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
@@ -1239,7 +1265,7 @@ impl Cloud for FakeBackend {
         })
     }
 
-    fn cloud_lyrics(&self, _: SongId) -> Answer<Lyrics> {
-        after(200, || Ok(Lyrics::Missing))
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        verses(self.state().verses, song)
     }
 }

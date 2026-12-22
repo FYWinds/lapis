@@ -1,8 +1,16 @@
+mod album;
+mod artist;
+mod charts;
+mod common;
+mod daily;
 pub mod files;
 #[cfg(feature = "devtools")]
 mod gallery;
+mod home;
 mod liked;
+mod pieces;
 mod playlist;
+mod podcasts;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -27,6 +35,18 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
             OpenPage::new(route, page, cx)
         }
+        Route::Home => {
+            let page = cx.new(home::HomePage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::Daily => {
+            let page = cx.new(daily::DailyPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::Charts => {
+            let page = cx.new(charts::ChartsPage::new);
+            OpenPage::new(route, page, cx)
+        }
         Route::Playlist(id) => {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, window, cx));
             OpenPage::new(route, page, cx)
@@ -46,6 +66,40 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Cloud => {
             let page = cx.new(|cx| files::CloudPage::new(window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Podcasts => {
+            let page = cx.new(podcasts::FrontPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastUpdates => {
+            let page = cx.new(podcasts::UpdatesPage::new);
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastCategory(number) => {
+            let page = cx.new(|cx| podcasts::CategoryPage::new(number, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::PodcastChart | Route::EpisodeChart => {
+            let episodes = route == Route::EpisodeChart;
+            let page = cx.new(|cx| podcasts::ChartPage::new(episodes, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Podcast(id) | Route::FreeEpisodes(id) => {
+            let free = matches!(route, Route::FreeEpisodes(_));
+            let page = cx.new(|cx| podcasts::PodcastPage::new(id, free, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Episode(id) => {
+            let page = cx.new(|cx| podcasts::EpisodePage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Album(id) => {
+            let page = cx.new(|cx| album::AlbumPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Artist(id) => {
+            let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]
@@ -91,10 +145,12 @@ fn failure(error: &Error, retry: impl Fn(&mut Window, &mut App) + 'static) -> Me
                 .on_click(|_, _, cx| login::open(cx)),
         ),
         ErrorKind::Denied | ErrorKind::NotFound => message,
-        _ => message.action(
-            Button::new("retry", "重试")
-                .icon(IconName::RotateCw)
-                .on_click(move |_, window, cx| retry(window, cx)),
-        ),
+        _ => message.action(self::retry(retry)),
     }
+}
+
+fn retry(again: impl Fn(&mut Window, &mut App) + 'static) -> Button {
+    Button::new("retry", "重试")
+        .icon(IconName::RotateCw)
+        .on_click(move |_, window, cx| again(window, cx))
 }

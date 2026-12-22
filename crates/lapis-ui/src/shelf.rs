@@ -9,6 +9,7 @@ use gpui::{
     ScrollHandle, Window, div, mask_stop, point, prelude::*, px, relative, with_effect,
 };
 
+use crate::floating;
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, Icon, IconName, component_meta, metrics,
     motion, page_width,
@@ -184,7 +185,10 @@ impl RenderOnce for Shelf {
             .track_scroll(&place.scroll)
             .on_scroll({
                 let place = place.clone();
-                move |_, _, _| place.leaf.set(None)
+                move |_, window, cx| {
+                    place.leaf.set(None);
+                    floating::scrolled(window, cx);
+                }
             })
             .child(
                 div()

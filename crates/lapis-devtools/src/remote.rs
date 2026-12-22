@@ -27,6 +27,7 @@
 //! leave                    or taken away again
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
+//! open PAGE                as it is saved, such as `playlist/2`
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
@@ -321,6 +322,14 @@ async fn run(
                 Some(())
             })
             .ok_or("no such choice")?;
+        }
+        "open" => {
+            let page = words.next().ok_or("no page")?;
+            let open = cx.update(|cx| {
+                let open = cx.global::<DevTools>().open?;
+                open(page, cx).then_some(())
+            });
+            open.ok_or("no such page")?;
         }
         "quit" => cx.update(|cx| cx.quit()),
         "exercise" => cx.update(crate::frame_log::exercise),

@@ -11,7 +11,7 @@ use lapis_model::{ArtistId, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
 use lapis_ui::{ActiveTheme, IconName, Menu, MenuItem, TrackRow, motion};
 
-use super::{Drawn, FADE, SongList, Start};
+use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions;
@@ -53,6 +53,9 @@ pub(super) fn draw(
     let at_cursor = this.cursor.map_or(at == 0, |cursor| cursor == entry);
     let focused = at_cursor && this.focus.is_focused(window) && window.last_input_was_keyboard();
     let popped = (this.popped).and_then(|(popped, when)| (popped == entry).then_some(when));
+    let exchange = (this.exchange.as_ref())
+        .filter(|exchange| exchange.entry == entry)
+        .map(|exchange| (exchange.since, exchange.is_new));
     let gone = (this.leaving.as_ref())
         .filter(|leaving| leaving.entries.contains(&entry))
         .map(|leaving| leaving.since);
@@ -113,6 +116,13 @@ pub(super) fn draw(
     if let Some(file) = given.file {
         row = row.file(size(file.size), file.format);
     }
+    if let Some((since, is_new)) = exchange {
+        row = row.coming(if is_new {
+            motion::since(since, TAKE_PLACE, motion::EMPHASIZED_OUT, window, cx)
+        } else {
+            1. - motion::since(since, GIVE_WAY, gpui_base::Easing::Linear, window, cx)
+        });
+    }
     if let Some(since) = gone {
         let part = motion::since(since, FADE, gpui_base::Easing::Linear, window, cx);
         row = row.leaving(part);
@@ -168,8 +178,10 @@ fn of_song(
         row = row.greyed(true).blocked(words::blocked(why));
     }
 
-    let services = services(cx);
-    let playback = services.playback.read(cx);
+    if let Some(dress) = list.read(cx).spec.dress.clone() {
+        row = dress(row, track, cx);
+    }
+    let playback = services(cx).playback.read(cx);
     if playback.track() == Some(track) {
         row = row.playing(playback.is_playing());
     }
@@ -247,7 +259,7 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     let picks = this.picks(cx);
     let source = this.spec.source.clone();
     let taking_out = this.spec.taking_out.clone();
-    let kind = this.spec.kind.clone();
+    let (kind, also) = (this.spec.kind.clone(), this.spec.also.clone());
     let one = this.picked.len() == 1;
     let menu = if picks.is_empty() {
         Menu::new()
@@ -270,6 +282,11 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
             None => song_actions::menu(picks, source, play, cx),
         }
         .separator()
+    };
+    let also = also.and_then(|also| also(&list.read(cx).picks(cx), cx));
+    let menu = match also {
+        Some(also) => menu.item(also).separator(),
+        None => menu,
     };
     let menu = match taking_out {
         Some(taking_out) => {

@@ -128,8 +128,14 @@ impl Calendar {
             _ if day.year() == self.day(self.now).year() => {
                 format!("{} 月 {} 日", day.month(), day.day())
             }
-            _ => format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day()),
+            _ => self.day_in_words(at),
         }
+    }
+
+    /// `2026 年 12 月 21 日`.
+    pub fn day_in_words(&self, at: i64) -> String {
+        let day = self.day(at);
+        format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day())
     }
 
     /// How many midnights ago something was.

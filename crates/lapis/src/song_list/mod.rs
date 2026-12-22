@@ -29,14 +29,15 @@ use lapis_model::{ArtistId, PlayMode, Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, Headings, IconName, ListGuide, Message, PageRoom, PageScroll, Picked,
-    Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
+    ActiveTheme, Button, Headings, IconName, ListGuide, MenuItem, Message, PageRoom, PageScroll,
+    Picked, Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
 };
 
 use self::drag::Drag;
+pub use self::keys::is_elsewhere;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Group, Headed, Sorting, count_found};
+pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -76,6 +77,8 @@ type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
 type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
 type NearEnd = Rc<dyn Fn(&mut App)>;
+type Dress = Rc<dyn Fn(TrackRow, Track, &mut App) -> TrackRow>;
+type Also = Rc<dyn Fn(&[Pick], &mut App) -> Option<MenuItem>>;
 type Wording = fn(&Calendar, i64) -> String;
 
 /// What makes the list of one page different from those of others.
@@ -113,6 +116,10 @@ pub struct ListSpec {
     pub headings: Option<(Headed, DrawHeading)>,
     /// How the time of an entry is put.
     pub time: Wording,
+    /// What the rows say and offer besides, before what all rows offer.
+    pub dress: Option<Dress>,
+    /// One more thing in the menu of a row or of several.
+    pub also: Option<Also>,
     /// Takes over playing from a row, for a list that is only the beginning of
     /// a longer one.
     pub play_from: Option<PlayFrom>,
@@ -156,6 +163,8 @@ impl ListSpec {
             hosts: None,
             headings: None,
             time: Calendar::ago,
+            dress: None,
+            also: None,
             play_from: None,
             most_plays: None,
             near_end: None,
@@ -223,6 +232,19 @@ struct Slide {
     from: Vec<f32>,
 }
 
+/// The song of a row while another takes its place.
+struct Exchange {
+    entry: u32,
+    since: Instant,
+    /// The old one is gone.
+    is_new: bool,
+    _then: Task<()>,
+}
+
+/// How long the old one takes to go, and the new one to come.
+const GIVE_WAY: Duration = Duration::from_millis(120);
+const TAKE_PLACE: Duration = Duration::from_millis(360);
+
 struct Leaving {
     entries: HashSet<u32>,
     since: Instant,
@@ -246,6 +268,8 @@ pub struct SongList {
     scroll: PageScroll,
 
     known: Knowledge,
+    /// How many there will be, while the list itself is still coming.
+    awaited: Option<usize>,
     /// Asking for the songs that are not on screen.
     filling: Vec<Task<()>>,
     /// Songs came that may belong elsewhere.
@@ -265,6 +289,8 @@ pub struct SongList {
     cursor: Option<u32>,
     popped: Option<(u32, Instant)>,
     leaving: Option<Leaving>,
+    /// What is in one row gives way to something else, or just has.
+    exchange: Option<Exchange>,
     /// The rows there will be once those that go have faded.
     coming: Option<(Arc<[Entry]>, Task<()>)>,
     /// An entry that is to stay where it is on screen, and the row it was in.
@@ -321,6 +347,7 @@ impl SongList {
             spec,
             scroll,
             known: Knowledge::default(),
+            awaited: None,
             filling: Vec::new(),
             is_stale: false,
             arranging: None,
@@ -333,6 +360,7 @@ impl SongList {
             cursor: None,
             popped: None,
             leaving: None,
+            exchange: None,
             coming: None,
             held: None,
             slide: None,
@@ -460,6 +488,14 @@ impl SongList {
         self.arrange(sliding, false, cx);
     }
 
+    /// More of the list itself is to come, up to so many. `None` once it is all
+    /// there.
+    pub fn await_more(&mut self, awaited: Option<usize>, cx: &mut Context<Self>) {
+        self.awaited = awaited;
+        self.refresh_status();
+        cx.notify();
+    }
+
     // What is in it.
 
     /// Whether its rows are in another order than its own, or only some of
@@ -471,6 +507,11 @@ impl SongList {
     /// How many songs there are, found or not.
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// Whether these are what it was given, in that order.
+    pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
+        self.entries.iter().map(|entry| entry.track).eq(tracks)
     }
 
     /// Whether nothing is left to show, also no row on its way out.
@@ -615,6 +656,9 @@ impl SongList {
     fn refresh_status(&mut self) {
         let status = if !self.needs_songs() {
             None
+        } else if let Some(all) = self.awaited {
+            let known = self.order.len();
+            Some(Status::Fetching { known, all })
         } else if self.known.missing > 0 {
             let all = self.order.len();
             let known = all - self.known.missing - self.known.failed;
@@ -800,6 +844,37 @@ impl SongList {
         let this = cx.entity().downgrade();
         // The page looks into the list, which is being changed here.
         cx.defer(move |cx| run(this, gone, cx));
+    }
+
+    /// Puts something else into the row of a track. The row stays where it is.
+    pub fn exchange(&mut self, old: Track, new: Entry, cx: &mut Context<Self>) {
+        let Some(&entry) = self.at.get(&old) else {
+            return;
+        };
+        let then = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(motion::paced(GIVE_WAY))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut entries = this.entries.to_vec();
+                entries[entry as usize] = new;
+                this.entries = entries.into();
+                this.at = index(&this.entries);
+                if let Some(exchange) = &mut this.exchange {
+                    (exchange.is_new, exchange.since) = (true, Instant::now());
+                }
+                this.count(cx);
+                this.arrange(false, true, cx);
+                cx.notify();
+            });
+        });
+        self.exchange = Some(Exchange {
+            entry,
+            since: Instant::now(),
+            is_new: false,
+            _then: then,
+        });
+        cx.notify();
     }
 
     /// Rows that were taken out come back to where they were.
@@ -1164,7 +1239,8 @@ impl SongList {
     }
 
     fn nothing_found(&self) -> Message {
-        let is_looking = !self.words.is_empty() && self.known.missing > 0;
+        let is_partly = self.known.missing > 0 || self.awaited.is_some();
+        let is_looking = !self.words.is_empty() && is_partly;
         if is_looking {
             Message::new(IconName::Search, "还在找").text("有些歌的信息还没取到")
         } else {

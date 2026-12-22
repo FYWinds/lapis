@@ -13,10 +13,6 @@ use super::{
 };
 use crate::Reply;
 
-/// Less than this at the beginning is not listening yet.
-const BEGUN: Duration = Duration::from_secs(5);
-/// Less than this at the end is not worth coming back for.
-const REST: Duration = Duration::from_secs(15);
 /// Lists that are remembered.
 const LISTS: u32 = 50;
 
@@ -33,6 +29,11 @@ pub struct EpisodeProgress {
 }
 
 impl EpisodeProgress {
+    /// Less than this at the beginning is not listening yet.
+    pub const BEGUN: Duration = Duration::from_secs(5);
+    /// Less than this at the end is not worth coming back for.
+    pub const REST: Duration = Duration::from_secs(15);
+
     /// Where to go on: what was finished begins again.
     pub fn resume_at(&self) -> Duration {
         if self.finished {
@@ -94,10 +95,10 @@ impl Profile {
             podcast,
             position,
             duration,
-            finished: position + REST > duration,
+            finished: position + EpisodeProgress::REST > duration,
             at: self.now(),
         };
-        self.put_episodes((position >= BEGUN).then_some(progress))
+        self.put_episodes((position >= EpisodeProgress::BEGUN).then_some(progress))
     }
 
     /// Puts an episode back to how it was, after [`Self::finish_episode`] or

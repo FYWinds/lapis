@@ -377,6 +377,13 @@ fn settle(outcome: Outcome, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Builds the open menu again, for one that waits for what is to be in it.
+pub fn refresh_menu(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Host>() {
+        rebuild_menu(window, cx);
+    }
+}
+
 /// Makes the open menu anew, for what has changed since it opened.
 fn rebuild_menu(window: &mut Window, cx: &mut App) {
     let Some(Float {
@@ -903,6 +910,18 @@ pub(crate) fn hide_tip(window: &mut Window, cx: &mut App) {
             redraw(window, cx);
         }
         Some(TipState::Leaving(_)) | None => {}
+    }
+}
+
+/// What a tip was about has moved from under the pointer, or a moment later
+/// will have.
+pub(crate) fn scrolled(window: &mut Window, cx: &mut App) {
+    let has_tip = |host: &Host| {
+        let tip = host.tip.as_ref();
+        tip.is_some_and(|tip| !matches!(tip.state, TipState::Leaving(_)))
+    };
+    if cx.try_global::<Host>().is_some_and(has_tip) {
+        window.defer(cx, hide_tip);
     }
 }
 

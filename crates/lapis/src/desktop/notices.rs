@@ -29,7 +29,6 @@ pub const APP_ID: &str = if cfg!(feature = "devtools") {
 
 /// A song is announced without its cover rather than when it is half over.
 const COVER_TAKES: Duration = Duration::from_secs(3);
-const ICON: i32 = 64;
 
 type Like = Rc<dyn Fn(&mut App)>;
 
@@ -182,14 +181,11 @@ async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     if let Some(toasts) = cx.update(|cx| notices(cx)?.toasts.clone()) {
         return Some((toasts, folder));
     }
-    let (icon, events) = cx.update(|cx| {
-        let events = cx.global::<Desktop>().events.0.clone();
-        (super::mark(ICON, cx), events)
-    });
+    let events = cx.update(|cx| cx.global::<Desktop>().events.0.clone());
     let place = folder.clone();
     let made = cx
         .background_executor()
-        .spawn(async move { register(&place, &icon, events) });
+        .spawn(async move { register(&place, events) });
     let toasts = match made.await {
         Ok(toasts) => Arc::new(toasts),
         Err(error) => {
@@ -205,21 +201,11 @@ async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     Some((toasts, folder))
 }
 
-fn register(
-    folder: &Path,
-    icon: &[[u8; 4]],
-    events: Sender<Event>,
-) -> windows::core::Result<Toasts> {
+fn register(folder: &Path, events: Sender<Event>) -> windows::core::Result<Toasts> {
     std::fs::create_dir_all(folder)?;
     // The system only finds it by a path as it would write it itself.
     let path = std::path::absolute(folder.join("icon.png"))?;
-    let pixels = icon.iter().flat_map(|&[b, g, r, a]| [r, g, b, a]).collect();
-    // The system has an icon of its own for those without.
-    let written = image::RgbaImage::from_raw(ICON as u32, ICON as u32, pixels)
-        .is_some_and(|picture| picture.save(&path).is_ok());
-    if !written {
-        log::warn!("the notifications have no icon");
-    }
+    std::fs::write(&path, include_bytes!("../../assets/lapis.png"))?;
     Toasts::new(APP_ID, &path, events)
 }
 

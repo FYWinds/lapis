@@ -72,10 +72,39 @@ float4 shade(ShaderInput input) {
     )
 });
 
+static FIELD: LazyLock<CustomShader> = LazyLock::new(|| {
+    CustomShader::new(
+        r#"
+float field_noise(float2 p) {
+    p = frac(p * float2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return frac(p.x * p.y);
+}
+
+float3 field_light(float3 under, float2 uv, float2 center, float2 radius, float3 color) {
+    return lerp(under, color, saturate(1.0 - length((uv - center) / radius)));
+}
+
+// params[0]: the colour under the others, alpha is how strong all of it is;
+// params[1..3]: the lights.
+float4 shade(ShaderInput input) {
+    float2 uv = input.uv;
+    float3 color = params[0].rgb;
+    color = field_light(color, uv, float2(0.34, 0.00), float2(0.50, 0.56), params[3].rgb);
+    color = field_light(color, uv, float2(0.02, 1.00), float2(0.62, 0.74), params[2].rgb);
+    color = field_light(color, uv, float2(0.78, 0.26), float2(0.46, 0.74), params[1].rgb);
+    color += (field_noise(input.position) - 0.5) / 255.0;
+    return float4(color, params[0].a);
+}
+"#,
+    )
+});
+
 /// Compiles the shaders of this module before the first frame needs them.
 pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&WASH, cx);
     window.prepare_shader(&TINT, cx);
+    window.prepare_shader(&FIELD, cx);
 }
 
 fn uniforms(colors: &[[f32; 4]]) -> ShaderUniforms {
@@ -207,7 +236,54 @@ impl Turn {
     }
 }
 
-/// The colour of a page's cover from its top down, fading out. Laid under the
+/// How long the light under a whole page takes to come, and to go.
+const DAWN: Duration = Duration::from_millis(360);
+const DUSK: Duration = Duration::from_millis(300);
+
+/// The light under a whole page, and what is left of that under the last one.
+#[derive(Default)]
+struct Light {
+    page: Option<PageScroll>,
+    since: Option<Instant>,
+    /// As last seen.
+    shown: Option<([Rgb; 4], f32)>,
+    before: Option<([Rgb; 4], f32, Instant)>,
+}
+
+impl Light {
+    fn follow(
+        &mut self,
+        page: &PageScroll,
+        window: &mut Window,
+        cx: &App,
+    ) -> [Option<([Rgb; 4], f32)>; 2] {
+        let now = Instant::now();
+        let field = page.field();
+        if self.page.as_ref() != Some(page) || field.is_none() {
+            if let Some((colors, strength)) = self.shown.take() {
+                self.before = Some((colors, strength, now));
+            }
+            self.page = Some(page.clone());
+            self.since = None;
+        }
+        let before = self.before.and_then(|(colors, strength, since)| {
+            let gone = motion::since(since, DUSK, Easing::EaseOut, window, cx);
+            (gone < 1.).then_some((colors, strength * (1. - gone)))
+        });
+        if before.is_none() {
+            self.before = None;
+        }
+        self.shown = field.map(|(colors, strength)| {
+            let since = *self.since.get_or_insert(now);
+            let come = motion::since(since, DAWN, Easing::EaseOut, window, cx);
+            (colors, strength * come)
+        });
+        [before, self.shown]
+    }
+}
+
+/// The colour of a page's cover from its top down, fading out, or the light a
+/// page is in as a whole. Laid under the
 /// page across the whole window, also under the glass, and scrolled away with
 /// the page. There is one for all pages, so that the colour of the last one
 /// can fade into that of the next.
@@ -238,12 +314,32 @@ impl RenderOnce for PageTint {
             })
             .read(cx)
             .clone();
+        let light = window
+            .use_keyed_state("page-light", cx, |_, _| {
+                Rc::new(RefCell::new(Light::default()))
+            })
+            .read(cx)
+            .clone();
         let page = self.page;
         canvas(
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
                 // Not before painting: a cached page renders as late as in
                 // prepaint, and may scroll itself or change its colour then.
+                let lights = light.borrow_mut().follow(&page, window, cx);
+                for (colors, strength) in lights.into_iter().flatten() {
+                    if strength > 0. {
+                        let [under, bright, low, high] = colors;
+                        let uniforms = uniforms(&[
+                            with_alpha(under, strength),
+                            with_alpha(bright, 1.),
+                            with_alpha(low, 1.),
+                            with_alpha(high, 1.),
+                        ]);
+                        let all = Bounds::new(bounds.origin, window.viewport_size());
+                        window.paint_shader(all, Corners::default(), &FIELD, uniforms, cx);
+                    }
+                }
                 let laid = turn.borrow_mut().follow(&page, window, cx);
                 for (color, opacity, scrolled) in laid.into_iter().flatten() {
                     if opacity <= 0. || scrolled >= bounds.size.height {
