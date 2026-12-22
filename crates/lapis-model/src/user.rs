@@ -46,7 +46,8 @@ pub struct UserProfile {
     /// Pays for a membership.
     pub is_member: bool,
     pub level: u32,
-    pub joined_at: i64,
+    /// Missing for accounts of the service itself.
+    pub joined_at: Option<i64>,
     pub follow_count: u64,
     /// Songs played, ever.
     pub listened_count: u64,

@@ -107,6 +107,9 @@ pub struct Podcast {
     pub subscribed: bool,
     /// The account paid for it.
     pub bought: bool,
+    /// There will be no more episodes.
+    #[serde(default)]
+    pub finished: bool,
     pub comment_count: Option<u64>,
 }
 

@@ -2,7 +2,9 @@ use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, Answer, ArtistId, Cursor, FileId, LastRank, Lyrics, Page, PlaylistId, SongId, UserRef};
+use crate::{
+    AlbumId, Answer, ArtistId, Cursor, FileId, LastRank, Lyrics, Page, PlaylistId, SongId, UserRef,
+};
 
 /// What the service has, looked up by its number.
 pub trait Catalog: Send + Sync + 'static {

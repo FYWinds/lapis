@@ -109,7 +109,8 @@ pub struct Comment {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quote {
     pub author: UserRef,
-    pub text: Arc<str>,
+    /// Missing once that comment was deleted.
+    pub text: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
