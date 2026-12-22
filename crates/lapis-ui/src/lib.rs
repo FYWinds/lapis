@@ -47,6 +47,7 @@ mod play_button;
 mod player_bar;
 mod popover;
 mod progress_bar;
+mod progress_line;
 mod queue_row;
 mod rim;
 mod ring;
@@ -119,6 +120,7 @@ pub use player_bar::{
 };
 pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
+pub use progress_line::ProgressLine;
 pub use queue_row::{QueueEntry, QueueRow};
 pub use ring::ProgressRing;
 pub use room::PageRoom;
@@ -164,5 +166,6 @@ pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
     rim::prepare(window, cx);
     seek_bar::prepare(window, cx);
+    progress_line::prepare(window, cx);
     side_panel::prepare(window, cx);
 }

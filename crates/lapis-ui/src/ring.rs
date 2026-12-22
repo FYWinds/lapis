@@ -19,6 +19,8 @@ pub struct ProgressRing {
     id: ElementId,
     part: f32,
     size: Pixels,
+    thickness: f32,
+    quiet: bool,
     usage: ComponentUse,
 }
 
@@ -30,23 +32,36 @@ impl ProgressRing {
             id: id.into(),
             part: part.clamp(0., 1.),
             size,
+            thickness: THICKNESS,
+            quiet: false,
             usage: ComponentUse::new(&META),
         }
+    }
+
+    pub fn thickness(mut self, thickness: f32) -> Self {
+        self.thickness = thickness;
+        self
+    }
+
+    /// Without colour: it does not go on now.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
+        self
     }
 }
 
 /// An arc from the top, clockwise.
-fn arc(bounds: Bounds<Pixels>, part: f32, color: Hsla, window: &mut Window) {
+fn arc(bounds: Bounds<Pixels>, thickness: f32, part: f32, color: Hsla, window: &mut Window) {
     // Straight pieces this short look round.
     const STEPS: f32 = 48.;
     let middle = bounds.center();
-    let radius = bounds.size.width / 2. - px(THICKNESS / 2.);
+    let radius = bounds.size.width / 2. - px(thickness / 2.);
     let at = |turn: f32| {
         let (sin, cos) = (turn * TAU).sin_cos();
         point(middle.x + radius * sin, middle.y - radius * cos)
     };
     let options = StrokeOptions {
-        line_width: THICKNESS,
+        line_width: thickness,
         line_cap: LineCap::Round,
         ..StrokeOptions::default()
     };
@@ -71,13 +86,18 @@ impl RenderOnce for ProgressRing {
             cx,
         );
         let theme = cx.theme();
-        let (track, color) = (theme.ink(0.12), theme.accent);
+        let color = if self.quiet {
+            theme.text_secondary
+        } else {
+            theme.accent
+        };
+        let (track, thickness) = (theme.ink(0.12), self.thickness);
         let ring = canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                arc(bounds, 1., track, window);
+                arc(bounds, thickness, 1., track, window);
                 if part > 0. {
-                    arc(bounds, part, color, window);
+                    arc(bounds, thickness, part, color, window);
                 }
             },
         )

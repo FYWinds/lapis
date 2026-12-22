@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_base::{spring, transition};
 
-use crate::{Icon, IconName, motion, tipped};
+use crate::{ActiveTheme, Icon, IconName, motion, tipped};
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -18,6 +18,7 @@ pub struct PlayButton {
     size: f32,
     shown: bool,
     rises: bool,
+    is_plain: bool,
     playing: bool,
     on_play: ClickHandler,
 }
@@ -33,6 +34,7 @@ impl PlayButton {
             size,
             shown: true,
             rises: true,
+            is_plain: false,
             playing: false,
             on_play: Rc::new(on_play),
         }
@@ -47,6 +49,12 @@ impl PlayButton {
     /// Comes and goes where it is.
     pub fn still(mut self) -> Self {
         self.rises = false;
+        self
+    }
+
+    /// In the ink of the page, for where there is no picture under it.
+    pub fn plain(mut self) -> Self {
+        self.is_plain = true;
         self
     }
 
@@ -103,24 +111,32 @@ impl RenderOnce for PlayButton {
             pressed.clone(),
             pressed.clone(),
         );
+        let theme = cx.theme();
+        let (ground, ink, scale, side) = if self.is_plain {
+            let ground = theme.ink(if hovered { 0.18 } else { 0.1 });
+            (ground, theme.text, 1., size * scale.min(1.))
+        } else {
+            (white(), rgb(0x18181c).into(), scale, side)
+        };
+        let shadow = (!self.is_plain).then(|| BoxShadow {
+            color: black().opacity(0.35),
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(14.),
+            spread_radius: px(0.),
+            inset: false,
+        });
         let face = div()
             .size(px(side))
             .rounded_full()
-            .bg(white())
-            .shadow(vec![BoxShadow {
-                color: black().opacity(0.35),
-                offset: point(px(0.), px(4.)),
-                blur_radius: px(14.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .bg(ground)
+            .shadow(shadow.into_iter().collect())
             .flex()
             .items_center()
             .justify_center()
             .child(
                 Icon::new(icon)
                     .size(px((size * 0.45).round() * scale))
-                    .color(rgb(0x18181c).into()),
+                    .color(ink),
             );
         div()
             .id(button_id.clone())
