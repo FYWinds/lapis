@@ -11,6 +11,7 @@ mod playlists;
 mod session;
 mod sound;
 mod talk;
+mod trials;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
@@ -20,3 +21,5 @@ pub use pictures::load as load_picture;
 #[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
 pub use sound::Silence;
+#[cfg(feature = "devtools")]
+pub use trials::Way;

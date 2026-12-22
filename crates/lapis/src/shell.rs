@@ -288,8 +288,8 @@ impl Render for Shell {
             .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
             .on_action(|_: &Previous, _, cx| player(cx).previous())
             .on_action(|_: &Next, _, cx| player(cx).next())
-            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(5, cx))
-            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-5, cx))
+            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(keys::VOLUME_STEP, cx))
+            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-keys::VOLUME_STEP, cx))
             .on_action(cx.listener(|this, _: &Like, window, cx| {
                 this.now_bar.update(cx, |bar, cx| bar.like(window, cx));
             }))

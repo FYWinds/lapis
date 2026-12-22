@@ -31,10 +31,6 @@ pub enum Change {
     /// The account as the service has it now.
     Refreshed(Account),
     /// The service is to see a made-up device from now on, or this one again.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "comes with the page for the settings")
-    )]
     RandomDevice(bool),
 }
 
@@ -100,15 +96,16 @@ impl Engine {
                 }
             }
             Change::RandomDevice(random) => {
-                if let Some(api) = &self.api
-                    && let Err(error) = api.set_random_device(random).await
-                {
+                if let Err(error) = self.connection.set_random_device(random).await {
                     return Changed::Failed(error);
+                }
+                self.preferences()
+                    .update(|settings| settings.privacy.random_device = random);
+                if before.is_none() {
+                    return Changed::Nothing;
                 }
                 // The service signed the account out on the way.
                 self.leave(true).await;
-                self.preferences()
-                    .update(|settings| settings.privacy.random_device = random);
                 Changed::Account {
                     session_left: false,
                 }

@@ -269,3 +269,25 @@ fn another_device_means_nobody_is_signed_in() -> Outcome {
     assert!(engine.preferences().get().privacy.random_device);
     Ok(())
 }
+
+#[test]
+fn another_device_is_nothing_to_whoever_is_not_signed_in() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::SignedOut);
+    let engine = open(dir.path(), &backend)?;
+    let track = play(&engine)?;
+    let is_random = || engine.preferences().get().privacy.random_device;
+
+    backend.trials().set_keeps_device(true);
+    let failed = block_on(engine.change(Change::RandomDevice(true)));
+    assert!(matches!(failed, Changed::Failed(_)));
+    assert!(!is_random());
+
+    backend.trials().set_keeps_device(false);
+    let changed = block_on(engine.change(Change::RandomDevice(true)));
+    assert_eq!(changed, Changed::Nothing);
+    assert!(is_random());
+    assert_eq!(current(&engine), Some(track));
+    assert_eq!(engine.player().snapshot().state, PlayState::Playing);
+    Ok(())
+}

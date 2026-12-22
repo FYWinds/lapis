@@ -6,8 +6,8 @@ use windows::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     UI::WindowsAndMessaging::{
-        GetWindowRect, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
-        SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+        GetForegroundWindow, GetWindowRect, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
+        SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
     },
 };
 use windows::core::Result;
@@ -53,6 +53,16 @@ impl Handle {
                 _ = SetForegroundWindow(self.0);
             }
         }
+    }
+
+    /// Whether the user works with it.
+    pub fn is_in_front(self) -> bool {
+        unsafe { GetForegroundWindow() == self.0 }
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn is_shown(self) -> bool {
+        unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.0).as_bool() }
     }
 
     pub fn rect(self) -> RECT {

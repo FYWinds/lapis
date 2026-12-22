@@ -137,6 +137,11 @@ trait Shows: Sized + 'static {
 
     fn leave_inner_page(&mut self, _: &mut Context<Self>) {}
 
+    /// Every key is for it alone now, whatever that does otherwise.
+    fn takes_keys(&self) -> bool {
+        false
+    }
+
     /// Something waits in here. The colour of the mark, and what it means.
     fn news(&self, _: &App) -> Option<(gpui::Hsla, &'static str)> {
         None
@@ -151,6 +156,7 @@ trait AnySection {
     fn over(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement>;
     fn inner_page(&self, cx: &App) -> Option<&'static str>;
     fn leave_inner_page(&self, cx: &mut App);
+    fn takes_keys(&self, cx: &App) -> bool;
     fn news(&self, cx: &App) -> Option<(gpui::Hsla, &'static str)>;
 }
 
@@ -177,6 +183,10 @@ impl<T: Shows> AnySection for Entity<T> {
 
     fn leave_inner_page(&self, cx: &mut App) {
         self.update(cx, |this, cx| this.leave_inner_page(cx));
+    }
+
+    fn takes_keys(&self, cx: &App) -> bool {
+        self.read(cx).takes_keys()
     }
 
     fn news(&self, cx: &App) -> Option<(gpui::Hsla, &'static str)> {
@@ -210,6 +220,20 @@ pub fn close(cx: &mut App) {
     if let Some(layer) = layer(cx) {
         let _ = layer.update(cx, |this, cx| this.close(cx));
     }
+}
+
+/// Brings something in the section that is shown into view.
+pub fn reveal(item: &'static str, cx: &mut App) {
+    with_layer(cx, |this, _, cx| {
+        this.jump = Some(Jump {
+            item: item.into(),
+            since: Instant::now(),
+            is_lit: false,
+            is_there: Rc::default(),
+            _over: Task::ready(()),
+        });
+        cx.notify();
+    });
 }
 
 /// Whether what is changed now is changed in here.
@@ -260,6 +284,7 @@ fn with_layer(
 struct Jump {
     item: SharedString,
     since: Instant,
+    is_lit: bool,
     /// Whether it was brought into view already.
     is_there: Rc<Cell<bool>>,
     _over: Task<()>,
@@ -390,6 +415,7 @@ impl SettingsLayer {
         self.jump = item.map(|item| Jump {
             item,
             since: Instant::now(),
+            is_lit: true,
             is_there: Rc::default(),
             _over: cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(motion::paced(LIT)).await;
@@ -454,6 +480,9 @@ impl SettingsLayer {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.content(self.section)).is_some_and(|content| content.takes_keys(cx)) {
+            return;
+        }
         let key = &event.keystroke;
         if key.modifiers.control && key.key == "f" {
             cx.stop_propagation();
@@ -837,9 +866,9 @@ impl SettingsLayer {
                 .into_any_element()
         } else {
             div()
-                .min_h(px(50.))
+                .min_h(px(if item.is_low { 46. } else { 50. }))
                 .px(px(16.))
-                .py(px(8.))
+                .py(px(if item.is_low { 6. } else { 8. }))
                 .flex()
                 .items_center()
                 .gap(px(8.))
@@ -933,7 +962,9 @@ impl SettingsLayer {
     fn lit(&self, jump: &Jump, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // It stays for a good half of the time, then it goes faster and faster.
         const STAYS: f32 = 0.55;
-        let gone = if cx.reduce_motion() {
+        let gone = if !jump.is_lit {
+            1.
+        } else if cx.reduce_motion() {
             0.
         } else {
             motion::since(jump.since, LIT, Easing::Linear, window, cx)
