@@ -832,7 +832,7 @@ fn lyrics_of_the_user_stay_where_they_are() {
 
     // One that went another way does not keep the others in the bin.
     let lost = state.file_of(track(1)).unwrap();
-    paths::unrecycle(vec![lost.path.to_path_buf()]);
+    paths::unrecycle(vec![((), lost.path.to_path_buf())]);
     fs::remove_file(&lost.path).unwrap();
     let failed = block_on(home.downloads().restore(ids)).unwrap();
     assert_eq!((failed.len(), failed[0].0), (1, lost.id));
