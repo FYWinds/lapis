@@ -56,6 +56,7 @@ settings! {
     lyrics: Lyrics,
     desktop_lyrics: DesktopLyrics,
     mini_player: MiniPlayer,
+    playback: Playback,
     sound: Sound,
     crossfade: Crossfade,
     equalizer: Equalizer,
@@ -293,6 +294,23 @@ choice! {
         Cover = "cover",
         Lyrics = "lyrics",
         Queue = "queue",
+    }
+}
+
+group! {
+    Playback {
+        play_next: PlayNext = PlayNext::Next;
+    }
+}
+
+choice! {
+    /// Where a song goes that the user wants to hear next.
+    PlayNext {
+        /// Right after the current one, before those added earlier.
+        Next = "next",
+        /// Behind those added earlier. They are a line of their own: it is played
+        /// before the list goes on, and stays when another list is started.
+        Line = "line",
     }
 }
 
