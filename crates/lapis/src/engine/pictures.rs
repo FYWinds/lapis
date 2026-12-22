@@ -80,7 +80,16 @@ impl Pictures {
     /// The picture at an address, at least so many pixels wide if there is one
     /// as large.
     pub fn get(&self, address: &str, pixels: u32) -> Answer<Bytes> {
-        let address: Arc<str> = sized(address, pixels).into();
+        self.kept(sized(address, pixels).into())
+    }
+
+    /// The picture as it was uploaded, for one that is not shown as a square:
+    /// the smaller sizes are.
+    pub fn whole(&self, address: &str) -> Answer<Bytes> {
+        self.kept(address.into())
+    }
+
+    fn kept(&self, address: Arc<str>) -> Answer<Bytes> {
         let (fetch, shelf) = (self.fetch.clone(), self.shelf.clone());
         Box::pin(async move {
             let path = shelf.path(&address);

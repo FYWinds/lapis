@@ -106,6 +106,14 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     }
 }
 
+/// Gets the file of a picture that is not to be cut to a square.
+pub fn whole(artwork: &Artwork, cx: &App) -> Answer<Bytes> {
+    match artwork {
+        Artwork::Remote(address) => services(cx).engine.pictures().whole(address),
+        Artwork::None | Artwork::File(_) => file(artwork, u32::MAX, cx),
+    }
+}
+
 /// A picture for something that is not in the cache. It takes a while.
 pub fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
     Some(decode(file, pixels)?.picture)
