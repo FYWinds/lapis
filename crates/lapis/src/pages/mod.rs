@@ -37,7 +37,7 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
             OpenPage::new(route, page, cx)
         }
         Route::Episode(id) => {
-            let page = cx.new(|cx| podcasts::EpisodePage::new(id, cx));
+            let page = cx.new(|cx| podcasts::EpisodePage::new(id, window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

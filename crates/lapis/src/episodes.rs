@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Pixels, Window};
 use lapis_files::Item;
@@ -280,6 +281,26 @@ impl Group {
 
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
+    }
+
+    /// From a moment of one of them on, whatever plays now.
+    pub fn play_from(&self, at: usize, moment: Duration, cx: &mut App) {
+        let episode = &self.episodes[at];
+        let track = Track::Episode(episode.id);
+        let is_current = is_playing(episode.id, cx).is_some();
+        if !is_current && stops(episode, cx) {
+            return;
+        }
+        let services = services(cx);
+        let player = services.engine.player();
+        if is_current {
+            player.seek(moment);
+            return player.resume();
+        }
+        player.set_start(track, Some(moment));
+        let playback = services.playback.clone();
+        playback.update(cx, |playback, _| playback.place(track));
+        self.play(at, cx);
     }
 
     /// One of them, with its podcast, its day and its length under the title.

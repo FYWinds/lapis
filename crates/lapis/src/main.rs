@@ -11,6 +11,7 @@ mod controls;
 mod desktop;
 mod dialogs;
 mod engine;
+mod episode_view;
 mod episodes;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;

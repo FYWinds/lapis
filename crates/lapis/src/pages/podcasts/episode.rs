@@ -6,33 +6,36 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, IntoElement, Pixels, Render, Task, Window, canvas,
-    div, prelude::*, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, Task,
+    Window, canvas, div, prelude::*, px,
 };
 use lapis_model::{
     Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, ErrorKind, Load, Page as Piece, Phase,
-    Podcast, PodcastId, Result, Thread, Track, UserId,
+    Podcast, PodcastId, Result, Thread, UserId,
 };
 use lapis_store::{CacheKey, Cached};
 use lapis_ui::format::{Calendar, count, length};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt, DropdownMenu,
-    FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message, PageFrame, PageHeader,
-    PageScroll, Part, SeekLine, Skeleton, Tabs, component_meta, metrics, motion, page_width,
+    ActiveTheme, BarButton, Button, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt,
+    DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message, PageFrame,
+    PageHeader, PageScroll, Part, Popover, SeekLine, Skeleton, Tabs, component_meta, metrics,
+    motion, page_width,
 };
 
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
+use crate::controls::{Controls, sleep_menu, sleep_text};
 use crate::episodes::{self, Group};
-use crate::introduction::{Introduction, play_from};
+use crate::introduction::Introduction;
 use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::now_bar::{LEAP, leap};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::next_words;
 use crate::things::{self, Thing};
-use crate::{artwork, login, navigator, network};
+use crate::{artwork, login, navigator, network, now};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
@@ -76,11 +79,13 @@ pub struct EpisodePage {
     /// When it was folded or unfolded.
     folded: Option<Instant>,
     version: u64,
+    had_timer: bool,
+    controls: Entity<Controls>,
     scroll: PageScroll,
 }
 
 impl EpisodePage {
-    pub fn new(id: EpisodeId, cx: &mut Context<Self>) -> Self {
+    pub fn new(id: EpisodeId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let services = services(cx);
         let (playback, settings) = (services.playback.clone(), services.settings.clone());
         let (listened, thumbs) = (services.listened.clone(), services.thumbs.clone());
@@ -95,6 +100,8 @@ impl EpisodePage {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         listened.update(cx, |listened, cx| listened.want([id], cx));
         thumbs.update(cx, |thumbs, cx| thumbs.want(id, cx));
+        let controls = cx.new(|cx| Controls::new(window, cx));
+        cx.observe(&controls, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             id,
             episode: Load::default(),
@@ -111,6 +118,8 @@ impl EpisodePage {
             is_open: false,
             folded: None,
             version: 0,
+            had_timer: false,
+            controls,
             scroll: PageScroll::new(),
         };
         this.load(cx);
@@ -166,7 +175,10 @@ impl EpisodePage {
         let podcast = episode.podcast.id;
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want_rights(&episode, cx));
-        let introduction = Introduction::new(Arc::new(episode));
+        let mut introduction = Introduction::new(Arc::new(episode));
+        if let Some((group, at)) = self.around.clone() {
+            introduction.set_among(group, at);
+        }
         let chapters = introduction.chapters();
         self.parts = (chapters.iter())
             .map(|chapter| Part {
@@ -249,6 +261,9 @@ impl EpisodePage {
         };
         let source = episodes::source(episodes[at].podcast.id, &episodes[at].podcast.title);
         let group = Group::new(episodes.into_iter().map(Arc::new), source);
+        if let Some(introduction) = self.episode.value_mut() {
+            introduction.set_among(group.clone(), at);
+        }
         self.around = Some((group, at));
         cx.notify();
     }
@@ -261,44 +276,29 @@ impl EpisodePage {
 
     /// Draws again only where it can have changed something here.
     fn played(&mut self, cx: &mut Context<Self>) {
-        let listened = services(cx).listened.read(cx);
-        let version = listened.version();
-        if version != self.version || is_playing(self.id, cx).is_some() {
+        let services = services(cx);
+        let version = services.listened.read(cx).version();
+        let has_timer = services.playback.read(cx).snapshot().timer.is_some();
+        let is_current = is_playing(self.id, cx).is_some();
+        if version != self.version || is_current || has_timer || self.had_timer {
+            self.had_timer = has_timer;
             self.version = version;
             cx.notify();
         }
     }
 
-    /// What plays from here on: the podcast, as far as it is there.
-    fn list(&self) -> Option<(Group, usize)> {
-        if let Some(around) = &self.around {
-            return Some(around.clone());
-        }
-        let episode = self.episode()?;
-        let source = episodes::source(episode.podcast.id, &episode.podcast.title);
-        Some((Group::new([episode.clone()], source), 0))
-    }
-
     fn play(&self, cx: &mut App) {
-        if let Some((group, at)) = self.list() {
+        if let Some(introduction) = self.episode.value() {
+            let (group, at) = introduction.among().clone();
             group.play(at, cx);
         }
     }
 
-    /// From a moment on, whatever plays now.
     fn play_at(&self, moment: Duration, cx: &mut App) {
-        let Some(episode) = self.episode() else {
-            return;
-        };
-        if is_playing(self.id, cx).is_some() {
-            return play_from(episode, moment, cx);
+        if let Some(introduction) = self.episode.value() {
+            let (group, at) = introduction.among().clone();
+            group.play_from(at, moment, cx);
         }
-        if episodes::stops(episode, cx) {
-            return;
-        }
-        let player = services(cx).engine.player();
-        player.set_start(Track::Episode(self.id), Some(moment));
-        self.play(cx);
     }
 
     /// Where it is, or was left.
@@ -368,12 +368,12 @@ impl EpisodePage {
         if let Some(badge) = episodes::badge(episode) {
             header = header.badge(badge);
         }
-        self.controls(episode, cx)
+        self.buttons(episode, cx)
             .into_iter()
             .fold(header, PageHeader::action)
     }
 
-    fn controls(&self, episode: &Arc<Episode>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn buttons(&self, episode: &Arc<Episode>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (is_begun, is_finished) = {
             let listened = services(cx).listened.read(cx);
             (
@@ -422,10 +422,44 @@ impl EpisodePage {
         );
         vec![
             play.into_any_element(),
+            self.leap(true, cx).into_any_element(),
+            self.leap(false, cx).into_any_element(),
+            self.speed(cx).into_any_element(),
+            sleep(cx).into_any_element(),
+            div().w(px(4.)).into_any_element(),
             thumb.into_any_element(),
             load.into_any_element(),
             more.into_any_element(),
         ]
+    }
+
+    /// Fifteen seconds back or on, while it is what plays.
+    fn leap(&self, back: bool, cx: &App) -> BarButton {
+        let (id, tip) = if back {
+            ("back", "快退 15 秒")
+        } else {
+            ("on", "快进 15 秒")
+        };
+        BarButton::leap(id, back)
+            .size(px(34.))
+            .icon_size(px(24.))
+            .color(cx.theme().text)
+            .tooltip(tip)
+            .disabled(is_playing(self.id, cx).is_none())
+            .act(move |_, cx| {
+                leap(LEAP, back, cx);
+                None
+            })
+    }
+
+    fn speed(&self, cx: &App) -> Popover {
+        let speed = services(cx).settings.read(cx).remembered.podcast_speed;
+        let button = Button::new("speed-button", now::speed_name(speed))
+            .round()
+            .min_width(px(52.))
+            .lit((speed - 1.).abs() > 0.001)
+            .tooltip("播放速度");
+        self.controls.read(cx).speed_popover("speed", button)
     }
 
     fn line(&self, episode: &Episode, cx: &mut Context<Self>) -> AnyElement {
@@ -668,6 +702,17 @@ impl EpisodePage {
             ),
         }
     }
+}
+
+fn sleep(cx: &App) -> DropdownMenu {
+    let rest = sleep_text(cx);
+    let is_set = rest.is_some();
+    let button = Button::new("sleep-button", rest.unwrap_or_else(|| "定时".to_owned()))
+        .icon(IconName::Timer)
+        .round()
+        .lit(is_set)
+        .tooltip("定时关闭");
+    DropdownMenu::new("sleep", button, |_, cx| sleep_menu(cx))
 }
 
 fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {

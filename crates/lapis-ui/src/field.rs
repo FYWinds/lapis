@@ -347,6 +347,7 @@ impl RenderOnce for TextArea {
 #[derive(IntoElement)]
 pub struct Slider {
     state: Entity<SliderState>,
+    marks: Vec<f32>,
     usage: ComponentUse,
 }
 
@@ -355,8 +356,15 @@ impl Slider {
     pub fn new(state: &Entity<SliderState>) -> Self {
         Self {
             state: state.clone(),
+            marks: Vec::new(),
             usage: ComponentUse::new(&SLIDER),
         }
+    }
+
+    /// Marks a place on it, from 0 at its beginning to 1.
+    pub fn mark(mut self, at: f32) -> Self {
+        self.marks.push(at);
+        self
     }
 }
 
@@ -368,6 +376,17 @@ impl RenderOnce for Slider {
         let ring = focus_ring(&focus, px(6.), window, cx);
         let theme = cx.theme();
         let rail = || div().absolute().top(px(6.)).left_0().w_full().h(px(4.));
+        let marks = self.marks.iter().map(|&at| {
+            div()
+                .absolute()
+                .top(px(3.))
+                .left(relative(at))
+                .ml(px(-1.))
+                .w(px(2.))
+                .h(px(10.))
+                .rounded(px(1.))
+                .bg(theme.track)
+        });
 
         let slider = gpui_base::Slider::new(&self.state)
             .track_focus(&focus)
@@ -377,6 +396,7 @@ impl RenderOnce for Slider {
                 SliderTrack::new(&self.state)
                     .relative()
                     .size_full()
+                    .children(marks)
                     .child(rail().rounded_full().bg(theme.track))
                     .child(
                         SliderIndicator::new(&self.state)

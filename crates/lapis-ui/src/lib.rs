@@ -78,7 +78,7 @@ mod window_controls;
 
 pub use ambient::{PageTint, Wash};
 pub use avatar::Avatar;
-pub use bar_button::{BarButton, LikeButton, Liking, QualityMark};
+pub use bar_button::{BarButton, Leap, LeapIcon, LikeButton, Liking, QualityMark};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use capsule_button::CapsuleButton;
 pub use card::Card;

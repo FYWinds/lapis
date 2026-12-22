@@ -8,11 +8,13 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Task,
     Window, div, prelude::*, px,
 };
-use lapis_model::{DislikeAbout, DislikeReason, SongId};
+use lapis_model::{DislikeAbout, DislikeReason, SongId, Track};
+use lapis_player::Timer;
 use lapis_store::settings::{ModeAnimation, Output};
 use lapis_ui::{
-    ActiveTheme, BarButton, DropdownMenu, FloatRegion, IconName, Menu, MenuItem, ModeButton,
-    MorphStyle, Popover, Segmented, Slider, SliderState, VolumeButton,
+    ActiveTheme, BarButton, DropdownMenu, FloatRegion, IconName, Menu, MenuItem, MenuTrigger,
+    ModeButton, MorphStyle, Popover, Segmented, Slider, SliderState, Toast, VolumeButton, format,
+    toast,
 };
 
 use crate::navigator;
@@ -22,6 +24,9 @@ use crate::route::Route;
 use crate::services::services;
 
 pub const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
+/// What the speed can be set to.
+const SLOWEST: f32 = 0.5;
+const FASTEST: f32 = 3.;
 /// In minutes.
 const SLEEPS: [u64; 4] = [15, 30, 45, 60];
 
@@ -81,7 +86,10 @@ impl Fit {
 }
 
 fn is_episode(cx: &App) -> bool {
-    services(cx).playback.read(cx).episode().is_some()
+    matches!(
+        services(cx).playback.read(cx).track(),
+        Some(Track::Episode(_))
+    )
 }
 
 /// What the buttons keep. Whoever shows them observes it.
@@ -111,8 +119,8 @@ impl Controls {
         });
         let speed = cx.new(|_| {
             SliderState::new()
-                .min(0.5)
-                .max(3.)
+                .min(SLOWEST)
+                .max(FASTEST)
                 .step(0.05)
                 .default_value(remembered.podcast_speed)
         });
@@ -256,21 +264,29 @@ impl Controls {
     /// How fast a podcast plays.
     fn speed_button(&self, fit: &Fit, cx: &App) -> impl IntoElement + use<> {
         let speed = services(cx).settings.read(cx).remembered.podcast_speed;
-        let state = self.speed.clone();
         let button = fit
             .small(BarButton::text(
                 fit.id("speed-button"),
                 now::speed_name(speed),
             ))
+            .on(speed != 1.)
             .tooltip("播放速度");
-        Popover::new(fit.id("speed"), button, move |_, _, cx| {
+        self.speed_popover(fit.id("speed"), button)
+            .over(&fit.region)
+    }
+
+    /// Sets how fast podcasts play, from whatever button.
+    pub fn speed_popover(&self, id: impl Into<ElementId>, trigger: impl MenuTrigger) -> Popover {
+        let state = self.speed.clone();
+        Popover::new(id, trigger, move |_, _, cx| {
             let speed = state.read(cx).value().end();
             let chosen = SPEEDS.iter().position(|it| (it - speed).abs() < 0.001);
             let set = state.clone();
-            let theme = cx.theme();
             div()
-                .w(px(260.))
-                .p(px(12.))
+                .w(px(268.))
+                .px(px(16.))
+                .pt(px(14.))
+                .pb(px(16.))
                 .flex()
                 .flex_col()
                 .gap(px(10.))
@@ -278,6 +294,7 @@ impl Controls {
                     div()
                         .flex()
                         .justify_between()
+                        .items_baseline()
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -285,14 +302,21 @@ impl Controls {
                         )
                         .child(
                             div()
-                                .text_color(theme.text_secondary)
+                                .text_size(px(17.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .font_features(format::tabular())
                                 .child(now::speed_name(speed)),
                         ),
                 )
-                .child(div().px(px(6.)).child(Slider::new(&state)))
+                .child(
+                    div()
+                        .px(px(7.))
+                        .child(Slider::new(&state).mark((1. - SLOWEST) / (FASTEST - SLOWEST))),
+                )
                 .child(
                     Segmented::new("speeds", chosen.unwrap_or(usize::MAX))
                         .items(SPEEDS.map(now::speed_name))
+                        .tight()
                         .on_change(move |index, window, cx| {
                             set.update(cx, |state, cx| {
                                 state.set_value(SPEEDS[index], window, cx);
@@ -300,7 +324,6 @@ impl Controls {
                         }),
                 )
         })
-        .over(&fit.region)
     }
 
     /// Goes back: to the song before, by some seconds in a podcast. Roaming has
@@ -355,12 +378,14 @@ impl Controls {
 }
 
 fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
-    let (name, label, tip) = if back {
-        ("leap-back", "−15", "退 15 秒")
+    let (name, tip) = if back {
+        ("leap-back", "快退 15 秒")
     } else {
-        ("leap-on", "+15", "进 15 秒")
+        ("leap-on", "快进 15 秒")
     };
-    fit.large(BarButton::text(fit.id(name), label), cx)
+    // The arrow goes around the number, so it is larger than a plain icon.
+    fit.large(BarButton::leap(fit.id(name), back), cx)
+        .icon_size(fit.skip_icon + px(4.))
         .tooltip(tip)
         .act(move |_, cx| {
             leap(LEAP, back, cx);
@@ -389,10 +414,15 @@ pub fn forward(fit: &Fit, cx: &App) -> BarButton {
 /// When a podcast is to stop.
 pub fn sleep_button(fit: &Fit, cx: &App) -> DropdownMenu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
+    let tip = match timer {
+        None => "定时关闭".into(),
+        Some(Timer::TrackEnd) => "播完这一期就停".into(),
+        Some(Timer::At(at)) => format!("{} 后停止播放", rest(at)),
+    };
     let sleep = fit
         .button("sleep-button", IconName::Timer)
         .on(timer.is_some())
-        .tooltip("定时关闭");
+        .tooltip(tip);
     DropdownMenu::new(fit.id("sleep"), sleep, |_, cx| sleep_menu(cx)).over(&fit.region)
 }
 
@@ -411,33 +441,61 @@ pub fn set_speed(speed: f32, cx: &App) {
     }
 }
 
-fn sleep_menu(cx: &App) -> Menu {
-    use lapis_player::Timer;
+/// When what plays is to stop, in words; `None` if it is not to.
+#[allow(dead_code, reason = "comes with the page of an episode")]
+pub fn sleep_text(cx: &App) -> Option<String> {
+    let timer = services(cx).playback.read(cx).snapshot().timer?;
+    Some(match timer {
+        Timer::TrackEnd if is_episode(cx) => "播完这一期".to_owned(),
+        Timer::TrackEnd => "播完这首".to_owned(),
+        Timer::At(at) => rest(at),
+    })
+}
+
+fn rest(at: Instant) -> String {
+    format::clock(at.saturating_duration_since(Instant::now()))
+}
+
+/// When what plays is to stop. An episode has it on a button, a song behind the
+/// three dots.
+pub fn sleep_menu(cx: &App) -> Menu {
     let timer = services(cx).playback.read(cx).snapshot().timer;
+    let (track_end, till_then) = if is_episode(cx) {
+        ("播完这一期", "播完这一期就停")
+    } else {
+        ("播完这首", "播完这首就停")
+    };
     let title = match timer {
-        Some(Timer::At(at)) => {
-            let rest = at.saturating_duration_since(Instant::now());
-            format!("定时关闭，还有 {}", lapis_ui::format::clock(rest))
-        }
+        Some(Timer::At(at)) => format!("定时关闭，还有 {}", rest(at)),
         _ => "定时关闭".to_owned(),
     };
+    let say = |text: String, cx: &mut App| toast(cx, Toast::new(text).icon(IconName::Timer));
     let menu = Menu::new().label(title).item(
-        MenuItem::new("播完这一期")
+        MenuItem::new(track_end)
             .chosen(timer == Some(Timer::TrackEnd))
-            .on_select(|_, cx| player(cx).stop_after_track()),
+            .on_select(move |_, cx| {
+                player(cx).stop_after_track();
+                say(till_then.to_owned(), cx);
+            }),
     );
     let menu = SLEEPS.into_iter().fold(menu, |menu, minutes| {
         menu.item(
             MenuItem::new(format!("{minutes} 分钟后"))
                 .chosen(false)
-                .on_select(move |_, cx| player(cx).stop_in(Duration::from_secs(minutes * 60))),
+                .on_select(move |_, cx| {
+                    player(cx).stop_in(Duration::from_secs(minutes * 60));
+                    say(format!("{minutes} 分钟后停止播放"), cx);
+                }),
         )
     });
     if timer.is_none() {
         return menu;
     }
-    menu.separator()
-        .item(MenuItem::new("取消定时").on_select(|_, cx| player(cx).cancel_timer()))
+    let cancel = MenuItem::new("取消定时").on_select(move |_, cx| {
+        player(cx).cancel_timer();
+        say("已取消定时关闭".to_owned(), cx);
+    });
+    menu.separator().item(cancel)
 }
 
 /// Shows the lyrics on the desktop.

@@ -78,6 +78,7 @@ impl Engine {
                 self.close_uploads();
                 self.open_uploads(account.user.id);
                 *lock(&self.account) = Some(account);
+                self.recall_episodes().await;
                 self.hold_transfers();
                 Changed::Account {
                     session_left: false,
@@ -145,11 +146,14 @@ impl Engine {
         }
         self.close_uploads();
         *lock(&self.account) = None;
+        self.recall_episodes().await;
         self.hold_transfers();
     }
 
     /// Puts the queue aside and goes on with that of somebody else.
     fn switch(&self, listener: Option<Listener>, restored: Restored, profile: Profile) {
+        // How far everything has come belongs to the old profile as well.
+        self.keep_position();
         let mut kept = lock(&self.kept);
         // Tells what was heard so far, which belongs to the old profile.
         let left = self

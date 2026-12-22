@@ -99,8 +99,8 @@ impl Listened {
         self.look(cx);
     }
 
-    /// Sees where the current episode is, and writes down where the one before
-    /// was left.
+    /// Sees where the current episode is. The player remembers where the one
+    /// before was left, and writes it down.
     fn look(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let queue = &playback.snapshot().queue;
@@ -128,34 +128,13 @@ impl Listened {
         if before.as_ref().map(|it| it.episode) == playing.map(|(id, _)| id) {
             return;
         }
-        if let Some(before) = before {
-            self.leave(&before, cx);
-        }
-        if let Some((episode, _)) = playing {
-            // It has started where it was left. Should it be repeated, it is
-            // from the beginning.
-            let player = services(cx).engine.player();
-            player.set_start(Track::Episode(episode), None);
-        }
-    }
-
-    fn leave(&mut self, current: &Current, cx: &mut Context<Self>) {
-        let id = current.episode;
-        let Some(progress) = progress_of(current).filter(|it| it.finished || is_begun(it)) else {
-            // Then it stays where it was before.
-            if let Some(&known) = self.known.get(&id) {
-                self.know(id, known, cx);
-            }
+        let Some(before) = before else {
             return;
         };
-        let profile = services(cx).engine.profile();
-        drop(profile.save_episode(
-            progress.episode,
-            progress.podcast,
-            progress.position,
-            progress.duration,
-        ));
-        self.know(progress.episode, Some(progress), cx);
+        if let Some(progress) = progress_of(&before).filter(|it| it.finished || is_begun(it)) {
+            self.version += 1;
+            self.known.insert(before.episode, Some(progress));
+        }
         self.look_for_unfinished(cx);
         cx.notify();
     }

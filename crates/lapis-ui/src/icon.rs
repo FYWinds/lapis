@@ -144,6 +144,7 @@ icons! {
     RepeatOne => "repeat-1",
     RefreshCw => "refresh-cw",
     Rewind => "rewind",
+    RotateCcw => "rotate-ccw",
     RotateCw => "rotate-cw",
     Search => "search",
     Settings => "settings",

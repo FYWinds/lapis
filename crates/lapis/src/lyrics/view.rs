@@ -78,6 +78,16 @@ impl Metrics {
         zone: 52.,
         anchor: 0.3,
     };
+
+    /// The font size of a line, in the size the user has chosen.
+    pub fn em(&self, size: LyricSize) -> f32 {
+        self.size
+            * match size {
+                LyricSize::Small => 0.86,
+                LyricSize::Medium => 1.,
+                LyricSize::Large => 1.16,
+            }
+    }
 }
 
 enum Kind {
@@ -345,12 +355,7 @@ impl LyricsView {
             return;
         };
         let metrics = layout.metrics;
-        let em = metrics.size
-            * match layout.size {
-                LyricSize::Small => 0.86,
-                LyricSize::Medium => 1.,
-                LyricSize::Large => 1.16,
-            };
+        let em = metrics.em(layout.size);
         let share = share(layout.alignment);
         let room = (layout.room.width.as_f32() - metrics.left - metrics.right).max(160.);
         let width = room.min(em * metrics.widest);
