@@ -269,11 +269,17 @@ impl From<Error> for Failure {
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
+        Self::new(FailureKind::of(&error), error.to_string())
+    }
+}
+
+impl FailureKind {
+    pub(super) fn of(error: &io::Error) -> Self {
         /// "The media is write protected" and "the handle has no room": two
         /// that have no kind of their own.
         const WRITE_PROTECT: i32 = 19;
         const HANDLE_DISK_FULL: i32 = 39;
-        let kind = match error.kind() {
+        match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => FailureKind::DiskFull,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 FailureKind::NoPermission
@@ -283,8 +289,7 @@ impl From<io::Error> for Failure {
                 Some(HANDLE_DISK_FULL) => FailureKind::DiskFull,
                 _ => FailureKind::Disk,
             },
-        };
-        Self::new(kind, error.to_string())
+        }
     }
 }
 

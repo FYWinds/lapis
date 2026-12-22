@@ -23,7 +23,7 @@ use super::{
     naming::{self, Names},
 };
 use crate::{
-    label::{LabelError, NewTags, label, sniff},
+    label::{NewTags, label, sniff},
     ncm,
     note::{FileFacts, Note, nominal_bitrate},
     paths,
@@ -688,7 +688,12 @@ fn dress(
         match label(part, to, tags) {
             Ok(tagged) => Ok(tagged),
             Err(error) => {
-                not_the_disk(&error)?;
+                // A full disk is no reason to do without: that can be tried
+                // again.
+                let kind = error.io().map(FailureKind::of);
+                if let Some(kind @ (FailureKind::DiskFull | FailureKind::NoPermission)) = kind {
+                    return Err(Failure::new(kind, error.to_string()));
+                }
                 log::warn!("a song stays without tags: {error}");
                 untagged = true;
                 Ok(false)
@@ -731,21 +736,6 @@ fn dress(
         sealed,
         untagged,
     })
-}
-
-/// A disk that is full is no reason to do without tags: it can be tried again.
-fn not_the_disk(error: &LabelError) -> Outcome<()> {
-    let Some(io) = error.io() else {
-        return Ok(());
-    };
-    let failure = Failure::from(io::Error::from(
-        io.raw_os_error()
-            .map_or(io.kind(), |code| io::Error::from_raw_os_error(code).kind()),
-    ));
-    match failure.kind {
-        FailureKind::DiskFull | FailureKind::NoPermission => Err(failure),
-        _ => Ok(()),
-    }
 }
 
 #[cfg(test)]

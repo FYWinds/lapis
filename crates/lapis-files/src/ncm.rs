@@ -17,6 +17,8 @@ use aes::{
     cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, array::sizes::U16},
 };
 
+use crate::label::Id3Header;
+
 const MAGIC: &[u8; 8] = b"CTENFDAM";
 const VERSION: u8 = 1;
 const FLAG: u8 = 0x70;
@@ -357,12 +359,30 @@ pub(crate) fn open_blocks(key: &[u8; 16], mut bytes: Vec<u8>) -> Option<Vec<u8>>
     })
 }
 
+/// Some programs, the service's client among them, wrote a tag for MP3 files in
+/// front of MP4 files with the wrong name. The places noted inside of those are
+/// not right unless the tag is left out.
+fn misplaced_tag(file: &File) -> io::Result<u64> {
+    let mut head = [0; 12];
+    read_full(file, 0, &mut head)?;
+    let Some(tag) = Id3Header::parse(&head) else {
+        return Ok(0);
+    };
+    read_full(file, tag.end(), &mut head)?;
+    Ok(if head[4..8] == *b"ftyp" { tag.end() } else { 0 })
+}
+
 /// Any audio file, open to be read from any place on: what an `.ncm` file has
 /// inside, everything else as it is.
 pub struct AudioFile(Inside);
 
 enum Inside {
-    Plain { file: File, size: u64 },
+    Plain {
+        file: File,
+        /// Where the sound begins, and its length.
+        start: u64,
+        size: u64,
+    },
     Sealed(Box<NcmFile>),
 }
 
@@ -374,8 +394,27 @@ impl AudioFile {
         if read == magic.len() && magic == *MAGIC {
             return Ok(Self(Inside::Sealed(Box::new(NcmFile::new(file)?))));
         }
-        let size = file.metadata()?.len();
-        Ok(Self(Inside::Plain { file, size }))
+        let length = file.metadata()?.len();
+        let start = misplaced_tag(&file)?.min(length);
+        Ok(Self(Inside::Plain {
+            file,
+            start,
+            size: length - start,
+        }))
+    }
+
+    /// The tag that does not belong in front of the sound, if there is one.
+    pub(crate) fn misplaced_tag(&self) -> io::Result<Option<Vec<u8>>> {
+        /// Longer than any with a cover.
+        const LIMIT: u64 = 64 * 1024 * 1024;
+        match &self.0 {
+            Inside::Plain { file, start, .. } if (1..LIMIT).contains(start) => {
+                let mut tag = vec![0; *start as usize];
+                read_full(file, 0, &mut tag)?;
+                Ok(Some(tag))
+            }
+            _ => Ok(None),
+        }
     }
 
     pub fn size(&self) -> u64 {
@@ -389,7 +428,13 @@ impl AudioFile {
     /// threads can do so at once.
     pub fn read_at(&self, at: u64, buf: &mut [u8]) -> io::Result<usize> {
         match &self.0 {
-            Inside::Plain { file, .. } => read_full(file, at, buf),
+            Inside::Plain { file, start, size } => {
+                let Some(left) = size.checked_sub(at) else {
+                    return Ok(0);
+                };
+                let wanted = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+                read_full(file, start + at, &mut buf[..wanted])
+            }
             Inside::Sealed(ncm) => ncm.read_at(at, buf),
         }
     }

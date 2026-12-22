@@ -1,8 +1,7 @@
 use std::{fs, path::Path, time::Instant};
 
 use lapis_model::{
-    CloudFile, Episode, EpisodeId, ErrorKind, Label, PodcastId, PodcastRef, SongId, Track, UserId,
-    UserRef,
+    CloudFile, Episode, EpisodeId, ErrorKind, Label, PodcastId, PodcastRef, SongId, UserId, UserRef,
 };
 
 use super::*;

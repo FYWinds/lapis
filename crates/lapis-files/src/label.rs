@@ -124,7 +124,7 @@ const ID3_PADDING: usize = 1024;
 const ID3_LIMIT: u32 = 64 * 1024 * 1024;
 const OLD_TAG: usize = 128;
 
-struct Id3Header {
+pub(crate) struct Id3Header {
     version: u8,
     flags: u8,
     /// Without the header.
@@ -132,7 +132,7 @@ struct Id3Header {
 }
 
 impl Id3Header {
-    fn parse(head: &[u8; 12]) -> Option<Self> {
+    pub fn parse(head: &[u8; 12]) -> Option<Self> {
         let [b'I', b'D', b'3', version, _, flags, a, b, c, d, ..] = *head else {
             return None;
         };
@@ -146,7 +146,8 @@ impl Id3Header {
         })
     }
 
-    fn end(&self) -> u64 {
+    /// Where what comes after the tag begins.
+    pub fn end(&self) -> u64 {
         // The newest version can have another one at its end.
         let footer = if self.version == 4 && self.flags & 0x10 != 0 {
             10

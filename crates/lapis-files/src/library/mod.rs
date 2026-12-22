@@ -19,7 +19,7 @@ use std::{
 };
 
 use blocking::unblock;
-use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result};
+use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result, SongId};
 use lapis_store::{Database, Opened, Schema};
 
 pub use song::{
@@ -90,6 +90,8 @@ pub struct LocalSound {
     /// that of the file.
     pub start: Duration,
     pub end: Option<Duration>,
+    /// Its number in the service's catalogue, if that is known.
+    pub online: Option<SongId>,
     /// Of the song.
     pub duration: Option<Duration>,
     /// Bits per second; zero when unknown.
@@ -276,6 +278,7 @@ impl Library {
                 file,
                 start,
                 end,
+                online: song.online.song().map(|online| online.id),
                 duration: song.duration,
                 bitrate: song.bitrate,
                 gain: song.gain,

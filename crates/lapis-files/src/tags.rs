@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Cow,
-    io::{self, BufReader, Read, Seek},
+    io::{self, BufReader, Cursor, Read, Seek},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -16,7 +16,7 @@ use lofty::{
     id3::v2::{Frame, FrameId, Id3v2Tag, TextInformationFrame},
     mp4::{Mp4Codec, Mp4File},
     mpeg::MpegFile,
-    picture::{Picture, PictureType},
+    picture::PictureType,
     probe::Probe,
     properties::FileProperties,
     tag::{Accessor, ItemKey, Tag},
@@ -135,6 +135,42 @@ pub struct Tags {
     pub number: u32,
 }
 
+impl Tags {
+    /// Takes over what is missing here.
+    fn fill(&mut self, other: Self) {
+        let text = |to: &mut Arc<str>, from: Arc<str>| {
+            if to.is_empty() {
+                *to = from;
+            }
+        };
+        text(&mut self.title, other.title);
+        text(&mut self.album, other.album);
+        text(&mut self.album_artist, other.album_artist);
+        if self.artists.is_empty() {
+            self.artists = other.artists;
+        }
+        if self.number == 0 {
+            self.number = other.number;
+        }
+        if self.disc == 0 {
+            self.disc = other.disc;
+        }
+    }
+}
+
+/// The ones that say something.
+fn clean(texts: Vec<String>) -> impl Iterator<Item = Arc<str>> {
+    let texts = texts.into_iter().map(|text| {
+        let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
+        Arc::<str>::from(text)
+    });
+    texts.filter(|text| !text.is_empty())
+}
+
+fn first(texts: Vec<String>) -> Arc<str> {
+    clean(texts).next().unwrap_or_default()
+}
+
 /// Why a file does not play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,6 +223,7 @@ pub fn read(path: &Path) -> io::Result<FileInfo> {
         let read = |tags| parse(&mut BufReader::new(file.reader()), kind, tags).ok();
         read(true).or_else(|| read(false))
     });
+    let misplaced = file.misplaced_tag()?;
     let mut info = match found {
         Some(found) => {
             let properties = &found.properties;
@@ -198,6 +235,8 @@ pub fn read(path: &Path) -> io::Result<FileInfo> {
             );
             let problem = match (format.plays() && found.plays, duration) {
                 (false, _) => Some(Problem::Unsupported),
+                // One that is made of fragments does not say.
+                (true, None) if format == Format::M4a => None,
                 (true, None) => Some(Problem::Damaged),
                 (true, Some(_)) => None,
             };
@@ -219,6 +258,12 @@ pub fn read(path: &Path) -> io::Result<FileInfo> {
         },
         None => damaged(format),
     };
+    if let Some(tag) = misplaced.and_then(|tag| parse_tag(tag, false)) {
+        let mut more = Collected::default();
+        more.add_id3v2(&tag);
+        info.tags.fill(more.tags);
+        info.note = info.note.or(more.note.map(Into::into));
+    }
     if let Some(ncm) = file.ncm() {
         info.sealed = true;
         info.note = ncm.note().map(Into::into).or(info.note);
@@ -241,16 +286,16 @@ fn complete(info: &mut FileInfo) {
         return;
     };
     let tags = &mut info.tags;
-    if tags.title.is_empty() {
-        tags.title = noted.title;
-    }
-    if tags.album.is_empty() {
-        tags.album = noted.album.name;
-    }
     let names: Arc<[Arc<str>]> = noted.artists.iter().map(|a| a.name.clone()).collect();
-    if tags.artists.is_empty() || matches!(&*tags.artists, [one] if **one == *joined(&names)) {
-        tags.artists = names;
+    if matches!(&*tags.artists, [one] if **one == *joined(&names)) {
+        tags.artists = Arc::default();
     }
+    tags.fill(Tags {
+        title: noted.title,
+        artists: names,
+        album: noted.album.name,
+        ..Tags::default()
+    });
     info.gain = info.gain.or(noted.gain);
     info.duration = info
         .duration
@@ -338,6 +383,15 @@ fn parse(
     })
 }
 
+/// Reads a tag that is not where it belongs.
+fn parse_tag(mut tag: Vec<u8>, pictures: bool) -> Option<Id3v2Tag> {
+    // The parser looks for others at the end, and there has to be one.
+    tag.resize(tag.len() + 1024, 0);
+    let options = options(true, pictures).read_properties(false).to_owned();
+    let mut file = MpegFile::read_from(&mut Cursor::new(tag), options).ok()?;
+    file.remove_id3v2()
+}
+
 /// Puts together what several tags of a file say; the first one to say
 /// something is right.
 #[derive(Default)]
@@ -352,14 +406,14 @@ impl Collected {
     fn add(&mut self, tag: &Tag, old: bool) {
         let mend = |value: &str| if old { text::mend(value) } else { value.into() };
         let texts = |key| tag.get_strings(key).map(mend).collect::<Vec<_>>();
-        self.fill(
-            texts(ItemKey::TrackTitle),
-            texts(ItemKey::TrackArtist),
-            texts(ItemKey::AlbumTitle),
-            texts(ItemKey::AlbumArtist),
-            tag.track().unwrap_or(0),
-            tag.disk().unwrap_or(0),
-        );
+        self.tags.fill(Tags {
+            title: first(texts(ItemKey::TrackTitle)),
+            artists: clean(texts(ItemKey::TrackArtist)).collect(),
+            album: first(texts(ItemKey::AlbumTitle)),
+            album_artist: first(texts(ItemKey::AlbumArtist)),
+            number: tag.track().unwrap_or(0),
+            disc: tag.disk().unwrap_or(0),
+        });
         let note = tag.items().filter_map(|item| item.value().text());
         self.take_note(note);
         self.take_loudness(
@@ -384,14 +438,14 @@ impl Collected {
                 parts.map(Into::into).collect()
             }
         };
-        self.fill(
-            texts("TIT2"),
-            texts("TPE1"),
-            texts("TALB"),
-            texts("TPE2"),
-            tag.track().unwrap_or(0),
-            tag.disk().unwrap_or(0),
-        );
+        self.tags.fill(Tags {
+            title: first(texts("TIT2")),
+            artists: clean(texts("TPE1")).collect(),
+            album: first(texts("TALB")),
+            album_artist: first(texts("TPE2")),
+            number: tag.track().unwrap_or(0),
+            disc: tag.disk().unwrap_or(0),
+        });
         self.take_note(tag.into_iter().filter_map(|frame| match frame {
             Frame::Comment(comment) => Some(&*comment.content),
             Frame::UserText(text) => Some(&*text.content),
@@ -421,44 +475,6 @@ impl Collected {
         self.peak = self.peak.or(number(peak).filter(|peak| *peak > 0.0));
     }
 
-    fn fill(
-        &mut self,
-        title: Vec<String>,
-        artists: Vec<String>,
-        album: Vec<String>,
-        album_artist: Vec<String>,
-        number: u32,
-        disc: u32,
-    ) {
-        let tags = &mut self.tags;
-        let clean = |texts: Vec<String>| {
-            let texts = texts.into_iter().map(|text| {
-                let text = text.trim_matches(|c: char| c.is_whitespace() || c.is_control());
-                Arc::<str>::from(text)
-            });
-            texts.filter(|text| !text.is_empty()).collect::<Vec<_>>()
-        };
-        let first = |to: &mut Arc<str>, texts| {
-            if to.is_empty()
-                && let Some(text) = clean(texts).into_iter().next()
-            {
-                *to = text;
-            }
-        };
-        first(&mut tags.title, title);
-        first(&mut tags.album, album);
-        first(&mut tags.album_artist, album_artist);
-        if tags.artists.is_empty() {
-            tags.artists = clean(artists).into();
-        }
-        if tags.number == 0 {
-            tags.number = number;
-        }
-        if tags.disc == 0 {
-            tags.disc = disc;
-        }
-    }
-
     fn take_note<'a>(&mut self, mut texts: impl Iterator<Item = &'a str>) {
         if self.note.is_none() {
             self.note = texts.find(|text| Note::is_note(text)).map(Into::into);
@@ -475,29 +491,28 @@ pub fn cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let Some(kind) = probe(&file)? else {
         return Ok(None);
     };
+    if let Some(tag) = file.misplaced_tag()?.and_then(|tag| parse_tag(tag, true)) {
+        let mut pictures = tag.into_iter().filter_map(|frame| match frame {
+            Frame::Picture(frame) => Some(frame.picture.data().to_vec()),
+            _ => None,
+        });
+        if let Some(picture) = pictures.next() {
+            return Ok(Some(picture));
+        }
+    }
     let options = options(true, true).read_properties(false).to_owned();
     let from = BufReader::new(file.reader());
     let read = Probe::with_file_type(from, kind).options(options).read();
-    let Ok(mut read) = read else {
+    let Ok(read) = read else {
         return Ok(None);
     };
-    let mut best: Option<Picture> = None;
-    let kinds: Vec<_> = read.tags().iter().map(Tag::tag_type).collect();
-    for kind in kinds {
-        let Some(tag) = read.remove(kind) else {
-            continue;
-        };
-        for picture in tag.pictures() {
-            let front = picture.pic_type() == PictureType::CoverFront;
-            if best.is_none() || front {
-                best = Some(picture.clone());
-            }
-            if front {
-                break;
-            }
-        }
-    }
-    Ok(best.map(Picture::into_data).filter(|data| !data.is_empty()))
+    // The front, or else any other.
+    let pictures = || read.tags().iter().flat_map(Tag::pictures);
+    let front = pictures().find(|picture| picture.pic_type() == PictureType::CoverFront);
+    let best = front.or_else(|| pictures().next());
+    Ok(best
+        .map(|picture| picture.data().to_vec())
+        .filter(|data| !data.is_empty()))
 }
 
 #[cfg(test)]

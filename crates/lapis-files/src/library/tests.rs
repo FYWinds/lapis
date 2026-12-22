@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures_lite::future::block_on;
-use lapis_model::{Artwork, Origin, SongId};
+use lapis_model::{Artwork, Origin};
 
 use super::*;
 use crate::{

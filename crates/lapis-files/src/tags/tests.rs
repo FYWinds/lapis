@@ -134,6 +134,43 @@ fn other_tags_of_a_file_stay() {
 }
 
 #[test]
+fn a_tag_in_front_of_the_wrong_kind_of_file_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    // The tag of an MP3 file, and something else behind it.
+    let note = note();
+    let tags = NewTags {
+        title: "歌",
+        note: Some(&note),
+        cover: Some(b"picture"),
+        ..NewTags::default()
+    };
+    let bare = put(&dir, "bare", &testing::mp3(1));
+    let new = dir.path().join("a.mp3");
+    label(&bare, &new, &tags).unwrap();
+    let mut bytes = fs::read(&new).unwrap();
+    let sound = bytes.windows(2).position(|w| w == [0xFF, 0xFB]).unwrap();
+    bytes.truncate(sound);
+    let inside = testing::m4a(61);
+    bytes.extend(&inside);
+    fs::write(&new, bytes).unwrap();
+
+    let info = read(&new).unwrap();
+    assert_eq!((info.format, info.problem), (Format::M4a, None));
+    assert_eq!(
+        (&*info.tags.title, info.duration.unwrap().as_secs()),
+        ("歌", 61)
+    );
+    assert_eq!(info.note.as_deref(), Some(&*note));
+    assert_eq!(cover(&new).unwrap().unwrap(), b"picture");
+    // Whoever plays it only sees what is behind the tag.
+    let file = AudioFile::open(&new).unwrap();
+    assert_eq!(file.size(), inside.len() as u64);
+    let mut start = [0; 100];
+    file.read_at(0, &mut start).unwrap();
+    assert_eq!(start, inside[..100]);
+}
+
+#[test]
 fn what_one_tag_lacks_another_has() {
     let dir = tempfile::tempdir().unwrap();
     let path = put(&dir, "a.mp3", &testing::mp3(61));

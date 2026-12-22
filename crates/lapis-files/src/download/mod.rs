@@ -21,7 +21,7 @@ use async_executor::LocalExecutor;
 use blocking::unblock;
 use bytes::Bytes;
 use futures_lite::future::block_on;
-use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result};
+use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Track};
 use lapis_store::{
     Database, Opened, Schema,
     settings::{FileName, Subfolders},
@@ -112,6 +112,15 @@ pub struct DownloadsState {
     /// By [`Downloads::hold`].
     pub held: bool,
     pub folder: PathBuf,
+}
+
+impl DownloadsState {
+    /// The file of a song or an episode, if it is there: then it can be played
+    /// without the network.
+    pub fn file_of(&self, track: Track) -> Option<&Arc<Downloaded>> {
+        let mut files = self.files.iter();
+        files.find(|file| !file.missing && file.item.track() == track)
+    }
 }
 
 /// What became of a list to download.
