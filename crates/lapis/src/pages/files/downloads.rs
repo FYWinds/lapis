@@ -11,6 +11,7 @@ use gpui::{
 };
 use lapis_files::{DownloadId, Failure, FailureKind, Item, MoveState, Space};
 use lapis_model::Playability;
+use lapis_store::Opened;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, DropdownMenu, FindField, Icon, IconButton, IconName,
@@ -583,7 +584,7 @@ impl Downloads {
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.shelf.read(cx).downloads().clone();
         if !state.loaded {
-            return pending(&self.scroll, cx);
+            return pending(&self.scroll, 960., "下载时间");
         }
         let list = self.list().clone();
         if list.read(cx).is_empty() {
@@ -659,15 +660,24 @@ impl Downloads {
             && state.jobs.is_empty()
             && self.transfers.read(cx).is_empty()
         {
-            Some(
+            Some(if state.opened == Opened::AsLeft {
                 Message::new(IconName::Download, "还没有下载过歌")
                     .text("在歌曲的菜单里选「下载」，没有网络时也能听")
                     .action(
                         Button::new("liked", "去我喜欢的音乐里挑")
                             .icon(IconName::Heart)
                             .on_click(|_, _, cx| navigator::go(Route::Liked, cx)),
-                    ),
-            )
+                    )
+            } else {
+                let folder = state.folder.clone();
+                Message::new(IconName::TriangleAlert, "下载的记录打不开")
+                    .text("以前下载的文件都还在下载文件夹里，没有变")
+                    .action(
+                        Button::new("open", "打开下载文件夹")
+                            .icon(IconName::FolderOpen)
+                            .on_click(move |_, _, cx| open_folder(folder.clone(), cx)),
+                    )
+            })
         } else {
             None
         };

@@ -815,7 +815,8 @@ impl Catalog for FakeBackend {
     }
 
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
-        self.suggest(true, move |_| Ok(files::identified(&files)))
+        // As long as it takes to see how far it is.
+        after(700, move || Ok(files::identified(&files)))
     }
 }
 
@@ -1262,7 +1263,12 @@ impl Cloud for FakeBackend {
     fn upload(&self, upload: Upload) -> Uploading {
         let size = std::fs::metadata(&upload.path).map_or(0, |file| file.len());
         let traffic = self.state().traffic;
-        if !self.state().drive.has_room(size) {
+        let has_room = {
+            let state = &mut *self.state();
+            state.drive.fill(traffic, now());
+            state.drive.has_room(size)
+        };
+        if !has_room {
             return Box::pin(stream::once(Err(failed(ErrorKind::Limit))));
         }
         let state = self.0.clone();

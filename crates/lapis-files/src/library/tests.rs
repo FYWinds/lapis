@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures_lite::future::block_on;
-use lapis_model::{Artwork, Origin};
+use lapis_model::{AlbumId, Artwork, Origin};
 
 use super::*;
 use crate::{
@@ -220,6 +220,30 @@ fn songs_are_found_and_remembered() {
     assert_eq!(titles(&state), ["二", "录音 04", "三", "一"]);
     let after: Vec<_> = state.songs.all().iter().map(|song| song.id).collect();
     assert_eq!(after, ids);
+}
+
+#[test]
+fn a_file_without_names_is_where_its_song_belongs() {
+    let mut home = Home::new();
+    home.put("录音 1.flac", &testing::flac(100));
+    home.put("录音 2.flac", &testing::flac(100));
+    let music = home.music();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let state = library.settled();
+    assert!(state.songs.albums()[0].name.is_empty());
+    let online = Online::Song(OnlineSong::new(&song(5, "x"), MatchedBy::User));
+    library.set_online(vec![(state.songs.all()[0].id, online)]);
+    let state = library.until("the album", |state| state.songs.albums().len() == 2);
+    let albums = state.songs.albums();
+    let named = albums.iter().find(|album| !album.name.is_empty()).unwrap();
+    assert_eq!(
+        (&*named.name, &*named.artist, named.songs.len()),
+        ("专辑", "歌手", 1)
+    );
+    assert_eq!(named.page, Some(Origin::Album(AlbumId(30))));
+    let artists = state.songs.artists();
+    assert!(artists.iter().any(|artist| &*artist.name == "歌手"));
 }
 
 #[test]

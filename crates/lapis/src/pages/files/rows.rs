@@ -210,7 +210,7 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
                 cx,
                 said.action("撤销", move |_, cx| {
                     let answer = services(cx).engine.local().restore(gone.clone());
-                    not_back(answer, cx);
+                    not_back(answer, files, cx);
                 }),
             );
         });
@@ -218,16 +218,17 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
     .detach();
 }
 
-/// Says so when files did not come back.
+/// Says so when files did not come back that went into the recycle bin.
 fn not_back<T: Send + 'static>(
     answer: lapis_model::Answer<Vec<(T, lapis_model::Error)>>,
+    went: bool,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(failed) => {
-                if let Some((_, error)) = failed.first() {
+                if let Some((_, error)) = failed.first().filter(|_| went) {
                     let said = format!("有 {} 个文件没能从回收站拿回来", failed.len());
                     complain(said, error, cx);
                 }
@@ -546,7 +547,7 @@ fn delete(files: &[Arc<Downloaded>], with_files: bool, noun: &'static str, cx: &
                 cx,
                 said.action("撤销", move |_, cx| {
                     let answer = services(cx).engine.downloads().restore(gone.clone());
-                    not_back(answer, cx);
+                    not_back(answer, with_files && is_there, cx);
                 }),
             );
         });
