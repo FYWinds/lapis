@@ -52,6 +52,10 @@ pub enum Tone {
     Wash,
     /// The colour that fades out from the top of a page.
     Header,
+    /// Laid over the blurred cover, so that text reads on it.
+    Scrim,
+    /// A ground as good as black or white, with a trace of the cover.
+    Base,
 }
 
 impl Tone {
@@ -62,6 +66,10 @@ impl Tone {
             (Tone::Wash, Appearance::Light) => [0.82, 0.13, 0.08],
             (Tone::Header, Appearance::Dark) => [0.33, 0.12, 0.13],
             (Tone::Header, Appearance::Light) => [0.80, 0.08, 0.11],
+            (Tone::Scrim, Appearance::Dark) => [0.15, 0.05, 0.05],
+            (Tone::Scrim, Appearance::Light) => [0.95, 0.02, 0.035],
+            (Tone::Base, Appearance::Dark) => [0.17, 0.07, 0.05],
+            (Tone::Base, Appearance::Light) => [0.93, 0.03, 0.03],
         }
     }
 
@@ -160,6 +168,12 @@ impl Palette {
                 from.mix(to, (x + 2 * y) as f32 / (MESH + 2 * MESH_ROWS - 3) as f32)
             }),
         }
+    }
+
+    /// How bright the cover is on the whole, from 0 to 1.
+    pub fn luminance(&self) -> f32 {
+        let sum: f32 = self.mesh.iter().map(|color| color.luminance()).sum();
+        sum / self.mesh.len() as f32
     }
 
     /// Part of the way from `self` to `other`.
@@ -379,7 +393,7 @@ mod tests {
             [0.5, 0.5, 0.5],
         ];
         for appearance in [Appearance::Dark, Appearance::Light] {
-            for tone in [Tone::Wash, Tone::Header] {
+            for tone in [Tone::Wash, Tone::Header, Tone::Scrim, Tone::Base] {
                 let [lowest, span, most] = tone.range(appearance);
                 for cover in covers {
                     let [lightness, a, b] = oklab(tone.apply(Rgb(cover), appearance));
