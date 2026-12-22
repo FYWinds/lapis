@@ -23,7 +23,6 @@ mod services;
 mod settings;
 mod shell;
 mod song_list;
-#[expect(dead_code, reason = "not everything is moved yet")]
 mod text;
 mod things;
 mod words;
