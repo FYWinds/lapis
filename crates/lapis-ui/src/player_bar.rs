@@ -428,30 +428,31 @@ impl RenderOnce for PlayDisc {
 pub struct TroubleLine(pub Trouble);
 
 impl RenderOnce for TroubleLine {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let (accent, hover) = (theme.accent, theme.accent_hover);
+        let (accent, hover, radius) = (theme.accent, theme.accent_hover, theme.radius_xs);
         let Trouble { icon, text, retry } = self.0;
+        let id = ElementId::from("retry");
+        let again = gpui_base::Button::new(id.clone())
+            .flex_none()
+            .cursor_pointer()
+            .line_height(window.line_height())
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(accent)
+            .hover(move |style| style.text_color(hover).underline())
+            .child("重试");
+        let (ink, danger) = (theme.text, theme.danger);
+        let again = Manner::of(move |_, window, cx| retry(window, cx))
+            .apply(&id, again, None, radius, window, cx);
         div()
             .flex()
             .min_w_0()
             .items_center()
             .gap(px(5.))
-            .text_color(theme.text)
-            .child(Icon::new(icon).size(px(13.)).color(theme.danger))
+            .text_color(ink)
+            .child(Icon::new(icon).size(px(13.)).color(danger))
             .child(div().min_w_0().truncate().child(text))
-            .child(
-                div()
-                    .id("retry")
-                    .flex_none()
-                    .ml(px(3.))
-                    .cursor_pointer()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(accent)
-                    .hover(move |style| style.text_color(hover).underline())
-                    .on_click(move |_, window, cx| retry(window, cx))
-                    .child("重试"),
-            )
+            .child(div().flex_none().ml(px(3.)).child(again))
     }
 }
 

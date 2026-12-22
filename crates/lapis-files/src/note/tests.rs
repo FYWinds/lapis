@@ -138,7 +138,7 @@ fn an_episode_has_a_note_too() {
         play_count: 0,
         mark: None,
         number: Some(3),
-        published_at: 1_700_000_000_000,
+        published_at: Some(1_700_000_000_000),
         duration: Duration::from_secs(60),
         description: None,
         songs: Vec::new(),
