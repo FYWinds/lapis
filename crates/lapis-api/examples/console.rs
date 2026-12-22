@@ -277,9 +277,12 @@ fn nth<T>(items: &[T], number: usize) -> Option<&T> {
 
 fn list_line(number: usize, list: &PlaylistSummary) -> String {
     let private = if list.private { ", private" } else { "" };
+    let count = list
+        .song_count
+        .map_or("?".to_owned(), |count| count.to_string());
     format!(
-        "{number:3}  {} ({:?}, {} songs{private})",
-        list.title, list.kind, list.song_count
+        "{number:3}  {} ({:?}, {count} songs{private})",
+        list.title, list.kind
     )
 }
 

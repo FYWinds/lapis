@@ -4,16 +4,11 @@
 //! type of the model. What only one endpoint has belongs next to the code that
 //! asks it.
 
-// Goes when the last placeholder does: then something uses all of it.
-#![allow(
-    dead_code,
-    reason = "some of the endpoints that need these are not written yet"
-)]
-
 pub mod access;
 pub mod albums;
 pub mod artists;
 pub mod devices;
+pub mod files;
 pub mod json;
 pub mod pages;
 pub mod pictures;

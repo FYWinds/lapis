@@ -70,7 +70,7 @@ impl Client {
 
     /// What to ask for to hear an episode, once it is known that it may be.
     pub async fn episode_sound(self: &Arc<Self>, id: EpisodeId) -> Result<SongId> {
-        let known = self.playback.notes().sounds.get(&id).copied();
+        let known = self.state().known.sounds.get(&id).copied();
         let sound = async {
             match known {
                 Some(sound) => Ok(sound),
@@ -78,7 +78,7 @@ impl Client {
             }
         };
         let (check, sound) = try_join(self.may_play(id), sound).await?;
-        self.playback.notes().sounds.insert(id, sound);
+        self.state().known.sounds.insert(id, sound);
         if check.can_play {
             return Ok(sound);
         }

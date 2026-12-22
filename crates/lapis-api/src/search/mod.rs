@@ -5,12 +5,14 @@ mod overview;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use lapis_model::{
-    AlbumSummary, Answer, ArtistSummary, Cursor, Episode, LyricMatch, Page, Person,
+    AlbumSummary, Answer, ArtistSummary, Cursor, Episode, Exact, LyricMatch, Page, Person,
     PlaylistSummary, PodcastSummary, Result, Search, SearchOverview, SearchQuery, Song, Suggestion,
+    Suggestions,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 
+use self::overview::Info;
 use crate::{
     Api,
     client::Client,
@@ -33,7 +35,7 @@ impl Search for Api {
         self.run(Client::hot_searches)
     }
 
-    fn suggestions(&self, typed: Arc<str>) -> Answer<Vec<Suggestion>> {
+    fn suggestions(&self, typed: Arc<str>) -> Answer<Suggestions> {
         self.run(move |client| client.suggestions(typed))
     }
 
@@ -157,6 +159,9 @@ struct SuggestRecord {
     /// JSON inside of text.
     #[serde(default, deserialize_with = "loose")]
     high_light_info: String,
+    /// What the words name, for some of the first ones.
+    #[serde(default, deserialize_with = "loose")]
+    related_resource: Option<Resource<Info>>,
 }
 
 #[derive(Deserialize)]
@@ -245,6 +250,12 @@ fn hits(words: &str, pieces: &str) -> Vec<Range<usize>> {
     hits
 }
 
+/// How the search was started: the other way of naming it is for who turned a
+/// correction down.
+fn channel(query: &SearchQuery) -> &str {
+    query.exact.as_ref().map_or(CHANNEL, Exact::as_str)
+}
+
 /// What the newer endpoints take.
 fn words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
     Params::default()
@@ -260,7 +271,7 @@ fn old_words(query: &SearchQuery, limit: usize, offset: u32) -> Params {
         .with("s", &*query.words)
         .with("limit", limit)
         .with("offset", offset)
-        .with("queryCorrect", !query.exact)
+        .with("queryCorrect", query.exact.is_none())
 }
 
 fn turn<T, U>(page: Page<T>, items: impl FnOnce(Vec<T>) -> Vec<U>) -> Page<U> {
@@ -287,9 +298,10 @@ impl Client {
             .collect())
     }
 
-    async fn suggestions(self: Arc<Self>, typed: Arc<str>) -> Result<Vec<Suggestion>> {
+    async fn suggestions(self: Arc<Self>, typed: Arc<str>) -> Result<Suggestions> {
+        let mut found = Suggestions::default();
         if typed.trim().is_empty() {
-            return Ok(Vec::new());
+            return Ok(found);
         }
         let request = Request::new(
             "/api/search/pc/suggest/keyword/get",
@@ -297,19 +309,23 @@ impl Client {
         );
         let data = self.ask::<SuggestReply>(&request).await?.data;
         let records = data.suggests.usable(request.label())?;
-        let mut suggestions: Vec<Suggestion> = Vec::with_capacity(records.len());
+
         for record in records {
-            // What stands for an artist or the like can repeat the words of
-            // another one.
-            let known = suggestions.iter().any(|old| old.words == record.keyword);
+            let named = record.related_resource;
+            if let Some(named) = named.and_then(|named| self.best_match(named.base_info)) {
+                found.direct.push(named);
+                continue;
+            }
+            // What stands for a song can repeat the words of another one.
+            let known = found.words.iter().any(|old| old.words == record.keyword);
             if !known && !record.keyword.is_empty() {
-                suggestions.push(Suggestion {
+                found.words.push(Suggestion {
                     hits: hits(&record.keyword, &record.high_light_info),
                     words: record.keyword,
                 });
             }
         }
-        Ok(suggestions)
+        Ok(found)
     }
 
     async fn search_songs(
@@ -321,8 +337,8 @@ impl Client {
         let request = Request::new(
             "/api/search/song/list/page",
             words(&query, PER_PAGE, offset)
-                .with("needCorrect", !query.exact)
-                .with("channel", CHANNEL),
+                .with("needCorrect", query.exact.is_none())
+                .with("channel", channel(&query)),
         );
         let page = self
             .find::<Resource<SongInfo>>(&request, offset, "resources", "totalCount")
@@ -349,16 +365,11 @@ impl Client {
             .find::<LyricRecord>(&request, offset, "resources", "totalCount")
             .await?;
         Ok(turn(page, |records| {
-            let (songs, lines): (Vec<_>, Vec<_>) = records
-                .into_iter()
-                .map(|record| {
-                    let line = record.line();
-                    (record.song, line)
-                })
-                .unzip();
-            self.songs_from(songs, List::default())
-                .into_iter()
-                .zip(lines)
+            let records = records.into_iter().map(|record| {
+                let line = record.line();
+                (record.song, line)
+            });
+            self.songs_with(records)
                 .map(|(song, line)| LyricMatch { song, line })
                 .collect()
         }))
@@ -478,7 +489,7 @@ impl Client {
         let list: List<T> = field(items)
             .and_then(|list| serde_json::from_str(list).ok())
             .unwrap_or_default();
-        let received = list.items.len() + list.skipped;
+        let received = list.received();
         let total: Option<u32> = field(total).and_then(|total| serde_json::from_str(total).ok());
         // Not every endpoint tells, and `more` can be false where there is more.
         let more = field("hasMore")

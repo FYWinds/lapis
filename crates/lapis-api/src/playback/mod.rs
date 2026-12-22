@@ -11,21 +11,16 @@ pub mod ncbl;
 mod reports;
 mod roam;
 
-use std::{
-    collections::HashMap,
-    io,
-    path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::time::Duration;
 
 use lapis_model::{
-    Answer, AudioRequest, AudioStream, DislikeReason, Download, EpisodeId, Media, MediaRequest,
-    Membership, Picks, PlayReport, Playback, PlaylistId, Quality, Roamed, Scene, SongId, Track,
+    Answer, AudioRequest, AudioStream, DislikeReason, Download, Error, ErrorKind, Media,
+    MediaRequest, Membership, Picks, PlayReport, Playback, PlaylistId, Quality, Result, Roamed,
+    Scene, SongId, Track,
 };
 
-use crate::{Api, client::Tuning};
-use reports::Reports;
+use crate::Api;
+pub use reports::Reports;
 
 impl Playback for Api {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
@@ -44,8 +39,8 @@ impl Playback for Api {
         self.run(move |client| client.heartbeat(seed))
     }
 
-    fn roam(&self) -> Answer<Picks> {
-        self.run(|client| client.roam())
+    fn roam(&self, like: Vec<SongId>) -> Answer<Picks> {
+        self.run(|client| client.roam(like))
     }
 
     fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()> {
@@ -81,46 +76,21 @@ impl Playback for Api {
     }
 }
 
-/// What this part of the client keeps in mind.
-pub struct Memory {
-    reports: Reports,
-    notes: Mutex<Notes>,
+/// What the service calls a kind of track, and the number of this one.
+fn named(track: Track) -> Result<(&'static str, u64)> {
+    match track {
+        Track::Song(id) => Ok(("song", id.0)),
+        Track::Episode(id) => Ok(("dj", id.0)),
+        Track::File(_) => Err(local_file()),
+    }
 }
 
-#[derive(Default)]
-struct Notes {
-    /// The sign-in that songs to roam through were already given to.
-    roamed: Option<u64>,
-    /// The number the sound of an episode has among the songs.
-    sounds: HashMap<EpisodeId, SongId>,
-    terms: HashMap<SongId, Terms>,
-}
-
-/// What reports repeat about a song, as the service sent it.
-#[derive(Clone, Copy, Default)]
-struct Terms {
-    fee: i64,
-    right_source: i64,
-}
-
-impl Memory {
-    pub fn new(dir: &Path, tuning: &Tuning) -> io::Result<Self> {
-        Ok(Self {
-            reports: Reports::new(dir, tuning)?,
-            notes: Mutex::default(),
-        })
-    }
-
-    pub fn note_fees(&self, fees: impl IntoIterator<Item = (SongId, i64)>) {
-        let mut notes = self.notes();
-        for (song, fee) in fees {
-            notes.terms.entry(song).or_default().fee = fee;
-        }
-    }
-
-    fn notes(&self) -> MutexGuard<'_, Notes> {
-        self.notes.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// The service has never heard of the files on this machine.
+pub fn local_file() -> Error {
+    Error::new(
+        ErrorKind::NotFound,
+        "a file of this machine, not of the service",
+    )
 }
 
 /// How the service counts the places songs are played or listed from.

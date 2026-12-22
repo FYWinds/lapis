@@ -8,11 +8,11 @@ use lapis_model::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 
+use super::PrivilegesReply;
 use crate::{
-    client::Client,
-    params::{Params, id_list},
+    client::{Client, aside},
+    params::Params,
     records::{
-        access::Privilege,
         albums::AlbumRecord,
         artists::ArtistRecord,
         json::{List, loose},
@@ -31,13 +31,6 @@ struct AlbumReply {
     album: AlbumRecord,
     #[serde(default)]
     songs: List<SongRecord>,
-}
-
-/// About the songs of an album or an artist, which come without.
-#[derive(Default, Deserialize)]
-struct PrivilegesReply {
-    #[serde(default)]
-    data: List<Privilege>,
 }
 
 #[derive(Deserialize)]
@@ -129,14 +122,10 @@ impl Client {
             let songs = reply.hot_songs.usable(page.label())?;
             let mut privileges = None;
             if !songs.is_empty() {
-                let ids = id_list(songs.iter().map(|song| song.id));
-                let request = Request::new(
-                    "/api/song/enhance/privilege",
-                    Params::default().with("ids", ids),
-                );
-                privileges = self.ask_aside::<PrivilegesReply>(&request).await?;
+                let ids = songs.iter().map(|song| song.id);
+                privileges = aside(self.privileges(ids).await);
             }
-            let songs = self.songs_from(songs, privileges.unwrap_or_default().data);
+            let songs = self.songs_from(songs, privileges.unwrap_or_default());
             Ok((reply.artist, songs))
         };
         let ((mut artist, songs), now) =
@@ -162,7 +151,7 @@ impl Client {
                 .with("offset", offset),
         );
         let reply: ArtistSongsReply = self.ask(&request).await?;
-        let received = reply.songs.items.len() + reply.songs.skipped;
+        let received = reply.songs.received();
         let songs = reply.songs.usable(request.label())?;
         let songs = self.songs_from(songs, List::default());
         Ok(pages::page(
@@ -189,7 +178,7 @@ impl Client {
                 .with("offset", offset),
         );
         let reply: ArtistAlbumsReply = self.ask(&request).await?;
-        let received = reply.hot_albums.items.len() + reply.hot_albums.skipped;
+        let received = reply.hot_albums.received();
         let albums = reply.hot_albums.usable(request.label())?;
         let albums = albums.into_iter().map(AlbumRecord::into_summary).collect();
         let total = reply.artist.map(|artist| artist.album_size);
@@ -202,10 +191,6 @@ impl Client {
         self: &Arc<Self>,
         request: &Request,
     ) -> Result<Option<T>> {
-        Ok(self
-            .ask(request)
-            .await
-            .inspect_err(|error| log::warn!("going on without: {error}"))
-            .ok())
+        Ok(aside(self.ask(request).await))
     }
 }

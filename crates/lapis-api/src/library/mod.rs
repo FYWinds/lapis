@@ -160,7 +160,7 @@ impl Client {
 
         let mut state = self.state();
         if state.epoch == epoch {
-            state.lists = Some(lists.iter().map(|list| (list.id, list.kind)).collect());
+            state.known.lists = Some(lists.iter().map(|list| (list.id, list.kind)).collect());
         }
         Ok(lists)
     }
@@ -195,7 +195,7 @@ impl Client {
     pub async fn kind_of(self: &Arc<Self>, id: PlaylistId) -> Result<PlaylistKind> {
         let known = {
             let state = self.state();
-            match (&state.lists, state.account()) {
+            match (&state.known.lists, state.account()) {
                 (Some(lists), _) => Some(lists.get(&id).copied()),
                 (None, None) => Some(None),
                 (None, Some(_)) => None,
@@ -218,12 +218,7 @@ impl Client {
         let known = {
             let state = self.state();
             state.signed_in()?;
-            state.lists.as_ref().map(|lists| {
-                lists
-                    .iter()
-                    .find(|(_, kind)| **kind == PlaylistKind::Liked)
-                    .map(|(id, _)| *id)
-            })
+            state.known.liked_list()
         };
         if let Some(known) = known {
             return Ok(known);

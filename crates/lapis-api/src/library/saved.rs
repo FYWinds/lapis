@@ -77,7 +77,7 @@ impl Client {
                 .with("total", true),
         );
         let reply: AlbumsReply = self.ask(&request).await?;
-        let received = reply.data.items.len() + reply.data.skipped;
+        let received = reply.data.received();
         let albums = reply.data.usable(request.label())?;
         let albums = albums.into_iter().map(AlbumRecord::into_summary).collect();
         Ok(pages::page(

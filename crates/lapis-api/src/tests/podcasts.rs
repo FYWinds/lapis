@@ -15,7 +15,7 @@ pub fn serve(service: &Service) {
         Say::json(
             json!({"code": 200, "data": {"id": 1, "name": "Podcast", "radioFeeType": 1,
             "dj": {"userId": 8, "nickname": "host"}, "programCount": 3, "subed": true,
-            "feeInfo": {"buyed": true}, "commentCount": 4}}),
+            "finished": false, "feeInfo": {"buyed": true, "finished": true}, "commentCount": 4}}),
         )
     });
     service.on("/api/dj/program/detail", |_| {
@@ -64,7 +64,7 @@ fn a_podcast_says_whether_it_is_bought() {
     let bench = Bench::new();
     let ask = || block_on(bench.api.podcast(PodcastId(1)));
     let podcast = ask().expect("a podcast");
-    assert!(podcast.bought && podcast.subscribed);
+    assert!(podcast.bought && podcast.subscribed && podcast.finished);
     assert_eq!(podcast.summary.fee, PodcastFee::PerEpisode);
     assert!(podcast.host.is_some() && podcast.comment_count == Some(4));
 

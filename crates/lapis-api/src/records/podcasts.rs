@@ -75,6 +75,9 @@ pub struct LatestRecord {
 pub struct FeeInfo {
     #[serde(default, deserialize_with = "loose")]
     pub buyed: bool,
+    /// Podcasts inside of episodes have one, too, which can be wrong.
+    #[serde(default, deserialize_with = "loose")]
+    pub finished: bool,
 }
 
 /// An episode of a podcast.
@@ -124,9 +127,7 @@ pub struct EpisodeRecord {
     pub program_fee_type: i32,
     #[serde(default, deserialize_with = "loose")]
     pub radio_fee_type: i32,
-    /// How many songs are heard in it.
-    #[serde(default, deserialize_with = "loose")]
-    pub track_count: u32,
+
     #[serde(default, deserialize_with = "loose")]
     pub songs: List<EitherSong>,
 }
@@ -192,10 +193,12 @@ impl PodcastRecord {
     }
 
     pub fn into_podcast(mut self) -> Podcast {
+        let fee = self.fee_info.take().unwrap_or_default();
         Podcast {
             host: self.dj.take().and_then(UserRecord::into_ref),
             subscribed: self.subed,
-            bought: self.fee_info.as_ref().is_some_and(|fee| fee.buyed),
+            bought: fee.buyed,
+            finished: fee.finished,
             comment_count: self.comment_count,
             summary: self.into_summary(),
         }

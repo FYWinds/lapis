@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use lapis_model::{
     Answer, Comment, CommentId, CommentOrder, Comments, Cursor, Error, ErrorKind, Membership, Page,
-    Person, PlaylistKind, PlaylistSummary, Quote, RankedSong, RankingSpan, Reactions, Result,
-    Social, Thread, Track, UserId, UserProfile,
+    Person, PlaylistSummary, Quote, RankedSong, RankingSpan, Reactions, Result, Social, Thread,
+    Track, UserId, UserProfile,
 };
 use serde::Deserialize;
 
@@ -14,6 +14,7 @@ use crate::{
     client::Client,
     cookies,
     params::Params,
+    playback::local_file,
     records::{
         json::{List, loose, number, text},
         pages,
@@ -130,7 +131,6 @@ struct CommentRecord {
 struct QuoteRecord {
     #[serde(default, deserialize_with = "loose")]
     user: Option<UserRecord>,
-    /// Missing once that comment was deleted.
     #[serde(default, deserialize_with = "loose")]
     content: Option<Arc<str>>,
 }
@@ -172,7 +172,7 @@ struct UserReply {
     #[serde(default, deserialize_with = "loose")]
     listen_songs: u64,
     #[serde(default, deserialize_with = "loose")]
-    create_time: i64,
+    create_time: Option<i64>,
     #[serde(default, deserialize_with = "loose")]
     people_can_see_my_play_record: bool,
 }
@@ -207,7 +207,7 @@ impl CommentRecord {
         let quote = self.be_replied.items.into_iter().find_map(|quote| {
             Some(Quote {
                 author: quote.user?.into_ref()?,
-                text: quote.content.unwrap_or_default(),
+                text: text(quote.content),
             })
         });
         Some(Comment {
@@ -226,7 +226,7 @@ impl CommentRecord {
 
 /// The comments and how many the service sent.
 fn readable(records: List<CommentRecord>, label: &str) -> Result<(Vec<Comment>, usize)> {
-    let received = records.items.len() + records.skipped;
+    let received = records.received();
     let records = records.usable(label)?;
     let comments = records
         .into_iter()
@@ -258,7 +258,7 @@ fn read_hot_place(from: &Cursor) -> Result<(usize, u64)> {
         let (offset, count) = from.as_str().split_once('/')?;
         Some((offset.parse().ok()?, count.parse().ok()?))
     };
-    read().ok_or_else(|| Error::new(ErrorKind::Protocol, "a cursor of another list"))
+    read().ok_or_else(pages::foreign)
 }
 
 impl Client {
@@ -429,6 +429,7 @@ impl Client {
         let (kind, id) = match track {
             Track::Song(id) => (4, id.0),
             Track::Episode(id) => (1, id.0),
+            Track::File(_) => return Err(local_file()),
         };
         let request = Request::new(
             "/api/resource/commentInfo/list",
@@ -459,10 +460,10 @@ impl Client {
                 .with("userId", id.to_string()),
         );
         let reply: UserReply = self.ask(&request).await?;
-        let UserReply { profile, .. } = reply;
+        let profile = reply.profile;
         let is_member = profile.is_member();
         // Accounts of the service itself have a date before all time.
-        let joined_at = profile.create_time.unwrap_or(reply.create_time).max(0);
+        let joined_at = profile.create_time.or(reply.create_time);
         let follow_count = profile.follows.unwrap_or_default();
         let person = profile.into_person().ok_or_else(|| {
             let detail = format!("{}: nobody in the answer", request.label());
@@ -472,7 +473,7 @@ impl Client {
             person,
             is_member,
             level: reply.level,
-            joined_at,
+            joined_at: joined_at.filter(|&at| at > 0),
             follow_count,
             listened_count: reply.listen_songs,
             shows_ranking: reply.people_can_see_my_play_record,
@@ -480,18 +481,7 @@ impl Client {
     }
 
     async fn user_playlists(self: Arc<Self>, id: UserId) -> Result<Vec<PlaylistSummary>> {
-        let lists = self.playlists_of(id).await?;
-        let state = self.state();
-        Ok(lists
-            .into_iter()
-            .map(|list| {
-                // What it is to the account, not to the user asked about.
-                let known = state.lists.as_ref();
-                let kind = known.and_then(|known| known.get(&lapis_model::PlaylistId(list.id)));
-                let kind = kind.copied().unwrap_or(PlaylistKind::Other);
-                list.into_summary(kind)
-            })
-            .collect())
+        Ok(self.playlists_from(self.playlists_of(id).await?))
     }
 
     async fn followed_users(self: Arc<Self>, id: UserId) -> Result<Vec<Person>> {
@@ -557,15 +547,9 @@ impl Client {
             RankingSpan::Week => reply.week_data,
             RankingSpan::AllTime => reply.all_data,
         };
-        let (songs, counts): (Vec<_>, Vec<_>) = records
-            .usable(request.label())?
-            .into_iter()
-            .map(|record| (record.song, record.play_count))
-            .unzip();
+        let records = records.usable(request.label())?.into_iter();
         Ok(self
-            .songs_from(songs, List::default())
-            .into_iter()
-            .zip(counts)
+            .songs_with(records.map(|record| (record.song, record.play_count)))
             .map(|(song, play_count)| RankedSong { song, play_count })
             .collect())
     }

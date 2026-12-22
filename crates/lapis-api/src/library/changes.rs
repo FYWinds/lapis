@@ -14,14 +14,13 @@ use crate::{
     params::{Params, id_list},
     records::{
         json::{Head, loose},
-        playlists::PlaylistRecord,
+        playlists::{PRIVATE, PlaylistRecord},
     },
     refusal,
     transport::Request,
 };
 
 const PUBLIC: i64 = 0;
-const PRIVATE: i64 = 10;
 
 const PHONE_NEEDED: i64 = 521;
 const IN_IT_ALREADY: i64 = 502;
@@ -77,7 +76,7 @@ impl Client {
                 owner: Some(user),
                 kind: PlaylistKind::Own,
                 private: playlist.private,
-                song_count: 0,
+                song_count: Some(0),
                 songs_changed_at: None,
                 play_count: 0,
             },
@@ -189,7 +188,7 @@ impl Client {
         if state.epoch != epoch {
             return;
         }
-        if let Some(lists) = &mut state.lists {
+        if let Some(lists) = &mut state.known.lists {
             match kind {
                 Some(kind) => lists.insert(id, kind),
                 None => lists.remove(&id),

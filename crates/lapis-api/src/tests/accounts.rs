@@ -10,7 +10,7 @@ use std::{
 use lapis_device::Identity;
 use lapis_model::{
     Accounts, Catalog, DeviceKey, DeviceKind, ErrorKind, Library, LoginStep, Membership,
-    SessionEnd, SongId,
+    SessionEnd, SessionEndCause, SongId,
 };
 use serde_json::json;
 
@@ -309,7 +309,7 @@ fn a_session_stays_with_its_device() {
     let api = open_as(other, dir.path(), &service.base, signer.clone(), STILL);
     assert_eq!(block_on(api.account()), Ok(None));
     let end = block_on(api.session_ended()).expect("the news");
-    assert!(end.message.is_some());
+    assert_eq!(end.cause, SessionEndCause::OtherDevice);
     block_on(api.songs(vec![SongId(1)])).expect("songs");
     let seen = service.seen();
     assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
@@ -385,6 +385,7 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
     assert_eq!(
         block_on(bench.api.session_ended()),
         Ok(SessionEnd {
+            cause: SessionEndCause::Removed,
             title: Some("t".into()),
             message: Some("m".into()),
             clear_queue: true,
@@ -418,6 +419,8 @@ fn three_failed_checks_end_a_sign_in() {
         let account = block_on(bench.api.account()).expect("an answer");
         assert_eq!(account.is_some(), signed_in);
     }
+    let end = block_on(bench.api.session_ended()).expect("the news");
+    assert_eq!(end.cause, SessionEndCause::Unknown);
 }
 
 #[test]
@@ -434,7 +437,11 @@ fn whoever_waits_hears_of_the_end() {
     let waiting = thread::spawn(move || block_on(end));
     block_on(bench.api.my_playlists()).expect_err("refused");
     let end = waiting.join().expect("no panic");
-    assert_eq!(end, Ok(SessionEnd::default()));
+    let removed = SessionEnd {
+        cause: SessionEndCause::Removed,
+        ..SessionEnd::default()
+    };
+    assert_eq!(end, Ok(removed));
 
     // Nobody hears of the second end before somebody signs in again.
     bench.sign_in();

@@ -25,9 +25,13 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
 | Crate | Purpose |
 |---|---|
 | `lapis` | The application: window, pages, routing |
-| `lapis-api` | Talks to the music service: request format, sign-in, playlists, songs, stream addresses. `cargo run -p lapis-api --example console` tries it on the terminal |
+| `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
+| `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. `cargo run -p lapis-api --example console` tries it on the terminal |
 | `lapis-device` | The device identity shown to the service, derived from the machine or made up |
 | `lapis-player` | The play queue and play modes, and getting the sound of the current song |
+| `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |
+| `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, and downloads |
+| `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
 | `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
 | `lapis-devtools` | Development mode. Linked only with the `devtools` feature |

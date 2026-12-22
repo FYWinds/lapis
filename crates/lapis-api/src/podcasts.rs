@@ -3,7 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use futures_util::{
-    future,
+    future::try_join,
     stream::{self, StreamExt, TryStreamExt},
 };
 use lapis_model::{
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::{
     Api,
-    client::Client,
+    client::{Client, aside},
     params::Params,
     records::{
         json::{List, loose, number},
@@ -83,7 +83,7 @@ impl Podcasts for Api {
     }
 
     fn podcast_categories(&self) -> Answer<Vec<PodcastCategory>> {
-        self.run(Client::podcast_categories)
+        self.run(async |client: Arc<Client>| client.podcast_categories().await)
     }
 
     fn podcasts_in(
@@ -273,7 +273,7 @@ impl Client {
             more,
             asc,
         } = reply.data;
-        let received = programs.items.len() + programs.skipped;
+        let received = programs.received();
         let is_whole = programs.skipped == 0;
         let records = programs.usable(request.label())?;
         let serials: Vec<i64> = records.iter().map(|record| record.serial_num).collect();
@@ -314,7 +314,7 @@ impl Client {
             has_more,
             update_time,
         } = reply.data;
-        let received = data.items.len() + data.skipped;
+        let received = data.received();
         let next = Place {
             cursor: update_time,
             more: Some(has_more),
@@ -369,13 +369,10 @@ impl Client {
     }
 
     async fn episode(self: Arc<Self>, id: EpisodeId) -> Result<Episode> {
-        let (record, tracks) = future::join(self.episode_record(id), self.episode_tracks(id)).await;
-        let mut record = record?;
-        match tracks {
-            Ok(tracks) if !tracks.items.is_empty() => record.songs = tracks,
-            Ok(_) => {}
-            // The episode is worth showing without its songs.
-            Err(error) => log::warn!("an episode without its songs: {error}"),
+        let tracks = async { Ok(aside(self.episode_tracks(id).await)) };
+        let (mut record, tracks) = try_join(self.episode_record(id), tracks).await?;
+        if let Some(tracks) = tracks.filter(|tracks| !tracks.items.is_empty()) {
+            record.songs = tracks;
         }
         let songs = std::mem::take(&mut record.songs).items;
         let number = believable(record.serial_num);
@@ -453,11 +450,7 @@ impl Client {
         Ok(episodes)
     }
 
-    async fn podcast_categories(self: Arc<Self>) -> Result<Vec<PodcastCategory>> {
-        self.categories().await
-    }
-
-    async fn categories(self: &Arc<Self>) -> Result<Vec<PodcastCategory>> {
+    async fn podcast_categories(self: &Arc<Self>) -> Result<Vec<PodcastCategory>> {
         let request = Request::new("/api/dj/radio/category/list", Params::default());
         let reply: Data<Categories> = self.ask(&request).await?;
         let categories = reply.data.parent_category_vo_list;
@@ -490,7 +483,7 @@ impl Client {
         // not look it up again.
         let (part, place) = match from.as_ref().map(|from| from.as_str().split_once('/')) {
             Some(Some((part, place))) => (part.to_owned(), Some(place)),
-            Some(None) => return Err(Error::new(ErrorKind::Protocol, "a cursor of another list")),
+            Some(None) => return Err(pages::foreign()),
             None => match part {
                 Some(part) => (part.to_string(), None),
                 None => (self.whole_of(category).await?.to_string(), None),
@@ -506,7 +499,7 @@ impl Client {
         );
         let reply: Data<PodcastsOfCategory> = self.ask(&request).await?;
         let PodcastsOfCategory { radio_list, page } = reply.data;
-        let received = radio_list.items.len() + radio_list.skipped;
+        let received = radio_list.received();
         Ok(Page {
             items: summaries(radio_list, request.label())?,
             total: None,
@@ -520,7 +513,7 @@ impl Client {
     /// The part that stands for all of a category. The service wants one named,
     /// and puts this one first.
     async fn whole_of(self: &Arc<Self>, category: PodcastCategoryId) -> Result<PodcastCategoryId> {
-        let categories = self.categories().await?;
+        let categories = self.podcast_categories().await?;
         categories
             .iter()
             .find(|known| known.id == category)

@@ -5,11 +5,13 @@ use lapis_model::{Cursor, Error, ErrorKind, Page, Result};
 /// How many records come before the piece.
 pub fn offset(from: Option<&Cursor>) -> Result<u32> {
     from.map_or(Ok(0), |cursor| {
-        cursor
-            .as_str()
-            .parse()
-            .map_err(|_| Error::new(ErrorKind::Protocol, "a cursor of another list"))
+        cursor.as_str().parse().map_err(|_| foreign())
     })
+}
+
+/// For a cursor that the list it is used with did not make.
+pub fn foreign() -> Error {
+    Error::new(ErrorKind::Protocol, "a cursor of another list")
 }
 
 /// `received` counts what the service sent, also what was left out of `items`:

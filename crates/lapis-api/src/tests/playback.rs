@@ -3,8 +3,9 @@
 use std::time::Duration;
 
 use lapis_model::{
-    Block, DislikeAbout, DislikeReason, EpisodeId, ErrorKind, MediaRequest, Picks, Playability,
-    Playback, Quality, Roamed, Scene, SongId, Track,
+    AudioRequest, Block, DislikeAbout, DislikeReason, EpisodeId, ErrorKind, FileId, Media,
+    MediaRequest, Picks, PlayReport, Playability, Playback, Purpose, Quality, Roamed, Scene,
+    Social, SongId, Track,
 };
 use serde_json::{Value, json};
 
@@ -307,12 +308,12 @@ fn roaming_starts_once_and_goes_on() {
         {"id": 1, "name": "One", "artists": [], "album": null, "duration": 1000, "alg": "x",
          "privilege": {"id": 1, "pl": 320000}},
         {"name": "without a number"},
-        {"id": 2, "name": "Two", "alg": 3, "privilege": {"id": 2, "st": -200}},
+        {"id": 2, "name": "Two", "alg": 3, "reason": "r", "privilege": {"id": 2, "st": -200}},
     ]});
     bench.service.say(GET, Say::Status(500));
-    block_on(bench.api.roam()).expect_err("broken");
+    block_on(bench.api.roam(Vec::new())).expect_err("broken");
     bench.service.say(GET, Say::json(reply));
-    let Picks { picks, songs } = block_on(bench.api.roam()).expect("songs");
+    let Picks { picks, songs } = block_on(bench.api.roam(Vec::new())).expect("songs");
     // The first time came to nothing.
     assert_eq!(bench.service.last(GET).business(), json!({"imageFm": "1"}));
     assert_eq!(songs.len(), 2);
@@ -327,11 +328,15 @@ fn roaming_starts_once_and_goes_on() {
         Some(Playability::Blocked(Block::NoCopyright))
     );
 
-    block_on(bench.api.roam()).expect("more songs");
+    block_on(bench.api.roam(Vec::new())).expect("more songs");
     assert_eq!(bench.service.last(GET).business(), json!({"imageFm": "0"}));
 
+    block_on(bench.api.roam([3, 4].map(SongId).to_vec())).expect("songs like these");
+    let expected = json!({"imageFm": "0", "mode": "FAMILIAR", "sourceIds": r#"["3","4"]"#});
+    assert_eq!(bench.service.last(GET).business(), expected);
+
     let nobody = Bench::new();
-    let error = block_on(nobody.api.roam()).expect_err("nobody");
+    let error = block_on(nobody.api.roam(Vec::new())).expect_err("nobody");
     assert_eq!(error.kind, ErrorKind::SignedOut);
 }
 
@@ -472,4 +477,50 @@ fn a_heartbeat_mixes_new_songs_with_liked_ones() {
             (9, true, None, None),
         ]
     );
+}
+
+#[test]
+fn files_of_this_machine_are_nothing_to_the_service() {
+    let bench = Bench::reporting();
+    let sent = bench.service.seen().len();
+    let track = Track::File(FileId(1));
+    let media = Media {
+        track,
+        url: "https://m7.music.126.net/x".into(),
+        quality: Quality::Standard,
+        container: None,
+        size: 1,
+        bitrate: 1,
+        gain: None,
+        peak: None,
+        md5: None,
+        valid_for: Duration::ZERO,
+        duration: None,
+        trial: None,
+    };
+    let audio = AudioRequest {
+        media,
+        range: 0..1,
+        duration: Duration::ZERO,
+        purpose: Purpose::Play,
+    };
+    let wanted = MediaRequest {
+        track,
+        ..sound(1, Quality::Standard, Scene::Elsewhere)
+    };
+    let errors = [
+        block_on(bench.api.media(wanted)).err(),
+        block_on(bench.api.download(track, Quality::Standard)).err(),
+        block_on(bench.api.audio(audio)).err(),
+        block_on(bench.api.reactions(track)).err(),
+        block_on(bench.api.report(PlayReport {
+            track,
+            ..super::reports::started(1)
+        }))
+        .err(),
+    ];
+    for error in errors {
+        assert_eq!(error.expect("refused").kind, ErrorKind::NotFound);
+    }
+    assert_eq!(bench.service.seen().len(), sent);
 }

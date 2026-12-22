@@ -253,13 +253,16 @@ fn converse(
 struct Script {
     usual: HashMap<String, Arc<Handler>>,
     says: HashMap<String, Say>,
-    signature_status: Option<i64>,
+    /// Instead of an answer to any signed request.
+    turned_down: Option<(i64, Vec<u8>)>,
     /// Requests to this path wait for the lock.
     held: Option<(String, Arc<Mutex<()>>)>,
 }
 
 /// Lets the answers go when dropped.
-pub struct Held(#[allow(dead_code)] std::sync::mpsc::Sender<()>);
+pub struct Held {
+    _gate: std::sync::mpsc::Sender<()>,
+}
 
 /// The pretend music service.
 pub struct Service {
@@ -339,11 +342,12 @@ impl Service {
         });
         wait.recv().expect("the gate is closed");
         lock(&self.script).held = Some((path.to_owned(), gate));
-        Held(release)
+        Held { _gate: release }
     }
 
-    pub fn turn_down_signatures(&self, status: i64) {
-        lock(&self.script).signature_status = Some(status);
+    /// `body` is what comes with it, which should be nothing.
+    pub fn turn_down_signatures(&self, status: i64, body: Vec<u8>) {
+        lock(&self.script).turned_down = Some((status, body));
     }
 }
 
@@ -351,10 +355,10 @@ fn answer(script: &Mutex<Script>, request: &Seen) -> Say {
     let signed = request.target.starts_with("/xeapi/");
     let handler = {
         let script = lock(script);
-        if signed && let Some(status) = script.signature_status {
+        if signed && let Some((status, body)) = &script.turned_down {
             return Say::Full {
                 headers: vec![("x-ud-sts", status.to_string())],
-                body: Vec::new(),
+                body: body.clone(),
             };
         }
         if let Some(say) = script.says.get(&request.path) {

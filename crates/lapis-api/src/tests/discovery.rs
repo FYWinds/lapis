@@ -2,7 +2,7 @@
 
 use lapis_model::{
     AlbumId, ArtistId, Artwork, Discovery, DislikeAbout, DislikeReason, ErrorKind, FeatureTarget,
-    HomeContent, HomeKind, HomeSection, PlaylistId, PlaylistKind, SongId, Tag,
+    HomeContent, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistKind, SongId, Tag,
 };
 use serde_json::{Value, json};
 
@@ -255,7 +255,7 @@ fn daily_songs_come_with_their_reasons() {
     let path = "/api/v3/discovery/recommend/songs";
     let answer = json!({"code": 200, "data": {
         "dailySongs": [
-            {"id": 1, "name": "One", "ar": [{"id": 5, "name": "A"}], "reason": "often",
+            {"id": 1, "name": "One", "ar": [{"id": 5, "name": "A"}], "reason": "often", "alg": "x",
              "privilege": {"id": 1, "fee": 1, "pl": 1}},
             {"id": 2, "name": "Two", "recommendReason": ""},
             {"id": 3, "name": "Three", "recommendReason": 5},
@@ -271,6 +271,7 @@ fn daily_songs_come_with_their_reasons() {
         .collect();
     assert_eq!(reasons, [(1, Some("often")), (2, Some("new")), (3, None)]);
     assert_eq!(songs[0].song.access.tag, Some(Tag::Vip));
+    assert_eq!((songs[0].alg.as_deref(), &songs[1].alg), (Some("x"), &None));
     let seen = bench.service.seen();
     assert_eq!(
         seen.last().expect("a request").business(),
@@ -299,9 +300,12 @@ fn a_disliked_daily_song_can_be_replaced() {
 
     let path = "/api/common/feed/resource/dislike";
     let dislike = |reason: &DislikeReason| {
-        block_on(bench.api.dislike_daily(SongId(1), reason.clone())).map(|song| {
-            song.map(|song| (song.song.id.0, song.reason.as_deref().map(str::to_owned)))
-        })
+        block_on(
+            bench
+                .api
+                .dislike_daily(SongId(1), Some("x".into()), reason.clone()),
+        )
+        .map(|song| song.map(|song| (song.song.id.0, song.reason.as_deref().map(str::to_owned))))
     };
     let answer = json!({"code": 200, "data": {"repushResource":
         {"id": 2, "name": "Two", "ar": [], "reason": "instead"}}});
@@ -309,7 +313,10 @@ fn a_disliked_daily_song_can_be_replaced() {
     assert_eq!(dislike(reason), Ok(Some((2, Some("instead".to_owned())))));
     let sent = bench.service.seen().last().expect("a request").business();
     assert_eq!(sent["dislikeScene"], "DAILY_SONG");
-    assert_eq!(sent["targetId"], "1");
+    assert_eq!(
+        (&sent["targetId"], &sent["alg"]),
+        (&json!("1"), &json!("x"))
+    );
 
     // It is disliked whatever comes back.
     for data in [
@@ -341,6 +348,8 @@ fn charts_are_playlists_in_groups() {
                 {"trackId": 8, "rank": 2, "lastRank": 0, "songName": null},
                 {"rank": 3},
             ]},
+            {"id": 3, "name": "Untold", "targetType": "PLAYLIST", "trackRankList": [
+                {"trackId": 7, "rank": 1, "lastRank": 0}, {"trackId": 8, "rank": 2}]},
             {"id": 0, "name": "Page", "targetType": "H5"},
         ]},
         {"name": "Pages", "list": [{"id": 0, "name": "Page", "targetType": "H5"}]},
@@ -352,16 +361,16 @@ fn charts_are_playlists_in_groups() {
     let groups = block_on(bench.api.charts()).expect("charts");
     let names: Vec<&str> = groups.iter().map(|group| &*group.name).collect();
     assert_eq!(names, ["Main", "More"]);
-    let [hot] = &groups[0].charts[..] else {
+    let [hot, untold] = &groups[0].charts[..] else {
         panic!("{} charts", groups[0].charts.len());
     };
     assert_eq!((hot.id, &*hot.schedule), (PlaylistId(1), "daily"));
-    let ranks: Vec<_> = hot
-        .top
-        .iter()
-        .map(|entry| (entry.rank, entry.last_rank))
-        .collect();
-    assert_eq!(ranks, [(1, Some(3)), (2, None)]);
+    let ranks = |chart: &lapis_model::Chart| -> Vec<LastRank> {
+        chart.top.iter().map(|entry| entry.last_rank).collect()
+    };
+    assert_eq!(ranks(hot), [LastRank::At(3), LastRank::New]);
+    // Not even one place: this chart does not say who is new.
+    assert_eq!(ranks(untold), [LastRank::Unknown; 2]);
     assert_eq!(hot.top[0].song, SongId(7));
     assert_eq!(groups[1].charts[0].artwork, Artwork::Remote("f".into()));
 

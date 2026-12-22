@@ -257,6 +257,38 @@ impl<'de> Deserialize<'de> for EitherSong {
     }
 }
 
+/// A song the service suggests. Why it does stands among the fields of the song.
+pub struct SuggestedSong {
+    pub song: EitherSong,
+    /// The service's name for the reason, which it wants back.
+    pub alg: Option<Arc<str>>,
+    /// In words.
+    pub reason: Option<Arc<str>>,
+}
+
+impl<'de> Deserialize<'de> for SuggestedSong {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Why {
+            #[serde(default, deserialize_with = "loose")]
+            alg: Option<Arc<str>>,
+            #[serde(default, deserialize_with = "loose")]
+            recommend_reason: Option<Arc<str>>,
+            #[serde(default, deserialize_with = "loose")]
+            reason: Option<Arc<str>>,
+        }
+        // Not flattened, for the same reason.
+        let record = <&'de RawValue>::deserialize(deserializer)?.get();
+        let why: Why = serde_json::from_str(record).map_err(D::Error::custom)?;
+        Ok(Self {
+            song: serde_json::from_str(record).map_err(D::Error::custom)?,
+            alg: text(why.alg),
+            reason: text(why.recommend_reason).or(text(why.reason)),
+        })
+    }
+}
+
 impl AnySong for EitherSong {
     fn id(&self) -> u64 {
         match self {
@@ -313,16 +345,10 @@ impl Client {
                 privileges.insert(record.id(), privilege);
             }
         }
-        let fees = privileges
-            .iter()
-            .map(|(&id, privilege)| (SongId(id), privilege.fee));
-        self.playback.note_fees(fees);
+
         let is_member = {
             let mut state = self.state();
-            let flags = privileges
-                .iter()
-                .map(|(&id, privilege)| (SongId(id), privilege.flag));
-            state.flags.extend(flags);
+            state.known.note(privileges.values());
             state.is_member()
         };
         records
@@ -333,6 +359,16 @@ impl Client {
                 record.into_song(access(privilege, is_member), in_cloud)
             })
             .collect()
+    }
+
+    /// The same for songs that have something else with them.
+    pub fn songs_with<S: AnySong, T>(
+        &self,
+        records: impl IntoIterator<Item = (S, T)>,
+    ) -> impl Iterator<Item = (Song, T)> {
+        let (songs, others): (Vec<_>, Vec<_>) = records.into_iter().unzip();
+        let songs = self.songs_from(songs, List::default());
+        songs.into_iter().zip(others)
     }
 }
 

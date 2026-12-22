@@ -17,6 +17,7 @@ mod discovery;
 mod ending;
 mod endpoints;
 mod gate;
+mod known;
 mod library;
 mod params;
 mod playback;
@@ -32,7 +33,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod transport;
-mod unfinished;
+
 mod version;
 
 use std::{

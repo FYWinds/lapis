@@ -3,12 +3,12 @@
 use std::{borrow::Cow, time::Duration};
 
 use lapis_model::{
-    Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Scene, Track,
+    Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Result, Scene,
 };
 use serde::Serialize;
 
-use super::{Terms, member_number, nominal_rate};
-use crate::records::access::quality_name;
+use super::{member_number, named, nominal_rate};
+use crate::{known::Terms, records::access::quality_name};
 
 /// Stands where the fee of a song goes that is not known yet. Nothing else in
 /// a line can look like it: quotes inside of text are escaped.
@@ -81,11 +81,9 @@ struct Line<'a> {
 }
 
 /// The fee is left open when the terms are missing: see [`with_fee`].
-pub fn line(report: &PlayReport, context: &Context) -> String {
-    let (kind, id) = match report.track {
-        Track::Song(id) => ("song", id.to_string()),
-        Track::Episode(id) => ("dj", id.to_string()),
-    };
+pub fn line(report: &PlayReport, context: &Context) -> Result<String> {
+    let (kind, id) = named(report.track)?;
+    let id = id.to_string();
     let roams = report.scene == Scene::Roam;
     let mode = match report.mode {
         _ if roams => "playFm",
@@ -148,7 +146,7 @@ pub fn line(report: &PlayReport, context: &Context) -> String {
         start_channel: "",
     };
     let json = serde_json::to_string(&line).expect("text and numbers always serialize");
-    format!("{}\u{1}{action}\u{1}{json}", context.at)
+    Ok(format!("{}\u{1}{action}\u{1}{json}", context.at))
 }
 
 /// Where it was played from: the kind of place, its number, and whether that
@@ -161,7 +159,7 @@ fn source(
     let whole = |kind| if report.whole_list { kind } else { "track" };
     let none = String::new;
     match (report.scene, report.origin) {
-        (Scene::Roam, _) => ("userfm", track.to_owned(), "track"),
+        (Scene::Roam, _) | (_, Origin::Roam) => ("userfm", track.to_owned(), "track"),
         // All but the song it was turned on with have been recommended.
         (Scene::Heartbeat, origin) if report.alg.is_some() => {
             let list = match origin {
@@ -187,12 +185,16 @@ fn source(
         (_, Origin::Artist(id)) => ("artist", id.to_string(), whole("artist")),
         (_, Origin::Podcast(id)) => ("djradio", id.to_string(), whole("djradio")),
         (_, Origin::Daily) | (Scene::Daily, _) => ("dailySongRecommend", none(), "track"),
-        (Scene::Search, _) => ("search", none(), "track"),
+        (Scene::Search, _) | (_, Origin::Search) => ("search", none(), "track"),
         (Scene::Liked, _) => {
             let id = liked.map_or_else(none, |id| id.to_string());
             ("likeMusic", id, "track")
         }
-        (Scene::Heartbeat | Scene::Elsewhere, Origin::Other) => ("", none(), "track"),
+        // The service has names for these, too, but they are not known.
+        (
+            Scene::Heartbeat | Scene::Elsewhere,
+            Origin::Recent | Origin::Cloud | Origin::Local | Origin::Other,
+        ) => ("", none(), "track"),
     }
 }
 
@@ -207,7 +209,7 @@ pub fn with_fee(line: &str, terms: Option<Terms>) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{Quality, SongId};
+    use lapis_model::{Quality, SongId, Track};
 
     use super::*;
 
@@ -247,11 +249,11 @@ mod tests {
             right_source: 0,
         };
         assert_eq!(
-            with_fee(&line(&started, &context), Some(terms)),
+            with_fee(&line(&started, &context).expect("a line"), Some(terms)),
             "1800000000\u{1}_plv\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"/\\\"fee\\\":null\",\"status\":\"front\",\"id\":\"1000001\",\"bitrate\":320,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":2,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":8,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
         assert_eq!(
-            with_fee(&line(&ended, &context), None),
+            with_fee(&line(&ended, &context).expect("a line"), None),
             "1800000000\u{1}_pld\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"\",\"status\":\"front\",\"id\":\"1000001\",\"time\":61,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"realtime\":61,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":1,\"lyriceffect\":\"default\",\"displayMode\":\"classic\",\"bitrate\":320,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":0,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"disableSystemSleep\":0,\"end\":\"ui\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
     }

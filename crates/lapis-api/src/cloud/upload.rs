@@ -18,11 +18,8 @@ use futures_util::Stream;
 use lapis_model::{
     Answer, CloudFile, Error, ErrorKind, Result, SongId, Upload, UploadStep, Uploading, UserId,
 };
-use reqwest::{
-    RequestBuilder, StatusCode,
-    header::{CONTENT_TYPE, COOKIE, HeaderValue},
-};
-use serde::{Deserialize, de::DeserializeOwned};
+use reqwest::header::{CONTENT_TYPE, HeaderValue};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     sync::mpsc::{self, UnboundedReceiver, UnboundedSender},
@@ -42,9 +39,8 @@ use crate::{
     client::Client,
     crypto,
     params::{Params, escape},
-    records::json::{Head, List, loose},
-    refusal,
-    transport::{Request, describe, header},
+    records::json::{List, loose},
+    transport::{Reply, Request, receive},
 };
 
 /// The service's own client asks both without encryption. That would show the
@@ -264,31 +260,6 @@ struct PublishedReply {
     private_cloud: FileRecord,
 }
 
-/// An answer of the hosts for uploads.
-struct Answered {
-    label: &'static str,
-    code: i64,
-    message: Option<String>,
-    body: String,
-}
-
-impl Answered {
-    fn read<T: DeserializeOwned>(&self) -> Result<T> {
-        serde_json::from_str(&self.body).map_err(|_| {
-            let detail = format!("{}: unexpected answer", self.label);
-            Error::new(ErrorKind::Protocol, detail)
-        })
-    }
-
-    fn accept(self, known: &[(i64, ErrorKind)]) -> Result<Self> {
-        if self.code == refusal::OK {
-            return Ok(self);
-        }
-        let message = self.message.as_deref();
-        Err(refusal::of_change(self.label, self.code, message, known))
-    }
-}
-
 /// A file that is where it belongs, for the service to be told.
 struct Stored {
     resource: String,
@@ -344,7 +315,7 @@ impl Client {
                 }),
             )
             .await?
-            .accept(&[
+            .accept_change(&[
                 (NO_SPACE, ErrorKind::Limit),
                 (RISKY, ErrorKind::Verification),
             ])?;
@@ -587,7 +558,7 @@ impl Client {
         if is_worth_repeating(&reply) {
             reply = self.send_uploads(UPLOAD_HOST, path, None, form).await;
         }
-        Ok(reply?.accept(&[])?.read::<SlotReply>()?.data)
+        Ok(reply?.accept_change(&[])?.read::<SlotReply>()?.data)
     }
 
     async fn storage_hosts(&self, bucket: &str) -> Result<Vec<String>> {
@@ -655,7 +626,7 @@ impl Client {
         if is_worth_repeating(&reply) {
             reply = self.ask_uploads(UPLOAD_HOST, path, wanted).await;
         }
-        let slot = reply?.accept(&[])?.read::<SmallSlotReply>()?.result;
+        let slot = reply?.accept_change(&[])?.read::<SmallSlotReply>()?.result;
         let hosts = self.storage_hosts(&slot.bucket).await?;
         let content_type = (kind == "image").then(|| format!("image/{ending}"));
         let target = Target {
@@ -691,7 +662,7 @@ impl Client {
         if answer.code == 410 && answer.message.as_deref().is_none_or(str::is_empty) {
             answer.message = Some(FORBIDDEN.to_owned());
         }
-        answer.accept(&[(NO_SPACE, ErrorKind::Limit)])?;
+        answer.accept_change(&[(NO_SPACE, ErrorKind::Limit)])?;
         let entered = entered?;
         let file = entered
             .private_cloud
@@ -775,7 +746,7 @@ impl Client {
         host: &str,
         path: &'static str,
         mut params: Value,
-    ) -> Result<Answered> {
+    ) -> Result<Reply> {
         let mut number = [0; 4];
         getrandom::fill(&mut number)
             .map_err(|_| refused(ErrorKind::Storage, "the system has no random numbers"))?;
@@ -797,59 +768,25 @@ impl Client {
         path: &'static str,
         form: Option<&str>,
         body: String,
-    ) -> Result<Answered> {
+    ) -> Result<Reply> {
         let target = match form {
             Some(form) => path.replacen("/api/", form, 1),
             None => path.to_owned(),
         };
-        let version = &self.start().await.version;
-        let mut cookie = header(self.cookie_line(version, None, &target))?;
-        cookie.set_sensitive(true);
-        let request = self
-            .transport
-            .files
-            .post(self.reach(&format!("{host}{target}"))?)
-            .timeout(REQUEST_LIMIT)
-            .header(COOKIE, cookie)
-            .header(
-                CONTENT_TYPE,
-                HeaderValue::from_static("application/x-www-form-urlencoded"),
-            )
-            .body(body);
-        let named = |error: Error| Error::new(error.kind, format!("{path}: {}", error.detail));
-        let body = receive(request).await.map_err(named)?;
-        let body = crypto::open_answer(body)
-            .map_err(|reason| named(Error::new(ErrorKind::Protocol, reason)))?;
-        let mut answered = Answered {
-            label: path,
-            code: refusal::OK,
-            message: None,
-            body,
-        };
-        let head: Head = answered.read()?;
-        if let Some(code) = head.code.0.filter(|&code| code != 0) {
-            answered.code = code;
-        }
-        answered.message = head.msg.or(head.message);
-        log::debug!("{path}: code {}", answered.code);
-        Ok(answered)
+        let kind = HeaderValue::from_static("application/x-www-form-urlencoded");
+        self.ask_elsewhere(host, &target, path, |request| {
+            request
+                .timeout(REQUEST_LIMIT)
+                .header(CONTENT_TYPE, kind)
+                .body(body)
+        })
+        .await
     }
-}
-
-async fn receive(request: RequestBuilder) -> Result<Vec<u8>> {
-    let broken = |error: reqwest::Error| Error::new(ErrorKind::Offline, describe(&error));
-    let response = request.send().await.map_err(broken)?;
-    let status = response.status();
-    if status != StatusCode::OK {
-        let detail = format!("HTTP {}", status.as_u16());
-        return Err(Error::new(ErrorKind::Server, detail));
-    }
-    Ok(response.bytes().await.map_err(broken)?.into())
 }
 
 /// Asking for leave to store something does nothing yet, so it can be asked for
 /// twice.
-fn is_worth_repeating(reply: &Result<Answered>) -> bool {
+fn is_worth_repeating(reply: &Result<Reply>) -> bool {
     matches!(reply, Err(error) if error.kind == ErrorKind::Offline)
 }
 

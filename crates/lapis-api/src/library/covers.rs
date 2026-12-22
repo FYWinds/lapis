@@ -1,26 +1,23 @@
 //! Giving a playlist another cover.
 
-use std::{fmt::Write, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use lapis_model::{Artwork, Error, ErrorKind, PlaylistId, Result};
 use md5::{Digest, Md5};
-use reqwest::{
-    StatusCode,
-    header::{COOKIE, USER_AGENT},
-};
+use reqwest::header::USER_AGENT;
 use serde::Deserialize;
 
 use crate::{
     client::Client,
     cloud::nos::Target,
+    crypto::hex,
     params::Params,
     records::{
-        json::{Head, loose, number, text},
+        json::{loose, number, text},
         pictures::picture,
     },
-    refusal,
-    transport::{Request, describe, header},
+    transport::{Request, header},
 };
 
 /// Asks for a place in the storage. Neither encrypted nor on the host of the
@@ -68,11 +65,7 @@ impl Client {
     ) -> Result<Artwork> {
         self.state().signed_in()?;
         let place = self.cover_place().await?;
-        let mut digest = String::with_capacity(32);
-        for byte in Md5::digest(&file) {
-            // Writing to a string cannot fail.
-            let _ = write!(digest, "{byte:02x}");
-        }
+        let digest = hex(&Md5::digest(&file));
         let target = Target {
             hosts: &[STORAGE_HOST.to_owned()],
             bucket: &place.bucket,
@@ -96,41 +89,18 @@ impl Client {
     }
 
     async fn cover_place(self: &Arc<Self>) -> Result<Place> {
-        let failed = |kind, detail: &str| Error::new(kind, format!("{PLACE}: {detail}"));
-        let version = &self.start().await.version;
-        let mut cookie = header(self.cookie_line(version, None, PLACE))?;
-        cookie.set_sensitive(true);
-        let url = self.reach(&format!("{PLACE_HOST}{PLACE}?{PLACE_QUERY}"))?;
-        let response = self
-            .transport
-            .files
-            .post(url)
-            .timeout(PLACE_TIMEOUT)
-            .header(USER_AGENT, header(version.user_agent.clone())?)
-            .header(COOKIE, cookie)
-            .send()
-            .await
-            .map_err(|error| failed(ErrorKind::Offline, describe(&error)))?;
-        let status = response.status();
-        if status != StatusCode::OK {
-            let detail = format!("HTTP {}", status.as_u16());
-            return Err(failed(ErrorKind::Server, &detail));
-        }
-        let body = response
-            .text()
-            .await
-            .map_err(|error| failed(ErrorKind::Offline, describe(&error)))?;
-        let unexpected = |_| failed(ErrorKind::Protocol, "unexpected answer");
-        let head: Head = serde_json::from_str(&body).map_err(unexpected)?;
-        let code = head.code.0.unwrap_or(refusal::OK);
-        if code != refusal::OK {
-            let message = head.msg.or(head.message);
-            return Err(refusal::of_change(PLACE, code, message.as_deref(), &[]));
-        }
-        let reply: PlaceReply = serde_json::from_str(&body).map_err(unexpected)?;
-        reply
+        let agent = header(self.start().await.version.user_agent.clone())?;
+        let target = format!("{PLACE}?{PLACE_QUERY}");
+        let reply = self
+            .ask_elsewhere(PLACE_HOST, &target, PLACE, |request| {
+                request.timeout(PLACE_TIMEOUT).header(USER_AGENT, agent)
+            })
+            .await?
+            .accept_change(&[])?;
+        let places: PlaceReply = reply.read()?;
+        places
             .data
-            .or(reply.result)
-            .ok_or_else(|| failed(ErrorKind::Protocol, "no place in the answer"))
+            .or(places.result)
+            .ok_or_else(|| Error::new(ErrorKind::Protocol, format!("{PLACE}: no place in it")))
     }
 }

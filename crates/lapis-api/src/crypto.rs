@@ -91,13 +91,20 @@ pub fn visitor_name(device_id: &str) -> String {
     STANDARD.encode(format!("{device_id} {}", masked_digest(device_id)))
 }
 
-pub fn masked_digest(text: &str) -> String {
+fn masked_digest(text: &str) -> String {
     let masked: Vec<u8> = text
         .bytes()
         .zip(MASK.iter().cycle())
         .map(|(byte, mask)| byte ^ mask)
         .collect();
     URL_SAFE.encode(Md5::digest(masked))
+}
+
+/// The way storages want a digest of a file.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len() * 2);
+    push_hex(&mut text, bytes, b"0123456789abcdef");
+    text
 }
 
 fn encrypt(key: &[u8; 16], mut data: Vec<u8>) -> Vec<u8> {

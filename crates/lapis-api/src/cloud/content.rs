@@ -7,6 +7,8 @@ use lapis_model::{Error, ErrorKind, Result};
 use md5::{Digest, Md5};
 use tokio::task::{block_in_place, yield_now};
 
+use crate::crypto::hex;
+
 const DIGEST_PIECE: u64 = 1024 * 1024;
 
 pub enum Content {
@@ -56,8 +58,7 @@ impl Content {
             start = end;
             yield_now().await;
         }
-        let digest = digest.finalize();
-        Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+        Ok(hex(&digest.finalize()))
     }
 }
 

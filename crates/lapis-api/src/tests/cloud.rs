@@ -11,8 +11,8 @@ use std::{
 
 use futures_util::StreamExt;
 use lapis_model::{
-    Cloud, CloudFile, Container, Error, ErrorKind, FileTags, Quality, SongId, Upload, UploadStep,
-    Uploading,
+    Cloud, CloudFile, Container, Error, ErrorKind, FileTags, Lyrics, Quality, SongId, Upload,
+    UploadStep, Uploading,
 };
 use serde_json::{Value, json};
 
@@ -133,6 +133,24 @@ fn deleting_tells_what_is_left() {
         delete(vec![1]).expect_err("refused").kind,
         ErrorKind::Refused
     );
+}
+
+#[test]
+fn lyrics_of_files_are_plain_text() {
+    let bench = Bench::signed_in();
+    let path = "/api/cloud/lyric/get";
+    let ask = |lyric: Value| {
+        let reply = json!({"code": 200, "lrc": lyric, "krc": ""});
+        bench.service.say(path, Say::json(reply));
+        block_on(bench.api.cloud_lyrics(SongId(4))).expect("an answer")
+    };
+    let Lyrics::Written(sheet) = ask(json!("[00:01.00]one\n[00:02.00]two")) else {
+        panic!("not lyrics");
+    };
+    assert_eq!((sheet.lines.len(), &*sheet.lines[1].text), (2, "two"));
+    let expected = json!({"songId": "4", "userId": "7", "lv": "-1", "kv": "-1"});
+    assert_eq!(bench.service.last(path).business(), expected);
+    assert_eq!(ask(json!("")), Lyrics::Missing);
 }
 
 #[test]

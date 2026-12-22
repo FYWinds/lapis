@@ -7,8 +7,8 @@ use std::sync::{
 
 use bytes::Bytes;
 use lapis_model::{
-    AlbumId, ArtistId, Artwork, Catalog, DeviceKind, ErrorKind, Library, NewPlaylist, PlaylistEdit,
-    PlaylistId, PlaylistKind, SongId, TrackEntry,
+    AlbumId, ArtistId, Artwork, Catalog, DeviceKind, ErrorKind, LastRank, Library, NewPlaylist,
+    PlaylistEdit, PlaylistId, PlaylistKind, SongId, TrackEntry,
 };
 use serde_json::json;
 
@@ -307,6 +307,7 @@ fn song_tags_come_with_their_songs() {
     let entry = |id, added_at| TrackEntry {
         song: SongId(id),
         added_at,
+        last_rank: LastRank::Unknown,
     };
     let entries = [entry(1, Some(1000)), entry(2, None)];
     let groups = block_on(bench.api.song_tags(entries.into())).expect("tags");

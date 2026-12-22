@@ -61,7 +61,7 @@ fn the_latest_comments_are_read_with_what_is_missing() {
     assert_eq!(first.place.as_deref(), Some("somewhere"));
     // The words of a deleted comment are gone, not the comment on it.
     let quote = first.quote.as_ref().expect("a quote");
-    assert_eq!((quote.author.id, &*quote.text), (UserId(9), ""));
+    assert_eq!((quote.author.id, quote.text.as_ref()), (UserId(9), None));
     assert!(second.quote.is_none() && second.place.is_none() && second.like_count == 0);
 
     // Behind all that was sent, not only behind what could be read.
@@ -212,13 +212,13 @@ fn a_profile_is_read_with_what_is_missing() {
     let expected = json!({"all": "true", "userId": "8"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert!(read.is_member && read.shows_ranking && read.person.follows_back);
-    assert_eq!((read.level, read.joined_at), (9, 5));
+    assert_eq!((read.level, read.joined_at), (9, Some(5)));
     assert_eq!((read.follow_count, read.listened_count), (4, 100));
 
     let reply = json!({"code": 200, "createTime": -1, "profile": {"userId": 8}});
     bench.service.say(path, Say::json(reply));
     let read = block_on(bench.api.user(UserId(8))).expect("a profile");
-    assert_eq!((read.joined_at, read.level), (0, 0));
+    assert_eq!((read.joined_at, read.level), (None, 0));
     assert!(!read.shows_ranking);
 
     bench.service.say(path, Say::json(json!({"code": 404})));

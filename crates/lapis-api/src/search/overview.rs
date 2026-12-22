@@ -3,10 +3,10 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use lapis_model::{BestMatch, Excerpt, Result, SearchOverview, SearchQuery};
+use lapis_model::{BestMatch, Correction, Exact, Excerpt, Result, SearchOverview, SearchQuery};
 use serde::Deserialize;
 
-use super::{CHANNEL, album_summaries, artist_summaries, people};
+use super::{Resource, album_summaries, artist_summaries, channel, people};
 use crate::{
     client::Client,
     params::Params,
@@ -44,7 +44,7 @@ struct Results {
 struct Block {
     block_code: String,
     #[serde(default)]
-    resources: List<Resource>,
+    resources: List<Resource<Info>>,
     /// Leads to the whole list.
     #[serde(default, deserialize_with = "loose")]
     more: More,
@@ -74,16 +74,10 @@ impl More {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Resource {
-    base_info: Info,
-}
-
 /// The one thing a resource is, under a name that tells its kind.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Info {
+pub(super) struct Info {
     #[serde(default, deserialize_with = "loose")]
     simple_song_data: Option<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
@@ -111,6 +105,16 @@ struct Rewrite {
     #[serde(rename = "type")]
     kind: String,
     rewrite_query: Arc<str>,
+    #[serde(default, deserialize_with = "loose")]
+    search_qc_reminder: Reminder,
+}
+
+/// The words that tell of the correction, and lead back.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reminder {
+    #[serde(default, deserialize_with = "loose")]
+    qc_reminder_channel: String,
 }
 
 impl Info {
@@ -130,7 +134,7 @@ struct Found {
 }
 
 impl Found {
-    fn resources(&mut self, code: &str) -> Vec<Resource> {
+    fn resources(&mut self, code: &str) -> Vec<Resource<Info>> {
         self.blocks
             .remove(code)
             .map(|block| block.resources.items)
@@ -175,8 +179,8 @@ impl Client {
             Params::default()
                 .with("keyword", &*query.words)
                 .with("scene", "normal")
-                .with("needCorrect", !query.exact)
-                .with("channel", CHANNEL)
+                .with("needCorrect", query.exact.is_none())
+                .with("channel", channel(&query))
                 .with("bizQueryInfo", ""),
         );
         let reply = self.call(&request).await?;
@@ -202,8 +206,16 @@ impl Client {
             .into_iter()
             .find_map(|resource| resource.base_info.rewrite)
             .filter(|rewrite| rewrite.kind == CORRECTED)
-            .map(|rewrite| rewrite.rewrite_query)
-            .filter(|words| !words.is_empty() && *words != query.words);
+            .filter(|rewrite| {
+                !rewrite.rewrite_query.is_empty() && rewrite.rewrite_query != query.words
+            })
+            .map(|rewrite| Correction {
+                words: rewrite.rewrite_query,
+                original: SearchQuery {
+                    words: query.words.clone(),
+                    exact: Some(Exact::new(rewrite.search_qc_reminder.qc_reminder_channel)),
+                },
+            });
         let mut best = found.resources("search_block_best_match");
         // Stands in for the other when the words are somebody's name.
         best.append(&mut found.resources("search_block_hot_result_core_resources"));
@@ -251,12 +263,15 @@ impl Client {
     }
 
     /// `None` for a kind that has no place there.
-    fn best_match(&self, mut info: Info) -> Option<BestMatch> {
+    pub(super) fn best_match(&self, mut info: Info) -> Option<BestMatch> {
         if let Some(artist) = info.artist.take() {
             return artist_summaries(vec![artist]).pop().map(BestMatch::Artist);
         }
         if let Some(album) = info.album_data.take() {
             return album_summaries(vec![album]).pop().map(BestMatch::Album);
+        }
+        if let Some(podcast) = info.podcast.take() {
+            return Some(BestMatch::Podcast(podcast.into_summary()));
         }
         let playlist = self.playlists_from(vec![info.playlist()?]).pop();
         playlist.map(BestMatch::Playlist)

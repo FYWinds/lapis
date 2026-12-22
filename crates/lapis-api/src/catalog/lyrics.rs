@@ -79,6 +79,15 @@ impl Client {
     }
 }
 
+/// The same text as [`LyricsReply::lrc`], for songs only a user has.
+pub fn from_text(lyric: String) -> Lyrics {
+    LyricsReply {
+        lrc: Track { lyric },
+        ..LyricsReply::default()
+    }
+    .into_lyrics()
+}
+
 impl LyricsReply {
     fn into_lyrics(self) -> Lyrics {
         if self.pure_music {

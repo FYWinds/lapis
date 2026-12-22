@@ -87,12 +87,16 @@ fn from_a_code_to_an_address() {
             (12, PlaylistKind::Subscribed),
         ]
     );
-    assert_eq!(lists[0].song_count, 4, "songs from the cloud drive count");
+    assert_eq!(
+        lists[0].song_count,
+        Some(4),
+        "songs from the cloud drive count"
+    );
     assert!(lists[1].private && !lists[0].private);
 
     let liked = block_on(api.playlist(PlaylistId(10))).expect("a playlist");
     assert_eq!(liked.summary.kind, PlaylistKind::Liked);
-    assert_eq!(liked.summary.song_count, 4);
+    assert_eq!(liked.summary.song_count, Some(4));
     let entries: Vec<_> = liked
         .entries
         .iter()

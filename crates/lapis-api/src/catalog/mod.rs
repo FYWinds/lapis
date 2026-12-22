@@ -1,7 +1,7 @@
 //! What the service has, looked up by its number.
 
 mod identify;
-mod lyrics;
+pub mod lyrics;
 mod pages;
 
 use std::{
@@ -19,7 +19,7 @@ use serde::Deserialize;
 use crate::{
     Api,
     client::Client,
-    params::Params,
+    params::{Params, id_list},
     playback::scene_number,
     records::{access::Privilege, json::List, playlists::PlaylistRecord, songs::SongRecord},
     transport::Request,
@@ -82,6 +82,13 @@ struct SongsReply {
     privileges: List<Privilege>,
 }
 
+/// About songs that came without.
+#[derive(Default, Deserialize)]
+struct PrivilegesReply {
+    #[serde(default)]
+    data: List<Privilege>,
+}
+
 impl Client {
     async fn playlist(self: Arc<Self>, id: PlaylistId) -> Result<Playlist> {
         let kind = self.kind_of(id).await?;
@@ -113,6 +120,37 @@ impl Client {
         Ok(playlist.into_playlist(kind, entries, songs))
     }
 
+    /// The records of songs, and what the account may do with them.
+    pub async fn song_records(
+        self: &Arc<Self>,
+        ids: &[SongId],
+    ) -> Result<(Vec<SongRecord>, List<Privilege>)> {
+        let list: Vec<String> = ids
+            .iter()
+            .map(|id| format!(r#"{{"id":"{id}","v":0}}"#))
+            .collect();
+        let request = Request::new(
+            "/api/v3/song/detail",
+            Params::default()
+                .with("c", format!("[{}]", list.join(",")))
+                .with("trialMode", scene_number(Scene::Elsewhere)),
+        );
+        let reply: SongsReply = self.ask(&request).await?;
+        Ok((reply.songs.usable(request.label())?, reply.privileges))
+    }
+
+    /// Only what the account may do with them.
+    pub async fn privileges(
+        self: &Arc<Self>,
+        ids: impl IntoIterator<Item = u64>,
+    ) -> Result<List<Privilege>> {
+        let request = Request::new(
+            "/api/song/enhance/privilege",
+            Params::default().with("ids", id_list(ids)),
+        );
+        Ok(self.ask::<PrivilegesReply>(&request).await?.data)
+    }
+
     pub async fn songs(self: Arc<Self>, ids: Vec<SongId>) -> Result<Vec<Song>> {
         let mut seen = HashSet::with_capacity(ids.len());
         let wanted: Vec<SongId> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
@@ -138,18 +176,7 @@ impl Client {
     }
 
     async fn song_batch(self: &Arc<Self>, ids: &[SongId]) -> Result<Vec<Song>> {
-        let list: Vec<String> = ids
-            .iter()
-            .map(|id| format!(r#"{{"id":"{id}","v":0}}"#))
-            .collect();
-        let request = Request::new(
-            "/api/v3/song/detail",
-            Params::default()
-                .with("c", format!("[{}]", list.join(",")))
-                .with("trialMode", scene_number(Scene::Elsewhere)),
-        );
-        let reply: SongsReply = self.ask(&request).await?;
-        let songs = reply.songs.usable(request.label())?;
-        Ok(self.songs_from(songs, reply.privileges))
+        let (songs, privileges) = self.song_records(ids).await?;
+        Ok(self.songs_from(songs, privileges))
     }
 }

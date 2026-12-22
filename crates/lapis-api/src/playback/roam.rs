@@ -2,16 +2,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use lapis_model::{Pick, Picks, Result, Roamed, Song};
-use serde::{Deserialize, Deserializer, de::Error as _};
-use serde_json::value::RawValue;
+use lapis_model::{Pick, Picks, Result, Roamed, Song, SongId};
+use serde::Deserialize;
 
 use crate::{
     client::Client,
-    params::Params,
+    params::{Params, id_list},
     records::{
         json::{List, text},
-        songs::OldSongRecord,
+        songs::SuggestedSong,
     },
     transport::Request,
 };
@@ -22,60 +21,35 @@ pub const PLACE: &str = "PRIVATE_FM";
 #[derive(Deserialize)]
 struct RoamReply {
     #[serde(default)]
-    data: List<RoamRecord>,
-}
-
-/// A song with a word on why it was picked.
-struct RoamRecord {
-    song: OldSongRecord,
-    alg: Option<Arc<str>>,
-}
-
-impl<'de> Deserialize<'de> for RoamRecord {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Why {
-            alg: Option<Arc<str>>,
-        }
-
-        // Read twice: lists inside of a flattened struct cannot leave out what
-        // is unreadable.
-        let raw = <&RawValue>::deserialize(deserializer)?.get();
-        Ok(Self {
-            song: serde_json::from_str(raw).map_err(D::Error::custom)?,
-            alg: serde_json::from_str::<Why>(raw)
-                .ok()
-                .and_then(|why| why.alg),
-        })
-    }
+    data: List<SuggestedSong>,
 }
 
 impl Client {
-    pub async fn roam(self: Arc<Self>) -> Result<Picks> {
-        let epoch = {
+    pub async fn roam(self: Arc<Self>, like: Vec<SongId>) -> Result<Picks> {
+        let (epoch, first) = {
             let state = self.state();
             state.signed_in()?;
-            state.epoch
+            (state.epoch, !state.known.roamed)
         };
-        let first = self.playback.notes().roamed != Some(epoch);
-        let request = Request::new(
-            "/api/v1/radio/get",
-            Params::default().with("imageFm", u8::from(first)),
-        );
+        let mut params = Params::default().with("imageFm", u8::from(first));
+        if !like.is_empty() {
+            params = params
+                .with("mode", "FAMILIAR")
+                .with("sourceIds", id_list(like));
+        }
+        let request = Request::new("/api/v1/radio/get", params);
         let reply: RoamReply = self.ask(&request).await?;
         let records = reply.data.usable(request.label())?;
-        self.playback.notes().roamed = Some(epoch);
+        {
+            let mut state = self.state();
+            state.known.roamed |= state.epoch == epoch;
+        }
 
-        let (records, algs): (Vec<_>, Vec<_>) = records
-            .into_iter()
-            .map(|record| (record.song, record.alg))
+        let records = records.into_iter().map(|record| (record.song, record.alg));
+        let (picks, songs) = self
+            .songs_with(records)
+            .map(|(song, alg)| (picked(&song, alg, true), song))
             .unzip();
-        let songs = self.songs_from(records, List::default());
-        let picks = songs
-            .iter()
-            .zip(algs)
-            .map(|(song, alg)| picked(song, alg, true))
-            .collect();
         Ok(Picks { picks, songs })
     }
 

@@ -8,10 +8,10 @@ use std::{collections::HashMap, sync::Arc};
 
 use lapis_model::{
     Answer, ArtistId, ArtistSummary, Chart, ChartEntry, ChartGroup, DailySong, Discovery,
-    DislikeReason, HomeKind, HomeSection, PlaylistId, PlaylistSummary, Result, Song, SongId,
+    DislikeReason, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistSummary, Result, Song,
+    SongId,
 };
-use serde::{Deserialize, Deserializer, de::Error as _};
-use serde_json::value::RawValue;
+use serde::Deserialize;
 
 use crate::{
     Api,
@@ -22,7 +22,7 @@ use crate::{
         json::{List, lax, loose, text},
         pictures::picture,
         playlists::PlaylistRecord,
-        songs::{EitherSong, OldSongRecord},
+        songs::{OldSongRecord, SuggestedSong},
     },
     transport::Request,
 };
@@ -52,8 +52,13 @@ impl Discovery for Api {
         self.run(async move |client: Arc<Client>| client.dislike_reasons(DAILY, song).await)
     }
 
-    fn dislike_daily(&self, song: SongId, reason: DislikeReason) -> Answer<Option<DailySong>> {
-        self.run(move |client| client.dislike_daily(song, reason))
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        alg: Option<Arc<str>>,
+        reason: DislikeReason,
+    ) -> Answer<Option<DailySong>> {
+        self.run(move |client| client.dislike_daily(song, alg, reason))
     }
 
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
@@ -75,35 +80,9 @@ struct DailyReply {
 #[serde(rename_all = "camelCase")]
 struct DailyData {
     #[serde(default)]
-    daily_songs: List<DailyRecord>,
+    daily_songs: List<SuggestedSong>,
     #[serde(default, deserialize_with = "loose")]
     recommend_reasons: List<ReasonOfSong>,
-}
-
-/// A song and, among its fields, why it is there.
-struct DailyRecord {
-    song: EitherSong,
-    reason: Option<Arc<str>>,
-}
-
-impl<'de> Deserialize<'de> for DailyRecord {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Why {
-            #[serde(default, deserialize_with = "loose")]
-            recommend_reason: Option<Arc<str>>,
-            #[serde(default, deserialize_with = "loose")]
-            reason: Option<Arc<str>>,
-        }
-        // Not flattened: lists inside the song need the text itself to read.
-        let record = <&'de RawValue>::deserialize(deserializer)?.get();
-        let why: Why = serde_json::from_str(record).map_err(D::Error::custom)?;
-        Ok(Self {
-            song: serde_json::from_str(record).map_err(D::Error::custom)?,
-            reason: text(why.recommend_reason).or(text(why.reason)),
-        })
-    }
 }
 
 #[derive(Deserialize)]
@@ -123,7 +102,7 @@ struct DislikeReply {
 #[serde(rename_all = "camelCase")]
 struct Replacement {
     #[serde(default, deserialize_with = "loose")]
-    repush_resource: Option<DailyRecord>,
+    repush_resource: Option<SuggestedSong>,
 }
 
 #[derive(Deserialize)]
@@ -178,20 +157,28 @@ impl ChartRecord {
     }
 
     fn into_chart(self) -> Chart {
-        let top = self.track_rank_list.items.into_iter();
+        let top = self.track_rank_list.items;
+        // Zero is for songs that were not on it, and for charts without places
+        // of last time.
+        let tells = top.iter().any(|entry| entry.last_rank > 0);
         Chart {
             id: PlaylistId(self.id),
             title: self.name,
             artwork: picture(text(self.cover_url).or(self.first_cover_url)),
             schedule: self.update_frequency,
             top: top
+                .into_iter()
                 .map(|entry| ChartEntry {
                     song: SongId(entry.track_id),
                     title: entry.song_name,
                     artists: entry.artist_name,
                     artwork: picture(entry.cover_img_url),
                     rank: entry.rank,
-                    last_rank: u32::try_from(entry.last_rank).ok().filter(|&rank| rank > 0),
+                    last_rank: match u32::try_from(entry.last_rank) {
+                        Ok(rank @ 1..) => LastRank::At(rank),
+                        _ if tells => LastRank::New,
+                        _ => LastRank::Unknown,
+                    },
                 })
                 .collect(),
         }
@@ -241,24 +228,20 @@ impl Client {
         Ok(songs)
     }
 
-    fn daily_from(&self, records: Vec<DailyRecord>) -> Vec<DailySong> {
-        let (songs, reasons): (Vec<_>, Vec<_>) = records
-            .into_iter()
-            .map(|record| (record.song, record.reason))
-            .unzip();
-        self.songs_from(songs, List::default())
-            .into_iter()
-            .zip(reasons)
-            .map(|(song, reason)| DailySong { song, reason })
+    fn daily_from(&self, records: Vec<SuggestedSong>) -> Vec<DailySong> {
+        let records = records.into_iter();
+        self.songs_with(records.map(|record| (record.song, (record.alg, record.reason))))
+            .map(|(song, (alg, reason))| DailySong { song, reason, alg })
             .collect()
     }
 
     async fn dislike_daily(
         self: Arc<Self>,
         song: SongId,
+        alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Result<Option<DailySong>> {
-        let reply = self.dislike(DAILY, song, None, &reason).await?;
+        let reply = self.dislike(DAILY, song, alg.as_deref(), &reason).await?;
         // It is done, whatever else the answer says.
         let replacement = reply
             .read::<DislikeReply>()

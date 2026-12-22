@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use lapis_model::{Catalog, SongId};
+use lapis_model::{Catalog, Library, SongId};
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op};
 use serde_json::{Value, json};
 
@@ -225,7 +225,7 @@ fn turned_down_signatures_cost_no_answer() {
             .starts_with("/xeapi/")
     });
 
-    bench.service.turn_down_signatures(20_000);
+    bench.service.turn_down_signatures(20_000, Vec::new());
     let sent = bench.service.seen().len();
     for _ in 0..4 {
         songs();
@@ -255,6 +255,32 @@ fn turned_down_signatures_cost_no_answer() {
             (false, "AutoDegrade"),
         ]
     );
+}
+
+#[test]
+fn a_change_somebody_answered_is_not_sent_again() {
+    let mut bench = Bench::signed_in();
+    let signer = PretendSigner::start();
+    bench.reopen(signer.config(), STILL);
+    let path = "/api/song/like";
+    bench.service.say(path, Say::json(json!({"code": 200})));
+    let like = || block_on(bench.api.set_liked(SongId(1), true));
+    let last = || bench.service.last(path).target.starts_with("/xeapi/");
+    eventually("requests are signed", || {
+        like().expect("done");
+        last()
+    });
+
+    // Nobody took it in.
+    let sent = bench.service.count(path);
+    bench.service.turn_down_signatures(20_000, Vec::new());
+    like().expect("done");
+    assert!(bench.service.count(path) == sent + 2 && !last());
+
+    let answer = json!({"code": 200}).to_string().into_bytes();
+    bench.service.turn_down_signatures(20_000, answer);
+    like().expect("done");
+    assert!(bench.service.count(path) == sent + 3 && last());
 }
 
 /// `LAPIS_SIGN_LIBRARY` names a sign library, `LAPIS_SIGN_URL` and

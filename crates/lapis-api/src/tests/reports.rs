@@ -96,7 +96,7 @@ pub fn serve(service: &Service) {
     });
 }
 
-fn started(song: u64) -> PlayReport {
+pub fn started(song: u64) -> PlayReport {
     PlayReport {
         event: PlayEvent::Started,
         track: Track::Song(SongId(song)),
@@ -123,7 +123,7 @@ fn ended(song: u64, why: PlayEnd) -> PlayReport {
 }
 
 impl Bench {
-    fn reporting() -> Self {
+    pub fn reporting() -> Self {
         let bench = Self::signed_in();
         block_on(bench.api.set_reporting(true)).expect("on");
         bench
@@ -361,6 +361,14 @@ fn every_place_has_its_name() {
         (
             from(Scene::Roam, Origin::Other),
             ["playFm", "userfm", "1", "track"],
+        ),
+        (
+            from(Scene::Elsewhere, Origin::Search),
+            ["circulation", "search", "", "track"],
+        ),
+        (
+            from(Scene::Elsewhere, Origin::Recent),
+            ["circulation", "", "", "track"],
         ),
         (
             from(Scene::Daily, Origin::Daily),

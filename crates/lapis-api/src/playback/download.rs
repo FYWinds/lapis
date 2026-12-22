@@ -2,18 +2,16 @@
 
 use std::sync::Arc;
 
-use lapis_model::{Download, ErrorKind, Label, Quality, Result, SongId, Track};
+use lapis_model::{Download, Error, ErrorKind, Label, Quality, Result, SongId, Track};
 use serde::Deserialize;
 
-use super::{episodes::sound_of, media::MediaRecord};
+use super::{episodes::sound_of, local_file, media::MediaRecord};
 use crate::{
     client::Client,
     params::Params,
     records::{
         access::{FEE_ALBUM, is_sealed, quality_name},
-        json::List,
         podcasts::EpisodeRecord,
-        songs::SongRecord,
     },
     refusal,
     transport::Request,
@@ -40,12 +38,6 @@ struct DownloadReply {
     data: MediaRecord,
 }
 
-#[derive(Deserialize)]
-struct SongsReply {
-    #[serde(default)]
-    songs: List<SongRecord>,
-}
-
 impl Client {
     pub async fn download(self: Arc<Self>, track: Track, quality: Quality) -> Result<Download> {
         // The label comes first: an address may count against what the account
@@ -56,6 +48,7 @@ impl Client {
                 let record = self.episode_record(id).await?;
                 (sound_of(&record)?, Label::default(), Some(record))
             }
+            Track::File(_) => return Err(local_file()),
         };
         let (asked, immersion) = self.wanted(sound, quality).await?;
         let request = Request::new(
@@ -93,18 +86,12 @@ impl Client {
     }
 
     async fn label(self: &Arc<Self>, song: SongId) -> Result<Label> {
-        let request = Request::new(
-            "/api/v3/song/detail",
-            Params::default()
-                .with("c", format!(r#"[{{"id":"{song}","v":0}}]"#))
-                .with("trialMode", -1),
-        );
-        let reply: SongsReply = self.ask(&request).await?;
-        let songs = reply.songs.usable(request.label())?;
-        match songs.iter().find(|record| record.id == song.0) {
-            Some(record) => Ok(record.label()),
-            None => Err(refusal::of_question(request.label(), 404, None)),
-        }
+        let (songs, _) = self.song_records(&[song]).await?;
+        songs
+            .iter()
+            .find(|record| record.id == song.0)
+            .map(|record| record.label())
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such song"))
     }
 }
 

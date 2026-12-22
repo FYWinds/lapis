@@ -17,8 +17,7 @@ use std::{
 use bytes::Bytes;
 use flate2::read::GzDecoder;
 use lapis_model::{
-    Error, ErrorKind, Membership, PlayReport, PlaylistId, PlaylistKind, Result, SongId, Track,
-    UserId,
+    Error, ErrorKind, Membership, PlayReport, PlaylistId, Result, SongId, Track, UserId,
 };
 use reqwest::header::{
     ACCEPT_ENCODING, ACCEPT_LANGUAGE, CONNECTION, CONTENT_TYPE, COOKIE, HOST, HeaderMap,
@@ -32,13 +31,13 @@ use tokio::{
 };
 
 use super::{
-    Terms,
     line::{Context, line, with_fee},
     ncbl::{self, Secrets},
 };
 use crate::{
-    client::{Client, Engine, State, Tuning},
+    client::{Client, Engine, Tuning},
     cookies,
+    known::Terms,
     params::Params,
     records::json::{Code, List, loose},
     refusal, store,
@@ -247,7 +246,7 @@ enum Round {
 
 impl Client {
     pub fn set_reporting(self: &Arc<Self>, on: bool) -> Result<()> {
-        let reports = &self.playback.reports;
+        let reports = &self.reports;
         let mut desk = reports.desk();
         if on {
             if desk.sender.is_none() {
@@ -273,29 +272,31 @@ impl Client {
 
     /// Writes a report down. It goes out by itself.
     pub fn report(self: &Arc<Self>, report: &PlayReport) -> Result<()> {
-        let reports = &self.playback.reports;
+        let reports = &self.reports;
         if !reports.is_on() {
             return Ok(());
         }
-        let (owner, membership, liked) = {
+        let song = match report.track {
+            Track::Song(song) => Some(song),
+            _ => None,
+        };
+        let (owner, context) = {
             let state = self.state();
             let account = state.account();
-            let owner = account.map(|account| account.user.id);
-            let membership = account.map_or(Membership::None, |account| account.membership);
-            (owner, membership, known_liked(&state))
+            let terms = match song {
+                Some(song) => state.known.songs.get(&song).and_then(|song| song.terms),
+                // Paying for the others works in another way.
+                None => Some(Terms::default()),
+            };
+            let context = Context {
+                at: cookies::now() / 1000,
+                membership: account.map_or(Membership::None, |account| account.membership),
+                liked: state.known.liked_list().flatten(),
+                terms,
+            };
+            (account.map(|account| account.user.id), context)
         };
-        let (song, terms) = match report.track {
-            Track::Song(song) => (Some(song), self.playback.notes().terms.get(&song).copied()),
-            // Paying for these works in another way.
-            Track::Episode(_) => (None, Some(Terms::default())),
-        };
-        let context = Context {
-            at: cookies::now() / 1000,
-            membership,
-            liked,
-            terms,
-        };
-        let line = line(report, &context);
+        let line = line(report, &context)?;
         if line.len() > REPORT_LENGTH {
             return Err(unsent(ErrorKind::Protocol, "a report is too long"));
         }
@@ -307,7 +308,7 @@ impl Client {
         desk.journal.fresh.push(Report {
             owner,
             line,
-            song: song.filter(|_| terms.is_none()),
+            song: song.filter(|_| context.terms.is_none()),
         });
         desk.journal.drop_oldest();
         reports.news.notify_one();
@@ -315,7 +316,7 @@ impl Client {
     }
 
     pub async fn count_playlist_play(self: Arc<Self>, id: PlaylistId) -> Result<()> {
-        if !self.playback.reports.is_on() {
+        if !self.reports.is_on() {
             return Ok(());
         }
         let request = Request::new(
@@ -335,7 +336,7 @@ impl Client {
             match self.send_round(at_once).await {
                 Ok(Round::Idle) => {
                     failures = 0;
-                    self.playback.reports.news.notified().await;
+                    self.reports.news.notified().await;
                 }
                 Ok(Round::Done(answer)) => {
                     failures = 0;
@@ -359,7 +360,7 @@ impl Client {
             let state = self.state();
             (state.account().map(|account| account.user.id), state.epoch)
         };
-        let reports = &self.playback.reports;
+        let reports = &self.reports;
         let (owner, _) = whose();
         if !reports.desk().journal.has_any(owner) {
             return Ok(Round::Idle);
@@ -414,11 +415,17 @@ impl Client {
     /// Asks for what the lines lack. They can go without.
     async fn learn_fees(self: &Arc<Self>, files: &[File]) {
         let wanted: Vec<SongId> = {
-            let notes = self.playback.notes();
+            let state = self.state();
             let songs = files.iter().flat_map(|file| &file.reports);
             songs
                 .filter_map(|report| report.song)
-                .filter(|song| !notes.terms.contains_key(song))
+                .filter(|song| {
+                    state
+                        .known
+                        .songs
+                        .get(song)
+                        .is_none_or(|song| song.terms.is_none())
+                })
                 .collect()
         };
         if !wanted.is_empty()
@@ -433,8 +440,8 @@ impl Client {
         let mut body = Vec::new();
         for file in files {
             let lines: Vec<Cow<'_, str>> = {
-                let notes = self.playback.notes();
-                let terms = |song| notes.terms.get(&song).copied();
+                let state = self.state();
+                let terms = |song| state.known.songs.get(&song).and_then(|song| song.terms);
                 file.reports
                     .iter()
                     .map(|report| with_fee(&report.line, report.song.and_then(terms)))
@@ -458,7 +465,6 @@ impl Client {
     async fn send_files(&self, headers: HeaderMap, body: Vec<u8>) -> Result<UploadReply> {
         let broken = |error: reqwest::Error| unsent(ErrorKind::Offline, describe(&error));
         let response = self
-            .playback
             .reports
             .http
             .post(format!("{}{PATH}?multiupload=true", self.tuning.logs))
@@ -515,13 +521,6 @@ fn read_answer(body: &Bytes) -> Option<UploadReply> {
     let mut plain = Vec::new();
     GzDecoder::new(&**body).read_to_end(&mut plain).ok()?;
     serde_json::from_slice(&plain).ok()
-}
-
-fn known_liked(state: &State) -> Option<PlaylistId> {
-    let mut lists = state.lists.as_ref()?.iter();
-    lists
-        .find(|(_, kind)| **kind == PlaylistKind::Liked)
-        .map(|(id, _)| *id)
 }
 
 impl Client {

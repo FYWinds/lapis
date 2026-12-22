@@ -3,17 +3,19 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
-    Container, Error, ErrorKind, Media, MediaRequest, Quality, Result, Scene, SongId, Track, Trial,
+    Error, ErrorKind, Media, MediaRequest, Quality, Result, Scene, SongId, Track, Trial,
 };
 use serde::Deserialize;
 
-use super::{Terms, scene_number};
+use super::{local_file, scene_number};
 use crate::{
     client::Client,
-    params::Params,
+    known::Terms,
+    params::{Params, id_list},
     records::{
-        access::{Privilege, is_special, quality_name, quality_named, quality_to_ask},
-        json::{Code, List, lax, loose},
+        access::{is_special, quality_name, quality_named, quality_to_ask},
+        files::{container, encrypted, quality_of_rate},
+        json::{Code, lax, loose},
     },
     refusal,
     transport::Request,
@@ -71,12 +73,6 @@ struct Excerpt {
     end: f64,
 }
 
-#[derive(Deserialize)]
-struct PrivilegesReply {
-    #[serde(default)]
-    data: List<Privilege>,
-}
-
 impl Client {
     pub async fn media(self: Arc<Self>, wanted: MediaRequest) -> Result<Media> {
         let MediaRequest {
@@ -87,6 +83,7 @@ impl Client {
         let (song, scene) = match track {
             Track::Song(song) => (song, scene),
             Track::Episode(id) => (self.episode_sound(id).await?, Scene::Elsewhere),
+            Track::File(_) => return Err(local_file()),
         };
         // The other places exist only for an account.
         let scene = match self.state().account() {
@@ -97,7 +94,7 @@ impl Client {
         let request = Request::new(
             "/api/song/enhance/player/url/v1",
             Params::default()
-                .with("ids", vec![format!(r#""{song}""#)])
+                .with("ids", id_list([song]))
                 .with("level", quality_name(asked))
                 .with("immerseType", immersion)
                 .with("encodeType", "mp3")
@@ -112,7 +109,7 @@ impl Client {
             fee: record.fee,
             right_source: record.right_source,
         };
-        self.playback.notes().terms.insert(song, terms);
+        self.state().known.songs.entry(song).or_default().terms = Some(terms);
         let code = record.code();
         if code != refusal::OK {
             let message = record.message.as_deref();
@@ -152,25 +149,21 @@ impl Client {
     async fn flags(self: &Arc<Self>, song: SongId) -> Result<i64> {
         let epoch = {
             let state = self.state();
-            if let Some(&flags) = state.flags.get(&song) {
+            if let Some(flags) = state.known.songs.get(&song).and_then(|song| song.flags) {
                 return Ok(flags);
             }
             state.epoch
         };
-        let request = Request::new(
-            "/api/song/enhance/privilege",
-            Params::default().with("ids", format!(r#"["{song}"]"#)),
-        );
-        let reply: PrivilegesReply = self.ask(&request).await?;
-        let flags = reply
-            .data
-            .items
+        let privileges = self.privileges([song.0]).await?.items;
+        let flags = privileges
             .iter()
             .find(|privilege| privilege.id == song.0)
             .map_or(0, |privilege| privilege.flag);
         let mut state = self.state();
         if state.epoch == epoch {
-            state.flags.insert(song, flags);
+            state.known.note(&privileges);
+            // Also when there was no word of it: once is enough.
+            state.known.songs.entry(song).or_default().flags = Some(flags);
         }
         Ok(flags)
     }
@@ -191,11 +184,7 @@ impl MediaRecord {
             let detail = format!("{label}: no address for the song");
             return Err(Error::new(ErrorKind::Denied, detail));
         };
-        // The hosts serve both; only one of them cannot be tampered with.
-        let url = match url.strip_prefix("http://") {
-            Some(rest) => format!("https://{rest}"),
-            None => url,
-        };
+
         let seconds = |value: f64| Duration::try_from_secs_f64(value).ok();
         let trial = match self.free_trial_info {
             Some(excerpt) => match (seconds(excerpt.start), seconds(excerpt.end)) {
@@ -211,20 +200,13 @@ impl MediaRecord {
         let duration = Some(self.time).filter(|&time| time > 0 && trial.is_none());
         Ok(Media {
             track,
-            url: url.into(),
+            url: encrypted(url).into(),
             quality: match self.level.as_deref() {
                 Some(level) => quality_named(level).unwrap_or(asked),
                 // Seen with episodes.
                 None => quality_of_rate(self.br).unwrap_or(asked),
             },
-            container: self
-                .container
-                .map(|name| match name.to_ascii_lowercase().as_str() {
-                    "mp3" => Container::Mp3,
-                    "m4a" => Container::M4a,
-                    "flac" => Container::Flac,
-                    _ => Container::Other,
-                }),
+            container: self.container.as_deref().map(container),
             size: self.size,
             bitrate: self.br,
             // Nothing measured is written as zero.
@@ -239,16 +221,4 @@ impl MediaRecord {
             trial,
         })
     }
-}
-
-/// Where the service's own client draws the lines.
-fn quality_of_rate(rate: u32) -> Option<Quality> {
-    Some(match rate {
-        0 => return None,
-        1..=150_000 => Quality::Standard,
-        150_001..=300_000 => Quality::Higher,
-        300_001..=400_000 => Quality::ExHigh,
-        400_001..1_999_000 => Quality::Lossless,
-        _ => Quality::HiRes,
-    })
 }

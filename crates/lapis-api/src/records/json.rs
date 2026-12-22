@@ -61,6 +61,10 @@ impl<T> Default for List<T> {
 }
 
 impl<T> List<T> {
+    /// How many records the service sent.
+    pub fn received(&self) -> usize {
+        self.items.len() + self.skipped
+    }
     /// The records, unless there are some and none is readable: that is not an
     /// empty list. `label` names the endpoint.
     pub fn usable(self, label: &str) -> Result<Vec<T>> {

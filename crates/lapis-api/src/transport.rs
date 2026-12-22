@@ -13,7 +13,7 @@ use lapis_device::Identity;
 use lapis_model::{Error, ErrorKind, Result};
 use lapis_signer_api::{KeyRequestType, SealRequestIn};
 use reqwest::{
-    Method, StatusCode,
+    Method, RequestBuilder, StatusCode,
     header::{
         ACCEPT, CONTENT_TYPE, COOKIE, HeaderMap, HeaderName, HeaderValue, SET_COOKIE, USER_AGENT,
     },
@@ -111,12 +111,34 @@ pub struct Reply {
     pub set_cookies: Vec<String>,
     /// [`refusal::OK`] also when the answer has none, or zero.
     pub code: i64,
-    message: Option<String>,
+    pub message: Option<String>,
     label: &'static str,
     body: String,
 }
 
 impl Reply {
+    fn open(label: &'static str, set_cookies: Vec<String>, body: Vec<u8>) -> Result<Self> {
+        let length = body.len();
+        let body = crypto::open_answer(body).map_err(|reason| {
+            let detail = format!("{label}: answer of {length} bytes: {reason}");
+            Error::new(ErrorKind::Protocol, detail)
+        })?;
+        let mut reply = Self {
+            set_cookies,
+            code: refusal::OK,
+            message: None,
+            label,
+            body,
+        };
+        let head: Head = reply.read()?;
+        let message = head.msg.or(head.message);
+        if let Some(code) = head.code.0.filter(|&code| code != 0) {
+            reply.code = code;
+        }
+        reply.message = message;
+        Ok(reply)
+    }
+
     pub fn accept(self) -> Result<Self> {
         if self.code == refusal::OK {
             return Ok(self);
@@ -284,26 +306,9 @@ impl Client {
             .filter_map(|line| line.to_str().ok().map(str::to_owned))
             .collect();
 
-        let label = request.label;
-        let length = received.body.len();
-        let body = crypto::open_answer(received.body).map_err(|reason| {
-            let detail = format!("{label}: answer of {length} bytes: {reason}");
-            Error::new(ErrorKind::Protocol, detail)
-        })?;
-        let mut reply = Reply {
-            set_cookies,
-            code: refusal::OK,
-            message: None,
-            label,
-            body,
-        };
-        let head: Head = reply.read()?;
-        let message = head.msg.or(head.message);
-        if let Some(code) = head.code.0.filter(|&code| code != 0) {
-            reply.code = code;
-        }
-        reply.message = message;
-        log::debug!("{label}: HTTP 200, code {}, {}", reply.code, received.note);
+        let reply = Reply::open(request.label, set_cookies, received.body)?;
+        let Reply { label, code, .. } = &reply;
+        log::debug!("{label}: HTTP 200, code {code}, {}", received.note);
         Ok(reply)
     }
 
@@ -368,7 +373,11 @@ impl Client {
                 reason.unwrap_or("signed"),
                 started.elapsed().as_millis()
             );
-            if signed && !self.judge(engine, &headers) && route == Route::ByHealth {
+            let accepted = !signed || self.judge(engine, &headers);
+            // What was turned down comes without a body. With one, somebody has
+            // taken the request in, and that must not happen twice.
+            let is_answered = request.once && !body.is_empty();
+            if !accepted && !is_answered && route == Route::ByHealth {
                 // The server did not take the signature. Without one it answers
                 // the same question.
                 log::debug!("{}: HTTP 200, turned down, {note}", request.label);
@@ -381,6 +390,34 @@ impl Client {
                 note,
             });
         }
+    }
+
+    /// Asks a host of the service that wants requests in another form than the
+    /// usual one: `form` makes the rest of the request. Sent once.
+    ///
+    /// `target` is the path as it goes out, `label` the endpoint's own.
+    pub async fn ask_elsewhere(
+        self: &Arc<Self>,
+        host: &str,
+        target: &str,
+        label: &'static str,
+        form: impl FnOnce(RequestBuilder) -> RequestBuilder,
+    ) -> Result<Reply> {
+        let version = &self.start().await.version;
+        let path = target.split_once('?').map_or(target, |(path, _)| path);
+        let mut cookie = header(self.cookie_line(version, None, path))?;
+        cookie.set_sensitive(true);
+        let request = self
+            .transport
+            .files
+            .post(self.reach(&format!("{host}{target}"))?)
+            .header(COOKIE, cookie);
+        let body = receive(form(request))
+            .await
+            .map_err(|error| Error::new(error.kind, format!("{label}: {}", error.detail)))?;
+        let reply = Reply::open(label, Vec::new(), body)?;
+        log::debug!("{label}: HTTP 200, code {}", reply.code);
+        Ok(reply)
     }
 
     /// The body of a signed request, or `None` when it has to go unsigned.
@@ -594,6 +631,18 @@ pub fn header(value: String) -> Result<HeaderValue> {
             "the device or the session has characters a header cannot carry",
         )
     })
+}
+
+/// The body of an answer whose status is that of success.
+pub async fn receive(request: RequestBuilder) -> Result<Vec<u8>> {
+    let broken = |error: reqwest::Error| Error::new(ErrorKind::Offline, describe(&error));
+    let response = request.send().await.map_err(broken)?;
+    let status = response.status();
+    if status != StatusCode::OK {
+        let detail = format!("HTTP {}", status.as_u16());
+        return Err(Error::new(ErrorKind::Server, detail));
+    }
+    Ok(response.bytes().await.map_err(broken)?.into())
 }
 
 fn reason(body: Vec<u8>) -> Option<(i64, String)> {

@@ -9,7 +9,7 @@ use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
     Access, AlbumId, AlbumRef, Answer, ArtistId, ArtistRef, Artwork, Cloud, CloudFile, CloudFiles,
-    CloudSpace, Container, Cursor, Error, ErrorKind, Media, Quality, Result, Song, SongId, Track,
+    CloudSpace, Cursor, Error, ErrorKind, Lyrics, Media, Quality, Result, Song, SongId, Track,
     Upload, Uploading,
 };
 use reqwest::Url;
@@ -18,9 +18,11 @@ use serde_json::Value;
 
 use crate::{
     Api,
+    catalog::lyrics,
     client::Client,
     params::Params,
     records::{
+        files::{container, encrypted, quality_of_rate},
         json::{List, loose, text},
         pages,
         songs::SongRecord,
@@ -41,6 +43,10 @@ impl Cloud for Api {
     fn cloud_download(&self, file: &CloudFile) -> Answer<Media> {
         let (song, bitrate, size) = (file.song.id, file.bitrate, file.size);
         self.run(move |client| client.cloud_download(song, bitrate, size))
+    }
+
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        self.run(move |client| client.cloud_lyrics(song))
     }
 
     fn upload(&self, upload: Upload) -> Uploading {
@@ -118,6 +124,13 @@ struct DownloadReply {
     size: u64,
 }
 
+#[derive(Deserialize)]
+struct LyricsReply {
+    /// Not in an object, as the lyrics of other songs are.
+    #[serde(default, deserialize_with = "loose")]
+    lrc: String,
+}
+
 impl Client {
     async fn cloud_files(self: &Arc<Self>, from: Option<Cursor>) -> Result<CloudFiles> {
         self.state().signed_in()?;
@@ -129,7 +142,7 @@ impl Client {
                 .with("limit", FILES_PER_PAGE),
         );
         let reply: FilesReply = self.ask(&request).await?;
-        let received = reply.data.items.len() + reply.data.skipped;
+        let received = reply.data.received();
         let files = reply.data.usable(request.label())?;
         let files = files
             .into_iter()
@@ -234,6 +247,20 @@ impl Client {
         }
     }
 
+    async fn cloud_lyrics(self: Arc<Self>, song: SongId) -> Result<Lyrics> {
+        let user = self.state().signed_in()?.user.id;
+        let request = Request::new(
+            "/api/cloud/lyric/get",
+            Params::default()
+                .with("songId", song.to_string())
+                .with("userId", user.to_string())
+                .with("lv", -1)
+                .with("kv", -1),
+        );
+        let reply: LyricsReply = self.ask(&request).await?;
+        Ok(lyrics::from_text(reply.lrc))
+    }
+
     async fn cloud_download(
         self: Arc<Self>,
         song: SongId,
@@ -250,16 +277,15 @@ impl Client {
             let detail = format!("{}: no address for the file", request.label());
             Error::new(ErrorKind::Denied, detail)
         })?;
-        // As for songs, the hosts serve both.
-        let url = match url.strip_prefix("http://") {
-            Some(rest) => format!("https://{rest}"),
-            None => url,
-        };
+
         Ok(Media {
             track: Track::Song(song),
-            url: url.into(),
-            quality: closest_quality(bitrate),
-            container: container(&reply.name),
+            url: encrypted(url).into(),
+            quality: quality_of_rate(bitrate).unwrap_or(Quality::Standard),
+            container: reply
+                .name
+                .rsplit_once('.')
+                .map(|(_, ending)| container(ending)),
             size: if reply.size > 0 { reply.size } else { size },
             bitrate,
             gain: None,
@@ -294,47 +320,5 @@ fn plain(value: &Value) -> String {
         Value::String(text) => text.clone(),
         Value::Number(number) => number.to_string(),
         _ => String::new(),
-    }
-}
-
-fn closest_quality(bitrate: u32) -> Quality {
-    [
-        (Quality::Standard, 128_000_u32),
-        (Quality::Higher, 192_000),
-        (Quality::ExHigh, 320_000),
-        (Quality::Lossless, 999_000),
-        (Quality::HiRes, 1_999_000),
-    ]
-    .into_iter()
-    .min_by_key(|(_, usual)| usual.abs_diff(bitrate))
-    .map_or(Quality::Standard, |(quality, _)| quality)
-}
-
-fn container(name: &str) -> Option<Container> {
-    let (_, ending) = name.rsplit_once('.')?;
-    Some(match ending.to_ascii_lowercase().as_str() {
-        "mp3" => Container::Mp3,
-        "m4a" => Container::M4a,
-        "flac" => Container::Flac,
-        _ => Container::Other,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_has_the_quality_its_bit_rate_comes_closest_to() {
-        for (kbps, quality) in [
-            (0, Quality::Standard),
-            (194, Quality::Higher),
-            (325, Quality::ExHigh),
-            (900, Quality::Lossless),
-            (1411, Quality::Lossless),
-            (4600, Quality::HiRes),
-        ] {
-            assert_eq!(closest_quality(kbps * 1000), quality, "{kbps}");
-        }
     }
 }

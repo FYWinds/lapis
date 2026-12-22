@@ -2,7 +2,6 @@
 //! happens when the service no longer accepts either.
 
 use std::{
-    collections::HashMap,
     io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -10,9 +9,7 @@ use std::{
 };
 
 use lapis_device::Identity;
-use lapis_model::{
-    Account, Error, ErrorKind, Membership, PlaylistId, PlaylistKind, Result, SessionEnd, SongId,
-};
+use lapis_model::{Account, Error, ErrorKind, Membership, Result, SessionEnd, SessionEndCause};
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
@@ -30,8 +27,9 @@ use crate::{
     discovery::Waiting,
     ending::Ending,
     gate::Gate,
+    known::Known,
     params::Params,
-    playback::Memory,
+    playback::Reports,
     refusal,
     signer::{Signer, SignerConfig},
     store::{Saved, SavedKey, Store},
@@ -44,9 +42,6 @@ pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
 const KEY_REQUEST: &str = "key request";
 
 const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
-
-/// Shown to the user, in the language the service writes its own notices in.
-const OTHER_DEVICE: &str = "这台电脑的设备标识变了，请重新登录";
 
 /// Failed checks in a row that end a sign-in.
 const CHECK_LIMIT: u32 = 3;
@@ -107,7 +102,7 @@ pub struct Client {
     pub transport: Transport,
     pub tuning: Tuning,
     pub ending: Ending,
-    pub playback: Memory,
+    pub reports: Reports,
     pub home: Waiting,
     pub uploads: Unfinished,
     signer: SignerConfig,
@@ -132,10 +127,7 @@ pub struct State {
     /// before that must not leave anything behind.
     pub epoch: u64,
     pub attempt: Option<Attempt>,
-    /// The account's own lists and what they are to it.
-    pub lists: Option<HashMap<PlaylistId, PlaylistKind>>,
-    /// What the catalogue has of songs seen so far, as the service's bit set.
-    pub flags: HashMap<SongId, i64>,
+    pub known: Known,
     refresher: Option<AbortHandle>,
 }
 
@@ -158,8 +150,7 @@ impl State {
         self.saved.account = None;
         self.saved.cookies.end_sign_in();
         self.attempt = None;
-        self.lists = None;
-        self.flags.clear();
+        self.known = Known::default();
         self.epoch += 1;
         if let Some(refresher) = self.refresher.take() {
             refresher.abort();
@@ -213,6 +204,13 @@ struct KeyReply {
     data: serde_json::Value,
 }
 
+/// For what an answer is worth having without.
+pub fn aside<T>(answer: Result<T>) -> Option<T> {
+    answer
+        .inspect_err(|error| log::warn!("going on without: {error}"))
+        .ok()
+}
+
 /// How often the service said that a sign-in is over.
 #[derive(Default)]
 struct Watch {
@@ -242,14 +240,14 @@ impl Client {
             if signed_in {
                 log::warn!("signed out: the session belongs to another device");
                 ending.announce(SessionEnd {
-                    message: Some(OTHER_DEVICE.into()),
+                    cause: SessionEndCause::OtherDevice,
                     ..SessionEnd::default()
                 });
             }
         }
         Ok(Self {
             transport: Transport::new(&config.identity, &tuning)?,
-            playback: Memory::new(&config.data_dir, &tuning)?,
+            reports: Reports::new(&config.data_dir, &tuning)?,
             home: Waiting::default(),
             uploads: Unfinished::default(),
             identity: config.identity,
@@ -487,7 +485,7 @@ impl Client {
                 watch.failures = 0;
                 match action {
                     1 => watch.valid_until = Some(Instant::now() + CHECK_VALID),
-                    2 => self.end_sign_in(verdict),
+                    2 => self.end_sign_in(SessionEndCause::Removed, verdict),
                     _ => {}
                 }
             }
@@ -495,17 +493,18 @@ impl Client {
                 watch.failures += 1;
                 if watch.failures == CHECK_LIMIT {
                     watch.failures = 0;
-                    self.end_sign_in(verdict);
+                    self.end_sign_in(SessionEndCause::Unknown, verdict);
                 }
             }
         }
     }
 
-    fn end_sign_in(&self, verdict: SignInVerdict) {
+    fn end_sign_in(&self, cause: SessionEndCause, verdict: SignInVerdict) {
         log::warn!("the service ended the session");
         // `forget` logs failures; the service has forgotten the session anyway.
         let _ = self.forget();
         self.ending.announce(SessionEnd {
+            cause,
             title: verdict.title,
             message: verdict.message,
             clear_queue: verdict.follow_action == Some(1),
@@ -577,7 +576,9 @@ impl Client {
 
     async fn refresh_sign_in(self: &Arc<Self>) -> Result<()> {
         let _watch = self.watch.lock().await;
-        let request = Request::new("/api/login/token/refresh", Params::default());
+        // Once only: whether the old token is still good after an answer that
+        // was lost, nobody knows.
+        let request = Request::new("/api/login/token/refresh", Params::default()).once();
         let reply = self.send(self.start().await, &request).await?;
         reply.accept().map(drop)
     }
