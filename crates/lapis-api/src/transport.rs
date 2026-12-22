@@ -29,6 +29,7 @@ use crate::{
     proxy::{Exit, Lines, Proxy},
     records::json::{Head, what_is_wrong, without_repetition},
     refusal,
+    turns::Turns,
 };
 
 /// How often one request is sent before the service counts as out of reach.
@@ -210,6 +211,7 @@ pub struct Transport {
     /// Made up when a page of the service's own client opens; once per run here.
     visit: String,
     exit: Mutex<Exit>,
+    turns: Turns,
     #[cfg(feature = "probe")]
     pub care: crate::probe::Care,
 }
@@ -224,6 +226,7 @@ impl Transport {
             osver: lapis_device::os_version(),
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
             exit: Mutex::new(Exit::new(proxy, tuning)?),
+            turns: Turns::default(),
             #[cfg(feature = "probe")]
             care: Default::default(),
         })
@@ -306,7 +309,10 @@ impl Client {
                 .expect("a body that is text can be sent again");
             #[cfg(feature = "probe")]
             let turn = self.transport.care.turn().await?;
-            let answer = self.go_out(copy).await;
+            let answer = {
+                let _turn = self.transport.turns.take().await;
+                self.go_out(copy).await
+            };
             #[cfg(feature = "probe")]
             if let Some(turn) = turn {
                 let answer = answer.as_ref().ok();
@@ -365,9 +371,16 @@ impl Client {
             .filter_map(|line| line.to_str().ok().map(str::to_owned))
             .collect();
 
+        let size = received.body.len();
         let reply = Reply::open(request.label, set_cookies, received.body)?;
-        let Reply { label, code, .. } = &reply;
-        log::debug!("{label}: HTTP 200, code {code}, {}", received.note);
+        let Reply {
+            label, code, body, ..
+        } = &reply;
+        let text = body.len();
+        log::debug!(
+            "{label}: HTTP 200, code {code}, {size} bytes for {text}, {}",
+            received.note
+        );
         Ok(reply)
     }
 
