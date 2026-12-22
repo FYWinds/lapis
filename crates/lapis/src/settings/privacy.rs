@@ -11,6 +11,7 @@ use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
 use crate::services::services;
+use crate::text::settings_privacy as text;
 
 pub struct Content;
 
@@ -31,13 +32,13 @@ fn switch_device(random: bool, cx: &mut App) {
     }
     let question = Question {
         title: if random {
-            "改用随机的设备标识？"
+            text::device_ask_random()
         } else {
-            "改回这台电脑的设备标识？"
+            text::device_ask_own()
         }
         .into(),
-        text: "切换后会退出登录，要重新扫码登录。下载的歌和设置不受影响。".into(),
-        yes: "切换并退出登录".into(),
+        text: text::device_ask_text().into(),
+        yes: text::device_ask_yes().into(),
         is_danger: false,
         then: std::rc::Rc::new(move |cx| switch(cx)),
     };
@@ -64,7 +65,7 @@ fn never(cx: &App) -> impl IntoElement + use<> {
                         .size(px(13.))
                         .color(theme.text_tertiary),
                 )
-                .child("一直关闭"),
+                .child(text::telemetry_off()),
         )
         .child(Toggle::new("telemetry", false).disabled(true))
 }
@@ -74,42 +75,42 @@ impl Shows for Content {
         let now = parts::now(cx).privacy.clone();
         let reports = Item::switch(
             "report-plays",
-            "上报播放记录",
+            text::report(),
             setting!(privacy.report_plays),
         )
         .hint(if now.report_plays {
-            "你在这里听的歌会记进账号的最近播放"
+            text::report_hint_on()
         } else {
-            "在这里听的歌不会进账号的最近播放"
+            text::report_hint_off()
         })
-        .words("历史 听歌 隐私 上传");
-        let telemetry = Item::row("telemetry", "使用数据和日志", |_, cx| never(cx))
-            .hint("lapis 没有做这类上报，所以打不开")
-            .words("遥测 统计 埋点 上传 崩溃");
-        let device = Item::row("random-device", "随机的设备标识", move |_, _| {
+        .words(text::report_words());
+        let telemetry = Item::row("telemetry", text::telemetry(), |_, cx| never(cx))
+            .hint(text::telemetry_hint())
+            .words(text::telemetry_words());
+        let device = Item::row("random-device", text::device(), move |_, _| {
             Toggle::new("random-device", now.random_device)
                 .on_change(|random, _, cx| switch_device(random, cx))
         })
-        .hint("登录时不用这台电脑的硬件信息。切换会退出登录，要重新扫码")
-        .words("设备 ID 指纹 硬件")
+        .hint(text::device_hint())
+        .words(text::device_words())
         .of(setting!(privacy.random_device))
         .undo(|_, cx| switch_device(false, cx));
 
         let history = services(cx).searches.clone();
         let count = history.read(cx).past().map(<[_]>::len);
-        let searches = Item::row("searches", "搜索历史", move |_, cx| match count {
+        let searches = Item::row("searches", text::history(), move |_, cx| match count {
             None => div().into_any_element(),
-            Some(0) => value("已经清空", cx).into_any_element(),
-            Some(_) => button("clear-searches", "清空", move |_, cx| {
+            Some(0) => value(text::history_none(), cx).into_any_element(),
+            Some(_) => button("clear-searches", text::history_clear(), move |_, cx| {
                 history.update(cx, History::clear);
             })
             .into_any_element(),
         })
         .hint(match count {
             None | Some(0) => String::new(),
-            Some(count) => format!("这台电脑上有 {count} 条"),
+            Some(count) => text::history_hint(count),
         })
-        .words("记录 清除");
+        .words(text::history_words());
         vec![
             Group::new().item(reports).item(telemetry).item(device),
             Group::new().item(searches),

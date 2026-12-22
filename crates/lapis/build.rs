@@ -1,8 +1,9 @@
 use std::{env, fs, path::Path};
 
-/// Gives the program its icon, and the name and the version the system shows.
+/// Makes the functions of what is said, and gives the program its icon, and the name and the version the system shows.
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    lapis_text::generate::generate("zh-CN");
     println!("cargo::rerun-if-changed=assets/lapis.ico");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

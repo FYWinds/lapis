@@ -82,6 +82,7 @@ mod spinner;
 mod swap;
 mod tabs;
 mod takeover;
+mod text;
 mod theme;
 mod tip;
 mod toast;

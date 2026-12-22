@@ -19,6 +19,10 @@ gpui-base.workspace = true
 jiff.workspace = true
 kurbo.workspace = true
 lapis-experiments.workspace = true
+lapis-text.workspace = true
+
+[build-dependencies]
+lapis-text = { workspace = true, features = ["generate"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

@@ -42,6 +42,7 @@ lapis-licenses.workspace = true
 lapis-model.workspace = true
 lapis-player.workspace = true
 lapis-store.workspace = true
+lapis-text.workspace = true
 lapis-ui.workspace = true
 log = { workspace = true, features = ["std"] }
 md-5.workspace = true
@@ -72,6 +73,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 
 [build-dependencies]
 embed-resource = "3.0.12"
+lapis-text = { workspace = true, features = ["generate"] }
 
 [dev-dependencies]
 lapis-fixtures.workspace = true

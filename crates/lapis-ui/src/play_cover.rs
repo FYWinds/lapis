@@ -7,6 +7,7 @@ use gpui::{
 
 use crate::focus::{focus_of, is_reached};
 use crate::press::{ClickHandler, Manner};
+use crate::text::parts as text;
 use crate::{Cover, CoverArt, Icon, IconName, Levels};
 
 /// The picture of something that can be played. Under the pointer it plays it;
@@ -33,8 +34,8 @@ pub(crate) fn play_look(
 ) -> (IconName, SharedString) {
     match (blocked, playing) {
         (Some(why), _) => (IconName::Ban, why.clone()),
-        (None, Some(true)) => (IconName::PauseFilled, "暂停".into()),
-        _ => (IconName::PlayFilled, "播放".into()),
+        (None, Some(true)) => (IconName::PauseFilled, text::pause().into()),
+        _ => (IconName::PlayFilled, text::play().into()),
     }
 }
 

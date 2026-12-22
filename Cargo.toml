@@ -25,6 +25,7 @@ lapis-model = { path = "crates/lapis-model" }
 lapis-player = { path = "crates/lapis-player" }
 lapis-signer-api = { path = "crates/lapis-signer-api" }
 lapis-store = { path = "crates/lapis-store" }
+lapis-text = { path = "crates/lapis-text" }
 lapis-ui = { path = "crates/lapis-ui" }
 
 aes = "0.9.4"

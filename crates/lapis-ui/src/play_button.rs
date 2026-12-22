@@ -8,6 +8,7 @@ use gpui_base::{spring, transition};
 
 use crate::focus::{focus_of, is_reached};
 use crate::press::{ClickHandler, Manner};
+use crate::text::parts as text;
 use crate::{ActiveTheme, Icon, IconName, motion};
 
 /// The white round button on a picture that plays what it stands for. It gives
@@ -100,9 +101,9 @@ impl RenderOnce for PlayButton {
             cx,
         );
         let (icon, tip) = if self.playing {
-            (IconName::PauseFilled, "暂停")
+            (IconName::PauseFilled, text::pause())
         } else {
-            (IconName::PlayFilled, "播放")
+            (IconName::PlayFilled, text::play())
         };
         let (size, on_play) = (self.size, self.on_play);
         let side = size * scale;
