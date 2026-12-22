@@ -12,8 +12,8 @@ use crate::{Failure, TransferState, tags::Format, transfers::Reason};
 /// Something to download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
-    /// What the account may do with it is not kept: it says nothing about a
-    /// file on this machine.
+    /// What the account may do with it is not kept, except for what to ask for:
+    /// it says nothing about a file on this machine.
     Song(Song),
     /// Without the songs heard in it.
     Episode(Episode),
@@ -30,10 +30,24 @@ impl Item {
         }
     }
 
+    /// What the service is asked for: the same recording under another number,
+    /// if it does not give this one.
+    pub(super) fn sound(&self) -> Track {
+        match self {
+            Self::Song(song) => Track::Song(song.access.stand_in.unwrap_or(song.id)),
+            _ => self.track(),
+        }
+    }
+
     /// As much of it as is kept.
     pub(super) fn plain(mut self) -> Self {
         match &mut self {
-            Self::Song(song) => song.access = Access::FREE,
+            Self::Song(song) => {
+                song.access = Access {
+                    stand_in: song.access.stand_in,
+                    ..Access::FREE
+                }
+            }
             Self::Episode(episode) => episode.songs.clear(),
             Self::Cloud(file) => file.song.access = Access::FREE,
         }

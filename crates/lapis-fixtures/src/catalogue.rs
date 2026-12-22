@@ -303,6 +303,10 @@ pub fn song(id: SongId) -> Option<Song> {
             greyed: true,
             ..Access::FREE
         },
+        9 => Access {
+            stand_in: Some(SongId(id.0 + 1)),
+            ..Access::FREE
+        },
         19 => Access {
             play: Playability::Blocked(Block::Unreleased),
             greyed: true,

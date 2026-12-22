@@ -124,7 +124,7 @@ impl Stream for Steps {
             // The work is over, and every step was handed on.
             Poll::Ready(None) => work.as_mut().poll(cx).map(|result| {
                 this.work = None;
-                Some(result.map(UploadStep::Done))
+                Some(result.map(|file| UploadStep::Done(Box::new(file))))
             }),
         }
     }

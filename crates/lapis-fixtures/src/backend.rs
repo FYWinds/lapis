@@ -1321,7 +1321,11 @@ impl Cloud for FakeBackend {
                 if at > size {
                     let done = after(3_000, move || {
                         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-                        Ok(UploadStep::Done(state.drive.take(&upload, size, now())))
+                        Ok(UploadStep::Done(Box::new(state.drive.take(
+                            &upload,
+                            size,
+                            now(),
+                        ))))
                     });
                     return Some((done.await, None));
                 }

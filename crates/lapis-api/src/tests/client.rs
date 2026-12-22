@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::{Bench, LOG, SECRET, block_on, eventually, identity, server::Say, sound};
 use crate::{
-    Connection, SignerConfig, Upkeep, params::Params, transport::Request, version::Version,
+    Connection, SignerConfig, Upkeep, Ways, params::Params, transport::Request, version::Version,
 };
 
 #[test]
@@ -236,19 +236,27 @@ fn from_a_code_to_an_address() {
 }
 
 #[test]
-fn answers_come_compressed_only_if_that_is_wanted() {
-    const MARK: &str = "x-aeapi";
+fn requests_differ_only_as_far_as_that_is_wanted() {
     let bench = Bench::signed_in();
-    let has_mark = || {
+    let marks = |ways| {
+        bench.api.set_ways(ways);
         block_on(bench.api.my_playlists()).expect("playlists");
         let last = bench.service.last("/api/user/playlist");
-        last.headers.iter().any(|(name, _)| name == MARK)
+        ["x-aeapi", "x-real-ip"].map(|mark| last.headers.iter().any(|(name, _)| name == mark))
     };
-    assert!(!has_mark());
-    bench.api.set_compress(true);
-    assert!(has_mark());
-    bench.api.set_compress(false);
-    assert!(!has_mark());
+    let plain = Ways::default();
+    assert_eq!(marks(plain), [false, false]);
+    let compress = Ways {
+        compress: true,
+        ..plain
+    };
+    assert_eq!(marks(compress), [true, false]);
+    let from_mainland = Ways {
+        from_mainland: true,
+        ..plain
+    };
+    assert_eq!(marks(from_mainland), [false, true]);
+    assert_eq!(marks(plain), [false, false]);
 }
 
 #[test]

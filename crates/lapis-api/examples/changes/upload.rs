@@ -130,7 +130,7 @@ impl Walk {
             match step? {
                 UploadStep::Sent(bytes) => println!("    {bytes} of {size} bytes"),
                 UploadStep::Processing => println!("    the service looks at it"),
-                UploadStep::Done(file) => done = Some(file),
+                UploadStep::Done(file) => done = Some(*file),
             }
         }
         self.no_alarm()?;

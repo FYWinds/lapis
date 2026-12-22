@@ -336,7 +336,7 @@ impl Transfer<'_> {
         let services = &self.hub.config;
         let download = match &*item {
             Item::Cloud(file) => services.cloud.cloud_download(file).await?,
-            item => services.sound.download(item.track(), quality).await?,
+            item => services.sound.download(item.sound(), quality).await?,
         };
         if download.media.trial.is_some() {
             let detail = "only an excerpt is offered";

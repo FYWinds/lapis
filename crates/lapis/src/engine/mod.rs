@@ -281,7 +281,7 @@ impl Engine {
                             tell(Notice::BadProxy);
                             settings::nowhere()
                         }),
-                        compress: settings.service.compress,
+                        ways: settings::ways(&settings.service),
                         data_dir: dir.clone(),
                         signer: settings::signer(&settings.signing),
                         upkeep: Upkeep::default(),

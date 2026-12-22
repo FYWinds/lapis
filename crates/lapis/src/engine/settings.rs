@@ -7,18 +7,26 @@ use std::{
     time::Duration,
 };
 
-use lapis_api::{Proxy, ProxyProtocol, ProxyServer, SignServer, SignerConfig};
+use lapis_api::{Proxy, ProxyProtocol, ProxyServer, SignServer, SignerConfig, Ways};
 use lapis_files::DownloadSettings;
 use lapis_model::Answer;
 use lapis_player::{Curve, DeviceId, Equalizer, Fade, Settings as PlayerSettings, queue::Adding};
 use lapis_store::{
     Settings,
-    settings::{self, FadeCurve, ProxyMode},
+    settings::{self, FadeCurve, ProxyMode, Service},
 };
 
 use super::{Engine, Notice, lock};
 
 const GIGABYTE: u64 = 1_000_000_000;
+
+/// How the service is asked, where that is up to the user.
+pub fn ways(service: &Service) -> Ways {
+    Ways {
+        compress: service.compress,
+        from_mainland: service.from_mainland,
+    }
+}
 
 /// `None` when what the user has set up is no proxy.
 pub fn proxy(settings: &settings::Proxy) -> Option<Proxy> {
@@ -201,7 +209,7 @@ impl Engine {
                 log::error!("the proxy cannot be used: {error}");
             }
         }
-        self.connection.set_compress(now.service.compress);
+        self.connection.set_ways(ways(&now.service));
         self.pictures.set_small(now.service.small_pictures);
         if before.signing != now.signing {
             let answer = self.connection.set_signer(signer(&now.signing));

@@ -123,7 +123,7 @@ fn config(dir: &Path) -> Config {
     Config {
         random_device: false,
         proxy: Proxy::None,
-        compress: false,
+        ways: Default::default(),
         data_dir: dir.to_owned(),
         signer: SignerConfig::default(),
         upkeep: STILL,

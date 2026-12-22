@@ -239,7 +239,7 @@ fn registration(device: &Device) -> Request {
 impl Client {
     pub fn new(config: Config, tuning: Tuning) -> io::Result<Self> {
         let store = Store::new(&config.data_dir);
-        let transport = Transport::new(config.proxy, config.compress, &tuning)?;
+        let transport = Transport::new(config.proxy, config.ways, &tuning)?;
         let identity = store::identity(&config.data_dir, config.random_device, tuning.machine)?;
         let mut state = State {
             device: Arc::new(Device::new(identity, &transport)),

@@ -197,7 +197,7 @@ impl Core {
         let duration = self.knowledge.detail(track).map(|detail| detail.duration);
         let fetcher = self.fetcher.clone();
         let request = MediaRequest {
-            track,
+            track: self.knowledge.sound_of(track),
             quality: wish.quality,
             scene,
         };

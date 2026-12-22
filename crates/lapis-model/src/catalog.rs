@@ -89,6 +89,10 @@ pub struct Song {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Access {
     pub play: Playability,
+    /// This song cannot be had, but the same recording under another number. It
+    /// counts as playable then.
+    #[serde(default)]
+    pub stand_in: Option<SongId>,
     /// The row is greyed out. Not the same as being blocked: a song that has to
     /// be bought is blocked and still drawn like the others.
     pub greyed: bool,
@@ -112,11 +116,29 @@ impl Song {
 impl Access {
     pub const FREE: Self = Self {
         play: Playability::Playable,
+        stand_in: None,
         greyed: false,
         tag: None,
         exclusive: false,
         best: None,
     };
+
+    /// With the same recording to play in its place, if the song cannot be had.
+    /// What only has to be paid for is not replaced.
+    #[must_use]
+    pub fn or(self, stand_in: Option<SongId>) -> Self {
+        match self.play {
+            Playability::Blocked(Block::NoCopyright | Block::Region) if stand_in.is_some() => {
+                Self {
+                    play: Playability::Playable,
+                    greyed: false,
+                    stand_in,
+                    ..self
+                }
+            }
+            _ => self,
+        }
+    }
 }
 
 /// Decided before a song enters the queue. A song judged playable can still

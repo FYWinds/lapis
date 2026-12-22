@@ -153,6 +153,7 @@ pub fn access(privilege: Option<&Privilege>, is_member: bool) -> Access {
     };
     Access {
         play: playability(privilege),
+        stand_in: None,
         greyed: privilege.st < 0,
         tag: tag(privilege, is_member),
         exclusive: privilege.flag & FLAG_EXCLUSIVE != 0,

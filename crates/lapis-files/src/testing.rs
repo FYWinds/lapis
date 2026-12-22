@@ -331,7 +331,7 @@ impl Stream for Sending {
         }
         let file = cloud_file(shop.drive.len() as u64 + 1, &this.name, this.size);
         shop.drive.push(file.clone());
-        Poll::Ready(Some(Ok(UploadStep::Done(file))))
+        Poll::Ready(Some(Ok(UploadStep::Done(Box::new(file)))))
     }
 }
 

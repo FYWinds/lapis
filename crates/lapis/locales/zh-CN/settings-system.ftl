@@ -63,6 +63,10 @@ settings-system-proxy-incomplete = 填写地址和端口后生效
 
 settings-system-differences = 与官方客户端的差异
 
+# Requests say that they come from there.
+settings-system-from-mainland = 使用中国大陆的地址
+    .hint = 请求会附带一个中国大陆的 IP 地址，在海外也能播放有地区限制的歌曲
+    .words = 海外 地区 限制 国外 IP 版权 灰色
 settings-system-compress = 压缩服务器响应
     .hint = 响应数据减少约八成，网络较慢时效果明显。请求会附带官方客户端没有的标记。
     .words = 流量 省流 弱网 gzip 压缩 请求头 回答

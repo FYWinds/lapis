@@ -495,6 +495,9 @@ group! {
     Service {
         /// Has answers come compressed.
         compress: bool = true;
+        /// Says that the user is in mainland China, for what is not given
+        /// elsewhere.
+        from_mainland: bool = true;
         /// Has pictures come in a smaller format than the one they were
         /// uploaded in.
         small_pictures: bool = true;

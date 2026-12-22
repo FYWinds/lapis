@@ -373,3 +373,17 @@ fn only_what_was_heard_is_reported_as_failed() {
     assert_eq!(why, PlayEnd::Failed);
     assert!(listened >= SECOND, "{listened:?}");
 }
+
+#[test]
+fn the_same_recording_is_asked_for_in_place_of_a_song_that_is_not_given() {
+    // There is no sound for 1.
+    let rig = Rig::with_songs(5..=5);
+    let mut song = details(1, 0);
+    song.access.stand_in = Some(SongId(5));
+    rig.player.learn([&song]);
+    rig.play(1..=1);
+    rig.until_playing();
+    assert_eq!(rig.song(), 1, "it is still the song that was chosen");
+    let [report] = rig.reports(1);
+    assert_eq!(report.track, track(5));
+}

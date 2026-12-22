@@ -5,10 +5,7 @@ use std::{
     borrow::Cow,
     fmt::{Display, Write},
     io,
-    sync::{
-        Arc, Mutex, OnceLock, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Instant,
 };
 
@@ -24,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
+    Ways,
     client::{Client, Engine, Epoch, Tuning},
     cookies::{self, Jar},
     crypto, endpoints,
@@ -208,20 +206,23 @@ pub struct Received {
     note: String,
 }
 
+/// Any address there. The service believes this over where a request comes from.
+const MAINLAND: HeaderValue = HeaderValue::from_static("118.88.88.88");
+
 pub struct Transport {
     /// The system of this run; unlike the identity it may be new every time.
     osver: String,
     /// Made up when a page of the service's own client opens; once per run here.
     visit: String,
     exit: Mutex<Exit>,
-    compress: AtomicBool,
+    ways: Mutex<Ways>,
     turns: Turns,
     #[cfg(feature = "probe")]
     pub care: crate::probe::Care,
 }
 
 impl Transport {
-    pub fn new(proxy: Proxy, compress: bool, tuning: &Tuning) -> io::Result<Self> {
+    pub fn new(proxy: Proxy, ways: Ways, tuning: &Tuning) -> io::Result<Self> {
         let letters: String = crypto::random::<6>()
             .iter()
             .map(|byte| char::from(b'a' + byte % 26))
@@ -230,11 +231,15 @@ impl Transport {
             osver: lapis_device::os_version(),
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
             exit: Mutex::new(Exit::new(proxy, tuning)?),
-            compress: AtomicBool::new(compress),
+            ways: Mutex::new(ways),
             turns: Turns::default(),
             #[cfg(feature = "probe")]
             care: Default::default(),
         })
+    }
+
+    fn ways(&self) -> MutexGuard<'_, Ways> {
+        self.ways.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -571,7 +576,11 @@ impl Client {
                 );
             }
         }
-        if self.transport.compress.load(Ordering::Relaxed) {
+        let ways = *self.transport.ways();
+        if ways.from_mainland {
+            headers.insert(HeaderName::from_static("x-real-ip"), MAINLAND);
+        }
+        if ways.compress {
             // Compressed before it is encrypted. The usual header for this only
             // compresses what is encrypted, which does little.
             headers.insert(
@@ -583,8 +592,8 @@ impl Client {
     }
 
     /// From the next request on.
-    pub fn set_compress(&self, compress: bool) {
-        self.transport.compress.store(compress, Ordering::Relaxed);
+    pub fn set_ways(&self, ways: Ways) {
+        *self.transport.ways() = ways;
     }
 
     /// The cookies kept here, unless `epoch` is over or they are for another

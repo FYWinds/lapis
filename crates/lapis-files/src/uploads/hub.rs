@@ -600,7 +600,7 @@ async fn send(hub: &Rc<Hub>, id: UploadId) -> Outcome<CloudFile> {
         match step {
             Ok(UploadStep::Sent(sent)) => hub.sent(id, sent),
             Ok(UploadStep::Processing) => hub.processing(id),
-            Ok(UploadStep::Done(file)) => return Ok(file),
+            Ok(UploadStep::Done(file)) => return Ok(*file),
             // There are two limits: one for a file, and one for all of them.
             Err(error) if error.kind == ErrorKind::Limit && error.notice.is_some() => {
                 let space = hub.config.cloud.cloud_files(None).await?.space;

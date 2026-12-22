@@ -62,15 +62,24 @@ pub use proxy::{Proxy, ProxyProtocol, ProxyServer};
 pub use signer::{SignServer, SignerConfig};
 pub use signing::{SignerKind, SigningStatus, SigningTrouble};
 
+/// What requests have that those of the service's own client do not. By default
+/// it is nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ways {
+    /// Has the service compress its answers. They are a tenth as large.
+    pub compress: bool,
+    /// Says that the user is in mainland China. From elsewhere the service does
+    /// not give everything the account has a right to.
+    pub from_mainland: bool,
+}
+
 pub struct Config {
     /// Shows the service a made-up device instead of this one. Changes while the
     /// client runs go through [`Connection::set_random_device`]; a session that was
     /// signed in on the other device ends at the start.
     pub random_device: bool,
     pub proxy: Proxy,
-    /// Has the service compress its answers, which its own client does not. They
-    /// are a tenth as large.
-    pub compress: bool,
+    pub ways: Ways,
     /// Holds the session and the devices, readable only by this Windows user.
     pub data_dir: PathBuf,
     pub signer: SignerConfig,
@@ -105,8 +114,8 @@ pub trait Connection: Send + Sync {
     /// began. Fails when the system has no TLS to give.
     fn set_proxy(&self, proxy: Proxy) -> io::Result<()>;
 
-    /// [`Config::compress`] from the next request on.
-    fn set_compress(&self, compress: bool);
+    /// From the next request on.
+    fn set_ways(&self, ways: Ways);
 
     /// Whether the music service can be reached through a proxy, without using
     /// it for anything else. Says nothing about the user.
@@ -203,8 +212,8 @@ impl Connection for Api {
         self.client.set_proxy(proxy)
     }
 
-    fn set_compress(&self, compress: bool) {
-        self.client.set_compress(compress);
+    fn set_ways(&self, ways: Ways) {
+        self.client.set_ways(ways);
     }
 
     fn try_proxy(&self, proxy: Proxy) -> Answer<()> {

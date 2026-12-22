@@ -428,6 +428,13 @@ fn differences() -> Group {
     let compress = Item::switch("compress", text::compress(), setting!(service.compress))
         .hint(text::compress_hint())
         .words(text::compress_words());
+    let mainland = Item::switch(
+        "from-mainland",
+        text::from_mainland(),
+        setting!(service.from_mainland),
+    )
+    .hint(text::from_mainland_hint())
+    .words(text::from_mainland_words());
     let pictures = Item::switch(
         "small-pictures",
         text::small_pictures(),
@@ -450,6 +457,7 @@ fn differences() -> Group {
     .hint(text::trust_recent_hint())
     .words(text::trust_recent_words());
     Group::titled(text::differences())
+        .item(mainland)
         .item(compress)
         .item(pictures)
         .item(playlists)

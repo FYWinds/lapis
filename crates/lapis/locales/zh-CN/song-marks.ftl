@@ -9,6 +9,10 @@ song-marks-download-only = 仅限下载
 song-marks-unreleased = 专辑未发行
 song-marks-unplayable = 无法播放
 
+# It cannot be had itself, but the same recording is there under another number.
+song-marks-same-recording = 替代
+    .hint = 此歌曲无法播放，将播放录音相同的另一版本
+
 # What it costs.
 song-marks-paid-album = 专辑付费
     .hint = 购买专辑后可完整播放

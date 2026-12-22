@@ -111,6 +111,7 @@ fn unusual() -> Settings {
         },
         service: Service {
             compress: false,
+            from_mainland: false,
             small_pictures: false,
             keep_playlists: false,
             trust_recent: false,

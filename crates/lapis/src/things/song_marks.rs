@@ -99,7 +99,10 @@ fn rights(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<Sha
             let mark = Badge::new(block(why)).tone(BadgeTone::Neutral);
             Some((mark, Some(words::blocked(why).into())))
         }
-        Playability::Playable => None,
+        Playability::Playable => access.stand_in.map(|_| {
+            let mark = Badge::new(text::same_recording()).tone(BadgeTone::Line);
+            (mark, Some(text::same_recording_hint().into()))
+        }),
     };
     let is_blocked = access.play != Playability::Playable;
     let costs = |tag: &Tag| matches!(tag, Tag::Paid | Tag::Trial);

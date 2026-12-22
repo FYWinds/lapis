@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use lapis_api::{Connection, Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
+use lapis_api::{Connection, Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble, Ways};
 use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Error, ErrorKind};
 
@@ -121,7 +121,7 @@ impl Connection for FakeBackend {
         Ok(())
     }
 
-    fn set_compress(&self, _: bool) {}
+    fn set_ways(&self, _: Ways) {}
 
     fn try_proxy(&self, _: Proxy) -> Answer<()> {
         self.trials().try_proxy()

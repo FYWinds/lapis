@@ -107,6 +107,43 @@ fn a_song_is_read_with_what_the_account_may_do() {
 }
 
 #[test]
+fn the_same_recording_stands_in_for_a_song_that_is_not_given() {
+    let bench = Bench::signed_in();
+    let song = |id: u64, kind: i64| {
+        let place = json!({"type": kind, "typeDesc": "", "songId": id + 10});
+        json!({"id": id, "name": "A", "ar": [], "dt": 1, "noCopyrightRcmd": place})
+    };
+    let nothing = json!({"id": 4, "name": "A", "ar": [], "dt": 1, "noCopyrightRcmd": null});
+    let songs = json!([
+        song(1, 1),
+        song(2, 1),
+        song(3, 3),
+        nothing,
+        song(5, 1),
+        song(6, 1)
+    ]);
+    let privileges = json!([
+        {"id": 1, "st": -200, "pl": 0},
+        {"id": 2, "st": -100, "pl": 0},
+        {"id": 3, "st": -200, "pl": 0},
+        {"id": 4, "st": -200, "pl": 0},
+        {"id": 5, "st": 0, "pl": 0, "fee": 4},
+        {"id": 6, "st": 0, "pl": 320000},
+    ]);
+    let answer = json!({"code": 200, "songs": songs, "privileges": privileges});
+    bench.service.say("/api/v3/song/detail", Say::json(answer));
+
+    let songs = block_on(bench.api.songs((1..=6).map(SongId).collect())).expect("songs");
+    let stand_ins: Vec<_> = songs.iter().map(|song| song.access.stand_in).collect();
+    let expected = [Some(SongId(11)), Some(SongId(12)), None, None, None, None];
+    assert_eq!(stand_ins, expected, "only for what cannot be paid for");
+    let plays = |song: &lapis_model::Song| song.access.play == Playability::Playable;
+    let playing: Vec<_> = songs.iter().map(plays).collect();
+    assert_eq!(playing, [true, true, false, false, false, true]);
+    assert!(!songs[0].access.greyed);
+}
+
+#[test]
 fn many_songs_come_in_batches_and_in_order() {
     let bench = Bench::signed_in();
     // 1000 and up exist, except the multiples of 100.

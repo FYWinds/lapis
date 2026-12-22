@@ -72,5 +72,5 @@ pub enum UploadStep {
     Sent(u64),
     /// All of it is there, and the service is busy with it.
     Processing,
-    Done(CloudFile),
+    Done(Box<CloudFile>),
 }

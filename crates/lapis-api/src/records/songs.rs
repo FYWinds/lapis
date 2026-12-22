@@ -45,6 +45,9 @@ pub struct SongRecord {
     /// The user's own file, when there is one.
     #[serde(default, deserialize_with = "loose")]
     pub pc: Option<FileOfSong>,
+    /// What there is in its place, if it cannot be played.
+    #[serde(default, deserialize_with = "loose")]
+    pub no_copyright_rcmd: Option<InItsPlace>,
     /// Comes along in search results and recommendations.
     #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
@@ -62,6 +65,24 @@ pub struct SongRecord {
     duration: u64,
     #[serde(default, deserialize_with = "loose")]
     disc: Option<Arc<str>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InItsPlace {
+    #[serde(rename = "type", default, deserialize_with = "loose")]
+    kind: i64,
+    #[serde(default, deserialize_with = "loose")]
+    song_id: u64,
+}
+
+impl InItsPlace {
+    /// The others are something similar, or a video.
+    const SAME_RECORDING: i64 = 1;
+
+    fn stand_in(&self) -> Option<SongId> {
+        (self.kind == Self::SAME_RECORDING && self.song_id != 0).then_some(SongId(self.song_id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -246,7 +267,9 @@ impl Client {
             .map(|record| {
                 let privilege = privileges.get(&record.id);
                 let in_cloud = privilege.is_some_and(|privilege| privilege.cs);
-                record.into_song(access(privilege, is_member), in_cloud)
+                let place = record.no_copyright_rcmd.as_ref();
+                let access = access(privilege, is_member).or(place.and_then(InItsPlace::stand_in));
+                record.into_song(access, in_cloud)
             })
             .collect()
     }
