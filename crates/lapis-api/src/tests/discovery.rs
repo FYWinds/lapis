@@ -150,7 +150,7 @@ fn a_section_is_asked_for_by_its_name() {
     assert_eq!(
         section_request(&bench).business(),
         json!({
-            "cursor": r#"{"blockCodeOrderList":["HOMEPAGE_BLOCK_PLAYLIST_RCMD"],"offset":0}"#,
+            "cursor": r#"{"offset":0,"blockCodeOrderList":["HOMEPAGE_BLOCK_PLAYLIST_RCMD"]}"#,
             "extInfo": r#"{"abInfo":{}}"#,
             "newStyle": "true",
         })

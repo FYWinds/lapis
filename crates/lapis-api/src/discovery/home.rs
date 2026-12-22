@@ -9,8 +9,7 @@ use lapis_model::{
     AlbumId, AlbumSummary, Error, ErrorKind, Feature, FeatureTarget, HomeContent, HomeKind,
     HomeSection, PlaylistCard, PlaylistId, Result, Song,
 };
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use tokio::{sync::oneshot, time::sleep};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
@@ -44,6 +43,15 @@ impl Waiting {
     fn list(&self) -> MutexGuard<'_, Vec<Asked>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Which blocks a request is for. Not `json!`, whose order depends on what else
+/// is in the build.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Wanted<'a> {
+    offset: u32,
+    block_code_order_list: &'a [&'a str],
 }
 
 #[derive(Deserialize)]
@@ -375,11 +383,15 @@ impl Client {
 
     /// Those of the blocks that the service has for this account.
     async fn blocks(self: &Arc<Self>, codes: &[&str]) -> Result<Vec<Block>> {
-        let place = json!({"offset": 0, "blockCodeOrderList": codes});
+        let wanted = Wanted {
+            offset: 0,
+            block_code_order_list: codes,
+        };
+        let wanted = serde_json::to_string(&wanted).expect("text and numbers always serialize");
         let request = Request::new(
             BLOCKS,
             Params::default()
-                .with("cursor", place.to_string())
+                .with("cursor", wanted)
                 // Would name the experiments this account takes part in.
                 .with("extInfo", r#"{"abInfo":{}}"#)
                 .with("newStyle", true),

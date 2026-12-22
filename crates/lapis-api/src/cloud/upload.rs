@@ -77,6 +77,9 @@ const NOT_SOUND: &str = "不支持该格式";
 const TOO_LARGE: &str = "文件超过了云盘允许的大小";
 const FORBIDDEN: &str = "涉嫌违规，无法上传";
 
+/// What the hosts for uploads are told, sorted by name.
+type Fields = BTreeMap<&'static str, Value>;
+
 /// Uploads that broke off and may go on where they were.
 #[derive(Default)]
 pub struct Unfinished(Mutex<HashMap<Whose, Place>>);
@@ -308,15 +311,15 @@ impl Client {
                 epoch,
                 HOST,
                 "/api/cloud/upload/check",
-                json!({
-                    "bitrate": kbps,
-                    "checkToken": "",
-                    "ext": format!(".{ending}"),
-                    "length": size,
-                    "md5": digest,
-                    "songId": "0",
-                    "version": 1,
-                }),
+                Fields::from([
+                    ("bitrate", kbps.into()),
+                    ("checkToken", "".into()),
+                    ("ext", format!(".{ending}").into()),
+                    ("length", size.into()),
+                    ("md5", digest.as_str().into()),
+                    ("songId", "0".into()),
+                    ("version", 1.into()),
+                ]),
             )
             .await?
             .accept_change(&[
@@ -341,15 +344,15 @@ impl Client {
         };
         tell(&steps, UploadStep::Processing);
 
-        let mut entry = json!({
-            "bitrate": kbps,
-            "filename": name,
-            "md5": digest,
-            "songid": song,
-        });
+        let mut entry = Fields::from([
+            ("bitrate", kbps.into()),
+            ("filename", name.as_str().into()),
+            ("md5", digest.as_str().into()),
+            ("songid", song.into()),
+        ]);
         if let Some(Stored { resource, object }) = stored {
-            entry["resourceId"] = resource.into();
-            entry["objectKey"] = object.into();
+            entry.insert("resourceId", resource.into());
+            entry.insert("objectKey", object.into());
         }
         let title = if tags.title.is_empty() {
             &stem
@@ -362,17 +365,17 @@ impl Client {
             ("artist", &*tags.artist),
         ] {
             if !value.is_empty() {
-                entry[field] = value.into();
+                entry.insert(field, value.into());
             }
         }
         let cover = block_in_place(|| cover_beside(&path, &stem, &tags.album));
         if let Some(cover) = self.store_beside(epoch, cover, "image").await {
-            entry["coverid"] = cover.into();
+            entry.insert("coverid", cover.into());
         }
         let lyrics = block_in_place(|| lyrics_beside(&path, &stem));
         if let Some(lyrics) = self.store_beside(epoch, lyrics, "txt").await {
-            entry["lyricid"] = lyrics.into();
-            entry["lyrictype"] = "lrc".into();
+            entry.insert("lyricid", lyrics.into());
+            entry.insert("lyrictype", "lrc".into());
         }
         let (song, wait) = self.enter(epoch, entry).await?;
         self.uploads.change(|places| places.remove(&(user, digest)));
@@ -400,8 +403,7 @@ impl Client {
     }
 
     async fn size_limit(self: &Arc<Self>) -> u64 {
-        let version =
-            |version: &str| json!({"version": version, "bitArchitecture": 64}).to_string();
+        let version = |version: &str| format!(r#"{{"version":"{version}","bitArchitecture":64}}"#);
         let engine = self.start().await;
         let appver = &engine.version.appver;
         let request = Request::new(
@@ -630,11 +632,11 @@ impl Client {
             _ => kind,
         };
         let content = Content::open(path)?;
-        let wanted = json!({
-            "ext": ending,
-            "filename": words(path.file_stem()),
-            "type": kind,
-        });
+        let wanted = Fields::from([
+            ("ext", ending.as_str().into()),
+            ("filename", words(path.file_stem()).into()),
+            ("type", kind.into()),
+        ]);
         let path = "/api/nos/token/alloc";
         let mut reply = self.ask_uploads(epoch, HOST, path, wanted.clone()).await;
         if is_worth_repeating(&reply) {
@@ -663,7 +665,7 @@ impl Client {
     async fn enter(
         self: &Arc<Self>,
         epoch: u64,
-        entry: Value,
+        entry: Fields,
     ) -> Result<(SongId, Option<Duration>)> {
         let mut answer = self
             .ask_uploads(epoch, HOST, "/api/upload/cloud/info/v2", entry)
@@ -765,21 +767,24 @@ impl Client {
         epoch: u64,
         host: &str,
         path: &'static str,
-        mut params: Value,
+        mut params: Fields,
     ) -> Result<Reply> {
         let mut number = [0; 4];
         getrandom::fill(&mut number)
             .map_err(|_| refused(ErrorKind::Storage, "the system has no random numbers"))?;
         let engine = self.start().await;
         let identity = &engine.device.identity;
-        params["header"] = json!({
+        // Sorted like the rest, whether or not `json!` sorts in this build.
+        let header = json!({
             "appver": engine.version.appver,
             "clientSign": identity.client_sign,
             "deviceId": identity.device_id,
             "os": "pc",
             "requestId": format!("{:08}", u32::from_le_bytes(number) % 100_000_000),
         });
-        let body = crypto::unsigned_body(path, &params.to_string());
+        params.insert("header", header);
+        let params = serde_json::to_string(&params).expect("values under text keys serialize");
+        let body = crypto::unsigned_body(path, &params);
         self.send_uploads(epoch, host, path, Some("/eapi/"), body)
             .await
     }

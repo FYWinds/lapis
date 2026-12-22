@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use lapis_model::{AlbumId, AlbumSummary, ArtistId, ArtistSummary, Cursor, Page, Result};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     client::Client,
@@ -53,6 +52,14 @@ struct Followed {
 struct FollowedRecord {
     /// Missing for people who are no artists.
     artist_info: Option<ArtistRecord>,
+}
+
+/// Which part of the list a request is for. Not `json!`, whose order depends on
+/// what else is in the build.
+#[derive(Serialize)]
+struct Wanted<'a> {
+    size: usize,
+    cursor: &'a str,
 }
 
 #[derive(Default, Deserialize)]
@@ -106,11 +113,15 @@ impl Client {
     ) -> Result<Page<ArtistSummary>> {
         self.state().signed_in()?;
         let cursor = from.as_ref().map_or("0", Cursor::as_str);
-        let page = json!({"size": ARTISTS_PER_PAGE, "cursor": cursor});
+        let page = Wanted {
+            size: ARTISTS_PER_PAGE,
+            cursor,
+        };
+        let page = serde_json::to_string(&page).expect("text and numbers always serialize");
         let request = Request::new(
             "/api/user/follow/users/mixed/get/v2",
             Params::default()
-                .with("page", page.to_string())
+                .with("page", page)
                 .with("size", ARTISTS_PER_PAGE)
                 .with("scene", ONLY_ARTISTS)
                 .with("sortType", 0)

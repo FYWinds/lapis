@@ -489,9 +489,7 @@ fn followed_artists_come_without_other_people() {
         ("A", 3)
     );
     let asked = bench.service.last(path).business();
-    let place: serde_json::Value =
-        serde_json::from_str(asked["page"].as_str().expect("text")).expect("JSON");
-    assert_eq!(place, json!({"size": 19, "cursor": "0"}));
+    assert_eq!(asked["page"], r#"{"size":19,"cursor":"0"}"#);
     assert_eq!(
         (&asked["scene"], &asked["authority"]),
         (&json!("1"), &json!("false"))
@@ -500,7 +498,7 @@ fn followed_artists_come_without_other_people() {
     // The same place again would never end.
     let second = block_on(bench.api.followed_artists(first.next)).expect("artists");
     let asked = bench.service.last(path).business();
-    assert!(asked["page"].as_str().expect("text").contains(r#""19""#));
+    assert_eq!(asked["page"], r#"{"size":19,"cursor":"19"}"#);
     assert_eq!(second.next, None);
 
     let follow = "/api/artist/sub";
