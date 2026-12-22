@@ -198,7 +198,8 @@ impl RenderOnce for SeekLine {
             )
             .children(ring);
 
-        let name = &self.parts[part_at(&self.parts, at)].name;
+        // Nobody is in the first part before it was begun.
+        let name = (!at.is_zero()).then(|| self.parts[part_at(&self.parts, at)].name.clone());
         let rest = if self.finished {
             format!("听完了 · {}", format::clock(length))
         } else {
@@ -219,7 +220,7 @@ impl RenderOnce for SeekLine {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.text_secondary)
-                    .child(name.clone()),
+                    .children(name),
             )
             .child(rest);
         self.usage

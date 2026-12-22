@@ -467,7 +467,7 @@ impl EpisodePage {
             return div()
                 .px(px(metrics::GUTTER))
                 .pb(px(14.))
-                .child(unpaid(episode, why, cx))
+                .child(unpaid(episode, why, cx).line())
                 .into_any_element();
         }
         let services = services(cx);
