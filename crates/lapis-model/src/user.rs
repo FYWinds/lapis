@@ -50,6 +50,8 @@ pub struct UserProfile {
     pub follow_count: u64,
     /// Songs played, ever.
     pub listened_count: u64,
+    /// The account may see what they played most.
+    pub shows_ranking: bool,
 }
 
 /// What something was played or signed in on.

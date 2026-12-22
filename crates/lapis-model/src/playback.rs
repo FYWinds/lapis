@@ -5,8 +5,8 @@ use futures_core::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AlbumId, Answer, ArtistId, EpisodeId, Error, Playability, PlaylistId, PodcastId, Quality,
-    Result, Song, SongId,
+    AlbumId, Answer, ArtistId, EpisodeId, Error, Playability, PlaylistId, PodcastCategoryId,
+    PodcastId, Quality, Result, Song, SongId,
 };
 
 /// Sound, songs for the queue, and telling the service what became of them.
@@ -40,13 +40,21 @@ pub trait Playback: Send + Sync + 'static {
     /// What a dislike can be about; the user picks one.
     fn dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>>;
 
-    /// For a song met while roaming. This client knows no way to take it back.
+    /// For a song met while roaming.
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()>;
+
+    /// Takes back a dislike of a song, met while roaming or among today's. Only
+    /// for reasons that are [`undoable`](DislikeReason::undoable).
+    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()>;
 
     /// Puts it down for the account's history and answers when it is safe on
     /// this machine; it is sent later, also after a restart. While reporting is
     /// off nothing happens.
     fn report(&self, report: PlayReport) -> Answer<()>;
+
+    /// Counts one more play of a playlist, for everybody to see. Belongs to
+    /// starting it as a whole. While reporting is off nothing happens.
+    fn count_playlist_play(&self, id: PlaylistId) -> Answer<()>;
 
     /// Turning it off throws away what was not sent yet.
     fn set_reporting(&self, on: bool) -> Answer<()>;
@@ -151,6 +159,8 @@ pub struct Media {
 pub struct Download {
     pub media: Media,
     pub label: Label,
+    /// For an episode only.
+    pub episode: Option<EpisodeLabel>,
 }
 
 /// What the service's own client writes into a file it keeps and that no page
@@ -169,6 +179,23 @@ pub struct Label {
     /// As the service sends them.
     pub fee: i32,
     pub flag: i64,
+}
+
+/// The same for an episode: what goes into its file and is not part of an
+/// [`Episode`](crate::Episode).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EpisodeLabel {
+    /// The number its sound has among the songs.
+    pub sound: SongId,
+    pub brand: Arc<str>,
+    /// As the service sends it. Not always the number of the episode.
+    pub serial: i64,
+    pub podcast_description: Arc<str>,
+    pub category: PodcastCategoryId,
+    pub category_name: Arc<str>,
+    /// As the service sends them.
+    pub podcast_fee: i32,
+    pub podcast_fee_scope: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +271,8 @@ pub struct DislikeReason {
     pub about: DislikeAbout,
     /// The service's name for it.
     pub key: Arc<str>,
+    /// Whether [`Playback::undo_dislike`] can take it back.
+    pub undoable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
