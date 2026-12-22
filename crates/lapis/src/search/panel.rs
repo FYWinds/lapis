@@ -26,11 +26,11 @@ use lapis_ui::{
 };
 
 use super::{History, hits};
+use crate::cards;
 use crate::navigator::{self, Navigator};
 use crate::route::Route;
 use crate::services::services;
 use crate::things::Thing;
-use crate::{cards, network};
 
 const ID: &str = "search-panel";
 const ELSEWHERE: &str = "去本地与下载里找";
@@ -364,11 +364,10 @@ impl SearchPanel {
             return;
         }
         self.hot.begin();
-        let answer = services(cx).backend().hot_searches();
+        let answer = services(cx).ask(|it| it.hot_searches());
         self.asking[0] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 this.hot_since = answer.is_ok().then(Instant::now);
                 this.hot.finish(answer);
                 this.collect(cx);
@@ -392,13 +391,12 @@ impl SearchPanel {
                 cx.background_executor().timer(PAUSE).await;
             }
             let Ok(answer) = this.update(cx, |_, cx| {
-                services(cx).backend().suggestions(words.clone())
+                services(cx).ask(|it| it.suggestions(words.clone()))
             }) else {
                 return;
             };
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 this.found = Some(match answer {
                     Ok(found) => Found::Suggestions {
                         typed: words,

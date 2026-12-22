@@ -26,6 +26,7 @@ use lapis_model::{
 
 pub(super) use self::report::Reporter;
 use self::{
+    knowledge::Knowledge,
     load::Load,
     playing::{By, Now},
     roam::Disliked,
@@ -45,6 +46,7 @@ const TICK: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 mod inspect;
+mod knowledge;
 mod load;
 mod playing;
 mod report;
@@ -63,7 +65,7 @@ pub(super) struct Core {
     queue: Arc<Queue>,
     settings: Settings,
     listener: Option<Listener>,
-    details: HashMap<Track, Detail>,
+    knowledge: Knowledge,
     /// Where tracks start that do not start at the beginning.
     starts: HashMap<Track, Duration>,
 
@@ -112,13 +114,6 @@ struct Job {
     _task: Task<()>,
 }
 
-/// What is known about a song.
-struct Detail {
-    album: AlbumRef,
-    duration: Duration,
-    play: Playability,
-}
-
 impl Core {
     #[expect(clippy::too_many_arguments, reason = "called once")]
     pub fn new(
@@ -138,6 +133,7 @@ impl Core {
         engine.set_normalization(settings.normalize.then_some(LOUDNESS));
         engine.select_device(settings.device.clone());
         Arc::make_mut(&mut queue).expire_roam(clock.wall());
+        let knowledge = Knowledge::new(fetcher.files.clone());
         Self {
             me,
             executor,
@@ -150,7 +146,7 @@ impl Core {
             queue,
             settings,
             listener,
-            details: HashMap::new(),
+            knowledge,
             starts: HashMap::new(),
             now: Now::Idle,
             next: None,
@@ -273,16 +269,15 @@ impl Core {
     fn length(&self) -> Option<Duration> {
         match self.load() {
             Some(load) => self.plays(load),
-            None => self.detail(self.track()?).map(|detail| detail.duration),
+            None => {
+                let detail = self.knowledge.detail(self.track()?);
+                detail.map(|detail| detail.duration)
+            }
         }
     }
 
     fn track(&self) -> Option<Track> {
         self.queue.current().map(|entry| entry.track)
-    }
-
-    fn detail(&self, track: Track) -> Option<&Detail> {
-        self.details.get(&track)
     }
 
     fn queue(&mut self) -> &mut Queue {
@@ -341,9 +336,9 @@ impl Core {
         start: Option<usize>,
         source: Source,
     ) -> Result<(), Refused> {
-        let (details, files) = (&self.details, &self.fetcher.files);
+        let knowledge = &self.knowledge;
         let list = list.into_iter();
-        let list = list.map(|candidate| judged(details, files, candidate));
+        let list = list.map(|candidate| knowledge.judge(candidate));
         let origin = source.origin;
         let step = Arc::make_mut(&mut self.queue).play(list, start, source)?;
         self.reporter.list_started(origin, start.is_some());
@@ -358,9 +353,9 @@ impl Core {
     }
 
     pub fn add(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
-        let (details, files) = (&self.details, &self.fetcher.files);
+        let knowledge = &self.knowledge;
         let tracks = tracks.into_iter();
-        let tracks = tracks.map(|track| judged(details, files, track));
+        let tracks = tracks.map(|track| knowledge.judge(track));
         let queue = Arc::make_mut(&mut self.queue);
         let step = match self.settings.adding {
             Adding::Next => queue.play_next(tracks, source),
@@ -378,25 +373,22 @@ impl Core {
     pub fn learn<'a>(&mut self, songs: impl IntoIterator<Item = (Track, &'a Song)>) {
         let mut known = Vec::new();
         for (track, song) in songs {
-            let play = Some(song.access.play);
-            let play = playable(&self.fetcher.files, track, play);
-            known.push(Candidate {
-                play,
-                ..track.into()
-            });
-            self.know(track, song);
+            self.knowledge.learn(track, song);
+            known.push(self.knowledge.judge(track.into()));
         }
         self.queue().update(known);
         self.plan();
     }
 
-    fn know(&mut self, track: Track, song: &Song) {
-        let detail = Detail {
-            album: song.album.clone(),
-            duration: song.duration,
-            play: song.access.play,
-        };
-        self.details.insert(track, detail);
+    pub fn downloads_changed(&mut self) {
+        let knowledge = &self.knowledge;
+        let queue = Arc::make_mut(&mut self.queue);
+        // Those there are no details of can only have become playable.
+        let blocked: Vec<_> = queue.blocked().collect();
+        let blocked = blocked.into_iter();
+        let blocked = blocked.map(|track| knowledge.judge(track.into()));
+        queue.update(knowledge.judge_all().chain(blocked));
+        self.plan();
     }
 
     pub fn set_start(&mut self, track: Track, start: Option<Duration>) {
@@ -419,7 +411,7 @@ impl Core {
         let now = self.clock.wall();
         self.queue().expire_roam(now);
         self.listener = listener;
-        self.details.clear();
+        self.knowledge.forget();
         self.fetcher.recent.clear();
         self.from = new.at;
         self.paused = true;
@@ -580,7 +572,7 @@ impl Core {
     }
 
     fn is_same_album(&self, one: Track, other: Track) -> bool {
-        match (self.detail(one), self.detail(other)) {
+        match (self.knowledge.detail(one), self.knowledge.detail(other)) {
             (Some(one), Some(other)) => {
                 let (one, other) = (&one.album, &other.album);
                 // Without an album of the catalogue only the name tells.
@@ -596,34 +588,6 @@ impl Core {
                     && self.queue.line().next().is_none()
             }
         }
-    }
-}
-
-fn judged(
-    details: &HashMap<Track, Detail>,
-    files: &Option<Arc<dyn LocalFiles>>,
-    mut candidate: Candidate,
-) -> Candidate {
-    let track = candidate.track;
-    let play = candidate.play;
-    let play = play.or_else(|| details.get(&track).map(|detail| detail.play));
-    candidate.play = playable(files, track, play);
-    candidate
-}
-
-/// What was downloaded plays, whatever the service says about it.
-fn playable(
-    files: &Option<Arc<dyn LocalFiles>>,
-    track: Track,
-    play: Option<Playability>,
-) -> Option<Playability> {
-    let is_here = files
-        .as_ref()
-        .is_some_and(|files| files.has_download(track));
-    if is_here {
-        Some(Playability::Playable)
-    } else {
-        play
     }
 }
 

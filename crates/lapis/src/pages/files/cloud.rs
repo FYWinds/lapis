@@ -38,7 +38,7 @@ use crate::song_actions::Pick;
 use crate::song_list::{
     BatchAct, Entry, File, ListSpec, SongList, Sorting, TakingOut, TakingOutRun,
 };
-use crate::{account, login, network};
+use crate::{account, login};
 
 static META: ComponentMeta = component_meta!("CloudPage");
 
@@ -299,12 +299,11 @@ impl CloudPage {
     fn ask(&mut self, from: Option<Cursor>, cx: &mut Context<Self>) {
         self.is_asking = true;
         let is_first = from.is_none();
-        let answer = services(cx).backend().cloud_files(from);
+        let answer = services(cx).ask(|it| it.cloud_files(from));
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.is_asking = false;
-                network::heard(&answer, cx);
                 match answer {
                     Ok(answer) => this.loaded(answer, is_first, cx),
                     Err(error) if is_first => this.files.finish(Err(error)),
@@ -376,15 +375,12 @@ impl CloudPage {
     fn delete(&mut self, files: &[Arc<CloudFile>], cx: &mut Context<Self>) {
         let ids: Vec<SongId> = files.iter().map(|file| file.song.id).collect();
         let title = files.first().map(|file| file.song.title.clone());
-        let answer = services(cx).backend().delete_cloud_files(ids.clone());
+        let answer = services(cx).ask(|it| it.delete_cloud_files(ids.clone()));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                match answer {
-                    Ok(stays) => this.deleted(ids, &stays, title.as_deref(), cx),
-                    Err(error) => complain("没能从云盘删除", &error, cx),
-                }
+            let _ = this.update(cx, |this, cx| match answer {
+                Ok(stays) => this.deleted(ids, &stays, title.as_deref(), cx),
+                Err(error) => complain("没能从云盘删除", &error, cx),
             });
         })
         .detach();

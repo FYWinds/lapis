@@ -374,7 +374,6 @@ impl Listened {
 
     pub fn look_for_unfinished(&mut self, cx: &mut Context<Self>) {
         let profile = services(cx).engine.profile();
-        let backend = services(cx).engine.backend().clone();
         self.looking = Some(cx.spawn(async move |this, cx| {
             let found = profile.unfinished_episodes(UNFINISHED).await;
             let found = found.unwrap_or_else(|error| {
@@ -388,7 +387,8 @@ impl Listened {
             let mut asked = Vec::new();
             if !missing.is_empty() {
                 // Without the network those are left out.
-                asked = backend.episodes(missing).await.unwrap_or_default();
+                let answer = cx.update(|cx| services(cx).ask(|it| it.episodes(missing)));
+                asked = answer.await.unwrap_or_default();
                 drop(profile.cache_episodes(asked.clone()));
             }
             let _ = this.update(cx, |this, cx| {
@@ -434,7 +434,7 @@ impl Listened {
         if !is_question || self.playable.contains_key(&id) {
             return;
         }
-        let answer = services(cx).backend().can_play_episode(id);
+        let answer = services(cx).ask(|it| it.can_play_episode(id));
         let answer = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {

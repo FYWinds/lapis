@@ -37,7 +37,7 @@ use crate::services::services;
 use crate::song_actions::{Pick, next_words};
 use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, SongList, Start};
 use crate::things::{self, Thing};
-use crate::{artwork, navigator, network, words};
+use crate::{artwork, navigator, words};
 
 static META: ComponentMeta = component_meta!("PodcastPage");
 
@@ -187,7 +187,7 @@ impl PodcastPage {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.podcast.begin();
         cx.notify();
-        let answer = services(cx).backend().podcast(self.id);
+        let answer = services(cx).ask(|it| it.podcast(self.id));
         let kept = (self.podcast.value().is_none())
             .then(|| (services(cx).engine.profile()).cached(CacheKey::podcast(self.id)));
         self.asking = cx.spawn(async move |this, cx| {
@@ -207,7 +207,6 @@ impl PodcastPage {
     }
 
     fn loaded(&mut self, answer: Result<Podcast>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         match answer {
             Ok(podcast) => {
                 let profile = services(cx).engine.profile();
@@ -254,7 +253,7 @@ impl PodcastPage {
     fn load_first(&mut self, cx: &mut Context<Self>) {
         self.piece.begin();
         let (id, order) = (self.id, self.order);
-        let answer = services(cx).backend().podcast_episodes(id, order, None);
+        let answer = services(cx).ask(|it| it.podcast_episodes(id, order, None));
         let key = (order == EpisodeOrder::Latest).then(|| CacheKey::podcast_episodes(id));
         let profile = services(cx).engine.profile();
         let first = key.as_ref().filter(|_| self.episodes.is_empty());
@@ -278,7 +277,6 @@ impl PodcastPage {
     }
 
     fn arrived(&mut self, answer: Result<Piece<Episode>>, first: bool, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         match answer {
             Ok(piece) => {
                 self.piece = Load::ready(());
@@ -325,8 +323,7 @@ impl PodcastPage {
             return;
         };
         self.piece.begin();
-        let backend = services(cx).backend();
-        let answer = backend.podcast_episodes(self.id, self.order, Some(next));
+        let answer = services(cx).ask(|it| it.podcast_episodes(self.id, self.order, Some(next)));
         self.fetching = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| this.arrived(answer, false, cx));
@@ -480,7 +477,7 @@ impl PodcastPage {
             return;
         }
         self.sought = Some(id);
-        let answer = services(cx).backend().episodes(vec![id]);
+        let answer = services(cx).ask(|it| it.episodes(vec![id]));
         cx.spawn(async move |this, cx| {
             let Some(episode) = answer.await.ok().and_then(|found| found.into_iter().next()) else {
                 return;
@@ -636,10 +633,8 @@ impl PodcastPage {
         let (id, asked) = (self.id, words.clone());
         let asking = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPED).await;
-            let answer = cx.update(|cx| {
-                let backend = services(cx).backend();
-                backend.find_episodes(id, asked.as_ref().into())
-            });
+            let answer =
+                cx.update(|cx| services(cx).ask(|it| it.find_episodes(id, asked.as_ref().into())));
             let mut answer = answer.await;
             if let Ok(found) = &mut answer {
                 // What is found comes without its number.
@@ -648,7 +643,7 @@ impl PodcastPage {
                     let bare = found.iter().filter(|it| it.number.is_none());
                     let ids = bare.map(|it| it.id).filter(|id| !known.contains_key(id));
                     let ids: Vec<_> = ids.collect();
-                    (!ids.is_empty()).then(|| services(cx).backend().episodes(ids))
+                    (!ids.is_empty()).then(|| services(cx).ask(|it| it.episodes(ids)))
                 });
                 if let Ok(Some(whole)) = whole
                     && let Ok(whole) = whole.await
@@ -661,7 +656,6 @@ impl PodcastPage {
                 }
             }
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 let mut known = this.known.borrow_mut();
                 let mut keep = |episode: Episode| {
                     let id = episode.id;

@@ -19,13 +19,13 @@ use super::groups::{self, Opened, opened, page_of};
 use super::local::{pending, spec};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::shown;
+use crate::artwork;
 use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
 use crate::outside::open_folder;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, SongList};
-use crate::{artwork, network};
 
 static META: ComponentMeta = component_meta!("LocalPartPage");
 
@@ -122,11 +122,10 @@ impl PartPage {
         if services(cx).network.read(cx).is_offline() {
             return;
         }
-        let answer = services(cx).backend().album(id);
+        let answer = services(cx).ask(|it| it.album(id));
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 // What is here can be listened to without knowing.
                 this.whole = answer.ok().map(|album| album.songs.len());
                 cx.notify();

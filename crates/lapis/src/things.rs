@@ -19,7 +19,7 @@ use crate::account::{Act, needs_account};
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, copy_link};
-use crate::{arrangement, collection, dialogs, episodes, network, playback, words};
+use crate::{arrangement, collection, dialogs, episodes, playback, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -154,7 +154,7 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     };
     match thing.kind {
         Kind::Playlist(id) | Kind::Chart(id) => {
-            let answer = cx.update(|cx| services(cx).backend().playlist(id));
+            let answer = cx.update(|cx| services(cx).ask(|it| it.playlist(id)));
             let playlist = answer.await?;
             // What it is called is known later, too, when one goes on with it.
             let profile = cx.update(|cx| services(cx).engine.profile());
@@ -174,24 +174,25 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
             })
         }
         Kind::Album(id) => {
-            let answer = cx.update(|cx| services(cx).backend().album(id));
+            let answer = cx.update(|cx| services(cx).ask(|it| it.album(id)));
             let album = answer.await?;
             let profile = cx.update(|cx| services(cx).engine.profile());
             drop(profile.cache(CacheKey::album(id), album.clone()));
             Ok(of_songs(album.songs))
         }
         Kind::Artist(id) => {
-            let answer = cx.update(|cx| services(cx).backend().artist(id));
+            let answer = cx.update(|cx| services(cx).ask(|it| it.artist(id)));
             Ok(of_songs(answer.await?.top_songs))
         }
         Kind::Daily => {
-            let answer = cx.update(|cx| services(cx).backend().daily_songs());
+            let answer = cx.update(|cx| services(cx).ask(|it| it.daily_songs()));
             let songs = answer.await?.into_iter().map(|daily| daily.song);
             Ok(of_songs(songs.collect()))
         }
         Kind::Podcast(id) => {
             let order = EpisodeOrder::Latest;
-            let answer = cx.update(|cx| services(cx).backend().podcast_episodes(id, order, None));
+            let answer =
+                cx.update(|cx| services(cx).ask(|it| it.podcast_episodes(id, order, None)));
             let all = answer.await?.items;
             let list = cx.update(|cx| {
                 let candidate = |episode| episodes::candidate(episode, cx);
@@ -218,14 +219,11 @@ fn with_contents(
     let thing = thing.clone();
     cx.spawn(async move |cx| {
         let contents = contents(thing, cx).await;
-        cx.update(|cx| {
-            network::heard(&contents, cx);
-            match contents {
-                Ok(contents) => then(contents, cx),
-                Err(error) => {
-                    let failed = Toast::new(failure).description(words::trouble(&error));
-                    toast(cx, failed.tone(ToastTone::Error));
-                }
+        cx.update(|cx| match contents {
+            Ok(contents) => then(contents, cx),
+            Err(error) => {
+                let failed = Toast::new(failure).description(words::trouble(&error));
+                toast(cx, failed.tone(ToastTone::Error));
             }
         });
     })
@@ -323,7 +321,7 @@ pub fn download(thing: &Thing, cx: &mut App) {
             if contents.songs.len() == ids.len() {
                 return download_songs(contents.songs, cx);
             }
-            let answer = services(cx).backend().songs(ids);
+            let answer = services(cx).ask(|it| it.songs(ids));
             cx.spawn(async move |cx| {
                 let songs = answer.await;
                 cx.update(|cx| match songs {

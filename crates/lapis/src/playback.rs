@@ -18,7 +18,7 @@ use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast
 use crate::{
     engine::{Engine, EpisodeSpot},
     introduction::Chapters,
-    navigator, network, roaming,
+    navigator, roaming,
     route::Route,
     services::services,
     words,
@@ -214,7 +214,7 @@ impl Playback {
         }
         match &now.state {
             PlayState::Failed(error) if error.kind == ErrorKind::Offline => {
-                network::heard::<()>(&Err(error.clone()), cx);
+                services(cx).engine.heard(error);
             }
             _ => {}
         }
@@ -361,11 +361,10 @@ impl Playback {
                     self.set_episode(own, cx);
                     return;
                 }
-                let episode = everything.backend().episode(id);
+                let episode = everything.ask(|it| it.episode(id));
                 self.looking = cx.spawn(async move |this, cx| {
                     let episode = episode.await;
                     let _ = this.update(cx, |this, cx| {
-                        network::heard(&episode, cx);
                         this.lost = episode.is_err();
                         this.set_episode(episode.ok().map(Arc::new), cx);
                         cx.emit(Turned);

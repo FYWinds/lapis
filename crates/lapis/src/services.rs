@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Account, Backend, Error, SessionEnd, Track};
+use lapis_model::{Account, Answer, Backend, Error, SessionEnd, Track};
 use lapis_store::{
     CacheKey, Settings,
     settings::{Accent, Appearance, Motion, TextSize, Theme},
@@ -77,8 +77,9 @@ pub struct Services {
 impl Global for Services {}
 
 impl Services {
-    pub fn backend(&self) -> &dyn Backend {
-        &**self.engine.backend()
+    /// The way to ask the service something; see [`Engine::ask`].
+    pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
+        self.engine.ask(ask)
     }
 
     /// Another one once everything that was loaded is forgotten. Answers to
@@ -114,6 +115,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
             cx.notify();
         }
     });
+    let network = cx.new(|_| Network::new());
+    follow(&network, engine.watch_network(), cx, Network::follow);
     let lyrics = cx.new(|_| CurrentLyrics::new());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
@@ -127,7 +130,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         lyrics: lyrics.clone(),
-        network: cx.new(|_| Network::new()),
+        network: network.clone(),
         searches: cx.new(|_| History::new()),
         arrangement: arrangement.clone(),
         changes,
@@ -140,7 +143,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let collection = services.collection.clone();
     let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
-    let network = services.network.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -204,7 +206,7 @@ const SEEN: &str = "account-seen";
 /// Asks the service who is signed in now and what they may do, and has
 /// everything follow.
 pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
-    let answer = services(cx).backend().refresh_account();
+    let answer = services(cx).ask(|it| it.refresh_account());
     let profile = services(cx).engine.profile();
     cx.spawn(async move |cx| {
         let error = match answer.await {

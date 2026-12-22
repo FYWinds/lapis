@@ -1,28 +1,24 @@
 //! What a report says, in the service's words.
 
-use std::{borrow::Cow, time::Duration};
+use std::time::Duration;
 
 use lapis_model::{
     Membership, Origin, PlayEnd, PlayEvent, PlayMode, PlayReport, PlaylistId, Quality, Result,
     Scene,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{member_number, named, nominal_rate};
 use crate::{known::Terms, records::access::quality_name};
 
-/// Stands where the fee of a song goes that is not known yet. Nothing else in
-/// a line can look like it: quotes inside of text are escaped.
-const FEE_UNKNOWN: &str = r#""fee":null"#;
-
 /// What a report needs besides itself.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Context {
     /// Seconds since the epoch.
     pub at: i64,
     pub membership: Membership,
     /// The playlist with the liked songs, if it is known.
     pub liked: Option<PlaylistId>,
-    pub terms: Option<Terms>,
     pub quality: Quality,
 }
 
@@ -62,7 +58,7 @@ struct Line<'a> {
     vip_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     is_audition: Option<u8>,
-    fee: Option<i64>,
+    fee: i64,
     file: u8,
     #[serde(rename = "rightSource")]
     right_source: i64,
@@ -82,8 +78,7 @@ struct Line<'a> {
     start_channel: &'a str,
 }
 
-/// The fee is left open when the terms are missing: see [`with_fee`].
-pub fn line(report: &PlayReport, context: &Context) -> Result<String> {
+pub fn line(report: &PlayReport, context: &Context, terms: Terms) -> Result<String> {
     let (kind, id) = named(report.track)?;
     let id = id.to_string();
     let roams = report.scene == Scene::Roam;
@@ -135,9 +130,9 @@ pub fn line(report: &PlayReport, context: &Context) -> Result<String> {
         bitrate_level: quality_name(context.quality),
         vip_type: member_number(context.membership).to_string(),
         is_audition: report.trial.map(|_| 1),
-        fee: context.terms.map(|terms| terms.fee),
+        fee: terms.fee,
         file: if report.from_file { 1 } else { 4 },
-        right_source: context.terms.unwrap_or_default().right_source,
+        right_source: terms.right_source,
         source_id,
         sourcetype: source_type,
         audition_start: report.trial.map(|trial| trial.start.as_secs()),
@@ -206,15 +201,6 @@ fn source(
     }
 }
 
-pub fn with_fee(line: &str, terms: Option<Terms>) -> Cow<'_, str> {
-    if !line.contains(FEE_UNKNOWN) {
-        return line.into();
-    }
-    let fee = terms.unwrap_or_default().fee;
-    line.replacen(FEE_UNKNOWN, &format!(r#""fee":{fee}"#), 1)
-        .into()
-}
-
 #[cfg(test)]
 mod tests {
     use lapis_model::{SongId, Track};
@@ -230,7 +216,7 @@ mod tests {
             scene: Scene::Elsewhere,
             whole_list: false,
             mode: PlayMode::LoopAll,
-            alg: Some(r#"/"fee":null"#.into()),
+            alg: Some("/".into()),
             quality: Quality::ExHigh,
             duration: Duration::from_secs(215),
             trial: None,
@@ -250,7 +236,6 @@ mod tests {
             at: 1_800_000_000,
             membership: Membership::None,
             liked: None,
-            terms: None,
             quality: Quality::ExHigh,
         };
         let terms = Terms {
@@ -258,11 +243,11 @@ mod tests {
             right_source: 0,
         };
         assert_eq!(
-            with_fee(&line(&started, &context).expect("a line"), Some(terms)),
-            "1800000000\u{1}_plv\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"/\\\"fee\\\":null\",\"status\":\"front\",\"id\":\"1000001\",\"bitrate\":320,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":2,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":8,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
+            line(&started, &context, terms).expect("a line"),
+            "1800000000\u{1}_plv\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"/\",\"status\":\"front\",\"id\":\"1000001\",\"bitrate\":320,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":2,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":8,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
         assert_eq!(
-            with_fee(&line(&ended, &context).expect("a line"), None),
+            line(&ended, &context, Terms::default()).expect("a line"),
             "1800000000\u{1}_pld\u{1}{\"mode\":\"circulation\",\"download\":0,\"alg\":\"\",\"status\":\"front\",\"id\":\"1000001\",\"time\":61,\"type\":\"song\",\"is_listentogether\":0,\"source\":\"playlist\",\"is_heart\":0,\"realtime\":61,\"resource_ratio\":\"\",\"resource_time\":215,\"musiceffect_id\":\"\",\"app_mode\":1,\"lyriceffect\":\"default\",\"displayMode\":\"classic\",\"bitrate\":320,\"bitrate_level\":\"exhigh\",\"vipType\":\"-1\",\"fee\":0,\"file\":4,\"rightSource\":0,\"sourceId\":\"2000002\",\"sourcetype\":\"track\",\"disableSystemSleep\":0,\"end\":\"ui\",\"channel\":\"netease\",\"curStartChannel\":\"\"}"
         );
     }
