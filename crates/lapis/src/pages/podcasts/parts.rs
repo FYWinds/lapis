@@ -2,24 +2,20 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Pixels, Window, div, prelude::*, px};
-use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary, Thread};
+use gpui::{App, Context, Pixels, Window, div, prelude::*};
+use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary};
 use lapis_store::CacheKey;
-use lapis_ui::{Button, Card, CardShape, EpisodeRow, IconName, LinkText, metrics};
+use lapis_ui::{Button, Card, CardShape, EpisodeRow, IconName, LinkText};
 
 use crate::account::{self, Act};
 use crate::asked::Asked;
 use crate::cards;
 use crate::collection;
-use crate::comments::Comments;
 use crate::episodes;
 use crate::navigator;
 use crate::route::Route;
 use crate::services::services;
 use crate::things::{self, Thing};
-
-/// No line of a comment is wider.
-const READ: f32 = 760.;
 
 pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<PodcastCategory>> {
     let key = || CacheKey::other("podcast_categories");
@@ -130,28 +126,4 @@ pub fn chart_row(
         .on_open(move |_, _, cx| navigator::go(Route::Podcast(id), cx))
         .on_play(move |_, _, cx| things::play(&thing, cx))
         .menu(move |_, cx| things::menu(&for_menu, cx))
-}
-
-/// What people wrote about it. They are asked for when it is first shown.
-pub fn comments<P: 'static>(
-    kept: &mut Option<Entity<Comments>>,
-    thread: Thread,
-    room: gpui::Pixels,
-    window: &mut Window,
-    cx: &mut Context<P>,
-) -> gpui::Div {
-    let comments = kept
-        .get_or_insert_with(|| {
-            let comments = cx.new(|cx| Comments::new(thread, window, cx));
-            cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-            comments
-        })
-        .clone();
-    let width = room.min(px(READ)) - px(2. * metrics::GUTTER);
-    comments.update(cx, |comments, _| comments.set_width(width));
-    div()
-        .max_w(px(READ))
-        .pt(px(4.))
-        .px(px(metrics::GUTTER))
-        .child(comments)
 }

@@ -28,7 +28,7 @@ use self::shelves::Shelves;
 use self::today::Today;
 use crate::navigator;
 use crate::navigator::{Headline, Page};
-use crate::pages;
+use crate::pages::common;
 use crate::route::Route;
 use crate::services::services;
 
@@ -138,7 +138,7 @@ impl HomePage {
                 Message::new(IconName::CircleAlert, "首页没能加载出来")
                     .text(crate::words::trouble(&error))
                     .page()
-                    .action(pages::retry(retry))
+                    .action(common::retry(retry))
             }
             None => Message::new(IconName::Disc, "今天还没有推荐")
                 .text("多听几首、多喜欢几首，这里就知道该放什么")
