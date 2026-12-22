@@ -1217,8 +1217,10 @@ impl SongList {
         let songs = services(cx).songs.clone();
         let count = self.view.len();
         let wanted = range.start.saturating_sub(10)..(range.end + 20).min(count);
+        let list = window.current_view();
         songs.update(cx, |songs, cx| {
-            songs.want(self.ids_of(&self.view[wanted]).into_iter(), cx);
+            let ids = self.ids_of(&self.view[wanted]);
+            songs.want_on_screen(list, ids.into_iter(), cx);
         });
         let size = TrackRow::cover_size(self.spec.dense, cx);
         let ahead = range.end..(range.end + AHEAD).min(count);

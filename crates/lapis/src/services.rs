@@ -123,6 +123,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let settings = services.settings.clone();
     let network = services.network.clone();
     let artwork = services.artwork.clone();
+    let songs = services.songs.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -137,6 +138,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     cx.observe(&network, move |network, cx| {
         if !network.read(cx).is_offline() {
             artwork.update(cx, ArtworkCache::reconnected);
+            songs.update(cx, Songs::retry);
         }
     })
     .detach();

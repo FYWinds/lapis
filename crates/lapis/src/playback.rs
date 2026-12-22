@@ -415,6 +415,8 @@ impl Playback {
             });
             let song = songs.update(cx, |songs, cx| songs.load(id, cx)).await;
             let Some(song) = song else {
+                // The songs tell when they know it after all.
+                songs.update(cx, |songs, cx| songs.want(std::iter::once(id), cx));
                 return;
             };
             // It is taken over from there like all others.
