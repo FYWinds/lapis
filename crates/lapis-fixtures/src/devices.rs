@@ -1,10 +1,5 @@
 //! Where else the made-up account is signed in.
 
-#![cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
-
 use std::{collections::HashSet, future};
 
 use lapis_model::{
@@ -31,7 +26,6 @@ pub enum Listing {
 
 impl Listing {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 7] = [
         (Self::Few, "few", "四台"),
         (Self::Full, "full", "满了"),

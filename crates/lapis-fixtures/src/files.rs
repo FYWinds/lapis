@@ -1,10 +1,5 @@
 //! Files to keep, and a made-up cloud drive.
 
-#![cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
-
 use std::{ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
@@ -43,7 +38,6 @@ pub enum Traffic {
 
 impl Traffic {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 11] = [
         (Self::Usual, "usual", "平常"),
         (Self::Mixed, "mixed", "下载有几种失败"),

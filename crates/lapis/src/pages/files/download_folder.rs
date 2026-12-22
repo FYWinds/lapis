@@ -151,12 +151,12 @@ mod tests {
     use lapis_model::{Quality, SongId};
 
     use super::*;
-    use crate::{fixtures, made_up};
+    use crate::made_up;
 
     #[gpui::test]
     fn files_go_along_and_back_to_where_they_usually_are(cx: &mut TestAppContext) {
         let _world = made_up::start(cx);
-        let songs = fixtures::picks(SongId(100_321), 1).songs;
+        let songs = lapis_fixtures::picks(SongId(100_321), 1).songs;
         let items = songs.into_iter().map(Item::Song).collect();
         let usual = cx.update(|cx| {
             let engine = &services(cx).engine;

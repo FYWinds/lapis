@@ -17,10 +17,6 @@ use super::backend::{FakeBackend, Scene};
 const TAKES: Duration = Duration::from_millis(900);
 
 /// How whoever signs answers.
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Signer {
     #[default]
@@ -32,7 +28,6 @@ pub enum Signer {
 
 impl Signer {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 3] = [
         (Self::Answers, "answers", "能连上"),
         (Self::Silent, "silent", "连不上"),
@@ -61,13 +56,11 @@ impl Signing {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(feature = "devtools")]
     pub fn signer(&self) -> Signer {
         self.state().signer
     }
 
     /// Counts from the next attempt on.
-    #[cfg(feature = "devtools")]
     pub fn set_signer(&self, signer: Signer) {
         self.state().signer = signer;
     }

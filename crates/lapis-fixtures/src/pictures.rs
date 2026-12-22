@@ -28,10 +28,6 @@ static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
 const SIDE: u32 = 320;
 
 /// How pictures come from the network. Those on the disk are there as ever.
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PictureLine {
     #[default]
@@ -46,7 +42,6 @@ pub enum PictureLine {
 
 impl PictureLine {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 4] = [
         (Self::Usual, "usual", "平常"),
         (Self::Slow, "slow", "每张慢 0.8 秒"),
@@ -143,6 +138,11 @@ fn draw(number: u64) -> RgbImage {
 }
 
 fn color(hue: f32, saturation: f32, lightness: f32) -> Rgb<u8> {
-    let color = gpui::Rgba::from(gpui::hsla(hue, saturation, lightness, 1.));
-    Rgb([color.r, color.g, color.b].map(|value| (value * 255.) as u8))
+    let reach = saturation * lightness.min(1. - lightness);
+    // Red, green and blue are a third of the circle apart.
+    Rgb([0., 8., 4.].map(|place| {
+        let at = (place + hue * 12.) % 12.;
+        let part = (at - 3.).min(9. - at).clamp(-1., 1.);
+        ((lightness - reach * part) * 255.) as u8
+    }))
 }

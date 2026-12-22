@@ -8,10 +8,6 @@ use super::catalogue::mix;
 
 /// What a song is given to be sung.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
 pub enum Verses {
     /// By the number of the song.
     #[default]
@@ -30,7 +26,6 @@ pub enum Verses {
 }
 
 impl Verses {
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &'static str, &'static str); 11] = [
         (Self::Usual, "usual", "看是哪首歌"),
         (Self::Words, "words", "逐字"),

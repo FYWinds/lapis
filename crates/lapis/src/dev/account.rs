@@ -2,14 +2,11 @@
 
 use gpui::App;
 use lapis_devtools::Choice;
+use lapis_fixtures::{Listing, Phone, Signer, ways_to_end};
 use lapis_model::Membership;
 
 use super::{Named, deeds, has_services, made_up};
-use crate::{
-    engine::Change,
-    fixtures::{Listing, Phone, Signer, ways_to_end},
-    services,
-};
+use crate::{engine::Change, services};
 
 pub fn offer(cx: &mut App) {
     lapis_devtools::offer(

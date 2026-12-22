@@ -512,8 +512,8 @@ mod tests {
 
     use super::*;
     use crate::asked::Asked;
-    use crate::fixtures::Scene;
     use crate::made_up;
+    use lapis_fixtures::Scene;
 
     #[gpui::test]
     fn what_could_not_be_had_comes_with_the_network(cx: &mut TestAppContext) {

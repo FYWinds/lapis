@@ -17,9 +17,7 @@ use super::{
     MadeUp,
     machine::{Releases, pretend},
 };
-use crate::{
-    engine::Source, fixtures, pages::HomePast, route::Route, services::services, updates::Release,
-};
+use crate::{engine::Source, pages::HomePast, route::Route, services::services, updates::Release};
 
 pub use super::{init, source};
 
@@ -92,7 +90,7 @@ pub fn space(real: Space, cx: &App) -> Space {
 /// What was heard on this machine, for a profile that has nothing yet.
 pub fn past(cx: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
     let MadeUp(backend) = cx.try_global()?;
-    let (lists, days, top, episodes) = backend.has_past().then(fixtures::past)?;
+    let (lists, days, top, episodes) = backend.has_past().then(lapis_fixtures::past)?;
     Some((HomePast { lists, days, top }, episodes))
 }
 
