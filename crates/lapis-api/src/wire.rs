@@ -115,6 +115,14 @@ where
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
+/// Text if it is text; nobody knows what other types would mean.
+fn text_only<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    })
+}
+
 #[derive(Deserialize)]
 pub struct KeyReply {
     pub data: serde_json::Value,
@@ -321,6 +329,7 @@ pub struct FreeTrial {
     pub res_consumable: bool,
     #[serde(default, deserialize_with = "lax")]
     pub user_consumable: bool,
+    #[serde(default, deserialize_with = "text_only")]
     pub free_limit_tag_type: Option<String>,
 }
 
@@ -374,6 +383,25 @@ mod tests {
         ] {
             let head: Head = serde_json::from_str(text).expect("a head");
             assert_eq!(head.code.0, code, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_tag_of_another_type_does_not_spoil_the_record() {
+        for (tag, read) in [
+            ("3", None),
+            ("null", None),
+            (r#""FREE_TAG""#, Some("FREE_TAG")),
+        ] {
+            let text = format!(r#"{{"id":1,"freeTrialPrivilege":{{"freeLimitTagType":{tag}}}}}"#);
+            let privilege: Privilege = serde_json::from_str(&text).expect("a privilege");
+            assert_eq!(
+                privilege
+                    .free_trial_privilege
+                    .free_limit_tag_type
+                    .as_deref(),
+                read
+            );
         }
     }
 

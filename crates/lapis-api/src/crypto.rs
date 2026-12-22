@@ -12,6 +12,7 @@ use base64::{
 };
 use flate2::read::GzDecoder;
 use md5::{Digest, Md5};
+use serde::de::IgnoredAny;
 
 use crate::params::{Extras, Params, escape};
 
@@ -47,6 +48,11 @@ pub fn unsigned_body(path: &str, json: &str) -> String {
 /// The text of an answer. The error says what was wrong with the bytes, never
 /// what was in them.
 pub fn open_answer(sealed: Vec<u8>) -> Result<String, &'static str> {
+    // Refusals from in front of the service need not be encrypted. Told by
+    // looking for JSON, because an encrypted answer can start with a brace too.
+    if sealed.starts_with(b"{") && serde_json::from_slice::<IgnoredAny>(&sealed).is_ok() {
+        return String::from_utf8(sealed).map_err(|_| "not text");
+    }
     let plain = decrypt(BODY_KEY, sealed)?;
     if !plain.starts_with(&[0x1F, 0x8B]) {
         return String::from_utf8(plain).map_err(|_| "not text");
@@ -193,9 +199,15 @@ mod tests {
     }
 
     #[test]
+    fn plain_answers_are_taken_as_they_are() {
+        let text = r#"{"code":-460}"#;
+        assert_eq!(open_answer(text.into()).as_deref(), Ok(text));
+    }
+
+    #[test]
     fn damaged_answers_are_refused() {
         assert!(open_answer(Vec::new()).is_err());
-        assert!(open_answer(b"{\"code\":200}".to_vec()).is_err());
+        assert!(open_answer(b"{\"code\":200".to_vec()).is_err());
         assert!(open_answer(vec![0; 16]).is_err());
         let mut cut = server::seal_answer(&"x".repeat(1000), true);
         cut.truncate(cut.len() - 16);

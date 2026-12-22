@@ -21,8 +21,8 @@ use tokio::{
 };
 
 use crate::{
-    Config,
-    cookies::{self, USER, VISITOR},
+    Config, Upkeep,
+    cookies::{self, Jar, USER, VISITOR},
     crypto,
     ending::Ending,
     gate::Gate,
@@ -37,6 +37,9 @@ use crate::{
 
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
 const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
+
+/// Shown to the user, in the language the service writes its own notices in.
+const OTHER_DEVICE: &str = "这台电脑的设备标识变了，请重新登录";
 
 /// Failed checks in a row that end a sign-in.
 const CHECK_LIMIT: u32 = 3;
@@ -81,12 +84,17 @@ pub struct Client {
     pub ending: Ending,
     signer: SignerConfig,
     data_dir: PathBuf,
+    upkeep: Upkeep,
     store: Store,
     state: Mutex<State>,
     engine: OnceCell<Engine>,
     /// Held while a device registers; says whether that was turned down.
     visitor: AsyncMutex<bool>,
+    /// Held while the sign-in is checked or refreshed: the answer to one would
+    /// be about a token the other has just replaced.
     watch: AsyncMutex<Watch>,
+    /// Held while the service is asked about a login code.
+    pub login: Arc<AsyncMutex<()>>,
 }
 
 #[derive(Default)]
@@ -109,6 +117,23 @@ impl State {
             .account
             .as_ref()
             .filter(|_| self.saved.cookies.has(USER, cookies::now()))
+    }
+
+    /// Forgets the account and everything that has to do with it.
+    pub fn end_sign_in(&mut self) {
+        self.saved.account = None;
+        self.saved.cookies.end_sign_in();
+        self.attempt = None;
+        self.lists = None;
+        self.flags.clear();
+        self.epoch += 1;
+        if let Some(refresher) = self.refresher.take() {
+            refresher.abort();
+        }
+    }
+
+    fn token(&self) -> Option<&str> {
+        self.saved.cookies.value(USER, cookies::now())
     }
 
     pub fn is_member(&self) -> bool {
@@ -146,27 +171,42 @@ struct Watch {
 impl Client {
     pub fn new(config: Config, tuning: Tuning) -> io::Result<Self> {
         let store = Store::new(&config.data_dir);
-        let mut saved = store.load()?;
-        if saved.device_id != config.identity.device_id {
-            saved.device_id.clone_from(&config.identity.device_id);
-            saved.key = None;
-            saved.cookies.remove(VISITOR);
+        let mut state = State {
+            saved: store.load()?,
+            ..State::default()
+        };
+        let ending = Ending::default();
+        if state.saved.device_id != config.identity.device_id {
+            // Everything was handed out to another device.
+            let signed_in = state.account().is_some();
+            state.saved = Saved {
+                device_id: config.identity.device_id.clone(),
+                version: state.saved.version.take(),
+                ..Saved::default()
+            };
+            store.save(|| state.saved.clone())?;
+            if signed_in {
+                log::warn!("signed out: the session belongs to another device");
+                ending.announce(SessionEnd {
+                    message: Some(OTHER_DEVICE.into()),
+                    ..SessionEnd::default()
+                });
+            }
         }
         Ok(Self {
             transport: Transport::new(&config.identity, &tuning)?,
             identity: config.identity,
             tuning,
-            ending: Ending::default(),
+            ending,
             signer: config.signer,
             data_dir: config.data_dir,
+            upkeep: config.upkeep,
             store,
-            state: Mutex::new(State {
-                saved,
-                ..State::default()
-            }),
+            state: Mutex::new(state),
             engine: OnceCell::new(),
             visitor: AsyncMutex::new(false),
             watch: AsyncMutex::default(),
+            login: Arc::default(),
         })
     }
 
@@ -236,13 +276,16 @@ impl Client {
     /// becomes one.
     pub async fn call(self: &Arc<Self>, request: &Request) -> Result<Reply> {
         let engine = self.prepare().await?;
-        let epoch = self.state().epoch;
+        let (epoch, token) = {
+            let state = self.state();
+            (state.epoch, state.token().map(str::to_owned))
+        };
         let reply = self.send(engine, request).await?;
-        if reply.code == wire::SIGN_IN_OVER {
+        if reply.code == wire::SIGN_IN_OVER && self.upkeep.recover {
             // A task of its own: giving up on the answer must not stop it
             // halfway. The caller learns of the failure once it is settled
             // whether the sign-in is over.
-            let _ = tokio::spawn(self.clone().refused(epoch)).await;
+            let _ = tokio::spawn(self.clone().refused(epoch, token)).await;
         }
         reply.accept(&request.path)
     }
@@ -253,7 +296,9 @@ impl Client {
         if !self.is_known() {
             let mut turned_down = self.visitor.lock().await;
             if !*turned_down && !self.is_known() {
-                *turned_down = !self.register(engine).await?;
+                let request = self.registration();
+                let reply = self.send(engine, &request).await?;
+                *turned_down = !self.is_registered(reply, &request)?;
             }
         }
         Ok(engine)
@@ -266,19 +311,37 @@ impl Client {
         cookies.has(USER, now) || cookies.has(VISITOR, now)
     }
 
-    /// Signs the device in without an account. `false` when it is turned down;
-    /// much of the service answers all the same.
-    async fn register(self: &Arc<Self>, engine: &Engine) -> Result<bool> {
+    /// Signs the device in without an account.
+    fn registration(&self) -> Request {
         let name = crypto::visitor_name(&self.identity.device_id);
-        let request = Request::new(
+        Request::new(
             "/api/register/anonimous",
             Params::default().with("username", name),
-        );
-        let reply = self.send(engine, &request).await?;
-        if reply.code != wire::OK {
-            log::warn!("the device was not registered: code {}", reply.code);
+        )
+    }
+
+    /// `false` when the device is turned down; much of the service answers all
+    /// the same.
+    fn is_registered(&self, reply: Reply, request: &Request) -> Result<bool> {
+        match reply.accept(&request.path) {
+            Ok(_) => Ok(true),
+            Err(error) if self.upkeep.recover => {
+                log::warn!("going on without registering the device: {error}");
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
-        Ok(reply.code == wire::OK)
+    }
+
+    /// What a visitor on this device would send, while somebody is signed in.
+    pub async fn visitor_jar(self: &Arc<Self>, engine: &Engine) -> Result<Jar> {
+        let mut jar = self.state().saved.cookies.clone();
+        jar.end_sign_in();
+        let request = self.registration();
+        let reply = self.exchange(engine, &request, Some(&jar)).await?;
+        jar.absorb(reply.set_cookies.iter().map(String::as_str), cookies::now());
+        self.is_registered(reply, &request)?;
+        Ok(jar)
     }
 
     /// Sends with the cookies kept here, and keeps those that come back.
@@ -300,8 +363,9 @@ impl Client {
         Ok(reply)
     }
 
-    /// The service said that the sign-in of a request is over.
-    async fn refused(self: Arc<Self>, epoch: u64) {
+    /// The service said that the sign-in of a request is over. `token` is what
+    /// proved it.
+    async fn refused(self: Arc<Self>, epoch: u64, token: Option<String>) {
         let Ok(mut watch) = self.watch.try_lock() else {
             // Somebody is finding out already; their finding holds for this one.
             drop(self.watch.lock().await);
@@ -309,19 +373,20 @@ impl Client {
         };
         let (current, signed_in) = {
             let state = self.state();
-            (state.epoch == epoch, state.account().is_some())
+            let current = state.epoch == epoch && state.token() == token.as_deref();
+            (current, state.account().is_some())
         };
         if !current {
             return;
         }
         if signed_in {
-            self.check_sign_in(&mut watch).await;
+            self.check_sign_in(&mut watch, epoch).await;
         } else {
             self.replace_visitor(&mut watch).await;
         }
     }
 
-    async fn check_sign_in(self: &Arc<Self>, watch: &mut Watch) {
+    async fn check_sign_in(self: &Arc<Self>, watch: &mut Watch, epoch: u64) {
         if watch
             .valid_until
             .is_some_and(|until| Instant::now() < until)
@@ -332,6 +397,10 @@ impl Client {
         let Ok(reply) = self.send(self.start().await, &request).await else {
             return;
         };
+        if self.state().epoch != epoch {
+            // Somebody else is signed in by now.
+            return;
+        }
         let verdict = reply
             .read::<wire::SignInCheck>(&request.path)
             .ok()
@@ -393,26 +462,20 @@ impl Client {
     pub fn forget(&self) -> io::Result<()> {
         {
             let mut state = self.state();
-            state.attempt = None;
-            let signed_in =
-                state.saved.account.is_some() || state.saved.cookies.has(USER, cookies::now());
-            if !signed_in {
+            if state.saved.account.is_none() && state.token().is_none() {
+                state.attempt = None;
                 return Ok(());
             }
-            state.saved.account = None;
-            state.saved.cookies.end_sign_in();
-            state.lists = None;
-            state.flags.clear();
-            state.epoch += 1;
-            if let Some(refresher) = state.refresher.take() {
-                refresher.abort();
-            }
+            state.end_sign_in();
         }
         self.save()
     }
 
     /// Exchanges the sign-in for a new one every now and then.
     pub fn keep_signed_in(self: &Arc<Self>, first: Duration) {
+        if !self.upkeep.refresh {
+            return;
+        }
         let client = self.clone();
         let task = tokio::spawn(async move {
             let mut wait = first;
@@ -424,7 +487,7 @@ impl Client {
                 wait = match client.refresh_sign_in().await {
                     Ok(()) => REFRESH_INTERVAL,
                     Err(error) => {
-                        log::warn!("the sign-in was not refreshed: {error}");
+                        log::error!("the sign-in was not refreshed: {error}");
                         REFRESH_RETRY
                     }
                 };
@@ -437,6 +500,7 @@ impl Client {
     }
 
     async fn refresh_sign_in(self: &Arc<Self>) -> Result<()> {
+        let _watch = self.watch.lock().await;
         let request = Request::new("/api/login/token/refresh", Params::default()).checked();
         let reply = self.send(self.start().await, &request).await?;
         reply.accept(&request.path).map(drop)

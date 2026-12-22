@@ -51,6 +51,7 @@ impl Client {
             (account.user.id, state.epoch)
         };
         let mut lists = Vec::new();
+        let mut seen = HashSet::new();
         for page in 0.. {
             let request = Request::new(
                 "/api/user/playlist",
@@ -62,7 +63,9 @@ impl Client {
             .on_page("profilePage");
             let reply = self.call(&request).await?;
             let reply: wire::PlaylistsReply = reply.read(&request.path)?;
-            let records = usable(reply.playlist, &request.path)?;
+            let mut records = usable(reply.playlist, &request.path)?;
+            records.retain(|list| seen.insert(list.id));
+            // A page of nothing new would be followed by more of them.
             let done = !reply.more || records.is_empty();
             lists.extend(records.into_iter().map(|list| {
                 let kind = kind(&list, user);
@@ -206,6 +209,10 @@ impl Client {
     }
 
     fn songs_from(&self, songs: Vec<wire::Song>, privileges: List<Privilege>) -> Vec<Song> {
+        if privileges.skipped > 0 {
+            // Their songs count as playable until the service says otherwise.
+            log::warn!("{} unreadable privileges left out", privileges.skipped);
+        }
         // By number, not by position: songs the catalogue has lost leave a gap
         // in only one of the two lists.
         let privileges: HashMap<u64, Privilege> = privileges

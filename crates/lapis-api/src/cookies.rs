@@ -1,22 +1,21 @@
 //! The cookies the service handed out.
 //!
 //! Each one goes only where its path says: the token for refreshing a sign-in,
-//! say, is of no business to an ordinary request.
+//! say, is of no business to an ordinary request. Domains do not matter: one
+//! host sends them, and they go back to no other.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-
-/// The host the cookies belong to.
-const HOST: &str = "interfacepc.music.163.com";
 
 /// Proves a sign-in.
 pub const USER: &str = "MUSIC_U";
 /// Stands for a device nobody is signed in on.
 pub const VISITOR: &str = "MUSIC_A";
 
-/// What a sign-in brings besides [`USER`], and what goes when it ends.
-const SIGN_IN: [&str; 5] = [USER, "MUSIC_R_U", "MUSIC_A_T", "MUSIC_R_T", "__csrf"];
+/// What belongs to the device and outlives a sign-in. Everything else goes with
+/// the account, known or not.
+const DEVICE: [&str; 1] = ["NMTID"];
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Cookie {
@@ -67,10 +66,15 @@ impl Jar {
         }
     }
 
-    pub fn has(&self, name: &str, now: i64) -> bool {
+    pub fn value(&self, name: &str, now: i64) -> Option<&str> {
         self.0
             .iter()
-            .any(|cookie| cookie.name == name && cookie.is_live(now))
+            .find(|cookie| cookie.name == name && cookie.is_live(now))
+            .map(|cookie| cookie.value.as_str())
+    }
+
+    pub fn has(&self, name: &str, now: i64) -> bool {
+        self.value(name, now).is_some()
     }
 
     pub fn remove(&mut self, name: &str) {
@@ -79,7 +83,7 @@ impl Jar {
 
     pub fn end_sign_in(&mut self) {
         self.0
-            .retain(|cookie| !SIGN_IN.contains(&cookie.name.as_str()));
+            .retain(|cookie| DEVICE.contains(&cookie.name.as_str()));
     }
 }
 
@@ -119,12 +123,6 @@ fn parse(line: &str, now: i64) -> Option<Cookie> {
             max_age = value.parse::<i64>().ok();
         } else if key.eq_ignore_ascii_case("expires") {
             cookie.expires = httpdate::parse_http_date(value).ok().map(millis);
-        } else if key.eq_ignore_ascii_case("domain") {
-            let domain = value.trim_start_matches('.');
-            let inside = HOST.strip_suffix(domain);
-            if !inside.is_some_and(|rest| rest.is_empty() || rest.ends_with('.')) {
-                return None;
-            }
         }
     }
     if let Some(seconds) = max_age {
@@ -201,11 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn cookies_for_other_hosts_are_refused() {
+    fn only_the_device_outlives_a_sign_in() {
         let mut jar = Jar::default();
-        for domain in [".163.net", "evilmusic.163.com", "pc.music.163.com"] {
-            assert!(!jar.absorb([format!("a=1; Domain={domain}").as_str()], NOW));
-        }
-        assert!(jar.absorb(["a=1; Domain=163.com"], NOW));
+        jar.absorb(["NMTID=n", "MUSIC_U=u", "__csrf=c", "something_new=s"], NOW);
+        jar.end_sign_in();
+        assert_eq!(sent(&jar, "/", NOW), "; NMTID=n");
     }
 }

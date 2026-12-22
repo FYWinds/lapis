@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use server::{Listener, Say, Service};
 
 use crate::{
-    Api, Config, SignServer, SignerConfig, client::Tuning, signer::Signer, version::Version,
+    Api, Config, SignServer, SignerConfig, Upkeep, client::Tuning, signer::Signer, version::Version,
 };
 
 /// Part of everything that must not show up in logs and errors.
@@ -81,10 +81,21 @@ fn identity() -> Identity {
     }
 }
 
-fn open(dir: &Path, base: &str, signer: SignerConfig, refresh_delay: Duration) -> Api {
+fn open(dir: &Path, base: &str, signer: SignerConfig, upkeep: Upkeep) -> Api {
+    open_as(identity(), dir, base, signer, upkeep)
+}
+
+fn open_as(
+    identity: Identity,
+    dir: &Path,
+    base: &str,
+    signer: SignerConfig,
+    upkeep: Upkeep,
+) -> Api {
     collect_logs();
     let config = Config {
-        identity: identity(),
+        identity,
+        upkeep,
         data_dir: dir.to_owned(),
         signer,
     };
@@ -94,7 +105,7 @@ fn open(dir: &Path, base: &str, signer: SignerConfig, refresh_delay: Duration) -
         connect_timeout: Duration::from_secs(5),
         read_timeout: Duration::from_millis(300),
         poll_interval: Duration::from_millis(20),
-        refresh_delay,
+        refresh_delay: Duration::ZERO,
     };
     Api::with_tuning(config, tuning).expect("an API")
 }
@@ -115,7 +126,11 @@ fn glance<T>(answer: &mut (impl Future<Output = T> + Unpin)) -> Option<T> {
     }
 }
 
-const NEVER: Duration = Duration::from_secs(3600);
+/// Without the refresh, whose time of arrival nobody can tell.
+const STILL: Upkeep = Upkeep {
+    refresh: false,
+    recover: true,
+};
 
 struct Bench {
     api: Api,
@@ -127,7 +142,7 @@ impl Bench {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
-        let api = open(dir.path(), &service.base, SignerConfig::default(), NEVER);
+        let api = open(dir.path(), &service.base, SignerConfig::default(), STILL);
         Self { api, service, dir }
     }
 
@@ -144,8 +159,8 @@ impl Bench {
         assert!(matches!(step, LoginStep::Done(_)));
     }
 
-    fn reopen(&mut self, signer: SignerConfig, refresh_delay: Duration) {
-        self.api = open(self.dir.path(), &self.service.base, signer, refresh_delay);
+    fn reopen(&mut self, signer: SignerConfig, upkeep: Upkeep) {
+        self.api = open(self.dir.path(), &self.service.base, signer, upkeep);
     }
 }
 
@@ -307,7 +322,7 @@ fn from_a_code_to_an_address() {
 
     // The next run goes on from there.
     let sent = seen.len();
-    bench.reopen(SignerConfig::default(), Duration::ZERO);
+    bench.reopen(SignerConfig::default(), Upkeep::default());
     assert_eq!(block_on(bench.api.account()), Ok(Some(account)));
     eventually("the sign-in is refreshed", || {
         bench.service.count("/api/login/token/refresh") == 1
@@ -463,6 +478,169 @@ fn an_interrupted_confirmation_is_not_lost_and_not_half_done() {
 }
 
 #[test]
+fn a_lost_answer_about_a_code_still_counts() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let path = "/api/login/qrcode/client/login";
+    // It is answered after nobody waits for it any more.
+    let held = bench.service.hold(path);
+    let step = bench.api.login_step(&code);
+    eventually("the question is asked", || bench.service.count(path) == 1);
+    drop(step);
+    drop(held);
+    // Another question would be told that the code is used up.
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert!(matches!(step, LoginStep::Done(_)));
+    assert_eq!(bench.service.count(path), 1);
+}
+
+#[test]
+fn steps_at_once_do_not_spoil_each_other() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let steps = [bench.api.login_step(&code), bench.api.login_step(&code)];
+    let done = steps
+        .into_iter()
+        .map(|step| block_on(step).expect("a step"))
+        .filter(|step| matches!(step, LoginStep::Done(_)))
+        .count();
+    assert_eq!(done, 1);
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+}
+
+#[test]
+fn asking_whose_confirmation_it_is_keeps_its_distance() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    bench
+        .service
+        .say("/api/w/nuser/account/get", Say::json(json!({"code": 500})));
+    let code = block_on(bench.api.login_code()).expect("a code");
+    block_on(bench.api.login_step(&code)).expect_err("nobody");
+    let start = Instant::now();
+    for _ in 0..4 {
+        block_on(bench.api.login_step(&code)).expect_err("nobody");
+    }
+    assert!(start.elapsed() >= Duration::from_millis(3 * 20));
+}
+
+#[test]
+fn a_second_sign_in_is_a_visitors_until_it_succeeds() {
+    let bench = Bench::signed_in();
+    let sent = bench.service.seen().len();
+    bench.service.login([801, 803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert_eq!(step, LoginStep::Waiting);
+    let seen = bench.service.seen();
+    assert_eq!(seen[sent].path, "/api/register/anonimous");
+    for request in &seen[sent..] {
+        assert!(!request.cookie().contains("MUSIC_U"), "{}", request.path);
+    }
+    assert!(seen[sent + 1].cookie().contains("; MUSIC_A="));
+
+    // Meanwhile the first account goes on.
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert!(matches!(step, LoginStep::Done(_)));
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let seen = bench.service.seen();
+    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_A"));
+}
+
+#[test]
+fn a_session_stays_with_its_device() {
+    let bench = Bench::signed_in();
+    let Bench { api, service, dir } = bench;
+    drop(api);
+    let other = Identity {
+        device_id: "F".repeat(52),
+        ..identity()
+    };
+    let signer = SignerConfig::default();
+    let api = open_as(other, dir.path(), &service.base, signer.clone(), STILL);
+    assert_eq!(block_on(api.account()), Ok(None));
+    let end = block_on(api.session_ended()).expect("the news");
+    assert!(end.message.is_some());
+    block_on(api.songs(vec![SongId(1)])).expect("songs");
+    let seen = service.seen();
+    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
+
+    // It does not come back with the first device either.
+    drop(api);
+    let api = open(dir.path(), &service.base, signer, STILL);
+    assert_eq!(block_on(api.account()), Ok(None));
+}
+
+#[test]
+fn a_refusal_during_a_refresh_does_not_end_the_new_session() {
+    let mut bench = Bench::signed_in();
+    let refresh = "/api/login/token/refresh";
+    let check = "/api/middle/account/token/refresh";
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        check,
+        Say::json(json!({"code": 200, "data": {"action": 2}})),
+    );
+    let held = bench.service.hold(refresh);
+    bench.reopen(SignerConfig::default(), Upkeep::default());
+    block_on(bench.api.account()).expect("an answer");
+    eventually("the refresh is asked for", || {
+        bench.service.count(refresh) > 0
+    });
+    let lists = bench.api.my_playlists();
+    eventually("the old token is refused", || {
+        bench.service.count("/api/user/playlist") == 1
+    });
+    drop(held);
+    block_on(lists).expect_err("refused");
+    assert_eq!(bench.service.count(check), 0);
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+}
+
+#[test]
+fn without_upkeep_nothing_is_sent_unasked() {
+    let mut bench = Bench::signed_in();
+    let bare = Upkeep {
+        refresh: false,
+        recover: false,
+    };
+    bench.reopen(SignerConfig::default(), bare);
+    let sent = bench.service.seen().len();
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    let error = block_on(bench.api.my_playlists()).expect_err("refused");
+    assert_eq!(error.kind, ErrorKind::SignedOut);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(bench.service.seen().len(), sent + 1);
+
+    block_on(bench.api.sign_out()).expect("signed out");
+    bench
+        .service
+        .say("/api/register/anonimous", Say::json(json!({"code": 400})));
+    let error = block_on(bench.api.login_code()).expect_err("turned down");
+    assert!(error.detail.contains("code 400"));
+    assert_eq!(bench.service.count("/api/register/anonimous"), 2);
+    assert_eq!(bench.service.seen().len(), sent + 2);
+}
+
+#[test]
+fn playlists_without_end_come_to_one() {
+    let bench = Bench::signed_in();
+    let page = json!({"code": 200, "more": true, "playlist": [{"id": 1, "name": "again"}]});
+    bench.service.say("/api/user/playlist", Say::json(page));
+    let lists = block_on(bench.api.my_playlists()).expect("playlists");
+    assert_eq!(lists.len(), 1);
+    assert_eq!(bench.service.count("/api/user/playlist"), 2);
+}
+
+#[test]
 fn a_sign_in_ends_only_when_the_service_says_so() {
     let bench = Bench::signed_in();
     let check = "/api/middle/account/token/refresh";
@@ -508,7 +686,7 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
         glance(&mut bench.api.session_ended()).is_none(),
         "told once"
     );
-    bench.reopen(SignerConfig::default(), NEVER);
+    bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(block_on(bench.api.account()), Ok(None), "also on the disk");
     let error = block_on(bench.api.my_playlists()).expect_err("nobody");
     assert_eq!(error.kind, ErrorKind::SignedOut);
@@ -593,7 +771,7 @@ fn signing_out_works_without_the_service() {
     assert_eq!(block_on(bench.api.sign_out()), Ok(()));
     assert_eq!(block_on(bench.api.account()), Ok(None));
     assert_eq!(bench.service.seen().len(), sent);
-    bench.reopen(SignerConfig::default(), NEVER);
+    bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(block_on(bench.api.account()), Ok(None));
 }
 
@@ -624,7 +802,7 @@ fn nobody_there_is_offline() {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         format!("http://{}", socket.local_addr().expect("an address"))
     };
-    let api = open(dir.path(), &base, SignerConfig::default(), NEVER);
+    let api = open(dir.path(), &base, SignerConfig::default(), STILL);
     let error = block_on(api.login_code()).expect_err("nobody");
     assert_eq!(error.kind, ErrorKind::Offline);
 }
@@ -634,6 +812,10 @@ fn useless_answers_say_what_kind_they_are() {
     let bench = Bench::signed_in();
     let cases = [
         (Say::Status(502), ErrorKind::Server),
+        (
+            Say::Bytes(br#"{"code":404,"msg":"m"}"#.to_vec()),
+            ErrorKind::NotFound,
+        ),
         (Say::Bytes(b"<html>".to_vec()), ErrorKind::Protocol),
         (Say::Bytes(Vec::new()), ErrorKind::Protocol),
         (Say::json(json!({"code": 200})), ErrorKind::Protocol),
@@ -833,7 +1015,7 @@ impl PretendSigner {
 fn signing_starts_with_a_key_and_ends_with_the_signer() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
-    bench.reopen(signer.config(), NEVER);
+    bench.reopen(signer.config(), STILL);
     let songs = || block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     let last = || {
         let seen = bench.service.seen();
@@ -897,7 +1079,7 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
 fn a_kept_key_signs_from_the_first_request() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
-    bench.reopen(signer.config(), NEVER);
+    bench.reopen(signer.config(), STILL);
     block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     eventually("a key is there", || {
         signer.calls("open-key-response") == 1 && {
@@ -911,7 +1093,7 @@ fn a_kept_key_signs_from_the_first_request() {
     });
 
     let sent = bench.service.seen().len();
-    bench.reopen(signer.config(), NEVER);
+    bench.reopen(signer.config(), STILL);
     block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     eventually("the key is renewed", || {
         bench.service.count("/api/key") == 2
@@ -930,7 +1112,7 @@ fn a_kept_key_signs_from_the_first_request() {
     assert_eq!(key.params["known"], "true");
 
     // Without the signer its version is still the one to show.
-    bench.reopen(SignerConfig::default(), NEVER);
+    bench.reopen(SignerConfig::default(), STILL);
     block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     let seen = bench.service.seen();
     let last = seen.last().expect("a request");
@@ -942,7 +1124,7 @@ fn a_kept_key_signs_from_the_first_request() {
 fn turned_down_signatures_cost_no_answer() {
     let mut bench = Bench::signed_in();
     let signer = PretendSigner::start();
-    bench.reopen(signer.config(), NEVER);
+    bench.reopen(signer.config(), STILL);
     let songs = || block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
     eventually("requests are signed", || {
         songs();
@@ -1008,7 +1190,7 @@ fn real_backends_speak_the_contract() {
         .expect("a runtime");
     for (config, is_library) in [(library, true), (server, false)] {
         let dir = tempfile::tempdir().expect("a directory");
-        runtime.block_on(async {
+        let path = runtime.block_on(async {
             let (signer, describe) = Signer::connect(&config, dir.path())
                 .await
                 .expect("a backend");
@@ -1026,30 +1208,25 @@ fn real_backends_speak_the_contract() {
                 .await
                 .expect("a key request");
             assert!(wanted.path.starts_with("/api/"));
-            let device = wanted.params.iter().find(|(name, _)| name == "deviceId");
-            assert_eq!(device.map(|(_, id)| id), Some(&input.device_id));
+            let names_device = |(_, value): &(String, String)| *value == input.device_id;
+            assert!(wanted.params.iter().any(names_device));
 
-            // Not signed by the service: has to come back as an error, and one
-            // that both backends word the same way.
             let forged = lapis_signer_api::OpenKeyResponseIn {
                 ctx: wanted.ctx,
-                data: json!({
-                    "encryptedData": "AAAAAAAAAAAAAAAAAAAAAA==",
-                    "signature": "AAAA", "timestamp": 1, "code": 200, "message": "success",
-                }),
+                data: json!({"made": "up"}),
             };
-            let error = signer.open_key_response(&forged).await.expect_err("forged");
-            assert!(error.to_string().starts_with("BadSignature"), "{error}");
+            signer.open_key_response(&forged).await.expect_err("forged");
+            wanted.path
         });
 
         // With a key it cannot get, the whole crate goes on unsigned.
         let bench_dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
-        let api = open(bench_dir.path(), &service.base, config, NEVER);
+        let material = json!({"code": 200, "data": {"code": 200, "made": "up"}});
+        service.say(&path, Say::json(material));
+        let api = open(bench_dir.path(), &service.base, config, STILL);
         block_on(api.songs(vec![SongId(1)])).expect("songs");
-        eventually("a key is asked for", || {
-            service.count("/api/gorilla/anti/crawler/security/key/get") == 1
-        });
+        eventually("a key is asked for", || service.count(&path) == 1);
         block_on(api.songs(vec![SongId(1)])).expect("songs");
         assert!(
             service

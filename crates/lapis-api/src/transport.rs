@@ -190,8 +190,12 @@ impl Transport {
                 .expect("a body that is text can be sent again");
             let error = match self.attempt(copy).await {
                 Ok((StatusCode::OK, headers, body)) => return Ok((headers, body)),
-                Ok((status, ..)) => {
-                    let detail = format!("{path}: HTTP {}", status.as_u16());
+                Ok((status, _, body)) => {
+                    let mut detail = format!("{path}: HTTP {}", status.as_u16());
+                    // Whatever refused may have said why.
+                    if let Some((code, message)) = refusal(body) {
+                        let _ = write!(detail, ", code {code} {message}");
+                    }
                     log::debug!("{detail}");
                     return Err(Error::new(ErrorKind::Server, detail));
                 }
@@ -542,6 +546,12 @@ fn header(value: String) -> Result<HeaderValue> {
             "the device or the session has characters a header cannot carry",
         )
     })
+}
+
+fn refusal(body: Vec<u8>) -> Option<(i64, String)> {
+    let text = crypto::open_answer(body).ok()?;
+    let head: wire::Head = serde_json::from_str(&text).ok()?;
+    Some((head.code.0?, head.msg.or(head.message).unwrap_or_default()))
 }
 
 /// Without the address, which is of no use to a reader.

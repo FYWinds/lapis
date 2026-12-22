@@ -202,7 +202,12 @@ struct Script {
     login: VecDeque<i64>,
     says: HashMap<String, Say>,
     signature_status: Option<i64>,
+    /// Requests to this path wait for the lock.
+    held: Option<(String, Arc<Mutex<()>>)>,
 }
+
+/// Lets the answers go when dropped.
+pub struct Held(#[allow(dead_code)] std::sync::mpsc::Sender<()>);
 
 /// The pretend music service.
 pub struct Service {
@@ -222,7 +227,15 @@ impl Service {
     pub fn start() -> Self {
         let script = Arc::new(Mutex::new(Script::default()));
         let shared = script.clone();
-        let listener = Listener::start(move |request| answer(&mut lock(&shared), request));
+        let listener = Listener::start(move |request| {
+            let held = lock(&shared).held.clone();
+            if let Some((path, gate)) = held
+                && path == request.path
+            {
+                drop(lock(&gate));
+            }
+            answer(&mut lock(&shared), request)
+        });
         Self { listener, script }
     }
 
@@ -238,6 +251,23 @@ impl Service {
 
     pub fn usual(&self, path: &str) {
         lock(&self.script).says.remove(path);
+    }
+
+    /// Keeps answers of an endpoint back until the result is dropped.
+    pub fn hold(&self, path: &str) -> Held {
+        let gate = Arc::new(Mutex::new(()));
+        let (ready, wait) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let theirs = gate.clone();
+        thread::spawn(move || {
+            let _closed = lock(&theirs);
+            let _ = ready.send(());
+            // Ends with the sender.
+            let _: Result<(), _> = released.recv();
+        });
+        wait.recv().expect("the gate is closed");
+        lock(&self.script).held = Some((path.to_owned(), gate));
+        Held(release)
     }
 
     pub fn turn_down_signatures(&self, status: i64) {
@@ -297,7 +327,7 @@ fn answer(script: &mut Script, request: &Seen) -> Say {
             headers = sign_in("refreshed");
             json!({"code": 200, "bizCode": "200"})
         }
-        "/api/key" | "/api/gorilla/anti/crawler/security/key/get" => {
+        "/api/key" => {
             json!({"code": 200, "data": {"code": 200, "sealed": "material"}, "message": ""})
         }
         "/api/user/playlist" => json!({"code": 200, "more": false, "playlist": [

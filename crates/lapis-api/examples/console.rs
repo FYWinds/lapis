@@ -8,17 +8,21 @@ use std::{
     io::Write,
     path::PathBuf,
     pin::pin,
-    sync::Arc,
+    process::{Command, ExitCode},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll, Wake, Waker},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use lapis_api::{Api, Config, SignServer, SignerConfig, saved_identity};
+use lapis_api::{Api, Config, SignServer, SignerConfig, Upkeep, saved_identity};
 use lapis_device::Identity;
 use lapis_model::{
-    Account, Backend, LoginCode, LoginStep, Media, MediaRequest, Playability, PlaylistKind,
-    PlaylistSummary, Quality, Scene, Song,
+    Account, Answer, Backend, ErrorKind, LoginCode, LoginStep, Media, MediaRequest, Playability,
+    PlaylistKind, PlaylistSummary, Quality, Scene, Song,
 };
 use qrcode::{QrCode, render::unicode::Dense1x2};
 
@@ -26,8 +30,10 @@ const HELP: &str = "\
 cargo run -p lapis-api --example console -- [options]
 
   --live            talk to the service; without it nothing is sent
+  --refresh         with --live: also exchange the saved session for a new one,
+                    which happens some seconds after the start
   --data <dir>      where the session and the device identity are kept
-                    (default: lapis-console in the temporary directory)
+                    (default: %LOCALAPPDATA%\\lapis-console)
   --playlist <n>    open the nth playlist (default: 1)
   --song <n>        get the address of its nth playable song (default: 1)
   --quality <name>  standard, higher, exhigh, lossless or hires (default: exhigh)
@@ -39,6 +45,7 @@ Signed requests, when these are set:
 
 struct Options {
     live: bool,
+    refresh: bool,
     data: PathBuf,
     playlist: usize,
     song: usize,
@@ -46,26 +53,51 @@ struct Options {
     sign_out: bool,
 }
 
-/// A saved session is refreshed some seconds after a start. Leaving in the
-/// middle of that could lose the new one.
+/// When the refresh of a saved session is over. Leaving in the middle of it
+/// could lose the new one.
 const REFRESHED_AFTER: Duration = Duration::from_secs(10);
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let options = options()?;
+/// Set by anything the client reports as an error, also from the background.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> ExitCode {
+    let options = match options() {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
     if !options.live {
         println!("{HELP}\n\nNothing was sent. Add --live to talk to the service.");
-        return Ok(());
+        return ExitCode::SUCCESS;
     }
+    match run(&options) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            // Everything that is still under way went with the client.
+            eprintln!("\nSTOPPED, nothing more is sent.\n{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(options: &Options) -> Outcome<()> {
     log::set_logger(&Stderr).map_err(|error| error.to_string())?;
     log::set_max_level(log::LevelFilter::Debug);
+    if !options.sign_out {
+        warn_of_the_official_client()?;
+    }
 
-    let mut api = open(&options)?;
+    let mut api = open(options)?;
     if options.sign_out {
-        wait(api.sign_out())?;
-        println!("Signed out.");
+        ask(api.sign_out())?;
+        println!("Signed out here. The service still counts this device as signed in.");
         return Ok(());
     }
-    let account = match wait(api.account())? {
+    let account = match ask(api.account())? {
         Some(account) => {
             println!("There is a saved session.");
             account
@@ -74,8 +106,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let account = sign_in(&api)?;
             println!("Signed in. Starting again with the saved session.");
             drop(api);
-            api = open(&options)?;
-            if wait(api.account())?.as_ref() != Some(&account) {
+            api = open(options)?;
+            if ask(api.account())?.as_ref() != Some(&account) {
                 return Err("the session was not kept".into());
             }
             account
@@ -84,10 +116,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     println!("{} ({:?})\n", account.user.name, account.membership);
 
-    let result = browse(&api, &options);
-    println!("\nWaiting for the session to be refreshed.");
-    thread::sleep(REFRESHED_AFTER.saturating_sub(started.elapsed()));
-    result
+    browse(&api, options)?;
+    if options.refresh {
+        println!("\nWaiting for the session to be refreshed.");
+        thread::sleep(REFRESHED_AFTER.saturating_sub(started.elapsed()));
+        check()?;
+    }
+    Ok(())
+}
+
+/// Waits for an answer and stops at the first thing that is wrong.
+fn ask<T>(answer: Answer<T>) -> Outcome<T> {
+    let value = wait(answer).map_err(|error| {
+        let hint = match error.kind {
+            ErrorKind::SignedOut => "The service does not accept the session.",
+            ErrorKind::Verification => "The service wants a human check first.",
+            ErrorKind::Offline => "The service cannot be reached.",
+            ErrorKind::Protocol => "The answer makes no sense to this client.",
+            _ => "The service refused.",
+        };
+        format!("{hint} Find out why before running this again.\n{error}")
+    })?;
+    check()?;
+    Ok(value)
+}
+
+fn check() -> Result<(), &'static str> {
+    if FAILED.load(Ordering::Relaxed) {
+        return Err("Something failed in the background; see the log above.");
+    }
+    Ok(())
+}
+
+/// Both would be the same device to the service. Nobody knows what it makes of
+/// two sessions there.
+fn warn_of_the_official_client() -> Outcome<()> {
+    const NAME: &str = "cloudmusic.exe";
+    let list = Command::new("tasklist")
+        .args(["/NH", "/FO", "CSV", "/FI", &format!("IMAGENAME eq {NAME}")])
+        .output()?;
+    let running = String::from_utf8_lossy(&list.stdout)
+        .to_ascii_lowercase()
+        .contains(NAME);
+    if running {
+        print!(
+            "The official client ({NAME}) is running as the same device. \
+             Close it, then press Enter: "
+        );
+        confirm()?;
+    }
+    Ok(())
+}
+
+fn confirm() -> Outcome<()> {
+    io::stdout().flush()?;
+    if io::stdin().read_line(&mut String::new())? == 0 {
+        return Err("no answer".into());
+    }
+    Ok(())
 }
 
 fn open(options: &Options) -> io::Result<Api> {
@@ -102,13 +188,18 @@ fn open(options: &Options) -> io::Result<Api> {
             library: env::var_os("LAPIS_SIGN_LIBRARY").map(PathBuf::from),
             server,
         },
+        upkeep: Upkeep {
+            refresh: options.refresh,
+            // The first refusal is to be seen, not answered.
+            recover: false,
+        },
     })
 }
 
-fn browse(api: &Api, options: &Options) -> Result<(), Box<dyn std::error::Error>> {
+fn browse(api: &Api, options: &Options) -> Outcome<()> {
     // The first request that needs the account: it fails if the service does
     // not take the session.
-    let lists = wait(api.my_playlists())?;
+    let lists = ask(api.my_playlists())?;
     for (at, list) in lists.iter().enumerate() {
         println!("{}", list_line(at + 1, list));
     }
@@ -116,11 +207,11 @@ fn browse(api: &Api, options: &Options) -> Result<(), Box<dyn std::error::Error>
         return Err("no such playlist".into());
     };
 
-    let playlist = wait(api.playlist(chosen.id))?;
+    let playlist = ask(api.playlist(chosen.id))?;
     let mut songs = playlist.songs;
     if songs.is_empty() {
         let first = playlist.entries.iter().take(30);
-        songs = wait(api.songs(first.map(|entry| entry.song).collect()))?;
+        songs = ask(api.songs(first.map(|entry| entry.song).collect()))?;
     }
     println!(
         "\n{}: {} entries, {} songs so far",
@@ -139,7 +230,7 @@ fn browse(api: &Api, options: &Options) -> Result<(), Box<dyn std::error::Error>
     let Some(song) = nth(&playable, options.song) else {
         return Err("no such song".into());
     };
-    let media = wait(api.media(MediaRequest {
+    let media = ask(api.media(MediaRequest {
         song: song.id,
         quality: options.quality,
         scene: match chosen.kind {
@@ -154,7 +245,8 @@ fn browse(api: &Api, options: &Options) -> Result<(), Box<dyn std::error::Error>
 fn options() -> Result<Options, String> {
     let mut options = Options {
         live: false,
-        data: env::temp_dir().join("lapis-console"),
+        refresh: false,
+        data: PathBuf::new(),
         playlist: 1,
         song: 1,
         quality: Quality::ExHigh,
@@ -166,6 +258,7 @@ fn options() -> Result<Options, String> {
         let number = |text: String| text.parse().map_err(|_| format!("{text} is no number"));
         match arg.as_str() {
             "--live" => options.live = true,
+            "--refresh" => options.refresh = true,
             "--data" => options.data = value()?.into(),
             "--playlist" => options.playlist = number(value()?)?,
             "--song" => options.song = number(value()?)?,
@@ -183,16 +276,20 @@ fn options() -> Result<Options, String> {
             _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
         }
     }
+    if options.data.as_os_str().is_empty() {
+        let local = env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set; use --data")?;
+        options.data = PathBuf::from(local).join("lapis-console");
+    }
     Ok(options)
 }
 
-fn sign_in(api: &Api) -> Result<Account, Box<dyn std::error::Error>> {
+fn sign_in(api: &Api) -> Outcome<Account> {
     loop {
-        let code = wait(api.login_code())?;
+        let code = ask(api.login_code())?;
         show(&code)?;
         let mut last = None;
         loop {
-            let step = wait(api.login_step(&code))?;
+            let step = ask(api.login_step(&code))?;
             if last.as_ref() == Some(&step) {
                 continue;
             }
@@ -205,10 +302,7 @@ fn sign_in(api: &Api) -> Result<Account, Box<dyn std::error::Error>> {
             last = Some(step);
         }
         print!("The code expired or was turned down. Enter for a new one: ");
-        io::stdout().flush()?;
-        if io::stdin().read_line(&mut String::new())? == 0 {
-            return Err("not signed in".into());
-        }
+        confirm()?;
     }
 }
 
@@ -297,6 +391,9 @@ impl log::Log for Stderr {
 
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
+            if record.level() == log::Level::Error {
+                FAILED.store(true, Ordering::Relaxed);
+            }
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default();

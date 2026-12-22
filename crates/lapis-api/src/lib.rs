@@ -52,6 +52,29 @@ pub struct Config {
     /// Holds the session, readable only by this Windows user.
     pub data_dir: PathBuf,
     pub signer: SignerConfig,
+    pub upkeep: Upkeep,
+}
+
+/// What the client does by itself to stay signed in. An app wants all of it;
+/// less is for watching single requests.
+#[derive(Debug, Clone, Copy)]
+pub struct Upkeep {
+    /// Exchange a saved session for a new one after the start and every now and
+    /// then.
+    pub refresh: bool,
+    /// Ask whether a refused session is really over, register a refused device
+    /// again, and go on when it is not let in. Otherwise the first refusal is
+    /// returned, and nothing is sent because of it.
+    pub recover: bool,
+}
+
+impl Default for Upkeep {
+    fn default() -> Self {
+        Self {
+            refresh: true,
+            recover: true,
+        }
+    }
 }
 
 /// Runs its requests on threads of its own, so its answers can be awaited
@@ -63,8 +86,9 @@ pub struct Api {
 }
 
 impl Api {
-    /// Fails when the saved session is there and cannot be read, or the system
-    /// has no threads or TLS to give.
+    /// Fails when the saved session cannot be read, or cannot be removed
+    /// although it belongs to another device, or when the system has no threads
+    /// or TLS to give.
     pub fn new(config: Config) -> io::Result<Self> {
         Self::with_tuning(config, Tuning::default())
     }

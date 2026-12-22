@@ -3,6 +3,7 @@
 
 use std::{
     fmt,
+    net::IpAddr,
     path::{Path, PathBuf},
     ptr, slice,
     time::Duration,
@@ -42,6 +43,7 @@ pub struct SignerConfig {
 
 #[derive(Clone)]
 pub struct SignServer {
+    /// `https`, or `http` on this machine: what is to be signed is readable.
     pub url: String,
     pub token: String,
 }
@@ -156,7 +158,9 @@ impl Signer {
 
     async fn ask<T: DeserializeOwned>(&self, op: Op, input: Vec<u8>) -> Result<T, SignError> {
         let output = self.call(op, input).await?;
-        serde_json::from_slice(&output).map_err(SignError::new)
+        // The error would quote what it stumbled over.
+        serde_json::from_slice(&output)
+            .map_err(|_| SignError::new("the sign service answered something else"))
     }
 
     async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
@@ -244,8 +248,15 @@ pub struct Remote {
 impl Remote {
     fn new(server: &SignServer) -> Result<Self, SignError> {
         let mut base = Url::parse(&server.url).map_err(SignError::new)?;
-        if !matches!(base.scheme(), "http" | "https") {
-            return Err(SignError::new("not an http address"));
+        let is_private = match base.scheme() {
+            "https" => true,
+            "http" => is_loopback(&base),
+            _ => false,
+        };
+        if !is_private {
+            return Err(SignError::new(
+                "a server on another machine has to be reached over https",
+            ));
         }
         // Operations are appended, so that the server may live below a path.
         let path = base.path().trim_end_matches('/').to_owned();
@@ -296,6 +307,12 @@ impl Remote {
     }
 }
 
+fn is_loopback(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    let address = host.trim_start_matches('[').trim_end_matches(']');
+    host == "localhost" || address.parse().is_ok_and(|ip: IpAddr| ip.is_loopback())
+}
+
 fn unreachable(error: reqwest::Error) -> SignError {
     let kind = if error.is_timeout() {
         "timed out"
@@ -316,4 +333,29 @@ fn refusal(output: &[u8]) -> SignError {
 
 fn describe_refusal(body: &ErrorBody) -> SignError {
     SignError(format!("{:?}: {}", body.error.code, body.error.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_leave_the_machine_only_encrypted() {
+        for (url, allowed) in [
+            ("https://sign.example/base/", true),
+            ("http://127.0.0.1:8787", true),
+            ("http://[::1]:8787", true),
+            ("http://localhost:8787", true),
+            ("http://192.168.1.2:8787", false),
+            ("http://localhost.example", false),
+            ("http://127.0.0.1.example", false),
+            ("ftp://127.0.0.1", false),
+        ] {
+            let server = SignServer {
+                url: url.to_owned(),
+                token: "token".to_owned(),
+            };
+            assert_eq!(Remote::new(&server).is_ok(), allowed, "{url}");
+        }
+    }
 }
