@@ -1,6 +1,6 @@
 ### The page of an artist.
 
-artist-find = 找歌或专辑
+artist-find = 搜索歌曲或专辑
 
 # Tabs, beside those for songs and albums.
 artist-home = 主页
@@ -8,7 +8,7 @@ artist-about = 简介
 
 # The top of the page. The two numbers stand beside each other.
 artist-play-hot = 播放热门
-artist-read-introduction = 看完整的简介
+artist-read-introduction = 查看完整简介
 artist-song-total = { $count } 首歌
 artist-album-total = { $count } 张专辑
 
@@ -32,20 +32,20 @@ artist-all-years = 全部年份
 artist-year = { $year } 年
 artist-none-of-kind = 没有{ $kind }
 artist-none-in-year = { $year } 年没有{ $kind }
-artist-see-all-albums = 看全部专辑
+artist-see-all-albums = 查看全部专辑
 
 # What there is to know: names of facts, and what stands beside some of them.
-artist-no-introduction = 还没有简介。
+artist-no-introduction = 暂无简介
 artist-aliases = 别名
 artist-album-count = { $count } 张
 
 # The year stands right behind the title of an album, which is a link.
-artist-first-release = 最早的发行
+artist-first-release = 最早发行
     .year = ，{ $year }
 
 # Instead of songs, of albums, or of the page.
-artist-no-songs = 还没有歌
-    .hint = 关注之后，发了新歌会出现在收藏里
-artist-no-albums = 还没有专辑
-artist-not-found = 找不到这位歌手
-    .hint = 这个页面可能已经不在了
+artist-no-songs = 暂无歌曲
+    .hint = 关注后，新歌会显示在收藏页
+artist-no-albums = 暂无专辑
+artist-not-found = 歌手不存在
+    .hint = 页面可能已失效

@@ -5,7 +5,6 @@ use std::path::PathBuf;
 
 use gpui::{App, SharedString, Task};
 use lapis_files::{DownloadId, Failure, FailureKind, MoveState, check_folder};
-use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, toast};
 
 use super::{dialogs, shown};
@@ -66,7 +65,7 @@ pub fn go(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
     let place = shown(&folder);
     let said = match files.len() {
         0 => files_downloads::from_now_on(place),
-        count => files_downloads::moving_to(thousands(count), place),
+        count => files_downloads::moving_to(count, place),
     };
     switch(folder, files.clone(), cx);
     let said = Toast::new(said).icon(IconName::Folder);
@@ -124,7 +123,7 @@ pub fn follow_moves(cx: &App) {
                 }
                 downloads.cancel_move();
                 if moving.moved > 0 {
-                    let said = Toast::new(files_downloads::moved(thousands(moving.moved)));
+                    let said = Toast::new(files_downloads::moved(moving.moved));
                     toast(cx, said.icon(IconName::CircleCheck));
                 }
             });

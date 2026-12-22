@@ -11,7 +11,6 @@ use gpui::{
     IntoElement, ParentElement as _, Render, SharedString, Window, div, prelude::*, px,
 };
 use lapis_model::{Error, ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongId};
-use lapis_ui::format::thousands;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Icon, IconName,
     InputState, TextField, Toast, toast,
@@ -481,7 +480,7 @@ impl Dialogs {
                         div()
                             .text_size(small)
                             .text_color(quiet)
-                            .child(common::songs(thousands(count))),
+                            .child(common::songs(count)),
                     );
                 row(("playlist", id.0).into())
                     .child(Cover::new(cover, px(40.)))

@@ -8,7 +8,7 @@ recent-albums = 专辑
 # Above the episodes, below the podcasts they are of.
 recent-episodes = 听过的节目
 
-recent-find = 在记录里找
+recent-find = 在播放记录中搜索
 
 # How far back one looks. Those of a day or a week, and the two below, stand
 # above the songs of that time, too.
@@ -20,23 +20,23 @@ recent-yesterday = 昨天
 recent-earlier = 更早
 
 # When nothing was played in the time that was chosen.
-recent-none-in-time = 这段时间里没有听过歌
-    .see-all = 看全部时间
+recent-none-in-time = 这段时间没有播放记录
+    .see-all = 查看全部时间
 
 # When nothing was played at all.
-recent-no-songs = 还没有听过歌
-    .hint = 听过的歌会按时间排在这里，手机上听的也在
-recent-no-playlists = 还没有听过歌单
-    .hint = 从歌单里播放过歌，歌单就会出现在这里
-recent-no-albums = 还没有听过专辑
-    .hint = 从专辑里播放过歌，专辑就会出现在这里
-    .to-saved = 看看收藏的专辑
-recent-no-podcasts = 还没有听过播客
+recent-no-songs = 暂无歌曲记录
+    .hint = 播放过的歌曲会按时间显示在这里，包括在其他设备上播放的
+recent-no-playlists = 暂无歌单记录
+    .hint = 播放过的歌单会显示在这里
+recent-no-albums = 暂无专辑记录
+    .hint = 播放过的专辑会显示在这里
+    .to-saved = 查看收藏的专辑
+recent-no-podcasts = 暂无播客记录
 
 # When the service is not told what is played here. `recent-unreported` stands
 # above what there is all the same.
-recent-no-records = 这里还没有记录
-    .hint = 播放记录的上报关着，在这台电脑上听的歌不会出现在这里
-recent-unreported = 在这台电脑上听的没有记进来
-    .hint = 播放记录的上报关着。这里只有关掉之前的，和别的设备上听的。
-recent-to-setting = 去设置里打开
+recent-no-records = 暂无记录
+    .hint = 播放记录上报已关闭，在本机播放的歌曲不会显示在这里
+recent-unreported = 未包含本机的播放记录
+    .hint = 播放记录上报已关闭。这里只显示关闭之前的记录，和其他设备的记录。
+recent-to-setting = 前往设置

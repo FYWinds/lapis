@@ -3,31 +3,31 @@
 
 # Deleting a playlist.
 dialogs-delete-playlist = 删除「{ $title }」？
-    .text = 歌单里的歌不会从别处消失，但这个歌单删掉后找不回来。
+    .text = 删除后无法恢复，歌单中的歌曲不受影响。
 dialogs-playlist-deleted = 已删除「{ $title }」
-dialogs-delete-failed = 没能删除歌单
+dialogs-delete-failed = 歌单删除失败
 
 # Subscribing to a playlist of somebody else, or to a chart.
 dialogs-subscribed = 已收藏歌单
     .chart = 已收藏榜单
 dialogs-unsubscribed = 已取消收藏
-dialogs-subscribe-failed = 没能收藏
-dialogs-unsubscribe-failed = 没能取消收藏
+dialogs-subscribe-failed = 收藏失败
+dialogs-unsubscribe-failed = 取消收藏失败
 
 # Putting songs into a playlist. `add-songs` is the title above the playlists to
 # choose from.
 dialogs-add-songs = 把 { $count } 首歌收藏到
-dialogs-add-failed = 没能收藏到歌单
+dialogs-add-failed = 收藏到歌单失败
 
 # Making a playlist.
 dialogs-create = 创建
-dialogs-create-failed = 没能新建歌单
-dialogs-name-hint = 给歌单起个名字
-dialogs-name-needed = 歌单要有个名字
-dialogs-private = 只有自己能看到
-    .hint = 不勾就是公开的，公开后改不回来
+dialogs-create-failed = 新建歌单失败
+dialogs-name-hint = 歌单名称
+dialogs-name-needed = 请填写歌单名称
+dialogs-private = 仅自己可见
+    .hint = 不勾选则为公开歌单，公开后无法改回
 
 # Making one of songs that are there already, such as those of the day.
-dialogs-keep-songs = 存下 { $count } 首
-dialogs-kept-as = 已存成「{ $playlist }」
-dialogs-kept-empty = 歌单建好了，歌没能放进去
+dialogs-keep-songs = 将 { $count } 首歌存为歌单
+dialogs-kept-as = 已存为「{ $playlist }」
+dialogs-kept-empty = 歌单已创建，但歌曲添加失败

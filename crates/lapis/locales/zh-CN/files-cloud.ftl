@@ -1,59 +1,59 @@
 ### The cloud drive.
 
-files-cloud-find = 在云盘里找
+files-cloud-find = 在云盘中搜索
 files-cloud-upload = 上传
 
 # The tab with the files that belong to no song of the catalogue.
-files-cloud-unmatched = 没匹配上
-    .none = 都匹配上了
-    .none-text = 新传的文件对不上线上的歌时，会放在这里
+files-cloud-unmatched = 未匹配
+    .none = 已全部匹配
+    .none-text = 未匹配到曲库的文件会显示在这里
 
 # While the rest of the list is on its way: how many files are there, and how
 # many there will be.
-files-cloud-fetching-rest = 正在取其余的文件，{ $there } / { $all }
+files-cloud-fetching-rest = 正在加载其余文件，{ $there } / { $all }
 
 # How much room there is. The first three are in large letters, and short.
-files-cloud-full = 满了
-files-cloud-left = 只剩 { $size }
-files-cloud-unused = 还没有用
+files-cloud-full = 已满
+files-cloud-left = 剩余 { $size }
+files-cloud-unused = 尚未使用
 files-cloud-capacity = 共 { $size }
-files-cloud-make-room = 从大到小看，删掉一些
+files-cloud-make-room = 按大小排序，清理空间
 
 # Asked instead of uploading when there is no room.
-files-cloud-no-room = 云盘满了
-    .text = { $capacity } 都用完了，删掉一些才能再传。
+files-cloud-no-room = 云盘空间已满
+    .text = { $capacity } 已全部用完，删除部分文件后才能继续上传。
 
 # Deleting.
 files-cloud-delete = 从云盘删除…
 files-cloud-ask-delete-one = 从云盘删除《{ $title }》？
 files-cloud-ask-delete = 从云盘删除 { $count } 首歌？
-    .text = 腾出 { $size }。删掉后找不回来，电脑里的文件不受影响。
-files-cloud-some-stay = 有 { $count } 首没删掉，还在列表里
-files-cloud-not-deleted = 没能从云盘删除
+    .text = 将释放 { $size }。删除后无法恢复，电脑中的文件不受影响。
+files-cloud-some-stay = { $count } 首删除失败，仍在列表中
+files-cloud-not-deleted = 从云盘删除失败
 
 # Uploading.
-files-cloud-already-there = 云盘里已经有这个文件
-files-cloud-many-already-there = 有 { $count } 个文件云盘里已经有了
-files-cloud-already-uploading = 有 { $count } 个已经在上传了
-files-cloud-not-uploaded = 没能上传
+files-cloud-already-there = 云盘中已有此文件
+files-cloud-many-already-there = 云盘中已有 { $count } 个文件
+files-cloud-already-uploading = { $count } 个文件已在上传
+files-cloud-not-uploaded = 上传失败
 
 # While files are dragged over the page.
-files-cloud-drop = 松手上传
+files-cloud-drop = 松开以上传
     .formats = MP3、FLAC、WAV、M4A、OGG、APE
-files-cloud-only-songs = 只能放歌
-    .text = 文件夹要打开，把里面的文件拖进来
+files-cloud-only-songs = 仅支持歌曲文件
+    .text = 请打开文件夹，拖入其中的文件
 
 # After a folder was dropped.
-files-cloud-no-folders = 只能放歌，不能放文件夹
+files-cloud-no-folders = 仅支持歌曲文件，不支持文件夹
 
 # When there is no list to show.
 files-cloud-signed-out = 登录后使用云盘
-    .text = 把自己的歌传上去，换一台电脑也能听
-files-cloud-offline-text = 云盘里的歌要联网才能听，下载好的和本地的还能放
-files-cloud-to-local = 去本地与下载
-files-cloud-empty = 云盘还是空的
-    .text = 把自己的歌拖进来，换一台电脑也能听
+    .text = 上传自己的歌曲，在其他设备上播放
+files-cloud-offline-text = 云盘中的歌曲需要联网播放，已下载的和本地的歌曲仍可播放
+files-cloud-to-local = 前往本地与下载
+files-cloud-empty = 云盘暂无歌曲
+    .text = 将歌曲文件拖放到此处上传，可在其他设备上播放
     .choose = 选择文件
 
 # Nothing is in the drive yet, but uploads are on their way.
-files-cloud-uploads-come-here = 传完的歌会出现在这里
+files-cloud-uploads-come-here = 上传完成的歌曲会显示在这里

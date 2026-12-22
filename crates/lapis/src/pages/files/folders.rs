@@ -9,7 +9,7 @@ use gpui::{
 };
 use lapis_files::{Folder, LibraryState};
 use lapis_model::{Artwork, FolderId, LocalPart};
-use lapis_ui::format::{length, size, thousands};
+use lapis_ui::format::{length, size};
 use lapis_ui::{
     ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, IconButton, IconName, Menu, MenuItem,
     metrics, page_width, tipped,
@@ -136,7 +136,7 @@ fn words(folder: &Folder, is_scanning: bool) -> String {
         0 => files_local::folder_empty().to_owned(),
         songs => format!(
             "{} · {} · {}",
-            common::songs(thousands(songs as usize)),
+            common::songs(songs),
             length(folder.duration),
             size(folder.size)
         ),

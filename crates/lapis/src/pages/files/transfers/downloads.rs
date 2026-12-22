@@ -114,7 +114,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
         Some(FailureKind::Limit) => (
             IconName::TriangleAlert,
             text::limit_stuck().into(),
-            Some(Fix::new(common::try_again(), |cx| {
+            Some(Fix::new(common::retry(), |cx| {
                 services(cx).engine.downloads().retry_all();
                 services(cx).engine.downloads().resume_all();
             })),

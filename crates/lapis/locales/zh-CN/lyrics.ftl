@@ -32,6 +32,6 @@ lyrics-outro = 尾奏
 
 # There are none. `.hint` is below.
 lyrics-missing = { common-no-lyrics }
-    .hint = 还没有人上传这首歌的歌词
+    .hint = 曲库中没有这首歌的歌词
 lyrics-instrumental = { common-instrumental }
-    .hint = 这首曲子没有人声，请欣赏
+    .hint = 此曲目没有歌词

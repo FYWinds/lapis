@@ -223,9 +223,7 @@ impl Item {
             Self::Album(it) => cards::album(it, square, width, window, cx),
             Self::Artist(it) => cards::artist(it, width, window, cx).fresh(news.is_some()),
             Self::Playlist(it) => {
-                let count = it
-                    .song_count
-                    .map(|count| text::common::songs(thousands(count as usize)));
+                let count = it.song_count.map(text::common::songs);
                 let owner = it.owner.as_ref().map(|owner| owner.name.to_string());
                 let parts: Vec<String> = [count, owner].into_iter().flatten().collect();
                 let card = cards::of(Thing::from(&**it), square, width, window, cx);

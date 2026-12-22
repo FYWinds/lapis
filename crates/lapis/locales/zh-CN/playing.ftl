@@ -28,7 +28,7 @@ playing-mode-heartbeat = 心动模式
 
 # Why 心动模式 cannot be chosen. Small, behind its name in the menu.
 playing-needs-network = 离线时不可用
-playing-needs-likes = 先喜欢几首歌
+playing-needs-likes = 请先喜欢几首歌
 
 # Where only the name is known.
 playing-source-other = 来自
@@ -43,34 +43,34 @@ playing-unthumb = { common-thumb-undo }
 playing-close-page = 收起播放页
 
 # An episode.
-playing-episode-not-loaded = 这一期没能加载出来
-playing-no-introduction = 主播没有写介绍。
+playing-episode-not-loaded = 节目加载失败
+playing-no-introduction = 暂无介绍
 
 # A heading; the number of songs follows.
-playing-songs-used = 用到的歌曲
+playing-songs-used = 节目中的歌曲
 
 # $time is a clock like 12:45.
-playing-resumed = 从 { $time } 接着听
+playing-resumed = 从 { $time } 继续播放
     .again = 从头播放
 
 # What did not work.
-playing-offline = 网络断开了，放不了
-playing-next-not-loaded = 下一首没能加载出来
-playing-nothing-playable = 这里没有能播放的歌
-playing-heartbeat-failed = 心动模式没能开启，先用列表循环
-playing-roaming-failed = 没能开始漫游
-playing-dislike-failed = 没能告诉服务器你不喜欢这首歌
+playing-offline = 网络已断开，无法播放
+playing-next-not-loaded = 下一首加载失败
+playing-nothing-playable = 没有可播放的内容
+playing-heartbeat-failed = 心动模式开启失败，已改用列表循环
+playing-roaming-failed = 私人漫游开启失败
+playing-dislike-failed = 不喜欢的反馈提交失败
 
 # The user wanted to roam near the songs they like, and there are none.
-playing-no-likes = 还没有喜欢的歌
+playing-no-likes = 暂无喜欢的歌曲
 
 # The time the user had set to stop.
-playing-time-up = 时间到了，已停止播放
+playing-time-up = 已到定时时间，播放已停止
 
 # While roaming, the menu with reasons why a song is disliked.
 playing-reasons-loading = 正在加载…
 
 # What a reason does.
-playing-song-rests = 最近不再放这首歌
-playing-song-banned = 不会再放这首歌
-playing-artist-banned = 不会再放这位歌手的歌
+playing-song-rests = 近期不再播放此歌曲
+playing-song-banned = 不再播放此歌曲
+playing-artist-banned = 不再播放此歌手的歌曲

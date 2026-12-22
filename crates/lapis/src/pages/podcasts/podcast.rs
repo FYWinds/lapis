@@ -767,7 +767,7 @@ impl PodcastPage {
             .cover(episodes::art(&summary.artwork, size, window, cx))
             .kind(kind)
             .introduction(summary.description.clone())
-            .fact(common::episodes(thousands(summary.episode_count as usize)))
+            .fact(common::episodes(summary.episode_count))
             .fact(podcasts::subscribers(count(summary.subscriber_count)));
         if let Some(at) = summary.updated_at.filter(|_| !is_empty) {
             header = header.fact(text::updated(Calendar::now().on_day(at)));
@@ -968,7 +968,7 @@ impl PodcastPage {
         } else {
             let (here, all) = (self.episodes.len(), podcast.summary.episode_count as usize);
             line.child(Spinner::new(px(14.), theme.text_secondary))
-                .child(text::fetching(thousands(here), thousands(all.max(here))))
+                .child(text::fetching(here, all.max(here)))
         })
     }
 

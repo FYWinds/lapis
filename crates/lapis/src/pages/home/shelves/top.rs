@@ -10,7 +10,7 @@ use jiff::civil::{Date, Weekday};
 use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, CoverArt, Icon, IconButton, IconName,
-    Menu, MenuItem, Message, PlayButton, Skeleton, format::thousands, metrics, motion, page_width,
+    Menu, MenuItem, Message, PlayButton, Skeleton, metrics, motion, page_width,
 };
 
 use super::super::spines::Spines;
@@ -68,7 +68,7 @@ impl Shelves {
     fn lead(&self, cx: &mut App) -> Lead {
         if services(cx).network.read(cx).is_offline() {
             let group = self.data.read(cx).downloads();
-            let note = common::songs(thousands(group.picks.len()));
+            let note = common::songs(group.picks.len());
             return Lead::There {
                 title: common::downloads().into(),
                 note: note.into(),
@@ -156,7 +156,13 @@ impl Shelves {
                 title, note, route, ..
             } => (title.clone(), note.clone(), *route),
             Lead::Coming { title, route } => ((*title).into(), "".into(), *route),
-            Lead::Failed(_, route) => (common::daily().into(), "".into(), *route),
+            Lead::Failed(_, route) => {
+                let title = match route {
+                    Route::Daily => common::daily(),
+                    _ => text::hot_songs(),
+                };
+                (title.into(), "".into(), *route)
+            }
         };
         let playing = match &lead {
             Lead::There { group, .. } => group.playing(cx),

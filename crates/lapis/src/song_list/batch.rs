@@ -8,7 +8,6 @@ use gpui::{
 };
 use gpui_base::{Transition, transition};
 use lapis_model::{Playability, Track};
-use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, motion};
 
 use super::{BatchAct, SongList};
@@ -124,9 +123,9 @@ pub(super) fn bar(
     let theme = cx.theme();
     let words: SharedString = match (noun, is_idle) {
         (Noun::Songs, true) => text::pick_songs().into(),
-        (Noun::Songs, false) => text::picked_songs(thousands(count)).into(),
+        (Noun::Songs, false) => text::picked_songs(count).into(),
         (Noun::Episodes, true) => text::pick_episodes().into(),
-        (Noun::Episodes, false) => text::picked_episodes(thousands(count)).into(),
+        (Noun::Episodes, false) => text::picked_episodes(count).into(),
     };
     let line = || {
         div()

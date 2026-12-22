@@ -1,8 +1,8 @@
 ### Lists of songs or episodes.
 
 # In place of a row.
-song-list-song-gone = 这首歌不在了
-song-list-song-not-loaded = 没能加载出来，点一下重试
+song-list-song-gone = 歌曲已不存在
+song-list-song-not-loaded = 加载失败，点击重试
 
 # How often the user has heard a song.
 song-list-times = { $count } 次
@@ -22,10 +22,10 @@ song-list-stop-picking = 取消选择
 
 # Above the list, while what it says about its songs is not complete. $known of
 # $all songs are there.
-song-list-fetching = 正在取歌的信息，{ $known } / { $all }
-song-list-fetching-to-sort = 正在取歌的信息，{ $known } / { $all }，取完重新排
-song-list-not-fetched = 有 { $count } 首的信息没取到
+song-list-fetching = 正在获取歌曲信息，{ $known } / { $all }
+song-list-fetching-to-sort = 正在获取歌曲信息，{ $known } / { $all }，完成后重新排序
+song-list-not-fetched = { $count } 首歌的信息获取失败
 
 # Nothing was found so far, but not all songs are known.
-song-list-still-looking = 还在找
-    .hint = 有些歌的信息还没取到
+song-list-still-looking = 正在搜索
+    .hint = 部分歌曲的信息尚未加载

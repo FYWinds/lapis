@@ -20,6 +20,12 @@ use fluent_syntax::{
 /// The languages [`is_one`](crate::is_one) knows how to count in.
 const COUNTED: [&str; 4] = ["zh", "ja", "ko", "en"];
 
+/// The places that say how many there are. A number is written there in groups of
+/// digits, unlike a year or the number of an episode.
+const AMOUNTS: [&str; 9] = [
+    "count", "all", "left", "moved", "known", "there", "here", "whole", "total",
+];
+
 /// Makes the functions of all messages in `locales`, a directory of the crate
 /// that is built. They are in `text.rs` in the directory for that. `base` is the
 /// language that has them all; what another one lacks is said in this one.
@@ -332,8 +338,13 @@ impl<'a> Messages<'a> {
                 return Ok(());
             }
             InlineExpression::VariableReference { id } => {
+                let place = identifier(&id.name);
                 note(places, &id.name, Kind::Shown);
-                pieces.code(identifier(&id.name));
+                pieces.code(if is_amount(&id.name) {
+                    format!("::lapis_text::Amount::written(&{place})")
+                } else {
+                    place
+                });
                 return Ok(());
             }
             InlineExpression::Placeable { expression } => {
@@ -360,6 +371,10 @@ enum Kind {
     Shown,
     Word,
     Counted,
+}
+
+fn is_amount(place: &str) -> bool {
+    AMOUNTS.contains(&place)
 }
 
 /// Remembers a place where it stands first.
@@ -453,12 +468,17 @@ fn function(name: &str, ways: Vec<Result<Way, String>>) -> Result<String, String
     let arguments: Vec<String> = places
         .iter()
         .map(|(place, kind)| {
+            let shown = if is_amount(place) {
+                "::lapis_text::Amount"
+            } else {
+                "::std::fmt::Display"
+            };
             let more = match kind {
                 Kind::Shown => "",
                 Kind::Word => " + ::std::convert::AsRef<str>",
                 Kind::Counted => " + ::lapis_text::Count",
             };
-            format!("{}: impl ::std::fmt::Display{more}", identifier(place))
+            format!("{}: impl {shown}{more}", identifier(place))
         })
         .collect();
     let gives = if places.is_empty() {
@@ -567,8 +587,9 @@ mod tests {
             "{code}"
         );
         let with_places = "pub fn r#type(name: impl ::std::fmt::Display, \
-                           count: impl ::std::fmt::Display) -> ::std::string::String \
-                           { ::std::format!(\"{}：{} 首 {{\", name, count) }";
+                           count: impl ::lapis_text::Amount) -> ::std::string::String \
+                           { ::std::format!(\"{}：{} 首 {{\", name, \
+                           ::lapis_text::Amount::written(&count)) }";
         assert!(code.contains(with_places), "{code}");
     }
 
@@ -583,7 +604,7 @@ mod tests {
         assert_eq!(made.missing, ["en: `more` is not there"]);
         let code = made.code;
         assert!(
-            code.contains("count: impl ::std::fmt::Display + ::lapis_text::Count"),
+            code.contains("count: impl ::lapis_text::Amount + ::lapis_text::Count"),
             "{code}"
         );
         assert!(

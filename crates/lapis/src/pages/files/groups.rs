@@ -8,7 +8,6 @@ use gpui::{AnyElement, App, Pixels, SharedString, Window, prelude::*};
 use lapis_files::{Group, LocalSong};
 use lapis_model::{Artwork, LocalPart, Origin, PlayMode, Scene};
 use lapis_player::queue::{Candidate, Source};
-use lapis_ui::format::thousands;
 use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem};
 
 use super::name_of;
@@ -186,7 +185,7 @@ pub fn card(
         GroupKind::Artist => CardShape::Round,
     };
     let title = kind.title(group);
-    let count = common::songs(thousands(group.songs.len()));
+    let count = common::songs(group.songs.len());
     let details = match kind {
         GroupKind::Album if group.artist.is_empty() => {
             format!("{} · {count}", files_local::unknown_artist())

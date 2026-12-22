@@ -93,7 +93,7 @@ impl Buttons {
         match self.back {
             Back::Previous => (IconName::SkipBackFilled, common::previous()),
             Back::Dislike => (IconName::ThumbsDown, common::dislike()),
-            Back::Leap => (IconName::Rewind, text::leap_back_short()),
+            Back::Leap => (IconName::Rewind, common::leap_back()),
         }
     }
 
@@ -101,13 +101,13 @@ impl Buttons {
         match self.play {
             Play::Start => (IconName::PlayFilled, common::play()),
             Play::Pause => (IconName::PauseFilled, common::pause()),
-            Play::Retry => (IconName::PlayFilled, common::try_again()),
+            Play::Retry => (IconName::PlayFilled, common::retry()),
         }
     }
 
     pub fn on_face(self) -> (IconName, &'static str) {
         if self.is_episode() {
-            (IconName::FastForward, text::leap_on_short())
+            (IconName::FastForward, common::leap_on())
         } else {
             (IconName::SkipForwardFilled, common::next())
         }

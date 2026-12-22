@@ -11,7 +11,7 @@ use gpui::{
 use gpui_base::transition;
 use lapis_model::{Artwork, FeatureTarget, HomeKind, PlaylistId, Song, SongId, Track};
 use lapis_player::Timer;
-use lapis_ui::format::{length, thousands};
+use lapis_ui::format::length;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, DropdownMenu, IconButton, IconName,
     Levels, Menu, MenuItem, Message, Skeleton, motion, tipped,
@@ -178,7 +178,7 @@ fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) 
     let mut songs = Vec::new();
     if let Some(whole) = &whole {
         let count = whole.entries.len();
-        facts = common::songs(thousands(count));
+        facts = common::songs(count);
         let known = services(cx).songs.clone();
         if count <= SUMMED {
             let ids: Vec<SongId> = whole.entries.iter().map(|entry| entry.song).collect();
@@ -215,11 +215,7 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
             return Stand::There(Vec::new(), None);
         }
         let sum = songs.iter().map(|song| song.duration).sum();
-        let facts = format!(
-            "{} · {}",
-            common::songs(thousands(songs.len())),
-            length(sum)
-        );
+        let facts = format!("{} · {}", common::songs(songs.len()), length(sum));
         let all = vec![Choice {
             title: text::offline().into(),
             why: text::offline_why().into(),

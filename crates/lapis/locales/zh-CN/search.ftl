@@ -22,26 +22,26 @@ search-albums-of-artist = { $count } 张专辑
 search-play-popular = 播放热门
 
 # When other words were searched for than those that were typed.
-search-corrected = 显示的是「{ $words }」的结果
+search-corrected = 已显示「{ $words }」的搜索结果
     .original = 仍然搜索「{ $words }」
 
 # When there is nothing of one kind. $kind is the name of a tab.
-search-none-of-kind = 没有和「{ $words }」有关的{ $kind }
-    .hint = 别的类别里有
-    .see-mixed = 看综合结果
+search-none-of-kind = 没有与「{ $words }」相关的{ $kind }
+    .hint = 其他分类中有结果
+    .see-mixed = 查看综合结果
 
 # When there is nothing at all.
 search-nothing = 没有找到「{ $words }」
-    .hint = 看看有没有错字，或者换个短一点的词
-    .popular = 大家在搜
+    .hint = 请检查是否有错别字，或尝试更短的关键词
+    .popular = 热门搜索
 
 # Leads to the page with the files on this computer.
-search-in-local = 去本地与下载里找
+search-in-local = 在本地与下载中搜索
 
 # The panel while nothing is typed.
 search-hot = 热搜
-    .not-loaded = 热搜没能加载出来
-    .no-network = 没有网络，热搜和联想暂时看不到
+    .not-loaded = 热搜加载失败
+    .no-network = 没有网络，无法显示热搜和搜索建议
 
 # Small marks beside what many search for: one or two characters.
 search-mark-hot = 热
@@ -54,7 +54,7 @@ search-mark-advert = 广告
 # The panel while something is typed.
 search-for-words = 搜索「{ $words }」
 search-open-directly = 直接打开
-search-offline = 没有网络，搜不到线上的歌
+search-offline = 没有网络，无法搜索线上歌曲
 
 # The name of an artist, and another one they are known by.
 search-other-name = { $name }（{ $other }）
@@ -67,6 +67,6 @@ search-chosen = 搜索，选中 { $name }，第 { $position } 项，共 { $count
 
 # After something was taken out of the history.
 search-deleted = 已删除「{ $words }」
-search-not-deleted = 没能删除
+search-not-deleted = 删除失败
 search-cleared = 已清空搜索历史
-search-not-cleared = 没能清空
+search-not-cleared = 清空失败

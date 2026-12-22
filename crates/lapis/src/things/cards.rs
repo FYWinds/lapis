@@ -8,7 +8,7 @@ use lapis_model::{
     AlbumSummary, ArtistSummary, Artwork, Chart, ChartEntry, Person, PlaylistCard, PlaylistKind,
     PlaylistSummary, PodcastSummary,
 };
-use lapis_ui::format::{count, thousands};
+use lapis_ui::format::count;
 use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 
 use crate::data::artwork;
@@ -77,7 +77,7 @@ pub fn playlist(
     let is_own = matches!(playlist.kind, PlaylistKind::Own | PlaylistKind::Liked);
     if is_own {
         let songs = playlist.song_count.unwrap_or(0) as usize;
-        return card.details(common::songs(thousands(songs)));
+        return card.details(common::songs(songs));
     }
     let card = card.corner(Some(IconName::PlayFilled), count(playlist.play_count));
     match &playlist.owner {

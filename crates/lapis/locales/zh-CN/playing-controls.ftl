@@ -5,12 +5,6 @@
 playing-controls-stop-repeating = 关闭单曲循环
 playing-controls-hide-queue = 收起播放队列
 
-# `.short` is for the small windows on the desktop.
-playing-controls-leap-back = { common-leap-back }
-    .short = 退 15 秒
-playing-controls-leap-on = { common-leap-on }
-    .short = 进 15 秒
-
 playing-controls-show-lyrics = { common-show-desktop-lyrics }
     .said = 桌面歌词已打开
 playing-controls-hide-lyrics = { common-hide-desktop-lyrics }
@@ -18,12 +12,12 @@ playing-controls-hide-lyrics = { common-hide-desktop-lyrics }
 
 # When it is to stop. $time is a clock like 12:45.
 playing-controls-sleep = { common-sleep-timer }
-    .left = 定时关闭，还有 { $time }
+    .left = 定时关闭，剩余 { $time }
     .stops = { $time } 后停止播放
-playing-controls-after-episode = 播完这一期
-    .said = 播完这一期就停
-playing-controls-after-song = 播完这首
-    .said = 播完这首就停
+playing-controls-after-episode = 播完当前节目
+    .said = 播完当前节目后停止播放
+playing-controls-after-song = 播完当前歌曲
+    .said = 播完当前歌曲后停止播放
 playing-controls-after-minutes = { $minutes } 分钟后
     .said = { $minutes } 分钟后停止播放
 playing-controls-cancel-sleep = 取消定时

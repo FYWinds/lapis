@@ -1,12 +1,12 @@
 ### The page that roams: one song after the other, as the service chooses.
 
 # What it chooses from. `.next` is said once that was changed.
-roam-anything = 什么都听
-    .next = 接下来什么都可能放
-roam-familiar = 和我喜欢的相近
-    .next = 接下来放和你喜欢的相近的歌
+roam-anything = 不限范围
+    .next = 接下来不限推荐范围
+roam-familiar = 接近我的喜好
+    .next = 接下来推荐接近你喜好的歌曲
 
 # In place of a song.
-roam-signed-out = 漫游从你听过、喜欢过的歌开始
+roam-signed-out = 根据你听过和喜欢的歌曲连续推荐
 roam-nothing = { common-nothing-to-roam }
-    .hint = 多听几首，或者过一会儿再来
+    .hint = 请稍后再试

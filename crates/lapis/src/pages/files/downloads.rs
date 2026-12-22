@@ -346,12 +346,12 @@ impl Downloads {
                 let shelf = self.shelf.read(cx);
                 (shelf.downloaded().len(), shelf.episodes().len())
             };
-            header = header.fact(files_downloads::songs(thousands(songs)));
+            header = header.fact(files_downloads::songs(songs));
             if songs > 0 {
                 header = header.fact(length(self.songs.read(cx).known().length));
             }
             if episodes > 0 {
-                header = header.fact(files_downloads::episodes(thousands(episodes)));
+                header = header.fact(files_downloads::episodes(episodes));
             }
         } else {
             let bar = lapis_ui::Skeleton::new().w(px(160.)).h(px(10.));
@@ -480,7 +480,7 @@ impl Downloads {
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         (
-                            files_downloads::move_stopped(thousands(moving.left)),
+                            files_downloads::move_stopped(moving.left),
                             Some(download_folder::trouble(failure).into()),
                         )
                     }
@@ -498,7 +498,7 @@ impl Downloads {
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         (
-                            files_downloads::move_failed(thousands(moving.failed.len())),
+                            files_downloads::move_failed(moving.failed.len()),
                             Some(download_folder::trouble(failure).into()),
                         )
                     }

@@ -4,5 +4,5 @@
 charts-official = 官方榜
 charts-others = 更多榜单
 
-charts-none = 现在没有榜单
-    .hint = 过一会儿再来看
+charts-none = 暂无榜单
+    .hint = 请稍后再来

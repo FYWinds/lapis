@@ -5,10 +5,10 @@
 collection-title = 收藏
 
 # In the field to look for something, in each tab.
-collection-find-albums = 找专辑或歌手
-collection-find-artists = 找歌手
-collection-find-playlists = 找歌单
-collection-find-podcasts = 找播客
+collection-find-albums = 搜索专辑或歌手
+collection-find-artists = 搜索歌手
+collection-find-playlists = 搜索歌单
+collection-find-podcasts = 搜索播客
 
 # In what order things are, beside by name and by artist.
 collection-lately-saved = 最近收藏
@@ -29,12 +29,12 @@ collection-new-releases = 新发行
 collection-new-episodes = 新节目
 
 # When there is nothing in a tab. `.action` is a button that leads elsewhere.
-collection-no-albums = 还没有收藏专辑
-    .hint = 在专辑页点「{ common-save }」，就会出现在这里
-    .action = 看看新专辑
-collection-no-artists = 还没有关注歌手
-    .hint = 关注之后，发了新歌会先出现在这里
-collection-no-playlists = 还没有收藏歌单
-    .hint = 收藏别人的歌单后，有新歌会在这里告诉你
-collection-no-podcasts = 还没有订阅播客
-    .hint = 订阅之后，新节目会先出现在这里
+collection-no-albums = 暂无收藏的专辑
+    .hint = 在专辑页点击「{ common-save }」后，会显示在这里
+    .action = 查看新专辑
+collection-no-artists = 暂无关注的歌手
+    .hint = 关注后，歌手的新歌会显示在这里
+collection-no-playlists = 暂无收藏的歌单
+    .hint = 收藏后，歌单新增歌曲时会在这里提示
+collection-no-podcasts = 暂无订阅的播客
+    .hint = 订阅后，新节目会显示在这里

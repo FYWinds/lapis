@@ -432,7 +432,7 @@ impl AlbumPage {
             let day = Calendar::now().day_in_words(at);
             header = header.fact(text::album::released_on(day));
         }
-        header = header.fact(text::common::songs(thousands(album.songs.len())));
+        header = header.fact(text::common::songs(album.songs.len()));
         if !is_empty {
             header = header.fact(format::length(length(&album.songs)));
         }

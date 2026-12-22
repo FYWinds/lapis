@@ -19,5 +19,5 @@ things-following = 已关注
 things-following-each-other = 互相关注
 
 # The title of a message; the reason stands below it.
-things-play-failed = 没能播放
-things-queue-failed = 没能加进来
+things-play-failed = 播放失败
+things-queue-failed = 添加到队列失败

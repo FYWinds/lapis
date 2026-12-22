@@ -3,7 +3,7 @@
 # The page, and where songs are played from. It stands beside the title of the
 # page for the local music.
 files-downloads-title = 下载
-files-downloads-find = 在下载里找
+files-downloads-find = 在下载中搜索
 
 # Below the title.
 files-downloads-songs = { $count } 首歌
@@ -12,56 +12,56 @@ files-downloads-episodes = { $count } 期播客
 files-downloads-delete = 删除…
 
 # The menu of the folder.
-files-downloads-change-folder = 换个下载文件夹…
+files-downloads-change-folder = 更改下载文件夹…
 files-downloads-settings = 下载设置
 
 # `$disk` is the disk in words, such as D 盘. The second is for when there is
 # hardly any room.
-files-downloads-room = { $disk }还剩 { $size }
-files-downloads-low-room = { $disk }只剩 { $size }
+files-downloads-room = { $disk }剩余 { $size }
+files-downloads-low-room = { $disk }仅剩 { $size }
 
 # Files in a folder of before, and taking them along to the present one. Below
 # these is how far that is, or what went wrong.
-files-downloads-left-behind = 有 { $count } 个文件还在以前的下载文件夹里
-    .hint = 照样能放，也可以搬到现在的文件夹
-    .move = 搬过来
-files-downloads-moving = 正在搬过来，还有 { $count } 个文件
-files-downloads-move-paused = 先不搬了，还有 { $count } 个文件
-files-downloads-move-stopped = 还有 { $count } 个文件没搬过来
-files-downloads-move-failed = 有 { $count } 个文件没搬过来
-files-downloads-stop-moving = 不搬了
+files-downloads-left-behind = 有 { $count } 个文件在之前的下载文件夹中
+    .hint = 仍可播放，也可以移动到当前文件夹
+    .move = 移动
+files-downloads-moving = 正在移动，剩余 { $count } 个文件
+files-downloads-move-paused = 移动已暂停，剩余 { $count } 个文件
+files-downloads-move-stopped = 移动已停止，剩余 { $count } 个文件
+files-downloads-move-failed = { $count } 个文件移动失败
+files-downloads-stop-moving = 停止移动
 
 # When there is no list to show.
-files-downloads-no-songs = 还没有下载好的歌
-    .hint = 在歌曲的菜单里选「下载」
-files-downloads-no-episodes = 没有下载过播客
-    .hint = 在节目的菜单里选「下载」
-files-downloads-come-here = 下载完的会出现在这里
-files-downloads-nothing-yet = 还没有下载过歌
-    .text = 在歌曲的菜单里选「下载」，没有网络时也能听
-    .to-liked = 去我喜欢的音乐里挑
-files-downloads-no-folder = 下载文件夹打不开
-    .text = 找不到 { $folder }，磁盘可能没有连接
-files-downloads-no-records = 下载的记录打不开
-    .text = 以前下载的文件都还在下载文件夹里，没有变
+files-downloads-no-songs = 暂无已下载的歌曲
+    .hint = 在歌曲菜单中选择「{ common-download }」
+files-downloads-no-episodes = 暂无已下载的节目
+    .hint = 在节目菜单中选择「{ common-download }」
+files-downloads-come-here = 下载完成后会显示在这里
+files-downloads-nothing-yet = 暂无下载
+    .text = 在歌曲菜单中选择「{ common-download }」，没有网络时也能播放
+    .to-liked = 前往我喜欢的音乐
+files-downloads-no-folder = 无法打开下载文件夹
+    .text = 找不到 { $folder }，磁盘可能未连接
+files-downloads-no-records = 无法读取下载记录
+    .text = 已下载的文件仍在下载文件夹中，不受影响
     .open = 打开下载文件夹
 
 # Choosing another folder. `.use` is also the button in the window of the system.
-files-downloads-choose-folder = 下载到哪里
-    .along = 把下载好的 { $count } 首也搬过去
-    .use = 用这个文件夹
+files-downloads-choose-folder = 选择下载文件夹
+    .along = 同时移动已下载的 { $count } 首歌曲
+    .use = 使用此文件夹
 
 # Why it cannot be that folder. `$why` is one of those below.
 files-downloads-refused-folder = { $folder }：{ $why }
-files-downloads-root-of-disk = 不能直接放在盘的最外层，在里面选一个文件夹
-files-downloads-folder-not-found = 找不到这个文件夹，它所在的盘可能没有连接
-files-downloads-no-permission = 这里不让写入
-files-downloads-disk-full = 盘上的空间不够
-files-downloads-in-use = 正被别的程序打开着，关掉它再试
-files-downloads-damaged = 搬过去的和原来的对不上
-files-downloads-disk-trouble = 这个盘读写时出了问题
+files-downloads-root-of-disk = 不能使用磁盘根目录，请选择其中的文件夹
+files-downloads-folder-not-found = 找不到此文件夹，所在磁盘可能未连接
+files-downloads-no-permission = 没有写入权限
+files-downloads-disk-full = 磁盘空间不足
+files-downloads-in-use = 文件被其他程序占用，请关闭后重试
+files-downloads-damaged = 移动后的文件与原文件不一致
+files-downloads-disk-trouble = 磁盘读写出错
 
 # After another folder was chosen. `$folder` is the whole path.
-files-downloads-from-now-on = 以后下载到 { $folder }
-files-downloads-moving-to = 正在把 { $count } 首搬到 { $folder }
-files-downloads-moved = 搬好了 { $count } 首
+files-downloads-from-now-on = 之后将下载到 { $folder }
+files-downloads-moving-to = 正在将 { $count } 首歌曲移动到 { $folder }
+files-downloads-moved = 已移动 { $count } 首歌曲

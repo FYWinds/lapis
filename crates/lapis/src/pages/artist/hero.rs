@@ -5,8 +5,8 @@ use gpui::{
 };
 use lapis_model::{Artist, ArtistSummary, Artwork};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, DropdownMenu, IconButton, IconName, PageRoom,
-    format::thousands, metrics, page_width, tipped,
+    ActiveTheme, Button, ButtonVariant, DropdownMenu, IconButton, IconName, PageRoom, metrics,
+    page_width, tipped,
 };
 
 use super::photo::Shape;
@@ -127,8 +127,8 @@ impl ArtistPage {
         let albums = albums.unwrap_or(summary.album_count as usize);
         let numbers = format!(
             "{}  ·  {}",
-            text::artist::song_total(thousands(artist.song_count as usize)),
-            text::artist::album_total(thousands(albums))
+            text::artist::song_total(artist.song_count),
+            text::artist::album_total(albums)
         );
         let title = div()
             .relative()

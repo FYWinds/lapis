@@ -57,7 +57,7 @@ fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App)
             Ok(jobs) => {
                 let said = match name {
                     Some(title) if jobs.len() == 1 => text::loading_again(title),
-                    _ => text::loading_again_many(thousands(jobs.len())),
+                    _ => text::loading_again_many(jobs.len()),
                 };
                 toast(cx, Toast::new(said).icon(IconName::Download));
             }
@@ -74,8 +74,8 @@ pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
     let question = match &*files {
         [] => return,
         [one] => text::delete_one(one.item.title()),
-        many if are_episodes => text::delete_episodes(thousands(many.len())),
-        many => text::delete_songs(thousands(many.len())),
+        many if are_episodes => text::delete_episodes(many.len()),
+        many => text::delete_songs(many.len()),
     };
     let here = files.iter().filter(|file| !file.missing);
     let bytes: u64 = here.map(|file| file.size).sum();

@@ -2,6 +2,7 @@
 
 # How long something is.
 format-minutes = { $minutes } 分钟
+format-hours = { $hours } 小时
 format-hours-minutes = { $hours } 小时 { $minutes } 分钟
 
 # How often something was played. The code divides by 10,000 or 100,000,000
@@ -38,5 +39,5 @@ format-day = { $month } 月 { $day } 日
 format-day-and-year = { $year } 年 { $month } 月 { $day } 日
 
 # The same where there is less room.
-format-short-day = { $month }月{ $day }日
-format-short-day-and-year = { $year }年{ $month }月{ $day }日
+format-short-day = { $month } 月 { $day } 日
+format-short-day-and-year = { $year } 年 { $month } 月 { $day } 日

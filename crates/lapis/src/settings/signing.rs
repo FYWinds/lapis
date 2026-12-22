@@ -266,7 +266,7 @@ impl Content {
                 color: quiet,
                 title: text::connecting().into(),
                 words: String::new(),
-                button: Some((common::try_again(), false)),
+                button: Some((common::retry(), false)),
             };
         }
         if is_changed {
@@ -304,7 +304,7 @@ impl Content {
                         text::connected().into()
                     },
                     words: if is_library { String::new() } else { words },
-                    button: (!is_library).then_some((common::try_again(), true)),
+                    button: (!is_library).then_some((common::retry(), true)),
                 }
             }
             SigningStatus::Degraded {
@@ -344,7 +344,7 @@ impl Content {
                     color: theme.gold,
                     title: title.into(),
                     words,
-                    button: Some((common::try_again(), true)),
+                    button: Some((common::retry(), true)),
                 }
             }
             SigningStatus::NotSetUp | SigningStatus::Connecting => Card {
@@ -352,7 +352,7 @@ impl Content {
                 color: quiet,
                 title: text::not_set_up().into(),
                 words: text::not_set_up_hint().to_owned(),
-                button: Some((common::try_again(), false)),
+                button: Some((common::retry(), false)),
             },
         }
     }

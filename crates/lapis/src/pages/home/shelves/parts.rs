@@ -9,7 +9,7 @@ use gpui::{
 use lapis_model::{Artwork, Chart, ChartEntry, Episode, PlaylistSummary, Song, Track};
 use lapis_ui::{
     ActiveTheme, Card, CardShape, ContextMenu, Cover, Moved, PlayButton, ProgressBar, Skeleton,
-    format::Calendar, format::length, format::thousands, tipped,
+    format::Calendar, format::length, tipped,
 };
 
 use super::super::below::set_source;
@@ -262,7 +262,7 @@ pub(super) fn preview(
         (Some(whole), _) => Some(whole.entries.len()),
         (None, count) => count.map(|count| count as usize),
     };
-    let note = count.map_or_else(String::new, |count| common::songs(thousands(count)));
+    let note = count.map_or_else(String::new, common::songs);
     cards::with_songs(Thing::from(playlist), note, songs, window, cx)
         .waiting(waits)
         .into_any_element()

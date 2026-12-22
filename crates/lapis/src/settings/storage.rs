@@ -286,11 +286,11 @@ fn move_card(
         MoveState::Stopped(failure) => (
             text::moving_stopped().into(),
             text::moving_stopped_hint(download_folder::trouble(failure), left).into(),
-            vec![resume(common::try_again()), cancel()],
+            vec![resume(common::retry()), cancel()],
         ),
         MoveState::Done => {
             let again: Vec<_> = moving.failed.iter().map(|(id, _)| *id).collect();
-            let again = button("move-again", common::try_again(), move |_, cx| {
+            let again = button("move-again", common::retry(), move |_, cx| {
                 services(cx).engine.downloads().move_files(again.clone());
             });
             let count = moving.failed.len();

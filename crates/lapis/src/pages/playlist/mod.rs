@@ -485,7 +485,7 @@ impl PlaylistPage {
                 text::common::playlist()
             })
             .introduction(playlist.description.clone())
-            .fact(text::common::songs(thousands(count)));
+            .fact(text::common::songs(count));
         if let Some(owner) = &summary.owner {
             header = common::owner(header, owner, window, cx);
         }
@@ -702,11 +702,7 @@ impl PlaylistPage {
             .text_size(theme.text_small)
             .text_color(theme.text_tertiary)
             .children(chips)
-            .child(
-                div()
-                    .ml(px(4.))
-                    .child(text::common::songs(thousands(found))),
-            )
+            .child(div().ml(px(4.)).child(text::common::songs(found)))
             .child(div().flex_1())
             .child(
                 div()
@@ -810,7 +806,7 @@ impl PlaylistPage {
         }
         let known = self.listing.songs().map(|songs| songs.read(cx).known());
         if let Some(known) = known.filter(|known| known.missing == 0 && known.blocked > 0) {
-            let count = text::common::songs(thousands(known.blocked));
+            let count = text::common::songs(known.blocked);
             facts = facts.fact(text::common::unplayable(), count);
         }
         facts.draw(window, cx)

@@ -15,8 +15,7 @@ use lapis_files::{Folder, LibraryState, Scan};
 use lapis_model::FolderId;
 use lapis_model::{Artwork, ErrorKind, FileId};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, format, motion,
-    tipped, toast,
+    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, motion, tipped, toast,
 };
 
 use super::{Place, Tour, text, title};
@@ -336,7 +335,7 @@ impl Tour {
         let cells: Vec<_> = cells.collect();
         let songs = self.folders.songs();
         let note: Option<SharedString> = if songs > 0 {
-            Some(common::songs(format::thousands(songs as usize)).into())
+            Some(common::songs(songs).into())
         } else {
             is_empty.then(|| onboarding::local_drop().into())
         };
@@ -409,7 +408,7 @@ fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour
     } else if *songs == 0 {
         said(onboarding::no_music(), cx)
     } else {
-        said(common::songs(format::thousands(*songs as usize)), cx)
+        said(common::songs(*songs), cx)
     };
     let theme = cx.theme();
     let name: Arc<str> = path.display().to_string().into();

@@ -10,10 +10,10 @@ files-unknown-disk = 磁盘
 files-other-format = 其他
 
 # Above what was found on one page. `$page` is the title of the other one.
-files-found-elsewhere = 「{ $page }」里也有 { $count } 首
+files-found-elsewhere = 「{ $page }」中有 { $count } 首
 
 # In the dialog that takes something off a list. `$size` is that of the files.
-files-recycle-too = 把文件也放进回收站（{ $size }）
+files-recycle-too = 同时将文件移到回收站（{ $size }）
 
 # Closes the dialog that tells about a file.
-files-facts-close = 好
+files-facts-close = 关闭

@@ -12,7 +12,7 @@ parts-close = 关闭
 parts-confirm = 确定
 parts-cancel = 取消
 parts-remove-from-queue = 从队列移除
-parts-locate-playing = 回到正在播放的这首
+parts-locate-playing = 定位到正在播放的歌曲
 
 # Read out for the box that picks all rows of a list.
 parts-pick-all = 全选
@@ -22,12 +22,12 @@ parts-unfold = 展开
 parts-fold = 收起
 
 # The edge of the panel beside a page.
-parts-resize-panel = 拖动改宽度，双击恢复
+parts-resize-panel = 拖动调整宽度，双击恢复默认
 
 # Said of songs and episodes.
 parts-in-cloud = 在你的云盘里
-parts-heard = 听完
-parts-heard-to-end = 听完了
+parts-heard = 已听完
+parts-heard-to-end = 已听完
 
 # In place of a number of places up or down, for a song that was not on the
 # chart before. There is room for one or two characters.

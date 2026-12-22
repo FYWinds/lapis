@@ -4,7 +4,7 @@
 shell-account-signed-out = 未登录
 
 # The item goes on to the next one with each click, and has it at its end.
-shell-account-appearance = 深浅色
+shell-account-appearance = 主题
 
 # On buttons that do not work yet.
 shell-account-sign-in-to-like = 登录后才能喜欢

@@ -2,34 +2,34 @@
 
 # On an empty window, when starting takes long or fails.
 app-starting = 正在启动
-app-not-started = 没能启动
-app-settings-unread = 设置文件暂时读不出来
-    .text = 可能有别的程序正开着它，能读到以后会自己继续
+app-not-started = 启动失败
+app-settings-unread = 暂时无法读取设置文件
+    .text = 文件可能被其他程序占用，恢复后会自动继续
 
 # Files that could not be read when it started. Two of them are replaced.
-app-settings-replaced = 设置文件坏了，读不懂的部分换成了默认值
-app-records-replaced = 本机的记录坏了，换成了新的
-app-old-file = 原来的文件留在 { $path }
-app-records-unusable = 本机的记录用不了
-    .text = 这次听到哪儿、搜过什么，关掉以后不会留下
+app-settings-replaced = 设置文件已损坏，无法识别的部分已恢复默认
+app-records-replaced = 本机记录已损坏，已重新创建
+app-old-file = 原文件保留在 { $path }
+app-records-unusable = 本机记录无法使用
+    .text = 本次的播放进度和搜索历史在关闭后不会保留
 
-app-bad-proxy = 代理的地址或端口不对
-    .text = 改好之前不会连接网络
+app-bad-proxy = 代理地址或端口无效
+    .text = 修正之前不会连接网络
 
 # A setting stays as it was.
-app-not-changed = 没能改成
+app-not-changed = 更改失败
 
 # What the system does not do.
-app-folder-not-opened = 打不开这个文件夹
-app-no-file-dialog = 系统的选择窗口打不开
+app-folder-not-opened = 无法打开文件夹
+app-no-file-dialog = 无法打开系统的文件选择窗口
 
 # The session.
 app-device-switched = 设备标识已切换，请重新登录
-app-session-left = 退出了，但登录信息没能删掉，下次打开时可能还在
+app-session-left = 已退出，但登录信息删除失败，下次启动时可能仍为登录状态
 
 # What is written on the longest key.
 app-key-space = 空格
 
 # Why it does not start, in a box of the system's.
-app-not-answering = lapis 已经开着，但没有回应。在任务管理器里结束它，再打开一次。
-app-no-data-folder = 没能打开存放数据的文件夹，所以启动不了。
+app-not-answering = lapis 已在运行，但没有响应。请在任务管理器中结束进程，然后重新打开。
+app-no-data-folder = 无法打开数据文件夹，启动失败。

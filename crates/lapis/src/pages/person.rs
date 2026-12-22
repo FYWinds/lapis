@@ -462,9 +462,7 @@ impl PersonPage {
             .filter(|at| motion::since(*at, last + APPEAR, Easing::Linear, window, cx) < 1.);
         let grid = CardGrid::new(CardShape::Square, count, move |at, width, window, cx| {
             let it = &all[at];
-            let songs = it
-                .song_count
-                .map(|songs| text::common::songs(thousands(songs as usize)));
+            let songs = it.song_count.map(text::common::songs);
             let line = if which == 0 {
                 songs
             } else {

@@ -1,19 +1,19 @@
 ### The lyrics on the desktop, and the strip of controls beside them.
 
 # On the desktop, where there are no lines to sing.
-desktop-lyrics-untimed = 歌词没有时间，不能跟着唱
-desktop-lyrics-offline = 网络断开了，这首歌放不了
+desktop-lyrics-untimed = 歌词没有时间信息，无法同步显示
+desktop-lyrics-offline = 网络已断开，无法播放
 
 # While a song ends. $title is that of the next one.
-desktop-lyrics-up-next = 接下来 { $title }
+desktop-lyrics-up-next = 即将播放 { $title }
 
 # What the buttons of the strip do.
 desktop-lyrics-reload = 重新加载歌词
-desktop-lyrics-larger = 大一点
-desktop-lyrics-smaller = 小一点
+desktop-lyrics-larger = 增大字号
+desktop-lyrics-smaller = 减小字号
 desktop-lyrics-colors = 颜色
 desktop-lyrics-lines = 第二行、方向、对齐
-desktop-lyrics-lock = 锁定，鼠标穿过歌词
+desktop-lyrics-lock = 锁定，鼠标可穿过歌词
 
 # Said for a moment after the size was changed.
 desktop-lyrics-size = 字号 { $size }
@@ -21,7 +21,7 @@ desktop-lyrics-size = 字号 { $size }
 # The only button while they are locked, and what is said before it at first.
 # Both have to fit into 212 pixels.
 desktop-lyrics-unlock = 解锁
-    .hint = 已锁定，点得到歌词后面
+    .hint = 已锁定，点击会穿过歌词
 
 # What the second line shows.
 desktop-lyrics-second-none = 不显示

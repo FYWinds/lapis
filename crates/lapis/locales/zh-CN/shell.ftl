@@ -16,7 +16,7 @@ shell-forward = 前进
 shell-search-hint = 搜索音乐、歌手、歌单
 
 # The button of the panel that opens the large player.
-shell-panel-expand = 放大
+shell-panel-expand = 打开播放页
 
 # A tab of the panel; the other one is there for an episode.
 shell-panel-about = 介绍

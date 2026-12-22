@@ -359,9 +359,9 @@ impl Controls {
 
 fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
     let (name, tip) = if back {
-        ("leap-back", text::leap_back())
+        ("leap-back", common::leap_back())
     } else {
-        ("leap-on", text::leap_on())
+        ("leap-on", common::leap_on())
     };
     // The arrow goes around the number, so it is larger than a plain icon.
     fit.large(BarButton::leap(fit.id(name), back), cx)

@@ -1,8 +1,8 @@
 ### The bar of the player.
 
 # The large button, when it does not simply play or pause.
-player-bar-try-again = 再试一次
-player-bar-loading = 正在加载，点一下停住
+player-bar-try-again = 重试
+player-bar-loading = 正在加载，点击停止
 
 # After the reason why something does not play.
 player-bar-retry = 重试

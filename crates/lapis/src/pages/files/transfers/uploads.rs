@@ -124,7 +124,7 @@ impl Carrier for UploadCarrier {
             Some(UploadFailureKind::Verification) => (
                 IconName::Lock,
                 text::verification_stuck().into(),
-                Some(Fix::new(common::try_again(), |cx| {
+                Some(Fix::new(common::retry(), |cx| {
                     Self::with(cx, lapis_files::Uploads::resume_all);
                 })),
             ),

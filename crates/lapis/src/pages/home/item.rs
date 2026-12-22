@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, SharedString};
 use lapis_model::{Artwork, FeatureTarget, HomeKind, PlaylistId, PodcastSummary, Song, Track};
-use lapis_ui::format::{Calendar, clock, count, length, thousands};
+use lapis_ui::format::{Calendar, clock, count, length};
 use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
@@ -347,7 +347,7 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         }
         about = about.text(format!(
             "{} · {}",
-            common::songs(thousands(whole.entries.len())),
+            common::songs(whole.entries.len()),
             common::plays(count(whole.summary.play_count)),
         ));
         lines = whole.songs.iter().take(12).map(song_line).collect();
@@ -379,7 +379,7 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     if let Some(whole) = &whole {
         about = about.text(format!(
             "{} · {}",
-            common::songs(thousands(whole.entries.len())),
+            common::songs(whole.entries.len()),
             text::updated(Calendar::now().ago(whole.updated_at)),
         ));
         lines = ranked(whole)
@@ -507,7 +507,7 @@ fn downloads(data: &HomeData) -> Option<Item> {
         slot: Slot::Downloads,
         kind: text::no_network_needed().into(),
         title: common::downloads().into(),
-        about: facts([common::songs(thousands(group.picks.len())), total(songs())]),
+        about: facts([common::songs(group.picks.len()), total(songs())]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
         body: Body::Lines(songs().take(12).map(song_line).collect()),
@@ -533,10 +533,7 @@ fn local(data: &HomeData, cx: &App) -> Option<Item> {
         slot: Slot::Local,
         kind: text::no_network_needed().into(),
         title: common::local_music().into(),
-        about: facts([
-            common::songs(thousands(group.picks.len())),
-            text::folders(folders),
-        ]),
+        about: facts([common::songs(group.picks.len()), text::folders(folders)]),
         artwork: Artwork::File(first),
         seed: first.0,
         body: Body::Lines(lines.collect()),

@@ -439,14 +439,8 @@ impl ArtistPage {
         let count = albums.count();
         let count = count.unwrap_or(artist.summary.album_count as usize);
         facts = facts
-            .fact(
-                text::common::song(),
-                text::common::songs(thousands(artist.song_count as usize)),
-            )
-            .fact(
-                text::common::album(),
-                text::artist::album_count(thousands(count)),
-            );
+            .fact(text::common::song(), text::common::songs(artist.song_count))
+            .fact(text::common::album(), text::artist::album_count(count));
         let dated = albums.items.iter().filter(|it| it.released_at.is_some());
         if albums.is_whole()
             && let Some(first) = dated.min_by_key(|album| album.released_at)

@@ -139,8 +139,8 @@ impl Said {
         let liked = now.is_liked(cx);
         let mut buttons = Vec::new();
         let body = if now.is_episode() {
-            buttons.push((text::leap_back(), Press::Back));
-            buttons.push((text::leap_on(), Press::On));
+            buttons.push((common::leap_back(), Press::Back));
+            buttons.push((common::leap_on(), Press::On));
             now.origin().to_string()
         } else {
             if let Some(liked) = liked {

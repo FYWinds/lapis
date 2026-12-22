@@ -118,9 +118,9 @@ impl Block<'_> {
             .collect();
         let more = (count > FEW).then(|| {
             let (text, icon) = match self.is_open {
-                true if count > MOST => (text::less(thousands(count - MOST)), IconName::ChevronUp),
+                true if count > MOST => (text::less(count - MOST), IconName::ChevronUp),
                 true => (common::collapse().to_owned(), IconName::ChevronUp),
-                false => (text::more(thousands(count - FEW)), IconName::ChevronDown),
+                false => (text::more(count - FEW), IconName::ChevronDown),
             };
             let line = more_line((self.id, 1usize), text, icon, cx, toggle);
             div()
@@ -131,7 +131,7 @@ impl Block<'_> {
         });
         Some(
             Section::new(self.id, self.title)
-                .note(text::count(thousands(count)))
+                .note(text::count(count))
                 .tool(self.tool)
                 .child(
                     div()

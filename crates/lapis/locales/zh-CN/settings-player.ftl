@@ -7,7 +7,7 @@ settings-player-group-style = 样式
 
 # `.see` is a button that opens the page.
 settings-player-style = 播放页样式
-    .see = 打开看看
+    .see = 打开播放页
     .words = 全屏 背景 封面 分栏
 
 # The styles have these names in the first steps as well.
@@ -18,7 +18,7 @@ settings-player-style-cover = 封面铺满
 settings-player-backdrop = 流动背景
     .clouds = 云雾
     .mesh = 网格
-    .hint = 只有“{ settings-player-style-lyrics }”后面有
+    .hint = 仅用于「{ settings-player-style-lyrics }」样式
     .words = 全屏 背景 动画
 
 settings-player-lyric-size = 歌词字号
@@ -40,7 +40,7 @@ settings-player-lyric-alignment = 歌词对齐
     .words = 居中 左 右
 
 settings-player-word-by-word = 逐字跟唱
-    .hint = 有逐字歌词时，唱到哪个字亮到哪个字
+    .hint = 有逐字歌词时，随演唱进度逐字高亮
     .words = 逐行 卡拉OK
 
 settings-player-translation = 显示翻译
@@ -52,10 +52,10 @@ settings-player-romanization = 显示音译
 # Where a song goes that is to be played next: in front of those that were put
 # there before, or behind them. Each has its own hint.
 settings-player-play-next = { common-play-next }
-    .front = 紧接着放
-    .line = 排队放
-    .hint-front = 插到正在放的后面，后加的先放
-    .hint-line = 先加的先放，放完再回到原来的列表
+    .front = 插到最前
+    .line = 依次排队
+    .hint-front = 插入到当前歌曲之后，后添加的先播放
+    .hint-line = 按添加顺序播放，结束后回到原列表
     .words = 队列 插队 排队 加到队列 接下来
 
 settings-player-mode-animation = 播放模式按钮的切换动画

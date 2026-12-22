@@ -32,6 +32,7 @@ pub fn length(length: Duration) -> String {
     let minutes = (length.as_secs() + 30) / 60;
     match (minutes / 60, minutes % 60) {
         (0, minutes) => text::minutes(minutes),
+        (hours, 0) => text::hours(hours),
         (hours, minutes) => text::hours_minutes(hours, minutes),
     }
 }
@@ -73,15 +74,7 @@ pub fn size(bytes: u64) -> String {
 
 /// `10,240`.
 pub fn thousands(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
+    lapis_text::grouped(value as u64)
 }
 
 /// Turns points in time into days where the user is. Keep one for a whole
@@ -239,7 +232,7 @@ mod tests {
         assert_eq!(clock(Duration::from_secs(59)), "0:59");
         assert_eq!(clock(Duration::from_secs(3723)), "1:02:03");
         // 59 minutes and 40 seconds round up to a full hour.
-        assert_eq!(length(Duration::from_secs(3580)), text::hours_minutes(1, 0));
+        assert_eq!(length(Duration::from_secs(3580)), text::hours(1));
     }
 
     #[test]

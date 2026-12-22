@@ -159,11 +159,10 @@ impl PartPage {
         let count = songs.len();
         let whole = self.whole.as_ref().and_then(|it| it.read(cx).value());
         header = match whole.map(|album| album.songs.len()) {
-            Some(whole) if whole > count => header.fact(files_local::part_of_album(
-                thousands(count),
-                thousands(whole),
-            )),
-            _ => header.fact(common::songs(thousands(count))),
+            Some(whole) if whole > count => {
+                header.fact(files_local::part_of_album(count, thousands(whole)))
+            }
+            _ => header.fact(common::songs(count)),
         };
         let bytes: u64 = songs.iter().map(|song| song.size).sum();
         let list = self.list.as_ref();

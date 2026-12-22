@@ -6,7 +6,7 @@ use gpui::{
     App, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative,
 };
 use lapis_model::BestMatch;
-use lapis_ui::format::{Calendar, count, thousands};
+use lapis_ui::format::{Calendar, count};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ContextMenu, Cover, IconName, Skeleton, metrics,
 };
@@ -41,7 +41,7 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
         BestMatch::Artist(artist) => {
             let details = match artist.album_count {
                 0 => String::new(),
-                count => text::search::albums_of_artist(thousands(count as usize)),
+                count => text::search::albums_of_artist(count),
             };
             (text::common::artist().into(), details)
         }
@@ -58,15 +58,13 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
         }
         BestMatch::Playlist(playlist) => {
             let owner = playlist.owner.as_ref().map(|owner| owner.name.to_string());
-            let songs = playlist
-                .song_count
-                .map(|count| text::common::songs(thousands(count as usize)));
+            let songs = playlist.song_count.map(text::common::songs);
             let plays = text::common::plays(count(playlist.play_count));
             let details = join([owner, songs, Some(plays)]);
             (text::common::playlist().into(), details)
         }
         BestMatch::Podcast(podcast) => {
-            let details = text::common::episodes(thousands(podcast.episode_count as usize));
+            let details = text::common::episodes(podcast.episode_count);
             (text::common::podcast().into(), details)
         }
     }

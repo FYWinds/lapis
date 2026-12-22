@@ -311,7 +311,7 @@ pub fn renewal_failed(again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
 }
 
 fn end_failed(text: &'static str, again: impl Fn(&mut Window, &mut App) + 'static) -> Div {
-    let again = Button::new("next-piece", text::common::try_again())
+    let again = Button::new("next-piece", text::common::retry())
         .small()
         .on_click(move |_, window, cx| again(window, cx));
     let failed = Message::new(IconName::CircleAlert, text);

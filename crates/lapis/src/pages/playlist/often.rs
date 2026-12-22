@@ -8,7 +8,6 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 use lapis_model::{ArtistId, Artwork};
-use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, Cover, Shelf, metrics};
 
 use crate::data::asked::Asked;
@@ -148,7 +147,7 @@ impl Often {
                         .text_center()
                         .text_size(small)
                         .text_color(quiet)
-                        .child(text::common::songs(thousands(artist.songs))),
+                        .child(text::common::songs(artist.songs)),
                 )
                 .into_any_element()
         });

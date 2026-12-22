@@ -1323,7 +1323,7 @@ impl SongList {
                     .into_any_element()
             }
             Status::Failed(count) => line
-                .child(text::not_fetched(thousands(count)))
+                .child(text::not_fetched(count))
                 .child(
                     Button::new("retry-songs", common::retry())
                         .small()

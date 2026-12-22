@@ -9,7 +9,7 @@ use gpui::{App, SharedString};
 use lapis_files::{FileState, Format, LocalSong, Problem};
 use lapis_model::{FileId, FolderId, Track};
 use lapis_player::queue::Source;
-use lapis_ui::format::{clock, size, thousands};
+use lapis_ui::format::{clock, size};
 use lapis_ui::{Badge, Cell, IconName, Menu, Toast, TrackColumn, TrackRow, toast};
 
 use super::super::dialogs::{self, Facts, Removal};
@@ -107,7 +107,7 @@ pub fn remove_local(songs: Vec<Arc<LocalSong>>, cx: &mut App) {
     let title = match &*songs {
         [] => return,
         [one] => text::remove_one(title_of(one)),
-        many => text::remove_songs(thousands(many.len())),
+        many => text::remove_songs(many.len()),
     };
     let here = songs.iter().filter(|song| song.state == FileState::Here);
     let bytes = here.map(|song| song.size).sum();
@@ -133,8 +133,8 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, cx: &mut App) {
     let said = move |count| match title {
         Some(title) if count == 1 && files => text::removed_binned(title),
         Some(title) if count == 1 => text::removed(title),
-        _ if files => text::removed_songs_binned(thousands(count)),
-        _ => common::removed_songs(thousands(count)),
+        _ if files => text::removed_songs_binned(count),
+        _ => common::removed_songs(count),
     };
     let off = Off {
         ids,

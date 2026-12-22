@@ -352,7 +352,7 @@ impl ChartPage {
             .cover(cover)
             .kind(text::common::charts())
             .made(self.updated(chart, cx))
-            .fact(text::common::songs(thousands(count)))
+            .fact(text::common::songs(count))
             .fact(text::common::plays(format::count(summary.play_count)))
             .fact(text::chart::saved_by(format::count(chart.subscriber_count)))
             .action(self.listing.play_button(cx))

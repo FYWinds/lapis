@@ -192,7 +192,7 @@ fn ask_to_delete(files: Vec<Arc<CloudFile>>, page: gpui::WeakEntity<CloudPage>, 
     let title = match &*files {
         [] => return,
         [one] => files_cloud::ask_delete_one(&one.song.title),
-        many => files_cloud::ask_delete(thousands(many.len())),
+        many => files_cloud::ask_delete(many.len()),
     };
     let bytes = files.iter().map(|file| file.size).sum();
     let text = files_cloud::ask_delete_text(size(bytes));
@@ -496,9 +496,9 @@ impl CloudPage {
         let said = match (gone.len(), title) {
             (0, _) => None,
             (1, Some(title)) => Some(common::deleted_song(title)),
-            (count, _) => Some(common::deleted_songs(thousands(count))),
+            (count, _) => Some(common::deleted_songs(count)),
         };
-        let left = (!stays.is_empty()).then(|| files_cloud::some_stay(thousands(stays.len())));
+        let left = (!stays.is_empty()).then(|| files_cloud::some_stay(stays.len()));
         toast(
             cx,
             match (said, left) {
@@ -723,7 +723,7 @@ impl CloudPage {
         let mut header = match files {
             Some(files) => {
                 let count = self.total.unwrap_or(files.len()).max(files.len());
-                let header = header.fact(common::songs(thousands(count)));
+                let header = header.fact(common::songs(count));
                 if files.is_empty() || !self.is_whole() {
                     header
                 } else {
@@ -801,7 +801,7 @@ impl CloudPage {
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .child(Spinner::new(px(13.), theme.text_tertiary))
-                .child(files_cloud::fetching_rest(thousands(there), thousands(all)))
+                .child(files_cloud::fetching_rest(there, all))
                 .into_any_element(),
         )
     }

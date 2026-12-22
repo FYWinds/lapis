@@ -19,4 +19,4 @@ settings-nothing-found = 没有找到「{ $query }」
 # After something was put back to what it is in the beginning.
 settings-section-reset = 「{ $section }」已恢复默认
 settings-items-reset = { $count } 项设置已恢复默认
-settings-nothing-to-reset = 已经都是默认的
+settings-nothing-to-reset = 所有设置均为默认值

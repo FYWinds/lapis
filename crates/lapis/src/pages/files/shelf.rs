@@ -10,7 +10,6 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
 use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
 use lapis_model::{Block, ErrorKind, FileId, FolderId, Playability, Quality, Song, Track};
-use lapis_ui::format::thousands;
 use lapis_ui::{IconName, Toast, toast};
 
 use crate::data::days;
@@ -353,8 +352,8 @@ impl Shelf {
         let new = new.max(songs.len().saturating_sub(asked.count));
         let said = match (asked.first, new) {
             (_, 0) => files_local::scan_nothing_new().to_owned(),
-            (true, new) => files_local::scan_found(thousands(new)),
-            (false, new) => files_local::scan_added(thousands(new)),
+            (true, new) => files_local::scan_found(new),
+            (false, new) => files_local::scan_added(new),
         };
         self.asked = None;
         toast(cx, Toast::new(said).icon(IconName::Check));

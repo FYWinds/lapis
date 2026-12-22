@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Context, Entity, Pixels, Render, Subscription, Window};
 use gpui::{div, prelude::*, px};
 use lapis_model::{Thread, Track};
-use lapis_ui::{ActiveTheme, BarButton, FadingEnd, IconName, Message, format, format::thousands};
+use lapis_ui::{ActiveTheme, BarButton, FadingEnd, IconName, Message, format};
 
 use super::{Body, Comments};
 use crate::services::services;
@@ -114,7 +114,7 @@ impl Comments {
                 .child(if is_sheet {
                     format::count(self.count)
                 } else {
-                    text::comments::total(thousands(self.count as usize))
+                    text::comments::total(self.count)
                 })
         });
         let head = div().flex_none().flex().items_center().gap(px(8.));

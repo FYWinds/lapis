@@ -3,37 +3,37 @@
 
 # The sidebar. $name is what is pinned there.
 data-pin = { common-pin }
-    .said = 已把「{ $name }」钉到侧栏
+    .said = 已将「{ $name }」固定到侧栏
 data-unpin = { common-unpin }
-    .said = 已从侧栏取消「{ $name }」
+    .said = 已从侧栏移除「{ $name }」
 
 # Albums.
 data-album-saved = 已收藏专辑
-data-album-unsaved = 已取消收藏
-data-album-not-saved = 没能收藏
-data-album-not-unsaved = 没能取消收藏
+data-album-unsaved = 已取消收藏专辑
+data-album-not-saved = 收藏失败
+data-album-not-unsaved = 取消收藏失败
 
 # Artists and other people. $name is theirs.
-data-followed = 已关注{ $name }
-data-unfollowed = 已取消关注{ $name }
-data-not-followed = 没能关注
-data-not-unfollowed = 没能取消关注
+data-followed = 已关注「{ $name }」
+data-unfollowed = 已取消关注「{ $name }」
+data-not-followed = 关注失败
+data-not-unfollowed = 取消关注失败
 
 # Podcasts. $name is the title of one.
 data-subscribed = 已订阅「{ $name }」
 data-unsubscribed = 已取消订阅
-data-not-subscribed = 没能订阅
-data-not-unsubscribed = 没能取消订阅
+data-not-subscribed = 订阅失败
+data-not-unsubscribed = 取消订阅失败
 
 # Songs the user likes.
-data-not-liked = 没能添加到我喜欢的音乐
-data-not-unliked = 没能取消喜欢
+data-not-liked = 添加到我喜欢的音乐失败
+data-not-unliked = 取消喜欢失败
 
 # On an episode that was heard in part. $time is a length like 12 分钟.
-data-time-left = 剩 { $time }
+data-time-left = 剩余 { $time }
 
 # In place of the title of a song the service no longer has.
-data-song-gone = 这首歌已经不在了
+data-song-gone = 歌曲已不存在
 
 # $month and $day are numbers.
 data-date = { $month } 月 { $day } 日

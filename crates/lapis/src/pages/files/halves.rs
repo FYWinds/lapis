@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render,
     SharedString, Task, Window, div, prelude::*, px,
 };
-use lapis_ui::format::thousands;
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, CoverArt, Icon, IconName, InputState, ListGuide,
     ListHeader, PageFrame, PageScroll, Toast, component_meta, metrics, toast,
@@ -128,7 +127,7 @@ impl Render for Elsewhere {
             .hover(move |style| style.bg(pressed).text_color(text))
             .on_click(cx.listener(|this, _, _, cx| cx.emit(Cross(this.words.clone()))))
             .child(icon(IconName::Search))
-            .child(files::found_elsewhere(self.name, thousands(self.count)))
+            .child(files::found_elsewhere(self.name, self.count))
             .child(icon(IconName::ChevronRight));
         div()
             .px(px(metrics::GUTTER))

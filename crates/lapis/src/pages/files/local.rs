@@ -203,7 +203,7 @@ impl Local {
             .text_color(theme.text_secondary)
             .child(Spinner::new(px(14.), theme.accent))
             .child(files_local::scanning(folder))
-            .child(files_local::scanning_found(thousands(count)))
+            .child(files_local::scanning_found(count))
             .child(
                 div()
                     .id("stop-scan")
@@ -240,7 +240,7 @@ impl Local {
             let name = folder.map_or_else(String::new, |folder| name_of(&folder.path));
             header = header.line(self.scanning(name.into(), songs.len(), cx));
         } else if is_ready {
-            header = header.fact(common::songs(thousands(songs.len())));
+            header = header.fact(common::songs(songs.len()));
             let here = state.folders.iter().filter(|folder| folder.here);
             let (time, bytes) = here.fold((std::time::Duration::ZERO, 0), |(time, bytes), it| {
                 (time + it.duration, bytes + it.size)

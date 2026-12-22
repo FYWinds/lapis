@@ -8,7 +8,7 @@ settings-equalizer-curve = { common-equalizer }
 # second stands over the curve.
 settings-equalizer-off = 关
 settings-equalizer-turned-off = 已关闭
-settings-equalizer-own = 自己调的
+settings-equalizer-own = 自定义
 
 # `.save` is a button and the title of the dialog that asks for a name; `.keep`
 # is the button there.
@@ -32,6 +32,6 @@ settings-equalizer-preset-late-night = 深夜
 
 # `.hint-now` is there while it does something. $amount is a number.
 settings-equalizer-clipping = 防止破音
-    .hint = 调高频段时，整体先压低同样多
-    .hint-now = 现在整体压低了 { $amount } dB
+    .hint = 提升频段时等量降低整体音量，避免失真
+    .hint-now = 当前整体降低 { $amount } dB
     .words = 均衡器 前置 失真 爆音

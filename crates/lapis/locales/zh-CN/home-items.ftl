@@ -10,9 +10,9 @@ home-items-local = 本地
 home-items-all-songs = 全部 { $count } 首
 
 # Roaming: one song after another, chosen by the service.
-home-items-endless = 一首接一首，不会停
-home-items-roaming-at = 漫游到这首
-home-items-left-off-here = 上次停在这首
+home-items-endless = 连续播放推荐歌曲
+home-items-roaming-at = 正在漫游
+home-items-left-off-here = 上次播放到这首
 home-items-starts-here = 从这首开始
 home-items-open-roaming = 进入漫游
 
@@ -37,7 +37,7 @@ home-items-resume-episode = 继续听
 home-items-episode-notes = 节目简介
 
 # What is on this computer.
-home-items-no-network-needed = 不用联网
+home-items-no-network-needed = 无需联网
 home-items-folders = { $count } 个文件夹
 home-items-see-downloads = 查看下载
 home-items-see-local-music = 查看本地音乐

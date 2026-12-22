@@ -18,7 +18,7 @@ use gpui_base::input::Input;
 use lapis_model::{
     Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread, UserId,
 };
-use lapis_ui::format::{self, Calendar, thousands};
+use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
     LinkText, Message, Segmented, Skeleton, Spinner, Toast, clipboard, motion, tipped, toast,
@@ -440,7 +440,7 @@ impl Comments {
                 div()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child(text::comments::total(thousands(self.count as usize))),
+                    .child(text::comments::total(self.count)),
             )
             .child(orders)
     }

@@ -150,6 +150,9 @@ pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
 /// The same with anything there is to download. `one` is its title if it is
 /// only one, `noun` what several are.
 pub fn download_items(items: Vec<Item>, one: Option<Arc<str>>, noun: Noun, cx: &mut App) {
+    if items.is_empty() {
+        return toast(cx, Toast::new(text::nothing_to_download()));
+    }
     let services = services(cx);
     let quality = services.settings.read(cx).downloads.quality;
     let added = services.engine.downloads().add(items, quality);

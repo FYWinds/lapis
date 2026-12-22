@@ -8,9 +8,7 @@ use lapis_model::{
     SongId, Track,
 };
 use lapis_player::queue::Source;
-use lapis_ui::{
-    ActiveTheme, Cover, IconButton, IconName, Moved, SongRow, format::Calendar, format::thousands,
-};
+use lapis_ui::{ActiveTheme, Cover, IconButton, IconName, Moved, SongRow, format::Calendar};
 
 use super::super::places::Size;
 use super::parts::{
@@ -411,7 +409,7 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
         summary: Summary::Unknown,
     };
     let is_empty = whole.entries.is_empty();
-    let count = common::songs(thousands(whole.entries.len()));
+    let count = common::songs(whole.entries.len());
     let play = Play::Thing(thing.clone());
     let playing = play.playing(cx).filter(|_| !is_empty);
     let artwork = (thing.artwork.clone(), id.0);
@@ -472,7 +470,7 @@ pub(super) fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     Set {
         title: common::local_music(),
         route: Route::Local,
-        count: common::songs(thousands(group.picks.len())),
+        count: common::songs(group.picks.len()),
         group,
         foot: None,
     }
@@ -489,7 +487,7 @@ pub(super) fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Dra
     Set {
         title: common::downloads(),
         route: Route::Downloads,
-        count: common::songs(thousands(group.picks.len())),
+        count: common::songs(group.picks.len()),
         group,
         foot: None,
     }

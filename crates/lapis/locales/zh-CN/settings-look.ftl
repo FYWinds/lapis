@@ -2,8 +2,8 @@
 ### the name of an item; `.words` are other words it is found by, and nobody sees
 ### them. The rest are what there is to choose from.
 
-settings-look-theme = 深色、浅色
-    .words = 主题 夜间 黑 白 暗色 模式
+settings-look-theme = 主题
+    .words = 深色 浅色 夜间 黑 白 暗色 模式
 
 settings-look-accent = 主色
     .words = 颜色 配色 主题色 强调色
@@ -16,11 +16,11 @@ settings-look-text-size = 字体大小
     .words = 字号 放大
 
 # How close the songs of a list stand.
-settings-look-song-rows = 歌曲行
+settings-look-song-rows = 歌曲列表密度
     .comfortable = 宽松
     .compact = 紧凑
-    .hint = 紧凑时一屏能多看几首，封面小一些
-    .words = 密度 行高 列表 间距 歌单
+    .hint = 紧凑模式缩小封面，每屏显示更多歌曲
+    .words = 歌曲行 行高 间距 歌单
 
 settings-look-motion = 动画
     .full = 完整
@@ -28,7 +28,7 @@ settings-look-motion = 动画
     .words = 动效 过渡 减少动效
 
 settings-look-sidebar = 侧栏
-    .hint = 选哪些页面留在左边，拖动排顺序
+    .hint = 选择显示的页面，拖动调整顺序
     .words = 导航 钉 固定 歌单 顺序
 
 # The three home pages have these names in the first steps as well. `.see` is a
@@ -37,5 +37,5 @@ settings-look-home = { common-home }
     .cover = 封面
     .today = 今天
     .shelves = 货架
-    .see = 打开看看
+    .see = 前往首页
     .words = 主页 布局 样式 货架 今天 封面 推荐

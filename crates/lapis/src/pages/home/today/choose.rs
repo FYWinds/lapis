@@ -8,7 +8,6 @@ use gpui::{
 };
 use lapis_model::{Artwork, PlaylistKind};
 use lapis_store::HomeTile;
-use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, Badge, Cover, Dialog, Icon, IconName, motion};
 
 use super::Today;
@@ -110,7 +109,7 @@ impl Choose {
                     picture: cover(&playlist.artwork, playlist.id.0, cx),
                     title: playlist.title.clone().into(),
                     hint: match playlist.song_count {
-                        Some(count) => common::songs(thousands(count as usize)).into(),
+                        Some(count) => common::songs(count).into(),
                         None => "".into(),
                     },
                     leads: Ok(HomeTile::Playlist(playlist.id)),
