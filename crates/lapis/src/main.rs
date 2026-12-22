@@ -179,18 +179,18 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
 }
 
 /// The service, unless a development build is told to make everything up: by
-/// `LAPIS_DEV_DATA`, or else in the development panel.
+/// `LAPIS_DEV_DATA`, or else in the development panel. `quiet` there is the
+/// service without the sound, with its files in `LAPIS_DEV_DIR`.
 #[cfg(feature = "devtools")]
 fn source() -> Source {
     let wanted = std::env::var("LAPIS_DEV_DATA").ok();
-    if wanted
-        .or_else(|| lapis_devtools::saved_choice("data"))
-        .as_deref()
-        != Some(MADE_UP)
-    {
-        return Source::Service;
-    }
+    let wanted = wanted.or_else(|| lapis_devtools::saved_choice("data"));
     let dir = std::env::var_os("LAPIS_DEV_DIR").map(std::path::PathBuf::from);
+    match (wanted.as_deref(), &dir) {
+        (Some(MADE_UP), _) => {}
+        (Some("quiet"), Some(dir)) => return Source::Quiet(dir.join("lapis-quiet")),
+        _ => return Source::Service,
+    }
     let backend = Arc::<fixtures::FakeBackend>::default();
     fixtures::set_past(true);
     // For what is only seen before anything was kept.
