@@ -1,5 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     Answer, Artwork, Cursor, EpisodeId, Page, PodcastCategoryId, PodcastId, Song, UserRef,
 };
@@ -63,14 +65,14 @@ pub enum EpisodeOrder {
     Earliest,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PodcastRef {
     pub id: PodcastId,
     pub title: Arc<str>,
 }
 
 /// A podcast as lists of podcasts show it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PodcastSummary {
     pub id: PodcastId,
     pub title: Arc<str>,
@@ -85,7 +87,7 @@ pub struct PodcastSummary {
 }
 
 /// What has to be paid for to hear all of a podcast.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PodcastFee {
     #[default]
     Free,
@@ -97,7 +99,7 @@ pub enum PodcastFee {
     Members,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Podcast {
     pub summary: PodcastSummary,
     pub host: Option<UserRef>,
@@ -105,10 +107,13 @@ pub struct Podcast {
     pub subscribed: bool,
     /// The account paid for it.
     pub bought: bool,
+    /// There will be no more episodes.
+    #[serde(default)]
+    pub finished: bool,
     pub comment_count: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Episode {
     pub id: EpisodeId,
     pub title: Arc<str>,
@@ -123,11 +128,12 @@ pub struct Episode {
     pub duration: Duration,
     pub description: Option<Arc<str>>,
     /// The songs heard in it, where the service tells.
+    #[serde(default)]
     pub songs: Vec<Song>,
 }
 
 /// The one mark a row shows about payment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EpisodeMark {
     Paid,
     Bought,
@@ -136,14 +142,14 @@ pub enum EpisodeMark {
     Members,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PodcastCategory {
     pub id: PodcastCategoryId,
     pub name: Arc<str>,
     pub parts: Vec<PodcastSubcategory>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PodcastSubcategory {
     pub id: PodcastCategoryId,
     pub name: Arc<str>,

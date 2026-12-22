@@ -1,8 +1,9 @@
 use std::{path::PathBuf, pin::Pin, sync::Arc};
 
 use futures_core::Stream;
+use serde::{Deserialize, Serialize};
 
-use crate::{Answer, Cursor, FileTags, Media, Page, Result, Song, SongId};
+use crate::{Answer, Cursor, FileTags, Lyrics, Media, Page, Result, Song, SongId};
 
 /// The user's own files, kept by the service.
 pub trait Cloud: Send + Sync + 'static {
@@ -15,26 +16,30 @@ pub trait Cloud: Send + Sync + 'static {
     /// [`Playback::media`](crate::Playback::media) like any other song.
     fn cloud_download(&self, file: &CloudFile) -> Answer<Media>;
 
+    /// For songs that are [only there](Song::is_only_in_cloud). The catalogue
+    /// has the lyrics of the others.
+    fn cloud_lyrics(&self, song: SongId) -> Answer<Lyrics>;
+
     /// Puts a file there. Dropping the stream stops it; asking for the same
     /// file again goes on from there if the service still knows it. Fails with
     /// [`Limit`](crate::ErrorKind::Limit) when it does not fit.
     fn upload(&self, upload: Upload) -> Uploading;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudFiles {
     pub page: Page<CloudFile>,
     pub space: CloudSpace,
 }
 
 /// In bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudSpace {
     pub used: u64,
     pub capacity: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudFile {
     /// From the catalogue, or made up from what the file says about itself.
     pub song: Song,

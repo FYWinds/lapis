@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, DeviceKind, Episode,
     Page, PlaylistId, PlaylistSummary, PodcastSummary, Song, SongId, TrackEntry,
@@ -88,26 +90,26 @@ pub struct PlaylistEdit {
     pub tags: Vec<Arc<str>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagGroup {
     pub name: Arc<str>,
     pub tags: Vec<Arc<str>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongTagGroup {
     pub name: Arc<str>,
     pub tags: Vec<SongTag>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SongTag {
     pub name: Arc<str>,
     pub songs: Vec<SongId>,
 }
 
 /// Something that was played, and when that was last.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Played<T> {
     pub item: T,
     pub at: i64,

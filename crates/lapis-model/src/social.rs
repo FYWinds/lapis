@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     AlbumId, Answer, CommentId, Cursor, EpisodeId, Page, Person, PlaylistId, PlaylistSummary,
     PodcastId, Song, SongId, Track, UserId, UserProfile, UserRef,
@@ -64,7 +66,7 @@ pub enum RankingSpan {
     AllTime,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RankedSong {
     pub song: Song,
     /// Within the span.
@@ -79,18 +81,19 @@ pub enum CommentOrder {
     Latest,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comments {
     pub page: Page<Comment>,
     /// All there are in the thread, whatever the order.
     pub count: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: CommentId,
     pub author: UserRef,
     /// The author pays for a membership.
+    #[serde(default)]
     pub by_member: bool,
     pub text: Arc<str>,
     pub posted_at: i64,
@@ -103,13 +106,14 @@ pub struct Comment {
     pub quote: Option<Quote>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Quote {
     pub author: UserRef,
-    pub text: Arc<str>,
+    /// Missing once that comment was deleted.
+    pub text: Option<Arc<str>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reactions {
     pub comment_count: u64,
     pub like_count: u64,

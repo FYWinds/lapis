@@ -26,7 +26,7 @@ pub enum Membership {
 }
 
 /// Somebody in a list of people.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub user: UserRef,
     pub signature: Option<Arc<str>>,
@@ -40,22 +40,24 @@ pub struct Person {
 }
 
 /// Somebody's page.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserProfile {
     pub person: Person,
     /// Pays for a membership.
     pub is_member: bool,
     pub level: u32,
-    pub joined_at: i64,
+    /// Missing for accounts of the service itself.
+    pub joined_at: Option<i64>,
     pub follow_count: u64,
     /// Songs played, ever.
     pub listened_count: u64,
     /// The account may see what they played most.
+    #[serde(default)]
     pub shows_ranking: bool,
 }
 
 /// What something was played or signed in on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DeviceKind {
     Computer,
     Phone,

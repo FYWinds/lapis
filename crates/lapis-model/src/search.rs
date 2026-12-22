@@ -1,5 +1,7 @@
 use std::{ops::Range, sync::Arc};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     AlbumSummary, Answer, ArtistSummary, Cursor, Episode, Page, Person, PlaylistSummary,
     PodcastSummary, Song,
@@ -9,8 +11,8 @@ pub trait Search: Send + Sync + 'static {
     /// What everybody searches for, the most wanted first.
     fn hot_searches(&self) -> Answer<Vec<Arc<str>>>;
 
-    /// Words to go on with after what was typed so far.
-    fn suggestions(&self, typed: Arc<str>) -> Answer<Vec<Suggestion>>;
+    /// What to go on with after what was typed so far.
+    fn suggestions(&self, typed: Arc<str>) -> Answer<Suggestions>;
 
     /// A little of everything.
     fn search(&self, query: SearchQuery) -> Answer<SearchOverview>;
@@ -38,24 +40,59 @@ pub trait Search: Send + Sync + 'static {
     fn search_users(&self, query: SearchQuery, from: Option<Cursor>) -> Answer<Page<Person>>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SearchQuery {
     pub words: Arc<str>,
-    /// Not to be corrected. For who insists after having been corrected.
-    pub exact: bool,
+    /// The words are not to be corrected. Comes from a [`Correction`], for who
+    /// insists.
+    pub exact: Option<Exact>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl SearchQuery {
+    /// The service may correct the words.
+    pub fn new(words: impl Into<Arc<str>>) -> Self {
+        Self {
+            words: words.into(),
+            exact: None,
+        }
+    }
+}
+
+/// What the service wants to hear when its correction is turned down. Means
+/// something only to the backend it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Exact(Arc<str>);
+
+impl Exact {
+    pub fn new(word: impl Into<Arc<str>>) -> Self {
+        Self(word.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Suggestions {
+    pub words: Vec<Suggestion>,
+    /// To be opened without searching first.
+    pub direct: Vec<BestMatch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suggestion {
     pub words: Arc<str>,
     /// The bytes of `words` that match what was typed.
+    #[serde(default)]
     pub hits: Vec<Range<usize>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchOverview {
-    /// The words these are the results for, if not the ones asked with.
-    pub corrected: Option<Arc<str>>,
+    /// When these are the results for other words than the ones asked with.
+    pub corrected: Option<Correction>,
     pub best: Option<BestMatch>,
     pub songs: Excerpt<Song>,
     pub playlists: Excerpt<PlaylistSummary>,
@@ -66,22 +103,32 @@ pub struct SearchOverview {
     pub users: Excerpt<Person>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Correction {
+    /// What was searched for instead.
+    pub words: Arc<str>,
+    /// Searches for the words as they were typed.
+    pub original: SearchQuery,
+}
+
 /// The first few of a list that is asked for separately.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Excerpt<T> {
     pub items: Vec<T>,
     pub total: Option<u32>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Something the words name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BestMatch {
     Artist(ArtistSummary),
     Album(AlbumSummary),
     Playlist(PlaylistSummary),
+    Podcast(PodcastSummary),
 }
 
 /// A song found by its words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LyricMatch {
     pub song: Song,
     pub line: Arc<str>,

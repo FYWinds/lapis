@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 /// A piece of a list that comes in pieces.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page<T> {
     pub items: Vec<T>,
     /// The length of the whole list, where the service tells.
@@ -13,7 +15,8 @@ pub struct Page<T> {
 
 /// A place in a list. Means something only to the backend it came from, and
 /// only for the same question.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Cursor(Arc<str>);
 
 impl Cursor {
