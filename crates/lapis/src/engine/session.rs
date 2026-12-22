@@ -7,12 +7,12 @@ use std::{
 };
 
 use lapis_model::{Account, Error, ErrorKind, Membership, SessionEnd};
-use lapis_player::Listener;
+use lapis_player::{Listener, Paused};
 use lapis_store::Profile;
 
 use super::{
     Engine, listener, lock,
-    queue::{Restored, save},
+    queue::{restore, save},
 };
 
 /// Something that happened to the account.
@@ -65,8 +65,7 @@ impl Engine {
                 let profile = self.store.profile(Some(account.user.id));
                 let new = Some(listener(&account));
                 if before.is_some_and(|before| before.user.id != account.user.id) {
-                    let restored = Restored::from(&profile).await;
-                    self.switch(new, restored, profile);
+                    self.switch(new, restore(&profile).await, profile);
                 } else {
                     // What nobody was signed in for goes on with the account.
                     self.take_over(new, profile);
@@ -136,8 +135,7 @@ impl Engine {
     async fn leave(&self, with_queue: bool) {
         let nobody = self.store.profile(None);
         if with_queue {
-            let restored = Restored::from(&nobody).await;
-            self.switch(None, restored, nobody);
+            self.switch(None, restore(&nobody).await, nobody);
         } else {
             self.take_over(None, nobody);
         }
@@ -148,14 +146,12 @@ impl Engine {
     }
 
     /// Puts the queue aside and goes on with that of somebody else.
-    fn switch(&self, listener: Option<Listener>, restored: Restored, profile: Profile) {
+    fn switch(&self, listener: Option<Listener>, new: Paused, profile: Profile) {
         // How far everything has come belongs to the old profile as well.
         self.keep_position();
         let mut kept = lock(&self.kept);
         // Tells what was heard so far, which belongs to the old profile.
-        let left = self
-            .player
-            .switch_account(listener, restored.queue, restored.at);
+        let left = self.player.switch_account(listener, new);
         let old = mem::replace(&mut *lock(&self.profile), profile);
         save(&old, &left.queue, left.at);
         *kept = Some(self.player.snapshot().queue);

@@ -38,8 +38,7 @@ struct Setup {
     listener: Option<Listener>,
     cache: Option<CacheConfig>,
     files: Option<Arc<dyn LocalFiles>>,
-    queue: Queue,
-    from: Duration,
+    queue: Paused,
     settings: Settings,
     devices: Vec<&'static str>,
 }
@@ -51,8 +50,7 @@ impl Default for Setup {
             listener: None,
             cache: None,
             files: None,
-            queue: Queue::new(1),
-            from: Duration::ZERO,
+            queue: Queue::new(1).into(),
             settings: Settings::default(),
             devices: vec!["speakers"],
         }
@@ -80,7 +78,6 @@ impl Setup {
             files: self.files,
             on_heard: Some(Box::new(move |heard| told.lock().unwrap().push(heard))),
             queue: self.queue,
-            from: self.from,
             settings: self.settings,
         };
         let host = DeskHost(desk.clone());
@@ -119,9 +116,8 @@ impl Rig {
     }
 
     /// Puts another account in place, with nothing to play.
-    fn switch_to(&self, listener: Option<Listener>) -> Left {
-        let empty = Queue::new(1);
-        self.player.switch_account(listener, empty, Duration::ZERO)
+    fn switch_to(&self, listener: Option<Listener>) -> Paused {
+        self.player.switch_account(listener, Queue::new(1).into())
     }
 
     /// Waits until something is true of the player. Everything it can be true

@@ -258,12 +258,11 @@ impl Roam {
         Some(track)
     }
 
-    /// The current track must not be among them.
-    pub(super) fn add(&mut self, songs: Vec<Stopover>, next: bool) {
+    /// Puts songs right behind the current one, which must not be among them.
+    pub(super) fn add(&mut self, songs: Vec<Stopover>) {
         let moved: HashSet<_> = songs.iter().map(|song| song.track).collect();
         self.take_out(&moved);
-        let end = self.songs.len();
-        let at = if next { (self.at + 1).min(end) } else { end };
+        let at = (self.at + 1).min(self.songs.len());
         self.songs.splice(at..at, songs);
     }
 
