@@ -13,7 +13,7 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::{CacheKey, Pin};
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Menu, MenuItem, toast};
 
 use crate::account::{Act, needs_account};
 use crate::route::Route;
@@ -222,8 +222,7 @@ fn with_contents(
         cx.update(|cx| match contents {
             Ok(contents) => then(contents, cx),
             Err(error) => {
-                let failed = Toast::new(failure).description(words::trouble(&error));
-                toast(cx, failed.tone(ToastTone::Error));
+                toast(cx, words::failed(failure, &error));
             }
         });
     })
@@ -327,8 +326,7 @@ pub fn download(thing: &Thing, cx: &mut App) {
                 cx.update(|cx| match songs {
                     Ok(songs) => download_songs(songs, cx),
                     Err(error) => {
-                        let failed = Toast::new(failure).description(words::trouble(&error));
-                        toast(cx, failed.tone(ToastTone::Error));
+                        toast(cx, words::failed(failure, &error));
                     }
                 });
             })

@@ -9,8 +9,7 @@ use gpui::{
 };
 use lapis_model::{Error, ErrorKind, Thread};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Chip, IconName, Message, Toast, ToastTone, metrics, motion,
-    page_width, toast,
+    ActiveTheme, Button, ButtonVariant, Chip, IconName, Message, metrics, motion, page_width, toast,
 };
 
 use crate::comments::Comments;
@@ -53,9 +52,7 @@ pub fn on_return<T: 'static>(
 /// network the whole window says so already.
 pub fn stale(error: &Error, cx: &mut App) {
     if error.kind != ErrorKind::Offline {
-        let old = Toast::new("没能刷新，这里是上次的内容");
-        let old = old.description(words::trouble(error));
-        toast(cx, old.tone(ToastTone::Error));
+        toast(cx, words::failed("没能刷新，这里是上次的内容", error));
     }
 }
 

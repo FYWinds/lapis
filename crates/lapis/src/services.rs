@@ -456,8 +456,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
     match changed {
         Changed::Nothing => {}
         Changed::Failed(error) => {
-            let failed = Toast::new("没能改成").description(crate::words::trouble(&error));
-            toast(cx, failed.tone(ToastTone::Error));
+            toast(cx, crate::words::failed("没能改成", &error));
         }
         Changed::Looks => {
             let account = services(cx).engine.account();

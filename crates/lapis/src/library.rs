@@ -8,7 +8,7 @@ use lapis_model::{
     Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId, UserId,
 };
 use lapis_store::{CacheKey, Cached};
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_ui::toast;
 
 use crate::asked::or_kept;
 use crate::switch::{self, Switch, Telling};
@@ -217,8 +217,7 @@ impl Switch for SongId {
             } else {
                 "没能取消喜欢"
             };
-            let failed = Toast::new(title).description(words::trouble(&error));
-            toast(cx, failed.tone(ToastTone::Error));
+            toast(cx, words::failed(title, &error));
         }
         if error.kind == ErrorKind::Server {
             // It may have happened all the same.

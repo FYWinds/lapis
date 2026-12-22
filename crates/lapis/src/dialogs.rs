@@ -13,7 +13,7 @@ use lapis_model::{Error, ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongI
 use lapis_ui::format::thousands;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Icon, IconName,
-    InputState, TextField, Toast, ToastTone, toast,
+    InputState, TextField, Toast, toast,
 };
 
 use self::edit::EditPlaylist;
@@ -210,8 +210,7 @@ fn set_subscribed(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
             } else {
                 "没能取消收藏"
             };
-            let failed = Toast::new(title).description(words::trouble(&error));
-            cx.update(|cx| toast(cx, failed.tone(ToastTone::Error)));
+            cx.update(|cx| toast(cx, words::failed(title, &error)));
         }
     })
     .detach();
@@ -277,8 +276,7 @@ fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
             Kept::Yes => Toast::new(format!("已收藏到「{title}」")).icon(IconName::Check),
             Kept::Already => Toast::new(format!("已经在「{title}」里了")).icon(IconName::Check),
             Kept::No(error) => {
-                let failed = Toast::new("没能收藏到歌单").tone(ToastTone::Error);
-                return toast(cx, failed.description(words::trouble(&error)));
+                return toast(cx, words::failed("没能收藏到歌单", &error));
             }
         };
         let go = move |_: &mut Window, cx: &mut App| {
@@ -297,8 +295,7 @@ fn save_into(made: PlaylistSummary, songs: Vec<SongId>, saved: Saved, cx: &mut A
         let answer = answer.await;
         cx.update(|cx| {
             if let Err(error) = answer {
-                let failed = Toast::new("歌单建好了，歌没能放进去").tone(ToastTone::Error);
-                return toast(cx, failed.description(words::trouble(&error)));
+                return toast(cx, words::failed("歌单建好了，歌没能放进去", &error));
             }
             library.update(cx, |library, cx| library.tell_songs(made.id, cx));
             let id = made.id;
@@ -371,8 +368,7 @@ impl Dialogs {
                     if let Some(Which::New { is_making, .. }) = &mut this.which {
                         *is_making = false;
                     }
-                    let failed = Toast::new("没能新建歌单").tone(ToastTone::Error);
-                    toast(cx, failed.description(words::trouble(&error)));
+                    toast(cx, words::failed("没能新建歌单", &error));
                     cx.notify();
                 }
             });
@@ -397,8 +393,7 @@ impl Dialogs {
                     navigator::replace(Route::Playlist(id), Route::Home, cx);
                 }
                 Err(error) => {
-                    let failed = Toast::new("没能删除歌单").tone(ToastTone::Error);
-                    toast(cx, failed.description(words::trouble(&error)));
+                    toast(cx, words::failed("没能删除歌单", &error));
                 }
             });
         })

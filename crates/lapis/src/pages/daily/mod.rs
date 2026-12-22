@@ -22,8 +22,7 @@ use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
     IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageScroll, Skeleton, Toast,
-    ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, page_width,
-    toast,
+    TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, page_width, toast,
 };
 
 use self::date::Number;
@@ -223,8 +222,7 @@ impl DailyPage {
                     this.offer_undo(said, old, None, reason, cx);
                 }
                 Err(error) => {
-                    let failed = Toast::new("没能换一首").tone(ToastTone::Error);
-                    toast(cx, failed.description(words::trouble(&error)));
+                    toast(cx, words::failed("没能换一首", &error));
                 }
             });
         })
@@ -256,8 +254,7 @@ impl DailyPage {
                         });
                     }
                     Err(error) => {
-                        let failed = Toast::new("没能撤销").tone(ToastTone::Error);
-                        toast(cx, failed.description(words::trouble(&error)));
+                        toast(cx, words::failed("没能撤销", &error));
                     }
                 });
             })

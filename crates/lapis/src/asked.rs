@@ -276,6 +276,7 @@ mod window_tests {
     use std::cell::{Cell, RefCell};
 
     use gpui::{AppContext as _, TestAppContext};
+    use lapis_model::SongId;
 
     use super::*;
     use crate::made_up;
@@ -286,14 +287,14 @@ mod window_tests {
         let failure = Rc::new(Cell::new(None::<ErrorKind>));
         let answer = {
             let failure = failure.clone();
-            move |_: &Arc<dyn Backend>| -> Answer<u32> {
+            move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
                 let answer = failure
                     .get()
-                    .map_or(Ok(7), |kind| Err(Error::new(kind, "")));
+                    .map_or(Ok(vec![SongId(7)]), |kind| Err(Error::new(kind, "")));
                 Box::pin(std::future::ready(answer))
             }
         };
-        let key = || CacheKey::other("made up");
+        let key = CacheKey::liked_songs;
         let asked = cx.new(|cx| Asked::new(key, answer, cx));
         let stale = Rc::new(RefCell::new(Vec::new()));
         let heard = stale.clone();
@@ -309,15 +310,15 @@ mod window_tests {
             made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
             asked.read_with(cx, |asked, _| {
                 (
-                    asked.value().copied(),
+                    asked.value().map(Vec::len),
                     asked.load().error().map(|it| it.kind),
                 )
             })
         };
 
-        assert_eq!(again(None), (Some(7), None));
+        assert_eq!(again(None), (Some(1), None));
         let server = ErrorKind::Server;
-        assert_eq!(again(Some(server)), (Some(7), Some(server)));
+        assert_eq!(again(Some(server)), (Some(1), Some(server)));
         let gone = ErrorKind::NotFound;
         assert_eq!(again(Some(gone)), (None, Some(gone)));
         assert_eq!(*stale.borrow(), [server]);

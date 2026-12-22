@@ -2,7 +2,7 @@
 
 use gpui::{App, Context, IntoElement, Task, Window, div, prelude::*, px};
 use lapis_store::PastSearch;
-use lapis_ui::{ActiveTheme, Icon, IconName, Toast, ToastTone, Toggle, toast};
+use lapis_ui::{ActiveTheme, Icon, IconName, Toast, Toggle, toast};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, switch, value};
@@ -54,8 +54,7 @@ impl Content {
             let cleared = cleared.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = cleared {
-                    let failed = Toast::new("没能清空").description(words::trouble(&error));
-                    toast(cx, failed.tone(ToastTone::Error));
+                    toast(cx, words::failed("没能清空", &error));
                     return this.read(cx);
                 }
                 let this = cx.weak_entity();
@@ -76,8 +75,7 @@ impl Content {
             let restored = restored.await;
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = restored {
-                    let failed = Toast::new("没能撤销").description(words::trouble(&error));
-                    toast(cx, failed.tone(ToastTone::Error));
+                    toast(cx, words::failed("没能撤销", &error));
                 }
                 this.read(cx);
             });

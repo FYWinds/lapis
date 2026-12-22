@@ -11,7 +11,7 @@ use lapis_model::{
     Page, Person, Phase, PlaylistKind, PodcastId, PodcastSummary, UserId,
 };
 use lapis_store::{CacheKey, Collected as Piece, CollectedState, Update};
-use lapis_ui::{IconName, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Toast, toast};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::asked::or_kept;
@@ -325,8 +325,7 @@ impl<T: Collected> Switch for T {
     }
 
     fn refused(&self, on: bool, error: Error, _: &mut Collection, cx: &mut Context<Collection>) {
-        let failed = Toast::new(T::refused(on)).description(words::trouble(&error));
-        toast(cx, failed.tone(ToastTone::Error));
+        toast(cx, words::failed(T::refused(on), &error));
     }
 }
 

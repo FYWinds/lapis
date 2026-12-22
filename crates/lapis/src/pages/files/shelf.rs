@@ -14,7 +14,7 @@ use lapis_files::{
 };
 use lapis_model::{Block, ErrorKind, FileId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
-use lapis_ui::{IconName, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Toast, toast};
 
 use crate::now::quality_name;
 use crate::services::services;
@@ -395,9 +395,7 @@ impl Shelf {
                     ErrorKind::Duplicate => {
                         Toast::new(format!("「{name}」已经加过了")).icon(IconName::Folder)
                     }
-                    _ => Toast::new("没能添加这个文件夹")
-                        .description(words::trouble(&error))
-                        .tone(ToastTone::Error),
+                    _ => words::failed("没能添加这个文件夹", &error),
                 };
                 toast(cx, said);
             });
@@ -438,8 +436,7 @@ impl Shelf {
                         count - known
                     )),
                     Err(error) => {
-                        let failed = Toast::new("没能匹配").description(words::trouble(&error));
-                        return toast(cx, failed.tone(ToastTone::Error));
+                        return toast(cx, words::failed("没能匹配", &error));
                     }
                 };
                 toast(cx, said.icon(IconName::Check));

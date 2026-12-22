@@ -96,9 +96,7 @@ fn is_moving(state: &PlayState) -> bool {
 
 /// Roaming came to the last song there was, and to no other.
 fn no_next(error: &Error, again: fn(&Player)) -> Toast {
-    Toast::new("下一首没能加载出来")
-        .description(words::trouble(error))
-        .tone(ToastTone::Error)
+    words::failed("下一首没能加载出来", error)
         .action("重试", move |_, cx| again(services(cx).engine.player()))
 }
 
