@@ -10,7 +10,7 @@ use std::{
 
 use lapis_model::{Error, ErrorKind};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetDiskFreeSpaceExW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+    GetDiskFreeSpaceExW, GetVolumePathNameW, MOVEFILE_WRITE_THROUGH, MoveFileExW,
 };
 
 /// Milliseconds since the epoch.
@@ -72,6 +72,10 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 /// Moves a file within a disk. Fails with [`io::ErrorKind::AlreadyExists`] if
 /// there is something at the other end, which `fs::rename` would replace.
 pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if !is_same_disk(from, to) {
+        return Err(io::ErrorKind::CrossesDevices.into());
+    }
     let (from, to) = (wide(from)?, wide(to)?);
     // SAFETY: both end with a zero.
     let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
@@ -79,6 +83,36 @@ pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Tests have one disk. What is in a directory of this name counts as another.
+#[cfg(test)]
+pub(crate) const OTHER_DISK: &str = "other disk";
+
+/// Whether files can be moved from one place to another without copying them.
+pub(crate) fn is_same_disk(one: &Path, other: &Path) -> bool {
+    #[cfg(test)]
+    {
+        let is_other = |path: &Path| path.iter().any(|name| name == OTHER_DISK);
+        if is_other(one) != is_other(other) {
+            return false;
+        }
+    }
+    let disk = |path: &Path| disk_of(path).map(|disk| disk.to_lowercase()).ok();
+    disk(one) == disk(other)
+}
+
+/// Where the disk of a path begins, which can be in a directory of another one.
+fn disk_of(path: &Path) -> io::Result<String> {
+    let path = wide(path)?;
+    let mut root = vec![0; path.len().max(260)];
+    // SAFETY: the path ends with a zero, and the length is that of the buffer.
+    let found = unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let end = root.iter().position(|unit| *unit == 0);
+    Ok(String::from_utf16_lossy(&root[..end.unwrap_or(root.len())]))
 }
 
 /// Bytes on the disk of a directory: what is free for this user, and all.
@@ -265,6 +299,16 @@ mod tests {
         let first = next_id(&mut one);
         assert!(next_id(&mut one) > first && i64::try_from(first).is_ok());
         assert_ne!(next_id(&mut one), next_id(&mut other));
+    }
+
+    #[test]
+    fn a_move_to_another_disk_is_told_apart() {
+        const NOT_SAME_DEVICE: i32 = 17;
+        let error = io::Error::from_raw_os_error(NOT_SAME_DEVICE);
+        assert_eq!(error.kind(), io::ErrorKind::CrossesDevices);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(is_same_disk(dir.path(), &dir.path().join("not/there")));
+        assert!(!is_same_disk(dir.path(), Path::new(r"B:\a")));
     }
 
     #[test]

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     Added, DownloadSettings, DownloadsConfig, DownloadsState,
     job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState},
+    mover::{self, MoveState, Mover, SharedTally},
     transfer,
 };
 use crate::{
@@ -94,8 +95,8 @@ impl Entry {
 
 /// The files that are here.
 #[derive(Default)]
-struct Files {
-    list: Vec<Arc<Downloaded>>,
+pub(super) struct Files {
+    pub list: Vec<Arc<Downloaded>>,
     /// Made again when something changed: they are many, and jobs change often.
     shown: Option<Shelf>,
 }
@@ -109,7 +110,7 @@ pub(super) struct Shelf {
 }
 
 impl Files {
-    fn edit(&mut self) -> &mut Vec<Arc<Downloaded>> {
+    pub fn edit(&mut self) -> &mut Vec<Arc<Downloaded>> {
         self.shown = None;
         &mut self.list
     }
@@ -134,7 +135,8 @@ impl Files {
 #[derive(Default)]
 pub(super) struct Lists {
     pub entries: Vec<Entry>,
-    files: Files,
+    pub files: Files,
+    pub mover: Option<Mover>,
     /// Taken off the lists, to be put back.
     cancelled: HashMap<JobId, Row>,
     removed: HashMap<DownloadId, Arc<Downloaded>>,
@@ -174,6 +176,7 @@ pub(super) struct Hub {
     lists: RefCell<Lists>,
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
+    pub tally: SharedTally,
     executor: Weak<LocalExecutor<'static>>,
 }
 
@@ -212,6 +215,7 @@ impl worker::Hub for Hub {
     }
 
     async fn close(self: &Rc<Self>) {
+        self.end_move().await;
         let running: Vec<_> = {
             let lists = self.lists();
             let running = lists.entries.iter().filter(|entry| entry.running.is_some());
@@ -232,6 +236,7 @@ impl Hub {
         pace: Pace,
         shown: Arc<Shown<DownloadsState>>,
         progress: ProgressMap,
+        tally: SharedTally,
         executor: &Rc<LocalExecutor<'static>>,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -241,6 +246,7 @@ impl Hub {
             lists: RefCell::default(),
             shown,
             progress,
+            tally,
             executor: Rc::downgrade(executor),
         })
     }
@@ -266,7 +272,7 @@ impl Hub {
             })
             .collect();
         entries.sort_by_key(|entry| (entry.row.place, entry.id));
-        let files: Vec<_> = files
+        let mut files: Vec<_> = files
             .into_iter()
             .filter_map(|(_, record)| serde_json::from_str::<Downloaded>(&record).ok())
             .collect();
@@ -278,15 +284,17 @@ impl Hub {
             let there = |file: &Downloaded| {
                 fs::metadata(&file.path).is_ok_and(|meta| meta.len() == file.size)
             };
-            steps
-                .into_iter()
-                .map(|step| step.filter(there))
-                .collect::<Vec<_>>()
+            let done = steps.into_iter().map(|step| step.filter(there));
+            files.iter_mut().for_each(mover::recover);
+            (done.collect::<Vec<_>>(), files)
         });
-        let done = done.await;
+        let (done, files) = done.await;
+        let is_moving = files.iter().any(|file| file.moving.is_some());
 
         let mut lists = self.lists();
         lists.opened = Some(opened);
+        // It was not brought to an end.
+        lists.mover = is_moving.then(|| Mover::new(MoveState::Paused));
         let ids = entries.iter().map(|entry| entry.id.0);
         lists.last_id = ids
             .chain(files.iter().map(|file| file.id.0))
@@ -335,7 +343,7 @@ impl Hub {
         self.write_rows(JOBS, rows);
     }
 
-    fn save_files(&self, files: &[Arc<Downloaded>]) {
+    pub fn save_files(&self, files: &[Arc<Downloaded>]) {
         let rows = files
             .iter()
             .filter_map(|file| Some((file.id.0, record(file)?)));
@@ -395,11 +403,14 @@ impl Hub {
             })
         });
         let jobs = jobs.collect();
+        let moving = lists.mover.as_ref();
+        let moving = moving.map(|mover| mover.shown(&lists.files.list));
         self.shown.set(DownloadsState {
             loaded: true,
             opened: lists.opened.clone().unwrap_or(Opened::AsLeft),
             jobs,
             shelf: lists.files.shown(),
+            moving,
             stopped: lists.stopped.clone(),
             held: lists.held,
             folder: self.settings.borrow().folder.clone(),
@@ -527,7 +538,9 @@ impl Hub {
         }
         let file = Arc::new(file);
         self.save_files(std::slice::from_ref(&file));
+        let id = file.id;
         self.lists().files.edit().push(file);
+        self.take_along(id);
     }
 
     /// Ends the transfer of a download; what has come stays. False if it is
@@ -793,6 +806,9 @@ impl Hub {
         let limit = self.settings.borrow().at_once.clamp(1, 5);
         if old.folder != self.settings.borrow().folder {
             self.lists().stopped = None;
+            // They begin again in the new one, with what has come so far.
+            let running = self.which(None, |state| *state == JobState::Running);
+            self.stop_all(&running, &JobState::Waiting);
         }
         let too_many: Vec<_> = {
             let lists = self.lists();
@@ -810,13 +826,21 @@ impl Hub {
     pub async fn check_files(self: Rc<Self>) {
         let files = self.lists().files.list.clone();
         let there = unblock(move || {
-            let there = files.iter().map(|file| (file.id, file.path.is_file()));
+            let there = files.into_iter().map(|file| {
+                let is_there = file.path.is_file();
+                (file.id, (file.path.clone(), is_there))
+            });
             there.collect::<HashMap<_, _>>()
         });
         let there = there.await;
         let mut changed = false;
         for file in self.lists().files.edit() {
-            let missing = there.get(&file.id).is_some_and(|there| !there);
+            // It may have been moved meanwhile.
+            let there = there.get(&file.id).filter(|(path, _)| *path == file.path);
+            let Some((_, is_there)) = there else {
+                continue;
+            };
+            let missing = !is_there;
             if file.missing != missing {
                 Arc::make_mut(file).missing = missing;
                 changed = true;
@@ -832,6 +856,7 @@ impl Hub {
         ids: &[DownloadId],
         recycle: bool,
     ) -> Vec<(DownloadId, Error)> {
+        self.keep_from_moving(ids).await;
         let wanted: HashSet<_> = ids.iter().collect();
         let removed: Vec<_> = {
             let mut lists = self.lists();

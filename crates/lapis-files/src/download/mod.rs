@@ -2,6 +2,7 @@
 
 mod hub;
 mod job;
+mod mover;
 mod naming;
 #[cfg(test)]
 mod tests;
@@ -23,8 +24,12 @@ use lapis_store::{
 };
 
 pub use job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState};
+pub use mover::{MoveState, Moving};
 
-use self::hub::{Hub, ProgressMap, Shelf};
+use self::{
+    hub::{Hub, ProgressMap, Shelf},
+    mover::SharedTally,
+};
 use crate::{
     Failure, Progress, paths,
     signal::Shown,
@@ -101,6 +106,9 @@ pub struct DownloadsState {
     /// In the order they are loaded in.
     pub jobs: Arc<[Arc<Job>]>,
     shelf: Shelf,
+    /// Files that are taken along into another folder. Stays when all of that is
+    /// done, until [`Downloads::cancel_move`] or the next start.
+    pub moving: Option<Moving>,
     /// Why nothing goes on although there is something waiting. It is over when
     /// the user goes on with anything, or takes another folder; when it is the
     /// network, it also ends by itself.
@@ -120,6 +128,14 @@ impl DownloadsState {
     /// without the network. Can be asked for every row of a long list.
     pub fn file_of(&self, track: Track) -> Option<&Arc<Downloaded>> {
         self.shelf.files.get(*self.shelf.places.get(&track)?)
+    }
+
+    /// The files that are not in the folder of today, but in one that was used
+    /// before. They play from there all the same.
+    pub fn elsewhere(&self) -> Vec<DownloadId> {
+        let files = self.files().iter();
+        let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
+        elsewhere.map(|file| file.id).collect()
     }
 }
 
@@ -154,6 +170,7 @@ pub struct Space {
 pub struct Downloads {
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
+    tally: SharedTally,
     worker: Worker<Hub>,
 }
 
@@ -168,18 +185,20 @@ impl Downloads {
             opened: Opened::AsLeft,
             jobs: Arc::default(),
             shelf: Shelf::default(),
+            moving: None,
             stopped: None,
             held: false,
             folder: config.settings.folder.clone(),
         }));
-        let progress = ProgressMap::default();
+        let (progress, tally) = (ProgressMap::default(), SharedTally::default());
         let worker = Worker::start("lapis downloads", {
-            let (shown, progress) = (shown.clone(), progress.clone());
-            move |executor| Hub::new(config, pace, shown, progress, executor)
+            let (shown, progress, tally) = (shown.clone(), progress.clone(), tally.clone());
+            move |executor| Hub::new(config, pace, shown, progress, tally, executor)
         });
         Self {
             shown,
             progress,
+            tally,
             worker,
         }
     }
@@ -200,6 +219,9 @@ impl Downloads {
         progress.clone()
     }
 
+    /// With another folder, what is on its way ends up there, with what has come
+    /// so far. The files that are here stay where they are; see
+    /// [`Downloads::move_files`].
     pub fn set_settings(&self, settings: DownloadSettings) {
         self.worker.tell(move |hub| hub.set_settings(settings));
     }
@@ -271,8 +293,8 @@ impl Downloads {
     }
 
     /// Takes files off the list. With `recycle` they go into the recycle bin,
-    /// with the lyrics that came with them. Answers with the ones that could not go, which are
-    /// still on the list.
+    /// with the lyrics that came with them. Answers with the ones that could not
+    /// go, which are still on the list.
     pub fn remove(
         &self,
         files: Vec<DownloadId>,
@@ -288,6 +310,38 @@ impl Downloads {
     pub fn restore(&self, files: Vec<DownloadId>) -> Answer<Vec<(DownloadId, Error)>> {
         self.worker
             .ask_async(async move |hub| Ok(hub.restore(files).await))
+    }
+
+    /// Takes files along into the folder of the settings, with their lyrics and
+    /// with the directories they are in; names that are taken get a number. They
+    /// can be played at any time: what plays goes on, and to another disk they
+    /// are copied before the old ones go.
+    ///
+    /// One that cannot go stays where it was, and can be tried again. To take
+    /// everything back, set the old folder and move them once more. After a
+    /// restart in the middle it is paused.
+    pub fn move_files(&self, files: Vec<DownloadId>) {
+        self.worker.tell(move |hub| hub.move_files(files));
+    }
+
+    /// How far that has come at this moment, in bytes.
+    pub fn move_progress(&self) -> Progress {
+        mover::lock(&self.tally).progress()
+    }
+
+    pub fn pause_move(&self) {
+        self.worker.tell(|hub| hub.pause_move());
+    }
+
+    /// Also when it was stopped by a failure.
+    pub fn resume_move(&self) {
+        self.worker.tell(|hub| hub.go_on_moving());
+    }
+
+    /// What was moved stays there, and the rest where it is. Also for a move
+    /// that is done and needs not be shown any longer.
+    pub fn cancel_move(&self) {
+        self.worker.tell(|hub| hub.cancel_move());
     }
 
     /// Looks which files are still there. That also happens at the start.

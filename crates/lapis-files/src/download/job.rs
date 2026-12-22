@@ -3,6 +3,7 @@ use std::{io, path::Path, sync::Arc, time::Duration};
 use lapis_model::{Access, CloudFile, Episode, Error, ErrorKind, Quality, Song, Track};
 use serde::{Deserialize, Serialize};
 
+use super::mover::Step;
 use crate::{Failure, tags::Format};
 
 /// Something to download.
@@ -92,6 +93,8 @@ pub enum FailureKind {
     NoPermission,
     /// The folder is not there, like one on a disk that is not connected.
     NoFolder,
+    /// Another program has the file open and does not share it.
+    InUse,
     /// Something else is wrong with the disk.
     Disk,
 }
@@ -137,6 +140,8 @@ impl FailureKind {
         /// that have no kind of their own.
         const WRITE_PROTECT: i32 = 19;
         const HANDLE_DISK_FULL: i32 = 39;
+        const SHARING_VIOLATION: i32 = 32;
+        const LOCK_VIOLATION: i32 = 33;
         match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => FailureKind::DiskFull,
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
@@ -145,6 +150,7 @@ impl FailureKind {
             _ => match error.raw_os_error() {
                 Some(WRITE_PROTECT) => FailureKind::NoPermission,
                 Some(HANDLE_DISK_FULL) => FailureKind::DiskFull,
+                Some(SHARING_VIOLATION | LOCK_VIOLATION) => FailureKind::InUse,
                 _ => FailureKind::Disk,
             },
         }
@@ -181,6 +187,12 @@ pub struct Downloaded {
     /// The lyrics beside it were written with it.
     #[serde(default)]
     pub lyrics: bool,
+    /// The folder it was put into, which may be another one today.
+    #[serde(default)]
+    pub(super) root: Option<Arc<Path>>,
+    /// It is to go into the folder of today.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) moving: Option<Step>,
     /// Somebody took the file away.
     #[serde(skip)]
     pub missing: bool,
