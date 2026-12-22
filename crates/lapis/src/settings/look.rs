@@ -7,8 +7,8 @@ use lapis_ui::IconName;
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
+use crate::looks;
 use crate::route::Route;
-use crate::services::looks;
 use crate::{navigator, sidebar};
 
 pub struct Content;
@@ -21,7 +21,7 @@ impl Content {
 
 /// The colour scheme of an accent.
 fn scheme(accent: Accent) -> lapis_ui::ColorScheme {
-    looks(&Appearance {
+    looks::of(&Appearance {
         accent,
         ..Appearance::default()
     })

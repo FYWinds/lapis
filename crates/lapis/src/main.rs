@@ -24,6 +24,7 @@ mod library;
 mod listened;
 mod login;
 mod logs;
+mod looks;
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]
 mod made_up;
@@ -46,6 +47,7 @@ mod route;
 mod seams;
 mod search;
 mod services;
+mod session;
 mod settings;
 mod shell;
 mod side_panel;
@@ -130,7 +132,7 @@ fn main() {
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
     let settings = ground.preferences().get();
-    let looks = services::looks(&settings.appearance);
+    let looks = looks::of(&settings.appearance);
     let is_hidden = desktop::starts_hidden(&settings);
     lapis_ui::init(cx, looks);
     seams::init(&source, cx);

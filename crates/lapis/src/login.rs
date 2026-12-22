@@ -16,7 +16,7 @@ use lapis_ui::{
 pub use self::code::{CodeLogin, SignedIn, link};
 use crate::engine::Change;
 use crate::installed;
-use crate::services::change_account;
+use crate::session;
 
 static META: ComponentMeta = component_meta!("Login");
 
@@ -215,7 +215,7 @@ impl LoginLayer {
             .title("退出登录？")
             .description("下载的歌和设置留在这台电脑上，歌单和收藏下次登录还在。")
             .confirm_label("退出登录")
-            .on_confirm(|_, cx| change_account(Change::SignOut, cx))
+            .on_confirm(|_, cx| session::change(Change::SignOut, cx))
             .on_close(move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.leaving = false;

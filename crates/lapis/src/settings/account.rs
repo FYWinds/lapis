@@ -23,7 +23,8 @@ use super::{Shows, close, is_open};
 use crate::account::{avatar, membership};
 use crate::dialogs::{Question, ask};
 use crate::route::Route;
-use crate::services::{refresh_account, services};
+use crate::services::services;
+use crate::session;
 use crate::{days, login, navigator, words};
 
 /// How long a device takes to go.
@@ -96,7 +97,7 @@ impl Content {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (user, answer) = (self.user, refresh_account(cx));
+        let (user, answer) = (self.user, session::refresh(cx));
         self.is_refreshing = true;
         cx.notify();
         cx.spawn(async move |this, cx| {

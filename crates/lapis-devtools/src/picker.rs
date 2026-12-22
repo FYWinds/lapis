@@ -229,7 +229,7 @@ impl Picker {
             .find(|target| Some(target.endpoint.pid) == self.chosen)
             .map(|t| t.endpoint.clone())
         else {
-            self.status = Status::error("没有可以发送的 omp 会话");
+            self.status = Status::error("没有可以发送的编程助手会话");
             cx.notify();
             return;
         };
@@ -254,14 +254,17 @@ impl Picker {
                     Ok(delivered) => {
                         this.status = Status::ok(match delivered {
                             Delivered::Prompt => {
-                                format!("已发送 {} 条，omp 空闲，已开始处理", this.items.len())
+                                format!("已发送 {} 条，编程助手空闲，已开始处理", this.items.len())
                             }
                             Delivered::Steer => format!(
-                                "已发送 {} 条，会在 omp 下一次工具调用的间隙送达",
+                                "已发送 {} 条，会在编程助手下一次工具调用的间隙送达",
                                 this.items.len()
                             ),
                             Delivered::FollowUp => {
-                                format!("已发送 {} 条，排在 omp 这一轮结束之后", this.items.len())
+                                format!(
+                                    "已发送 {} 条，排在编程助手这一轮结束之后",
+                                    this.items.len()
+                                )
                             }
                         });
                         this.items.clear();
@@ -625,7 +628,7 @@ impl Render for Picker {
             }))
             .when(self.targets.is_empty(), |card| {
                 card.child(note(
-                    "没有找到 omp 会话。omp 要加载 lapis-dev-bridge 扩展，并且正在运行。".into(),
+                    "没有找到编程助手的会话。它要实现 docs/dev-bridge.md，并且正在运行。".into(),
                 ))
             });
 
@@ -651,7 +654,7 @@ impl Render for Picker {
                     ),
             )
             .child(note(
-                "中途插入：omp 在下一次工具调用的间隙读到。做完再发：等它这一轮全部结束。omp 空闲时两种都立刻开始。".into(),
+                "中途插入：编程助手在下一次工具调用的间隙读到。做完再发：等它这一轮全部结束。编程助手空闲时两种都立刻开始。".into(),
             ));
 
         let status = self.status.as_ref().map(|status| {

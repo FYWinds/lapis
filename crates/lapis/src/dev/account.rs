@@ -6,7 +6,7 @@ use lapis_fixtures::{Listing, Phone, Signer, ways_to_end};
 use lapis_model::Membership;
 
 use super::{Named, deeds, has_services, made_up};
-use crate::{engine::Change, services};
+use crate::engine::Change;
 
 pub fn offer(cx: &mut App) {
     lapis_devtools::offer(
@@ -38,7 +38,7 @@ pub fn offer(cx: &mut App) {
             |level, cx| {
                 made_up(cx).set_membership(level);
                 if let (true, Some(account)) = (has_services(cx), made_up(cx).me()) {
-                    services::change_account(Change::Refreshed(account), cx);
+                    crate::session::change(Change::Refreshed(account), cx);
                 }
             },
         ),
