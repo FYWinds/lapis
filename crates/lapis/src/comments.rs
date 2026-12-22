@@ -21,8 +21,7 @@ use lapis_model::{
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
-    LinkText, Message, Segmented, Skeleton, Spinner, Toast, ToastTone, clipboard, motion, tipped,
-    toast,
+    LinkText, Message, Segmented, Skeleton, Spinner, Toast, clipboard, motion, tipped, toast,
 };
 
 pub use pane::{CommentsPane, Surface};
@@ -242,7 +241,7 @@ impl Comments {
                             items.extend(new.filter(|comment| !there.contains(&comment.id)));
                         }
                     }
-                    Err(error) => complain("没能加载更多评论", &error, cx),
+                    Err(error) => toast(cx, words::failed("没能加载更多评论", &error)),
                 }
                 cx.notify();
             });
@@ -311,7 +310,7 @@ impl Comments {
                         }
                     }
                     // What was written stays in the field.
-                    Err(error) => complain("没能发出去", &error, cx),
+                    Err(error) => toast(cx, words::failed("没能发出去", &error)),
                 }
                 cx.notify();
             });
@@ -341,7 +340,7 @@ impl Comments {
                         }
                         toast(cx, Toast::new("评论已删除").icon(IconName::Trash));
                     }
-                    Err(error) => complain("没能删除评论", &error, cx),
+                    Err(error) => toast(cx, words::failed("没能删除评论", &error)),
                 }
                 cx.notify();
             });
@@ -895,13 +894,8 @@ impl Switch for LikedComment {
         } else {
             "没能取消点赞"
         };
-        complain(title, &error, cx);
+        toast(cx, words::failed(title, &error));
     }
-}
-
-fn complain(title: &'static str, error: &lapis_model::Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
 }
 
 impl Render for Comments {

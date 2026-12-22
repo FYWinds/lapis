@@ -292,7 +292,7 @@ impl Downloads {
     }
 
     pub fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(Origin::Downloads, cx) == Some(true)
+        services(cx).playback.read(cx).plays_from(Origin::Downloads) == Some(true)
     }
 
     /// The largest first, to see what one could do without.

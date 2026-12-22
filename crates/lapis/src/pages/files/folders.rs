@@ -21,6 +21,7 @@ use super::shelf::{Shelf, shelf};
 use super::{choose_paths, name_of, shown, tile};
 use crate::outside::{Wanted, open_folder};
 use crate::route::Route;
+use crate::services::services;
 use crate::{artwork, navigator};
 
 /// The pictures of a few albums that are in each folder.
@@ -196,7 +197,7 @@ fn card(
         tile(icon, px(SIDE), cx).into_any_element()
     };
     let list = groups::part_source(LocalPart::Folder(id), &title);
-    let playing = groups::playing(list.origin, cx);
+    let playing = services(cx).playback.read(cx).plays_from(list.origin);
     let context = ("folder-context", id.0);
     let theme = cx.theme();
     let (rest, lit) = (theme.ink(0.04), theme.ink(0.07));

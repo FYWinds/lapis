@@ -1,6 +1,7 @@
 //! How lapis starts and closes, when it says something, and how it gets to the
 //! network.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -13,7 +14,7 @@ use lapis_store::settings::{CloseButton, Proxy, ProxyMode, ProxyProtocol, Secret
 use lapis_ui::{ActiveTheme, Icon, IconName, InputState, Segmented, TextField};
 
 use super::item::{Group, Item, Setting, setting};
-use super::parts::{self, busy, button, segments, switch};
+use super::parts::{self, busy, button};
 use super::{Shows, reset_all, reveal};
 use crate::desktop::autostart::{self, Autostart};
 use crate::engine::is_proxy;
@@ -376,13 +377,13 @@ fn form(this: &Entity<Content>, cx: &App) -> impl IntoElement + use<> {
 }
 
 /// What is in the form.
-fn details() -> [Setting; 5] {
+fn details() -> [Rc<dyn Setting>; 5] {
     [
-        setting!(proxy.protocol),
-        setting!(proxy.host),
-        setting!(proxy.port),
-        setting!(proxy.user),
-        setting!(proxy.password),
+        Rc::new(setting!(proxy.protocol)),
+        Rc::new(setting!(proxy.host)),
+        Rc::new(setting!(proxy.port)),
+        Rc::new(setting!(proxy.user)),
+        Rc::new(setting!(proxy.password)),
     ]
 }
 
@@ -405,67 +406,52 @@ impl Content {
                 })
         })
         .words("网络 HTTP SOCKS5 proxy")
-        .of([setting!(proxy.mode)]);
+        .of(setting!(proxy.mode));
         let group = Group::titled("网络").item(modes);
         if !is_open {
             return group;
         }
-        let details = Item::block("proxy-form", "代理地址", move |_, cx| form(&this, cx))
-            .words("端口 HTTP SOCKS5")
-            .of(details());
-        group.item(details)
+        let mut item = Item::block("proxy-form", "代理地址", move |_, cx| form(&this, cx))
+            .words("端口 HTTP SOCKS5");
+        item.settings.extend(details());
+        group.item(item)
     }
 }
 
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).system.clone();
-        let autostart = Item::row("autostart", "开机时启动", move |_, _| {
-            switch("autostart", now.autostart, |settings, on| {
-                settings.system.autostart = on;
+        let autostart = Item::switch("autostart", "开机时启动", setting!(system.autostart))
+            .hint(if autostart::is_turned_off(cx) {
+                "在任务管理器里被关掉了，在这里打开就恢复"
+            } else {
+                ""
             })
-        })
-        .hint(if autostart::is_turned_off(cx) {
-            "在任务管理器里被关掉了，在这里打开就恢复"
-        } else {
-            ""
-        })
-        .words("自启动 开机启动")
-        .of([setting!(system.autostart)]);
-        let hidden = Item::row("start-hidden", "启动后先待在托盘", move |_, _| {
-            switch("start-hidden", now.start_hidden, |settings, on| {
-                settings.system.start_hidden = on;
-            })
-        })
+            .words("自启动 开机启动");
+        let hidden = Item::switch(
+            "start-hidden",
+            "启动后先待在托盘",
+            setting!(system.start_hidden),
+        )
         .words("开机 最小化 后台")
-        .dim(!now.autostart)
-        .of([setting!(system.start_hidden)]);
-        let close_button = Item::row("close-button", "点关闭按钮时", move |_, _| {
-            segments(
-                "close-button",
-                &[(CloseButton::Hide, "缩到托盘"), (CloseButton::Quit, "退出")],
-                now.close_button,
-                |settings, button| settings.system.close_button = button,
-            )
-        })
-        .words("最小化 后台")
-        .of([setting!(system.close_button)]);
+        .dim(!now.autostart);
+        let close_button = Item::segments(
+            "close-button",
+            "点关闭按钮时",
+            setting!(system.close_button),
+            &[(CloseButton::Hide, "缩到托盘"), (CloseButton::Quit, "退出")],
+        )
+        .words("最小化 后台");
 
-        let songs = Item::row("notify-song", "换歌时", move |_, _| {
-            switch("notify-song", now.notify_song, |settings, on| {
-                settings.system.notify_song = on;
-            })
-        })
-        .hint("窗口在前面时不弹")
-        .words("通知 弹窗 提醒")
-        .of([setting!(system.notify_song)]);
-        let downloads = Item::row("notify-download", "下载完成时", move |_, _| {
-            switch("notify-download", now.notify_download, |settings, on| {
-                settings.system.notify_download = on;
-            })
-        })
-        .words("通知 提醒")
-        .of([setting!(system.notify_download)]);
+        let songs = Item::switch("notify-song", "换歌时", setting!(system.notify_song))
+            .hint("窗口在前面时不弹")
+            .words("通知 弹窗 提醒");
+        let downloads = Item::switch(
+            "notify-download",
+            "下载完成时",
+            setting!(system.notify_download),
+        )
+        .words("通知 提醒");
 
         let onboarding = Item::row("onboarding", "重新走一遍首次启动", |_, _| {
             button("onboarding", "开始", |_, cx| onboarding::open_again(cx))

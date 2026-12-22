@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Task};
-use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PlayState, PodcastId, Track};
+use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
 
@@ -488,16 +488,6 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
         duration,
         finished: current.at + EpisodeProgress::REST > duration,
         at: now(),
-    })
-}
-
-/// Whether it is on its way through this episode.
-pub fn is_playing(id: EpisodeId, cx: &App) -> Option<bool> {
-    let playback = services(cx).playback.read(cx);
-    let is_it = playback.track() == Some(Track::Episode(id));
-    is_it.then(|| {
-        let state = &playback.snapshot().state;
-        matches!(state, PlayState::Playing | PlayState::Loading)
     })
 }
 

@@ -13,7 +13,7 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::{CacheKey, Pin};
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Menu, MenuItem, toast};
 
 use crate::account::{Act, needs_account};
 use crate::route::Route;
@@ -128,9 +128,8 @@ impl Kind {
 
     /// Whether what plays is from it, and `true` while that is not paused.
     pub fn playing(self, cx: &App) -> Option<bool> {
-        let playback = services(cx).playback.read(cx);
-        (self.origin() != Origin::Other && playback.is_from(self.origin()))
-            .then(|| playback.is_playing())
+        let origin = Some(self.origin()).filter(|origin| *origin != Origin::Other)?;
+        services(cx).playback.read(cx).plays_from(origin)
     }
 }
 
@@ -222,8 +221,7 @@ fn with_contents(
         cx.update(|cx| match contents {
             Ok(contents) => then(contents, cx),
             Err(error) => {
-                let failed = Toast::new(failure).description(words::trouble(&error));
-                toast(cx, failed.tone(ToastTone::Error));
+                toast(cx, words::failed(failure, &error));
             }
         });
     })
@@ -327,8 +325,7 @@ pub fn download(thing: &Thing, cx: &mut App) {
                 cx.update(|cx| match songs {
                     Ok(songs) => download_songs(songs, cx),
                     Err(error) => {
-                        let failed = Toast::new(failure).description(words::trouble(&error));
-                        toast(cx, failed.tone(ToastTone::Error));
+                        toast(cx, words::failed(failure, &error));
                     }
                 });
             })

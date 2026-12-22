@@ -23,18 +23,15 @@ use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_model::Error;
-use lapis_ui::{
-    ActiveTheme, Icon, IconName, ListHeader, MenuTrigger, Toast, ToastTone, motion, toast,
-};
+use lapis_ui::{ActiveTheme, Icon, IconName, ListHeader, MenuTrigger, motion};
 
 pub use self::cloud::CloudPage;
 pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
+use crate::navigator;
 use crate::outside::{self, Wanted};
 use crate::route::Route;
-use crate::{navigator, words};
 
 /// How long what is in a tab takes to come up, and from how far below.
 const COME: Duration = Duration::from_millis(360);
@@ -88,11 +85,6 @@ fn choose_paths(
 
 fn go_to_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
-}
-
-fn complain(title: impl Into<SharedString>, error: &Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
 }
 
 /// What came up in place of something else a moment ago, still on its way.

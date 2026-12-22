@@ -22,8 +22,7 @@ use lapis_store::Pin;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
     IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageScroll, Skeleton, Toast,
-    ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, page_width,
-    toast,
+    TrackColumn, TrackRow, TrackTable, component_meta, format, metrics, page_width, toast,
 };
 
 use self::date::Number;
@@ -223,8 +222,7 @@ impl DailyPage {
                     this.offer_undo(said, old, None, reason, cx);
                 }
                 Err(error) => {
-                    let failed = Toast::new("没能换一首").tone(ToastTone::Error);
-                    toast(cx, failed.description(words::trouble(&error)));
+                    toast(cx, words::failed("没能换一首", &error));
                 }
             });
         })
@@ -256,8 +254,7 @@ impl DailyPage {
                         });
                     }
                     Err(error) => {
-                        let failed = Toast::new("没能撤销").tone(ToastTone::Error);
-                        toast(cx, failed.description(words::trouble(&error)));
+                        toast(cx, words::failed("没能撤销", &error));
                     }
                 });
             })
@@ -280,7 +277,11 @@ impl DailyPage {
         if let Some(list) = self.listing.songs() {
             list.update(cx, |list, cx| list.exchange(old, Self::entry(&new), cx));
         }
-        let is_from_here = services(cx).playback.read(cx).is_from(Origin::Daily);
+        let is_from_here = services(cx)
+            .playback
+            .read(cx)
+            .plays_from(Origin::Daily)
+            .is_some();
         if is_from_here {
             let player = services(cx).engine.player();
             player.replace(old, Candidate::from(&new.song));
