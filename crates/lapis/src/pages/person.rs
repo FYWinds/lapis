@@ -236,7 +236,7 @@ impl PersonPage {
                 ..Entry::from(Arc::new(ranked.song.clone()))
             })
             .collect();
-        let songs = songs.iter().map(|ranked| ranked.song.clone()).collect();
+        let songs: Vec<_> = songs.iter().map(|ranked| ranked.song.clone()).collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
         let mut spec = ListSpec::new(Source {
@@ -723,8 +723,7 @@ impl Render for PersonPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("person", self.id.0), &self.scroll);
         if self.is_mine && !is_signed_in_as(self.id, cx) {
-            let nobody = Error::new(ErrorKind::SignedOut, "nobody is signed in");
-            let page = frame.child(super::failure(&nobody, |_, _| {}));
+            let page = frame.child(common::signed_out(common::SYNCED));
             return ComponentUse::new(&META).tag(page);
         }
         let state = self.profile.read(cx).load();

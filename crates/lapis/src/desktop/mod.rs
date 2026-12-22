@@ -364,10 +364,11 @@ pub fn tell_player(cx: &mut App) {
             let active = window.update(cx, |_, window, _| window.is_window_active());
             active.unwrap_or(false)
         };
-        let is_focused = is_active(main) || mini.is_some_and(&mut is_active);
-        let is_alone = mini.is_some() && !handle.is_shown();
-        let player = services(cx).engine.player();
-        player.set_window(is_focused, is_alone);
+        let state = lapis_player::Window {
+            focused: is_active(main) || mini.is_some_and(&mut is_active),
+            mini: mini.is_some() && !handle.is_shown(),
+        };
+        services(cx).engine.player().set_window(state);
     });
 }
 
@@ -465,10 +466,6 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
     let title = now.now.as_ref().map(Track::line);
     let turned = before.now != now.now;
     if turned {
-        if let Some(lapis_model::Track::Episode(episode)) = now.now.as_ref().map(|now| now.track) {
-            let thumbs = services(cx).thumbs.clone();
-            thumbs.update(cx, |thumbs, cx| thumbs.want(episode, cx));
-        }
         let title = title.clone().unwrap_or_else(|| "lapis".to_owned());
         let icon = tray_icon();
         let main = cx.global::<Desktop>().main;

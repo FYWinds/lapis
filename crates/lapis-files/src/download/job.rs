@@ -4,7 +4,7 @@ use lapis_model::{Access, CloudFile, Episode, Error, ErrorKind, Quality, Song, T
 use serde::{Deserialize, Serialize};
 
 use super::mover::Step;
-use crate::{Failure, tags::Format};
+use crate::{Failure, TransferState, tags::Format, transfers::Reason};
 
 /// Something to download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,15 +65,7 @@ pub struct Job {
     pub state: JobState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum JobState {
-    /// For others that come first, or for what holds up all of them.
-    Waiting,
-    Running,
-    /// By the user, or because the program was closed.
-    Paused,
-    Failed(Failure),
-}
+pub type JobState = TransferState<FailureKind>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FailureKind {
@@ -104,13 +96,28 @@ impl FailureKind {
     pub fn can_retry(self) -> bool {
         self != Self::NotOffered
     }
+}
 
-    /// Whether every other download would fail the same way.
-    pub(super) fn stops_all(self) -> bool {
+impl Reason for FailureKind {
+    const NETWORK: Self = Self::Network;
+
+    fn can_retry(self) -> bool {
+        self.can_retry()
+    }
+
+    fn stops_all(self) -> bool {
         matches!(
             self,
             Self::SignedOut | Self::Limit | Self::DiskFull | Self::NoPermission | Self::NoFolder
         )
+    }
+
+    fn keeps_waiting(self) -> bool {
+        self == Self::SignedOut
+    }
+
+    fn passes(self) -> bool {
+        self == Self::Network
     }
 }
 

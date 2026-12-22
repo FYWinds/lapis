@@ -113,8 +113,7 @@ mod tests {
     use lapis_model::{ErrorKind, Result};
 
     use super::*;
-    use crate::fixtures::Scene;
-    use crate::testing::World;
+    use crate::made_up;
 
     /// What the service was told, and the way to answer that.
     type Heard = Rc<RefCell<Vec<(bool, Sender<Result<()>>)>>>;
@@ -155,17 +154,19 @@ mod tests {
     }
 
     struct Room {
-        world: World,
+        cx: TestAppContext,
+        _world: made_up::World,
         lamp: Entity<Lamp>,
         heard: Heard,
     }
 
     impl Room {
-        fn new(cx: &TestAppContext) -> Self {
-            let mut world = World::new(Scene::Usual, cx);
-            let lamp = world.cx.new(|_| Lamp::default());
+        fn new(cx: &mut TestAppContext) -> Self {
+            let world = made_up::start(cx);
+            let lamp = cx.new(|_| Lamp::default());
             Self {
-                world,
+                cx: cx.clone(),
+                _world: world,
                 lamp,
                 heard: Heard::default(),
             }
@@ -174,7 +175,7 @@ mod tests {
         fn press(&mut self, on: bool) {
             let button = Button(self.heard.clone());
             self.lamp
-                .update(&mut self.world.cx, |lamp, cx| set(button, on, lamp, cx));
+                .update(&mut self.cx, |lamp, cx| set(button, on, lamp, cx));
         }
 
         /// Answers the only open question, which has to be about `on`.
@@ -186,12 +187,12 @@ mod tests {
             };
             assert_eq!(*told, on);
             sender.try_send(answer).expect("somebody waits");
-            self.world.cx.run_until_parked();
+            self.cx.run_until_parked();
         }
 
         fn looks(&self) -> (bool, Vec<bool>) {
             let look = |lamp: &Lamp, _: &App| (lamp.is_on, lamp.refused.clone());
-            self.lamp.read_with(&self.world.cx, look)
+            self.lamp.read_with(&self.cx, look)
         }
     }
 

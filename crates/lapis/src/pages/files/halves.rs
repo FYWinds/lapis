@@ -236,7 +236,7 @@ mod tests {
 
     #[gpui::test]
     fn words_go_along_on_the_page_one_came_back_to(cx: &mut TestAppContext) {
-        let _dir = made_up::start(cx);
+        let _world = made_up::start(cx);
         let cx = cx.add_empty_window();
         let navigator = cx.update(|window, cx| navigator::install(Route::Local, window, cx));
         let first = cx.update(|_, cx| shown(cx));

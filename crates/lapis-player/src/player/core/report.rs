@@ -2,27 +2,27 @@
 
 use std::{mem, time::Instant};
 
-use lapis_model::PlayEvent;
+use lapis_model::{PlayEvent, PlayMode};
 
 use super::*;
+use crate::Window;
 
-/// The window of the program, as far as reports mention it.
-pub(super) struct Window {
-    focused: bool,
-    mini: bool,
-}
-
-impl Default for Window {
-    fn default() -> Self {
-        Self {
-            focused: true,
-            mini: false,
-        }
-    }
+/// Knows what is heard and for how long.
+pub(in crate::player) struct Reporter {
+    pub window: Window,
+    clock: Arc<dyn Clock>,
+    hearing: Option<Hearing>,
+    /// Not told yet.
+    heard: Vec<Heard>,
+    /// This playlist was started, and nothing of it was heard yet.
+    uncounted: Option<PlaylistId>,
+    reports: Sender<PlayReport>,
+    /// The other end, to take back what is still there.
+    unreported: Receiver<PlayReport>,
 }
 
 /// The current track, once there was sound.
-pub(super) struct Hearing {
+struct Hearing {
     /// Whom the statistics take it for, and how long it is.
     track: Track,
     duration: Duration,
@@ -34,23 +34,214 @@ pub(super) struct Hearing {
     untold: Duration,
     /// Since when there is sound without a break.
     since: Option<Instant>,
-    /// The quality was changed since, but to the same file. That is reported
-    /// like any other change, once there is sound.
-    pub changed: bool,
+    /// It has to be reported again, once there is sound.
+    outdated: bool,
+}
+
+impl Hearing {
+    /// Brings the times up to now.
+    fn count(&mut self, now: Instant) {
+        if let Some(since) = &mut self.since {
+            let more = now.duration_since(*since);
+            self.listened += more;
+            self.untold += more;
+            *since = now;
+        }
+    }
+}
+
+impl Reporter {
+    pub fn new(
+        clock: Arc<dyn Clock>,
+        reports: Sender<PlayReport>,
+        unreported: Receiver<PlayReport>,
+    ) -> Self {
+        Self {
+            window: Window::default(),
+            clock,
+            hearing: None,
+            heard: Vec::new(),
+            uncounted: None,
+            reports,
+            unreported,
+        }
+    }
+
+    /// To be called after every change, with whether there is sound now.
+    pub fn follow(&mut self, sounds: bool, mode: PlayMode) {
+        let now = self.clock.now();
+        if let Some(hearing) = &mut self.hearing {
+            hearing.count(now);
+            hearing.since = sounds.then_some(now);
+            // The mode a track ends in is the one from before the change that
+            // ends it.
+            if let Some(report) = &mut hearing.report {
+                report.mode = mode;
+            }
+        }
+    }
+
+    /// The current track can be heard from now on, maybe in another quality
+    /// than before. Tells which playlist is to be counted as played.
+    pub fn started(
+        &mut self,
+        track: Track,
+        duration: Duration,
+        report: Option<PlayReport>,
+    ) -> Option<PlaylistId> {
+        let mut before = self.hearing.take();
+        if let Some(before) = &mut before {
+            before.count(self.clock.now());
+        }
+        let origin = report.as_ref().map(|report| report.origin);
+        if let Some(report) = &report {
+            self.send(report.clone());
+        }
+        self.hearing = Some(Hearing {
+            track,
+            duration,
+            report,
+            listened: Duration::ZERO,
+            untold: before.as_ref().map_or(Duration::ZERO, |it| it.untold),
+            since: before.and_then(|before| before.since),
+            outdated: false,
+        });
+        self.uncounted
+            .take_if(|playlist| origin == Some(Origin::Playlist(*playlist)))
+    }
+
+    /// The current track is not heard any longer. Does nothing if it never was,
+    /// or if that is known.
+    pub fn ended(&mut self, why: PlayEnd) {
+        self.tell_heard();
+        if let Some(Hearing {
+            report: Some(report),
+            listened,
+            ..
+        }) = self.hearing.take()
+        {
+            self.send(PlayReport {
+                event: PlayEvent::Ended { why, listened },
+                focused: self.window.focused,
+                mini: self.window.mini,
+                ..report
+            });
+        }
+    }
+
+    /// A list from there was started, by a choice of one of its tracks or as a
+    /// whole.
+    pub fn list_started(&mut self, origin: Origin, by_track: bool) {
+        let is_same = self.plays_from(origin);
+        self.ended(if is_same {
+            PlayEnd::Skipped
+        } else {
+            PlayEnd::Replaced
+        });
+        self.uncounted = match origin {
+            // Another track of the playlist that plays is no new start of it.
+            Origin::Playlist(id) if !(is_same && by_track) => Some(id),
+            _ => None,
+        };
+    }
+
+    /// Whether what is heard comes from there. Not for places where one list
+    /// looks like another.
+    fn plays_from(&self, origin: Origin) -> bool {
+        let is_place = match origin {
+            Origin::Playlist(_)
+            | Origin::Album(_)
+            | Origin::Artist(_)
+            | Origin::Podcast(_)
+            | Origin::Ranking(..)
+            | Origin::Daily
+            | Origin::Roam
+            | Origin::Recent
+            | Origin::Cloud => true,
+            Origin::Search | Origin::Local | Origin::Other => false,
+        };
+        let hearing = self.hearing.as_ref();
+        let report = hearing.and_then(|hearing| hearing.report.as_ref());
+        is_place && report.is_some_and(|report| report.origin == origin)
+    }
+
+    /// How long the current track was heard since it was reported.
+    pub fn listened(&self) -> Duration {
+        self.hearing.as_ref().map_or(Duration::ZERO, |hearing| {
+            let since = hearing.since;
+            let more = since.map(|since| self.clock.now().duration_since(since));
+            hearing.listened + more.unwrap_or_default()
+        })
+    }
+
+    /// What the service was told of the current track is no longer right.
+    pub fn outdate(&mut self) {
+        if let Some(hearing) = &mut self.hearing {
+            hearing.outdated = true;
+        }
+    }
+
+    pub fn is_outdated(&self) -> bool {
+        self.hearing.as_ref().is_some_and(|it| it.outdated)
+    }
+
+    /// What was played belongs to an account that is no longer there. The
+    /// service would take it for the next one's.
+    pub fn forget_account(&mut self) {
+        self.tell_heard();
+        if let Some(hearing) = &mut self.hearing {
+            hearing.report = None;
+        }
+        self.uncounted = None;
+        while self.unreported.try_recv().is_ok() {}
+    }
+
+    /// The current track is not heard any longer, which the service is not
+    /// told.
+    pub fn stop(&mut self) {
+        self.tell_heard();
+        self.hearing = None;
+    }
+
+    /// Takes no more reports than there are.
+    pub fn close(&mut self) {
+        self.stop();
+        self.reports.close();
+    }
+
+    /// Tells the statistics what was heard of the current track so far.
+    fn tell_heard(&mut self) {
+        let now = self.clock.now();
+        let Some(hearing) = &mut self.hearing else {
+            return;
+        };
+        hearing.count(now);
+        if !hearing.untold.is_zero() {
+            self.heard.push(Heard {
+                track: hearing.track,
+                listened: mem::take(&mut hearing.untold),
+                duration: hearing.duration,
+            });
+        }
+    }
+
+    pub fn take_heard(&mut self) -> Vec<Heard> {
+        mem::take(&mut self.heard)
+    }
+
+    fn send(&self, report: PlayReport) {
+        // Fails only when the player is about to be gone.
+        let _ = self.reports.try_send(report);
+    }
 }
 
 impl Core {
-    pub fn set_window(&mut self, focused: bool, mini: bool) {
-        self.window = Window { focused, mini };
-    }
-
     /// The current track can be heard from now on.
     pub(super) fn hear(&mut self) {
-        self.count();
-        let (Some(entry), Some(load)) = (self.queue.current(), &self.load) else {
+        let (Some(entry), Some(load)) = (self.queue.current(), self.load()) else {
             return;
         };
-        let Some(sound) = &load.sound else {
+        let Some(sound) = load.sound() else {
             return;
         };
         let (track, from_file, is_known) = match &sound.kind {
@@ -75,147 +266,12 @@ impl Core {
             duration,
             trial: sound.stream.trial,
             from_file,
-            focused: self.window.focused,
-            mini: self.window.mini,
+            focused: self.reporter.window.focused,
+            mini: self.reporter.window.mini,
         });
-        if let Some(report) = &report {
-            self.report(report.clone());
-            if let Some(playlist) = self.uncounted
-                && report.origin == Origin::Playlist(playlist)
-            {
-                self.uncounted = None;
-                self.count_play(playlist);
-            }
+        if let Some(playlist) = self.reporter.started(track, duration, report) {
+            self.count_play(playlist);
         }
-        // In another quality it is the same track as before.
-        let before = self.hearing.take();
-        self.hearing = Some(Hearing {
-            track,
-            duration,
-            report,
-            listened: Duration::ZERO,
-            untold: before.map_or(Duration::ZERO, |before| before.untold),
-            since: None,
-            changed: false,
-        });
-        self.count();
-    }
-
-    /// Reports the current track once more if that is due.
-    pub(super) fn hear_change(&mut self) {
-        if self.hearing.as_ref().is_some_and(|hearing| hearing.changed) {
-            self.hear();
-        }
-    }
-
-    /// What was played belongs to an account that is no longer there. The
-    /// service would take it for the next one's.
-    pub(super) fn drop_reports(&mut self) {
-        self.tell_heard();
-        if let Some(hearing) = &mut self.hearing {
-            hearing.report = None;
-        }
-        self.uncounted = None;
-        while self.unreported.try_recv().is_ok() {}
-    }
-
-    /// Tells the statistics what was heard of the current track so far.
-    pub(super) fn tell_heard(&mut self) {
-        self.count();
-        if let Some(hearing) = &mut self.hearing
-            && !hearing.untold.is_zero()
-        {
-            self.heard.push(Heard {
-                track: hearing.track,
-                listened: mem::take(&mut hearing.untold),
-                duration: hearing.duration,
-            });
-        }
-    }
-
-    pub fn take_heard(&mut self) -> Vec<Heard> {
-        mem::take(&mut self.heard)
-    }
-
-    /// Counts the time with sound. To be called after every change.
-    pub(super) fn count(&mut self) {
-        let now = self.clock.now();
-        let sounds = self.engine_state == State::Playing && !self.paused;
-        if let Some(hearing) = &mut self.hearing {
-            if let Some(since) = hearing.since {
-                let more = now.duration_since(since);
-                hearing.listened += more;
-                hearing.untold += more;
-            }
-            hearing.since = sounds.then_some(now);
-        }
-    }
-
-    /// The mode a track ends in is the one from before the change that ends it.
-    pub(super) fn note_mode(&mut self) {
-        let hearing = self.hearing.as_mut();
-        if let Some(report) = hearing.and_then(|hearing| hearing.report.as_mut()) {
-            report.mode = self.queue.mode();
-        }
-    }
-
-    /// How long the current track was heard since it was reported.
-    pub(super) fn listened(&mut self) -> Duration {
-        self.count();
-        let hearing = self.hearing.as_ref();
-        hearing.map_or(Duration::ZERO, |hearing| hearing.listened)
-    }
-
-    /// The current track is not heard any longer. Does nothing if it never was,
-    /// or if that is known.
-    pub(super) fn end(&mut self, why: PlayEnd) {
-        self.tell_heard();
-        let Some(hearing) = self.hearing.take() else {
-            return;
-        };
-        let listened = hearing.listened;
-        if let Some(report) = hearing.report {
-            self.report(PlayReport {
-                event: PlayEvent::Ended { why, listened },
-                focused: self.window.focused,
-                mini: self.window.mini,
-                ..report
-            });
-        }
-    }
-
-    /// Whether what is heard comes from there. Not for places where one list
-    /// looks like another.
-    pub(super) fn plays_from(&self, origin: Origin) -> bool {
-        let is_place = match origin {
-            Origin::Playlist(_)
-            | Origin::Album(_)
-            | Origin::Artist(_)
-            | Origin::Podcast(_)
-            | Origin::Ranking(..)
-            | Origin::Daily
-            | Origin::Roam
-            | Origin::Recent
-            | Origin::Cloud => true,
-            Origin::Search | Origin::Local | Origin::Other => false,
-        };
-        let hearing = self.hearing.as_ref();
-        let report = hearing.and_then(|hearing| hearing.report.as_ref());
-        is_place && report.is_some_and(|report| report.origin == origin)
-    }
-
-    /// A list from there was started.
-    pub(super) fn end_for(&mut self, origin: Origin) {
-        self.end(if self.plays_from(origin) {
-            PlayEnd::Skipped
-        } else {
-            PlayEnd::Replaced
-        });
-    }
-
-    fn report(&self, report: PlayReport) {
-        // Fails only when the player is about to be gone.
-        let _ = self.reports.try_send(report);
     }
 
     fn count_play(&self, playlist: PlaylistId) {

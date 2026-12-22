@@ -26,7 +26,9 @@ impl Travel {
         }
     }
 
-    pub fn go(&mut self, to: f32) {
+    /// Sets out for being there, or for being gone.
+    pub fn go(&mut self, there: bool) {
+        let to = f32::from(there);
         if self.to != to {
             *self = Self {
                 from: self.value(),
@@ -37,8 +39,9 @@ impl Travel {
         }
     }
 
-    pub fn target(&self) -> f32 {
-        self.to
+    /// Whether it is there, or on its way.
+    pub fn comes(&self) -> bool {
+        self.to == 1.
     }
 
     fn part(&self) -> f32 {

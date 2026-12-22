@@ -363,15 +363,11 @@ impl Core {
         let unread = self.load_folders(folders);
         for (id, record) in files {
             self.last_id = self.last_id.max(id);
-            let id = FileId(id);
-            let row = match serde_json::from_str::<Row>(&record) {
-                Ok(row) if unread.contains(&row.folder) => continue,
-                Ok(row) => row,
-                Err(error) => {
-                    log::warn!("a song is not understood and left as it is: {error}");
-                    continue;
-                }
+            let row = records::parse::<Row>(id, &record);
+            let Some(row) = row.filter(|row| !unread.contains(&row.folder)) else {
+                continue;
             };
+            let id = FileId(id);
             // What the user put away and is gone will not come back.
             let is_over = !self.folders.contains_key(&row.folder) || row.hidden && row.missing;
             // It was read anew while the first record was not understood.
@@ -404,7 +400,7 @@ impl Core {
         }
         for (id, record) in folders {
             self.last_id = self.last_id.max(id);
-            let Ok(mut row) = serde_json::from_str::<FolderRow>(&record) else {
+            let Some(mut row) = records::parse::<FolderRow>(id, &record) else {
                 unread.insert(FolderId(id));
                 continue;
             };
@@ -427,12 +423,7 @@ impl Core {
             self.folders
                 .insert(id, FolderEntry::new(FolderRow::new(path)));
         }
-        drop(self.database.run(move |file| {
-            for id in gone {
-                records::delete(file, "library_folders", id)?;
-            }
-            Ok(())
-        }));
+        drop(records::forget(&self.database, "library_folders", gone));
         unread
     }
 
@@ -487,18 +478,10 @@ impl Core {
     }
 
     fn save_folders(&self) {
-        let folders = self.folders.iter();
-        let rows: Vec<_> = folders
-            .filter_map(|(id, folder)| Some((id.0, serde_json::to_string(&folder.row).ok()?)))
-            .collect();
+        let rows = self.folders.iter().map(|(id, it)| (id.0, &it.row));
+        let rows = records::texts(rows);
         // They are few.
-        drop(self.database.run(move |file| {
-            let change = file.transaction()?;
-            for (id, record) in rows {
-                records::put(&change, "library_folders", id, &record)?;
-            }
-            change.commit()
-        }));
+        drop(records::save(&self.database, "library_folders", rows));
     }
 
     fn save(&mut self) {
@@ -531,9 +514,7 @@ impl Core {
         let entries = dirty
             .iter()
             .filter_map(|id| Some((id, self.entries.get(id)?)));
-        let rows: Vec<_> = entries
-            .filter_map(|(id, entry)| Some((id.0, serde_json::to_string(&entry.row).ok()?)))
-            .collect();
+        let rows = records::texts(entries.map(|(id, entry)| (id.0, &entry.row)));
         let last = self.last_id as i64;
         let dead = dead.to_vec();
         block_on(self.database.run(move |file| {
@@ -553,13 +534,7 @@ impl Core {
             if portion.is_empty() {
                 return Ok(());
             }
-            block_on(self.database.run(move |file| {
-                let change = file.transaction()?;
-                for (id, record) in portion {
-                    records::put(&change, "library_files", id, &record)?;
-                }
-                change.commit()
-            }))?;
+            block_on(records::save(&self.database, "library_files", portion))?;
         }
     }
 

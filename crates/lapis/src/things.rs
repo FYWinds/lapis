@@ -308,7 +308,7 @@ fn play_next(thing: &Thing, cx: &mut App) {
 }
 
 /// Has all of its songs downloaded, whichever of them were known before.
-fn download(thing: &Thing, cx: &mut App) {
+pub fn download(thing: &Thing, cx: &mut App) {
     let failure = "没能下载";
     with_contents(
         thing,

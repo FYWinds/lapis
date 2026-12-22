@@ -22,7 +22,7 @@ use lapis_ui::{
     motion, page_width,
 };
 
-use super::super::common::{come, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, is_gone, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -89,6 +89,7 @@ impl EpisodePage {
         let services = services(cx);
         let (playback, settings) = (services.playback.clone(), services.settings.clone());
         let (listened, thumbs) = (services.listened.clone(), services.thumbs.clone());
+        let known = services.episodes.read(cx).item(id).cloned();
         let (collection, library) = (services.collection.clone(), services.library.clone());
         cx.observe(&playback, |this, _, cx| this.played(cx))
             .detach();
@@ -122,7 +123,7 @@ impl EpisodePage {
             controls,
             scroll: PageScroll::new(),
         };
-        if let Some(known) = episodes::known(id, cx) {
+        if let Some(known) = known {
             this.show((*known).clone(), cx);
         }
         this.load(true, cx);
@@ -677,7 +678,7 @@ impl EpisodePage {
         let main = if is_below { room } else { room - side - px(8.) };
         let body = if self.shows_comments {
             let thread = Thread::Episode(self.id);
-            parts::comments(&mut self.comments, thread, main, window, cx)
+            comments(&mut self.comments, thread, main, window, cx)
         } else {
             match self.episode.value() {
                 Some(introduction) => self.about(introduction, most, window, cx),
