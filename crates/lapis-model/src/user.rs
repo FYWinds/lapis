@@ -24,3 +24,40 @@ pub enum Membership {
     Vip,
     Svip,
 }
+
+/// Somebody in a list of people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub user: UserRef,
+    pub signature: Option<Arc<str>>,
+    /// By the account.
+    pub followed: bool,
+    /// Follows the account. In lists it is only known of those the account
+    /// follows, too.
+    pub follows_back: bool,
+    /// Missing where the service does not tell.
+    pub fan_count: Option<u64>,
+}
+
+/// Somebody's page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserProfile {
+    pub person: Person,
+    /// Pays for a membership.
+    pub is_member: bool,
+    pub level: u32,
+    pub joined_at: i64,
+    pub follow_count: u64,
+    /// Songs played, ever.
+    pub listened_count: u64,
+}
+
+/// What something was played or signed in on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceKind {
+    Computer,
+    Phone,
+    Tablet,
+    Car,
+    Other,
+}

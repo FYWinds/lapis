@@ -25,4 +25,10 @@ ids! {
     ArtistId,
     PlaylistId,
     UserId,
+    PodcastId,
+    /// One episode of a podcast.
+    EpisodeId,
+    /// Of a podcast category, or of one of the parts it is divided into.
+    PodcastCategoryId,
+    CommentId,
 }
