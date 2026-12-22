@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement, Render, Window, div,
@@ -19,16 +19,15 @@ use lapis_ui::format::{self, thousands};
 use lapis_ui::{
     Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu, FindField, IconButton,
     IconName, InputState, Message, PageFrame, PageHeader, PageScroll, PlaceCard, PlaceSize, Tabs,
-    Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, metrics, motion,
-    page_width, toast,
+    TrackColumn, TrackRow, TrackTable, component_meta, metrics, page_width,
 };
 
+use super::common;
 use crate::account::{self, Act};
 use crate::asked::Asked;
 use crate::comments::Comments;
 use crate::library::LibraryEvent;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
-use crate::pages;
 use crate::playback::{self, Turned};
 use crate::route::Route;
 use crate::services::services;
@@ -43,7 +42,6 @@ static META: ComponentMeta = component_meta!("ChartPage");
 /// So many stand apart from the list.
 const APART: usize = 3;
 const PENDING: usize = 10;
-const COME: Duration = Duration::from_millis(360);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -168,12 +166,7 @@ impl ChartPage {
         };
         let chart = asked.value().cloned();
         if let Some(error) = old.as_ref().filter(|_| !self.is_old) {
-            let old = Toast::new("没能刷新，这里是上次的内容");
-            toast(
-                cx,
-                old.description(words::trouble(error))
-                    .tone(ToastTone::Error),
-            );
+            common::stale(error, cx);
         }
         self.is_old = old.is_some();
         if let Some(chart) = chart {
@@ -461,7 +454,7 @@ impl ChartPage {
         if self.tab == Tab::Songs {
             row = row.tools(FindField::new("find", &self.find));
         }
-        div().px(px(metrics::GUTTER)).pb(px(8.)).child(row)
+        common::section().child(row)
     }
 
     fn filters(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -560,9 +553,6 @@ impl ChartPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let come = self.turned.map_or(1., |at| {
-            motion::since(at, COME, motion::EMPHASIZED_OUT, window, cx)
-        });
         let body = match self.tab {
             Tab::Songs => {
                 let apart = songs.read(cx).is_apart();
@@ -578,34 +568,15 @@ impl ChartPage {
                 }
             }
             Tab::Comments => {
-                let id = self.id;
-                let comments = (self.comments)
-                    .get_or_insert_with(|| {
-                        let comments = cx.new(|cx| Comments::new(Thread::Playlist(id), window, cx));
-                        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-                        comments
-                    })
-                    .clone();
-                let width = page_width(window, cx).min(px(760.)) - px(2. * metrics::GUTTER);
-                comments.update(cx, |comments, _| comments.set_width(width));
-                div()
-                    .max_w(px(760.))
-                    .pt(px(4.))
-                    .px(px(metrics::GUTTER))
-                    .child(comments)
+                let (thread, room) = (Thread::Playlist(self.id), page_width(window, cx));
+                common::comments(&mut self.comments, thread, room, window, cx)
             }
         };
-        if come >= 1. {
-            return body.into_any_element();
-        }
-        body.relative()
-            .top(px(6. * (1. - come)))
-            .opacity(come)
-            .into_any_element()
+        common::come(body, self.turned, window, cx)
     }
 
     fn failure(&self, error: &lapis_model::Error) -> Message {
-        if matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied) {
+        if common::is_gone(error) {
             return Message::new(IconName::Chart, "这张榜不在了")
                 .text("它可能已经停止更新")
                 .page()
@@ -615,7 +586,7 @@ impl ChartPage {
                 );
         }
         let chart = self.chart.clone();
-        pages::failure(error, move |_, cx| {
+        common::failure(error, move |_, cx| {
             chart.update(cx, |chart, cx| chart.again(cx));
         })
     }
@@ -688,8 +659,7 @@ impl Render for ChartPage {
         let page = match (load.value(), self.songs.clone()) {
             (Some(chart), Some(songs)) => {
                 let summary = &chart.summary;
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.header(chart, window, cx));
                 if songs.read(cx).is_empty() {
                     frame.child(Self::nothing())
@@ -714,7 +684,7 @@ impl Render for ChartPage {
                     let tabs = Tabs::new("tabs", 0).items(["歌曲", "评论"]).divider(true);
                     frame
                         .child(PageHeader::loading(window, cx))
-                        .child(div().px(px(metrics::GUTTER)).pb(px(8.)).child(tabs))
+                        .child(common::section().child(tabs))
                         .child(places(sizes, cards.collect()))
                         .child(TrackTable::new(
                             "pending",

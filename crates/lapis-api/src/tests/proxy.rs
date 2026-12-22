@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use lapis_model::{Catalog, EpisodeId, ErrorKind, PlayReport, Playback, SongId, Track};
+use lapis_model::{Catalog, EpisodeId, ErrorKind, PlayReport, Reporting, SongId, Sound, Track};
 
 use super::{
     Bench, audio, block_on, config, eventually,

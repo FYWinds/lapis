@@ -876,7 +876,7 @@ impl Queue {
     /// Goes on roaming where it was left, in place of the list that plays. If
     /// there are no songs yet, that list goes on until they are there.
     ///
-    /// `like` is for [`Playback::roam`](lapis_model::Playback::roam), now and
+    /// `like` is for [`Recommendations::roam`](lapis_model::Recommendations::roam), now and
     /// whenever more songs are asked for. Another one than before drops the
     /// songs that were chosen by that; while roaming, the current song plays on
     /// and what comes after it is asked for anew.

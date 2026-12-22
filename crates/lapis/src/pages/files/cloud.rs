@@ -869,7 +869,7 @@ impl Render for CloudPage {
                             .on_click(move |_, window, cx| retry(window, cx)),
                     )
             } else {
-                crate::pages::failure(&error, retry)
+                crate::pages::common::failure(&error, retry)
             };
             let frame = frame
                 .child(self.header(true, window, cx))

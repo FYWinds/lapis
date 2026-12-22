@@ -9,7 +9,7 @@ use gpui::{
     linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, white, with_effect,
 };
 use gpui_base::{Easing, Spring, Transition, spring, transition};
-use lapis_model::{PlayState, Track};
+use lapis_model::PlayState;
 use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, Appearance, BarButton, BarState, ContextMenu, CoverArt, CoverSwap, DropdownMenu,
@@ -1197,10 +1197,6 @@ impl Render for Mini {
             window.request_animation_frame();
         }
         let about = About::get(cx);
-        if let Some(Track::Episode(id)) = about.now.as_ref().map(|now| now.track) {
-            let thumbs = services(cx).thumbs.clone();
-            thumbs.update(cx, |thumbs, cx| thumbs.want(id, cx));
-        }
         self.tick(&about, window, cx);
         let placement = self.placement.read(cx);
         self.room

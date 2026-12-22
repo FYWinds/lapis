@@ -12,19 +12,19 @@ mod post;
 mod reports;
 mod roam;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
-    Answer, AudioRequest, AudioStream, DislikeReason, Download, Error, ErrorKind, Media,
-    MediaRequest, Membership, Picks, PlayReport, Playback, PlaylistId, Quality, Result, Roamed,
-    Scene, SongId, Track,
+    Answer, AudioRequest, AudioStream, DailySong, DislikeReason, Download, Error, ErrorKind, Media,
+    MediaRequest, Membership, MetIn, Picks, PlayReport, PlaylistId, Quality, Recommendations,
+    Reporting, Result, Roamed, Scene, SongId, Sound, Track,
 };
 
-use crate::Api;
+use crate::{Api, client::Client};
 pub use post::Post;
 pub use reports::{Reports, ReportsStatus};
 
-impl Playback for Api {
+impl Sound for Api {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         self.run(move |client| client.media(request))
     }
@@ -36,7 +36,9 @@ impl Playback for Api {
     fn audio(&self, request: AudioRequest) -> Answer<AudioStream> {
         self.run(move |client| client.audio(request))
     }
+}
 
+impl Recommendations for Api {
     fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
         self.run(move |client| client.heartbeat(seed))
     }
@@ -49,22 +51,33 @@ impl Playback for Api {
         self.run(move |client| client.skip_roamed(skipped, listened))
     }
 
-    fn dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>> {
-        self.run(move |client| async move { client.dislike_reasons(roam::PLACE, song).await })
+    fn dislike_reasons(&self, song: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
+        self.run(async move |client: Arc<Client>| client.dislike_reasons(song, met).await)
     }
 
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()> {
         self.run(move |client| async move {
             let alg = song.alg.as_deref();
-            let done = client.dislike(roam::PLACE, song.song, alg, &reason);
+            let done = client.dislike(MetIn::Roam, song.song, alg, &reason);
             done.await.map(drop)
         })
+    }
+
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        alg: Option<Arc<str>>,
+        reason: DislikeReason,
+    ) -> Answer<Option<DailySong>> {
+        self.run(move |client| client.dislike_daily(song, alg, reason))
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
         self.run(move |client| client.undo_dislike(song, reason))
     }
+}
 
+impl Reporting for Api {
     fn report(&self, report: PlayReport) -> Answer<()> {
         self.run(move |client| async move { client.report(&report) })
     }

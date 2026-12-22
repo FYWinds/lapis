@@ -14,7 +14,8 @@ use gpui::{
 };
 use jiff::civil::Date;
 use lapis_model::{
-    DailySong, DislikeReason, Origin, PlaylistId, PlaylistSummary, Scene, Song, SongId, Track,
+    DailySong, DislikeReason, MetIn, Origin, PlaylistId, PlaylistSummary, Scene, Song, SongId,
+    Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::Pin;
@@ -28,13 +29,12 @@ use self::date::Number;
 use crate::account::{self, Act};
 use crate::asked::Asked;
 use crate::navigator::{Headline, Page};
+use crate::pages::common;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, ListSpec, SongList};
-use crate::{
-    arrangement, days, dialogs, login, navigator, network, pages, roaming, song_actions, words,
-};
+use crate::{arrangement, days, dialogs, navigator, network, roaming, song_actions, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
 
@@ -196,9 +196,8 @@ impl DailyPage {
     /// The menu that asks what is wrong with a song. What can be wrong the
     /// service says, once it is asked.
     fn choose_reason(&mut self, song: SongId, cx: &mut Context<Self>) -> Menu {
-        let reasons = self.reasons.entry(song).or_insert_with(|| {
-            roaming::reasons(move |service| service.daily_dislike_reasons(song), cx)
-        });
+        let reasons = (self.reasons.entry(song))
+            .or_insert_with(|| roaming::dislike_reasons(song, MetIn::Daily, cx));
         let page = cx.entity().downgrade();
         let choose = move |reason, cx: &mut App| {
             let _ = page.update(cx, |page, cx| page.dislike(song, reason, cx));
@@ -561,16 +560,7 @@ impl DailyPage {
     /// In place of the list.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(
-                Message::new(IconName::CircleUser, "登录后才能看到")
-                    .text("每天三十首，按你听过的歌来挑")
-                    .action(
-                        Button::new("sign-in", "登录")
-                            .icon(IconName::User)
-                            .variant(ButtonVariant::Primary)
-                            .on_click(|_, _, cx| login::open(cx)),
-                    ),
-            );
+            return Some(common::signed_out("每天三十首，按你听过的歌来挑").block());
         }
         let load = self.daily.read(cx).load();
         let daily = self.daily.clone();
@@ -587,11 +577,11 @@ impl DailyPage {
                             .variant(ButtonVariant::Primary)
                             .on_click(|_, _, cx| navigator::go(Route::Roam, cx)),
                     )
-                    .action(pages::retry(again)),
+                    .action(common::retry(again)),
             );
         }
         match (load.value(), load.error()) {
-            (None, Some(error)) => Some(pages::failure(error, again).block()),
+            (None, Some(error)) => Some(common::failure(error, again).block()),
             _ => None,
         }
     }

@@ -10,16 +10,28 @@ use lapis_ui::Looks;
 use tempfile::TempDir;
 
 use crate::engine::{Engine, Ground, Source, Taken};
-use crate::fixtures::FakeBackend;
+use crate::fixtures::{FakeBackend, Scene};
 use crate::services;
 
-/// Everything is kept in the directory, so hold on to it.
-pub fn start(cx: &mut TestAppContext) -> TempDir {
+/// Hold on to it for as long as anything is asked.
+pub struct World {
+    pub backend: Arc<FakeBackend>,
+    /// Everything is kept in there.
+    _dir: TempDir,
+}
+
+pub fn start(cx: &mut TestAppContext) -> World {
+    start_in(Scene::Usual, cx)
+}
+
+pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     // The engine has threads of its own.
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().expect("there is a place for files");
+    let backend = Arc::<FakeBackend>::default();
+    backend.set_scene(scene);
     let source = Source::MadeUp {
-        backend: Arc::<FakeBackend>::default(),
+        backend: backend.clone(),
         dir: dir.path().join("data"),
     };
     let Ok(Taken::Ours(ground)) = Ground::take(&source) else {
@@ -32,7 +44,7 @@ pub fn start(cx: &mut TestAppContext) -> TempDir {
         crate::install_experiments(cx);
         services::install(engine, notices, cx);
     });
-    dir
+    World { backend, _dir: dir }
 }
 
 /// Goes on until something is so. The made-up service takes its time, on
