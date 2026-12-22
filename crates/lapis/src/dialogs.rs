@@ -25,6 +25,7 @@ use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, dialogs};
 use crate::words;
 
 /// How long the name of a playlist may be.
@@ -146,7 +147,7 @@ fn make_one(title: &str, songs: Vec<SongId>, saving: Option<Saved>, cx: &mut App
     navigator::in_window(cx, move |window, cx| {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("给歌单起个名字")
+                .placeholder(dialogs::name_hint())
                 .default_value(title)
         });
         // What is wrong with it is over once something is typed.
@@ -184,9 +185,9 @@ pub fn ask(question: Question, cx: &mut App) {
 /// Asks before a playlist is deleted. If its page is open, one is led away.
 pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
     let question = Question {
-        title: format!("删除「{title}」？").into(),
-        text: "歌单里的歌不会从别处消失，但这个歌单删掉后找不回来。".into(),
-        yes: "删除".into(),
+        title: dialogs::delete_playlist(&title).into(),
+        text: dialogs::delete_playlist_text().into(),
+        yes: common::delete().into(),
         is_danger: true,
         then: Rc::new(move |cx| delete(id, title.clone(), cx)),
     };
@@ -200,12 +201,12 @@ fn delete(id: PlaylistId, title: Arc<str>, cx: &mut App) {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(()) => {
-                let said = Toast::new(format!("已删除「{title}」"));
+                let said = Toast::new(dialogs::playlist_deleted(title));
                 toast(cx, said.icon(IconName::Trash));
                 navigator::replace(Route::Playlist(id), Route::Home, cx);
             }
             Err(error) => {
-                toast(cx, words::failed("没能删除歌单", &error));
+                toast(cx, words::failed(dialogs::delete_failed(), &error));
             }
         });
     })
@@ -214,18 +215,18 @@ fn delete(id: PlaylistId, title: Arc<str>, cx: &mut App) {
 
 /// Subscribes to a playlist or gives that up, and says so.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
-    subscribe_to("歌单", playlist, subscribed, cx);
+    subscribe_to(common::playlist(), playlist, subscribed, cx);
 }
 
 /// The same for one that goes by another name.
 pub fn subscribe_to(what: &str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
-        Toast::new(format!("已收藏{what}")).icon(IconName::Check)
+        Toast::new(dialogs::subscribed(what)).icon(IconName::Check)
     } else {
-        Toast::new("已取消收藏")
+        Toast::new(dialogs::unsubscribed())
             .icon(IconName::HeartOff)
-            .action("撤销", move |_, cx| {
+            .action(common::undo(), move |_, cx| {
                 set_subscribed(playlist.clone(), true, cx)
             })
     };
@@ -247,9 +248,9 @@ fn set_subscribed(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         if let Err(error) = answer.await {
             let title = if subscribed {
-                "没能收藏"
+                dialogs::subscribe_failed()
             } else {
-                "没能取消收藏"
+                dialogs::unsubscribe_failed()
             };
             cx.update(|cx| toast(cx, words::failed(title, &error)));
         }
@@ -314,16 +315,16 @@ fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
     let (id, title) = (playlist.id, playlist.title.clone());
     keep(id, songs, cx, move |kept, cx| {
         let said = match kept {
-            Kept::Yes => Toast::new(format!("已收藏到「{title}」")).icon(IconName::Check),
-            Kept::Already => Toast::new(format!("已经在「{title}」里了")).icon(IconName::Check),
+            Kept::Yes => Toast::new(dialogs::added(title)).icon(IconName::Check),
+            Kept::Already => Toast::new(dialogs::already_added(title)).icon(IconName::Check),
             Kept::No(error) => {
-                return toast(cx, words::failed("没能收藏到歌单", &error));
+                return toast(cx, words::failed(dialogs::add_failed(), &error));
             }
         };
         let go = move |_: &mut Window, cx: &mut App| {
             navigator::go(Route::Playlist(id), cx);
         };
-        toast(cx, said.action("查看", go));
+        toast(cx, said.action(common::see(), go));
     });
 }
 
@@ -336,14 +337,14 @@ fn save_into(made: PlaylistSummary, songs: Vec<SongId>, saved: Saved, cx: &mut A
         let answer = answer.await;
         cx.update(|cx| {
             if let Err(error) = answer {
-                return toast(cx, words::failed("歌单建好了，歌没能放进去", &error));
+                return toast(cx, words::failed(dialogs::kept_empty(), &error));
             }
             library.update(cx, |library, cx| library.tell_songs(made.id, cx));
             let id = made.id;
-            let said = Toast::new(format!("已存成「{}」", made.title)).icon(IconName::Check);
+            let said = Toast::new(dialogs::kept_as(&made.title)).icon(IconName::Check);
             toast(
                 cx,
-                said.action("查看", move |_, cx| {
+                said.action(common::see(), move |_, cx| {
                     navigator::go(Route::Playlist(id), cx)
                 }),
             );
@@ -409,7 +410,7 @@ impl Dialogs {
                     if let Some(Which::New { is_making, .. }) = &mut this.which {
                         *is_making = false;
                     }
-                    toast(cx, words::failed("没能新建歌单", &error));
+                    toast(cx, words::failed(dialogs::create_failed(), &error));
                     cx.notify();
                 }
             });
@@ -449,7 +450,11 @@ impl Dialogs {
         };
         let new = row("new".into())
             .child(plus)
-            .child(div().font_weight(FontWeight::MEDIUM).child("新建歌单"))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(common::new_playlist()),
+            )
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 if let Some(Which::Collect { songs }) = &this.which {
                     make_one("", songs.clone(), None, cx);
@@ -476,7 +481,7 @@ impl Dialogs {
                         div()
                             .text_size(small)
                             .text_color(quiet)
-                            .child(format!("{} 首", thousands(count))),
+                            .child(common::songs(thousands(count))),
                     );
                 row(("playlist", id.0).into())
                     .child(Cover::new(cover, px(40.)))
@@ -511,8 +516,8 @@ impl Render for Dialogs {
         match which {
             Which::Collect { songs } => {
                 let title: SharedString = match songs.len() {
-                    1 => "收藏到歌单".into(),
-                    count => format!("把 {count} 首歌收藏到").into(),
+                    1 => common::save_to_playlist().into(),
+                    count => dialogs::add_songs(count).into(),
                 };
                 layer.child(
                     Dialog::new("collect", is_open)
@@ -532,10 +537,10 @@ impl Render for Dialogs {
                 ..
             } => {
                 let (title, label_of_it) = match saving {
-                    Some(_) => ("存成歌单", format!("存下 {} 首", songs.len())),
-                    None => ("新建歌单", "创建".to_owned()),
+                    Some(_) => (dialogs::keep_as(), dialogs::keep_songs(songs.len())),
+                    None => (common::new_playlist(), dialogs::create().to_owned()),
                 };
-                let error = is_nameless.then_some("歌单要有个名字");
+                let error = is_nameless.then(dialogs::name_needed);
                 let field = TextField::new("name", name).max(LONGEST_NAME).error(error);
                 let theme = cx.theme();
                 let label = |text: &'static str| {
@@ -547,7 +552,7 @@ impl Render for Dialogs {
                 let hint = div()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child("不勾就是公开的，公开后改不回来");
+                    .child(dialogs::private_hint());
                 let part = || div().flex().flex_col().gap(px(6.));
                 let secret = cx.listener(|this, chosen: &bool, _, cx| {
                     if let Some(Which::New { private, .. }) = &mut this.which {
@@ -564,12 +569,12 @@ impl Render for Dialogs {
                                 .flex()
                                 .flex_col()
                                 .gap(px(16.))
-                                .child(part().child(label("名字")).child(field))
+                                .child(part().child(label(common::name())).child(field))
                                 .child(
                                     part()
                                         .child(
                                             Checkbox::new("private", *private)
-                                                .label("只有自己能看到")
+                                                .label(dialogs::private())
                                                 .on_change(move |chosen, window, cx| {
                                                     secret(&chosen, window, cx);
                                                 }),
@@ -577,7 +582,7 @@ impl Render for Dialogs {
                                         .child(hint),
                                 ),
                         )
-                        .button(Button::new("cancel", "取消").on_click({
+                        .button(Button::new("cancel", common::cancel()).on_click({
                             let close = close.clone();
                             move |_, window, cx| close(window, cx)
                         }))

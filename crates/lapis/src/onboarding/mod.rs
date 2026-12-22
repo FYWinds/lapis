@@ -36,6 +36,7 @@ use crate::settings::{self, change, now};
 use crate::shell::account::avatar;
 use crate::shell::route::Route;
 use crate::shell::{installed, navigator};
+use crate::text::{common, onboarding};
 
 static META: ComponentMeta = component_meta!("Onboarding");
 
@@ -93,6 +94,9 @@ fn with_layer(
 }
 
 type Later = Box<dyn FnOnce(&mut App)>;
+
+/// A message, for the tables: they are made before the language is known.
+type Message = fn() -> &'static str;
 
 /// Lies over everything else, and is nothing most of the time.
 pub struct Onboarding {
@@ -159,11 +163,11 @@ impl Step {
     ];
 
     /// Those that have a name at the top.
-    const NAMED: [(Self, &str); 4] = [
-        (Self::Login, "登录"),
-        (Self::Look, "外观"),
-        (Self::Record, "播放记录"),
-        (Self::Local, "本地音乐"),
+    const NAMED: [(Self, Message); 4] = [
+        (Self::Login, common::sign_in),
+        (Self::Look, onboarding::look),
+        (Self::Record, onboarding::record),
+        (Self::Local, common::local_music),
     ];
 
     fn before(self) -> Self {
@@ -516,7 +520,7 @@ impl Tour {
             window,
             cx,
         );
-        let names = Step::NAMED.map(|(step, name)| self.name(step, name, window, cx));
+        let names = Step::NAMED.map(|(step, name)| self.name(step, name(), window, cx));
         let theme = cx.theme();
         let logo = div()
             .size(px(26.))
@@ -655,14 +659,14 @@ impl Tour {
             .text_size(theme.text_of((0.016 * place.width).clamp(16., 21.)))
             .line_height(relative(1.65))
             .text_color(theme.text_secondary)
-            .child("在电脑上听网易云音乐");
-        let start = Button::new("start", "开始")
+            .child(onboarding::slogan());
+        let start = Button::new("start", onboarding::start())
             .large()
             .icon_after(IconName::ArrowRight)
             .variant(ButtonVariant::Primary)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.go_on(cx)));
         let skip = (!self.again).then(|| {
-            Button::new("skip-all", "直接进去")
+            Button::new("skip-all", onboarding::skip_all())
                 .large()
                 .variant(ButtonVariant::Ghost)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish(cx)))
@@ -684,24 +688,21 @@ impl Tour {
         let user = Self::user(cx).map(|account| SharedString::from(account.user.name.clone()));
         match (&self.account, user) {
             (Whose::Changing(user), _) => {
-                let words = format!("用另一个账号扫码。登录成功后才会换，之前还是 {user}。");
-                vec![title("换个账号", cx), text(words, cx)]
+                let words = onboarding::change_account_text(user);
+                vec![title(onboarding::change_account(), cx), text(words, cx)]
             }
             (Whose::Kept, Some(user)) => {
                 let words = if self.again {
-                    "现在登录的就是这个账号。"
+                    onboarding::hello_text_again()
                 } else {
-                    "你的歌单、收藏和喜欢的歌会出现在 lapis 里。"
+                    onboarding::hello_text()
                 };
-                vec![title(format!("你好，{user}"), cx), text(words, cx)]
+                vec![title(onboarding::hello(user), cx), text(words, cx)]
             }
             _ => vec![
-                title("登录", cx),
-                text(
-                    "用网易云音乐的账号。登录后，你的歌单、收藏和喜欢的歌会出现在这里。",
-                    cx,
-                ),
-                aside("不登录也能搜索、听歌、看排行榜，放本地音乐。", cx),
+                title(common::sign_in(), cx),
+                text(onboarding::sign_in_text(), cx),
+                aside(onboarding::without_account(), cx),
             ],
         }
     }
@@ -715,7 +716,7 @@ impl Tour {
                 let whose = Whose::Changing(name.clone());
                 let change = login::link(
                     "change-account",
-                    "换个账号",
+                    onboarding::change_account(),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.ask_for(whose.clone(), cx);
                     }),
@@ -766,24 +767,24 @@ impl Tour {
                     .text_size(theme.text_small)
                     .line_height(relative(1.7))
                     .text_color(theme.text_tertiary)
-                    .child("第三方开源客户端，和网易云音乐官方没有关系。")
-                    .child("歌曲来自网易云，能听什么由你的账号决定。");
+                    .child(onboarding::not_official())
+                    .child(onboarding::songs_from());
                 return self.rising(words, 3, window, cx);
             }
             Step::Login if self.code.read(cx).is_done() && self.account != Whose::Kept => {
-                ("下一步", true)
+                (onboarding::next(), true)
             }
             Step::Login => match self.account {
-                Whose::Wanted => ("先不登录", false),
-                Whose::Changing(_) => ("不换了", false),
-                Whose::Kept => ("下一步", true),
+                Whose::Wanted => (onboarding::sign_in_later(), false),
+                Whose::Changing(_) => (onboarding::change_account_keep(), false),
+                Whose::Kept => (onboarding::next(), true),
             },
-            Step::Look | Step::Record => ("下一步", true),
-            Step::Local if self.again => ("完成", true),
-            Step::Local if self.folders.is_empty() => ("跳过，进入 lapis", false),
-            Step::Local => ("进入 lapis", true),
+            Step::Look | Step::Record => (onboarding::next(), true),
+            Step::Local if self.again => (onboarding::finish(), true),
+            Step::Local if self.folders.is_empty() => (onboarding::skip_and_enter(), false),
+            Step::Local => (onboarding::enter(), true),
         };
-        let back = Button::new("previous", "上一步")
+        let back = Button::new("previous", onboarding::back())
             .icon(IconName::ChevronLeft)
             .variant(ButtonVariant::Ghost)
             .muted()
@@ -921,7 +922,7 @@ impl Render for Tour {
                 .right(px(148.))
                 .occlude()
                 .child(
-                    Button::new("quit", "退出")
+                    Button::new("quit", onboarding::leave())
                         .small()
                         .variant(ButtonVariant::Ghost)
                         .muted()
@@ -930,7 +931,7 @@ impl Render for Tour {
         });
 
         let this = cx.weak_entity();
-        let takeover = Takeover::new("onboarding", self.closed.is_none(), "欢迎使用 lapis")
+        let takeover = Takeover::new("onboarding", self.closed.is_none(), onboarding::label())
             .opacity(opacity)
             .on_escape(move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.quit(cx));

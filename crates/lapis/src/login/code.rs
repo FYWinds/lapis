@@ -20,6 +20,7 @@ use crate::engine::Change;
 use crate::login::qr_code::QrCode;
 use crate::services::services;
 use crate::shell::account::avatar;
+use crate::text::{common, login};
 
 /// The square with the code.
 const CARD: f32 = 208.;
@@ -57,11 +58,9 @@ impl Stage {
             (ErrorKind::Offline, _) => Self::Offline,
             // The puzzle the service wants solved is its own, on a page of its
             // own, and only its own clients can show that.
-            (ErrorKind::Verification, _) => {
-                Self::Failed("这次登录要先过安全验证，\n先在官方客户端登录一次再来".into())
-            }
+            (ErrorKind::Verification, _) => Self::Failed(login::verify_first().into()),
             (_, Some(notice)) => Self::Failed(notice.clone().into()),
-            _ => Self::Failed("网易云没有正常回应，过一会儿再试".into()),
+            _ => Self::Failed(login::no_answer().into()),
         }
     }
 
@@ -218,15 +217,19 @@ impl CodeLogin {
                 .items_center()
                 .gap(px(16.))
                 .child(Icon::new(icon).size(px(34.)).color(tertiary))
-                .child(Self::again("重试", cx))
+                .child(Self::again(common::retry(), cx))
                 .into_any_element()
         };
         Some(match &self.stage {
             Stage::Waiting => return None,
             Stage::Asking => Spinner::new(px(22.), spinning).into_any_element(),
             Stage::Scanned(user) => avatar(user, PICTURE, window, cx).into_any_element(),
-            Stage::Over { scanned: false } => Self::again("换一张", cx).into_any_element(),
-            Stage::Over { scanned: true } => Self::again("重新扫码", cx).into_any_element(),
+            Stage::Over { scanned: false } => {
+                Self::again(login::expired_renew(), cx).into_any_element()
+            }
+            Stage::Over { scanned: true } => {
+                Self::again(login::declined_again(), cx).into_any_element()
+            }
             Stage::Offline => trouble(IconName::WifiOff, cx),
             Stage::Failed(_) => trouble(IconName::CircleAlert, cx),
             Stage::Done(user) => div()
@@ -337,7 +340,7 @@ impl CodeLogin {
         let link = matches!(self.stage, Stage::Scanned(_)).then(|| {
             link(
                 "login-other",
-                "换个账号",
+                login::change_account(),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.ask(cx)),
                 window,
                 cx,
@@ -352,26 +355,20 @@ impl CodeLogin {
             div().max_w_full().flex().children(name).children(rest)
         };
         let (title, text): (Div, SharedString) = match &self.stage {
-            Stage::Asking => (title(None, "正在取二维码".into()), "".into()),
-            Stage::Waiting => (
-                title(None, "用网易云音乐 App 扫一扫".into()),
-                "扫完在手机上点确认".into(),
-            ),
-            Stage::Scanned(user) => (
-                title(Some(user), "".into()),
-                "在手机上点确认就登录了".into(),
-            ),
-            Stage::Over { scanned: false } => (title(None, "二维码过期了".into()), "".into()),
+            Stage::Asking => (title(None, login::getting_code().into()), "".into()),
+            Stage::Waiting => (title(None, login::scan().into()), login::scan_hint().into()),
+            Stage::Scanned(user) => (title(Some(user), "".into()), login::confirm().into()),
+            Stage::Over { scanned: false } => (title(None, login::expired().into()), "".into()),
             Stage::Over { scanned: true } => (
-                title(None, "这次没有登录".into()),
-                "手机上取消了，或者等得太久".into(),
+                title(None, login::declined().into()),
+                login::declined_hint().into(),
             ),
             Stage::Offline => (
-                title(None, "没有连上网易云".into()),
-                "看看网络，再试一次".into(),
+                title(None, login::offline().into()),
+                login::offline_hint().into(),
             ),
-            Stage::Failed(text) => (title(None, "暂时登录不了".into()), text.clone()),
-            Stage::Done(user) => (title(Some(user), "，登录好了".into()), "".into()),
+            Stage::Failed(text) => (title(None, login::failed().into()), text.clone()),
+            Stage::Done(user) => (title(Some(user), login::done().into()), "".into()),
         };
         let theme = cx.theme();
         let words = div()
@@ -469,9 +466,9 @@ mod tests {
             error(ErrorKind::Server, Some("维护中")),
             Stage::Failed("维护中".into())
         );
-        let Stage::Failed(text) = error(ErrorKind::Verification, Some("请完成验证")) else {
-            panic!("it fails");
-        };
-        assert!(text.contains("官方客户端"));
+        assert_eq!(
+            error(ErrorKind::Verification, Some("请完成验证")),
+            Stage::Failed(login::verify_first().into())
+        );
     }
 }
