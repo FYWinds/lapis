@@ -11,8 +11,8 @@ use gpui::{
 use gpui_base::{Transition, transition};
 
 use crate::{
-    ActiveTheme, Avatar, ComponentMeta, ComponentUse, Cover, CoverArt, PageRoom, PageScroll,
-    Skeleton, component_meta, metrics, motion,
+    ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, LinkText, PageRoom,
+    PageScroll, Skeleton, component_meta, metrics, motion,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -52,12 +52,13 @@ pub struct PageHeader {
     id: ElementId,
     scroll: PageScroll,
     cover: CoverArt,
-    kind: SharedString,
+    kind: LinkText,
     title: SharedString,
     owner: Option<Owner>,
     made: Option<SharedString>,
     introduction: Option<SharedString>,
     facts: Vec<SharedString>,
+    badges: Vec<Badge>,
     actions: Vec<AnyElement>,
     usage: ComponentUse,
 }
@@ -78,12 +79,13 @@ impl PageHeader {
             id: id.into(),
             scroll: scroll.clone(),
             cover: CoverArt::default(),
-            kind: SharedString::default(),
+            kind: LinkText::new("kind"),
             title: title.into(),
             owner: None,
             made: None,
             introduction: None,
             facts: Vec::new(),
+            badges: Vec::new(),
             actions: Vec::new(),
             usage: ComponentUse::new(&META),
         }
@@ -105,7 +107,20 @@ impl PageHeader {
 
     /// What the page is about, in a word: `歌单`.
     pub fn kind(mut self, kind: impl Into<SharedString>) -> Self {
-        self.kind = kind.into();
+        self.kind = LinkText::new("kind").text(kind);
+        self
+    }
+
+    /// The same for a part of something else, with the way there.
+    pub fn part_of(
+        mut self,
+        what: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        if !self.kind.is_empty() {
+            self.kind = self.kind.text(" · ");
+        }
+        self.kind = self.kind.link(what, open);
         self
     }
 
@@ -138,6 +153,12 @@ impl PageHeader {
     /// A number worth knowing, already in words.
     pub fn fact(mut self, fact: impl Into<SharedString>) -> Self {
         self.facts.push(fact.into());
+        self
+    }
+
+    /// A short mark under the numbers, such as what it costs.
+    pub fn badge(mut self, badge: Badge) -> Self {
+        self.badges.push(badge);
         self
     }
 
@@ -196,7 +217,12 @@ fn column() -> gpui::Div {
 }
 
 fn actions() -> gpui::Div {
-    div().pt(px(8.)).flex().items_center().gap(px(8.))
+    div()
+        .pt(px(8.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -402,6 +428,8 @@ impl RenderOnce for PageHeader {
                     .join("  ·  "),
             )
         });
+        let badges = (!self.badges.is_empty())
+            .then(|| div().flex().flex_wrap().gap(px(6.)).children(self.badges));
         let meta = column()
             .child(
                 div()
@@ -414,6 +442,7 @@ impl RenderOnce for PageHeader {
             .children(by)
             .children(introduction)
             .children(facts)
+            .children(badges)
             .child(actions().children(self.actions));
         let header = frame
             .id(self.id)
