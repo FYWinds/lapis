@@ -7,18 +7,23 @@ use lapis_model::{
 };
 use serde::Deserialize;
 
-use super::scene_number;
+use super::{Terms, scene_number};
 use crate::{
     client::Client,
     params::Params,
     records::{
         access::{Privilege, is_special, quality_name, quality_named, quality_to_ask},
-        json::{Code, List, lax},
+        json::{Code, List, lax, loose},
     },
     refusal,
     transport::Request,
-    unfinished::not_yet,
 };
+
+/// For something that has to be bought first.
+const NOT_BOUGHT: i64 = -110;
+
+/// How long addresses work, for an answer that does not say.
+const VALID_FOR: Duration = Duration::from_secs(1200);
 
 #[derive(Deserialize)]
 struct MediaReply {
@@ -27,7 +32,7 @@ struct MediaReply {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MediaRecord {
+pub struct MediaRecord {
     #[serde(default)]
     code: Code,
     url: Option<String>,
@@ -48,7 +53,15 @@ struct MediaRecord {
     #[serde(default, deserialize_with = "lax")]
     expi: u64,
     free_trial_info: Option<Excerpt>,
-    message: Option<String>,
+    pub message: Option<String>,
+    #[serde(default, deserialize_with = "loose")]
+    pub fee: i64,
+    #[serde(default, deserialize_with = "loose")]
+    pub payed: i64,
+    #[serde(default, deserialize_with = "loose")]
+    pub flag: i64,
+    #[serde(default, deserialize_with = "loose")]
+    right_source: i64,
 }
 
 /// Seconds in the whole song.
@@ -71,28 +84,16 @@ impl Client {
             quality,
             scene,
         } = wanted;
-        let song = match track {
-            Track::Song(song) => song,
-            Track::Episode(_) => return Err(not_yet("media of an episode")),
+        let (song, scene) = match track {
+            Track::Song(song) => (song, scene),
+            Track::Episode(id) => (self.episode_sound(id).await?, Scene::Elsewhere),
         };
         // The other places exist only for an account.
         let scene = match self.state().account() {
             Some(_) => scene,
             None => Scene::Elsewhere,
         };
-        let flags = if is_special(quality) {
-            self.flags(song).await?
-        } else {
-            0
-        };
-        let asked = quality_to_ask(quality, flags);
-        // Surround sound comes in one form for two channels and in others for
-        // more; two is what every device can play.
-        let immersion = if quality == Quality::Sky {
-            "ste"
-        } else {
-            "c51"
-        };
+        let (asked, immersion) = self.wanted(song, quality).await?;
         let request = Request::new(
             "/api/song/enhance/player/url/v1",
             Params::default()
@@ -107,7 +108,44 @@ impl Client {
             let detail = format!("{}: no answer for the song", request.label());
             Error::new(ErrorKind::Protocol, detail)
         })?;
+        let terms = Terms {
+            fee: record.fee,
+            right_source: record.right_source,
+        };
+        self.playback.notes().terms.insert(song, terms);
+        let code = record.code();
+        if code != refusal::OK {
+            let message = record.message.as_deref();
+            let mut error = refusal::of_question(request.label(), code, message);
+            // For a song "not found" means that this account gets no address:
+            // the service answers it for songs that are plainly there.
+            if error.kind == ErrorKind::NotFound || code == NOT_BOUGHT {
+                error.kind = ErrorKind::Denied;
+            }
+            return Err(error);
+        }
         record.into_media(track, asked, request.label())
+    }
+
+    /// The quality to ask for, and the form surround sound should have.
+    pub async fn wanted(
+        self: &Arc<Self>,
+        song: SongId,
+        quality: Quality,
+    ) -> Result<(Quality, &'static str)> {
+        let flags = if is_special(quality) {
+            self.flags(song).await?
+        } else {
+            0
+        };
+        // Surround sound comes in one form for two channels and in others for
+        // more; two is what every device can play.
+        let immersion = if quality == Quality::Sky {
+            "ste"
+        } else {
+            "c51"
+        };
+        Ok((quality_to_ask(quality, flags), immersion))
     }
 
     /// Which special qualities a song has.
@@ -139,21 +177,13 @@ impl Client {
 }
 
 impl MediaRecord {
-    /// `asked` stands in for a quality the service gives no known name.
-    fn into_media(self, track: Track, asked: Quality, label: &str) -> Result<Media> {
-        let code = self.code.0.unwrap_or(refusal::OK);
-        if code != refusal::OK {
-            let error = refusal::of_question(label, code, self.message.as_deref());
-            // For a song "not found" means that this account gets no address:
-            // the service answers it for songs that are plainly there.
-            return Err(match error.kind {
-                ErrorKind::NotFound => Error {
-                    kind: ErrorKind::Denied,
-                    ..error
-                },
-                _ => error,
-            });
-        }
+    pub fn code(&self) -> i64 {
+        self.code.0.unwrap_or(refusal::OK)
+    }
+
+    /// For an answer whose [`code`](Self::code) is that of success. `asked`
+    /// stands in for a quality the service gives no known name.
+    pub fn into_media(self, track: Track, asked: Quality, label: &str) -> Result<Media> {
         let (Some(url), Some(md5)) = (
             self.url.filter(|url| !url.is_empty()),
             self.md5.filter(|md5| !md5.is_empty()),
@@ -182,11 +212,11 @@ impl MediaRecord {
         Ok(Media {
             track,
             url: url.into(),
-            quality: self
-                .level
-                .as_deref()
-                .and_then(quality_named)
-                .unwrap_or(asked),
+            quality: match self.level.as_deref() {
+                Some(level) => quality_named(level).unwrap_or(asked),
+                // Seen with episodes.
+                None => quality_of_rate(self.br).unwrap_or(asked),
+            },
             container: self
                 .container
                 .map(|name| match name.to_ascii_lowercase().as_str() {
@@ -201,9 +231,24 @@ impl MediaRecord {
             gain: self.gain.filter(|gain| gain.abs() >= 0.0001),
             peak: self.peak.filter(|peak| *peak > 0.0),
             md5: Some(md5.to_ascii_lowercase().into()),
-            valid_for: Duration::from_secs(self.expi),
+            valid_for: match self.expi {
+                0 => VALID_FOR,
+                seconds => Duration::from_secs(seconds),
+            },
             duration: duration.map(Duration::from_millis),
             trial,
         })
     }
+}
+
+/// Where the service's own client draws the lines.
+fn quality_of_rate(rate: u32) -> Option<Quality> {
+    Some(match rate {
+        0 => return None,
+        1..=150_000 => Quality::Standard,
+        150_001..=300_000 => Quality::Higher,
+        300_001..=400_000 => Quality::ExHigh,
+        400_001..1_999_000 => Quality::Lossless,
+        _ => Quality::HiRes,
+    })
 }

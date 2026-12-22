@@ -24,11 +24,14 @@ use tokio::{
 use crate::{
     Config, Upkeep,
     accounts::Attempt,
+    cloud::Unfinished,
     cookies::{self, Jar, USER, VISITOR},
     crypto,
+    discovery::Waiting,
     ending::Ending,
     gate::Gate,
     params::Params,
+    playback::Memory,
     refusal,
     signer::{Signer, SignerConfig},
     store::{Saved, SavedKey, Store},
@@ -70,6 +73,10 @@ pub struct Tuning {
     pub silence: Duration,
     /// The shortest pause before asking another host for the same file.
     pub host_pause: Duration,
+    /// The host that collects what was played.
+    pub logs: String,
+    /// Between two rounds of sending that, until the host says otherwise.
+    pub report_pause: Duration,
     /// Port on this machine that stands in for the hosts of the files,
     /// unencrypted.
     #[cfg(test)]
@@ -87,6 +94,8 @@ impl Default for Tuning {
             refresh_delay: Duration::from_secs(3),
             silence: Duration::from_secs(10),
             host_pause: Duration::from_millis(500),
+            logs: "https://clientlog3.music.163.com".to_owned(),
+            report_pause: Duration::from_secs(10),
             #[cfg(test)]
             files: None,
         }
@@ -98,6 +107,9 @@ pub struct Client {
     pub transport: Transport,
     pub tuning: Tuning,
     pub ending: Ending,
+    pub playback: Memory,
+    pub home: Waiting,
+    pub uploads: Unfinished,
     signer: SignerConfig,
     data_dir: PathBuf,
     upkeep: Upkeep,
@@ -237,6 +249,9 @@ impl Client {
         }
         Ok(Self {
             transport: Transport::new(&config.identity, &tuning)?,
+            playback: Memory::new(&config.data_dir, &tuning)?,
+            home: Waiting::default(),
+            uploads: Unfinished::default(),
             identity: config.identity,
             tuning,
             ending,
@@ -325,7 +340,6 @@ impl Client {
     ///
     /// Sent once only, unless it surely never arrived: some changes must not
     /// happen twice.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no change is written yet"))]
     pub async fn change(
         self: &Arc<Self>,
         request: Request,

@@ -289,13 +289,11 @@ fn a_file_goes_there_piece_by_piece() {
     assert_eq!((file.song.id, &*file.name), (SongId(44), "a b&c.MP3"));
     assert_eq!((file.size, file.bitrate), (size as u64, 320_000));
 
-    let digest = "f33d4a2c";
     let check = uploads.asked(CHECK);
     assert_eq!(check["header"]["os"], "pc");
     assert_eq!(check["header"]["requestId"].as_str().map(str::len), Some(8));
-    let md5 = check["md5"].as_str().expect("a digest").to_owned();
-    assert_eq!(md5.len(), 32);
-    assert_ne!(md5, digest);
+    let md5 = "b3f06da4651d215aab53a33384cc94d1";
+    assert_eq!(check["md5"], md5);
     assert_eq!(
         (&check["length"], &check["bitrate"], &check["ext"]),
         (&json!(size), &json!(320), &json!(".mp3"))

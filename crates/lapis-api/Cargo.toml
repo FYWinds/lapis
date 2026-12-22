@@ -14,9 +14,11 @@ probe = []
 aes = "0.9.4"
 base64.workspace = true
 bytes = "1.12.2"
+chacha20 = "0.10.2"
 flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 getrandom = "0.4.4"
+hmac = "0.13.0"
 httpdate = "1.0.4"
 lapis-device.workspace = true
 lapis-model.workspace = true
@@ -24,14 +26,18 @@ lapis-signer-api.workspace = true
 libloading = "0.8.9"
 log = "0.4.35"
 md-5 = "0.11.0"
+num-bigint = "0.4.8"
 percent-encoding = "2.3.2"
 # The system's own TLS: no C code to build, and the certificates the user trusts.
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "native-tls", "system-proxy"] }
 # "raw_value": one malformed record must not take the whole list with it.
 serde_json = { workspace = true, features = ["raw_value"] }
 serde.workspace = true
+sha1 = "0.11.0"
 tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_SystemInformation"] }
+# The files that reports are sent in are one stream of it, cut into pieces.
+zstd = { version = "0.14.3", default-features = false }
 
 [[example]]
 name = "probe"

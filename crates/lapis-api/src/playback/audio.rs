@@ -13,7 +13,7 @@ use bytes::Bytes;
 use futures_util::Stream;
 use lapis_model::{
     AudioRequest, AudioStream, Container, Error, ErrorKind, Media, Membership, Purpose, Quality,
-    Result,
+    Result, Track,
 };
 use reqwest::{
     Response, StatusCode, Url,
@@ -25,10 +25,10 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+use super::{member_number, nominal_rate};
 use crate::{
     client::Client,
     transport::{describe, header},
-    unfinished::not_yet,
 };
 
 const DOMAIN: &str = ".music.126.net";
@@ -56,11 +56,6 @@ impl Client {
         if range.is_empty() || range.end > media.size {
             return Err(refused(ErrorKind::Protocol, "not a part of the file"));
         }
-        let purpose = match purpose {
-            Purpose::Play => "audioplay_load",
-            Purpose::Preload => "audioplay_preload",
-            Purpose::Download => return Err(not_yet("audio for a download")),
-        };
         let duration = media.duration.unwrap_or(duration);
         let mut url = address(&media.url)?;
         let headers = self
@@ -155,13 +150,14 @@ impl Client {
     }
 
     /// The headers in the order the service's own client sends them, and none
-    /// besides: these hosts are not to learn who is listening.
+    /// besides: these hosts are not to learn who is listening. Files to keep
+    /// have one less.
     async fn audio_headers(
         self: &Arc<Self>,
         media: &Media,
         range: &Range<u64>,
         duration: Duration,
-        purpose: &str,
+        purpose: Purpose,
     ) -> Result<HeaderMap> {
         let version = &self.start().await.version;
         let membership = self
@@ -176,8 +172,10 @@ impl Client {
         headers.insert(RANGE, header(part)?);
         headers.insert(USER_AGENT, header(version.user_agent.clone())?);
         headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
-        let info = format!("{};{}", media.size, duration.as_millis());
-        headers.insert(HeaderName::from_static("x-song-info"), header(info)?);
+        if purpose != Purpose::Download {
+            let info = format!("{};{}", media.size, duration.as_millis());
+            headers.insert(HeaderName::from_static("x-song-info"), header(info)?);
+        }
         headers.insert(HeaderName::from_static("x-cdn-trace-tag"), header(tag)?);
         Ok(headers)
     }
@@ -249,23 +247,26 @@ fn is_expected(headers: &HeaderMap, range: &Range<u64>, size: u64) -> bool {
 
 /// What the hosts log about a transfer. The experiments the service's own
 /// client takes part in are written the way it does without a group.
-fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: &str) -> String {
+fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: Purpose) -> String {
     let rate = match media.quality {
-        Quality::Standard => 128_000,
-        Quality::Higher => 192_000,
-        Quality::ExHigh => 320_000,
-        Quality::Lossless => 999_000,
-        Quality::HiRes => 1_999_000,
-        Quality::Dolby => 2_999_000,
-        Quality::JyEffect => 3_999_000,
-        Quality::JyMaster => 4_999_000,
-        Quality::Sky => 4_099_000,
-        Quality::Vivid => 6_999_000,
+        // Differs from its rate everywhere else.
+        Quality::Sky => 4099,
+        quality => nominal_rate(quality),
     };
-    let member = match membership {
-        Membership::None => -1,
-        Membership::Vip => 100,
-        Membership::Svip => 300,
+    let member = member_number(membership);
+    let kind = match media.track {
+        Track::Song(_) => "song",
+        Track::Episode(_) => "dj",
+    };
+    let purpose = match purpose {
+        Purpose::Play => "audioplay_load",
+        Purpose::Preload => "audioplay_preload",
+        Purpose::Download => {
+            return URL_SAFE_NO_PAD.encode(format!(
+                "version={appver}&mark=app_music,bitrate_{rate}000,member_{member},network_wifi,\
+                 os_pc,PH-PC-Xunlei-SDK-Strategy.none,playtype_{kind},audioscene_download"
+            ));
+        }
     };
     let format = match media.container {
         Some(Container::M4a) => ",audioformat_aac",
@@ -273,9 +274,9 @@ fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: &str)
     };
 
     URL_SAFE_NO_PAD.encode(format!(
-        "version={appver}&mark=app_music,bitrate_{rate},member_{member},network_wifi,os_pc{format},\
-         PH-PC-Cache-Switch.t1,PH-PC-RANGE-PLAY.none,PH-PC-Xunlei-SDK-Strategy.none,\
-         playtype_song,audioscene_play,{purpose}"
+        "version={appver}&mark=app_music,bitrate_{rate}000,member_{member},network_wifi,os_pc\
+         {format},PH-PC-Cache-Switch.t1,PH-PC-RANGE-PLAY.none,PH-PC-Xunlei-SDK-Strategy.none,\
+         playtype_{kind},audioscene_play,{purpose}"
     ))
 }
 
@@ -350,7 +351,7 @@ impl Drop for Sound {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{SongId, Track};
+    use lapis_model::{EpisodeId, SongId};
 
     use super::*;
 
@@ -412,16 +413,23 @@ mod tests {
     fn trace_tags_match_the_reference() {
         let plain = media(Quality::Standard, Container::Mp3);
         assert_eq!(
-            trace_tag("3.1.43.205627", &plain, Membership::None, "audioplay_load"),
+            trace_tag("3.1.43.205627", &plain, Membership::None, Purpose::Play),
             "dmVyc2lvbj0zLjEuNDMuMjA1NjI3Jm1hcms9YXBwX211c2ljLGJpdHJhdGVfMTI4MDAwLG1lbWJlcl8tMSxuZXR3b3JrX3dpZmksb3NfcGMsUEgtUEMtQ2FjaGUtU3dpdGNoLnQxLFBILVBDLVJBTkdFLVBMQVkubm9uZSxQSC1QQy1YdW5sZWktU0RLLVN0cmF0ZWd5Lm5vbmUscGxheXR5cGVfc29uZyxhdWRpb3NjZW5lX3BsYXksYXVkaW9wbGF5X2xvYWQ"
         );
 
-        let sky = media(Quality::Sky, Container::M4a);
-        let tag = trace_tag("1", &sky, Membership::Svip, "audioplay_preload");
-        let text = URL_SAFE_NO_PAD.decode(tag).expect("base64");
+        let text = |media: &Media, purpose| {
+            let tag = trace_tag("1", media, Membership::Svip, purpose);
+            String::from_utf8(URL_SAFE_NO_PAD.decode(tag).expect("base64")).expect("text")
+        };
+        let mut sky = media(Quality::Sky, Container::M4a);
         assert_eq!(
-            String::from_utf8(text).expect("text"),
+            text(&sky, Purpose::Preload),
             "version=1&mark=app_music,bitrate_4099000,member_300,network_wifi,os_pc,audioformat_aac,PH-PC-Cache-Switch.t1,PH-PC-RANGE-PLAY.none,PH-PC-Xunlei-SDK-Strategy.none,playtype_song,audioscene_play,audioplay_preload"
+        );
+        sky.track = Track::Episode(EpisodeId(1));
+        assert_eq!(
+            text(&sky, Purpose::Download),
+            "version=1&mark=app_music,bitrate_4099000,member_300,network_wifi,os_pc,PH-PC-Xunlei-SDK-Strategy.none,playtype_dj,audioscene_download"
         );
     }
 

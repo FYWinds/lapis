@@ -82,7 +82,7 @@ impl Store {
 /// A file that cannot be opened by this user, or makes no sense, counts as
 /// none. One that cannot be read for another reason is an error, so that it is
 /// not overwritten.
-fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+pub fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     let sealed = match fs::read(path) {
         Ok(sealed) => sealed,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -98,7 +98,7 @@ fn read<T: DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     Ok(value)
 }
 
-fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let sealed = protect(&serde_json::to_vec(value)?)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;

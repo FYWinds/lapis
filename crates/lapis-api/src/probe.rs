@@ -98,11 +98,15 @@ const WRITES: [&str; 58] = [
 
 /// Reads that contain one of them all the same. An entry that ends in a slash
 /// stands for everything below it.
-const READS: [&str; 7] = [
+const READS: [&str; 11] = [
+    "/api/album/sublist",
     "/api/common/resource/dislike/reason",
     "/api/dj/program/batch/detail",
     "/api/djradio/get/subed",
     "/api/music/dislike/get",
+    "/api/social/my/recent/update/voice/list/v1",
+    "/api/song/enhance/download/url/v1",
+    "/api/user/follow/users/mixed/get/v2",
     "/api/user/getfollows/",
     "/api/playlist/subscribers",
     "/api/artist/sublist",

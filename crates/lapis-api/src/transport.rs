@@ -67,10 +67,6 @@ impl Request {
 
     /// For the endpoints whose path ends in a number or the like. `label` takes
     /// its place in logs and errors: `/api/user/follow/*`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no such endpoint is written yet")
-    )]
     pub fn below(prefix: &str, last: impl Display, label: &'static str, params: Params) -> Self {
         Self::to(format!("{prefix}{last}").into(), label, params)
     }
@@ -133,7 +129,7 @@ impl Reply {
     }
 
     pub fn accept_change(self, known: &[(i64, ErrorKind)]) -> Result<Self> {
-        if self.code == refusal::OK {
+        if matches!(self.code, refusal::OK | refusal::DONE) {
             return Ok(self);
         }
         Err(refusal::of_change(
@@ -550,7 +546,7 @@ impl Client {
         Ok(headers)
     }
 
-    fn cookie_line(&self, version: &Version, jar: Option<&Jar>, target: &str) -> String {
+    pub fn cookie_line(&self, version: &Version, jar: Option<&Jar>, target: &str) -> String {
         let Transport { device, visit, .. } = &self.transport;
         let mut line = String::with_capacity(2048);
         // Writing to a string cannot fail.
