@@ -17,7 +17,7 @@ use lapis_model::{Artwork, PlayState};
 use lapis_store::settings::{Backdrop, PageStyle};
 use lapis_ui::{
     ActiveTheme, Appearance, Coast, Cover, CoverArt, Flow, FlowStyle, Palette, Rgb, Scrim, Tone,
-    motion,
+    motion::{self, smoothstep},
 };
 
 use super::{
@@ -442,13 +442,9 @@ impl PictureGround {
 
 /// How much the colours of a cover are against text in the theme's colour.
 fn risk(palette: &Palette, appearance: Appearance) -> f32 {
-    let smooth = |from: f32, to: f32, at: f32| {
-        let part = ((at - from) / (to - from)).clamp(0., 1.);
-        part * part * (3. - 2. * part)
-    };
     let against = |color: Rgb| match appearance {
-        Appearance::Dark => smooth(0.42, 0.85, color.luminance()),
-        Appearance::Light => smooth(0.5, 0.15, color.luminance()),
+        Appearance::Dark => smoothstep(0.42, 0.85, color.luminance()),
+        Appearance::Light => smoothstep(0.5, 0.15, color.luminance()),
     };
     let sum = palette.colors.iter();
     sum.map(|(color, share)| share * against(*color)).sum()

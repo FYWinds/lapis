@@ -2,7 +2,7 @@
 //! makes one float above all others without ever taking the focus. gpui opens
 //! such a window as a `WindowKind::PopUp`: on top, and not on the taskbar.
 
-use gpui::{App, Pixels, Point, Window};
+use gpui::{App, Pixels, Point, Window, point, px};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
     Win32::{
@@ -122,6 +122,13 @@ impl Handle {
             x: left + (at.x.as_f32() * scale).round() as i32,
             y: top + (at.y.as_f32() * scale).round() as i32,
         }
+    }
+
+    /// The other way round.
+    pub fn in_window(self, at: POINT, scale: f32) -> Point<Pixels> {
+        let RECT { left, top, .. } = self.rect();
+        let logical = |length: i32| px(length as f32 / scale);
+        point(logical(at.x - left), logical(at.y - top))
     }
 
     pub fn rect(self) -> RECT {

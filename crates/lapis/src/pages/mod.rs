@@ -10,6 +10,7 @@ pub mod files;
 mod gallery;
 mod home;
 mod liked;
+mod listing;
 mod person;
 mod pieces;
 mod playlist;
