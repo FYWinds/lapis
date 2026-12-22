@@ -22,13 +22,11 @@ use crate::data::listened::Heard;
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator::{Headline, Page};
+use crate::text::podcasts;
 use crate::things::episodes::{self, Group};
 
 static META: ComponentMeta = component_meta!("PodcastChartPage");
 
-const TITLE: &str = "播客榜单";
-const BEST: &str = "高分必听";
-const HOTTEST: &str = "今日最热";
 const ROW: f32 = 64.;
 const PENDING: usize = 8;
 /// The title and the tabs.
@@ -58,7 +56,8 @@ impl ChartPage {
         let episodes = cx.new(parts::top_episodes);
         cx.observe(&episodes, |this, episodes, cx| {
             let all = episodes.read(cx).value().into_iter().flatten();
-            this.hottest = Group::new(all.cloned().map(Arc::new), episodes::mixed(HOTTEST));
+            let source = episodes::mixed(podcasts::hottest());
+            this.hottest = Group::new(all.cloned().map(Arc::new), source);
             cx.notify();
         })
         .detach();
@@ -77,7 +76,7 @@ impl ChartPage {
             podcasts,
             episodes,
             best: Rc::new([]),
-            hottest: Group::new([], episodes::mixed(HOTTEST)),
+            hottest: Group::new([], episodes::mixed(podcasts::hottest())),
             shows_episodes,
             turned: None,
             scroll: PageScroll::new(),
@@ -121,7 +120,7 @@ impl ChartPage {
                     .text_right()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child(format!("{} 订阅", count(podcast.subscriber_count)))
+                    .child(podcasts::subscribers(count(podcast.subscriber_count)))
             });
             row.end(
                 div()
@@ -179,7 +178,8 @@ impl ChartPage {
                 self.podcast_rows(page_width(window, cx) <= px(NARROW))
             });
         }
-        let nothing = Message::new(IconName::Chart, "榜单还没有出来").text("过一会儿再来看看");
+        let nothing = Message::new(IconName::Chart, podcasts::chart_empty())
+            .text(podcasts::chart_empty_hint());
         match error {
             _ if is_there => div().child(nothing.below(px(HEADER))),
             None => list.children((0..PENDING).map(EpisodeRow::loading)),
@@ -209,7 +209,7 @@ impl Page for ChartPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: TITLE.into(),
+            title: podcasts::chart_title().into(),
             cover: CoverArt::Sign(IconName::Podcast),
             playing: false,
             play: None,
@@ -221,14 +221,18 @@ impl Render for ChartPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let tabs = Tabs::new("tabs", self.shows_episodes)
-            .items([(false, BEST), (true, HOTTEST)])
+            .items([(false, podcasts::best()), (true, podcasts::hottest())])
             .divider(true)
             .on_change(move |episodes, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(episodes, cx));
             });
         let body = self.body(window, cx);
         let page = PageFrame::new("podcast-chart", &self.scroll)
-            .child(ListHeader::new("header", &self.scroll, TITLE))
+            .child(ListHeader::new(
+                "header",
+                &self.scroll,
+                podcasts::chart_title(),
+            ))
             .child(section().child(tabs))
             .child(come(body, self.turned, window, cx));
         ComponentUse::new(&META).tag(page)

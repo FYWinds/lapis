@@ -28,11 +28,11 @@ use crate::services::services;
 use crate::shell::navigator::{Headline, Page};
 use crate::shell::route::Route;
 use crate::shell::{account, navigator};
+use crate::text::{common, podcasts, podcasts_updates as text};
 use crate::things::episodes::{self, Group};
 
 static META: ComponentMeta = component_meta!("PodcastUpdatesPage");
 
-const NAME: &str = "订阅的更新";
 const ROW: f32 = 64.;
 /// The day stands left of its episodes, above them in a narrow page.
 const DAY: f32 = 96.;
@@ -93,7 +93,7 @@ impl UpdatesPage {
             only: None,
             unheard: false,
             shows_all: false,
-            shown: Group::new([], episodes::mixed(NAME)),
+            shown: Group::new([], episodes::mixed(podcasts::updates())),
             days: Rc::new([]),
             turned: None,
             scroll: PageScroll::new(),
@@ -112,11 +112,11 @@ impl UpdatesPage {
                 && !(self.unheard && listened.is_finished(episode.id, cx))
         };
         let shown = self.all(cx).iter().filter(passes).cloned().map(Arc::new);
-        let shown = Group::new(shown, episodes::mixed(NAME));
+        let shown = Group::new(shown, episodes::mixed(podcasts::updates()));
         let calendar = Calendar::now();
         let mut days: Vec<(usize, SharedString)> = Vec::new();
         for (row, episode) in shown.episodes.iter().enumerate() {
-            let day = episodes::day(episode, &calendar).unwrap_or_else(|| "更早".to_owned());
+            let day = episodes::day(episode, &calendar).unwrap_or_else(|| text::earlier().into());
             if days.last().is_none_or(|(_, last)| *last != day) {
                 days.push((row, day.into()));
             }
@@ -160,7 +160,7 @@ impl UpdatesPage {
         });
         let left = Group::new(left.cloned(), self.shown.source.clone());
         if left.episodes.is_empty() {
-            let nothing = Toast::new("没有没听过的节目了");
+            let nothing = Toast::new(text::none_unheard());
             return toast(cx, nothing.icon(IconName::Check));
         }
         left.play(0, cx);
@@ -174,15 +174,15 @@ impl UpdatesPage {
         is_whole: bool,
         cx: &mut Context<Self>,
     ) -> ListHeader {
-        let mut header = ListHeader::new("header", &self.scroll, NAME);
+        let mut header = ListHeader::new("header", &self.scroll, podcasts::updates());
         if is_whole {
-            header = header.fact(format!("{} 个播客", podcasts.len()));
+            header = header.fact(text::podcasts(podcasts.len()));
         }
         if !self.all(cx).is_empty() && !self.goes_far(cx) {
-            header = header.fact("最近一个月");
+            header = header.fact(text::last_month());
         }
         header.action(
-            Button::new("play-unheard", "播放没听过的")
+            Button::new("play-unheard", text::play_unheard())
                 .icon(IconName::PlayFilled)
                 .variant(ButtonVariant::Primary)
                 .disabled(self.shown.episodes.is_empty())
@@ -202,7 +202,7 @@ impl UpdatesPage {
         let ordered = first.into_iter().chain(last);
         let most = if self.shows_all { usize::MAX } else { CHIPS };
         let mut chips = vec![
-            Chip::new("all", "全部")
+            Chip::new("all", common::all())
                 .chosen(self.only.is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.choose(None, this.unheard, cx))),
         ];
@@ -225,7 +225,7 @@ impl UpdatesPage {
         let hidden = podcasts.len().saturating_sub(most);
         if hidden > 0 {
             chips.push(
-                Chip::new("others", format!("还有 {hidden} 个")).on_click(cx.listener(
+                Chip::new("others", text::others(hidden)).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.shows_all = true;
                         cx.notify();
@@ -235,7 +235,7 @@ impl UpdatesPage {
         }
         let page = cx.entity();
         let unheard = Checkbox::new("unheard", self.unheard)
-            .label("只看没听完的")
+            .label(text::only_unfinished())
             .on_change(move |unheard, _, cx| {
                 page.update(cx, |page, cx| page.choose(page.only, unheard, cx));
             });
@@ -316,7 +316,7 @@ impl UpdatesPage {
         }
         let pieces = self.pieces.read(cx);
         if let Some(error) = pieces.error().filter(|_| self.all(cx).is_empty()) {
-            let gone = Message::new(IconName::Podcast, "没有更新");
+            let gone = Message::new(IconName::Podcast, text::none());
             let pieces = self.pieces.clone();
             let trouble = trouble(error, gone, move |_, cx| {
                 pieces.update(cx, |pieces, cx| pieces.retry(cx));
@@ -328,13 +328,13 @@ impl UpdatesPage {
             return None;
         }
         Some(if self.unheard {
-            Message::new(IconName::Check, "都听完了").text(if self.only.is_some() {
-                "这个播客最近一个月的更新你都听过了"
+            Message::new(IconName::Check, text::all_heard()).text(if self.only.is_some() {
+                text::all_heard_hint_one()
             } else {
-                "最近一个月的更新你都听过了"
+                text::all_heard_hint()
             })
         } else {
-            Message::new(IconName::Podcast, "最近没有更新").text("有新的一期时会出现在这里")
+            Message::new(IconName::Podcast, text::none_lately()).text(podcasts::new_come_here())
         })
     }
 
@@ -348,7 +348,7 @@ impl UpdatesPage {
                 return div().children(end_row(&self.pieces, cx));
             }
             let pieces = self.pieces.clone();
-            let more = Button::new("earlier", "找更早的")
+            let more = Button::new("earlier", text::find_earlier())
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, _, cx| pieces.update(cx, |pieces, cx| pieces.more(cx)));
             return div().py(px(10.)).flex().justify_center().child(more);
@@ -381,7 +381,7 @@ fn row(
     let episode = &group.episodes[at];
     let mut about = Vec::new();
     if let Some(number) = episode.number {
-        about.push(format!("第 {number} 期"));
+        about.push(common::episode_number(number));
     }
     about.extend(episodes::time(episode));
     about.extend(parts::first_line(episode).map(str::to_owned));
@@ -428,7 +428,7 @@ impl Page for UpdatesPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: NAME.into(),
+            title: podcasts::updates().into(),
             cover: CoverArt::Sign(IconName::Podcast),
             playing: false,
             play: None,
@@ -441,7 +441,7 @@ impl Render for UpdatesPage {
         let usage = ComponentUse::new(&META);
         let frame = PageFrame::new("podcast-updates", &self.scroll);
         if !account::is_signed_in(cx) {
-            let message = signed_out("登录后，订阅的播客和更新会同步过来");
+            let message = signed_out(text::signed_out());
             return usage.tag(frame.child(message));
         }
         let (podcasts, is_whole) = {
@@ -450,11 +450,11 @@ impl Render for UpdatesPage {
             (items.unwrap_or_default(), shelf.is_whole())
         };
         if is_whole && podcasts.is_empty() {
-            let message = Message::new(IconName::Podcast, "还没有订阅播客")
-                .text("在播客的页面里点「订阅」，新的一期会出现在这里")
+            let message = Message::new(IconName::Podcast, podcasts::none_subscribed())
+                .text(text::subscribe_hint())
                 .page()
                 .action(
-                    Button::new("suggestions", "看看推荐")
+                    Button::new("suggestions", text::to_suggestions())
                         .on_click(|_, _, cx| navigator::go(Route::Podcasts, cx)),
                 );
             return usage.tag(frame.child(message));

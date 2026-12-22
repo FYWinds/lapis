@@ -24,6 +24,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::{CategoryNumber, Route};
+use crate::text::podcasts;
 
 static META: ComponentMeta = component_meta!("PodcastCategoryPage");
 
@@ -230,8 +231,8 @@ impl CategoryPage {
         }
         if count == 0 {
             let this = cx.entity().downgrade();
-            let nothing = Message::new(IconName::Podcast, "这个分类下还没有播客");
-            let nothing = nothing.text("换一个分类看看");
+            let nothing = Message::new(IconName::Podcast, podcasts::category_empty());
+            let nothing = nothing.text(podcasts::category_empty_hint());
             let message = match podcasts.error() {
                 Some(error) => trouble(error, nothing, move |_, cx| {
                     let _ = this.update(cx, |this, cx| this.again(cx));
@@ -273,7 +274,7 @@ impl CategoryPage {
         let more = is_idle.then(|| {
             let pieces = self.podcasts.clone();
             div().py(px(12.)).flex().justify_center().child(
-                Button::new("more", "加载更多")
+                Button::new("more", podcasts::load_more())
                     .variant(ButtonVariant::Ghost)
                     .on_click(move |_, _, cx| pieces.update(cx, |pieces, cx| pieces.more(cx))),
             )
@@ -312,7 +313,7 @@ impl Render for CategoryPage {
             .unwrap_or_default();
         let id = self.number.id();
         let this = all.iter().find(|category| category.id == id);
-        let title = this.map_or_else(|| "分类".into(), |this| this.name.clone());
+        let title = this.map_or_else(|| podcasts::category().into(), |this| this.name.clone());
         let grid = self.grid(cx);
         let page = PageFrame::new("podcast-category", &self.scroll)
             .child(ListHeader::new("header", &self.scroll, title))

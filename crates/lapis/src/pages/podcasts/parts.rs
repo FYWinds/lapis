@@ -11,6 +11,7 @@ use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, podcasts};
 use crate::things::cards;
 use crate::things::episodes;
 use crate::things::{self, Thing};
@@ -55,8 +56,8 @@ pub fn card(
     let card = card.details(about(podcast));
     match podcast.fee {
         PodcastFee::Free => card,
-        PodcastFee::PerEpisode | PodcastFee::Whole => card.badge("付费"),
-        PodcastFee::Members => card.badge("会员"),
+        PodcastFee::PerEpisode | PodcastFee::Whole => card.badge(common::paid()),
+        PodcastFee::Members => card.badge(common::member()),
     }
 }
 
@@ -68,7 +69,7 @@ pub fn about(podcast: &PodcastSummary) -> String {
 }
 
 pub fn facts(podcast: &PodcastSummary) -> String {
-    let count = format!("{} 期", podcast.episode_count);
+    let count = common::episodes(podcast.episode_count);
     match &podcast.category {
         Some(category) => format!("{category} · {count}"),
         None => count,
@@ -87,9 +88,9 @@ pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     let locked = account::locked(Act::Subscribe, cx);
     let subscribed = locked.is_none() && is_subscribed(podcast, told, cx);
     let (label, icon) = if subscribed {
-        ("已订阅", IconName::Check)
+        (podcasts::subscribed(), IconName::Check)
     } else {
-        ("订阅", IconName::Plus)
+        (podcasts::subscribe(), IconName::Plus)
     };
     let podcast = podcast.clone();
     Button::new("subscribe", label)

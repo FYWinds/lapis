@@ -35,6 +35,7 @@ use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, Moves, SongList, Start};
+use crate::text::{common, podcasts, podcasts_podcast as text};
 use crate::things::episodes;
 use crate::things::song_actions::{Pick, next_words};
 use crate::things::{self, Thing};
@@ -56,7 +57,13 @@ const PENDING: usize = 12;
 const PLAYS_FROM: f32 = 820.;
 /// How long nothing has to be typed before the service is asked.
 const TYPED: Duration = Duration::from_millis(300);
-const TABS: [(Tab, &str); 2] = [(Tab::Episodes, "节目"), (Tab::Comments, "评论")];
+
+fn tabs() -> [(Tab, &'static str); 2] {
+    [
+        (Tab::Episodes, text::episodes()),
+        (Tab::Comments, common::comments()),
+    ]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -143,7 +150,7 @@ impl PodcastPage {
         cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
             .detach();
         listened.update(cx, |listened, cx| listened.want_podcast(id, cx));
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在节目里找"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(text::find()));
         cx.observe(&find, |this, find, cx| {
             let words = find.read(cx).value();
             this.look_for(words, cx);
@@ -530,7 +537,7 @@ impl PodcastPage {
             columns.extend([Published, Duration]);
             columns
         });
-        spec.labels = vec![(TrackColumn::Title, "节目".into())];
+        spec.labels = vec![(TrackColumn::Title, common::episode().into())];
         spec.noun = ("节目", "期");
         spec.sortable = false;
         spec.near_end = Some(Rc::new(move |cx| {
@@ -553,18 +560,28 @@ impl PodcastPage {
         spec.batch = vec![
             BatchAct::Play,
             BatchAct::Next,
-            own("batch-heard", IconName::Check, "标成听完", |all, cx| {
-                episodes::mark(all, true, cx);
-            }),
+            own(
+                "batch-heard",
+                IconName::Check,
+                podcasts::mark_heard(),
+                |all, cx| {
+                    episodes::mark(all, true, cx);
+                },
+            ),
             own(
                 "batch-unheard",
                 IconName::Undo,
-                "标成没听过",
+                text::mark_unheard(),
                 |all, cx| {
                     episodes::mark(all, false, cx);
                 },
             ),
-            own("batch-load", IconName::Download, "下载", episodes::download),
+            own(
+                "batch-load",
+                IconName::Download,
+                common::download(),
+                episodes::download,
+            ),
         ];
         spec.kind = Some(episodes);
         spec
@@ -703,17 +720,17 @@ impl PodcastPage {
         // Not before it is known what was heard: the words would change.
         let target = self.digest.target.as_ref().filter(|_| self.digest.is_known);
         let label = match target {
-            None => "播放".into(),
+            None => common::play().into(),
             Some(episode) if episodes::playing(episode.id, cx) == Some(true) => {
-                return (IconName::PauseFilled, "暂停".into());
+                return (IconName::PauseFilled, common::pause().into());
             }
             Some(episode) => match episode.number {
                 Some(number) if listened.is_begun(episode.id, cx) => {
-                    format!("接着听第 {number} 期").into()
+                    text::resume_number(number).into()
                 }
-                None if listened.is_begun(episode.id, cx) => "接着听".into(),
-                Some(number) if number < count => format!("播放第 {number} 期").into(),
-                _ => "播放最新一期".into(),
+                None if listened.is_begun(episode.id, cx) => podcasts::resume().into(),
+                Some(number) if number < count => text::play_number(number).into(),
+                _ => text::play_latest().into(),
             },
         };
         (IconName::PlayFilled, label)
@@ -742,17 +759,17 @@ impl PodcastPage {
         let is_empty = summary.episode_count == 0 && self.episodes.is_empty();
         let size = PageHeader::cover_size(window, cx);
         let kind = match &summary.category {
-            Some(category) => format!("播客 · {category}"),
-            None => "播客".to_owned(),
+            Some(category) => format!("{} · {category}", common::podcast()),
+            None => common::podcast().to_owned(),
         };
         let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
             .cover(episodes::art(&summary.artwork, size, window, cx))
             .kind(kind)
             .introduction(summary.description.clone())
-            .fact(format!("{} 期", thousands(summary.episode_count as usize)))
-            .fact(format!("{} 订阅", count(summary.subscriber_count)));
+            .fact(common::episodes(thousands(summary.episode_count as usize)))
+            .fact(podcasts::subscribers(count(summary.subscriber_count)));
         if let Some(at) = summary.updated_at.filter(|_| !is_empty) {
-            header = header.fact(format!("{}更新", Calendar::now().on_day(at)));
+            header = header.fact(text::updated(Calendar::now().on_day(at)));
         }
         if let Some(host) = podcast.host.as_ref().filter(|host| !host.name.is_empty()) {
             header = owner(header, host, window, cx);
@@ -763,7 +780,7 @@ impl PodcastPage {
 
         let (icon, label) = self.play_label(summary.episode_count, cx);
         // As wide as the longest it can say, so that nothing moves.
-        let longest = format!("接着听第 {} 期", summary.episode_count);
+        let longest = text::resume_number(summary.episode_count);
         let theme = cx.theme();
         let words = text_width(longest, theme.text_body, FontWeight::MEDIUM, window, cx);
         let play = Button::new("play", label)
@@ -774,7 +791,7 @@ impl PodcastPage {
             .on_click(cx.listener(|this, _, _, cx| this.play(cx)));
         let pick = (!is_empty).then(|| {
             IconButton::new("pick", IconName::ListChecks)
-                .tooltip("多选")
+                .tooltip(common::select_many())
                 .on_click(cx.listener(|this, _, _, cx| this.start_picking(cx)))
         });
         header = header
@@ -786,7 +803,7 @@ impl PodcastPage {
         let thing = Thing::from(summary);
         header.action(DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(common::more()),
             move |_, cx| things::menu(&thing, cx),
         ))
     }
@@ -794,7 +811,7 @@ impl PodcastPage {
     fn tab_row(&self, podcast: &Podcast, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .count(
                 Tab::Episodes,
                 thousands(podcast.summary.episode_count as usize),
@@ -820,10 +837,10 @@ impl PodcastPage {
         let has_price = podcast.summary.fee != PodcastFee::Free;
         let free = (has_price && self.is_whole()).then_some(self.digest.free);
         let chips = [
-            (Filter::All, "全部", None),
-            (Filter::Unheard, "没听过", None),
-            (Filter::Begun, "听到一半", (begun > 0).then_some(begun)),
-            (Filter::Free, "免费", free),
+            (Filter::All, common::all(), None),
+            (Filter::Unheard, text::unheard(), None),
+            (Filter::Begun, text::begun(), (begun > 0).then_some(begun)),
+            (Filter::Free, text::free(), free),
         ];
         let chips = chips
             .into_iter()
@@ -842,7 +859,7 @@ impl PodcastPage {
         let jumps = is_list && podcast.summary.episode_count as usize > JUMPS;
         let jump = jumps.then(|| {
             let this = cx.entity();
-            let button = Button::new("jump-button", "跳到")
+            let button = Button::new("jump-button", text::jump())
                 .icon_after(IconName::ChevronDown)
                 .variant(ButtonVariant::Ghost)
                 .small()
@@ -853,7 +870,7 @@ impl PodcastPage {
         let orders = [EpisodeOrder::Latest, EpisodeOrder::Earliest];
         let order = Select::new("order", usize::from(self.order == EpisodeOrder::Earliest))
             .quiet()
-            .options(["最新的在前", "最早的在前"].map(SelectOption::new))
+            .options([text::latest_first(), text::earliest_first()].map(SelectOption::new))
             .on_change(move |index, _, cx| {
                 this.update(cx, |this, cx| this.put_in_order(orders[index], cx));
             });
@@ -904,9 +921,9 @@ impl PodcastPage {
             };
             let (first, last) = (number(from), number(to - 1));
             let label = if first == last {
-                format!("第 {first} 期")
+                common::episode_number(first)
             } else {
-                format!("第 {first}–{last} 期")
+                text::stretch(first, last)
             };
             let mut item = MenuItem::new(label);
             let begins = page.episodes.get(from);
@@ -944,16 +961,13 @@ impl PodcastPage {
             .text_color(theme.text_secondary);
         Some(if has_error {
             let again = cx.listener(|this, _, _, cx| this.retry(cx));
-            line.child("有一部分节目没取到")
-                .child(Button::new("retry-rest", "重试").small().on_click(again))
+            let retry = Button::new("retry-rest", common::retry());
+            line.child(text::incomplete())
+                .child(retry.small().on_click(again))
         } else {
             let (here, all) = (self.episodes.len(), podcast.summary.episode_count as usize);
             line.child(Spinner::new(px(14.), theme.text_secondary))
-                .child(format!(
-                    "正在取节目，{} / {}",
-                    thousands(here),
-                    thousands(all.max(here))
-                ))
+                .child(text::fetching(thousands(here), thousands(all.max(here))))
         })
     }
 
@@ -961,15 +975,16 @@ impl PodcastPage {
     fn nothing(&self, podcast: &Podcast, cx: &mut Context<Self>) -> Option<Message> {
         let again = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.retry(cx));
         let failed = |error: &Error| {
-            Message::new(IconName::CircleAlert, "没能加载出来").text(words::trouble(error))
+            Message::new(IconName::CircleAlert, common::not_loaded()).text(words::trouble(error))
         };
         let is_empty = (self.songs.as_ref()).is_none_or(|songs| songs.read(cx).is_empty());
-        let retry = Button::new("retry-list", "重试").icon(IconName::RotateCw);
+        let retry = Button::new("retry-list", common::retry()).icon(IconName::RotateCw);
         if let Some(found) = &self.found {
             return match found.episodes.error() {
                 Some(error) => Some(failed(error)),
                 None if found.episodes.value().is_some() && is_empty => {
-                    Some(Message::new(IconName::Search, "没有找到").text("换个词试试"))
+                    let nothing = Message::new(IconName::Search, common::nothing_found());
+                    Some(nothing.text(common::try_other_words()))
                 }
                 None => None,
             };
@@ -988,12 +1003,13 @@ impl PodcastPage {
         Some(match self.filter {
             Filter::All => no_episodes(),
             Filter::Unheard => {
-                Message::new(IconName::Check, "都听过了").text("这个播客的节目你都听过了")
+                Message::new(IconName::Check, text::all_heard()).text(text::all_heard_hint())
             }
-            Filter::Begun => Message::new(IconName::Podcast, "没有听到一半的节目")
-                .text("没听完的节目会出现在这里，下次接着听"),
+            Filter::Begun => {
+                Message::new(IconName::Podcast, text::none_begun()).text(text::none_begun_hint())
+            }
             Filter::Free => {
-                Message::new(IconName::Podcast, "没有免费的节目").text("这个播客的节目都要付费")
+                Message::new(IconName::Podcast, text::none_free()).text(text::none_free_hint())
             }
         })
     }
@@ -1027,7 +1043,7 @@ impl PodcastPage {
             use TrackColumn::*;
             vec![Index, Title, Published, Duration]
         })
-        .labels([(TrackColumn::Title, "节目".into())])
+        .labels([(TrackColumn::Title, common::episode().into())])
     }
 }
 
@@ -1037,17 +1053,17 @@ fn is_free(episode: &Episode) -> bool {
 }
 
 fn no_episodes() -> Message {
-    Message::new(IconName::Podcast, "还没有节目").text("主播还没有发布第一期")
+    Message::new(IconName::Podcast, text::empty()).text(text::empty_hint())
 }
 
 fn badges(podcast: &Podcast) -> Vec<Badge> {
     let price = match podcast.summary.fee {
         PodcastFee::Free => None,
-        PodcastFee::PerEpisode | PodcastFee::Whole if podcast.bought => Some("已购买"),
-        PodcastFee::PerEpisode | PodcastFee::Whole => Some("付费"),
-        PodcastFee::Members => Some("会员专享"),
+        PodcastFee::PerEpisode | PodcastFee::Whole if podcast.bought => Some(text::bought()),
+        PodcastFee::PerEpisode | PodcastFee::Whole => Some(common::paid()),
+        PodcastFee::Members => Some(text::members_only()),
     };
-    let finished = podcast.finished.then_some("已完结");
+    let finished = podcast.finished.then(text::finished);
     price.into_iter().chain(finished).map(Badge::new).collect()
 }
 
@@ -1104,7 +1120,7 @@ impl Kind for Episodes {
         let again = before.is_some_and(|it| episodes::date(&it, &self.calendar) == day);
         let new = self
             .is_new(&episode, cx)
-            .then(|| Badge::new("新").tone(BadgeTone::Accent).small());
+            .then(|| Badge::new(text::new()).tone(BadgeTone::Accent).small());
         let line = parts::first_line(&episode).map(|line| line.to_owned());
         let under = div()
             .min_w_0()
@@ -1145,7 +1161,7 @@ impl Kind for Episodes {
         .act(
             "download",
             IconName::Download,
-            "下载",
+            common::download(),
             None,
             move |_, _, cx| {
                 episodes::download(std::slice::from_ref(&load), cx);
@@ -1246,15 +1262,16 @@ impl Render for PodcastPage {
             }
             (None, Phase::Failed(error)) => {
                 let this = cx.entity().downgrade();
-                let gone =
-                    Message::new(IconName::Podcast, "这个播客不在了").text("它可能已经被下架");
+                let gone = Message::new(IconName::Podcast, text::gone()).text(text::gone_hint());
                 frame.child(trouble(error, gone, move |_, cx| {
                     let _ = this.update(cx, |this, cx| this.load(cx));
                 }))
             }
             _ => frame
                 .child(PageHeader::loading(window, cx))
-                .child(section().child(Tabs::new("tabs", Tab::Episodes).divider(true).items(TABS)))
+                .child(
+                    section().child(Tabs::new("tabs", Tab::Episodes).divider(true).items(tabs())),
+                )
                 .child(self.pending()),
         };
         ComponentUse::new(&META).tag(page)
