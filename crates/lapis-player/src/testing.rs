@@ -736,8 +736,8 @@ impl Drop for DeskStream {
 }
 
 impl Host for DeskHost {
-    fn devices(&mut self) -> Vec<Device> {
-        self.0.state.lock().unwrap().devices.clone()
+    fn devices(&mut self) -> Result<Vec<Device>, OutputError> {
+        Ok(self.0.state.lock().unwrap().devices.clone())
     }
 
     fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {

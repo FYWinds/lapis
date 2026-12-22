@@ -168,6 +168,21 @@ pub enum Quality {
     Vivid,
 }
 
+impl Quality {
+    /// The level of a file of this many bits per second, going by where the
+    /// service's own client draws the lines. `None` when nobody measured it.
+    pub fn of_rate(rate: u32) -> Option<Self> {
+        Some(match rate {
+            0 => return None,
+            1..=150_000 => Self::Standard,
+            150_001..=300_000 => Self::Higher,
+            300_001..=400_000 => Self::ExHigh,
+            400_001..1_999_000 => Self::Lossless,
+            _ => Self::HiRes,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlaylistKind {
     /// "Songs I like", one per account.
@@ -309,4 +324,24 @@ pub struct FileTags {
     pub artist: Arc<str>,
     pub album: Arc<str>,
     pub duration: Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bit_rate_tells_the_quality() {
+        for (kbps, quality) in [
+            (0, None),
+            (128, Some(Quality::Standard)),
+            (194, Some(Quality::Higher)),
+            (325, Some(Quality::ExHigh)),
+            (900, Some(Quality::Lossless)),
+            (1411, Some(Quality::Lossless)),
+            (4600, Some(Quality::HiRes)),
+        ] {
+            assert_eq!(Quality::of_rate(kbps * 1000), quality, "{kbps}");
+        }
+    }
 }

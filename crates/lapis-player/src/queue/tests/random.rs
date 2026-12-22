@@ -84,14 +84,20 @@ impl Run {
             }
             25..40 => match self.queue.finished() {
                 Step::Play(track) => assert_eq!(Some(track), following),
-                Step::Stop(stop) => assert_eq!((stop, following), (Stop::End, None)),
+                Step::Stop => assert_eq!(following, None),
                 Step::Stay => assert_eq!(current, None),
-                Step::Restock(track) => assert_eq!((roaming, track), (true, following)),
+                Step::PlayAndRestock(track) => {
+                    assert_eq!((roaming, Some(track)), (true, following));
+                }
+                Step::RunDry => assert_eq!((roaming, following), (true, None)),
+                Step::Restock => unreachable!("nothing was asked for"),
             },
-            40..48 => match self.queue.failed() {
-                Step::Play(track) if !roaming => assert_eq!(Some(track), first),
-                Step::Play(_) | Step::Restock(_) | Step::Stay | Step::Stop(_) => {}
-            },
+            40..48 => {
+                let step = self.queue.failed();
+                if let (Step::Play(track), false) = (step, roaming) {
+                    assert_eq!(Some(track), first);
+                }
+            }
             48..56 => {
                 let back = self.queue.preceding();
                 let step = self.queue.previous();

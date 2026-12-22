@@ -9,7 +9,7 @@ fn a_sequence_ends_with_its_last_song() {
     assert_eq!((upcoming(&queue), queue.following()), (vec![], None));
     // The button does not stop the music, the end of the song does.
     assert_eq!(queue.next(0), Step::Stay);
-    assert_eq!(queue.finished(), Step::Stop(Stop::End));
+    assert_eq!(queue.finished(), Step::Stop);
     assert_eq!(now(&queue), 3);
 
     assert_eq!(queue.previous(), play(2));
@@ -49,7 +49,7 @@ fn a_single_song_starts_over_unless_in_sequence() {
         );
         assert_eq!(queue.finished(), play(1));
         assert_eq!(queue.next(0), play(1));
-        assert_eq!(queue.failed(), Step::Stop(Stop::Failures));
+        assert_eq!(queue.failed(), Step::Stop);
     }
 }
 
@@ -198,10 +198,10 @@ fn failures_in_a_row_come_to_an_end() {
     let mut queue = playing(PlayMode::LoopAll, 1..=3, 1);
     assert_eq!(queue.failed(), play(3));
     assert_eq!(queue.failed(), play(1));
-    assert_eq!(queue.failed(), Step::Stop(Stop::Failures));
+    assert_eq!(queue.failed(), Step::Stop);
 
     let mut queue = playing(PlayMode::Shuffle, 1..=500, 0);
-    let skipped = (0..).take_while(|_| queue.failed() != Step::Stop(Stop::Failures));
+    let skipped = (0..).take_while(|_| queue.failed() != Step::Stop);
     assert_eq!(skipped.count(), 99);
 }
 
@@ -221,14 +221,14 @@ fn a_song_that_played_starts_the_count_of_failures_anew() {
         let _ = act(&mut queue);
         assert!(matches!(queue.failed(), Step::Play(_)));
         assert!(matches!(queue.failed(), Step::Play(_)));
-        assert_eq!(queue.failed(), Step::Stop(Stop::Failures));
+        assert_eq!(queue.failed(), Step::Stop);
     }
 }
 
 #[test]
 fn a_failing_last_song_ends_a_sequence() {
     let mut queue = playing(PlayMode::Sequence, 1..=3, 2);
-    assert_eq!(queue.failed(), Step::Stop(Stop::End));
+    assert_eq!(queue.failed(), Step::Stop);
 }
 
 #[test]

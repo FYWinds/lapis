@@ -13,7 +13,7 @@ use crate::LocalFile;
 struct Folder {
     dir: TempDir,
     songs: Vec<(u64, &'static str, Part, Option<SongId>)>,
-    downloads: Vec<(u64, &'static str)>,
+    downloads: Mutex<Vec<(u64, &'static str)>>,
 }
 
 impl Folder {
@@ -21,7 +21,7 @@ impl Folder {
         Self {
             dir: tempfile::tempdir().unwrap(),
             songs,
-            downloads: Vec::new(),
+            downloads: Mutex::default(),
         }
     }
 
@@ -60,13 +60,14 @@ impl LocalFiles for Folder {
     }
 
     fn has_download(&self, track: Track) -> bool {
-        self.downloads.iter().any(|(id, _)| *id == number(track))
+        let downloads = self.downloads.lock().unwrap();
+        downloads.iter().any(|(id, _)| *id == number(track))
     }
 
     fn open_download(&self, track: Track) -> Result<LocalFile> {
-        let mut downloads = self.downloads.iter();
-        let download = downloads.find(|(id, _)| *id == number(track));
-        let (_, name) = download.ok_or_else(gone)?;
+        let downloads = self.downloads.lock().unwrap();
+        let download = downloads.iter().find(|(id, _)| *id == number(track));
+        let (_, name) = *download.ok_or_else(gone)?;
         Ok(LocalFile {
             quality: Some(Quality::Higher),
             ..self.load(name)?
@@ -86,9 +87,9 @@ fn library() -> Source {
     }
 }
 
-fn rig(folder: Folder) -> Rig {
+fn rig(folder: impl Into<Arc<Folder>>) -> Rig {
     Setup {
-        files: Some(Arc::new(folder)),
+        files: Some(folder.into()),
         ..Setup::default()
     }
     .start()
@@ -171,7 +172,7 @@ fn files_of_the_user_play_without_the_service() {
 #[test]
 fn what_was_downloaded_plays_from_there() {
     let folder = Folder {
-        downloads: vec![(1, "1.wav"), (2, "spoilt.wav"), (3, "gone.wav")],
+        downloads: vec![(1, "1.wav"), (2, "spoilt.wav"), (3, "gone.wav")].into(),
         ..Folder::new(Vec::new())
     };
     fs::write(folder.path("1.wav"), wav(level(7), RATE, 1.0)).unwrap();
@@ -219,6 +220,25 @@ fn what_was_downloaded_plays_from_there() {
         started,
         [(track(1), true), (track(2), false), (track(3), false)]
     );
+}
+
+#[test]
+fn a_song_comes_up_once_it_is_downloaded() {
+    let folder = Arc::new(Folder::new(Vec::new()));
+    fs::write(folder.path("2.wav"), wav(level(7), RATE, 1.0)).unwrap();
+    let rig = rig(folder.clone());
+    rig.sell(1..=3, 1.0);
+    rig.play(1..=3);
+    let mut song = details(2, 0);
+    song.access.play = Playability::Blocked(Block::DownloadOnly);
+    rig.player.learn([&song]);
+    rig.until_next_is(3);
+    folder.downloads.lock().unwrap().push((2, "2.wav"));
+    rig.player.downloads_changed();
+    rig.until_next_is(2);
+    folder.downloads.lock().unwrap().clear();
+    rig.player.downloads_changed();
+    rig.until_next_is(3);
 }
 
 #[test]

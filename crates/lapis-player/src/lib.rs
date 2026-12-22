@@ -24,5 +24,5 @@ pub use lapis_disk::Watch;
 pub use local::{LocalFile, LocalFiles};
 pub use player::{
     Config, Fade, Heard, OnHeard, Paused, Player, Position, Setback, SetbackKind, Settings,
-    Snapshot, Timer,
+    Snapshot, Timer, Window,
 };

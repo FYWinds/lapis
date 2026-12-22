@@ -769,9 +769,7 @@ impl Client {
         path: &'static str,
         mut params: Fields,
     ) -> Result<Reply> {
-        let mut number = [0; 4];
-        getrandom::fill(&mut number)
-            .map_err(|_| refused(ErrorKind::Storage, "the system has no random numbers"))?;
+        let number = u32::from_le_bytes(crypto::random());
         let engine = self.start().await;
         let identity = &engine.device.identity;
         // Sorted like the rest, whether or not `json!` sorts in this build.
@@ -780,7 +778,7 @@ impl Client {
             "clientSign": identity.client_sign,
             "deviceId": identity.device_id,
             "os": "pc",
-            "requestId": format!("{:08}", u32::from_le_bytes(number) % 100_000_000),
+            "requestId": format!("{:08}", number % 100_000_000),
         });
         params.insert("header", header);
         let params = serde_json::to_string(&params).expect("values under text keys serialize");
