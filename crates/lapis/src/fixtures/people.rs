@@ -54,6 +54,8 @@ const LISTS: [&str; 12] = [
 ];
 
 const ME: UserId = UserId(1);
+/// The second account, whose owner keeps the ranking to themselves.
+const OTHER_ME: u64 = 2;
 const FOLLOWS_BACK: u64 = 3;
 const LONG: u64 = 4;
 const SECRET: u64 = 5;
@@ -105,11 +107,7 @@ pub fn profile(id: UserId, kept: &Kept<UserId>) -> Option<UserProfile> {
     }
     let dice = mix(id.0 + 13);
     let is_new = id.0 == NEW;
-    let follows = if id == ME {
-        kept.all().len() as u64
-    } else {
-        dice % 300
-    };
+    let follows = followed(id, kept).len() as u64;
     Some(UserProfile {
         person: person(id, kept),
         is_member: id.0 == LONG || dice.is_multiple_of(3),
@@ -120,9 +118,9 @@ pub fn profile(id: UserId, kept: &Kept<UserId>) -> Option<UserProfile> {
         },
         level: if is_new { 0 } else { 8 - (dice % 4) as u32 },
         joined_at: Some(1_590_000_000_000),
-        follow_count: if is_new { 0 } else { follows },
+        follow_count: follows,
         listened_count: if is_new { 0 } else { 18_234 },
-        shows_ranking: id.0 != SECRET,
+        shows_ranking: !matches!(id.0, SECRET | OTHER_ME),
     })
 }
 
@@ -157,6 +155,10 @@ pub fn followed(id: UserId, kept: &Kept<UserId>) -> Vec<Person> {
     match id.0 {
         1 => kept.all().into_iter().map(|id| person(id, kept)).collect(),
         NEW => Vec::new(),
+        // Hundreds, as some do.
+        COLLECTOR => (0..640)
+            .map(|place| person(UserId(900 + place), kept))
+            .collect(),
         _ => (0..mix(id.0) % 80 + 3)
             .map(|place| person(UserId(900 + place), kept))
             .collect(),

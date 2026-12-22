@@ -315,6 +315,27 @@ fn offer_choices(source: &Source, cx: &mut App) {
             }),
         },
     );
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "day",
+            title: "现在哪天",
+            note: "页面上写的多久前跟着它变，假数据里的时间不变",
+            options: vec![
+                ("today", "今天"),
+                ("tomorrow", "明天"),
+                ("next-week", "下周"),
+            ],
+            current: Box::new(|_| {
+                let ahead = lapis_ui::format::AHEAD.load(std::sync::atomic::Ordering::Relaxed);
+                DAYS.iter().position(|it| it * DAY == ahead).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, _| {
+                lapis_ui::format::AHEAD
+                    .store(DAYS[index] * DAY, std::sync::atomic::Ordering::Relaxed);
+            }),
+        },
+    );
 }
 
 #[cfg(feature = "devtools")]
@@ -325,6 +346,12 @@ const HOMES: [lapis_store::settings::Home; 3] = {
 
 #[cfg(feature = "devtools")]
 const HOURS: [i32; 5] = [i32::MAX, 8, 14, 21, 1];
+
+#[cfg(feature = "devtools")]
+const DAYS: [i64; 3] = [0, 1, 7];
+/// In milliseconds.
+#[cfg(feature = "devtools")]
+const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// What a script that works the window wants to know about it.
 #[cfg(feature = "devtools")]
