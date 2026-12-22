@@ -19,6 +19,7 @@
 //! pad X Y PIXELS
 //! key ctrl-a
 //! text WORDS
+//! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
 //! burst NAME COUNT TIME [X Y W H]
@@ -35,9 +36,9 @@ use std::str::SplitWhitespace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, Window, point, px, size,
+    AnyWindowHandle, App, AsyncApp, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -240,6 +241,22 @@ async fn run(
             let key = Keystroke::parse_with_os(key, OperatingSystem::Windows)
                 .map_err(|error| error.to_string())?;
             press(window, key, cx)?;
+        }
+        "hold" => {
+            let held = words.next().ok_or("nothing to hold")?;
+            let modifiers = match held {
+                "none" => Modifiers::default(),
+                held => {
+                    let key =
+                        Keystroke::parse_with_os(&format!("{held}-a"), OperatingSystem::Windows);
+                    key.map_err(|error| error.to_string())?.modifiers
+                }
+            };
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers,
+                ..ModifiersChangedEvent::default()
+            });
+            send(window, cx, [event]).await?;
         }
         "text" => {
             let text = line.strip_prefix("text").unwrap_or_default().trim();

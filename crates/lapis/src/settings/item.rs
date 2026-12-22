@@ -45,6 +45,8 @@ pub struct Item {
     /// line with the label.
     pub is_block: bool,
     pub is_flush: bool,
+    /// One of many that are read as a table.
+    pub is_low: bool,
     /// Not found by the search: it has nothing to change.
     pub is_silent: bool,
     pub is_dim: bool,
@@ -71,6 +73,7 @@ impl Item {
             draw: draws(control),
             is_block: false,
             is_flush: false,
+            is_low: false,
             is_silent: false,
             is_dim: false,
             is_bad: false,
@@ -117,6 +120,12 @@ impl Item {
     /// A block without room around it.
     pub fn flush(mut self) -> Self {
         self.is_flush = true;
+        self
+    }
+
+    /// A line that takes less room.
+    pub fn low(mut self) -> Self {
+        self.is_low = true;
         self
     }
 

@@ -81,6 +81,8 @@ impl MainWindow {
                     }
                     Err(error) => {
                         log::error!("cannot start: {error}");
+                        // It may have waited for the icon, which will not come.
+                        desktop::show_main(cx);
                         State::Failed(error)
                     }
                 };

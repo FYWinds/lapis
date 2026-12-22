@@ -16,12 +16,14 @@ use lapis_store::{
     Settings,
     settings::{Accent, Appearance, Motion, TextSize, Theme},
 };
-use lapis_ui::{AppearanceMode, ColorScheme, Looks, Toast, ToastTone, toast};
+use lapis_ui::{AppearanceMode, ColorScheme, IconName, Looks, Toast, ToastTone, toast};
 
 use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
+    desktop,
     engine::{Change, Changed, Engine, Notice},
+    keys,
     library::Library,
     login, navigator,
     network::Network,
@@ -106,12 +108,14 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
 
     keep_records(&engine, cx);
     apply_motion(cx);
-    cx.observe(&settings, |_, cx| {
+    cx.observe(&settings, |settings, cx| {
+        keys::bind(settings.read(cx).clone(), cx);
         apply_motion(cx);
         apply_looks(cx);
     })
     .detach();
     follow_account(&engine, happened, cx);
+    desktop::autostart::start(cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
             cx.update(|cx| toast(cx, words(notice)));
@@ -311,9 +315,19 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
                 Change::Ended(end) => Some((end.clone(), engine.account())),
                 _ => None,
             };
+            let is_other_device = matches!(change, Change::RandomDevice(_));
             let work = cx.background_spawn(async move { engine.change(change).await });
             let changed = work.await;
-            cx.update(|cx| show(changed, end, cx));
+            let is_signed_out = matches!(changed, Changed::Account { .. });
+            cx.update(|cx| {
+                show(changed, end, cx);
+                if is_other_device && is_signed_out {
+                    let switched = Toast::new("设备标识已切换，请重新登录")
+                        .icon(IconName::LogOut)
+                        .action("登录", |_, cx| login::open(cx));
+                    toast(cx, switched);
+                }
+            });
         }
     })
     .detach();

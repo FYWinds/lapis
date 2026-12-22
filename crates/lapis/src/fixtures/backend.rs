@@ -30,6 +30,7 @@ use super::{
     session::{Ends, Look, Phone},
     sound::{self, Silence},
     talk::Talk,
+    trials::Trials,
 };
 
 /// The playlist of liked songs.
@@ -139,6 +140,7 @@ pub struct FakeBackend(Mutex<State>);
 struct State {
     signing: Arc<Signing>,
     silence: Silence,
+    trials: Arc<Trials>,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -241,6 +243,10 @@ impl FakeBackend {
     /// Who signs what is asked for.
     pub fn signer(&self) -> Arc<Signing> {
         self.state().signing.clone()
+    }
+
+    pub fn trials(&self) -> Arc<Trials> {
+        self.state().trials.clone()
     }
 
     /// Who is signed in.

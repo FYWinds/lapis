@@ -1,6 +1,7 @@
 //! What there is around the made-up service: the way to it, and who signs.
 
 use std::{
+    future,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, SystemTime},
@@ -125,14 +126,15 @@ impl Signing {
 
 impl Connection for FakeBackend {
     fn try_proxy(&self, _: Proxy) -> Answer<()> {
-        let is_offline = self.scene() == Scene::Offline;
-        Box::pin(blocking::unblock(move || {
-            thread::sleep(Duration::from_millis(86));
-            if is_offline {
-                return Err(Error::new(ErrorKind::Offline, "made up"));
-            }
-            Ok(())
-        }))
+        self.trials().try_proxy()
+    }
+
+    fn set_random_device(&self, _: bool) -> Answer<()> {
+        let taken = self.trials().take_device();
+        if taken.is_ok() && self.me().is_some() {
+            self.set_scene(Scene::SignedOut);
+        }
+        Box::pin(future::ready(taken))
     }
 
     fn signing(&self) -> SigningStatus {

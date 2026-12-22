@@ -14,6 +14,8 @@ use super::{Engine, settings};
 /// What the service has beside its content.
 pub trait Connection: Send + Sync {
     fn try_proxy(&self, proxy: Proxy) -> Answer<()>;
+    /// Signs out as well. Changes nothing if it fails.
+    fn set_random_device(&self, random: bool) -> Answer<()>;
     fn signing(&self) -> SigningStatus;
     fn watch_signing(&self) -> Watch;
     fn retry_signing(&self) -> Answer<SigningStatus>;
@@ -23,6 +25,10 @@ pub trait Connection: Send + Sync {
 impl Connection for Api {
     fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
         Api::try_proxy(self, proxy)
+    }
+
+    fn set_random_device(&self, random: bool) -> Answer<()> {
+        Api::set_random_device(self, random)
     }
 
     fn signing(&self) -> SigningStatus {
@@ -40,6 +46,11 @@ impl Connection for Api {
     fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
         Api::set_signer(self, signer)
     }
+}
+
+/// Whether this names a server, or needs none.
+pub fn is_proxy(proxy: &stored::Proxy) -> bool {
+    settings::proxy(proxy).is_some()
 }
 
 impl Engine {

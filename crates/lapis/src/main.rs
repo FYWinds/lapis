@@ -18,6 +18,7 @@ mod navigator;
 mod network;
 mod now;
 mod now_bar;
+mod onboarding;
 mod pages;
 mod playback;
 mod qr_code;
@@ -100,10 +101,12 @@ fn main() {
 }
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
-    let looks = services::looks(&ground.preferences().get().appearance);
+    let settings = ground.preferences().get();
+    let looks = services::looks(&settings.appearance);
+    let is_hidden = desktop::starts_hidden(&settings);
     lapis_ui::init(cx, looks);
     install_experiments(cx);
-    keys::bind(&ground.preferences().get().shortcuts, cx);
+    keys::bind(settings, cx);
     #[cfg(feature = "devtools")]
     offer_choices(&source, cx);
 
@@ -119,6 +122,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     let options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(960.), px(600.))),
+        show: !is_hidden,
         // The shell draws the title bar.
         titlebar: Some(TitlebarOptions {
             title: Some("lapis".into()),
@@ -226,6 +230,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_scenes(backend.clone(), cx);
         offer_sessions(backend, cx);
         offer_outputs(backend, cx);
+        offer_trials(backend, cx);
     }
     offer_tracks(cx);
     lapis_devtools::set_report(cx, Box::new(report));
@@ -559,6 +564,41 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
                     preferences.update(|settings| settings.appearance.motion = MOTIONS[index]);
                 }
             }),
+        },
+    );
+}
+
+/// What becomes of what the settings try.
+#[cfg(feature = "devtools")]
+fn offer_trials(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
+    use fixtures::Way;
+    use lapis_devtools::Choice;
+
+    let (now, then) = (backend.trials(), backend.trials());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "proxy",
+            title: "试代理时",
+            note: "",
+            options: Way::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let way = now.way();
+                Way::ALL.iter().position(|it| it.0 == way).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_way(Way::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.trials(), backend.trials());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "device",
+            title: "换设备标识时",
+            note: "",
+            options: vec![("switches", "换得成"), ("stays", "写不下来")],
+            current: Box::new(move |_| now.keeps_device().into()),
+            choose: Rc::new(move |index, _| then.set_keeps_device(index == 1)),
         },
     );
 }

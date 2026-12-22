@@ -325,7 +325,7 @@ impl Shows for Content {
         let keys = shortcuts
             .get(Action::DesktopLyrics, Reach::Global)
             .filter(|_| shortcuts.global_enabled)
-            .map(|keys| format!("随时可以按 {} 开关", super::keys::written(keys)));
+            .map(|keys| format!("随时可以按 {} 开关", crate::keys::written(keys)));
         let shown = Item::row("desktop-shown", "显示桌面歌词", move |_, _| {
             switch("desktop-shown", now.shown, |settings, on| {
                 settings.desktop_lyrics.shown = on;
