@@ -29,7 +29,6 @@ use crate::comments::Comments;
 use crate::controls::{Controls, sleep_menu, sleep_text};
 use crate::episodes::{self, Group};
 use crate::introduction::Introduction;
-use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::route::Route;
 use crate::services::services;
@@ -279,7 +278,7 @@ impl EpisodePage {
         let services = services(cx);
         let version = services.listened.read(cx).version();
         let has_timer = services.playback.read(cx).snapshot().timer.is_some();
-        let is_current = is_playing(self.id, cx).is_some();
+        let is_current = episodes::playing(self.id, cx).is_some();
         if version != self.version || is_current || has_timer || self.had_timer {
             self.had_timer = has_timer;
             self.version = version;
@@ -304,7 +303,7 @@ impl EpisodePage {
     /// Where it is, or was left.
     fn at(&self, episode: &Episode, cx: &App) -> Duration {
         let services = services(cx);
-        if is_playing(self.id, cx).is_some() {
+        if episodes::playing(self.id, cx).is_some() {
             return services.playback.read(cx).position(cx).at;
         }
         match services.listened.read(cx).of(self.id, cx) {
@@ -399,7 +398,7 @@ impl EpisodePage {
                 listened.is_finished(self.id, cx),
             )
         };
-        let (icon, label) = match is_playing(self.id, cx) {
+        let (icon, label) = match episodes::playing(self.id, cx) {
             Some(true) => (IconName::PauseFilled, "暂停"),
             _ if is_begun => (IconName::PlayFilled, "接着听"),
             _ if is_finished => (IconName::PlayFilled, "再听一遍"),
@@ -463,7 +462,7 @@ impl EpisodePage {
             .icon_size(px(24.))
             .color(cx.theme().text)
             .tooltip(tip)
-            .disabled(is_playing(self.id, cx).is_none())
+            .disabled(episodes::playing(self.id, cx).is_none())
             .act(move |_, cx| {
                 transport::leap(back, cx);
                 None
@@ -493,7 +492,7 @@ impl EpisodePage {
             return div().into_any_element();
         }
         let services = services(cx);
-        let is_current = is_playing(self.id, cx).is_some();
+        let is_current = episodes::playing(self.id, cx).is_some();
         let speed = services.settings.read(cx).remembered.podcast_speed;
         let is_finished = services.listened.read(cx).is_finished(self.id, cx);
         let page = cx.entity().downgrade();
@@ -746,7 +745,7 @@ fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
         .item(
             MenuItem::new(label)
                 .icon(icon)
-                .disabled(is_playing(episode.id, cx).is_some())
+                .disabled(episodes::playing(episode.id, cx).is_some())
                 .on_select(move |_, cx| {
                     episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
                 }),
@@ -843,7 +842,7 @@ impl Page for EpisodePage {
         Some(Headline {
             title: episode.title.clone().into(),
             cover,
-            playing: is_playing(episode.id, cx) == Some(true),
+            playing: episodes::playing(episode.id, cx) == Some(true),
             play: can_play.then(|| {
                 let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.

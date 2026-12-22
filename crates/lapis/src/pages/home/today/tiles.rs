@@ -24,6 +24,7 @@ use lapis_ui::{
 use super::places::Size;
 use super::{Period, Today};
 use crate::asked::Asked;
+use crate::pages::files;
 use crate::pages::home::data::{DAYS, HomeData};
 use crate::pages::home::data::{chart_entry, ranked};
 use crate::pages::home::going::{self, Left};
@@ -1781,7 +1782,7 @@ fn some_episodes(
     window: &mut Window,
     cx: &mut App,
 ) -> Drawn {
-    let playing = (group.episodes.iter()).find_map(|it| listened::is_playing(it.id, cx));
+    let playing = (group.episodes.iter()).find_map(|it| episodes::playing(it.id, cx));
     if frame.size == Size::Small {
         let first = &group.episodes[0];
         let pressed = group.clone();
@@ -1789,7 +1790,7 @@ fn some_episodes(
             0,
             0.,
             32.,
-            listened::is_playing(first.id, cx),
+            episodes::playing(first.id, cx),
             "播放",
             move |cx| pressed.toggle(0, cx),
             cx,
@@ -1815,7 +1816,7 @@ fn some_episodes(
                 title: episode.title.clone().into(),
                 note: episodes::of_podcast(episode).into(),
                 part: 0.,
-                playing: listened::is_playing(episode.id, cx),
+                playing: episodes::playing(episode.id, cx),
                 tip: "播放",
                 is_away: false,
                 act: Rc::new(move |cx| pressed.toggle(at, cx)),
@@ -2012,16 +2013,11 @@ fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             None,
         );
     }
-    let source = Source {
-        origin: Origin::Local,
-        name: "本地音乐".into(),
-        scene: Scene::Elsewhere,
-    };
     Set {
         title: "本地音乐",
         route: Route::Local,
         count: format!("{} 首", thousands(files.len())),
-        group: Group::of_files(files, source),
+        group: Group::of_files(files, files::local_source()),
         foot: None,
     }
     .draw(frame, window, cx)
@@ -2038,7 +2034,7 @@ fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
         title: "下载好的歌",
         route: Route::Downloads,
         count: format!("{} 首", thousands(songs.len())),
-        group: Group::new(songs, item::downloads_source()),
+        group: Group::new(songs, files::downloads_source()),
         foot: None,
     }
     .draw(frame, window, cx)

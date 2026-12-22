@@ -384,7 +384,7 @@ impl ArtistPage {
 
     fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
-        playback.is_from(Origin::Artist(self.id)) && playback.is_playing()
+        playback.plays_from(Origin::Artist(self.id)) == Some(true)
     }
 
     fn play(&self, cx: &mut App) {

@@ -596,7 +596,7 @@ impl CloudPage {
 
     fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
-        playback.is_from(Origin::Cloud) && playback.is_playing()
+        playback.plays_from(Origin::Cloud) == Some(true)
     }
 
     fn play_all(&self, cx: &mut Context<Self>) {

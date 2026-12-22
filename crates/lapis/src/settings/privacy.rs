@@ -1,85 +1,22 @@
 //! What the service is told, and what this machine remembers.
 
-use gpui::{App, Context, IntoElement, Task, Window, div, prelude::*, px};
-use lapis_store::PastSearch;
-use lapis_ui::{ActiveTheme, Icon, IconName, Toast, Toggle, toast};
+use gpui::{App, Context, IntoElement, Window, div, prelude::*, px};
+use lapis_ui::{ActiveTheme, Icon, IconName, Toggle};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, switch, value};
 use super::{Question, Shows, ask};
 use crate::engine::Change;
+use crate::search::History;
 use crate::services::{change_account, services};
-use crate::words;
 
-pub struct Content {
-    /// `None` until they are read.
-    searches: Option<Vec<PastSearch>>,
-    reading: Task<()>,
-}
+pub struct Content;
 
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let library = services(cx).library.clone();
-        // Everybody has their own.
-        cx.observe(&library, |this, _, cx| this.read(cx)).detach();
-        Self {
-            searches: None,
-            reading: Task::ready(()),
-        }
-    }
-
-    fn read(&mut self, cx: &mut Context<Self>) {
-        let searches = services(cx).engine.profile().searches();
-        self.reading = cx.spawn(async move |this, cx| {
-            let searches = searches.await;
-            let _ = this.update(cx, |this, cx| {
-                match searches {
-                    Ok(searches) => this.searches = Some(searches),
-                    Err(error) => log::warn!("nobody knows what was searched for: {error}"),
-                }
-                cx.notify();
-            });
-        });
-    }
-
-    fn clear(&mut self, cx: &mut Context<Self>) {
-        let Some(before) = self.searches.take().filter(|it| !it.is_empty()) else {
-            return;
-        };
-        self.searches = Some(Vec::new());
-        cx.notify();
-        let profile = services(cx).engine.profile();
-        let cleared = profile.clear_searches();
-        self.reading = cx.spawn(async move |this, cx| {
-            let cleared = cleared.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = cleared {
-                    toast(cx, words::failed("没能清空", &error));
-                    return this.read(cx);
-                }
-                let this = cx.weak_entity();
-                let undone = Toast::new("已清空搜索历史").icon(IconName::Trash).action(
-                    "撤销",
-                    move |_, cx| {
-                        let restored = profile.restore_searches(before.clone());
-                        let _ = this.update(cx, |this, cx| this.restore(restored, cx));
-                    },
-                );
-                toast(cx, undone);
-            });
-        });
-    }
-
-    fn restore(&mut self, restored: lapis_store::Reply<()>, cx: &mut Context<Self>) {
-        self.reading = cx.spawn(async move |this, cx| {
-            let restored = restored.await;
-            let _ = this.update(cx, |this, cx| {
-                if let Err(error) = restored {
-                    toast(cx, words::failed("没能撤销", &error));
-                }
-                this.read(cx);
-            });
-        });
+        let history = services(cx).searches.clone();
+        cx.observe(&history, |_, _, cx| cx.notify()).detach();
+        Self
     }
 }
 
@@ -157,13 +94,13 @@ impl Shows for Content {
         .of([setting!(privacy.random_device)])
         .undo(|_, cx| switch_device(false, cx));
 
-        let count = self.searches.as_ref().map(Vec::len);
-        let this = cx.weak_entity();
+        let history = services(cx).searches.clone();
+        let count = history.read(cx).past().map(<[_]>::len);
         let searches = Item::row("searches", "搜索历史", move |_, cx| match count {
             None => div().into_any_element(),
             Some(0) => value("已经清空", cx).into_any_element(),
             Some(_) => button("clear-searches", "清空", move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.clear(cx));
+                history.update(cx, History::clear);
             })
             .into_any_element(),
         })
@@ -176,9 +113,5 @@ impl Shows for Content {
             Group::new().item(reports).item(telemetry).item(device),
             Group::new().item(searches),
         ]
-    }
-
-    fn entered(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.read(cx);
     }
 }

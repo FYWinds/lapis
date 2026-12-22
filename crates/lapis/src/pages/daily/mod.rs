@@ -277,7 +277,11 @@ impl DailyPage {
         if let Some(list) = self.listing.songs() {
             list.update(cx, |list, cx| list.exchange(old, Self::entry(&new), cx));
         }
-        let is_from_here = services(cx).playback.read(cx).is_from(Origin::Daily);
+        let is_from_here = services(cx)
+            .playback
+            .read(cx)
+            .plays_from(Origin::Daily)
+            .is_some();
         if is_from_here {
             let player = services(cx).engine.player();
             player.replace(old, Candidate::from(&new.song));

@@ -523,21 +523,24 @@ impl Playback {
         is_moving(&self.snapshot.state)
     }
 
-    /// Whether the queue was started from this list.
-    pub fn is_from(&self, origin: Origin) -> bool {
-        let source = self.snapshot.queue.source();
-        source.is_some_and(|source| source.origin == origin)
+    /// Whether this is what plays, and `true` while it is not paused.
+    pub fn plays(&self, track: Track) -> Option<bool> {
+        (self.track() == Some(track)).then(|| self.is_playing())
     }
 
-    /// The same for one of several that are from the same place, like an album
-    /// in the music library of this machine.
-    pub fn is_from_list(&self, list: &Source) -> bool {
-        let source = self.snapshot.queue.source();
-        source.is_some_and(|source| {
-            let is_told_apart =
-                matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
-            source.origin == list.origin && (!is_told_apart || source.name == list.name)
-        })
+    /// The same for anything that comes from there.
+    pub fn plays_from(&self, origin: Origin) -> Option<bool> {
+        let source = self.snapshot.queue.source()?;
+        (source.origin == origin).then(|| self.is_playing())
+    }
+
+    /// The same for a list. Some places have several, like the albums in the
+    /// music library of this machine; only their names tell them apart.
+    pub fn plays_list(&self, list: &Source) -> Option<bool> {
+        let is_told_apart = matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
+        let source = self.snapshot.queue.source()?;
+        self.plays_from(list.origin)
+            .filter(|_| !is_told_apart || source.name == list.name)
     }
 
     /// At this moment.

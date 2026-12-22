@@ -128,9 +128,8 @@ impl Kind {
 
     /// Whether what plays is from it, and `true` while that is not paused.
     pub fn playing(self, cx: &App) -> Option<bool> {
-        let playback = services(cx).playback.read(cx);
-        (self.origin() != Origin::Other && playback.is_from(self.origin()))
-            .then(|| playback.is_playing())
+        let origin = Some(self.origin()).filter(|origin| *origin != Origin::Other)?;
+        services(cx).playback.read(cx).plays_from(origin)
     }
 }
 

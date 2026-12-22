@@ -190,7 +190,13 @@ fn source(
         // The service has names for these, too, but they are not known.
         (
             Scene::Heartbeat | Scene::Elsewhere,
-            Origin::Ranking(..) | Origin::Recent | Origin::Cloud | Origin::Local | Origin::Other,
+            Origin::Ranking(..)
+            | Origin::Recent
+            | Origin::Cloud
+            | Origin::Local
+            | Origin::LocalPart(_)
+            | Origin::Downloads
+            | Origin::Other,
         ) => ("", none(), "track"),
     }
 }

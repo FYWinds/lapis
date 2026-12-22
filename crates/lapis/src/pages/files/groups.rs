@@ -6,14 +6,14 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, Pixels, SharedString, Window, prelude::*};
 use lapis_files::{Group, LocalSong};
-use lapis_model::{Artwork, Origin, PlayMode, Scene};
+use lapis_model::{Artwork, LocalPart, Origin, PlayMode, Scene};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::thousands;
 use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem};
 
 use super::name_of;
 use super::shelf::shelf;
-use crate::route::{LocalPart, Route};
+use crate::route::Route;
 use crate::services::services;
 use crate::{artwork, navigator, song_actions};
 
@@ -47,10 +47,10 @@ impl GroupKind {
     }
 }
 
-/// Where songs of the library are played from, by the name of the list.
-pub fn source(name: impl Into<Arc<str>>) -> Source {
+/// Where songs are played from that are on this machine.
+fn source(origin: Origin, name: impl Into<Arc<str>>) -> Source {
     Source {
-        origin: Origin::Local,
+        origin,
         name: name.into(),
         scene: Scene::Elsewhere,
     }
@@ -59,27 +59,16 @@ pub fn source(name: impl Into<Arc<str>>) -> Source {
 pub const LOCAL: &str = "本地音乐";
 pub const DOWNLOADS: &str = "下载";
 
-/// The page of the list something was played from.
-pub fn route_of(source: &Source, cx: &mut App) -> Route {
-    if &*source.name == DOWNLOADS {
-        return Route::Downloads;
-    }
-    if &*source.name == LOCAL {
-        return Route::Local;
-    }
-    let state = shelf(cx).read(cx).local().clone();
-    let find = |kind: GroupKind, groups: Arc<[Group]>| {
-        let is_it = |group: &&Group| *kind.title(group) == *source.name;
-        groups.iter().find(is_it).map(|group| kind.part(group))
-    };
-    let part = find(GroupKind::Album, state.songs.albums())
-        .or_else(|| find(GroupKind::Artist, state.songs.artists()))
-        .or_else(|| {
-            let is_it = |folder: &&lapis_files::Folder| name_of(&folder.path) == *source.name;
-            let folder = state.folders.iter().find(is_it);
-            folder.map(|folder| LocalPart::Folder(folder.id))
-        });
-    part.map_or(Route::Local, Route::LocalPart)
+pub fn local_source() -> Source {
+    source(Origin::Local, LOCAL)
+}
+
+pub fn downloads_source() -> Source {
+    source(Origin::Downloads, DOWNLOADS)
+}
+
+pub fn part_source(part: LocalPart, title: &SharedString) -> Source {
+    source(Origin::LocalPart(part), title.as_str())
 }
 
 /// The page of a group in the catalogue.
@@ -103,15 +92,15 @@ fn candidates(songs: &[Arc<LocalSong>], cx: &mut App) -> Vec<Candidate> {
 }
 
 /// Whether what plays is from this list, and `true` while it is not paused.
-pub fn playing(source: &Source, cx: &App) -> Option<bool> {
+pub fn playing(list: Origin, cx: &App) -> Option<bool> {
     let playback = services(cx).playback.read(cx);
-    (playback.is_from_list(source)).then(|| playback.is_playing())
+    playback.is_from(list).then(|| playback.is_playing())
 }
 
 /// Plays them, or pauses and goes on if they are what plays.
 pub fn toggle(songs: &[Arc<LocalSong>], source: Source, cx: &mut App) {
     let playback = services(cx).playback.clone();
-    if playback.read(cx).is_from_list(&source) {
+    if playback.read(cx).is_from(source.origin) {
         return playback.read(cx).toggle(cx);
     }
     play_anew(songs, source, false, cx);
@@ -130,16 +119,17 @@ pub fn play_anew(songs: &[Arc<LocalSong>], source: Source, shuffled: bool, cx: &
 
 fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     let title = kind.title(group);
+    let source = part_source(kind.part(group), &title);
     let play = |shuffled: bool| {
-        let (songs, source) = (group.songs.clone(), source(title.to_string()));
+        let (songs, source) = (group.songs.clone(), source.clone());
         move |_: &mut Window, cx: &mut App| play_anew(&songs, source.clone(), shuffled, cx)
     };
     let (icon, label) = song_actions::next_words(cx);
     let next = {
-        let (songs, title) = (group.songs.clone(), title.clone());
+        let (songs, source) = (group.songs.clone(), source.clone());
         move |_: &mut Window, cx: &mut App| {
             let list = candidates(&songs, cx);
-            song_actions::line_up(&title, list, source(title.to_string()), cx);
+            song_actions::line_up(&title, list, source.clone(), cx);
         }
     };
     let menu = Menu::new()
@@ -211,16 +201,15 @@ pub fn card(
     let (artwork, seed) = picture(&group.songs);
     let side = Card::cover_size(shape, width);
     let cover = artwork::cover(&artwork, seed, side, window, cx);
-    let list = source(title.to_string());
     let part = kind.part(group);
-    let (songs, plays) = (group.songs.clone(), list.clone());
+    let (songs, source) = (group.songs.clone(), part_source(part, &title));
     let group = group.clone();
     Card::new(("group", key_of(&group.key)), shape, width, title)
         .cover(cover)
         .details(details)
-        .playing(playing(&list, cx))
+        .playing(playing(source.origin, cx))
         .on_open(move |_, _, cx| navigator::go(Route::LocalPart(part), cx))
-        .on_play(move |_, _, cx| toggle(&songs, plays.clone(), cx))
+        .on_play(move |_, _, cx| toggle(&songs, source.clone(), cx))
         .menu(move |_, cx| menu(kind, &group, cx))
         .into_any_element()
 }
@@ -263,5 +252,31 @@ pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
                 path: Some(folder.path.clone()),
             })
         }
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_model::SongId;
+
+    use super::*;
+    use crate::{fixtures, made_up};
+
+    #[gpui::test]
+    fn albums_of_the_same_name_are_told_apart(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (one, other) = (LocalPart::Album(1), LocalPart::Album(2));
+        cx.update(|cx| {
+            let songs = fixtures::picks(SongId(100_321), 2).songs;
+            let list: Vec<_> = songs.iter().map(Candidate::from).collect();
+            let playback = services(cx).playback.clone();
+            playback.update(cx, |playback, cx| {
+                playback.play_list(list, None, part_source(one, &"Best of".into()), cx);
+            });
+        });
+        let playing = |part, cx: &App| playing(Origin::LocalPart(part), cx);
+        made_up::until(cx, "the song", |cx| playing(one, cx) == Some(true));
+        assert_eq!(cx.read(|cx| playing(other, cx)), None);
     }
 }

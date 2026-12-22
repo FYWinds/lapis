@@ -1,31 +1,25 @@
 //! What takes room on the disk: the songs that were downloaded, and what is only
 //! kept to be there faster.
 
-use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Hsla, SharedString, Subscription, Task, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, Context, Hsla, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    relative,
 };
-use lapis_files::{
-    DownloadId, Downloaded, DownloadsState, Failure, FailureKind, Item as Kept, MoveState, Moving,
-    Space, check_folder, name_of,
-};
+use lapis_files::{Downloaded, Item as Kept, MoveState, Moving, Space, name_of};
 use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, Quality, Song, SongId};
 use lapis_store::settings::{Downloads, FileName, Subfolders};
 use lapis_ui::format::size;
-use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconName, SelectOption, Toast,
-    toast,
-};
+use lapis_ui::{ActiveTheme, Button, Icon, IconName, SelectOption, Toast, toast};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button, pick, switch, value};
 use super::{Question, Shows, ask, is_open};
 use crate::engine::Cached;
-use crate::outside::{self, Wanted};
+use crate::outside;
+use crate::pages::files::{disk, download_folder};
 use crate::services::services;
 
 /// A disk with less than this is about to be full.
@@ -34,14 +28,6 @@ const LITTLE: u64 = 2 << 30;
 const LOOK: Duration = Duration::from_millis(200);
 /// So many of the files that stayed behind are named.
 const NAMED: usize = 5;
-
-/// A folder the user has chosen, while they are asked about the files.
-struct Choice {
-    folder: PathBuf,
-    /// The files that are somewhere else now.
-    files: Vec<DownloadId>,
-    takes_along: bool,
-}
 
 pub struct Content {
     /// `None` before it was measured, and an error if there is no such disk.
@@ -55,14 +41,8 @@ pub struct Content {
     elsewhere: usize,
     /// Why a folder cannot be used.
     refused: Option<SharedString>,
-    choice: Option<Choice>,
-    is_choosing: bool,
-    /// Files are to go into another folder, and it was not said yet how that
-    /// ended.
-    is_moving: bool,
     measuring: Task<()>,
     asking: Task<()>,
-    taking: Task<()>,
     looking: Option<Task<()>>,
     _following: (Task<()>, Subscription),
 }
@@ -72,12 +52,15 @@ impl Content {
         let services = services(cx);
         let settings = services.settings.clone();
         let mut watch = services.engine.downloads().watch();
-        let following =
-            cx.spawn(
-                async move |this, cx| {
-                    while watch.changed().await && this.update(cx, Self::follow).is_ok() {}
-                },
-            );
+        let following = cx.spawn(async move |this, cx| {
+            // Otherwise it catches up when it is opened.
+            let follow = |this: &mut Self, cx: &mut Context<Self>| {
+                if is_open(cx) {
+                    this.follow(cx);
+                }
+            };
+            while watch.changed().await && this.update(cx, follow).is_ok() {}
+        });
         let watching = cx.observe(&settings, |this, _, cx| {
             let limit = parts::now(cx).cache.limit_gb;
             if std::mem::replace(&mut this.limit, limit) != limit {
@@ -92,12 +75,8 @@ impl Content {
             stayed: None,
             elsewhere: 0,
             refused: None,
-            choice: None,
-            is_choosing: false,
-            is_moving: false,
             measuring: Task::ready(()),
             asking: Task::ready(()),
-            taking: Task::ready(()),
             looking: None,
             _following: (following, watching),
         }
@@ -107,22 +86,8 @@ impl Content {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let state = services(cx).engine.downloads().state();
         self.elsewhere = state.elsewhere().len();
-        if let Some(moving) = &state.moving {
-            match moving.state {
-                MoveState::Running => {
-                    self.is_moving = true;
-                    self.look(cx);
-                }
-                MoveState::Done if moving.failed.is_empty() => {
-                    // There is nothing more to say than this.
-                    services(cx).engine.downloads().cancel_move();
-                    if std::mem::take(&mut self.is_moving) && moving.moved > 0 {
-                        let done = Toast::new(format!("搬好了 {} 首", moving.moved));
-                        toast(cx, done.icon(IconName::CircleCheck));
-                    }
-                }
-                _ => {}
-            }
+        if (state.moving.as_ref()).is_some_and(|it| it.state == MoveState::Running) {
+            self.look(cx);
         }
         self.measure(cx);
         cx.notify();
@@ -183,94 +148,13 @@ impl Content {
     fn choose(&mut self, cx: &mut Context<Self>) {
         self.refused = None;
         cx.notify();
-        let chosen = outside::choose(Wanted::Folder, "用这个文件夹", cx);
+        let chosen = download_folder::choose(cx);
         self.asking = cx.spawn(async move |this, cx| {
-            let Some(folder) = chosen.await.pop() else {
-                return;
-            };
-            let checked = if folder.parent().is_none() {
-                Err("不能直接放在盘的最外层，在里面选一个文件夹")
-            } else {
-                let checked = check_folder(folder.clone()).await;
-                checked.map_err(|failure| {
-                    log::warn!("a folder is no good for downloads: {}", failure.detail);
-                    trouble(&failure)
-                })
-            };
+            let refused = chosen.await.err();
             let _ = this.update(cx, |this, cx| {
-                match checked {
-                    Ok(()) => this.take_folder(folder, cx),
-                    Err(why) => {
-                        this.refused = Some(format!("{}：{why}", folder.display()).into());
-                    }
-                }
+                this.refused = refused;
                 cx.notify();
             });
-        });
-    }
-
-    fn take_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        let engine = &services(cx).engine;
-        if folder == engine.download_folder() {
-            return;
-        }
-        let mut state = DownloadsState::clone(&engine.downloads().state());
-        state.folder = folder.clone();
-        let files = state.elsewhere();
-        if files.is_empty() {
-            return self.go(folder, Vec::new(), cx);
-        }
-        self.choice = Some(Choice {
-            folder,
-            files,
-            takes_along: true,
-        });
-        self.is_choosing = true;
-    }
-
-    /// Downloads go into `folder` from now on, and these files as well.
-    fn go(&mut self, folder: PathBuf, files: Vec<DownloadId>, cx: &mut Context<Self>) {
-        let before = services(cx).engine.download_folder();
-        let said = if files.is_empty() {
-            Toast::new(format!("以后下载到 {}", folder.display()))
-        } else {
-            Toast::new(format!(
-                "正在把 {} 首搬到 {}",
-                files.len(),
-                folder.display()
-            ))
-        };
-        self.switch(folder, files.clone(), cx);
-        let this = cx.weak_entity();
-        let said = said.icon(IconName::Folder).action("撤销", move |_, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.switch(before.clone(), files.clone(), cx);
-            });
-        });
-        toast(cx, said);
-    }
-
-    fn switch(&mut self, folder: PathBuf, files: Vec<DownloadId>, cx: &mut Context<Self>) {
-        let engine = &services(cx).engine;
-        let chosen = (folder != engine.usual_download_folder()).then(|| folder.clone());
-        parts::change(cx, |settings| settings.downloads.folder = chosen);
-        let mut watch = engine.downloads().watch();
-        self.is_moving = !files.is_empty();
-        // They go to where downloads go, so that has to be the new folder first.
-        self.taking = cx.spawn(async move |this, cx| {
-            loop {
-                let is_there = this.update(cx, |_, cx| {
-                    let downloads = services(cx).engine.downloads();
-                    let is_there = downloads.state().folder == folder;
-                    if is_there && !files.is_empty() {
-                        downloads.move_files(files.clone());
-                    }
-                    is_there
-                });
-                if is_there.unwrap_or(true) || !watch.changed().await {
-                    return;
-                }
-            }
         });
     }
 
@@ -349,18 +233,6 @@ impl Content {
     }
 }
 
-/// What is wrong with a file or a folder.
-fn trouble(failure: &Failure) -> &'static str {
-    match failure.kind {
-        FailureKind::NoFolder => "找不到这个文件夹，它所在的盘可能没有连接",
-        FailureKind::NoPermission => "这里不让写入",
-        FailureKind::DiskFull => "盘上的空间不够",
-        FailureKind::InUse => "正被别的程序打开着，关掉它再试",
-        FailureKind::Damaged => "搬过去的和原来的对不上",
-        _ => "这个盘读写时出了问题",
-    }
-}
-
 fn title(file: &Downloaded) -> SharedString {
     match &*file.item {
         Kept::Song(song) => &song.title,
@@ -413,7 +285,11 @@ fn move_card(
         ),
         MoveState::Stopped(failure) => (
             "没能搬完".into(),
-            format!("{}。还有 {left} 首留在原来的地方", trouble(failure)).into(),
+            format!(
+                "{}。还有 {left} 首留在原来的地方",
+                download_folder::trouble(failure)
+            )
+            .into(),
             vec![resume("再试一次"), cancel()],
         ),
         MoveState::Done => {
@@ -443,7 +319,7 @@ fn move_card(
                 div()
                     .min_w_0()
                     .text_color(theme.danger)
-                    .child(trouble(failure)),
+                    .child(download_folder::trouble(failure)),
             )
     });
     let more = moving.failed.len().saturating_sub(NAMED);
@@ -488,19 +364,6 @@ fn move_card(
             card.child(list.children(failed).children(more))
         })
         .into_any_element()
-}
-
-/// The disk of a path, as in `D 盘`.
-fn disk(path: &Path) -> Option<char> {
-    match path.components().next()? {
-        Component::Prefix(prefix) => {
-            let text = prefix.as_os_str().to_string_lossy();
-            let mut letters = text.trim_start_matches(r"\\?\").chars();
-            letters.next().filter(|_| letters.next() == Some(':'))
-        }
-        _ => None,
-    }
-    .map(|letter| letter.to_ascii_uppercase())
 }
 
 /// What takes how much of the disk that the downloads are on.
@@ -774,82 +637,11 @@ impl Shows for Content {
             Group::titled("缓存").item(most).item(clean),
         ]
     }
-
-    fn over(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let choice = self.choice.as_ref()?;
-        let theme = cx.theme();
-        let place = div()
-            .px(px(12.))
-            .py(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(theme.radius_md)
-            .bg(theme.ink(0.05))
-            .child(
-                Icon::new(IconName::Folder)
-                    .size(px(16.))
-                    .color(theme.text_secondary),
-            )
-            .child(div().min_w_0().child(choice.folder.display().to_string()));
-        let this = cx.weak_entity();
-        let along = Checkbox::new("take-along", choice.takes_along)
-            .label(format!("把下载好的 {} 首也搬过去", choice.files.len()))
-            .on_change(move |on, _, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(choice) = &mut this.choice {
-                        choice.takes_along = on;
-                    }
-                    cx.notify();
-                });
-            });
-        let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.is_choosing = false;
-            cx.notify();
-        };
-        let this = cx.weak_entity();
-        let dialog = Dialog::new("download-folder", self.is_choosing)
-            .title("下载到哪里")
-            .width(px(440.))
-            .child(place)
-            .child(div().mt(px(14.)).child(along))
-            .button(
-                Button::new("folder-no", "取消")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| close(this, cx))),
-            )
-            .button(
-                Button::new("folder-yes", "用这个文件夹")
-                    .variant(ButtonVariant::Primary)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        close(this, cx);
-                        let Some(choice) = &this.choice else {
-                            return;
-                        };
-                        let files = if choice.takes_along {
-                            choice.files.clone()
-                        } else {
-                            Vec::new()
-                        };
-                        this.go(choice.folder.clone(), files, cx);
-                    })),
-            )
-            .on_close(move |_, cx| {
-                let _ = this.update(cx, close);
-            });
-        Some(dialog.into_any_element())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_disk_is_known_by_its_letter() {
-        assert_eq!(disk(Path::new(r"d:\Music\lapis")), Some('D'));
-        assert_eq!(disk(Path::new(r"\\?\C:\Users")), Some('C'));
-        assert_eq!(disk(Path::new(r"\\server\music")), None);
-    }
 
     #[test]
     fn the_example_is_what_a_file_would_be_called() {
