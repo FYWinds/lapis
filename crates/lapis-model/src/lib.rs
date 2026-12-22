@@ -27,6 +27,7 @@ mod user;
 
 pub use accounts::{
     Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd, SessionEndCause,
+    SessionEnds,
 };
 pub use backend::{Answer, Backend};
 pub use catalog::{

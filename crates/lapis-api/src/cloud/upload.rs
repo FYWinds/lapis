@@ -69,6 +69,10 @@ const WAIT_MOST: Duration = Duration::from_secs(30);
 const SILENCE_LIMIT: u32 = 10;
 
 const NO_SPACE: i64 = 506;
+/// Why stands deeper in the answer than usual.
+const NOT_ENTERED: i64 = 409;
+/// Against the rules. Often without a word.
+const AGAINST_RULES: i64 = 410;
 /// Wants proof of a human.
 const RISKY: i64 = -462;
 
@@ -165,6 +169,11 @@ fn yes() -> bool {
     true
 }
 
+/// The service's own storage.
+const OWN_STORAGE: i64 = 1;
+/// Rented from somebody else.
+const RENTED_STORAGE: i64 = 3;
+
 /// Leave to put one file into a storage, and which one.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -174,6 +183,7 @@ struct SlotRecord {
     token: String,
     #[serde(default)]
     resource_id: Value,
+    /// Which storage.
     channel: i64,
     access_key_id: Option<String>,
     secret_access_key: Option<String>,
@@ -255,6 +265,9 @@ struct Status {
 
 /// The service is done with a file.
 const READY: i64 = 9;
+/// It has not begun, or is not done.
+const UNDER_WAY: [i64; 2] = [0, 1];
+const UNUSABLE: i64 = -1;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -285,23 +298,7 @@ impl Client {
         let kbps = bitrate.saturating_add(500) / 1000;
         let (name, stem) = (words(path.file_name()), words(path.file_stem()));
         let ending = words(path.extension()).to_lowercase();
-        if !SOUND_ENDINGS.contains(&ending.as_str()) {
-            return Err(refused(ErrorKind::Refused, "not a file it takes").with_notice(NOT_SOUND));
-        }
-
-        let content = Content::open(&path)?;
-        let size = content.size();
-        if size == 0 {
-            return Err(refused(ErrorKind::Refused, "an empty file").with_notice(NOT_SOUND));
-        }
-        if size > self.size_limit().await {
-            return Err(refused(ErrorKind::Limit, "too large a file").with_notice(TOO_LARGE));
-        }
-        let space = self.cloud_files(None).await?.space;
-        if space.capacity > 0 && space.used.saturating_add(size) > space.capacity {
-            return Err(refused(ErrorKind::Limit, "the drive has no room for it"));
-        }
-
+        let content = self.acceptable(&path, &ending).await?;
         let digest = content.md5().await?;
         tell(&steps, UploadStep::Sent(0));
         let checked = self
@@ -313,7 +310,7 @@ impl Client {
                     ("bitrate", kbps.into()),
                     ("checkToken", "".into()),
                     ("ext", format!(".{ending}").into()),
-                    ("length", size.into()),
+                    ("length", content.size().into()),
                     ("md5", digest.as_str().into()),
                     ("songId", "0".into()),
                     ("version", 1.into()),
@@ -366,15 +363,8 @@ impl Client {
                 entry.insert(field, value.into());
             }
         }
-        let cover = block_in_place(|| cover_beside(&path, &stem, &tags.album));
-        if let Some(cover) = self.store_beside(epoch, cover, "image").await {
-            entry.insert("coverid", cover.into());
-        }
-        let lyrics = block_in_place(|| lyrics_beside(&path, &stem));
-        if let Some(lyrics) = self.store_beside(epoch, lyrics, "txt").await {
-            entry.insert("lyricid", lyrics.into());
-            entry.insert("lyrictype", "lrc".into());
-        }
+        self.add_what_lies_beside(epoch, &path, &tags.album, &mut entry)
+            .await;
         let (song, wait) = self.enter(epoch, entry).await?;
         self.uploads.change(|places| places.remove(&(user, digest)));
         if let Some(wait) = wait {
@@ -385,7 +375,7 @@ impl Client {
         record.song_id = song.0;
         record.file_name = Some(name.as_str().into());
         if record.file_size == 0 {
-            record.file_size = size;
+            record.file_size = content.size();
         }
         if record.bitrate == 0 {
             record.bitrate = kbps;
@@ -398,6 +388,26 @@ impl Client {
         record.album.get_or_insert(tags.album);
         self.cloud_file(record)
             .ok_or_else(|| refused(ErrorKind::Server, "the file got no song"))
+    }
+
+    /// Opens the file, unless the drive would not take it.
+    async fn acceptable(self: &Arc<Self>, path: &Path, ending: &str) -> Result<Content> {
+        if !SOUND_ENDINGS.contains(&ending) {
+            return Err(refused(ErrorKind::Refused, "not a file it takes").with_notice(NOT_SOUND));
+        }
+        let content = Content::open(path)?;
+        let size = content.size();
+        if size == 0 {
+            return Err(refused(ErrorKind::Refused, "an empty file").with_notice(NOT_SOUND));
+        }
+        if size > self.size_limit().await {
+            return Err(refused(ErrorKind::Limit, "too large a file").with_notice(TOO_LARGE));
+        }
+        let space = self.cloud_files(None).await?.space;
+        if space.capacity > 0 && space.used.saturating_add(size) > space.capacity {
+            return Err(refused(ErrorKind::Limit, "the drive has no room for it"));
+        }
+        Ok(content)
     }
 
     async fn size_limit(self: &Arc<Self>) -> u64 {
@@ -479,7 +489,7 @@ impl Client {
                 .change(|places| places.insert(whose.clone(), place));
         };
         match slot.channel {
-            1 => {
+            OWN_STORAGE => {
                 let hosts = self.storage_hosts(&slot.bucket).await?;
                 let target = Target {
                     hosts: &hosts,
@@ -500,7 +510,7 @@ impl Client {
                 self.put_pieces(&target, content, context, &mut arrived)
                     .await
             }
-            3 => {
+            RENTED_STORAGE => {
                 let (Some(endpoint), Some(id), Some(secret)) =
                     (&slot.endpoint, &slot.access_key_id, &slot.secret_access_key)
                 else {
@@ -546,11 +556,12 @@ impl Client {
     }
 
     async fn slot(self: &Arc<Self>, epoch: Epoch, name: &str, digest: &str) -> Result<SlotRecord> {
+        let channel = RENTED_STORAGE.to_string();
         let mut form = String::new();
         for (field, value) in [
             ("bizKey", "9af6516d"),
             ("bucket", "jd-musicrep-privatecloud-audio-public"),
-            ("channel", "3"),
+            ("channel", channel.as_str()),
             ("filename", name),
             ("md5", digest),
             ("type", "audio"),
@@ -600,6 +611,26 @@ impl Client {
             }
         }
         Err(refused(ErrorKind::Offline, "no storage host is known"))
+    }
+
+    /// A picture and lyrics, where people keep them.
+    async fn add_what_lies_beside(
+        self: &Arc<Self>,
+        epoch: Epoch,
+        song: &Path,
+        album: &str,
+        entry: &mut Fields,
+    ) {
+        let stem = words(song.file_stem());
+        let cover = block_in_place(|| cover_beside(song, &stem, album));
+        if let Some(cover) = self.store_beside(epoch, cover, "image").await {
+            entry.insert("coverid", cover.into());
+        }
+        let lyrics = block_in_place(|| lyrics_beside(song, &stem));
+        if let Some(lyrics) = self.store_beside(epoch, lyrics, "txt").await {
+            entry.insert("lyricid", lyrics.into());
+            entry.insert("lyrictype", "lrc".into());
+        }
     }
 
     /// Stores a picture or lyrics that lie beside a song, and returns the
@@ -674,7 +705,7 @@ impl Client {
             .ask_uploads(epoch, HOST, "/api/upload/cloud/info/v2", entry)
             .await?;
         let entered = answer.read::<EnteredReply>();
-        if answer.code == 409
+        if answer.code == NOT_ENTERED
             && let Ok(EnteredReply {
                 private_cloud: Some(Entered { msg: Some(why), .. }),
                 ..
@@ -682,7 +713,7 @@ impl Client {
         {
             answer.message = Some(why.clone());
         }
-        if answer.code == 410 && answer.message.as_deref().is_none_or(str::is_empty) {
+        if answer.code == AGAINST_RULES && answer.message.as_deref().is_none_or(str::is_empty) {
             answer.message = Some(FORBIDDEN.to_owned());
         }
         answer.accept_change(&[(NO_SPACE, ErrorKind::Limit)])?;
@@ -729,10 +760,10 @@ impl Client {
             let status = status.ok_or_else(|| refused(ErrorKind::Server, "no word of the file"))?;
             match status.status {
                 READY => return Ok(()),
-                0 | 1 => {
+                under_way if UNDER_WAY.contains(&under_way) => {
                     wait = Duration::from_secs(status.wait_time).clamp(WAIT_LEAST, WAIT_MOST);
                 }
-                -1 => {
+                UNUSABLE => {
                     let error = refused(ErrorKind::Refused, "the service cannot use the file");
                     return Err(match &status.error_message {
                         Some(why) if !why.is_empty() => error.with_notice(why.as_str()),
