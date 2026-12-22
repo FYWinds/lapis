@@ -33,6 +33,7 @@ use crate::playing::{
 };
 use crate::seams;
 use crate::services::services;
+use crate::text::{common, desktop, desktop_mini as text};
 
 /// What was on the card goes sooner than the new comes.
 const OUT: Duration = Duration::from_millis(200);
@@ -67,7 +68,10 @@ impl About {
         let (title, by) = match &now {
             Some(now) => (now.title.clone(), now.by_text()),
             None if is_there => ("".into(), "".into()),
-            None => ("没有在播放".into(), "在主窗口里选一首歌".into()),
+            None => (
+                desktop::nothing_playing().into(),
+                text::choose_song().into(),
+            ),
         };
         Self {
             title,
@@ -240,7 +244,7 @@ impl Mini {
             );
         cover
             .child(
-                kept(tipped("mini-open-tip", "回主窗口", open))
+                kept(tipped("mini-open-tip", text::to_main(), open))
                     .absolute()
                     .inset_0(),
             )
@@ -316,7 +320,7 @@ impl Mini {
             .text_size(theme.text_small)
             .font_weight(FontWeight::MEDIUM)
             .on_click(move |_, window, cx| retry(window, cx))
-            .child("重试");
+            .child(common::retry());
         Some(kept(button))
     }
 
@@ -368,7 +372,7 @@ impl Mini {
             BarButton::new(id, IconName::X)
                 .size(px(size))
                 .icon_size(px(15.))
-                .tooltip("关闭")
+                .tooltip(common::close())
                 .act(move |window, cx| {
                     let _ = this.update(cx, |this, cx| this.close(window, cx));
                     None
@@ -461,7 +465,7 @@ impl Mini {
         let sizes = BarButton::new("strip-sizes-button", IconName::PictureInPicture)
             .size(px(30.))
             .icon_size(px(15.))
-            .tooltip("换大小");
+            .tooltip(text::resize());
         let buttons = (awake > 0.).then(|| {
             let controls = self.controls.read(cx);
             let row = div()
@@ -601,11 +605,11 @@ impl Mini {
             .whitespace_nowrap()
             .overflow_hidden();
         if queue.is_from_line() {
-            return line.child("你加到队列里的");
+            return line.child(text::from_queue());
         }
         match now::source(queue) {
             Some(("", name)) => line.child(name),
-            Some((kind, name)) => line.child(format!("来自{kind}")).child(
+            Some((kind, name)) => line.child(text::from(kind)).child(
                 div()
                     .min_w_0()
                     .truncate()
@@ -704,9 +708,9 @@ impl Mini {
                 });
             });
             kept(button.tooltip(if on_queue {
-                "回到歌词"
+                text::back_to_lyrics()
             } else {
-                "播放队列"
+                common::queue()
             }))
         });
         let side_buttons = div()
@@ -812,16 +816,21 @@ impl Mini {
         };
         let this = cx.entity().downgrade();
         let of_menu = this.clone();
-        let main = button("top-main", IconName::Maximize, "回主窗口").act(move |window, cx| {
-            let _ = this.update(cx, |this, cx| this.go_to_main(window, cx));
-            None
-        });
+        let main =
+            button("top-main", IconName::Maximize, text::to_main()).act(move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.go_to_main(window, cx));
+                None
+            });
         let more = DropdownMenu::new(
             "top-menu",
-            button("top-menu-button", IconName::Ellipsis, "更多"),
+            button("top-menu-button", IconName::Ellipsis, common::more()),
             move |_, cx| menu::all(&of_menu, cx),
         );
-        let sizes = button("top-sizes-button", IconName::PictureInPicture, "换大小");
+        let sizes = button(
+            "top-sizes-button",
+            IconName::PictureInPicture,
+            text::resize(),
+        );
         Some(
             div()
                 .absolute()

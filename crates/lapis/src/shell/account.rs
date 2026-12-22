@@ -16,6 +16,7 @@ use crate::app::looks;
 use crate::data::artwork;
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
+use crate::text::{common, shell_account as text};
 use crate::{login, settings};
 
 /// What only somebody who is signed in can do.
@@ -44,12 +45,12 @@ pub fn locked(act: Act, cx: &App) -> Option<SharedString> {
         return None;
     }
     let why = match act {
-        Act::Like => "登录后才能喜欢",
-        Act::Thumb => "登录后才能点赞",
-        Act::Reply => "登录后才能回复",
-        Act::Keep => "登录后才能收藏",
-        Act::Follow => "登录后才能关注",
-        Act::Subscribe => "登录后才能订阅",
+        Act::Like => text::sign_in_to_like(),
+        Act::Thumb => text::sign_in_to_thumb(),
+        Act::Reply => text::sign_in_to_reply(),
+        Act::Keep => text::sign_in_to_save(),
+        Act::Follow => text::sign_in_to_follow(),
+        Act::Subscribe => text::sign_in_to_subscribe(),
     };
     Some(why.into())
 }
@@ -59,14 +60,14 @@ pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     if is_signed_in(cx) {
         item
     } else {
-        item.disabled(true).hint("登录后可用")
+        item.disabled(true).hint(text::sign_in_first())
     }
 }
 
 /// The mark behind the name of anybody else: of them it is only known whether
 /// they are a member at all.
 pub fn member() -> Badge {
-    Badge::new("会员").tone(BadgeTone::Accent)
+    Badge::new(common::member()).tone(BadgeTone::Accent)
 }
 
 /// The mark behind the name of the account.
@@ -117,7 +118,7 @@ impl Render for AccountCapsule {
         let Some(Account { user, membership }) = account else {
             return capsule
                 .child(Avatar::new(px(24.)))
-                .child("未登录")
+                .child(text::signed_out())
                 .on_click(|_, _, cx| login::open(cx))
                 .into_any_element();
         };
@@ -133,20 +134,20 @@ impl Render for AccountCapsule {
         DropdownMenu::new("account-menu", capsule, move |_, cx| {
             Menu::new()
                 .item(
-                    MenuItem::new("我的主页")
+                    MenuItem::new(text::my_page())
                         .icon(IconName::User)
                         .on_select(move |_, cx| navigator::go(Route::Person(me), cx)),
                 )
                 .item(appearance_item(cx))
                 .item(
-                    MenuItem::new("设置")
+                    MenuItem::new(common::settings())
                         .icon(IconName::Settings)
                         .hint("Ctrl ,")
                         .on_select(|_, cx| settings::open(cx)),
                 )
                 .separator()
                 .item(
-                    MenuItem::new("退出登录")
+                    MenuItem::new(common::sign_out())
                         .icon(IconName::LogOut)
                         .on_select(|_, cx| login::leave(cx)),
                 )
@@ -158,11 +159,23 @@ impl Render for AccountCapsule {
 /// Each click goes on to the next one, and the menu stays for more.
 fn appearance_item(cx: &App) -> MenuItem {
     let (icon, name, next) = match cx.theme().mode {
-        AppearanceMode::System => (IconName::Monitor, "跟随系统", AppearanceMode::Light),
-        AppearanceMode::Light => (IconName::Sun, "浅色", AppearanceMode::Dark),
-        AppearanceMode::Dark => (IconName::Moon, "深色", AppearanceMode::System),
+        AppearanceMode::System => (
+            IconName::Monitor,
+            common::follow_system(),
+            AppearanceMode::Light,
+        ),
+        AppearanceMode::Light => (
+            IconName::Sun,
+            text::appearance_light(),
+            AppearanceMode::Dark,
+        ),
+        AppearanceMode::Dark => (
+            IconName::Moon,
+            text::appearance_dark(),
+            AppearanceMode::System,
+        ),
     };
-    MenuItem::new("深浅色")
+    MenuItem::new(text::appearance())
         .icon(icon)
         .hint(name)
         .stays()

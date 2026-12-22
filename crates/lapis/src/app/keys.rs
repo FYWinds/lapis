@@ -14,6 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MAPVK_VK_TO_CHAR, MapVirtualKeyW, VIRTUAL_KEY, VkKeyScanW,
 };
 
+use crate::text::app as text;
+
 actions!(
     lapis,
     [
@@ -207,7 +209,7 @@ pub fn caps(shortcut: &Shortcut) -> Vec<String> {
         (shortcut.win, "Win"),
     ];
     let key = match &*shortcut.key {
-        "Space" => "空格",
+        "Space" => text::key_space(),
         "Left" => "←",
         "Up" => "↑",
         "Right" => "→",

@@ -21,6 +21,7 @@ use crate::data::artwork;
 use crate::playing::now::Now;
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
+use crate::text::{common, desktop as text};
 
 /// One name for all that the system keeps for lapis. A development build must
 /// not write over what an installed one has told it.
@@ -138,14 +139,19 @@ impl Said {
         let liked = now.is_liked(cx);
         let mut buttons = Vec::new();
         let body = if now.is_episode() {
-            buttons.push(("退 15 秒", Press::Back));
-            buttons.push(("进 15 秒", Press::On));
+            buttons.push((text::leap_back(), Press::Back));
+            buttons.push((text::leap_on(), Press::On));
             now.origin().to_string()
         } else {
             if let Some(liked) = liked {
-                buttons.push((if liked { "取消喜欢" } else { "喜欢" }, Press::Like));
+                let label = if liked {
+                    common::unlike()
+                } else {
+                    common::like()
+                };
+                buttons.push((label, Press::Like));
             }
-            buttons.push(("下一首", Press::On));
+            buttons.push((common::next(), Press::On));
             let parts = [now.by_text(), now.origin()];
             let parts: Vec<_> = parts.iter().filter(|part| !part.is_empty()).collect();
             let parts: Vec<&str> = parts.into_iter().map(AsRef::as_ref).collect();
@@ -282,16 +288,16 @@ fn say_done(finished: Vec<Arc<Item>>, cx: &mut App) {
     let episodes = finished
         .iter()
         .filter(|item| matches!(***item, Item::Episode(_)));
-    let unit = match episodes.count() {
-        0 => "首",
-        all if all == finished.len() => "期",
-        _ => "个",
+    let count = finished.len();
+    let title = match episodes.count() {
+        0 => text::downloaded_songs(count),
+        all if all == count => text::downloaded_episodes(count),
+        _ => text::downloaded_items(count),
     };
-    let title = format!("下载好了 {} {unit}", finished.len());
     let names = finished.iter().take(3).map(|item| &**item.title());
-    let mut body = names.collect::<Vec<_>>().join("、");
-    if finished.len() > 3 {
-        body.push_str("……");
+    let mut body = names.collect::<Vec<_>>().join(text::downloaded_separator());
+    if count > 3 {
+        body = text::downloaded_more(body);
     }
     cx.spawn(async move |cx| {
         let Some((toasts, _)) = toasts(cx).await else {

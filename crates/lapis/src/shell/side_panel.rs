@@ -28,6 +28,7 @@ use crate::playing::queue_pane::QueuePane;
 use crate::playing::track_menu;
 use crate::services::services;
 use crate::shell::installed;
+use crate::text::{common, shell as text};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -264,7 +265,7 @@ impl SidePanel {
             .child(
                 BarButton::new("expand", IconName::Maximize)
                     .icon_size(px(15.))
-                    .tooltip("放大")
+                    .tooltip(text::panel_expand())
                     .act(|_, cx| {
                         player::open(Door::Panel, cx);
                         None
@@ -273,7 +274,7 @@ impl SidePanel {
             .child(
                 BarButton::new("close-panel", IconName::PanelRightClose)
                     .icon_size(px(17.))
-                    .tooltip("收起")
+                    .tooltip(common::collapse())
                     .act({
                         let this = cx.entity().downgrade();
                         move |_, cx| {
@@ -405,7 +406,7 @@ impl SidePanel {
             "panel-more",
             BarButton::new("panel-more-button", IconName::Ellipsis)
                 .size(px(28.))
-                .tooltip("更多"),
+                .tooltip(common::more()),
             track_menu::current,
         );
         let theme = cx.theme();
@@ -415,9 +416,9 @@ impl SidePanel {
         };
         let from = now.from.clone().map(|from| {
             let label = if now.is_episode() {
-                "播客："
+                text::panel_from_podcast()
             } else {
-                "专辑："
+                text::panel_from_album()
             };
             div()
                 .flex()
@@ -504,11 +505,19 @@ impl SidePanel {
             0 => SharedString::default(),
             count => count.to_string().into(),
         };
-        let words = if now.is_episode() { "介绍" } else { "歌词" };
+        let words = if now.is_episode() {
+            text::panel_about()
+        } else {
+            text::panel_lyrics()
+        };
         let mut tabs = vec![
             (Tab::Lyrics, words, SharedString::default()),
-            (Tab::Queue, "播放队列", queued),
-            (Tab::Comments, "评论", now::comments(self.comment_count(cx))),
+            (Tab::Queue, common::queue(), queued),
+            (
+                Tab::Comments,
+                common::comments(),
+                now::comments(self.comment_count(cx)),
+            ),
         ];
         if bare {
             tabs.remove(0);

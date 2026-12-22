@@ -13,6 +13,7 @@ use crate::search::{self, SearchPanel};
 use crate::services::services;
 use crate::shell::account::AccountCapsule;
 use crate::shell::navigator::{HEADLINE_COVER, Navigator};
+use crate::text::{common, shell as text};
 
 static META: ComponentMeta = component_meta!("TopBar");
 static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
@@ -33,7 +34,7 @@ pub struct TopBar {
 
 impl TopBar {
     pub fn new(navigator: Entity<Navigator>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、歌单"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::search_hint()));
         let panel = cx.new(|cx| SearchPanel::new(&search, &navigator, window, cx));
         search::install(&panel, cx);
         let network = services(cx).network.clone();
@@ -68,7 +69,7 @@ impl TopBar {
             .child(
                 IconButton::new("back", IconName::ChevronLeft)
                     .icon_size(px(18.))
-                    .tooltip("后退")
+                    .tooltip(text::back())
                     .disabled(!back)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.navigator.update(cx, |it, cx| it.go_back(cx));
@@ -77,7 +78,7 @@ impl TopBar {
             .child(
                 IconButton::new("forward", IconName::ChevronRight)
                     .icon_size(px(18.))
-                    .tooltip("前进")
+                    .tooltip(text::forward())
                     .disabled(!forward)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.navigator.update(cx, |it, cx| it.go_forward(cx));
@@ -111,9 +112,9 @@ impl TopBar {
         let theme = cx.theme();
         let scroll = page.scroll.clone();
         let (icon, tip) = if headline.playing {
-            (IconName::PauseFilled, "暂停")
+            (IconName::PauseFilled, common::pause())
         } else {
-            (IconName::PlayFilled, "播放")
+            (IconName::PlayFilled, common::play())
         };
         let play = headline.play.map(|play| {
             IconButton::new("headline-play", icon)
@@ -193,7 +194,7 @@ fn offline(cx: &App) -> Option<impl IntoElement + use<>> {
         .gap(px(6.))
         .text_color(theme.text_secondary)
         .child(Icon::new(IconName::WifiOff).color(theme.danger))
-        .child("没有网络")
+        .child(common::no_network())
         .on_click(|_, _, cx| {
             let answer = services(cx).ask(|it| it.refresh_account());
             cx.background_spawn(async move { drop(answer.await) })

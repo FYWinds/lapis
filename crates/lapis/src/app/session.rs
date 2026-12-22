@@ -14,6 +14,7 @@ use crate::data::days;
 use crate::engine::{Change, Changed, Engine};
 use crate::services::{reload, services};
 use crate::shell::navigator;
+use crate::text::{app as text, common};
 use crate::{login, onboarding, words};
 
 /// Has the account signed in, or out. It is done in the background, and
@@ -100,9 +101,9 @@ pub fn follow(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
             cx.update(|cx| {
                 show(changed, end, cx);
                 if is_other_device && is_signed_out {
-                    let switched = Toast::new("设备标识已切换，请重新登录")
+                    let switched = Toast::new(text::device_switched())
                         .icon(IconName::LogOut)
-                        .action("登录", |_, cx| login::open(cx));
+                        .action(common::sign_in(), |_, cx| login::open(cx));
                     toast(cx, switched);
                 }
             });
@@ -116,7 +117,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
     match changed {
         Changed::Nothing => {}
         Changed::Failed(error) => {
-            toast(cx, words::failed("没能改成", &error));
+            toast(cx, words::failed(text::not_changed(), &error));
         }
         Changed::Looks => {
             let account = services(cx).engine.account();
@@ -134,7 +135,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
             }
             navigator::restart(None, cx);
             if session_left {
-                let left = Toast::new("退出了，但登录信息没能删掉，下次打开时可能还在");
+                let left = Toast::new(text::session_left());
                 toast(cx, left.tone(ToastTone::Error));
             }
         }

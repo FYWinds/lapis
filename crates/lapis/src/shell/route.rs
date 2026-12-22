@@ -4,6 +4,7 @@ use lapis_model::{
 use lapis_ui::IconName;
 
 use crate::search::Term;
+use crate::text::{common, shell as text};
 
 /// A page of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -68,31 +69,29 @@ impl Route {
     /// The icon and the name of the pages that have a place of their own.
     pub fn place(self) -> (IconName, &'static str) {
         match self {
-            Self::Home => (IconName::House, "首页"),
-            Self::Podcasts => (IconName::Podcast, "播客"),
-            Self::Liked => (IconName::Heart, "我喜欢的音乐"),
-            Self::Recent => (IconName::History, "最近播放"),
-            Self::Collection => (IconName::Star, "收藏"),
-            Self::Local | Self::Downloads | Self::LocalPart(_) => {
-                (IconName::HardDrive, "本地与下载")
-            }
-            Self::Cloud => (IconName::Cloud, "云盘"),
-            Self::Daily => (IconName::CalendarDays, "每日推荐"),
-            Self::Roam => (IconName::Radio, "私人漫游"),
-            Self::Charts => (IconName::Chart, "排行榜"),
-            Self::Search(_) => (IconName::Search, "搜索"),
-            Self::Chart(_) => (IconName::Chart, "排行榜"),
-            Self::Playlist(_) => (IconName::ListMusic, "歌单"),
-            Self::Album(_) => (IconName::Disc, "专辑"),
-            Self::Artist(_) | Self::ArtistAlbums(_) => (IconName::MicVocal, "歌手"),
-            Self::Podcast(_)
-            | Self::FreeEpisodes(_)
+            Self::Home => (IconName::House, common::home()),
+            Self::Podcasts
             | Self::PodcastUpdates
             | Self::PodcastCategory(_)
             | Self::PodcastChart
-            | Self::EpisodeChart => (IconName::Podcast, "播客"),
-            Self::Episode(_) => (IconName::Podcast, "节目"),
-            Self::Person(_) => (IconName::User, "用户"),
+            | Self::EpisodeChart => (IconName::Podcast, text::podcasts()),
+            Self::Liked => (IconName::Heart, text::liked_songs()),
+            Self::Recent => (IconName::History, text::recent()),
+            Self::Collection => (IconName::Star, text::collection()),
+            Self::Local | Self::Downloads | Self::LocalPart(_) => {
+                (IconName::HardDrive, text::local())
+            }
+            Self::Cloud => (IconName::Cloud, common::cloud()),
+            Self::Daily => (IconName::CalendarDays, common::daily()),
+            Self::Roam => (IconName::Radio, common::roaming()),
+            Self::Charts | Self::Chart(_) => (IconName::Chart, common::charts()),
+            Self::Search(_) => (IconName::Search, common::search()),
+            Self::Playlist(_) => (IconName::ListMusic, common::playlist()),
+            Self::Album(_) => (IconName::Disc, common::album()),
+            Self::Artist(_) | Self::ArtistAlbums(_) => (IconName::MicVocal, common::artist()),
+            Self::Podcast(_) | Self::FreeEpisodes(_) => (IconName::Podcast, common::podcast()),
+            Self::Episode(_) => (IconName::Podcast, common::episode()),
+            Self::Person(_) => (IconName::User, text::user()),
             #[cfg(feature = "devtools")]
             Self::Gallery => (IconName::LayoutGrid, "组件与动画"),
         }

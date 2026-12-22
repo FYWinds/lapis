@@ -18,7 +18,7 @@ use super::{
     DesktopLyrics, change,
     hover::Shown,
     ink::{self, Ground, Ink},
-    names::{DIRECTIONS, SECOND_LINES, alignments},
+    names::{alignments, directions, second_lines},
     place::{self, STRIP, Tools},
 };
 use crate::lyrics::CurrentLyrics;
@@ -27,6 +27,7 @@ use crate::playing::{
     transport::{self, Back, Buttons},
 };
 use crate::services::services;
+use crate::text::desktop_lyrics as text;
 
 const APPEAR: Duration = Duration::from_millis(150);
 const TIP_DELAY: Duration = Duration::from_millis(520);
@@ -148,8 +149,8 @@ pub fn unlock_size(tells: bool) -> Size<Pixels> {
 pub fn hint(desk: &DesktopLyrics, cx: &App) -> Option<&'static str> {
     let sheet = services(cx).lyrics.read(cx).sheet()?;
     match desk.look().second_line {
-        SecondLine::Translation if !sheet.has_translation() => Some("这首歌没有翻译，显示下一句"),
-        SecondLine::Romanization if !sheet.has_romanization() => Some("这首歌没有音译，显示下一句"),
+        SecondLine::Translation if !sheet.has_translation() => Some(text::no_translation()),
+        SecondLine::Romanization if !sheet.has_romanization() => Some(text::no_romanization()),
         _ => None,
     }
 }
@@ -302,7 +303,7 @@ impl ToolsView {
                     size.saturating_sub(STEP).max(place::SMALLEST)
                 };
                 change(cx, |look| look.size = size);
-                self.flash(key, format!("字号 {size}").into(), window, cx);
+                self.flash(key, text::size(size).into(), window, cx);
             }
             Key::Lock => change(cx, |look| look.locked = true),
             Key::Close => change(cx, |look| look.shown = false),
@@ -332,20 +333,25 @@ impl ToolsView {
                 let size = if buttons.is_episode() { 17. } else { 18. };
                 (icon, size, tip, !buttons.can_go_on())
             }
-            Key::Retry => (IconName::RotateCw, 16., "重新加载歌词", false),
+            Key::Retry => (IconName::RotateCw, 16., text::reload(), false),
             Key::Smaller | Key::Larger => {
                 let is_larger = key == Key::Larger;
                 return Face {
                     icon: None,
                     size: if is_larger { 18. } else { 13. },
-                    tip: if is_larger { "大一点" } else { "小一点" }.into(),
+                    tip: if is_larger {
+                        text::larger()
+                    } else {
+                        text::smaller()
+                    }
+                    .into(),
                     is_off: false,
                 };
             }
-            Key::Colors => (IconName::Palette, 17., "颜色", false),
-            Key::Lines => (IconName::Sliders, 17., "第二行、方向、对齐", false),
-            Key::Lock => (IconName::Lock, 17., "锁定，鼠标穿过歌词", false),
-            Key::Close => (IconName::X, 17., "关闭桌面歌词", false),
+            Key::Colors => (IconName::Palette, 17., text::colors(), false),
+            Key::Lines => (IconName::Sliders, 17., text::lines(), false),
+            Key::Lock => (IconName::Lock, 17., text::lock(), false),
+            Key::Close => (IconName::X, 17., text::hide(), false),
         };
         Face {
             icon: Some(icon),
@@ -467,13 +473,13 @@ impl ToolsView {
                             .color(ground.text),
                     )
                     .when(tells, |button| {
-                        button.child(
-                            div()
-                                .text_color(ground.ink(0.8))
-                                .child("已锁定，点得到歌词后面"),
-                        )
+                        button.child(div().text_color(ground.ink(0.8)).child(text::unlock_hint()))
                     })
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("解锁")),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text::unlock()),
+                    ),
             )
     }
 
@@ -544,10 +550,10 @@ impl ToolsView {
             )
         };
         let alignments = alignments(direction);
-        let second = chooser("second", &SECOND_LINES, second, |second, cx| {
+        let second = chooser("second", &second_lines(), second, |second, cx| {
             change(cx, |look| look.second_line = second);
         });
-        let direction = chooser("direction", &DIRECTIONS, direction, |direction, cx| {
+        let direction = chooser("direction", &directions(), direction, |direction, cx| {
             change(cx, |look| look.direction = direction);
         });
         let alignment = chooser("alignment", &alignments, alignment, move |alignment, cx| {
@@ -575,7 +581,7 @@ impl ToolsView {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(row("第二行", second))
+            .child(row(text::second_line(), second))
             .children(hint.map(|hint| {
                 div()
                     .mt(px(-4.))
@@ -585,8 +591,8 @@ impl ToolsView {
                     .text_color(theme.text_secondary)
                     .child(hint)
             }))
-            .child(row("方向", direction))
-            .child(row("对齐", alignment))
+            .child(row(text::direction(), direction))
+            .child(row(text::alignment(), alignment))
     }
 
     fn tip(&self, cx: &App) -> Option<Div> {
@@ -671,7 +677,7 @@ fn swatch(color: LyricColor, cover: Option<Palette>, cx: &App) -> impl IntoEleme
                 wrap: None,
                 vertical: false,
             };
-            let text = LyricText::new("词", &[], &style, window);
+            let text = LyricText::new(text::color_sample(), &[], &style, window);
             let room = bounds.size - text.size();
             let at = bounds.origin + point(room.width / 2., room.height / 2.);
             text.paint_halo(at, &ink.halo(SIZE, false, true), window);

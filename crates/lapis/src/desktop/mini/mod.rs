@@ -36,6 +36,7 @@ use crate::lyrics::{Island, LyricsView, Metrics};
 use crate::playing::{controls::Controls, queue_pane::QueuePane};
 use crate::seams;
 use crate::services::services;
+use crate::text::desktop_mini as text;
 
 /// How long the card takes to come, and to go.
 const COME: Duration = Duration::from_millis(300);
@@ -535,13 +536,15 @@ impl Mini {
             |it| &mut it.told_of_mini,
             cx,
             move |cx| {
-                const GOES_ON: &str = "迷你播放器已关闭，歌继续放";
                 let has_window = cx.global::<Desktop>().handle.is_shown();
                 if has_window {
-                    let said = Toast::new(GOES_ON).icon(IconName::PictureInPicture);
-                    toast(cx, said.action("再打开", move |_, cx| open(view, cx)));
+                    let said = Toast::new(text::closed()).icon(IconName::PictureInPicture);
+                    toast(
+                        cx,
+                        said.action(text::closed_reopen(), move |_, cx| open(view, cx)),
+                    );
                 } else {
-                    super::say(GOES_ON, "点托盘里的图标打开主窗口。", cx);
+                    super::say(text::closed(), text::closed_text(), cx);
                 }
             },
         );

@@ -16,7 +16,7 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, Slide, button, dots};
 use crate::desktop::lyrics::{
     ink::{self, Ink},
-    names::{DIRECTIONS, SECOND_LINES, alignments},
+    names::{alignments, directions, second_lines},
 };
 use crate::playing::now::Now;
 use crate::text::settings_desktop as text;
@@ -308,7 +308,7 @@ impl Shows for Content {
             "desktop-second",
             text::second_line(),
             setting!(desktop_lyrics.second_line),
-            &SECOND_LINES,
+            &second_lines(),
         )
         .hint(match now.second_line {
             SecondLine::Translation | SecondLine::Romanization => text::second_line_hint(),
@@ -341,7 +341,7 @@ impl Shows for Content {
             "desktop-direction",
             text::direction(),
             setting!(desktop_lyrics.direction),
-            &DIRECTIONS,
+            &directions(),
         )
         .words(text::direction_words());
         let alignment = Item::segments(
