@@ -28,6 +28,7 @@ use tokio::{
 use crate::{
     client::Client,
     transport::{describe, header},
+    unfinished::not_yet,
 };
 
 const DOMAIN: &str = ".music.126.net";
@@ -55,6 +56,12 @@ impl Client {
         if range.is_empty() || range.end > media.size {
             return Err(refused(ErrorKind::Protocol, "not a part of the file"));
         }
+        let purpose = match purpose {
+            Purpose::Play => "audioplay_load",
+            Purpose::Preload => "audioplay_preload",
+            Purpose::Download => return Err(not_yet("audio for a download")),
+        };
+        let duration = media.duration.unwrap_or(duration);
         let mut url = address(&media.url)?;
         let headers = self
             .audio_headers(&media, &range, duration, purpose)
@@ -154,7 +161,7 @@ impl Client {
         media: &Media,
         range: &Range<u64>,
         duration: Duration,
-        purpose: Purpose,
+        purpose: &str,
     ) -> Result<HeaderMap> {
         let version = &self.start().await.version;
         let membership = self
@@ -242,7 +249,7 @@ fn is_expected(headers: &HeaderMap, range: &Range<u64>, size: u64) -> bool {
 
 /// What the hosts log about a transfer. The experiments the service's own
 /// client takes part in are written the way it does without a group.
-fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: Purpose) -> String {
+fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: &str) -> String {
     let rate = match media.quality {
         Quality::Standard => 128_000,
         Quality::Higher => 192_000,
@@ -264,10 +271,7 @@ fn trace_tag(appver: &str, media: &Media, membership: Membership, purpose: Purpo
         Some(Container::M4a) => ",audioformat_aac",
         _ => "",
     };
-    let purpose = match purpose {
-        Purpose::Play => "audioplay_load",
-        Purpose::Preload => "audioplay_preload",
-    };
+
     URL_SAFE_NO_PAD.encode(format!(
         "version={appver}&mark=app_music,bitrate_{rate},member_{member},network_wifi,os_pc{format},\
          PH-PC-Cache-Switch.t1,PH-PC-RANGE-PLAY.none,PH-PC-Xunlei-SDK-Strategy.none,\
@@ -346,7 +350,7 @@ impl Drop for Sound {
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::SongId;
+    use lapis_model::{SongId, Track};
 
     use super::*;
 
@@ -389,7 +393,7 @@ mod tests {
 
     fn media(quality: Quality, container: Container) -> Media {
         Media {
-            song: SongId(1),
+            track: Track::Song(SongId(1)),
             url: "".into(),
             quality,
             container: Some(container),
@@ -399,6 +403,7 @@ mod tests {
             peak: None,
             md5: None,
             valid_for: Duration::ZERO,
+            duration: None,
             trial: None,
         }
     }
@@ -407,12 +412,12 @@ mod tests {
     fn trace_tags_match_the_reference() {
         let plain = media(Quality::Standard, Container::Mp3);
         assert_eq!(
-            trace_tag("3.1.43.205627", &plain, Membership::None, Purpose::Play),
+            trace_tag("3.1.43.205627", &plain, Membership::None, "audioplay_load"),
             "dmVyc2lvbj0zLjEuNDMuMjA1NjI3Jm1hcms9YXBwX211c2ljLGJpdHJhdGVfMTI4MDAwLG1lbWJlcl8tMSxuZXR3b3JrX3dpZmksb3NfcGMsUEgtUEMtQ2FjaGUtU3dpdGNoLnQxLFBILVBDLVJBTkdFLVBMQVkubm9uZSxQSC1QQy1YdW5sZWktU0RLLVN0cmF0ZWd5Lm5vbmUscGxheXR5cGVfc29uZyxhdWRpb3NjZW5lX3BsYXksYXVkaW9wbGF5X2xvYWQ"
         );
 
         let sky = media(Quality::Sky, Container::M4a);
-        let tag = trace_tag("1", &sky, Membership::Svip, Purpose::Preload);
+        let tag = trace_tag("1", &sky, Membership::Svip, "audioplay_preload");
         let text = URL_SAFE_NO_PAD.decode(tag).expect("base64");
         assert_eq!(
             String::from_utf8(text).expect("text"),
