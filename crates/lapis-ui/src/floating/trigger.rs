@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::place::{Anchoring, FloatRegion, Side};
+use super::tip::follow_tip;
 use super::{
     Body, Handler, MenuBuilder, Owner, PanelBuilder, close, is_open, menu_body, open, open_in,
 };
@@ -64,6 +65,8 @@ struct TriggerFrame {
     child: AnyElement,
     /// Receives where the child was laid out.
     bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Has a tooltip by this name, which goes where the child does.
+    tip: Option<ElementId>,
     /// Called on a left press over the child.
     on_press: Option<Handler>,
     /// What a right press over the child opens.
@@ -75,6 +78,7 @@ impl TriggerFrame {
         Self {
             child,
             bounds: None,
+            tip: None,
             on_press: None,
             context: None,
         }
@@ -86,8 +90,18 @@ pub(crate) fn measured(
     child: impl IntoElement,
     bounds: Rc<Cell<Bounds<Pixels>>>,
 ) -> impl IntoElement {
+    measured_with_tip(child, bounds, None)
+}
+
+/// The same for something that has a tooltip by the name `tip`.
+pub(crate) fn measured_with_tip(
+    child: impl IntoElement,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    tip: Option<ElementId>,
+) -> impl IntoElement {
     TriggerFrame {
         bounds: Some(bounds),
+        tip,
         ..TriggerFrame::new(child.into_any_element())
     }
 }
@@ -225,6 +239,9 @@ impl Element for TriggerFrame {
     ) -> Option<Hitbox> {
         if let Some(cell) = &self.bounds {
             cell.set(bounds);
+        }
+        if let Some(id) = &self.tip {
+            follow_tip(id, bounds, window, cx);
         }
         let hitbox = (self.on_press.is_some() || self.context.is_some())
             .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));

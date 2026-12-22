@@ -220,16 +220,21 @@ impl TrayMenu {
         let at = (self.selected).and_then(|item| items.iter().position(|it| *it == item));
         match event.keystroke.key.as_str() {
             "escape" => close(window, cx),
-            "enter" | "space" => {
-                if let Some(item) = self.selected {
-                    self.choose(item, window, cx);
-                }
-            }
-            "down" => self.selected = Some(items[at.map_or(0, |at| (at + 1) % items.len())]),
-            "up" => {
+            "enter" | "space" => match self.selected {
+                Some(item) => self.choose(item, window, cx),
+                None => return,
+            },
+            key @ ("down" | "up") => {
                 let last = items.len() - 1;
-                self.selected =
-                    Some(items[at.map_or(last, |at| at.checked_sub(1).unwrap_or(last))]);
+                let next = match at {
+                    None if key == "down" => 0,
+                    None => last,
+                    Some(at) if key == "down" => (at + 1) % items.len(),
+                    Some(at) => at.checked_sub(1).unwrap_or(last),
+                };
+                self.selected = Some(items[next]);
+                // Where the user is now, not at what was clicked before.
+                window.focus(&self.focus, cx);
             }
             "left" => transport::turn_volume(-VOLUME_STEP, cx),
             "right" => transport::turn_volume(VOLUME_STEP, cx),
@@ -540,7 +545,8 @@ impl Render for TrayMenu {
         let theme = cx.theme();
         div()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
+            // Before the slider and the buttons, which are focused once clicked.
+            .capture_key_down(cx.listener(Self::on_key))
             .size_full()
             .p(px(EDGE))
             .flex()
@@ -557,5 +563,31 @@ impl Render for TrayMenu {
             .child(self.transport(cx))
             .child(self.volume(cx))
             .children(rows)
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{Modifiers, TestAppContext, point};
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn the_arrows_find_the_rows_after_the_volume_was_clicked(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (menu, cx) = cx.add_window_view(TrayMenu::new);
+        let volume = |cx: &App| services(cx).settings.read(cx).remembered.volume;
+        cx.simulate_resize(size(px(WIDTH), px(400.)));
+        let at = point(px(150.), px(EDGE + HEAD + TRANSPORT + VOLUME / 2.));
+        cx.simulate_click(at, Modifiers::none());
+        let clicked = cx.read(volume);
+        assert!((30..70).contains(&clicked), "the slider is there");
+
+        cx.simulate_keystrokes("down down");
+        assert_eq!(cx.read(|cx| menu.read(cx).selected), Some(Item::Mini));
+        assert_eq!(cx.read(volume), clicked);
+        cx.simulate_keystrokes("left");
+        assert_eq!(cx.read(volume), clicked - VOLUME_STEP as u8);
     }
 }

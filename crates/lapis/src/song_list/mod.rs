@@ -843,9 +843,16 @@ impl SongList {
 
     /// Has some of the rows leave. The page is told what went.
     fn take_out(&mut self, entries: HashSet<u32>, cx: &mut Context<Self>) {
-        let Some(taking_out) = self.spec.taking_out.clone().filter(|_| !entries.is_empty()) else {
+        // Those that are gone stay on screen for a moment, and the cursor may
+        // still be at one.
+        let stay: HashSet<u32> = self.order.iter().copied().collect();
+        let out: Vec<u32> = (self.view.iter().copied())
+            .filter(|entry| entries.contains(entry) && stay.contains(entry))
+            .collect();
+        let Some(taking_out) = self.spec.taking_out.clone().filter(|_| !out.is_empty()) else {
             return;
         };
+        let entries: HashSet<u32> = out.iter().copied().collect();
         let run = match taking_out.run {
             TakingOutRun::AtOnce(run) => run,
             TakingOutRun::Asks(ask) => {
@@ -854,9 +861,6 @@ impl SongList {
             }
         };
         let before = self.order.clone();
-        let out: Vec<u32> = (self.view.iter().copied())
-            .filter(|entry| entries.contains(entry))
-            .collect();
         let title = out.first().and_then(|&entry| self.song(entry, cx));
         let gone = Rc::new(Gone {
             title: title.map(|song| song.title.clone().into()),
@@ -1419,5 +1423,55 @@ impl Render for SongList {
             }
         }
         list.child(table)
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use std::cell::RefCell;
+
+    use gpui::TestAppContext;
+    use lapis_model::{Origin, Scene};
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn what_is_gone_is_not_taken_out_again(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let mut spec = ListSpec::new(Source {
+            origin: Origin::Other,
+            name: "some".into(),
+            scene: Scene::Elsewhere,
+        });
+        let tell = told.clone();
+        spec.taking_out = Some(TakingOut {
+            icon: IconName::Trash,
+            label: "",
+            short: "",
+            run: TakingOutRun::AtOnce(Rc::new(move |_, gone, _| {
+                tell.borrow_mut().push(gone.songs.clone());
+            })),
+        });
+        let entries = (1..=3).map(|id| Entry::new(Track::Song(SongId(id))));
+        let entries: Arc<[Entry]> = entries.collect();
+        let list = cx.new(|cx| SongList::new(entries, spec, PageScroll::new(), cx));
+        let mut take_out = |entries: &[u32]| {
+            let entries = entries.iter().copied().collect();
+            list.update(cx, |list, cx| list.take_out(entries, cx));
+        };
+        take_out(&[1]);
+        // The row has not faded yet, and a held key says it again.
+        take_out(&[1]);
+        cx.executor().advance_clock(FADE * 2);
+        cx.run_until_parked();
+        list.update(cx, |list, cx| {
+            assert_eq!(list.view.len(), 2);
+            list.take_out(HashSet::from([1]), cx);
+            list.take_out(HashSet::from([0, 1]), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*told.borrow(), [[SongId(2)], [SongId(1)]]);
     }
 }

@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, Pixels, Point, SharedString, Size, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ElementId, GlobalElementId, IntoElement, Pixels, Point, SharedString,
+    Size, Task, Window, div, prelude::*, px,
 };
 use gpui_base::Easing;
 
@@ -30,6 +30,8 @@ enum TipState {
 
 pub(super) struct Tip {
     owner: (ElementId, Point<Pixels>),
+    /// Which of those with that name it is, once it was drawn under the pointer.
+    path: Option<GlobalElementId>,
     anchor: Bounds<Pixels>,
     text: SharedString,
     state: TipState,
@@ -94,8 +96,13 @@ pub(crate) fn hover_tip(
     let task = later(number, TIP_DELAY, window, cx, |tip| {
         tip.state = TipState::Shown(Instant::now());
     });
-    floats(window, cx).tip = Some(Tip {
+    let floats = floats(window, cx);
+    let under = floats.under.as_ref();
+    let path = under.filter(|(path, at)| path.last() == Some(id) && *at == anchor);
+    let path = path.map(|(path, _)| path.clone());
+    floats.tip = Some(Tip {
         owner,
+        path,
         anchor,
         text: text.clone(),
         state: TipState::Waiting(task),
@@ -108,6 +115,13 @@ fn next_number(window: &Window, cx: &mut App) -> usize {
     let floats = floats(window, cx);
     floats.tips += 1;
     floats.tips
+}
+
+/// Where what a tooltip is about is, unless that is on its way out.
+#[cfg(test)]
+pub(super) fn anchor(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
+    let tip = shown_in(window, cx)?.tip.as_ref()?;
+    (!matches!(tip.state, TipState::Leaving(_))).then_some(tip.anchor)
 }
 
 /// What is said in this window.
@@ -151,6 +165,7 @@ fn show_tip(
     };
     floats.tip = Some(Tip {
         owner: (id.clone(), anchor.origin),
+        path: None,
         anchor,
         text,
         state: TipState::Shown(since),
@@ -174,6 +189,38 @@ pub(crate) fn flash_tip(
         tip.state = TipState::Leaving(Instant::now());
     })
     .detach();
+}
+
+/// Has a tooltip stay with its control, now at `at`, when that moves, as it
+/// does on a page that is still coming. No pointer has to move for that, so
+/// nobody else tells when the control has left it. Asked while drawing it.
+pub(super) fn follow_tip(id: &ElementId, at: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let is_about = |tip: &Tip| tip.rests && tip.owner.0 == *id;
+    let is_under = at.contains(&window.mouse_position());
+    let tip = shown_in(window, cx).and_then(|floats| floats.tip.as_ref());
+    if !is_under && !tip.is_some_and(is_about) {
+        return;
+    }
+    let path = window.with_global_id(id.clone(), |path, _| path.clone());
+    let floats = floats(window, cx);
+    if is_under {
+        floats.under = Some((path.clone(), at));
+    }
+    let Some(tip) = floats.tip.as_mut().filter(|tip| is_about(tip)) else {
+        return;
+    };
+    // Others may have the same name.
+    if tip.path.as_ref().map_or(!is_under, |own| *own != path) {
+        return;
+    }
+    tip.path = Some(path);
+    if !is_under {
+        window.defer(cx, hide_tip);
+    } else if tip.anchor != at {
+        tip.owner.1 = at.origin;
+        tip.anchor = at;
+        window.defer(cx, redraw);
+    }
 }
 
 /// Takes back what is said about a control that has something else to say now.
