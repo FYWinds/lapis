@@ -3,14 +3,21 @@
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
+    path::Path,
     sync::{Arc, Mutex},
     thread,
+    time::Duration,
 };
 
-use lapis_model::{Catalog, ErrorKind, Playback, SongId};
+use lapis_model::{Catalog, EpisodeId, ErrorKind, PlayReport, Playback, SongId, Track};
 
-use super::{Bench, audio, block_on, eventually, reports::started, server::Listener};
-use crate::{Proxy, ProxyProtocol, ProxyServer};
+use super::{
+    Bench, audio, block_on, config, eventually,
+    reports::started,
+    server::{Listener, Service},
+    tuning,
+};
+use crate::{Api, Proxy, ProxyProtocol, ProxyServer, client::Tuning};
 
 const USER: &str = "somebody";
 const PASSWORD: &str = "p:@/ss";
@@ -24,12 +31,19 @@ struct Relay {
 
 impl Relay {
     fn start() -> Self {
+        Self::after_silence(0)
+    }
+
+    /// Takes the first `silent` connections and says nothing on them.
+    fn after_silence(silent: usize) -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = socket.local_addr().expect("an address").port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
         thread::spawn(move || {
-            for stream in socket.incoming().flatten() {
+            let mut connections = socket.incoming().flatten();
+            let _silent: Vec<_> = connections.by_ref().take(silent).collect();
+            for stream in connections {
                 let log = log.clone();
                 thread::spawn(move || relay(stream, &log));
             }
@@ -188,4 +202,81 @@ fn everything_goes_through_the_proxy_that_is_set() {
     let nobody = Proxy::Custom(nobody.expect("a proxy"));
     let error = block_on(bench.api.try_proxy(nobody)).expect_err("nobody there");
     assert_eq!(error.kind, ErrorKind::Offline);
+}
+
+/// With little time for connections.
+fn impatient(tuning: Tuning, dir: &Path) -> Api {
+    let tuning = Tuning {
+        connect_timeout: Duration::from_millis(50),
+        logs_connect: Duration::from_millis(50),
+        ..tuning
+    };
+    let api = Api::with_tuning(config(dir), tuning).expect("an API");
+    block_on(api.set_reporting(true)).expect("on");
+    api
+}
+
+#[test]
+fn a_report_gets_through_when_the_first_connections_hang() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let service = Service::start();
+    let sent = || service.count("/api/clientlog/encrypt/upload");
+    // It hangs behind the first step of connecting, where the encryption would.
+    for protocol in [ProxyProtocol::Http, ProxyProtocol::Socks5] {
+        let api = impatient(tuning(&service.base), dir.path());
+        // The device registers now, so that this does not use up the
+        // connections that hang.
+        block_on(api.songs(vec![SongId(1)])).expect("songs");
+        let relay = Relay::after_silence(3);
+        api.set_proxy(relay.proxy(protocol, PASSWORD)).expect("set");
+        let before = sent();
+        block_on(api.report(PlayReport {
+            track: Track::Episode(EpisodeId(1)),
+            ..started(1)
+        }))
+        .expect("written down");
+        eventually("the report", || api.reports_status().taken == 1);
+        assert_eq!(sent(), before + 1);
+        assert_eq!(api.reports_status().failures, 0);
+    }
+}
+
+#[test]
+fn encryption_that_never_starts_is_no_connection() {
+    let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let address = socket.local_addr().expect("an address");
+    let taken = Arc::new(Mutex::new(Vec::new()));
+    let held = taken.clone();
+    thread::spawn(move || {
+        for stream in socket.incoming().flatten() {
+            held.lock().expect("no panic").push(stream);
+        }
+    });
+    let connections = || taken.lock().expect("no panic").len();
+    let nowhere = format!("https://{address}");
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let service = Service::start();
+    let tuning = |base: &str, logs: &str| Tuning {
+        logs: logs.to_owned(),
+        // One round is enough.
+        report_pause: Duration::from_millis(300),
+        ..tuning(base)
+    };
+    let api = impatient(tuning(&service.base, &nowhere), dir.path());
+    block_on(api.report(started(1))).expect("written down");
+    eventually("the end of the round", || {
+        api.reports_status().failures == 1
+    });
+    assert_eq!(connections(), 4);
+    drop(api);
+
+    // The other lines count it the same way: also a change can be tried again.
+    let api = impatient(tuning(&nowhere, &service.base), dir.path());
+    let before = connections();
+    let error = block_on(api.songs(vec![SongId(1)])).expect_err("nobody answers");
+    assert_eq!(
+        (error.kind, connections() - before),
+        (ErrorKind::Offline, 3)
+    );
 }

@@ -106,6 +106,7 @@ fn tuning(base: &str) -> Tuning {
         silence: Duration::from_millis(200),
         host_pause: Duration::from_millis(1),
         logs: base.to_owned(),
+        logs_connect: Duration::from_secs(5),
         report_pause: Duration::from_millis(20),
         files: None,
     }

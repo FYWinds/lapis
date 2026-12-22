@@ -73,6 +73,8 @@ pub struct Tuning {
     pub host_pause: Duration,
     /// The host that collects what was played.
     pub logs: String,
+    /// For one attempt to connect to it, until a request can go out.
+    pub logs_connect: Duration,
     /// Between two rounds of sending that, until the host says otherwise.
     pub report_pause: Duration,
     /// Port on this machine that stands in for the hosts of the files,
@@ -93,6 +95,7 @@ impl Default for Tuning {
             silence: Duration::from_secs(10),
             host_pause: Duration::from_millis(500),
             logs: "https://clientlog3.music.163.com".to_owned(),
+            logs_connect: Duration::from_secs(5),
             report_pause: Duration::from_secs(10),
             #[cfg(test)]
             files: None,

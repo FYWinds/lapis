@@ -43,6 +43,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde.workspace = true
 sha1 = "0.11.0"
 tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
+tower-service = "0.3.3"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
 # The files that reports are sent in are one stream of it, cut into pieces.
 zstd = { version = "0.14.3", default-features = false }

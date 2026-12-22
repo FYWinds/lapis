@@ -1,7 +1,13 @@
 //! Requests with exactly the headers they are given, in that order. The client
 //! that does the rest adds one of its own that cannot be turned off.
 
-use std::{io, time::Duration};
+use std::{
+    error::Error,
+    io,
+    pin::Pin,
+    task::{Context, Poll},
+    time::Duration,
+};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -22,14 +28,20 @@ use hyper_util::{
 };
 use native_tls::TlsConnector;
 use tokio::time::timeout;
+use tower_service::Service;
 
 use crate::client::Tuning;
 
-type Over<T> = Client<HttpsConnector<T>, Full<Bytes>>;
+/// Connections that were not made before a request is given up. The host lets
+/// many of them hang halfway, while the next one is there at once.
+const CONNECTIONS: u32 = 4;
+
+type Over<T> = Client<Limited<HttpsConnector<T>>, Full<Bytes>>;
 
 /// To one host only: the way there is chosen once.
 pub struct Post {
     way: Way,
+    /// For a connection and an answer.
     patience: Duration,
 }
 
@@ -41,18 +53,50 @@ enum Way {
     Closed,
 }
 
+/// Connects within some time or not at all. That covers everything it takes: the
+/// proxy and the encryption as well.
+#[derive(Clone)]
+struct Limited<C> {
+    connector: C,
+    limit: Duration,
+}
+
+type Failure = Box<dyn Error + Send + Sync>;
+
+impl<C> Service<Uri> for Limited<C>
+where
+    C: Service<Uri, Error: Into<Failure>, Future: Send + 'static>,
+{
+    type Response = C::Response;
+    type Error = Failure;
+    type Future = Pin<Box<dyn Future<Output = Result<C::Response, Failure>> + Send>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Failure>> {
+        self.connector.poll_ready(cx).map_err(Into::into)
+    }
+
+    fn call(&mut self, to: Uri) -> Self::Future {
+        let connection = timeout(self.limit, self.connector.call(to));
+        Box::pin(async { connection.await?.map_err(Into::into) })
+    }
+}
+
 impl Post {
     pub fn new(proxies: &Matcher, tuning: &Tuning) -> io::Result<Self> {
         let host: Uri = tuning.logs.parse().map_err(io::Error::other)?;
         let mut http = HttpConnector::new();
         http.enforce_http(false);
-        http.set_connect_timeout(Some(tuning.connect_timeout));
+        http.set_connect_timeout(Some(tuning.logs_connect));
         let tls = TlsConnector::new().map_err(io::Error::other)?;
         let mut client = Client::builder(TokioExecutor::new());
         client.http1_title_case_headers(true);
+        let limit = tuning.logs_connect;
 
         let way = match proxies.intercept(&host) {
-            None => Way::Straight(client.build((http, tls.into()).into())),
+            None => Way::Straight(client.build(Limited {
+                connector: (http, tls.into()).into(),
+                limit,
+            })),
             Some(proxy) => {
                 let to = proxy.uri().clone();
                 match to.scheme_str() {
@@ -61,7 +105,10 @@ impl Post {
                         if let Some(login) = proxy.basic_auth() {
                             tunnel = tunnel.with_auth(login.clone());
                         }
-                        Way::Tunnel(client.build((tunnel, tls.into()).into()))
+                        Way::Tunnel(client.build(Limited {
+                            connector: (tunnel, tls.into()).into(),
+                            limit,
+                        }))
                     }
                     // The first kind wants addresses instead of names. The proxy
                     // finds those better: it is the one that will connect.
@@ -70,7 +117,10 @@ impl Post {
                         if let Some((user, password)) = proxy.raw_auth() {
                             socks = socks.with_auth(user.to_owned(), password.to_owned());
                         }
-                        Way::Socks(client.build((socks, tls.into()).into()))
+                        Way::Socks(client.build(Limited {
+                            connector: (socks, tls.into()).into(),
+                            limit,
+                        }))
                     }
                     _ => Way::Closed,
                 }
@@ -78,11 +128,12 @@ impl Post {
         };
         Ok(Self {
             way,
-            patience: tuning.read_timeout,
+            patience: limit + tuning.read_timeout,
         })
     }
 
-    /// The status and the body of the answer. Fails with why there is none.
+    /// The status and the body of the answer. Fails with why there is none. Goes
+    /// out once; only connecting is tried again.
     pub async fn send(
         &self,
         url: &str,
@@ -96,23 +147,25 @@ impl Post {
         *request.uri_mut() = url.parse().map_err(|_| "not an address")?;
         *request.headers_mut() = headers;
 
-        let answer = async {
-            match &self.way {
-                Way::Straight(client) => client.request(request).await,
-                Way::Tunnel(client) => client.request(request).await,
-                Way::Socks(client) => client.request(request).await,
-                Way::Closed => return Err("no way through this kind of proxy"),
+        let mut connections = 1;
+        let answer: Response<Incoming> = loop {
+            let request = request.clone();
+            let answer = async {
+                Ok(match &self.way {
+                    Way::Straight(client) => client.request(request).await,
+                    Way::Tunnel(client) => client.request(request).await,
+                    Way::Socks(client) => client.request(request).await,
+                    Way::Closed => return Err("no way through this kind of proxy"),
+                })
+            };
+            match timeout(self.patience, answer).await.map_err(|_| SILENT)?? {
+                Ok(answer) => break answer,
+                Err(error) if !error.is_connect() => return Err(BROKE),
+                Err(_) if connections == CONNECTIONS => return Err("cannot connect"),
+                // Nothing has gone out yet.
+                Err(_) => connections += 1,
             }
-            .map_err(|error| {
-                if error.is_connect() {
-                    "cannot connect"
-                } else {
-                    BROKE
-                }
-            })
         };
-        let answer: Response<Incoming> =
-            timeout(self.patience, answer).await.map_err(|_| SILENT)??;
         let status = answer.status().as_u16();
         let body = timeout(self.patience, answer.into_body().collect())
             .await

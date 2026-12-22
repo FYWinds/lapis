@@ -3303,6 +3303,7 @@ dependencies = [
  "sha1",
  "tempfile",
  "tokio",
+ "tower-service",
  "windows-sys 0.101.0",
  "zstd",
 ]
