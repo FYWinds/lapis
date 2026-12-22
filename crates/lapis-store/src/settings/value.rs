@@ -5,7 +5,6 @@
 //! that is not understood here stays in the file as it is.
 
 use std::{
-    fmt,
     ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::Arc,
@@ -337,24 +336,3 @@ const QUALITIES: [(Quality, &str); 10] = [
     (Quality::Sky, "sky"),
     (Quality::Vivid, "vivid"),
 ];
-
-/// Text that must not get into logs. In the file it can be read like all other
-/// text.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Secret(pub Arc<str>);
-
-impl fmt::Debug for Secret {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Secret(..)")
-    }
-}
-
-impl Value for Secret {
-    fn read(value: &Toml) -> Option<Self> {
-        Value::read(value).map(Self)
-    }
-
-    fn write(&self) -> Toml {
-        self.0.write()
-    }
-}

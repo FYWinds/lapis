@@ -96,7 +96,7 @@ fn unusual() -> Settings {
             host: Some("127.0.0.1".into()),
             port: Some(7890),
             user: Some("me".into()),
-            password: Some(Secret("a\"b\\c".into())),
+            password: Secret::new("a\"b\\c"),
         },
         privacy: Privacy {
             report_plays: false,
@@ -104,7 +104,7 @@ fn unusual() -> Settings {
         },
         signing: Signing {
             url: Some("http://127.0.0.1:1".into()),
-            token: Some(Secret("token".into())),
+            token: Secret::new("token"),
             extension: Some(r"C:\a.dll".into()),
         },
         remembered: Remembered {
@@ -146,6 +146,18 @@ fn everything_gets_into_the_file_and_out_of_it() {
     settings.write(&Settings::default(), file.as_table_mut());
     let text = file.to_string();
     assert_eq!(read(&text), settings, "{text}");
+
+    // With the secrets encrypted, too.
+    assert!(seal(file.as_table_mut()).unwrap());
+    let sealed = file.to_string();
+    for secret in ["\"token\"", "b\\"] {
+        assert!(
+            text.contains(secret) && !sealed.contains(secret),
+            "{sealed}"
+        );
+    }
+    assert_eq!(read(&sealed), settings);
+    assert!(!seal(file.as_table_mut()).unwrap());
 
     // Going back to the defaults takes everything out.
     Settings::default().write(&settings, file.as_table_mut());

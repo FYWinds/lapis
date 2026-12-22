@@ -13,7 +13,7 @@ use event_listener::Event;
 use lapis_model::{Error, ErrorKind, Result};
 use toml_edit::DocumentMut;
 
-use crate::{Settings, files};
+use crate::{Settings, files, settings::seal};
 
 const FILE: &str = "settings.toml";
 const HEADER: &str = "# The settings of lapis. What is not in here has its default.\n\n";
@@ -301,18 +301,25 @@ enum Found {
 impl SettingsFile {
     /// Returns where the file was put if it was damaged.
     fn open(&mut self) -> io::Result<Option<PathBuf>> {
+        // It is tried again with the next change.
+        let warn = |error| log::warn!("cannot write the settings: {error}");
         match self.load()? {
             Found::Nothing => Ok(None),
-            Found::Intact(document) => {
+            Found::Intact(mut document) => {
                 self.known = Settings::read(document.as_table());
+                match seal(document.as_table_mut()) {
+                    Ok(false) => {}
+                    Ok(true) => self.write(&document).unwrap_or_else(warn),
+                    Err(error) => warn(error),
+                }
                 Ok(None)
             }
-            Found::Damaged { rest, backup } => {
+            Found::Damaged { mut rest, backup } => {
                 self.known = Settings::read(rest.as_table());
                 // Or there would be another backup at every start.
-                if let Err(error) = files::replace(&self.path, rest.to_string().as_bytes()) {
-                    log::warn!("cannot write the settings: {error}");
-                }
+                seal(rest.as_table_mut())
+                    .and_then(|_| self.write(&rest))
+                    .unwrap_or_else(warn);
                 Ok(Some(backup))
             }
         }
@@ -335,9 +342,14 @@ impl SettingsFile {
             }
         };
         settings.write(&self.known, document.as_table_mut());
-        files::replace(&self.path, document.to_string().as_bytes())?;
+        seal(document.as_table_mut())?;
+        self.write(&document)?;
         self.known = settings.clone();
         Ok(())
+    }
+
+    fn write(&self, document: &DocumentMut) -> io::Result<()> {
+        files::replace(&self.path, document.to_string().as_bytes())
     }
 
     fn load(&self) -> io::Result<Found> {
@@ -608,12 +620,57 @@ mod tests {
     }
 
     #[test]
+    fn secrets_are_encrypted_and_can_be_typed_in() {
+        let dir =
+            dir_with("[signing]\ntoken = \"typed-in\" # mine\n[proxy]\npassword = \"typed-in\"\n");
+        let preferences = Preferences::open(dir.path());
+        assert!(!text(&dir).contains("typed-in"), "at once");
+        assert!(text(&dir).contains("# mine"));
+        let settings = preferences.get();
+        assert_eq!(settings.signing.token.text(), Some("typed-in"));
+        preferences.update(|settings| settings.proxy.password = Secret::new("chosen"));
+        drop(preferences);
+        assert!(!text(&dir).contains("chosen"));
+
+        let settings = Preferences::open(dir.path()).get();
+        assert_eq!(settings.signing.token.text(), Some("typed-in"));
+        assert_eq!(settings.proxy.password.text(), Some("chosen"));
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains("typed-in") && !shown.contains("chosen"));
+    }
+
+    #[test]
+    fn a_secret_of_another_machine_has_to_be_entered_again() {
+        let foreign = "token = { sealed = \"AAECAwQFBgc=\" }";
+        let dir = dir_with(format!("[signing]\n{foreign}\n"));
+        let preferences = Preferences::open(dir.path());
+        let before = preferences.get();
+        assert!(before.signing.token.is_unreadable());
+        assert_eq!(before.signing.token.text(), None);
+        // It stays, in case the file goes back.
+        preferences.update(|settings| settings.remembered.muted = true);
+        block_on(preferences.flush()).unwrap();
+        assert!(text(&dir).contains(foreign));
+
+        preferences.update(|settings| settings.signing.token = Secret::new("new"));
+        block_on(preferences.flush()).unwrap();
+        assert!(!text(&dir).contains(foreign));
+        assert_eq!(preferences.get().signing.token.text(), Some("new"));
+        preferences.set(Settings::clone(&before));
+        block_on(preferences.flush()).unwrap();
+        assert!(text(&dir).contains(foreign));
+        preferences.update(|settings| settings.signing.token = Secret::default());
+        block_on(preferences.flush()).unwrap();
+        assert!(!text(&dir).contains("token"));
+    }
+
+    #[test]
     fn a_reset_keeps_what_cannot_be_guessed_back() {
         let dir = tempfile::tempdir().unwrap();
         let preferences = Preferences::open(dir.path());
         preferences.update(|settings| {
             settings.appearance.theme = Theme::Dark;
-            settings.signing.token = Some(Secret("made-up".into()));
+            settings.signing.token = Secret::new("made-up");
             settings.remembered.volume = 10;
             let shortcut = "Ctrl+J".parse().ok();
             settings

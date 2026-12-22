@@ -2,6 +2,7 @@
 //!
 //! The names of the fields are the names in the file.
 
+mod secret;
 mod shortcuts;
 #[cfg(test)]
 mod tests;
@@ -12,8 +13,9 @@ use std::{mem, path::PathBuf, sync::Arc};
 use lapis_model::Quality;
 use toml_edit::{Array, TableLike};
 
+pub use secret::Secret;
+pub(crate) use secret::seal;
 pub use shortcuts::{Action, InvalidShortcut, NoShortcut, Reach, Shortcut, Shortcuts};
-pub use value::Secret;
 
 use value::{Value, choice, group, read_group, record, write_group};
 
@@ -443,7 +445,7 @@ group! {
         host: Option<Arc<str>> = None;
         port: Option<u16> = None;
         user: Option<Arc<str>> = None;
-        password: Option<Secret> = None;
+        password: Secret = Secret::default();
     }
 }
 
@@ -475,7 +477,7 @@ group! {
     /// What signs requests.
     Signing {
         url: Option<Arc<str>> = None;
-        token: Option<Secret> = None;
+        token: Secret = Secret::default();
         /// A library on this machine that does it. Goes before `url`.
         extension: Option<PathBuf> = None;
     }
