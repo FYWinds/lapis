@@ -6,15 +6,18 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
-    MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Stateful, Window, div,
-    point, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
+    MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Stateful, Task, Window,
+    div, point, prelude::*, px,
 };
+use gpui_base::{spring, transition};
 
-use crate::floating::{self, ClickHandler, FloatRegion, Handler, Opens, Side, update_menu};
+use crate::floating::{
+    self, ClickHandler, FloatRegion, Handler, OpenSubmenu, Opens, Side, update_menu,
+};
 use crate::{
     ActiveTheme, Button, ComponentMeta, ComponentUse, Glass, GlassButton, Icon, IconButton,
-    IconName, Theme, component_meta,
+    IconName, Theme, component_meta, initials, motion,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -26,13 +29,17 @@ const ITEM_HEIGHT: f32 = 32.;
 const PADDING: f32 = 5.;
 const MIN_WIDTH: f32 = 190.;
 const MAX_WIDTH: f32 = 320.;
+/// How long the pointer rests on an item before its submenu opens, and how long
+/// when another one is open, which may be where it is going.
+const SUBMENU_REST: Duration = Duration::from_millis(90);
+const SUBMENU_CHANGE: Duration = Duration::from_millis(220);
 /// How long the pointer may cross other items on its way into an open submenu.
 const SUBMENU_GRACE: Duration = Duration::from_millis(300);
 
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
 
-/// The entries of a menu. It is built when the menu opens and not updated
-/// while it stays open.
+/// The entries of a menu. It is built when the menu opens, and again after an
+/// item that leaves it open.
 #[derive(Default)]
 pub struct Menu {
     entries: Vec<Entry>,
@@ -86,9 +93,11 @@ pub struct MenuItem {
     icon: Option<IconName>,
     hint: Option<SharedString>,
     checked: Option<bool>,
+    switch: Option<bool>,
     chosen: bool,
     disabled: bool,
     danger: bool,
+    stays: bool,
     action: Option<Handler>,
     submenu: Option<Menu>,
 }
@@ -100,9 +109,11 @@ impl MenuItem {
             icon: None,
             hint: None,
             checked: None,
+            switch: None,
             chosen: false,
             disabled: false,
             danger: false,
+            stays: false,
             action: None,
             submenu: None,
         }
@@ -133,6 +144,19 @@ impl MenuItem {
         self
     }
 
+    /// Shows a switch at the trailing edge. Such an item [stays](Self::stays).
+    pub fn switch(mut self, on: bool) -> Self {
+        self.switch = Some(on);
+        self.stays()
+    }
+
+    /// Leaves the menu open when it is chosen. The menu is built anew then, so
+    /// it says what the choice has made of things.
+    pub fn stays(mut self) -> Self {
+        self.stays = true;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -144,7 +168,7 @@ impl MenuItem {
         self
     }
 
-    /// Runs when the item is chosen, after the menu has closed.
+    /// Runs when the item is chosen, after the menu has closed if it does.
     pub fn on_select(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.action = Some(Rc::new(handler));
         self
@@ -158,24 +182,60 @@ impl MenuItem {
     }
 }
 
-/// Whether the items of `entries` need a column before their labels.
-fn has_leading(entries: &[Entry]) -> bool {
-    entries
-        .iter()
-        .filter_map(Entry::item)
-        .any(|item| item.icon.is_some() || item.checked.is_some())
+/// How wide the column before the labels is; none if no item has a mark.
+fn leading_width(entries: &[Entry]) -> Option<f32> {
+    let mut width = None;
+    for item in entries.iter().filter_map(Entry::item) {
+        if item.checked.is_some() {
+            return Some(16.);
+        }
+        if item.icon.is_some() {
+            width = Some(15.);
+        }
+    }
+    width
 }
 
-fn item_highlight(item: &MenuItem, theme: &Theme) -> Hsla {
-    if item.danger {
-        theme.danger.opacity(0.14)
-    } else {
-        theme.hover
+/// The switch of an item. It slides, also when the menu is built anew.
+#[derive(IntoElement)]
+struct ItemSwitch(bool);
+
+impl RenderOnce for ItemSwitch {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let to = if self.0 { 12. } else { 0. };
+        let offset = spring("switch-thumb", to, motion::quick(), window, cx);
+        let theme = cx.theme();
+        let (color, thumb) = (if self.0 { theme.accent } else { theme.track }, theme.thumb);
+        let shadow = theme.shadow_thumb();
+        let color = transition("switch-track", color, motion::fade(), window, cx);
+        div()
+            .flex_none()
+            .relative()
+            .w(px(30.))
+            .h(px(18.))
+            .rounded_full()
+            .bg(color)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(2. + offset))
+                    .size(px(14.))
+                    .rounded_full()
+                    .bg(thumb)
+                    .shadow(shadow),
+            )
     }
 }
 
 /// The look of an item. `nested` shows the mark of a submenu.
-fn item_row(item: &MenuItem, leading: bool, nested: bool, highlighted: bool, theme: &Theme) -> Div {
+fn item_row(
+    item: &MenuItem,
+    leading: Option<f32>,
+    nested: bool,
+    highlighted: bool,
+    theme: &Theme,
+) -> Div {
     let (ink, icon_ink) = if item.danger {
         (theme.danger, theme.danger)
     } else {
@@ -198,13 +258,13 @@ fn item_row(item: &MenuItem, leading: bool, nested: bool, highlighted: bool, the
         .gap(px(10.))
         .rounded(theme.radius_sm)
         .text_color(ink)
-        .when(highlighted, |row| row.bg(item_highlight(item, theme)))
+        .when(highlighted, |row| row.bg(theme.hover))
         .when(item.disabled, |row| row.opacity(0.4))
-        .when(leading, |row| {
+        .when_some(leading, |row, width| {
             row.child(
                 div()
                     .flex_none()
-                    .size(px(16.))
+                    .size(px(width))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -234,6 +294,7 @@ fn item_row(item: &MenuItem, leading: bool, nested: bool, highlighted: bool, the
                     .child(Icon::new(IconName::Check).size(px(15.)).color(theme.accent)),
             )
         })
+        .children(item.switch.map(ItemSwitch))
         .when(nested && item.submenu.is_some(), |row| {
             row.child(
                 Icon::new(IconName::ChevronRight)
@@ -247,7 +308,7 @@ fn separator(theme: &Theme) -> Div {
     div()
         .flex_none()
         .h(px(1.))
-        .my(px(PADDING))
+        .my(px(4.))
         .mx(px(8.))
         .bg(theme.border)
 }
@@ -312,6 +373,7 @@ struct Submenu {
     index: usize,
     highlight: Option<usize>,
     scroll: ScrollHandle,
+    opened: Instant,
 }
 
 /// The open menu: which of its panels and entries the user is at.
@@ -326,14 +388,27 @@ pub(crate) struct MenuState {
     pointer: Option<Point<Pixels>>,
     /// Where the pointer left the item of the open submenu, and when.
     grace: Option<(Point<Pixels>, Instant)>,
+    /// Until the pointer has rested on an item long enough. A new one replaces
+    /// it, which ends the old one.
+    pub resting: Option<Task<()>>,
 }
 
 /// What a change of the open menu asks for.
 pub(crate) enum Outcome {
     Nothing,
     Redraw,
+    /// Call [`MenuState::rested`] after this long.
+    Rest(Duration),
     /// Close the menu, then run the action of the chosen item.
     Close(Option<Handler>),
+    /// Run the action, then build the menu anew.
+    Stay(Handler),
+}
+
+impl Outcome {
+    fn redraw_if(changed: bool) -> Self {
+        if changed { Self::Redraw } else { Self::Nothing }
+    }
 }
 
 impl MenuState {
@@ -349,6 +424,26 @@ impl MenuState {
             submenu: None,
             pointer: None,
             grace: None,
+            resting: None,
+        }
+    }
+
+    /// Takes the entries of the menu as it is built now. The user stays where
+    /// they are in it.
+    pub fn replace(&mut self, menu: Menu) {
+        self.menu = menu;
+        let gone = |entries: &[Entry], at: Option<usize>| {
+            at.is_some_and(|at| !entries.get(at).is_some_and(Entry::selectable))
+        };
+        if let Some(index) = self.submenu.as_ref().map(|submenu| submenu.index)
+            && self.child_menu(index).is_none()
+        {
+            self.close_submenu();
+        }
+        for level in [Level::Root, Level::Sub] {
+            if gone(self.entries(level), self.highlight(level)) {
+                self.set_highlight(level, None);
+            }
         }
     }
 
@@ -383,16 +478,7 @@ impl MenuState {
 
     fn set_highlight(&mut self, level: Level, index: Option<usize>) {
         match level {
-            Level::Root => {
-                self.highlight = index;
-                if self
-                    .submenu
-                    .as_ref()
-                    .is_some_and(|submenu| Some(submenu.index) != index)
-                {
-                    self.close_submenu();
-                }
-            }
+            Level::Root => self.highlight = index,
             Level::Sub => {
                 if let Some(submenu) = &mut self.submenu {
                     submenu.highlight = index;
@@ -401,18 +487,20 @@ impl MenuState {
         }
     }
 
+    /// The entry of the root menu whose submenu is open.
+    fn opened(&self) -> Option<usize> {
+        self.submenu.as_ref().map(|submenu| submenu.index)
+    }
+
     /// Opens the submenu of root entry `index`. From the keyboard, the keyboard
     /// moves into it.
     fn open_submenu(&mut self, index: usize, from_keyboard: bool) {
-        if self
-            .submenu
-            .as_ref()
-            .is_none_or(|submenu| submenu.index != index)
-        {
+        if self.opened() != Some(index) {
             self.submenu = Some(Submenu {
                 index,
                 highlight: None,
                 scroll: ScrollHandle::new(),
+                opened: Instant::now(),
             });
         }
         self.highlight = Some(index);
@@ -430,16 +518,55 @@ impl MenuState {
         self.grace = None;
     }
 
+    /// The pointer has rested where it is: the submenu that is open is the one
+    /// of that item, or none.
+    pub fn rested(&mut self) -> Outcome {
+        // On its way into a submenu, or out of the menu altogether.
+        if self.level == Level::Sub {
+            return Outcome::Nothing;
+        }
+        let at = self.highlight;
+        if at == self.opened() {
+            return Outcome::Nothing;
+        }
+        match at.filter(|&index| self.child_menu(index).is_some()) {
+            Some(index) => self.open_submenu(index, false),
+            None => self.close_submenu(),
+        }
+        Outcome::Redraw
+    }
+
+    /// Moves the keyboard to an entry.
+    fn go_to(&mut self, level: Level, target: Option<usize>) -> Outcome {
+        self.resting = None;
+        self.set_highlight(level, target);
+        if level == Level::Root && target != self.opened() {
+            self.close_submenu();
+        }
+        if let Some(index) = target {
+            self.scroll(level).scroll_to_item(index);
+        }
+        Outcome::Redraw
+    }
+
     /// Handles a key; `None` if the menu has no use for it.
     pub fn key(&mut self, key: &str) -> Option<Outcome> {
         let level = self.level;
         let current = self.highlight(level);
+        let entries = self.entries(level);
         let target = match key {
-            "escape" => return Some(Outcome::Close(None)),
-            "down" => step(self.entries(level), current, true),
-            "up" => step(self.entries(level), current, false),
-            "home" => step(self.entries(level), None, true),
-            "end" => step(self.entries(level), None, false),
+            "escape" if self.submenu.is_none() => return Some(Outcome::Close(None)),
+            "escape" | "left" => {
+                let index = self.opened();
+                self.close_submenu();
+                self.resting = None;
+                self.highlight = index.or(self.highlight);
+                return Some(Outcome::redraw_if(index.is_some()));
+            }
+            "down" => step(entries, current, true),
+            "up" => step(entries, current, false),
+            "home" => step(entries, None, true),
+            "end" => step(entries, None, false),
             "right" => {
                 return Some(match (level, current) {
                     (Level::Root, Some(index)) if self.child_menu(index).is_some() => {
@@ -449,14 +576,6 @@ impl MenuState {
                     _ => Outcome::Nothing,
                 });
             }
-            "left" => {
-                return Some(if level == Level::Sub {
-                    self.close_submenu();
-                    Outcome::Redraw
-                } else {
-                    Outcome::Nothing
-                });
-            }
             "enter" | "space" => {
                 return Some(
                     current.map_or(Outcome::Nothing, |index| self.activate(level, index, true)),
@@ -464,27 +583,51 @@ impl MenuState {
             }
             _ => return None,
         };
-        self.set_highlight(level, target);
-        if let Some(index) = target {
-            self.scroll(level).scroll_to_item(index);
+        Some(self.go_to(level, target))
+    }
+
+    /// Goes to the next item that begins with what was typed; `None` if that is
+    /// no letter.
+    pub fn typed(&mut self, text: &str) -> Option<Outcome> {
+        let mut letters = text.chars();
+        let (letter, None) = (letters.next()?, letters.next()) else {
+            return None;
+        };
+        if !letter.is_alphanumeric() {
+            return None;
         }
-        Some(Outcome::Redraw)
+        let level = self.level;
+        let entries = self.entries(level);
+        let first = self.highlight(level).map_or(0, |index| index + 1);
+        let target = (0..entries.len())
+            .map(|offset| (first + offset) % entries.len())
+            .find(|&index| {
+                entries[index].selectable()
+                    && entries[index]
+                        .item()
+                        .is_some_and(|item| initials::begins_with(&item.label, letter))
+            });
+        Some(match target {
+            Some(index) => self.go_to(level, Some(index)),
+            None => Outcome::Nothing,
+        })
     }
 
     fn activate(&mut self, level: Level, index: usize, from_keyboard: bool) -> Outcome {
         let Some(item) = self.entries(level).get(index).and_then(Entry::item) else {
             return Outcome::Nothing;
         };
-        let (disabled, nested, action) =
-            (item.disabled, item.submenu.is_some(), item.action.clone());
-        if disabled {
+        if item.disabled {
             return Outcome::Nothing;
         }
-        if level == Level::Root && nested {
+        if level == Level::Root && item.submenu.is_some() {
             self.open_submenu(index, from_keyboard);
             return Outcome::Redraw;
         }
-        Outcome::Close(action)
+        match &item.action {
+            Some(action) if item.stays => Outcome::Stay(action.clone()),
+            action => Outcome::Close(action.clone()),
+        }
     }
 
     /// The pointer moved over entry `index` of a panel, or over a part of it
@@ -492,76 +635,60 @@ impl MenuState {
     fn point(&mut self, level: Level, index: Option<usize>, position: Point<Pixels>) -> Outcome {
         if level == Level::Sub {
             self.grace = None;
-            let entered = index.is_some() && self.level != Level::Sub;
+            self.resting = None;
             let Some(submenu) = &mut self.submenu else {
                 return Outcome::Nothing;
             };
-            let changed = entered || submenu.highlight != index;
-            submenu.highlight = index;
-            if index.is_some() {
-                self.level = Level::Sub;
-            }
-            return if changed {
-                Outcome::Redraw
-            } else {
-                Outcome::Nothing
-            };
+            // The item it belongs to stays lit, whatever was crossed on the way.
+            let back = self.highlight.replace(submenu.index) != Some(submenu.index);
+            let changed = std::mem::replace(&mut submenu.highlight, index) != index;
+            self.level = Level::Sub;
+            return Outcome::redraw_if(back || changed);
         }
 
-        let heading_to_submenu = self
-            .submenu
-            .as_ref()
-            .is_some_and(|submenu| Some(submenu.index) != index)
-            && self.toward_submenu(position);
+        let heading_to_submenu =
+            self.submenu.is_some() && self.opened() != index && self.toward_submenu(position);
         self.pointer = Some(position);
         if heading_to_submenu {
             return Outcome::Nothing;
         }
         self.grace = None;
-        let Some(index) = index else {
-            // Off the items the highlight goes, unless it marks an open submenu.
-            return if self.submenu.is_none() && self.highlight.take().is_some() {
-                Outcome::Redraw
-            } else {
-                Outcome::Nothing
-            };
-        };
-        let changed = self.highlight != Some(index) || self.level != Level::Root;
+        // Off the items the highlight goes back to the open submenu, or away.
+        let to = index.or(self.opened());
+        let changed = self.highlight != to || self.level != Level::Root;
         self.level = Level::Root;
-        if self.child_menu(index).is_some() {
-            let opening = self
-                .submenu
-                .as_ref()
-                .is_none_or(|submenu| submenu.index != index);
-            self.open_submenu(index, false);
-            return if changed || opening {
-                Outcome::Redraw
-            } else {
-                Outcome::Nothing
-            };
+        self.highlight = to;
+        if let Some(submenu) = &mut self.submenu {
+            submenu.highlight = None;
         }
-        self.set_highlight(Level::Root, Some(index));
-        if changed {
+        if !changed {
+            return Outcome::Nothing;
+        }
+        let nested = to.is_some_and(|index| self.child_menu(index).is_some());
+        if to == self.opened() || (!nested && self.submenu.is_none()) {
+            self.resting = None;
             Outcome::Redraw
+        } else if self.submenu.is_none() {
+            Outcome::Rest(SUBMENU_REST)
         } else {
-            Outcome::Nothing
+            Outcome::Rest(SUBMENU_CHANGE)
         }
     }
 
-    /// The pointer is off both panels: the highlight goes, except on the item
-    /// of an open submenu.
-    pub fn leave(&mut self) -> Outcome {
-        let root = self.submenu.is_none() && self.highlight.take().is_some();
-        let sub = self
-            .submenu
-            .as_mut()
-            .and_then(|submenu| submenu.highlight.take())
-            .is_some();
-        if root || sub {
-            Outcome::Redraw
-        } else {
-            Outcome::Nothing
+    /// The pointer left a panel: the highlight goes, except on the item of an
+    /// open submenu.
+    fn leave(&mut self, level: Level) -> Outcome {
+        if self.level != level {
+            return Outcome::Nothing;
         }
+        self.resting = None;
+        let kept = match level {
+            Level::Root => self.opened(),
+            Level::Sub => None,
+        };
+        let changed = self.highlight(level) != kept;
+        self.set_highlight(level, kept);
+        Outcome::redraw_if(changed)
     }
 
     /// Whether the pointer, now at `position`, is on its way from the item of
@@ -600,7 +727,7 @@ fn level_panel(
     theme: &Theme,
 ) -> Stateful<Div> {
     let entries = menu.entries(level);
-    let leading = has_leading(entries);
+    let leading = leading_width(entries);
     let highlight = menu.highlight(level);
     let rows = entries
         .iter()
@@ -618,18 +745,22 @@ fn level_panel(
                 )
                 .id(index);
                 if item.disabled || !live {
+                    // The pointer over it is over no item.
                     return row.into_any_element();
                 }
-                row.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-                    cx.stop_propagation();
-                    update_menu(window, cx, |menu| {
-                        menu.point(level, Some(index), event.position)
-                    });
-                })
-                .on_click(move |_, window, cx| {
-                    update_menu(window, cx, |menu| menu.activate(level, index, false));
-                })
-                .into_any_element()
+                let pressed = theme.pressed;
+                row.cursor_pointer()
+                    .active(move |style| style.bg(pressed))
+                    .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                        cx.stop_propagation();
+                        update_menu(window, cx, |menu| {
+                            menu.point(level, Some(index), event.position)
+                        });
+                    })
+                    .on_click(move |_, window, cx| {
+                        update_menu(window, cx, |menu| menu.activate(level, index, false));
+                    })
+                    .into_any_element()
             }
         });
 
@@ -640,9 +771,16 @@ fn level_panel(
         })
         .max_h(max_height)
         .when(live, |panel| {
-            panel.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-                update_menu(window, cx, |menu| menu.point(level, None, event.position));
-            })
+            panel
+                .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                    update_menu(window, cx, |menu| menu.point(level, None, event.position));
+                })
+                .on_hover(move |hovered, window, cx| {
+                    // With a key pressed nothing counts as under the pointer.
+                    if !hovered && !window.last_input_was_keyboard() {
+                        update_menu(window, cx, |menu| menu.leave(level));
+                    }
+                })
         })
         .child(
             div()
@@ -656,29 +794,32 @@ fn level_panel(
         )
 }
 
-/// What the open menu shows: its panel, and the submenu that is open with
-/// where the item it belongs to is. Without `live` nothing in it reacts.
+/// What the open menu shows: its panel, and the submenu that is open. Without
+/// `live` nothing in it reacts.
 pub(crate) fn menu_panel(
     menu: &MenuState,
     live: bool,
     max_height: Pixels,
     cx: &App,
-) -> (AnyElement, Option<(Bounds<Pixels>, AnyElement)>) {
+) -> (AnyElement, Option<OpenSubmenu>) {
     let theme = cx.theme();
     let root = level_panel(menu, Level::Root, live, max_height, theme);
     let (count, highlight) = (menu.menu.entries.len(), menu.highlight);
     let root = ComponentUse::new(&MENU)
         .props(|| format!("entries={count} highlight={highlight:?}"))
         .tag(root);
-    let submenu = menu.submenu.as_ref().filter(|_| live).and_then(|submenu| {
+    let submenu = menu.submenu.as_ref().and_then(|submenu| {
         let item = menu.scroll.bounds_for_item(submenu.index)?;
         let item = Bounds {
             origin: item.origin + menu.scroll.offset(),
             ..item
         };
         let panel = level_panel(menu, Level::Sub, live, max_height, theme);
-        let panel = ComponentUse::new(&MENU).tag(panel).into_any_element();
-        Some((item, panel))
+        Some(OpenSubmenu {
+            item,
+            panel: ComponentUse::new(&MENU).tag(panel).into_any_element(),
+            opened: submenu.opened,
+        })
     });
     (root.into_any_element(), submenu)
 }
@@ -706,7 +847,7 @@ impl MenuPanel {
 impl RenderOnce for MenuPanel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let leading = has_leading(&self.menu.entries);
+        let leading = leading_width(&self.menu.entries);
         let count = self.menu.entries.len();
         let rows: Vec<AnyElement> = self
             .menu
@@ -721,7 +862,7 @@ impl RenderOnce for MenuPanel {
                     if item.disabled {
                         return row.into_any_element();
                     }
-                    let highlight = item_highlight(&item, theme);
+                    let highlight = theme.hover;
                     row.hover(move |style| style.bg(highlight))
                         .when_some(item.action, |row, action| {
                             row.on_click(move |_, window, cx| action(window, cx))
@@ -747,6 +888,7 @@ pub struct ContextMenu {
     id: ElementId,
     child: AnyElement,
     menu: MenuBuilder,
+    focus: Option<FocusHandle>,
     usage: ComponentUse,
 }
 
@@ -762,8 +904,16 @@ impl ContextMenu {
             id: id.into(),
             child: child.into_any_element(),
             menu: Rc::new(menu),
+            focus: None,
             usage: ComponentUse::new(&CONTEXT_MENU),
         }
+    }
+
+    /// The focus the child has. While it is there, the menu key opens the menu
+    /// as well, under the child.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
     }
 
     /// Whether the menu of the target `id` is open, to draw the target as held.
@@ -775,7 +925,7 @@ impl ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = floating::is_open(&self.id, cx);
-        let target = floating::context_target(self.id, self.child, self.menu);
+        let target = floating::context_target(self.id, self.child, self.focus, self.menu);
         self.usage.props(|| format!("open={open}")).tag(target)
     }
 }

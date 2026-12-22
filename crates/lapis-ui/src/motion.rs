@@ -8,44 +8,77 @@
 //!
 //! Colours and opacity use timed transitions with cubic Bézier easing.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, ElementId, Window};
 use gpui_base::{Easing, Sequence, Spring, Stagger, StaggerOrigin, Transition};
 
+/// How many times slower than usual everything moves.
+static PACE: AtomicU32 = AtomicU32::new(1);
+
+/// Slows everything down that takes its timing from here, for looking at it.
+#[cfg(feature = "devtools")]
+pub fn set_pace(times: u32) {
+    PACE.store(times.max(1), Ordering::Relaxed);
+}
+
+pub(crate) fn pace() -> f32 {
+    PACE.load(Ordering::Relaxed) as f32
+}
+
+/// How long ago something began, as far as it moves.
+pub(crate) fn elapsed(since: Instant, now: Instant) -> Duration {
+    now.saturating_duration_since(since).div_f32(pace())
+}
+
+/// How long something of this length takes now, for who waits for it.
+pub fn paced(length: Duration) -> Duration {
+    length * PACE.load(Ordering::Relaxed)
+}
+
+fn millis(length: u64) -> Duration {
+    paced(Duration::from_millis(length))
+}
+
 /// No overshoot. For large moves: pages, panels, the player bar.
 pub fn smooth() -> Spring {
-    Spring::new(Duration::from_millis(500))
+    Spring::new(millis(500))
 }
 
 /// A small overshoot. For selection indicators and things that land.
 pub fn snappy() -> Spring {
-    Spring::new(Duration::from_millis(500)).with_damping(0.85)
+    Spring::new(millis(500)).with_damping(0.85)
 }
 
 /// A visible bounce. For rare, playful moments.
 pub fn bouncy() -> Spring {
-    Spring::new(Duration::from_millis(500)).with_damping(0.7)
+    Spring::new(millis(500)).with_damping(0.7)
 }
 
 /// No overshoot and faster. For small controls: a switch thumb, a slider fill.
 pub fn quick() -> Spring {
-    Spring::new(Duration::from_millis(300))
+    Spring::new(millis(300))
 }
 
 /// For colour and opacity changes of controls.
 pub fn fade() -> Transition {
-    Transition::new(Duration::from_millis(180)).easing(Easing::EaseOut)
+    Transition::new(millis(180)).easing(Easing::EaseOut)
 }
 
 /// For content that appears: fast at first, then settling.
 pub fn enter() -> Transition {
-    Transition::new(Duration::from_millis(360)).easing(EMPHASIZED_OUT)
+    Transition::new(millis(360)).easing(EMPHASIZED_OUT)
 }
 
 /// For content that leaves: shorter than entering.
 pub fn exit() -> Transition {
-    Transition::new(Duration::from_millis(200)).easing(Easing::EaseIn)
+    Transition::new(millis(200)).easing(Easing::EaseIn)
+}
+
+/// For a dialog that grows to its size.
+pub fn grow() -> Transition {
+    Transition::new(millis(300)).easing(EMPHASIZED_OUT)
 }
 
 /// Decelerates hard; the curve commonly called ease-out-quint.
@@ -72,7 +105,7 @@ pub fn entrance(
 
 /// Delay of item `index` of `count` that enter one after another.
 pub fn stagger(index: usize, count: usize) -> Duration {
-    Stagger::new(Duration::from_millis(40), StaggerOrigin::First).delay(index, count)
+    Stagger::new(millis(40), StaggerOrigin::First).delay(index, count)
 }
 
 /// Eased progress from 0 to 1 of something that began at `start`; asks for the
@@ -85,7 +118,7 @@ pub fn since(
     window: &mut Window,
     cx: &App,
 ) -> f32 {
-    let elapsed = start.elapsed();
+    let elapsed = start.elapsed().div_f32(pace());
     if cx.reduce_motion() || elapsed >= length {
         return 1.;
     }

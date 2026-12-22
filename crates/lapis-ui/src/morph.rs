@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Effect, ElementId, Hsla, IntoElement, LineCap, LineJoin, PathBuilder,
@@ -35,7 +35,7 @@ impl MorphStyle {
         match self {
             Self::Replace => "替换",
             Self::Blur => "模糊",
-            Self::Draw => "描线",
+            Self::Draw => "描边",
         }
     }
 
@@ -51,20 +51,11 @@ impl MorphStyle {
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|style| style.id() == id)
     }
-
-    /// From the change until everything has come to rest.
-    fn length(self) -> Duration {
-        Duration::from_millis(match self {
-            Self::Replace => 340,
-            Self::Blur => 200,
-            Self::Draw => 470,
-        })
-    }
 }
 
 /// Lucide draws on a square of this side, with lines this thick.
 const GRID: f32 = 24.;
-const LINE: f32 = 2.;
+const THICKNESS: f32 = 2.;
 
 /// One line of an icon.
 struct Stroke {
@@ -96,13 +87,45 @@ fn strokes(icon: IconName) -> Vec<Stroke> {
         .collect()
 }
 
-/// How far each line of an icon is drawn, from 0 to 1.
-type Drawn = Vec<f32>;
+/// One line of an icon at one moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Line {
+    /// How far it is drawn, from 0 to 1.
+    drawn: f32,
+    opacity: f32,
+}
+
+impl Line {
+    const WHOLE: Self = Self {
+        drawn: 1.,
+        opacity: 1.,
+    };
+    const NONE: Self = Self {
+        drawn: 0.,
+        opacity: 0.,
+    };
+
+    /// On its way in: it fades in with its first stretch.
+    fn drawing(done: f32) -> Self {
+        Self {
+            drawn: done,
+            opacity: (done / 0.12).min(1.),
+        }
+    }
+
+    /// Taken back along its path, from how it was.
+    fn erasing(self, gone: f32) -> Self {
+        Self {
+            drawn: self.drawn * (1. - gone),
+            opacity: self.opacity * (1. - gone),
+        }
+    }
+}
 
 /// Paints the lines of an icon, each as far as it is drawn.
 fn paint_strokes(
     strokes: &[Stroke],
-    drawn: &[f32],
+    lines: &[Line],
     bounds: Bounds<Pixels>,
     color: Hsla,
     window: &mut Window,
@@ -111,13 +134,13 @@ fn paint_strokes(
     let place = |at: kurbo::Point| -> Point<Pixels> {
         bounds.origin + point(px(at.x as f32 * scale), px(at.y as f32 * scale))
     };
-    for (stroke, &drawn) in strokes.iter().zip(drawn) {
-        if drawn <= 0. {
+    for (stroke, line) in strokes.iter().zip(lines) {
+        if line.drawn <= 0. {
             continue;
         }
-        let mut left = stroke.length * f64::from(drawn.min(1.));
+        let mut left = stroke.length * f64::from(line.drawn.min(1.));
         let mut path = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-            line_width: LINE * scale,
+            line_width: THICKNESS * scale,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..StrokeOptions::default()
@@ -147,33 +170,57 @@ fn paint_strokes(
             }
         }
         if let Ok(path) = path.build() {
-            // A line fades in with its first stretch.
-            window.paint_path(path, color.opacity((drawn / 0.12).min(1.)));
+            window.paint_path(path, color.opacity(line.opacity));
         }
     }
 }
 
-/// An icon on screen, coming or going.
-struct Layer {
-    icon: IconName,
-    born: Instant,
-    /// The icon it came after.
-    after: Option<IconName>,
-    /// Since when it is leaving, how visible it was then, and for what.
-    left: Option<(Instant, f32, IconName)>,
+/// How an icon looks at one moment.
+#[derive(Debug, Clone, PartialEq)]
+struct Look {
+    opacity: f32,
+    scale: f32,
+    blur: f32,
+    /// Downwards.
+    shift: f32,
+    /// Of an icon that is not whole.
+    lines: Option<Vec<Line>>,
 }
 
-/// How a layer looks at one moment.
-#[derive(Debug, Clone, PartialEq)]
-enum Look {
-    Still,
-    Moved {
-        opacity: f32,
-        scale: f32,
-        blur: f32,
-        rise: f32,
-    },
-    Drawn(Drawn),
+impl Look {
+    const STILL: Self = Self {
+        opacity: 1.,
+        scale: 1.,
+        blur: 0.,
+        shift: 0.,
+        lines: None,
+    };
+
+    fn lines(lines: Vec<Line>) -> Self {
+        Self {
+            lines: Some(lines),
+            ..Self::STILL
+        }
+    }
+
+    /// Between two looks, without their lines.
+    fn between(&self, to: &Self, done: f32) -> Self {
+        let mix = |from: f32, to: f32| from + (to - from) * done;
+        Self {
+            opacity: mix(self.opacity, to.opacity),
+            scale: mix(self.scale, to.scale),
+            blur: mix(self.blur, to.blur),
+            shift: mix(self.shift, to.shift),
+            lines: self.lines.clone(),
+        }
+    }
+
+    fn line(&self, index: usize) -> Line {
+        self.lines
+            .as_ref()
+            .and_then(|lines| lines.get(index).copied())
+            .unwrap_or(Line::WHOLE)
+    }
 }
 
 /// Progress of a step that starts `delay` milliseconds in and takes `length`.
@@ -187,9 +234,15 @@ const OUT: Easing = Easing::CubicBezier {
     x2: 1.,
     y2: 1.,
 };
+const SPRINGING: Easing = Easing::CubicBezier {
+    x1: 0.3,
+    y1: 0.7,
+    x2: 0.4,
+    y2: 1.,
+};
 
-/// Whether two icons share enough lines for the others to be drawn around
-/// them, and which lines of `of` they are.
+/// Which lines of `of` are in `with`, too, if there are enough of them for the
+/// others to be drawn around them.
 fn shared(of: &[Stroke], with: &[Stroke]) -> Option<Vec<bool>> {
     let both: Vec<bool> = of
         .iter()
@@ -198,111 +251,163 @@ fn shared(of: &[Stroke], with: &[Stroke]) -> Option<Vec<bool>> {
     (both.iter().filter(|&&both| both).count() >= 2).then_some(both)
 }
 
-/// The look of an icon this many milliseconds after it began to come in.
-fn coming(style: MorphStyle, icon: &[Stroke], after: &[Stroke], since: f32) -> Look {
-    match style {
-        MorphStyle::Blur => {
-            let done = step(since, 0., 200., motion::EMPHASIZED_OUT);
-            Look::Moved {
-                opacity: done,
-                scale: 0.9 + 0.1 * done,
-                blur: 3. * (1. - done),
-                rise: 0.,
-            }
+/// How the icon that was there gives way to the new one. Decided when that
+/// comes, by what is on screen then.
+#[derive(Debug, Clone, PartialEq)]
+enum Change {
+    /// Lines both have stay; `old` and `new` say which.
+    Around {
+        old: Vec<bool>,
+        new: Vec<bool>,
+    },
+    Swap,
+    Blur,
+    Draw,
+}
+
+impl Change {
+    fn new(style: MorphStyle, old: &[Stroke], new: &[Stroke], old_is_whole: bool) -> Self {
+        match style {
+            MorphStyle::Blur => Self::Blur,
+            MorphStyle::Draw => Self::Draw,
+            MorphStyle::Replace => match (shared(old, new), shared(new, old)) {
+                (Some(old), Some(new)) if old_is_whole => Self::Around { old, new },
+                _ => Self::Swap,
+            },
         }
-        MorphStyle::Draw => Look::Drawn(
-            (0..icon.len())
-                .map(|index| {
-                    let delay = 130. + index as f32 * 22.;
-                    step(since, delay, 250., motion::EMPHASIZED_OUT)
-                })
-                .collect(),
-        ),
-        MorphStyle::Replace => match shared(icon, after) {
-            Some(both) => Look::Drawn(
-                both.into_iter()
-                    .map(|both| {
-                        if both {
-                            1.
-                        } else {
-                            step(since, 40., 300., motion::EMPHASIZED_OUT)
-                        }
-                    })
-                    .collect(),
-            ),
-            None => {
-                // In from 0.6, a little too far, and back.
-                let at = ((since - 60.) / 280.).clamp(0., 1.);
-                let part = |from: f32, to: f32| {
-                    let t = ((at - from) / (to - from)).clamp(0., 1.);
-                    t * t * (3. - 2. * t)
+    }
+
+    /// Milliseconds until the last line of an icon with so many has come.
+    fn length(&self, lines: usize) -> f32 {
+        match self {
+            Self::Around { .. } | Self::Swap => 340.,
+            Self::Blur => 200.,
+            Self::Draw => 380. + 22. * lines.saturating_sub(1) as f32,
+        }
+    }
+
+    /// The new icon this many milliseconds after it began to come.
+    fn coming(&self, lines: usize, since: f32) -> Look {
+        match self {
+            Self::Blur => {
+                let from = Look {
+                    opacity: 0.,
+                    scale: 0.9,
+                    blur: 3.,
+                    ..Look::STILL
                 };
-                let grown = part(0., 0.55);
-                Look::Moved {
-                    opacity: grown,
-                    scale: 0.6 + 0.5 * grown - 0.12 * part(0.55, 0.8) + 0.02 * part(0.8, 1.),
-                    blur: 2. * (1. - grown),
-                    rise: -1.5 * (1. - grown),
+                from.between(&Look::STILL, step(since, 0., 200., motion::EMPHASIZED_OUT))
+            }
+            Self::Draw => {
+                let line = |index: usize| {
+                    let delay = 130. + index as f32 * 22.;
+                    Line::drawing(step(since, delay, 250., motion::EMPHASIZED_OUT))
+                };
+                Look::lines((0..lines).map(line).collect())
+            }
+            Self::Around { new, .. } => {
+                let drawn = Line::drawing(step(since, 40., 300., motion::EMPHASIZED_OUT));
+                let line = |&stays: &bool| if stays { Line::WHOLE } else { drawn };
+                Look::lines(new.iter().map(line).collect())
+            }
+            Self::Swap => {
+                // In from 0.6, a little too far, and back.
+                let at = |opacity, scale, blur, shift| Look {
+                    opacity,
+                    scale,
+                    blur,
+                    shift,
+                    lines: None,
+                };
+                let stops = [
+                    (0., at(0., 0.6, 2., -1.5)),
+                    (0.55, at(1., 1.1, 0., 0.)),
+                    (0.8, at(1., 0.98, 0., 0.)),
+                    (1., Look::STILL),
+                ];
+                let done = step(since, 60., 280., SPRINGING);
+                let next = stops.partition_point(|(stop, _)| *stop <= done);
+                match (stops.get(next.saturating_sub(1)), stops.get(next)) {
+                    (Some((start, from)), Some((end, to))) => {
+                        from.between(to, (done - start) / (end - start))
+                    }
+                    _ => Look::STILL,
                 }
             }
-        },
+        }
+    }
+
+    /// The old icon this many milliseconds after it began to leave, from how
+    /// it was then; `None` once it is gone.
+    fn leaving(&self, from: &Look, lines: usize, since: f32) -> Option<Look> {
+        let to = |opacity, scale, blur, shift| Look {
+            opacity,
+            scale,
+            blur,
+            shift,
+            lines: None,
+        };
+        match self {
+            Self::Blur => (since < 200.).then(|| {
+                let gone = step(since, 0., 200., motion::EMPHASIZED_OUT);
+                from.between(&to(0., 0.9, 3., 0.), gone)
+            }),
+            Self::Swap => (since < 170.)
+                .then(|| from.between(&to(0., 0.6, 2., 1.5), step(since, 0., 170., OUT))),
+            Self::Draw => {
+                let last = 170. + 12. * lines.saturating_sub(1) as f32;
+                (since < last).then(|| {
+                    let line = |index: usize| {
+                        let gone = step(since, index as f32 * 12., 170., OUT);
+                        from.line(index).erasing(gone)
+                    };
+                    Look {
+                        lines: Some((0..lines).map(line).collect()),
+                        ..from.clone()
+                    }
+                })
+            }
+            Self::Around { old, .. } => (since < 200.).then(|| {
+                let gone = step(since, 0., 200., OUT);
+                let line = |(index, &stays): (usize, &bool)| {
+                    if stays {
+                        // The new icon draws it.
+                        Line::NONE
+                    } else {
+                        from.line(index).erasing(gone)
+                    }
+                };
+                Look {
+                    lines: Some(old.iter().enumerate().map(line).collect()),
+                    ..from.clone()
+                }
+            }),
+        }
     }
 }
 
-/// The look of an icon this many milliseconds after it began to leave; `None`
-/// once it is gone. `seen` is how much of it there was to begin with.
-fn leaving(
-    style: MorphStyle,
-    icon: &[Stroke],
-    next: &[Stroke],
-    seen: f32,
-    since: f32,
-) -> Option<Look> {
-    match style {
-        MorphStyle::Blur => {
-            let gone = step(since, 0., 200., motion::EMPHASIZED_OUT);
-            (since < 200.).then_some(Look::Moved {
-                opacity: seen * (1. - gone),
-                scale: 1. - 0.1 * gone,
-                blur: 3. * gone,
-                rise: 0.,
-            })
+/// An icon on screen, coming or going.
+struct Layer {
+    icon: IconName,
+    /// Since when it is coming, if it is not simply there.
+    came: Option<(Instant, Rc<Change>)>,
+    /// Since when it is leaving, and how it was then.
+    left: Option<(Instant, Rc<Change>, Look)>,
+}
+
+impl Layer {
+    /// `None` once it is gone.
+    fn look(&self, lines: usize, now: Instant) -> Option<Look> {
+        let millis = |since: Instant| (now - since).as_secs_f32() * 1000. / motion::pace();
+        if let Some((since, change, from)) = &self.left {
+            return change.leaving(from, lines, millis(*since));
         }
-        MorphStyle::Draw => {
-            let last = 170. + 12. * icon.len() as f32;
-            (since < last).then(|| {
-                Look::Drawn(
-                    (0..icon.len())
-                        .map(|index| seen * (1. - step(since, index as f32 * 12., 170., OUT)))
-                        .collect(),
-                )
-            })
-        }
-        MorphStyle::Replace => match shared(icon, next) {
-            // The new icon draws the lines that stay.
-            Some(both) => (since < 200.).then(|| {
-                Look::Drawn(
-                    both.into_iter()
-                        .map(|both| {
-                            if both {
-                                0.
-                            } else {
-                                seen * (1. - step(since, 0., 200., OUT))
-                            }
-                        })
-                        .collect(),
-                )
-            }),
-            None => {
-                let gone = step(since, 0., 170., OUT);
-                (since < 170.).then_some(Look::Moved {
-                    opacity: seen * (1. - gone),
-                    scale: 1. - 0.4 * gone,
-                    blur: 2. * gone,
-                    rise: 1.5 * gone,
-                })
+        Some(match &self.came {
+            Some((since, change)) if millis(*since) < change.length(lines) => {
+                change.coming(lines, millis(*since))
             }
-        },
+            _ => Look::STILL,
+        })
     }
 }
 
@@ -335,35 +440,40 @@ impl MorphIcon {
     }
 
     fn draw(&self, icon: IconName, look: Look) -> AnyElement {
-        let still = || Icon::new(icon).size(self.size).color(self.color);
-        match look {
-            Look::Still => still().into_any_element(),
-            Look::Moved {
-                opacity,
-                scale,
-                blur,
-                rise,
-            } => with_effect(
-                div().size(self.size).child(still()),
-                Effect::new()
-                    .opacity(opacity)
-                    .scale(scale)
-                    .blur(px(blur))
-                    .translate(point(px(0.), px(rise))),
-            )
-            .into_any_element(),
-            Look::Drawn(drawn) => {
-                let color = self.color;
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        paint_strokes(&strokes(icon), &drawn, bounds, color, window);
-                    },
-                )
+        let Look {
+            opacity,
+            scale,
+            blur,
+            shift,
+            lines,
+        } = look;
+        let color = self.color;
+        let picture = match lines {
+            None => Icon::new(icon)
                 .size(self.size)
-                .into_any_element()
-            }
+                .color(color)
+                .into_any_element(),
+            Some(lines) => canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    paint_strokes(&strokes(icon), &lines, bounds, color, window);
+                },
+            )
+            .size(self.size)
+            .into_any_element(),
+        };
+        if (opacity, scale, blur, shift) == (1., 1., 0., 0.) {
+            return picture;
         }
+        with_effect(
+            div().size(self.size).child(picture),
+            Effect::new()
+                .opacity(opacity)
+                .scale(scale)
+                .blur(px(blur))
+                .translate(point(px(0.), px(shift))),
+        )
+        .into_any_element()
     }
 }
 
@@ -374,8 +484,7 @@ impl RenderOnce for MorphIcon {
             .use_keyed_state(self.id.clone(), cx, |_, _| {
                 let first = Layer {
                     icon,
-                    born: Instant::now() - Duration::from_secs(1),
-                    after: None,
+                    came: None,
                     left: None,
                 };
                 Rc::new(RefCell::new(vec![first]))
@@ -384,53 +493,30 @@ impl RenderOnce for MorphIcon {
             .clone();
         let mut layers = layers.borrow_mut();
         let now = Instant::now();
-        let length = self.style.length();
-        let millis = |since: Instant| (now - since).as_secs_f32() * 1000.;
-
-        let current = layers.last().map(|layer| layer.icon);
-        if current != Some(icon) {
-            if let Some(last) = layers.last_mut() {
-                // Half arrived, it leaves from there.
-                let seen = (millis(last.born) / length.as_secs_f32() / 1000.).min(1.);
-                last.left = Some((now, seen, icon));
-            }
+        if let Some(last) = layers.last_mut().filter(|last| last.icon != icon) {
+            let (old, new) = (strokes(last.icon), strokes(icon));
+            let look = last.look(old.len(), now).unwrap_or(Look::STILL);
+            let change = Rc::new(Change::new(self.style, &old, &new, look == Look::STILL));
+            last.left = Some((now, change.clone(), look));
             layers.push(Layer {
                 icon,
-                born: now,
-                after: current,
+                came: Some((now, change)),
                 left: None,
             });
         }
         if cx.reduce_motion() {
-            let past = layers.len() - 1;
-            layers.drain(..past);
+            layers.retain(|layer| layer.left.is_none());
+            layers.iter_mut().for_each(|layer| layer.came = None);
         }
 
         let mut shown = Vec::with_capacity(layers.len());
         layers.retain(|layer| {
-            let look = match (layer.left, layer.after) {
-                (Some((since, seen, next)), _) => leaving(
-                    self.style,
-                    &strokes(layer.icon),
-                    &strokes(next),
-                    seen,
-                    millis(since),
-                ),
-                (None, Some(after)) if now - layer.born < length && !cx.reduce_motion() => {
-                    Some(coming(
-                        self.style,
-                        &strokes(layer.icon),
-                        &strokes(after),
-                        millis(layer.born),
-                    ))
-                }
-                (None, _) => Some(Look::Still),
-            };
+            let look = layer.look(strokes(layer.icon).len(), now);
             let stays = look.is_some();
             shown.extend(look.map(|look| (layer.icon, look)));
             stays
         });
-        if shown.iter().any(|(_, look)| *look != Look::Still) {
+        if shown.iter().any(|(_, look)| *look != Look::STILL) {
             window.request_animation_frame();
         }
         div().relative().flex_none().size(self.size).children(
@@ -463,36 +549,72 @@ mod tests {
         }
     }
 
+    fn change(style: MorphStyle, old: IconName, new: IconName) -> Change {
+        Change::new(style, &strokes(old), &strokes(new), true)
+    }
+
     #[test]
     fn repeating_one_only_draws_the_one() {
-        let (all, one) = (strokes(IconName::Repeat), strokes(IconName::RepeatOne));
-        let Look::Drawn(start) = coming(MorphStyle::Replace, &one, &all, 0.) else {
-            panic!("the arrows stay where they are");
+        let change = change(MorphStyle::Replace, IconName::Repeat, IconName::RepeatOne);
+        let drawn = |since| -> Vec<f32> {
+            let lines = change.coming(5, since).lines.unwrap_or_default();
+            lines.iter().map(|line| line.drawn).collect()
         };
-        assert_eq!(start, [1., 1., 1., 1., 0.]);
-        assert_eq!(shared(&strokes(IconName::Shuffle), &one), None);
+        assert_eq!(drawn(40.), [1., 1., 1., 1., 0.]);
+        let half = drawn(100.);
+        assert!(
+            half[..4] == [1.; 4] && half[4] > 0.1 && half[4] < 0.95,
+            "{half:?}"
+        );
+    }
+
+    #[test]
+    fn swapping_goes_a_little_too_far_and_back() {
+        let change = change(MorphStyle::Replace, IconName::RepeatOne, IconName::Shuffle);
+        assert_eq!(change, Change::Swap);
+        let scales: Vec<f32> = (0..=34)
+            .map(|tenth| change.coming(5, tenth as f32 * 10.).scale)
+            .collect();
+        let most = scales.iter().copied().fold(0., f32::max);
+        assert_eq!((scales[0], scales[34]), (0.6, 1.));
+        assert!((1.05..=1.1).contains(&most), "{most}");
+        assert!(scales.iter().skip(15).any(|&scale| scale < 0.99));
+    }
+
+    #[test]
+    fn one_that_is_interrupted_leaves_from_where_it_is() {
+        for style in MorphStyle::ALL {
+            let first = change(style, IconName::Repeat, IconName::RepeatOne);
+            let half = first.coming(5, 100.);
+            let next = Change::new(
+                style,
+                &strokes(IconName::RepeatOne),
+                &strokes(IconName::Shuffle),
+                false,
+            );
+            let start = next.leaving(&half, 5, 0.);
+            let seen = |look: &Look| {
+                let lines: Vec<_> = (0..5).map(|index| look.line(index)).collect();
+                (look.opacity, look.scale, look.blur, look.shift, lines)
+            };
+            assert_eq!(start.as_ref().map(seen), Some(seen(&half)), "{style:?}");
+        }
     }
 
     #[test]
     fn every_change_ends_with_the_new_icon_whole_and_the_old_one_gone() {
         for style in MorphStyle::ALL {
-            let end = style.length().as_secs_f32() * 1000.;
             for pair in MODES.windows(2) {
-                let (old, new) = (strokes(pair[0]), strokes(pair[1]));
-                assert_eq!(leaving(style, &old, &new, 1., end), None);
-                match coming(style, &new, &old, end) {
-                    Look::Drawn(drawn) => assert!(drawn.iter().all(|&drawn| drawn > 0.999)),
-                    Look::Moved {
-                        opacity,
-                        scale,
-                        blur,
-                        rise,
-                    } => {
-                        assert_eq!((opacity, blur, rise.abs()), (1., 0., 0.));
-                        assert!((scale - 1.).abs() < 1e-5, "{scale}");
-                    }
-                    Look::Still => {}
-                }
+                let (old, new) = (strokes(pair[0]).len(), strokes(pair[1]).len());
+                let change = change(style, pair[0], pair[1]);
+                let end = change.length(new);
+                assert_eq!(change.leaving(&Look::STILL, old, end), None);
+                let look = change.coming(new, end);
+                assert!((look.scale - 1.).abs() < 1e-4 && look.opacity > 0.999);
+                assert!(
+                    (0..new).all(|index| look.line(index).drawn > 0.999),
+                    "{style:?}"
+                );
             }
         }
     }

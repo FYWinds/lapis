@@ -25,7 +25,10 @@ use lapis_model::{
 
 use super::{
     catalogue::{self, Size},
+    playlists::{self, Shelf},
+    session::{Ends, Look, Phone},
     sound,
+    talk::Talk,
 };
 
 /// The playlist of liked songs.
@@ -54,12 +57,24 @@ pub enum Scene {
     SongsFail,
     Gone,
     Denied,
+    /// Songs never begin to play.
+    NoSound,
+    /// Songs cannot be loaded, though everything else can.
+    NoMedia,
+    /// Recommendations cannot be had.
+    NoPicks,
+    /// Of the songs of a long list some cannot be had.
+    HalfSongs,
+    /// A playlist was changed by another program meanwhile.
+    ChangedElsewhere,
+    /// Of what a playlist says about itself only the words are taken.
+    HalfSaved,
 }
 
 impl Scene {
     /// Identifier and name of each, for the development panel.
     #[cfg(feature = "devtools")]
-    pub const ALL: [(Self, &str, &str); 11] = [
+    pub const ALL: [(Self, &str, &str); 17] = [
         (Self::Usual, "usual", "平常"),
         (Self::Long, "long", "一万首"),
         (Self::Loading, "loading", "加载中"),
@@ -71,11 +86,21 @@ impl Scene {
         (Self::SongsFail, "songs-fail", "歌曲信息取不到"),
         (Self::Gone, "gone", "歌单不在了"),
         (Self::Denied, "denied", "没有权限"),
+        (Self::NoSound, "no-sound", "歌一直在加载"),
+        (Self::NoMedia, "no-media", "歌放不了"),
+        (Self::NoPicks, "no-picks", "没有推荐"),
+        (Self::HalfSongs, "half-songs", "一部分歌取不到"),
+        (
+            Self::ChangedElsewhere,
+            "changed-elsewhere",
+            "歌单在别处改过",
+        ),
+        (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
     ];
 
     fn size(self) -> Size {
         match self {
-            Self::Long => Size::Long,
+            Self::Long | Self::HalfSongs => Size::Long,
             Self::Empty => Size::Empty,
             _ => Size::Usual,
         }
@@ -94,7 +119,13 @@ impl Scene {
             | Self::Loading
             | Self::Empty
             | Self::SomebodyElse
-            | Self::SongsFail => None,
+            | Self::SongsFail
+            | Self::NoSound
+            | Self::NoMedia
+            | Self::NoPicks
+            | Self::HalfSongs
+            | Self::ChangedElsewhere
+            | Self::HalfSaved => None,
         }
     }
 }
@@ -108,6 +139,18 @@ struct State {
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
+    /// `None` until the development panel chooses one.
+    membership: Option<Membership>,
+    phone: Phone,
+    /// Counts the codes, so that no two are the same.
+    codes: u32,
+    /// How often the latest code was looked at.
+    looks: u32,
+    /// The saved session cannot be removed.
+    session_stays: bool,
+    ends: Ends,
+    shelf: Shelf,
+    talk: Talk,
 }
 
 fn failed(kind: ErrorKind) -> Error {
@@ -153,6 +196,40 @@ impl FakeBackend {
         self.state().scene = scene;
     }
 
+    #[cfg(feature = "devtools")]
+    pub fn phone(&self) -> Phone {
+        self.state().phone
+    }
+
+    /// Goes for the next code.
+    #[cfg(feature = "devtools")]
+    pub fn set_phone(&self, phone: Phone) {
+        self.state().phone = phone;
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_membership(&self, membership: Membership) {
+        self.state().membership = Some(membership);
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn session_stays(&self) -> bool {
+        self.state().session_stays
+    }
+
+    /// Whether signing out leaves the saved session on this machine.
+    #[cfg(feature = "devtools")]
+    pub fn set_session_stays(&self, stays: bool) {
+        self.state().session_stays = stays;
+    }
+
+    /// Signs the account out from the far side.
+    #[cfg(feature = "devtools")]
+    pub fn end_session(&self, end: SessionEnd) {
+        self.set_scene(Scene::SignedOut);
+        self.state().ends.happen(end);
+    }
+
     /// Who is signed in.
     pub fn me(&self) -> Option<Account> {
         let user = match self.scene() {
@@ -162,7 +239,7 @@ impl FakeBackend {
         };
         Some(Account {
             user,
-            membership: Membership::Vip,
+            membership: self.state().membership.unwrap_or(Membership::Vip),
         })
     }
 
@@ -186,6 +263,34 @@ impl FakeBackend {
         playlist
     }
 
+    fn write(
+        &self,
+        thread: Thread,
+        text: Arc<str>,
+        answered: Option<CommentId>,
+    ) -> Answer<Comment> {
+        let mut state = self.state();
+        let answer = match state.scene.failure() {
+            Some(kind) => Err(failed(kind)),
+            None => Ok(state.talk.write(thread, text, answered, now())),
+        };
+        after(400, || answer)
+    }
+
+    /// Changes the playlists, if the scene lets one.
+    fn change_shelf<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&mut Shelf, Size, i64) -> std::result::Result<T, ErrorKind>,
+    ) -> Answer<T> {
+        let mut state = self.state();
+        let scene = state.scene;
+        let answer = match scene.failure() {
+            Some(kind) => Err(kind),
+            None => change(&mut state.shelf, scene.size(), now()),
+        };
+        after(400, move || answer.map_err(failed))
+    }
+
     /// The answer to a change that worked or did not.
     fn change(&self) -> Answer<()> {
         let failure = self.scene().failure();
@@ -207,25 +312,72 @@ impl Accounts for FakeBackend {
     }
 
     fn login_code(&self) -> Answer<LoginCode> {
-        after(200, || {
-            Ok(LoginCode {
-                key: "made-up".into(),
-                content: "made-up".into(),
-            })
+        let mut state = self.state();
+        if state.phone == Phone::WaitsForCode {
+            return Box::pin(future::pending());
+        }
+        state.codes += 1;
+        state.looks = 0;
+        let (failure, number) = (state.phone.failure(), state.codes);
+        after(700, move || match failure {
+            Some(error) => Err(error),
+            None => {
+                // As long as a real one, so that the drawing is as dense.
+                let key = format!("{number:08}-0000-4000-8000-00000000cafe");
+                Ok(LoginCode {
+                    content: format!("https://music.example.com/login?codekey={key}").into(),
+                    key: key.into(),
+                })
+            }
         })
     }
 
     fn login_step(&self, _: &LoginCode) -> Answer<LoginStep> {
-        after(1_000, || Ok(LoginStep::Waiting))
+        let (phone, looks) = {
+            let mut state = self.state();
+            state.looks += 1;
+            log::debug!("code {} is looked at, time {}", state.codes, state.looks);
+            (state.phone, state.looks)
+        };
+        let who = match phone {
+            Phone::IsAnothers => catalogue::somebody_else(),
+            _ => catalogue::me(),
+        };
+        let step = match phone.look(looks) {
+            Look::Nothing => Ok(LoginStep::Waiting),
+            Look::Offline => Err(failed(ErrorKind::Offline)),
+            Look::Expired => Ok(LoginStep::Expired),
+            Look::Scanned => Ok(LoginStep::Scanned {
+                name: who.name,
+                avatar: who.avatar,
+            }),
+            Look::Agreed => {
+                self.set_scene(match phone {
+                    Phone::IsAnothers => Scene::SomebodyElse,
+                    _ => Scene::Usual,
+                });
+                self.me()
+                    .map(LoginStep::Done)
+                    .ok_or_else(|| failed(ErrorKind::SignedOut))
+            }
+        };
+        after(1_000, || step)
     }
 
     fn sign_out(&self) -> Answer<()> {
         self.set_scene(Scene::SignedOut);
-        after(100, || Ok(()))
+        let stays = self.state().session_stays;
+        after(100, move || {
+            if stays {
+                Err(failed(ErrorKind::Storage))
+            } else {
+                Ok(())
+            }
+        })
     }
 
     fn session_ended(&self) -> Answer<SessionEnd> {
-        Box::pin(future::pending())
+        self.state().ends.next()
     }
 
     fn devices(&self) -> Answer<Devices> {
@@ -240,16 +392,17 @@ impl Accounts for FakeBackend {
 impl Library for FakeBackend {
     fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
         let scene = self.scene();
+        let summaries = self.state().shelf.summaries(scene.size());
         after(120, move || match scene {
             Scene::SignedOut => Err(failed(ErrorKind::SignedOut)),
             // Known from the last run, whatever is wrong with the service now.
-            _ => Ok(catalogue::summaries(scene.size())),
+            _ => Ok(summaries),
         })
     }
 
     fn liked_songs(&self) -> Answer<Vec<SongId>> {
         let scene = self.scene();
-        let liked = catalogue::playlist(LIKED, scene.size(), now());
+        let liked = self.state().shelf.get(LIKED, scene.size(), now());
         let liked = liked.map(|liked| self.with_hearts(liked));
         after(200, move || {
             if scene == Scene::SignedOut {
@@ -267,44 +420,64 @@ impl Library for FakeBackend {
         self.change()
     }
 
-    fn create_playlist(&self, _: NewPlaylist) -> Answer<PlaylistSummary> {
-        nothing_yet()
+    fn create_playlist(&self, new: NewPlaylist) -> Answer<PlaylistSummary> {
+        self.change_shelf(|shelf, _, now| Ok(shelf.make(new, now)))
     }
 
-    fn edit_playlist(&self, _: PlaylistId, _: PlaylistEdit) -> Answer<()> {
-        nothing_yet()
+    fn edit_playlist(&self, id: PlaylistId, edit: PlaylistEdit) -> Answer<()> {
+        self.change_shelf(|shelf, size, now| shelf.edit(id, edit, size, now))
     }
 
-    fn delete_playlist(&self, _: PlaylistId) -> Answer<()> {
-        nothing_yet()
+    fn delete_playlist(&self, id: PlaylistId) -> Answer<()> {
+        self.change_shelf(|shelf, _, _| {
+            shelf.delete(id);
+            Ok(())
+        })
     }
 
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>> {
-        nothing_yet()
+        after(200, || Ok(playlists::tags()))
     }
 
-    fn add_to_playlist(&self, _: PlaylistId, _: Vec<SongId>) -> Answer<()> {
-        nothing_yet()
+    fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.change_shelf(|shelf, size, now| shelf.add(id, &songs, size, now))
     }
 
-    fn remove_from_playlist(&self, _: PlaylistId, _: Vec<SongId>) -> Answer<()> {
-        nothing_yet()
+    fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.change_shelf(|shelf, size, now| shelf.remove(id, &songs, size, now))
     }
 
-    fn order_playlist(&self, _: PlaylistId, _: Vec<SongId>) -> Answer<()> {
-        nothing_yet()
+    fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        if self.scene() == Scene::ChangedElsewhere {
+            let new = [SongId(100_500), SongId(100_501)];
+            return self.change_shelf(|shelf, size, now| {
+                shelf.add(id, &new, size, now)?;
+                Err(ErrorKind::Outdated)
+            });
+        }
+        self.change_shelf(|shelf, size, now| shelf.order(id, &songs, size, now))
     }
 
-    fn set_playlist_subscribed(&self, _: PlaylistId, _: bool) -> Answer<()> {
-        nothing_yet()
+    fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()> {
+        self.change_shelf(|shelf, _, _| {
+            shelf.subscribe(id, subscribed);
+            Ok(())
+        })
     }
 
-    fn set_playlist_cover(&self, _: PlaylistId, _: Bytes) -> Answer<Artwork> {
-        nothing_yet()
+    fn set_playlist_cover(&self, id: PlaylistId, _: Bytes) -> Answer<Artwork> {
+        if self.scene() == Scene::HalfSaved {
+            let refused = failed(ErrorKind::Refused).with_notice("图片没有通过检查");
+            return after(400, || Err(refused));
+        }
+        self.change_shelf(|shelf, size, now| shelf.set_cover(id, size, now))
     }
 
-    fn publish_playlist(&self, _: PlaylistId) -> Answer<()> {
-        nothing_yet()
+    fn publish_playlist(&self, id: PlaylistId) -> Answer<()> {
+        if self.scene() == Scene::HalfSaved {
+            return after(400, || Err(failed(ErrorKind::Server)));
+        }
+        self.change_shelf(|shelf, size, now| shelf.publish(id, size, now))
     }
 
     fn saved_albums(&self, _: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
@@ -323,8 +496,12 @@ impl Library for FakeBackend {
         nothing_yet()
     }
 
-    fn song_tags(&self, _: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
-        nothing_yet()
+    fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
+        let failure = self.scene().failure();
+        after(300, move || match failure {
+            Some(kind) => Err(failed(kind)),
+            None => Ok(playlists::song_tags(&entries)),
+        })
     }
 
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
@@ -354,9 +531,14 @@ impl Catalog for FakeBackend {
         if scene == Scene::Loading {
             return Box::pin(future::pending());
         }
-        let playlist = catalogue::playlist(id, scene.size(), now());
+        let playlist = self.state().shelf.get(id, scene.size(), now());
         let playlist = playlist.map(|playlist| self.with_hearts(playlist));
+        // Those of others can be seen by anybody.
+        let is_public = playlist
+            .as_ref()
+            .is_some_and(|it| !matches!(it.summary.kind, PlaylistKind::Liked | PlaylistKind::Own));
         after(350, move || match scene.failure() {
+            Some(ErrorKind::SignedOut) if is_public => Ok(playlist.expect("it is there")),
             Some(kind) => Err(failed(kind)),
             None => playlist.ok_or_else(|| failed(ErrorKind::NotFound)),
         })
@@ -366,20 +548,24 @@ impl Catalog for FakeBackend {
         let scene = self.scene();
         after(250, move || match scene {
             Scene::SongsFail | Scene::Offline => Err(failed(ErrorKind::Offline)),
+            // Large questions come from lists that want all of their songs.
+            Scene::HalfSongs if ids.len() > 300 && ids[0].0.is_multiple_of(3) => {
+                Err(failed(ErrorKind::Server))
+            }
             _ => Ok(ids.into_iter().filter_map(catalogue::song).collect()),
         })
     }
 
-    fn lyrics(&self, _: SongId) -> Answer<Lyrics> {
-        after(200, || Ok(Lyrics::Instrumental))
+    fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        after(200, move || Ok(catalogue::lyrics(song)))
     }
 
     fn album(&self, _: AlbumId) -> Answer<Album> {
         nothing_yet()
     }
 
-    fn artist(&self, _: ArtistId) -> Answer<Artist> {
-        nothing_yet()
+    fn artist(&self, id: ArtistId) -> Answer<Artist> {
+        after(300, move || Ok(catalogue::artist(id)))
     }
 
     fn artist_songs(&self, _: ArtistId, _: Option<Cursor>) -> Answer<Page<Song>> {
@@ -487,31 +673,37 @@ impl Search for FakeBackend {
 impl Playback for FakeBackend {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         let scene = self.scene();
+        if scene == Scene::NoSound {
+            return Box::pin(future::pending());
+        }
         after(150, move || {
-            if scene == Scene::Offline {
+            if matches!(scene, Scene::Offline | Scene::NoMedia) {
                 return Err(failed(ErrorKind::Offline));
             }
-            let song = match request.track {
-                Track::Song(id) => catalogue::song(id),
-                Track::Episode(_) | Track::File(_) => None,
+            let (length, best) = match request.track {
+                Track::Song(id) => {
+                    let song = catalogue::song(id).ok_or_else(|| failed(ErrorKind::NotFound))?;
+                    if song.access.play != Playability::Playable {
+                        return Err(failed(ErrorKind::Denied));
+                    }
+                    (song.duration, song.access.best)
+                }
+                Track::Episode(id) => (catalogue::episode(id).duration, None),
+                Track::File(_) => return Err(failed(ErrorKind::NotFound)),
             };
-            let song = song.ok_or_else(|| failed(ErrorKind::NotFound))?;
-            if song.access.play != Playability::Playable {
-                return Err(failed(ErrorKind::Denied));
-            }
-            let best = song.access.best.unwrap_or(Quality::Standard);
+            let best = best.unwrap_or(Quality::Standard);
             Ok(Media {
                 track: request.track,
                 url: "made-up".into(),
                 quality: request.quality.min(best),
                 container: Some(Container::Wav),
-                size: sound::size(song.duration),
+                size: sound::size(length),
                 bitrate: 128_000,
                 gain: None,
                 peak: None,
                 md5: None,
                 valid_for: Duration::from_secs(20 * 60),
-                duration: Some(song.duration),
+                duration: Some(length),
                 trial: None,
             })
         })
@@ -532,6 +724,9 @@ impl Playback for FakeBackend {
     }
 
     fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
+        if self.scene() == Scene::NoPicks {
+            return after(300, || Err(failed(ErrorKind::Server)));
+        }
         after(300, move || Ok(catalogue::picks(seed, 20)))
     }
 
@@ -564,11 +759,11 @@ impl Playback for FakeBackend {
     }
 
     fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        nothing_yet()
+        after(200, || Ok(catalogue::reasons()))
     }
 
     fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
-        nothing_yet()
+        self.change()
     }
 
     fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
@@ -577,28 +772,52 @@ impl Playback for FakeBackend {
 }
 
 impl Social for FakeBackend {
-    fn comments(&self, _: Thread, _: CommentOrder, _: Option<Cursor>) -> Answer<Comments> {
-        nothing_yet()
+    fn comments(
+        &self,
+        thread: Thread,
+        order: CommentOrder,
+        from: Option<Cursor>,
+    ) -> Answer<Comments> {
+        let scene = self.scene();
+        if scene == Scene::Loading {
+            return Box::pin(future::pending());
+        }
+        let comments = self.state().talk.read(thread, order, from.as_ref(), now());
+        after(500, move || match scene.failure() {
+            Some(kind) if kind != ErrorKind::SignedOut => Err(failed(kind)),
+            _ => Ok(comments),
+        })
     }
 
-    fn add_comment(&self, _: Thread, _: Arc<str>) -> Answer<Comment> {
-        nothing_yet()
+    fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment> {
+        self.write(thread, text, None)
     }
 
-    fn reply_to_comment(&self, _: Thread, _: CommentId, _: Arc<str>) -> Answer<Comment> {
-        nothing_yet()
+    fn reply_to_comment(
+        &self,
+        thread: Thread,
+        comment: CommentId,
+        text: Arc<str>,
+    ) -> Answer<Comment> {
+        self.write(thread, text, Some(comment))
     }
 
-    fn delete_comment(&self, _: Thread, _: CommentId) -> Answer<()> {
-        nothing_yet()
+    fn delete_comment(&self, _: Thread, comment: CommentId) -> Answer<()> {
+        if self.scene().failure().is_none() {
+            self.state().talk.delete(comment);
+        }
+        self.change()
     }
 
-    fn set_comment_liked(&self, _: Thread, _: CommentId, _: bool) -> Answer<()> {
-        nothing_yet()
+    fn set_comment_liked(&self, _: Thread, comment: CommentId, liked: bool) -> Answer<()> {
+        if self.scene().failure().is_none() {
+            self.state().talk.like(comment, liked);
+        }
+        self.change()
     }
 
-    fn reactions(&self, _: Track) -> Answer<Reactions> {
-        nothing_yet()
+    fn reactions(&self, track: Track) -> Answer<Reactions> {
+        after(250, move || Ok(catalogue::reactions(track)))
     }
 
     fn user(&self, _: UserId) -> Answer<UserProfile> {
@@ -660,8 +879,8 @@ impl Podcasts for FakeBackend {
         nothing_yet()
     }
 
-    fn episode(&self, _: EpisodeId) -> Answer<Episode> {
-        nothing_yet()
+    fn episode(&self, id: EpisodeId) -> Answer<Episode> {
+        after(200, move || Ok(catalogue::episode(id)))
     }
 
     fn can_play_episode(&self, _: EpisodeId) -> Answer<bool> {
@@ -672,8 +891,10 @@ impl Podcasts for FakeBackend {
         nothing_yet()
     }
 
-    fn episodes(&self, _: Vec<EpisodeId>) -> Answer<Vec<Episode>> {
-        nothing_yet()
+    fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {
+        after(200, move || {
+            Ok(ids.into_iter().map(catalogue::episode).collect())
+        })
     }
 
     fn podcast_categories(&self) -> Answer<Vec<PodcastCategory>> {

@@ -5,23 +5,24 @@ use std::{sync::Arc, time::Duration};
 use gpui::{Context, EventEmitter, Task};
 use lapis_files::Item;
 use lapis_model::{
-    Origin, PlayMode, PlayState, Playlist, PlaylistKind, PlaylistSummary, Quality, Scene, Song,
-    SongId, Track,
+    Episode, ErrorKind, Origin, PlayMode, PlayState, Playlist, PlaylistKind, PlaylistSummary,
+    Quality, Scene, Song, SongId, Track,
 };
 use lapis_player::{
     Position, Setback, SetbackKind, Snapshot,
-    queue::{Candidate, Source},
+    queue::{Candidate, Refused, Source},
 };
 use lapis_ui::{Toast, ToastTone, toast};
 
-use crate::{engine::Engine, services::services, words};
+use crate::{engine::Engine, network, services::services, words};
 
-/// The ones a player without recommendations can offer.
-pub const MODES: [PlayMode; 4] = [
+/// In the order the button goes through them.
+pub const MODES: [PlayMode; 5] = [
     PlayMode::Sequence,
     PlayMode::LoopAll,
     PlayMode::LoopOne,
     PlayMode::Shuffle,
+    PlayMode::Heartbeat,
 ];
 pub const QUALITIES: [Quality; 5] = [
     Quality::Standard,
@@ -32,6 +33,9 @@ pub const QUALITIES: [Quality; 5] = [
 ];
 /// How often it is written down how far a song has come, in seconds.
 const KEEP_EVERY: u32 = 5;
+/// Whoever goes through the modes does not want the one in passing that asks the
+/// service for songs.
+const HEART_WAITS: Duration = Duration::from_millis(600);
 
 /// Another song, or it plays instead of being paused. What rests on it need
 /// not follow every second that passes.
@@ -44,8 +48,13 @@ pub struct Playback {
     snapshot: Snapshot,
     /// The current one, or the one before until its details are there.
     song: Option<Arc<Song>>,
+    /// The same for a podcast. One of the two is there at most.
+    episode: Option<Arc<Episode>>,
+    /// The mode the user chose, until the player has it.
+    chosen: Option<PlayMode>,
     looking: Task<()>,
     ticking: Task<()>,
+    choosing: Task<()>,
 }
 
 impl EventEmitter<Turned> for Playback {}
@@ -69,7 +78,9 @@ fn is_moving(state: &PlayState) -> bool {
 
 fn setback(setback: &Setback) -> Toast {
     let title = match setback.kind {
-        SetbackKind::Heartbeat => "没能打开心动模式",
+        SetbackKind::Heartbeat => {
+            return Toast::new("心动模式没能开启，先用列表循环").tone(ToastTone::Error);
+        }
         SetbackKind::Roam => "没能开始漫游",
         SetbackKind::Dislike => "没能告诉服务器你不喜欢这首歌",
     };
@@ -78,13 +89,31 @@ fn setback(setback: &Setback) -> Toast {
         .tone(ToastTone::Error)
 }
 
+/// Why songs cannot be recommended from the ones the user likes.
+pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
+    let services = services(cx);
+    let library = services.library.read(cx);
+    if library.user().is_none() {
+        Some("登录后可用")
+    } else if services.network.read(cx).is_offline() {
+        Some("离线时不可用")
+    } else if library.liked().next().is_none() {
+        Some("先喜欢几首歌")
+    } else {
+        None
+    }
+}
+
 impl Playback {
     pub fn new(engine: &Engine) -> Self {
         Self {
             snapshot: engine.player().snapshot(),
             song: None,
+            episode: None,
+            chosen: None,
             looking: Task::ready(()),
             ticking: Task::ready(()),
+            choosing: Task::ready(()),
         }
     }
 
@@ -112,16 +141,22 @@ impl Playback {
         }
         let before = std::mem::replace(&mut self.snapshot, now);
         let now = &self.snapshot;
-        if let PlayState::Failed(error) = &now.state
-            && now.state != before.state
-        {
-            let failed = Toast::new("播放不下去了").description(words::trouble(error));
-            toast(cx, failed.tone(ToastTone::Error));
-        }
         if let Some(latest) = &now.setback
             && now.setback != before.setback
         {
             toast(cx, setback(latest));
+            if latest.kind == SetbackKind::Heartbeat && self.chosen.take().is_some() {
+                services(cx).engine.player().set_mode(PlayMode::LoopAll);
+            }
+        }
+        if self.chosen == Some(now.queue.mode()) {
+            self.chosen = None;
+        }
+        match &now.state {
+            PlayState::Failed(error) if error.kind == ErrorKind::Offline => {
+                network::heard::<()>(&Err(error.clone()), cx);
+            }
+            _ => {}
         }
         let track = |snapshot: &Snapshot| snapshot.queue.current().map(|entry| entry.track);
         let is_other = track(now) != track(&before);
@@ -166,17 +201,47 @@ impl Playback {
     }
 
     /// Finds out what the current song is called.
-    fn look_up(&mut self, cx: &mut Context<Self>) {
+    pub fn look_up(&mut self, cx: &mut Context<Self>) {
         self.looking = Task::ready(());
-        let Some(track) = self.snapshot.queue.current().map(|entry| entry.track) else {
-            self.song = None;
-            return;
-        };
+        let track = self.snapshot.queue.current().map(|entry| entry.track);
         let everything = services(cx);
         let engine = &everything.engine;
-        let Track::Song(id) = track else {
-            self.song = None;
-            return;
+        if !matches!(track, Some(Track::Episode(_))) {
+            self.episode = None;
+        }
+        let (track, id) = match track {
+            Some(track @ Track::Song(id)) => (track, id),
+            Some(Track::File(id)) => {
+                self.song = engine.local_song(id).map(Arc::new);
+                return;
+            }
+            Some(track @ Track::Episode(id)) => {
+                self.song = None;
+                let state = engine.downloads().state();
+                let own = state.file_of(track).and_then(|file| match &*file.item {
+                    Item::Episode(episode) => Some(Arc::new(episode.clone())),
+                    Item::Song(_) | Item::Cloud(_) => None,
+                });
+                if own.is_some() {
+                    self.episode = own;
+                    return;
+                }
+                let episode = everything.backend().episode(id);
+                self.looking = cx.spawn(async move |this, cx| {
+                    let episode = episode.await;
+                    let _ = this.update(cx, |this, cx| {
+                        network::heard(&episode, cx);
+                        this.episode = episode.ok().map(Arc::new);
+                        cx.emit(Turned);
+                        cx.notify();
+                    });
+                });
+                return;
+            }
+            None => {
+                self.song = None;
+                return;
+            }
         };
         if let Some(song) = everything.songs.read(cx).song(id).cloned() {
             // For the next start, which may be without the network.
@@ -217,8 +282,66 @@ impl Playback {
         });
     }
 
+    /// The current song, also of one from this machine.
     pub fn song(&self) -> Option<&Arc<Song>> {
         self.song.as_ref()
+    }
+
+    /// The current episode of a podcast.
+    pub fn episode(&self) -> Option<&Arc<Episode>> {
+        self.episode.as_ref()
+    }
+
+    pub fn track(&self) -> Option<Track> {
+        self.snapshot.queue.current().map(|entry| entry.track)
+    }
+
+    /// What the button for the modes shows: also one that is still to come.
+    pub fn mode(&self) -> PlayMode {
+        self.chosen.unwrap_or_else(|| self.snapshot.queue.mode())
+    }
+
+    /// The one after the current mode, without one that cannot be used now.
+    pub fn next_mode(&self, cx: &gpui::App) -> PlayMode {
+        let mode = self.mode();
+        let at = MODES.iter().position(|&other| other == mode).unwrap_or(0);
+        let next = MODES[(at + 1) % MODES.len()];
+        if next == PlayMode::Heartbeat && no_heartbeat(cx).is_some() {
+            MODES[0]
+        } else {
+            next
+        }
+    }
+
+    /// Goes on in this mode. The one with recommendations waits a moment for
+    /// the user to go past it, unless that is `at_once`.
+    pub fn choose_mode(&mut self, mode: PlayMode, at_once: bool, cx: &mut Context<Self>) {
+        cx.notify();
+        if mode != PlayMode::Heartbeat {
+            self.choosing = Task::ready(());
+            self.chosen = None;
+            services(cx).engine.player().set_mode(mode);
+            return;
+        }
+        if self.mode() == PlayMode::Heartbeat {
+            return;
+        }
+        self.chosen = Some(mode);
+        self.choosing = cx.spawn(async move |this, cx| {
+            if !at_once {
+                cx.background_executor().timer(HEART_WAITS).await;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let services = services(cx);
+                let songs = services.songs.read(cx);
+                let liked: Vec<_> = (services.library.read(cx).liked())
+                    .map(|id| songs.candidate(id))
+                    .collect();
+                if !services.engine.player().start_heartbeat(liked) {
+                    this.choose_mode(PlayMode::LoopAll, true, cx);
+                }
+            });
+        });
     }
 
     /// The song that plays, or is to play.
@@ -268,12 +391,28 @@ impl Playback {
         source: Source,
         cx: &mut Context<Self>,
     ) {
+        let known = services(cx).songs.read(cx);
+        let list = songs.into_iter().map(|id| known.candidate(id)).collect();
+        self.play_list(list, start, source, cx);
+    }
+
+    /// The same with songs that may be files on this machine.
+    pub fn play_list(
+        &self,
+        list: Vec<Candidate>,
+        start: Option<usize>,
+        source: Source,
+        cx: &mut Context<Self>,
+    ) {
         let services = services(cx);
-        let known = services.songs.read(cx);
-        let list: Vec<Candidate> = songs.into_iter().map(|id| known.candidate(id)).collect();
         let origin = source.origin;
-        if let Err(why) = services.engine.play(list, start, source) {
-            return toast(cx, Toast::new(words::refused(why)));
+        if let Err(why) = services.engine.player().play(list, start, source) {
+            let words = match (why, start) {
+                // What is wrong with the first says little about the rest.
+                (Refused::Blocked(_), None) => "这里没有能播放的歌",
+                _ => words::refused(why),
+            };
+            return toast(cx, Toast::new(words));
         }
         if let Origin::Playlist(id) = origin {
             let counted = services.backend().count_playlist_play(id);

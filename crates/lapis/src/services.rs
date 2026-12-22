@@ -9,18 +9,20 @@ use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Backend, SessionEnd};
-use lapis_store::Settings;
+use lapis_model::{Account, Backend, SessionEnd, Track};
+use lapis_store::{Settings, settings::Motion};
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::{
+    arrangement::Arrangement,
     artwork::ArtworkCache,
     engine::{Change, Changed, Engine, Notice},
     library::Library,
-    navigator,
+    login, navigator,
+    network::Network,
     playback::Playback,
-    route::Route,
     songs::Songs,
 };
 
@@ -37,6 +39,9 @@ pub struct Services {
     pub artwork: Entity<ArtworkCache>,
     /// What plays.
     pub playback: Entity<Playback>,
+    pub network: Entity<Network>,
+    /// How the user has arranged the sidebar.
+    pub arrangement: Entity<Arrangement>,
     changes: Sender<Change>,
 }
 
@@ -67,20 +72,40 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     });
     let playback = cx.new(|_| Playback::new(&engine));
     follow(&playback, engine.player().watch(), cx, Playback::follow);
+    // What a file on this machine is called comes with the library.
+    follow(&playback, engine.watch_local(), cx, |playback, cx| {
+        if matches!(playback.track(), Some(Track::File(_))) {
+            playback.look_up(cx);
+            cx.notify();
+        }
+    });
+    let arrangement = cx.new(|_| Arrangement::new());
+    // What a file on this machine is called comes with the library.
+    follow(&playback, engine.watch_local(), cx, |playback, cx| {
+        if matches!(playback.track(), Some(Track::File(_))) {
+            playback.look_up(cx);
+            cx.notify();
+        }
+    });
     let services = Services {
         settings,
         library: cx.new(|_| Library::new(engine.account())),
         songs: cx.new(|_| Songs::new()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
+        network: cx.new(|_| Network::new()),
+        arrangement: arrangement.clone(),
         changes,
         engine,
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
+    let settings = services.settings.clone();
     cx.set_global(services);
 
     keep_records(&engine, cx);
+    apply_motion(cx);
+    cx.observe(&settings, |_, cx| apply_motion(cx)).detach();
     follow_account(&engine, happened, cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
@@ -89,6 +114,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     })
     .detach();
     library.update(cx, |library, cx| library.reload(cx));
+    arrangement.update(cx, Arrangement::follow);
     playback.update(cx, |playback, cx| playback.start(cx));
 }
 
@@ -110,12 +136,25 @@ pub fn change_account(change: Change, cx: &App) {
     let _ = services(cx).changes.try_send(change);
 }
 
+/// Has things move as much as the user wants them to, or as the system says.
+/// It does not tell when that changes, so call this whenever it may have.
+pub fn apply_motion(cx: &mut App) {
+    let preference = match services(cx).settings.read(cx).appearance.motion {
+        Motion::System => ReduceMotionPreference::System,
+        Motion::Full => ReduceMotionPreference::Allow,
+        Motion::Reduced => ReduceMotionPreference::Reduce,
+    };
+    gpui_base::set_reduce_motion_preference(preference, cx);
+}
+
 /// Forgets everything that was loaded, and asks for what is always there
 /// again.
 pub fn reload(cx: &mut App) {
     let services = services(cx);
     let account = services.engine.account();
     let (library, songs) = (services.library.clone(), services.songs.clone());
+    let arrangement = services.arrangement.clone();
+    arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
     library.update(cx, |library, cx| {
         library.set_account(account, cx);
@@ -212,7 +251,7 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
                 return;
             };
             let end = match &change {
-                Change::Ended(end) => Some(end.clone()),
+                Change::Ended(end) => Some((end.clone(), engine.account())),
                 _ => None,
             };
             let work = cx.background_spawn(async move { engine.change(change).await });
@@ -224,9 +263,13 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
 }
 
 /// Brings the interface to where the account is.
-fn show(changed: Changed, end: Option<SessionEnd>, cx: &mut App) {
+fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut App) {
     match changed {
         Changed::Nothing => {}
+        Changed::Failed(error) => {
+            let failed = Toast::new("没能改成").description(crate::words::trouble(&error));
+            toast(cx, failed.tone(ToastTone::Error));
+        }
         Changed::Looks => {
             let account = services(cx).engine.account();
             let library = services(cx).library.clone();
@@ -238,19 +281,15 @@ fn show(changed: Changed, end: Option<SessionEnd>, cx: &mut App) {
         }
         Changed::Account { session_left } => {
             reload(cx);
-            navigator::restart(Some(Route::Start), cx);
+            navigator::restart(None, cx);
             if session_left {
-                let left = Toast::new("已退出，但这台电脑上的登录信息没能删掉")
-                    .description("下次打开时可能还在，到时候再退出一次");
+                let left = Toast::new("退出了，但登录信息没能删掉，下次打开时可能还在");
                 toast(cx, left.tone(ToastTone::Error));
             }
         }
     }
-    if let Some(end) = end {
-        let title = end.title.unwrap_or_else(|| "登录已经失效".into());
-        let text = end.message.unwrap_or_else(|| "要重新登录".into());
-        let ended = Toast::new(title).description(text);
-        toast(cx, ended.tone(ToastTone::Error));
+    if let Some((end, who)) = end {
+        login::session_ended(end, who, cx);
     }
 }
 

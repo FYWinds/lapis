@@ -23,7 +23,7 @@ mod tests;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -36,8 +36,10 @@ use lapis_files::{
     DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
     UPLOADS_SCHEMA, Uploads, UploadsConfig,
 };
-use lapis_model::{Account, Answer, Backend, Error, ErrorKind, FileId, Result, UserId};
-use lapis_player::{CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player};
+use lapis_model::{Account, Answer, Backend, Error, ErrorKind, FileId, Result, Song, UserId};
+use lapis_player::{
+    CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
+};
 use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 
 #[cfg(any(test, feature = "devtools"))]
@@ -47,7 +49,7 @@ pub use pictures::Pictures;
 pub use session::{Change, Changed};
 
 use local::Files;
-use queue::{Kept, Restored};
+use queue::Restored;
 use settings::Applied;
 
 /// Where everything comes from.
@@ -158,8 +160,10 @@ pub struct Engine {
     account: Mutex<Option<Account>>,
     /// Of the account, or of nobody.
     profile: Arc<Mutex<Profile>>,
-    /// Held while the queue and the profile it is kept in change together.
-    kept: Mutex<Kept>,
+    /// The queue that was written down last. Held while the queue and the
+    /// profile it is kept in change together.
+    kept: Mutex<Option<Arc<Queue>>>,
+    offline: AtomicBool,
     applied: Mutex<Applied>,
     notices: Sender<Notice>,
     store: Store,
@@ -287,7 +291,6 @@ impl Engine {
             pictures: pictures.fetch(),
             settings: settings::downloads(&settings.downloads, &ground.music, display_scale),
         }));
-        downloads.hold(account.is_none());
 
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
@@ -310,10 +313,8 @@ impl Engine {
             .map_err(|error| Error::new(ErrorKind::NoOutput, error.to_string()))?;
 
         let engine = Self {
-            kept: Mutex::new(Kept {
-                queue: Some(player.snapshot().queue),
-                list: restored.list,
-            }),
+            kept: Mutex::new(Some(player.snapshot().queue)),
+            offline: AtomicBool::new(false),
             player,
             uploads: Mutex::new(None),
             downloads,
@@ -336,6 +337,7 @@ impl Engine {
             engine.open_uploads(account.user.id);
             *lock(&engine.account) = Some(account);
         }
+        engine.hold_transfers();
         Ok((engine, told))
     }
 
@@ -387,6 +389,11 @@ impl Engine {
         &self.downloads
     }
 
+    /// A song in the music library of this machine.
+    pub fn local_song(&self, song: FileId) -> Option<Song> {
+        self.local.state().songs.get(song).map(|local| local.song())
+    }
+
     /// The cover of a song in the music library of this machine.
     pub fn local_cover(&self, song: FileId) -> Answer<Option<Vec<u8>>> {
         self.local.cover(song)
@@ -396,6 +403,11 @@ impl Engine {
     /// account.
     pub fn profile(&self) -> Profile {
         lock(&self.profile).clone()
+    }
+
+    /// Tells of changes to the music library of this machine.
+    pub fn watch_local(&self) -> Watch {
+        self.local.watch()
     }
 
     pub fn watch_settings(&self) -> Watch {

@@ -12,6 +12,7 @@ use gpui::{
 };
 use gpui_base::transition;
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::metrics::TOP_BAR;
 use crate::{ActiveTheme, Appearance, Theme, motion};
 
@@ -97,6 +98,8 @@ pub struct Glass {
     backing: f32,
     /// Extra light on the edge, from 0 to 1.
     lift: f32,
+    /// How much darker its shadow is than that of other glass.
+    shade: f32,
     touch: Option<Touch>,
 }
 
@@ -108,8 +111,15 @@ impl Glass {
             radius,
             backing: 0.,
             lift: 0.,
+            shade: 0.,
             touch: None,
         }
+    }
+
+    /// For what lies on something with text, from 0 to 1.
+    pub fn shaded(mut self, amount: f32) -> Self {
+        self.shade = amount;
+        self
     }
 
     /// For bars and panels that hold text.
@@ -165,7 +175,7 @@ impl Glass {
             shadow: Some(BackdropShadow {
                 offset: point(px(0.), px(8.)),
                 expand: px(18.),
-                opacity: glass.shadow,
+                opacity: glass.shadow + self.shade,
             }),
             touch: self.touch,
             // Keeps wide, flat blurs from banding.
@@ -253,6 +263,8 @@ impl RenderOnce for GlassButton {
                 down: false,
                 at: Point::default(),
             });
+        let focus = focus_of(&self.id, window, cx);
+        let ring = focus_ring(&focus, self.radius, window, cx);
         let (hovered, down, at) = {
             let state = state.read(cx);
             (state.hovered || self.held, state.down, state.at)
@@ -309,6 +321,8 @@ impl RenderOnce for GlassButton {
             .relative()
             .flex_none()
             .cursor_pointer()
+            .track_focus(&focus.tab_stop(true))
+            .key_context(PRESSED)
             .on_hover(move |hovered, _, cx| {
                 let hovered = *hovered;
                 hover.update(cx, |state, cx| {
@@ -330,6 +344,7 @@ impl RenderOnce for GlassButton {
             .child(glass.pane(cx))
             .child(div().absolute().inset_0().rounded(self.radius).bg(tint))
             .child(content.relative())
+            .children(ring)
     }
 }
 

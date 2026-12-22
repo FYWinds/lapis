@@ -12,19 +12,25 @@ use gpui::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, EntityId, FontWeight, HitboxBehavior,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce,
     ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Task, Window, canvas, div,
-    linear_color_stop, linear_gradient, point, prelude::*, px,
+    linear_color_stop, linear_gradient, point, prelude::*, px, size,
 };
-use gpui_base::{Easing, transition};
+use gpui_base::{Easing, spring, transition};
 
-use crate::ambient::PageTint;
-use crate::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
-use crate::{ActiveTheme, Glass, GlassButton, Icon, IconName, Rgb, format, motion};
+use crate::metrics::{BAR_ROOM, FLOAT_GAP, GUTTER, LIST_OUTSET, PAGE_LEFT, TOP_BAR};
+use crate::tip::tipped;
+use crate::toast::has_toasts;
+use crate::{ActiveTheme, Glass, GlassButton, Icon, IconName, PageRoom, Rgb, format, motion};
 
 /// Rows from which a list has the bubble.
 const LONG: usize = 400;
 /// The scroll bar ends this far above the window's bottom.
 const BOTTOM: f32 = BAR_ROOM + FLOAT_GAP;
 const LEAST_THUMB: f32 = 28.;
+/// From a page's left edge to its lists.
+const LIST_LEFT: f32 = GUTTER - LIST_OUTSET;
+/// What is dragged closer to the ends of the page than this scrolls it.
+const ROLL_TOP: f32 = 100.;
+const ROLL_BOTTOM: f32 = 120.;
 /// This close to the right edge the pointer brings the scroll bar out.
 const NEAR: f32 = 28.;
 const BUBBLE: f32 = 34.;
@@ -98,6 +104,8 @@ struct Bar {
     settle: Option<(f32, Instant)>,
     /// The bubble shows until then.
     travelling: Option<Instant>,
+    /// Where the bubble is, while it shows.
+    bubble: Option<Bounds<Pixels>>,
     /// Offset and time of the last frame.
     last: Option<(f32, Instant)>,
     /// Draws once more when that is over.
@@ -112,6 +120,10 @@ struct Inner {
     rows: Cell<Option<RowSpan>>,
     stuck: Cell<bool>,
     lit: Cell<Option<(usize, Instant)>>,
+    /// A row that was to be shown before there were any.
+    sought: Cell<Option<usize>>,
+    /// The colour of the page's cover, for its top.
+    tint: Cell<Option<Rgb>>,
     bar: RefCell<Bar>,
 }
 
@@ -120,6 +132,13 @@ struct Inner {
 /// to the same place.
 #[derive(Clone, Default)]
 pub struct PageScroll(Rc<Inner>);
+
+/// The same place, not one that happens to be scrolled as far.
+impl PartialEq for PageScroll {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl PageScroll {
     pub fn new() -> Self {
@@ -179,14 +198,111 @@ impl PageScroll {
         .size_full()
     }
 
-    pub(crate) fn note_rows(&self, top: Pixels, head: Pixels, row: Pixels, count: usize) {
-        let top = top - self.0.handle.bounds().top() + self.offset();
-        self.0.rows.set(Some(RowSpan {
-            top: top.as_f32(),
+    /// Told where the rows are drawn. When what is above them grew or shrank
+    /// while they cover the page, one goes on looking at the same rows: the
+    /// page is scrolled by as much, which is the answer.
+    pub(crate) fn note_rows(
+        &self,
+        bounds: Bounds<Pixels>,
+        head: Pixels,
+        row: Pixels,
+        count: usize,
+    ) -> Pixels {
+        let offset = self.offset().as_f32();
+        let top = (bounds.top() - self.0.handle.bounds().top()).as_f32() + offset;
+        let span = RowSpan {
+            top,
             head: head.as_f32(),
             row: row.as_f32(),
             count,
-        }));
+        };
+        let before = self.0.rows.replace(Some(span));
+        let moved = before
+            .filter(|before| offset > before.offset_of(0) + 1.)
+            .map_or(0., |before| top - before.top);
+        if moved.abs() < 0.5 {
+            return px(0.);
+        }
+        self.set(offset + moved);
+        let glide = self.0.glide.get().map(|glide| match glide {
+            Glide::Wheel { to, at } => Glide::Wheel { to: to + moved, at },
+            Glide::Led { from, to, since } => Glide::Led {
+                from: from + moved,
+                to: to + moved,
+                since,
+            },
+        });
+        self.0.glide.set(glide);
+        px(moved)
+    }
+
+    /// Where a row begins in the window, as last drawn.
+    pub fn row_bounds(&self, row: usize) -> Option<Bounds<Pixels>> {
+        let span = self.0.rows.get()?;
+        let page = self.0.handle.bounds();
+        let top = span.top + row as f32 * span.row - self.offset().as_f32();
+        let corner = point(
+            page.left() + px(PAGE_LEFT + LIST_LEFT),
+            page.top() + px(top),
+        );
+        Some(Bounds::new(corner, size(px(0.), px(span.row))))
+    }
+
+    /// Between which rows a place in the window is: the number of rows above
+    /// it.
+    pub fn gap_at(&self, y: Pixels) -> Option<usize> {
+        let span = self.0.rows.get()?;
+        let y = (y - self.0.handle.bounds().top() + self.offset()).as_f32();
+        let gap = ((y - span.top) / span.row).round().max(0.) as usize;
+        Some(gap.min(span.count))
+    }
+
+    /// How many rows one sees at a time.
+    pub fn rows_in_view(&self) -> usize {
+        self.0.rows.get().map_or(1, |span| {
+            let room = self.page_height() - TOP_BAR - span.head - BOTTOM;
+            (room / span.row).max(1.) as usize
+        })
+    }
+
+    /// Scrolls as little as it takes to see all of a row.
+    pub fn show_row(&self, row: usize) {
+        let Some(span) = self.0.rows.get() else {
+            return;
+        };
+        let highest = span.offset_of(row);
+        let lowest = highest + span.row - (self.page_height() - TOP_BAR - span.head - BOTTOM);
+        let offset = self.offset().as_f32();
+        let to = offset.clamp(lowest.min(highest), highest);
+        if to != offset {
+            self.0.glide.set(None);
+            self.set(to.clamp(0., self.most().max(0.)));
+        }
+    }
+
+    /// While something is dragged there: scrolls the faster the closer the
+    /// pointer is to the end of the page. Whether it could.
+    pub fn roll(&self, y: Pixels) -> bool {
+        let y = (y - self.0.handle.bounds().top()).as_f32();
+        let (above, below) = (ROLL_TOP - y, y - (self.page_height() - ROLL_BOTTOM));
+        let way = if above > 0. { -above } else { below.max(0.) };
+        let offset = self.offset().as_f32();
+        let to = (offset + (way / 6.).clamp(-18., 18.)).clamp(0., self.most().max(0.));
+        if to == offset {
+            return false;
+        }
+        self.0.glide.set(None);
+        self.set(to);
+        true
+    }
+
+    /// Whether somebody holds the scroll bar.
+    pub fn is_dragged(&self) -> bool {
+        self.0.bar.borrow().drag.is_some()
+    }
+
+    pub(crate) fn tint(&self) -> Option<Rgb> {
+        self.0.tint.get()
     }
 
     pub(crate) fn note_stuck(&self, stuck: bool) {
@@ -198,10 +314,16 @@ impl PageScroll {
         self.lead(0.);
     }
 
-    /// Brings a row of the list to the middle and lights it up for a moment.
+    /// Whether a row waits for the rows to be laid out.
+    pub(crate) fn is_seeking(&self) -> bool {
+        self.0.sought.get().is_some()
+    }
+
+    /// Brings a row of the list to the middle and lights it up for a moment,
+    /// as soon as there are rows.
     pub fn reveal_row(&self, row: usize) {
         let Some(span) = self.0.rows.get() else {
-            return;
+            return self.0.sought.set(Some(row));
         };
         let middle = span.top + (row as f32 + 0.5) * span.row;
         self.lead(middle - self.page_height() / 2.);
@@ -211,7 +333,7 @@ impl PageScroll {
     fn lead(&self, to: f32) {
         let from = self.offset().as_f32();
         let to = to.clamp(0., self.most().max(0.));
-        if (to - from).abs() > GLIDE_LIMIT {
+        if (to - from).abs() > GLIDE_LIMIT || to == from {
             self.0.glide.set(None);
             self.set(to);
         } else {
@@ -237,6 +359,11 @@ impl PageScroll {
 
     /// Moves the page on its way to where it is going.
     fn advance(&self, window: &mut Window, cx: &App) {
+        if self.0.rows.get().is_some()
+            && let Some(row) = self.0.sought.take()
+        {
+            self.reveal_row(row);
+        }
         let next = match self.0.glide.get() {
             None => return,
             Some(_) if cx.reduce_motion() => {
@@ -455,6 +582,9 @@ impl Grip {
         let mut bar = self.scroll.0.bar.borrow_mut();
         if bar.near != near {
             bar.near = near;
+            if !near && bar.bubble.is_some() {
+                bar.travelling = Some(Instant::now() + LINGER);
+            }
             cx.notify(self.view);
         }
     }
@@ -466,33 +596,42 @@ impl Grip {
 pub struct PageFrame {
     id: ElementId,
     scroll: PageScroll,
-    tint: Option<Rgb>,
-    guide: ListGuide,
+    guide: Option<ListGuide>,
     children: Vec<AnyElement>,
+    above: Vec<AnyElement>,
 }
 
 impl PageFrame {
     /// `id` tells the pages apart; one page has one frame.
     pub fn new(id: impl Into<ElementId>, scroll: &PageScroll) -> Self {
+        scroll.0.tint.set(None);
         Self {
             id: id.into(),
             scroll: scroll.clone(),
-            tint: None,
-            guide: ListGuide::default(),
+            guide: None,
             children: Vec::new(),
+            above: Vec::new(),
         }
     }
 
     /// Fades this colour of a cover out from the top of the page. Only for a
-    /// page that is about one thing with a cover.
-    pub fn tint(mut self, color: Option<Rgb>) -> Self {
-        self.tint = color;
+    /// page that is about one thing with a cover. The shell's
+    /// [`PageTint`](crate::PageTint) draws it.
+    pub fn tint(self, color: Option<Rgb>) -> Self {
+        self.scroll.0.tint.set(color);
         self
     }
 
-    /// Helps with getting about in the page's list.
+    /// Helps with getting about in the page's list. Without it the page has
+    /// none, or does not show it now.
     pub fn guide(mut self, guide: ListGuide) -> Self {
-        self.guide = guide;
+        self.guide = Some(guide);
+        self
+    }
+
+    /// Floats over the page and does not scroll with it.
+    pub fn above(mut self, element: impl IntoElement) -> Self {
+        self.above.push(element.into_any_element());
         self
     }
 }
@@ -507,21 +646,17 @@ impl RenderOnce for PageFrame {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let scroll = self.scroll;
         scroll.advance(window, cx);
+        if self.guide.is_none() {
+            scroll.0.rows.set(None);
+            scroll.0.stuck.set(false);
+        }
+        let guide = self.guide.unwrap_or_default();
         let grip = Grip {
             scroll: scroll.clone(),
-            places: self.guide.places,
+            places: guide.places,
             view: window.current_view(),
         };
-
-        // The colour arrives when the cover does.
-        let tinted = transition(
-            (self.id.clone(), "tint"),
-            if self.tint.is_some() { 1. } else { 0. },
-            motion::enter(),
-            window,
-            cx,
-        );
-        let tint = self.tint.map(|color| PageTint::new(color, tinted));
+        let room = PageRoom::get(cx);
 
         let wheel = {
             let grip = grip.clone();
@@ -567,7 +702,7 @@ impl RenderOnce for PageFrame {
             .absolute()
         };
         let bar = scroll_bar(&grip, window, cx);
-        let locate = locate_button(&grip, self.guide.playing, window, cx);
+        let locate = locate_button(&grip, guide.playing, window, cx);
         div()
             .id(self.id)
             .relative()
@@ -587,12 +722,13 @@ impl RenderOnce for PageFrame {
                             .pt(px(TOP_BAR))
                             .pb(px(BAR_ROOM + 16.))
                             .pl(px(PAGE_LEFT))
-                            .children(tint)
+                            .pr(room.right)
                             .children(self.children),
                     ),
             )
             .children(bar)
             .child(locate)
+            .children(self.above)
             .child(resized)
     }
 }
@@ -607,6 +743,7 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
     let now = Instant::now();
     let offset = scroll.offset().as_f32();
     let track = grip.track();
+    let room = PageRoom::get(cx);
     let span = grip.span();
     let (near, drag, settle, travelling) = {
         let mut bar = scroll.0.bar.borrow_mut();
@@ -651,14 +788,14 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
     let lively = near || dragging;
     let color = transition(
         "scroll-thumb",
-        if lively { 0.26 } else { 0.14 },
+        if lively { 0.24 } else { 0.14 },
         motion::fade(),
         window,
         cx,
     );
     let shown = transition(
         "scroll-bubble",
-        if span.is_some() && (lively || travelling) {
+        if span.is_some() && room.covered <= px(0.) && (lively || travelling) {
             1.
         } else {
             0.
@@ -667,18 +804,20 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
         window,
         cx,
     );
-
+    if shown <= 0. {
+        scroll.0.bar.borrow_mut().bubble = None;
+    }
     let bubble = span.filter(|_| shown > 0.).map(|span| {
         let row = drag
             .and_then(|drag| drag.row)
             .unwrap_or_else(|| span.row_at(at));
         let place = place_at(&grip.places, row).map(|place| place.label.clone());
-        let begin = grip.clone();
+        let (begin, noted) = (grip.clone(), scroll.clone());
         let theme = cx.theme();
         div()
             .id("scroll-bubble")
             .absolute()
-            .right(px(18. - 6. * (1. - shown)))
+            .right(room.right + px(18. - 6. * (1. - shown)))
             .top(px(TOP_BAR + track.middle(at) - BUBBLE / 2.))
             .h(px(BUBBLE))
             .px(px(14.))
@@ -686,7 +825,13 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
             .items_center()
             .gap(px(6.))
             .opacity(shown)
-            .cursor_grab()
+            .map(|bubble| {
+                if dragging {
+                    bubble.cursor_grabbing()
+                } else {
+                    bubble.cursor_grab()
+                }
+            })
             .block_mouse_except_scroll()
             .text_size(theme.text_small)
             .text_color(theme.text_secondary)
@@ -695,6 +840,15 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
                 begin.begin(event, false, cx);
             })
             .child(Glass::small(px(BUBBLE / 2.)).backing(0.35).pane(cx))
+            .child(
+                canvas(
+                    move |bounds, _, _| noted.0.bar.borrow_mut().bubble = Some(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .size_full(),
+            )
             .child(
                 div()
                     .text_size(theme.text_body)
@@ -731,7 +885,7 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
                 .absolute()
                 .top(px(TOP_BAR + span.map_or(0., |span| span.head)))
                 .bottom(px(BOTTOM))
-                .right(px(10.))
+                .right(room.right + px(10.))
                 .w(px(54.))
                 .opacity(marked)
                 .bg(linear_gradient(
@@ -758,10 +912,8 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
             |_, _, _| {},
             move |bounds: Bounds<Pixels>, _, window, _| {
                 let moving = grip.clone();
-                let right = bounds.right();
+                let right = bounds.right() - room.right;
                 let band = px(TOP_BAR)..px(TOP_BAR + track.length);
-                let beside = px(TOP_BAR + track.middle(at));
-                let bubble_open = shown > 0.;
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase != DispatchPhase::Capture {
                         return;
@@ -775,8 +927,8 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
                     let y = event.position.y - bounds.top();
                     let from_edge = right - event.position.x;
                     // The bubble counts as part of the bar once it is out.
-                    let on_bubble =
-                        bubble_open && from_edge < px(240.) && (y - beside).abs() < px(BUBBLE / 2.);
+                    let bubble = moving.scroll.0.bar.borrow().bubble;
+                    let on_bubble = bubble.is_some_and(|it| it.contains(&event.position));
                     let on_bar = from_edge < px(NEAR) && band.contains(&y);
                     let inside = from_edge >= px(0.);
                     moving.set_near(inside && (on_bar || on_bubble), cx);
@@ -800,7 +952,7 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
             .absolute()
             .top_0()
             .left_0()
-            .w_full()
+            .right_0()
             .h(px(page))
             .child(watch)
             .children(marks)
@@ -810,7 +962,7 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
                     .absolute()
                     .top(px(TOP_BAR))
                     .bottom(px(BOTTOM))
-                    .right_0()
+                    .right(room.right)
                     .w(px(10.))
                     .block_mouse_except_scroll()
                     .on_mouse_down(MouseButton::Left, move |event, _, cx| {
@@ -833,7 +985,7 @@ fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Option<AnyEleme
 }
 
 /// How long the thumb takes back to the page after a drag.
-const LEAD_BACK: Duration = Duration::from_millis(260);
+const LEAD_BACK: Duration = Duration::from_millis(300);
 
 /// The button back to the song that plays, while its row is out of sight.
 fn locate_button(
@@ -858,21 +1010,41 @@ fn locate_button(
     let shown = transition(
         "locate",
         if way.is_some() { 1. } else { 0. },
-        motion::fade(),
+        if way.is_some() {
+            motion::fade()
+        } else {
+            motion::exit()
+        },
         window,
         cx,
     );
+    // It keeps its direction while it goes.
+    let last = window.use_keyed_state("locate-way", cx, |_, _| Cell::new(IconName::ChevronDown));
+    if let Some(way) = way {
+        last.read(cx).set(way);
+    }
+    let way = last.read(cx).get();
+    // Over the bar for several rows and over a message, never beside them.
+    let room = PageRoom::get(cx);
+    let clear = match (room.batch, has_toasts(cx)) {
+        (true, true) => 100.,
+        (false, false) => 0.,
+        _ => 52.,
+    };
+    let clear = spring("locate-clear", clear, motion::quick(), window, cx);
     let layer = div()
         .absolute()
-        .right(px(24.))
-        .bottom(px(BAR_ROOM + 16. - 8. * (1. - shown)));
+        .right(room.right.max(room.covered) + px(24.))
+        .bottom(px(BAR_ROOM + 16. + clear - 8. * (1. - shown)));
     if shown <= 0. {
         return layer;
     }
     let (target, view) = (scroll.clone(), grip.view);
     let ink = cx.theme().text;
     let quiet = cx.theme().text_secondary;
-    layer.opacity(shown).child(
+    layer.opacity(shown).child(tipped(
+        "locate-tip",
+        "回到正在播放的这首",
         GlassButton::new("locate-playing", px(18.))
             .h(px(36.))
             .pl(px(11.))
@@ -887,12 +1059,8 @@ fn locate_button(
                 }
             })
             .child(Icon::new(IconName::Locate).size(px(17.)).color(ink))
-            .child(
-                Icon::new(way.unwrap_or(IconName::ChevronDown))
-                    .size(px(13.))
-                    .color(quiet),
-            ),
-    )
+            .child(Icon::new(way).size(px(13.)).color(quiet)),
+    ))
 }
 
 #[cfg(test)]

@@ -56,8 +56,9 @@ fn play(engine: &Engine) -> std::result::Result<Track, Box<dyn Error>> {
         name: "通勤路上".into(),
         scene: Scene::Elsewhere,
     };
-    let list = songs.iter().map(Candidate::from).collect();
+    let list: Vec<_> = songs.iter().map(Candidate::from).collect();
     engine
+        .player()
         .play(list, Some(3), source)
         .map_err(|why| format!("{why:?}"))?;
     until("sound", || {
@@ -228,5 +229,43 @@ fn a_second_one_leaves_the_directory_alone() -> Outcome {
     assert!(matches!(second, Taken::Running(at) if at == dir.path().join("data")));
     drop(first);
     assert!(matches!(Ground::take(&source)?, Taken::Ours(_)));
+    Ok(())
+}
+
+#[test]
+fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let backend = as_scene(fixtures::Scene::Usual);
+    let engine = open(dir.path(), &backend)?;
+    let me = backend.me().ok_or("nobody")?;
+    let held = || engine.downloads().state().held;
+    until("somebody to load for", || !held());
+
+    engine.set_offline(true);
+    until("a pause", held);
+    let _ = block_on(engine.change(Change::SignOut));
+    engine.set_offline(false);
+    // The network alone is not enough.
+    let _ = block_on(
+        engine
+            .downloads()
+            .add(Vec::new(), lapis_model::Quality::ExHigh),
+    );
+    assert!(held());
+    let _ = block_on(engine.change(Change::SignedIn(me)));
+    until("the way on", || !held());
+    Ok(())
+}
+
+#[test]
+fn another_device_means_nobody_is_signed_in() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let engine = open(dir.path(), &as_scene(fixtures::Scene::Usual))?;
+    play(&engine)?;
+
+    let _ = block_on(engine.change(Change::RandomDevice(true)));
+    assert_eq!(engine.account(), None);
+    assert_eq!(current(&engine), None);
+    assert!(engine.preferences().get().privacy.random_device);
     Ok(())
 }

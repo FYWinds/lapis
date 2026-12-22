@@ -10,7 +10,7 @@ use std::{
 use lapis_api::{Proxy, ProxyProtocol, ProxyServer, SignServer, SignerConfig};
 use lapis_files::DownloadSettings;
 use lapis_model::Answer;
-use lapis_player::{Curve, DeviceId, Equalizer, Fade, Settings as PlayerSettings};
+use lapis_player::{Curve, DeviceId, Equalizer, Fade, Settings as PlayerSettings, queue::Adding};
 use lapis_store::{
     Settings,
     settings::{self, FadeCurve, ProxyMode},
@@ -119,6 +119,10 @@ pub fn player(settings: &Settings) -> PlayerSettings {
             .as_ref()
             .map(|output| DeviceId(output.id.clone())),
         podcast_speed: settings.remembered.podcast_speed,
+        adding: match settings.playback.play_next {
+            settings::PlayNext::Next => Adding::Next,
+            settings::PlayNext::Line => Adding::Line,
+        },
     }
 }
 
@@ -234,6 +238,9 @@ impl Engine {
         }
         if before.podcast_speed != now.podcast_speed {
             player.set_podcast_speed(now.podcast_speed);
+        }
+        if before.adding != now.adding {
+            player.set_adding(now.adding);
         }
     }
 

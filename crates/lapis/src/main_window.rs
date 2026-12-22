@@ -1,7 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    Context, Entity, IntoElement, Render, Task, Window, WindowControlArea, div, prelude::*, px,
+    Context, Entity, IntoElement, Render, Subscription, Task, Window, WindowControlArea, div,
+    prelude::*, px,
 };
 use lapis_model::Error;
 use lapis_ui::{ActiveTheme, Button, IconName, Message, WindowControls, metrics::TOP_BAR};
@@ -26,6 +27,8 @@ pub struct MainWindow {
     state: State,
     opening: Task<()>,
     waiting: Task<()>,
+    /// The system may have been told meanwhile to move things less.
+    returning: Subscription,
 }
 
 enum State {
@@ -50,6 +53,7 @@ impl MainWindow {
             state: State::Opening,
             opening: Task::ready(()),
             waiting: Task::ready(()),
+            returning: Subscription::new(|| {}),
         };
         this.open(window, cx);
         this
@@ -66,6 +70,11 @@ impl MainWindow {
                 this.state = match engine {
                     Ok((engine, notices)) => {
                         services::install(engine, notices, cx);
+                        this.returning = cx.observe_window_activation(window, |_, window, cx| {
+                            if window.is_window_active() {
+                                services::apply_motion(cx);
+                            }
+                        });
                         State::Open(cx.new(|cx| Shell::new(this.route, window, cx)))
                     }
                     Err(error) => {

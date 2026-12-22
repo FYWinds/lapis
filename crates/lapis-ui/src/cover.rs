@@ -23,6 +23,18 @@ pub enum CoverArt {
     Picture(Arc<RenderImage>),
 }
 
+impl CoverArt {
+    /// Whether both are the very same picture.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Loading, Self::Loading) => true,
+            (Self::Seed(one), Self::Seed(other)) => one == other,
+            (Self::Picture(one), Self::Picture(other)) => Arc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
+}
+
 impl From<u64> for CoverArt {
     fn from(seed: u64) -> Self {
         Self::Seed(seed)

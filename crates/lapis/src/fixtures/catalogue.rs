@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lapis_model::{
-    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, LastRank, Pick, Picks,
-    Playability, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, Quality, Song, SongId, Tag,
-    TrackEntry, UserId, UserRef,
+    Access, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSummary, Artwork, Block,
+    DislikeAbout, DislikeReason, Episode, EpisodeId, LastRank, LyricLine, LyricSheet, Lyrics, Pick,
+    Picks, Playability, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef,
+    Quality, Reactions, Song, SongId, Tag, Thread, Track, TrackEntry, UserId, UserRef,
 };
 
 const HEADS: [&str; 24] = [
@@ -201,18 +202,18 @@ const PLAYLISTS: [Outline; 11] = [
 ];
 
 /// A well mixed number for `value`.
-fn mix(value: u64) -> u64 {
+pub fn mix(value: u64) -> u64 {
     let mut mixed = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
     mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     mixed ^ (mixed >> 31)
 }
 
-fn pick<'a>(from: &[&'a str], number: u64) -> &'a str {
+pub fn pick<'a>(from: &[&'a str], number: u64) -> &'a str {
     from[(number % from.len() as u64) as usize]
 }
 
-fn picture(name: impl std::fmt::Display) -> Artwork {
+pub fn picture(name: impl std::fmt::Display) -> Artwork {
     Artwork::Remote(format!("made-up:{name}").into())
 }
 
@@ -248,7 +249,7 @@ pub fn me() -> UserRef {
     UserRef {
         id: UserId(1),
         name: "一只路过的猫".into(),
-        avatar: Artwork::None,
+        avatar: Artwork::Remote("made-up:58".into()),
     }
 }
 
@@ -290,6 +291,24 @@ pub fn song(id: SongId) -> Option<Song> {
         3 => Access {
             play: Playability::Blocked(Block::NoCopyright),
             greyed: true,
+            ..Access::FREE
+        },
+        5 => Access {
+            play: Playability::Blocked(Block::Region),
+            greyed: true,
+            ..Access::FREE
+        },
+        19 => Access {
+            play: Playability::Blocked(Block::Unreleased),
+            greyed: true,
+            ..Access::FREE
+        },
+        2 => Access {
+            tag: Some(Tag::LimitedFree),
+            ..Access::FREE
+        },
+        23 => Access {
+            exclusive: true,
             ..Access::FREE
         },
         7 | 11 => Access {
@@ -421,13 +440,134 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
     Some(Playlist {
         summary: summary(index, outline, count),
         description: (!outline.description.is_empty()).then(|| outline.description.into()),
-        tags: Arc::new([]),
+        tags: match index {
+            1 => ["民谣", "通勤"].map(Arc::from).into(),
+            0 => Arc::new([]),
+            _ => ["安静"].map(Arc::from).into(),
+        },
         created_at: now - count as i64 * pace - 40 * DAY,
         updated_at: now - DAY,
         subscriber_count: outline.plays / 700,
         share_count: outline.plays / 9_000,
-        comment_count: outline.plays / 4_000,
+        comment_count: super::talk::count(Thread::Playlist(id)).0,
         entries,
         songs,
     })
+}
+
+/// Every number has an episode, forty of each podcast.
+pub fn episode(id: EpisodeId) -> Episode {
+    const TITLES: [&str; 5] = [
+        "凌晨两点的便利店",
+        "搬家公司的人都在听什么",
+        "一盘没有标签的磁带",
+        "雨季里的调音师",
+        "最后一班渡轮，和船上的点唱机",
+    ];
+    let dice = mix(id.0);
+    let podcast = id.0 / 40;
+    Episode {
+        id,
+        title: TITLES[id.0 as usize % TITLES.len()].into(),
+        artwork: picture(2_000 + podcast),
+        podcast: PodcastRef {
+            id: PodcastId(podcast),
+            title: "晚安电波".into(),
+        },
+        host: Some(somebody_else()),
+        play_count: dice % 90_000,
+        mark: None,
+        number: Some(1 + (id.0 % 40) as u32),
+        published_at: 1_780_000_000_000 - (id.0 % 40) as i64 * 7 * DAY,
+        duration: Duration::from_secs(1_500 + dice % 2_400),
+        description: None,
+        songs: Vec::new(),
+    }
+}
+
+/// Most songs have words. Of the others some have none to have.
+pub fn lyrics(song: SongId) -> Lyrics {
+    match mix(song.0) % 11 {
+        0 => Lyrics::Missing,
+        1 => Lyrics::Instrumental,
+        _ => {
+            let line = |second: u64, text: &str| LyricLine {
+                start: Duration::from_secs(second),
+                end: None,
+                text: text.into(),
+                words: Arc::new([]),
+                translation: None,
+                romanization: None,
+            };
+            Lyrics::Written(LyricSheet {
+                credits: Arc::new([]),
+                timed: true,
+                lines: [
+                    line(12, "路灯一盏一盏往后退"),
+                    line(19, "收音机里换了一首慢的"),
+                    line(27, "谁把窗开了一条缝"),
+                    line(34, "夜就这样进来了"),
+                ]
+                .into(),
+            })
+        }
+    }
+}
+
+pub fn reactions(track: Track) -> Reactions {
+    let (Track::Song(SongId(number)) | Track::Episode(EpisodeId(number))) = track else {
+        return Reactions {
+            comment_count: 0,
+            like_count: 0,
+            liked: false,
+        };
+    };
+    let dice = mix(number);
+    Reactions {
+        comment_count: match dice % 4 {
+            0 => dice % 900,
+            1 => 0,
+            _ => dice % 300_000,
+        },
+        like_count: dice % 5_000,
+        liked: false,
+    }
+}
+
+pub fn reasons() -> Vec<DislikeReason> {
+    let reason = |label: &str, about, key: &str, undoable| DislikeReason {
+        label: label.into(),
+        about,
+        key: key.into(),
+        undoable,
+    };
+    vec![
+        reason("不喜欢这首歌", DislikeAbout::Song, "song", true),
+        reason("不喜欢这位歌手", DislikeAbout::Artist, "artist", true),
+        reason("最近不想听到", DislikeAbout::Song, "later", false),
+    ]
+}
+
+pub fn artist(id: ArtistId) -> Artist {
+    let name: Arc<str> = pick(&ARTISTS, id.0.saturating_sub(1)).into();
+    let artwork = if id.0.is_multiple_of(7) {
+        Artwork::None
+    } else {
+        picture(300 + id.0)
+    };
+    Artist {
+        summary: ArtistSummary {
+            id,
+            name,
+            subtitle: None,
+            artwork: artwork.clone(),
+            album_count: 12,
+        },
+        photo: artwork,
+        aliases: Arc::new([]),
+        introduction: None,
+        song_count: 96,
+        followed: false,
+        top_songs: Vec::new(),
+    }
 }

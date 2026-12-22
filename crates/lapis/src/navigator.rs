@@ -10,7 +10,7 @@ use crate::pages;
 use crate::route::Route;
 
 /// Pages that are kept to go back to. Older ones are forgotten.
-const KEPT: usize = 20;
+const KEPT: usize = 50;
 
 /// What a page is to the shell around it. Its view fills the whole window and
 /// draws a [`PageFrame`](lapis_ui::PageFrame) with the scroll it names here.
@@ -19,6 +19,9 @@ pub trait Page: Render + Sized {
 
     /// What the top bar says once the page's title has scrolled away.
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline>;
+
+    /// Leads to what plays, if it is somewhere on this page.
+    fn show_playing(_this: &Entity<Self>, _cx: &mut App) {}
 }
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -44,6 +47,7 @@ pub struct OpenPage {
     pub view: AnyView,
     pub scroll: PageScroll,
     pub headline: HeadlineOf,
+    show_playing: Rc<dyn Fn(&mut App)>,
 }
 
 impl OpenPage {
@@ -52,7 +56,11 @@ impl OpenPage {
             route,
             scroll: page.read(cx).scroll().clone(),
             view: page.clone().into(),
-            headline: Rc::new(move |window, cx| P::headline(&page, window, cx)),
+            headline: Rc::new({
+                let page = page.clone();
+                move |window, cx| P::headline(&page, window, cx)
+            }),
+            show_playing: Rc::new(move |cx| P::show_playing(&page, cx)),
         }
     }
 }
@@ -106,6 +114,18 @@ pub fn go(route: Route, cx: &mut App) {
     });
 }
 
+/// Opens the page something is played from, unless it is there already, and
+/// shows where on it that is.
+pub fn show_playing(route: Route, cx: &mut App) {
+    if installed(cx).is_some_and(|it| it.read(cx).current.route != route) {
+        go(route, cx);
+    }
+    with_window(cx, |this, _, cx| {
+        let show = this.current.show_playing.clone();
+        cx.defer(move |cx| show(cx));
+    });
+}
+
 /// Forgets the way here and opens a page, or the current one again, for a
 /// change of account.
 pub fn restart(route: Option<Route>, cx: &mut App) {
@@ -124,6 +144,20 @@ pub fn replace(from: Route, to: Route, cx: &mut App) {
             this.current = pages::open(to, window, cx);
             this.turned(false, cx);
         }
+    });
+}
+
+/// Follows which page is open. `None` while the window is being built.
+pub fn installed(cx: &App) -> Option<Entity<Navigator>> {
+    cx.try_global::<Installed>()
+        .map(|Installed(navigator)| navigator.clone())
+}
+
+/// Does something in the main window, once that is free.
+pub fn in_window(cx: &mut App, then: impl FnOnce(&mut Window, &mut App) + 'static) {
+    with_window(cx, move |_, window, cx| {
+        // The navigator is held as well until then.
+        window.defer(cx, then);
     });
 }
 

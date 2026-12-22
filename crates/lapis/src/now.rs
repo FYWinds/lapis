@@ -1,0 +1,336 @@
+//! What the player bar and the panel say about what plays, in the same words.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
+use lapis_model::{
+    ArtistRef, Artwork, Episode, ErrorKind, Membership, PlayMode, PlayState, Quality, Song, SongId,
+    Track,
+};
+use lapis_ui::{
+    ActiveTheme, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem, Palette,
+    Progress, QualityMark, Trouble, format,
+};
+
+use crate::playback::{MODES, QUALITIES, no_heartbeat};
+use crate::route::Route;
+use crate::services::services;
+use crate::{account, artwork, navigator, words};
+
+/// A track as the interface tells of it.
+pub struct Now {
+    pub track: Track,
+    pub title: SharedString,
+    pub by: Rc<[Link]>,
+    /// Where it is from: the album, or the podcast.
+    pub from: Option<Link>,
+    pub artwork: Artwork,
+    /// Colours what stands in for a cover.
+    pub seed: u64,
+    /// In the catalogue; files need not be.
+    pub song: Option<SongId>,
+    length: std::time::Duration,
+}
+
+/// A name that leads to its page. What only a file says has none.
+fn link(name: &Arc<str>, id: u64, route: Route) -> Link {
+    if id == 0 {
+        Link::plain(name.clone())
+    } else {
+        Link::new(name.clone(), move |_, cx| navigator::go(route, cx))
+    }
+}
+
+fn artist(artist: &ArtistRef) -> Link {
+    link(&artist.name, artist.id.0, Route::Artist(artist.id))
+}
+
+/// The names of the artists in one line.
+pub fn artists_text(song: &Song) -> SharedString {
+    match &*song.artists {
+        [one] => one.name.clone().into(),
+        many => many
+            .iter()
+            .map(|artist| &*artist.name)
+            .collect::<Vec<_>>()
+            .join(" / ")
+            .into(),
+    }
+}
+
+impl Now {
+    /// The current track; `None` while there is none, or nobody knows yet what
+    /// it is.
+    pub fn get(cx: &App) -> Option<Self> {
+        let playback = services(cx).playback.read(cx);
+        let track = playback.track()?;
+        if let Some(episode) = playback.episode() {
+            return Some(Self::episode(track, episode));
+        }
+        let song = playback.song()?;
+        Some(Self {
+            track,
+            title: song.title.clone().into(),
+            by: song.artists.iter().map(artist).collect(),
+            from: (!song.album.name.is_empty()).then(|| {
+                let album = &song.album;
+                link(&album.name, album.id.0, Route::Album(album.id))
+            }),
+            artwork: song.album.artwork.clone(),
+            seed: song.album.id.0,
+            song: (song.id.0 != 0).then_some(song.id),
+            length: song.duration,
+        })
+    }
+
+    fn episode(track: Track, episode: &Episode) -> Self {
+        let podcast = &episode.podcast;
+        let name = link(&podcast.title, podcast.id.0, Route::Podcast(podcast.id));
+        Self {
+            track,
+            title: episode.title.clone().into(),
+            by: Rc::new([name.clone()]),
+            from: Some(name),
+            artwork: episode.artwork.clone(),
+            seed: podcast.id.0,
+            song: None,
+            length: episode.duration,
+        }
+    }
+
+    pub fn is_episode(&self) -> bool {
+        matches!(self.track, Track::Episode(_))
+    }
+
+    pub fn progress(&self, cx: &App) -> Progress {
+        let playback = services(cx).playback.read(cx);
+        let position = playback.position(cx);
+        let snapshot = playback.snapshot();
+        Progress {
+            at: position.at,
+            length: position.length.unwrap_or(self.length),
+            speed: if snapshot.state == PlayState::Playing {
+                snapshot.speed
+            } else {
+                0.
+            },
+        }
+    }
+
+    pub fn palette(&self, cx: &App) -> Option<Palette> {
+        artwork::palette(&self.artwork, self.seed, cx)
+    }
+
+    pub fn like_button(&self, id: &'static str, cx: &App) -> Option<LikeButton> {
+        let song = self.song?;
+        let library = services(cx).library.read(cx);
+        let liking = if library.user().is_none() {
+            Liking::Nobody
+        } else if library.is_liked(song) {
+            Liking::Yes
+        } else {
+            Liking::No
+        };
+        Some(LikeButton::new(id, song.0, liking, move |_, cx| {
+            Some(give(song, cx).into())
+        }))
+    }
+
+    /// The quality it plays in, which opens the choice of one.
+    pub fn quality_mark(&self, over: Option<&FloatRegion>, cx: &App) -> QualityMark {
+        let playback = services(cx).playback.read(cx);
+        let snapshot = playback.snapshot();
+        // Until something plays, no better than the catalogue has the song.
+        let quality = snapshot.stream.map_or_else(
+            || {
+                let wanted = snapshot.settings.quality;
+                let best = playback.song().and_then(|song| song.access.best);
+                best.map_or(wanted, |best| best.min(wanted))
+            },
+            |stream| stream.quality,
+        );
+        let golden = quality >= Quality::Lossless;
+        let mark = QualityMark::new(quality_name(quality), golden, |_, cx| quality_menu(cx));
+        match over {
+            Some(region) => mark.over(region),
+            None => mark,
+        }
+    }
+}
+
+/// Likes a song or takes that back, and says which it was.
+fn give(song: SongId, cx: &mut App) -> &'static str {
+    let library = services(cx).library.clone();
+    let liked = !library.read(cx).is_liked(song);
+    library.update(cx, |library, cx| library.set_liked(song, liked, cx));
+    if liked {
+        "已添加到我喜欢的音乐"
+    } else {
+        "已取消喜欢"
+    }
+}
+
+/// The same for what plays, by a key. `None` for what cannot be liked.
+pub fn like(now: &Now, cx: &mut App) -> Option<SharedString> {
+    let song = now.song?;
+    Some(account::locked(account::Act::Like, cx).unwrap_or_else(|| give(song, cx).into()))
+}
+
+/// Why the current track does not play.
+pub fn trouble(cx: &App) -> Option<Trouble> {
+    let playback = services(cx).playback.read(cx);
+    let PlayState::Failed(error) = &playback.snapshot().state else {
+        return None;
+    };
+    let (icon, text) = match (error.kind, &error.notice) {
+        (_, Some(notice)) => (IconName::CircleAlert, notice.clone().into()),
+        (ErrorKind::Offline, None) => (IconName::WifiOff, "网络断开了，放不了".into()),
+        (ErrorKind::NoOutput, None) => (IconName::VolumeX, words::trouble(error)),
+        _ => (IconName::CircleAlert, words::trouble(error)),
+    };
+    Some(Trouble {
+        icon,
+        text,
+        retry: Rc::new(|_, cx| services(cx).engine.player().resume()),
+    })
+}
+
+pub fn quality_name(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Standard => "标准",
+        Quality::Higher => "较高",
+        Quality::ExHigh => "极高",
+        Quality::Lossless => "无损",
+        Quality::HiRes => "Hi-Res",
+        Quality::Dolby => "杜比全景声",
+        Quality::JyEffect => "高清环绕声",
+        Quality::JyMaster => "超清母带",
+        Quality::Sky => "沉浸环绕声",
+        Quality::Vivid => "臻音全景声",
+    }
+}
+
+/// Who may listen in it.
+fn needs(quality: Quality) -> Membership {
+    match quality {
+        Quality::Standard | Quality::Higher | Quality::ExHigh => Membership::None,
+        Quality::Lossless | Quality::HiRes | Quality::JyEffect => Membership::Vip,
+        Quality::Dolby | Quality::JyMaster | Quality::Sky | Quality::Vivid => Membership::Svip,
+    }
+}
+
+fn quality_menu(cx: &App) -> Menu {
+    let chosen = services(cx).settings.read(cx).sound.quality;
+    let account = services(cx).library.read(cx).user();
+    let has = account.map_or(Membership::None, |account| account.membership);
+    let menu = Menu::new().label("音质");
+    QUALITIES.into_iter().fold(menu, |menu, quality| {
+        let needs = needs(quality);
+        let item = MenuItem::new(quality_name(quality))
+            .chosen(quality == chosen)
+            .disabled(needs > has)
+            .on_select(move |_, cx| {
+                let preferences = services(cx).engine.preferences();
+                preferences.update(|settings| settings.sound.quality = quality);
+            });
+        menu.item(match needs {
+            Membership::Vip if needs > has => item.hint("VIP"),
+            Membership::Svip if needs > has => item.hint("SVIP"),
+            _ => item,
+        })
+    })
+}
+
+pub fn mode_icon(mode: PlayMode) -> IconName {
+    match mode {
+        PlayMode::Sequence => IconName::ListOrdered,
+        PlayMode::LoopAll => IconName::Repeat,
+        PlayMode::LoopOne => IconName::RepeatOne,
+        PlayMode::Shuffle => IconName::Shuffle,
+        PlayMode::Heartbeat => IconName::HeartPulse,
+    }
+}
+
+pub fn mode_name(mode: PlayMode) -> &'static str {
+    match mode {
+        PlayMode::Sequence => "顺序播放",
+        PlayMode::LoopAll => "列表循环",
+        PlayMode::LoopOne => "单曲循环",
+        PlayMode::Shuffle => "随机播放",
+        PlayMode::Heartbeat => "心动模式",
+    }
+}
+
+pub fn mode_menu(cx: &App) -> Menu {
+    let queue = &services(cx).playback.read(cx).snapshot().queue;
+    if queue.is_roaming() {
+        let repeats = queue.roam().repeats();
+        let item = |name: &'static str, icon: IconName, repeat: bool| {
+            MenuItem::new(name)
+                .icon(icon)
+                .chosen(repeats == repeat)
+                .on_select(move |_, cx| services(cx).engine.player().set_roam_repeat(repeat))
+        };
+        return Menu::new()
+            .item(item("继续漫游", IconName::Radio, false))
+            .item(item("单曲循环", IconName::RepeatOne, true));
+    }
+    let chosen = services(cx).playback.read(cx).mode();
+    MODES.into_iter().fold(Menu::new(), |menu, mode| {
+        let why = match mode {
+            PlayMode::Heartbeat => no_heartbeat(cx),
+            _ => None,
+        };
+        let item = MenuItem::new(mode_name(mode))
+            .icon(mode_icon(mode))
+            .chosen(mode == chosen)
+            .disabled(why.is_some())
+            .on_select(move |_, cx| {
+                let playback = services(cx).playback.clone();
+                playback.update(cx, |playback, cx| playback.choose_mode(mode, true, cx));
+            });
+        menu.item(match why {
+            Some(why) => item.hint(why),
+            None => item,
+        })
+    })
+}
+
+/// A word that does something, at the end of a line of small text.
+pub fn text_button(
+    id: &'static str,
+    label: &'static str,
+    cx: &App,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let text = theme.text;
+    div()
+        .id(id)
+        .flex_none()
+        .px(px(4.))
+        .py(px(2.))
+        .rounded(theme.radius_xs)
+        .cursor_pointer()
+        .text_size(theme.text_small)
+        .font_weight(gpui::FontWeight::NORMAL)
+        .hover(move |style| style.text_color(text).underline())
+        .on_click(move |_, window, cx| on_click(window, cx))
+        .child(label)
+        .into_any_element()
+}
+
+/// `1.25×`.
+pub fn speed_name(speed: f32) -> String {
+    let text = format!("{speed:.2}");
+    format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+/// How many comments, where that is worth saying.
+pub fn comments(count: Option<u64>) -> SharedString {
+    match count {
+        None | Some(0) => SharedString::default(),
+        Some(count) => format::count(count).into(),
+    }
+}

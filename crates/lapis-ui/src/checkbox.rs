@@ -1,9 +1,7 @@
-use gpui::{
-    App, Div, ElementId, Hsla, IntoElement, Pixels, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
-};
+use gpui::{App, ElementId, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
 use gpui_base::{CheckboxState, transition};
 
+use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Checkbox");
@@ -86,11 +84,8 @@ impl RenderOnce for Checkbox {
             mark.update(cx, |mark, _| *mark = shown);
         }
         let mark = *mark.read(cx);
-        let focus = window
-            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
-        let ring = !self.disabled && focus.is_focused(window) && window.last_input_was_keyboard();
+        let focus = focus_of(&self.id, window, cx);
+        let ring = focus_ring(&focus, px(5.), window, cx).filter(|_| !self.disabled);
         let fill = transition(
             (self.id.clone(), "fill"),
             if on { 1. } else { 0. },
@@ -100,30 +95,31 @@ impl RenderOnce for Checkbox {
         );
 
         let theme = cx.theme();
-        let (hover, accent, accent_hover) = (theme.hover, theme.accent, theme.accent_hover);
-        let radius_xs = theme.radius_xs;
+        let (accent, accent_hover) = (theme.accent, theme.accent_hover);
+        let lit = theme.text_tertiary.opacity(1. - fill);
         let disabled = self.disabled;
         let indicator = div()
             .relative()
             .flex_none()
-            .size(px(16.))
-            .rounded(theme.radius_xs)
-            .border_1()
-            .border_color(theme.border_strong.opacity(1. - fill))
+            .size(px(17.))
+            .rounded(px(5.))
+            .border(px(1.5))
+            .border_color(theme.track.opacity(1. - fill))
             .when(!disabled, |indicator| {
-                indicator.group_hover(GROUP, move |style| style.bg(hover))
+                indicator.group_hover(GROUP, move |style| style.border_color(lit))
             })
-            .when(ring, |indicator| {
-                indicator.child(focus_ring(radius_xs, accent))
-            })
+            .children(ring.map(|ring| {
+                // Around the border, which what is inside does not reach.
+                ring.inset(px(-4.5))
+            }))
             .child(
                 // Laid over the border, so a checked box is one solid square.
                 div()
                     .absolute()
-                    .top(px(-1.))
-                    .left(px(-1.))
-                    .size(px(16.))
-                    .rounded(theme.radius_xs)
+                    .top(px(-1.5))
+                    .left(px(-1.5))
+                    .size(px(17.))
+                    .rounded(px(5.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -143,11 +139,12 @@ impl RenderOnce for Checkbox {
             .state(state)
             .disabled(disabled)
             .track_focus(&focus)
+            .key_context(PRESSED)
             .group(GROUP)
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(px(9.))
             .text_size(theme.text_body)
             .text_color(theme.text)
             .when(!disabled, |checkbox| checkbox.cursor_pointer())
@@ -165,18 +162,4 @@ impl RenderOnce for Checkbox {
             .text(|| label.unwrap_or_default())
             .tag(checkbox)
     }
-}
-
-/// Ring around a control focused from the keyboard, drawn outside its parent,
-/// which must be `relative`. A shadow would show through a translucent fill.
-pub(crate) fn focus_ring(radius: Pixels, accent: Hsla) -> Div {
-    div()
-        .absolute()
-        .top(px(-3.))
-        .left(px(-3.))
-        .right(px(-3.))
-        .bottom(px(-3.))
-        .rounded(radius + px(3.))
-        .border_2()
-        .border_color(accent.opacity(0.5))
 }

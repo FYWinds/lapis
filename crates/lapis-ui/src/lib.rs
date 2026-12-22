@@ -5,86 +5,130 @@
 
 mod ambient;
 mod avatar;
+mod bar_button;
 mod button;
+mod capsule_button;
+mod carry;
 mod checkbox;
+mod chip;
 mod component;
 mod cover;
 mod dialog;
 mod experiments;
+mod fading;
 mod field;
+mod find_field;
 mod floating;
+pub mod focus;
 pub mod format;
 mod glass;
 mod icon;
+mod initials;
 mod levels;
+mod links;
 mod menu;
 mod message;
 pub mod metrics;
+mod modal;
 mod morph;
 pub mod motion;
 mod nav_item;
+mod overlay;
 mod page_header;
 mod palette;
 mod player_bar;
 mod popover;
+mod queue_row;
 mod rim;
+mod room;
 mod rows;
 mod scroll;
+mod seek_bar;
 mod segmented;
 mod select;
+mod shelf;
+mod side_panel;
 mod skeleton;
+mod slides;
+mod spinner;
+mod swap;
 mod tabs;
 mod theme;
+mod tip;
 mod toast;
 mod toggle;
 mod track_row;
+mod unveil;
 mod window_controls;
 
-pub use ambient::Wash;
+pub use ambient::{PageTint, Wash};
 pub use avatar::Avatar;
+pub use bar_button::{BarButton, LikeButton, Liking, QualityMark};
 pub use button::{Button, ButtonVariant, IconButton};
+pub use capsule_button::CapsuleButton;
+pub use carry::{Carried, Carry};
 pub use checkbox::Checkbox;
+pub use chip::Chip;
 #[cfg(feature = "devtools")]
 pub use component::{ComponentFrame, ComponentTag, TaggedComponent};
 pub use component::{ComponentMeta, ComponentUse};
 pub use cover::{Badge, BadgeTone, Cover, CoverArt};
 pub use dialog::{ConfirmDialog, Dialog};
 pub use experiments::{ActiveExperiments, ExperimentsExt};
-pub use field::{SearchField, Slider};
-pub use floating::{FloatLayer, FloatRegion};
+pub use fading::FadingEnd;
+pub use field::{SearchField, Slider, TextArea, TextField};
+pub use find_field::FindField;
+pub use floating::{FloatLayer, FloatRegion, TipAnchor, close as close_menu, open_menu};
+pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use icon::{Assets, Icon, IconName};
+pub use initials::initial;
 pub use levels::Levels;
+pub use links::LinkText;
 pub use menu::{ContextMenu, DropdownMenu, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};
 pub use nav_item::NavItem;
+pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
-pub use player_bar::{ModeButton, NowPlaying, PlayerBar, QualityMark, VolumeButton};
+pub use player_bar::{
+    BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
+};
 pub use popover::{Popover, PopoverHandle};
+pub use queue_row::{QueueEntry, QueueRow};
+pub use room::PageRoom;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
+pub use seek_bar::{Progress, SeekBar};
 pub use segmented::Segmented;
 pub use select::{Select, SelectOption};
+pub use shelf::Shelf;
+pub use side_panel::{Mist, PanelEdge, PanelTabs};
 pub use skeleton::Skeleton;
+pub use slides::Slides;
+pub use spinner::Spinner;
+pub use swap::CoverSwap;
 pub use tabs::Tabs;
 pub use theme::{
     ActiveTheme, Appearance, AppearanceMode, ColorScheme, Theme, set_appearance_mode,
     set_color_scheme, system_appearance_changed,
 };
-pub use toast::{Toast, ToastLayer, ToastTone, toast};
+pub use tip::{Tipped, tipped};
+pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
-pub use track_row::{TrackColumn, TrackRow, TrackTable};
+pub use track_row::{Picked, TrackColumn, TrackRow, TrackTable};
+pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
 
 /// State types of the controls that keep their value in an entity.
-pub use gpui_base::input::InputState;
+pub use gpui_base::input::{InputState, TextareaState};
 pub use gpui_base::slider::{SliderEvent, SliderState};
 
 /// Call once before opening a window.
 pub fn init(cx: &mut gpui::App, mode: AppearanceMode, scheme: ColorScheme) {
     gpui_base::init(cx);
     theme::install(cx, mode, scheme);
+    focus::init(cx);
 }
 
 /// Call while building a window that shows the shell: compiles its shaders in
@@ -92,4 +136,6 @@ pub fn init(cx: &mut gpui::App, mode: AppearanceMode, scheme: ColorScheme) {
 pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
     rim::prepare(window, cx);
+    seek_bar::prepare(window, cx);
+    side_panel::prepare(window, cx);
 }

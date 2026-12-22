@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
-    relative,
+    App, ElementId, FontWeight, IntoElement, KeyDownEvent, RenderOnce, SharedString, Window, div,
+    prelude::*, px, relative,
 };
 use gpui_base::spring;
 
+use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Segmented");
@@ -57,14 +58,21 @@ impl RenderOnce for Segmented {
             window,
             cx,
         );
+        let focus = focus_of(&self.id, window, cx).tab_stop(true);
+        let ring = focus_ring(&focus, px(14.), window, cx);
         let theme = cx.theme();
+        let (on_key, selected, last) = (
+            self.on_change.clone(),
+            self.selected,
+            self.items.len().saturating_sub(1),
+        );
 
         let segments = self.items.iter().enumerate().map(|(index, label)| {
             let on_change = self.on_change.clone();
             div()
                 .id(index)
                 .flex_1()
-                .min_w(px(64.))
+                .min_w(px(48.))
                 .h_full()
                 .px(px(14.))
                 .flex()
@@ -89,12 +97,29 @@ impl RenderOnce for Segmented {
 
         let control = div()
             .id(self.id)
+            .relative()
+            .track_focus(&focus)
+            .key_context(STEERED)
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let next = match event.keystroke.key.as_str() {
+                    _ if event.keystroke.modifiers.modified() => return,
+                    "left" | "up" => selected.saturating_sub(1),
+                    "right" | "down" => (selected + 1).min(last),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if next != selected
+                    && let Some(on_change) = &on_key
+                {
+                    on_change(next, window, cx);
+                }
+            })
             .flex_none()
-            .h(px(32.))
-            .p(px(3.))
+            .h(px(28.))
+            .p(px(2.))
             .rounded_full()
-            .bg(theme.hover)
-            .text_size(theme.text_body)
+            .bg(theme.ink(0.07))
+            .text_size(theme.text_small)
             .child(
                 div()
                     .relative()
@@ -112,7 +137,8 @@ impl RenderOnce for Segmented {
                             .shadow(theme.shadow_thumb()),
                     )
                     .children(segments),
-            );
+            )
+            .children(ring);
 
         let selected = self.selected;
         self.usage

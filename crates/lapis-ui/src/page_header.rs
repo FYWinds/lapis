@@ -1,31 +1,48 @@
 //! The top of a page about one thing: its cover, what it is, its name, who
 //! made it, and what one can do with it.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, TextRun, Window, canvas, div, prelude::*, px, relative,
 };
+use gpui_base::{Transition, transition};
 
 use crate::{
-    ActiveTheme, Avatar, ComponentMeta, ComponentUse, Cover, CoverArt, PageScroll, Skeleton,
-    component_meta, metrics,
+    ActiveTheme, Avatar, ComponentMeta, ComponentUse, Cover, CoverArt, PageRoom, PageScroll,
+    Skeleton, component_meta, metrics, motion,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
 
 /// The side of the cover, for loading a picture of that size.
 const COVER: f32 = 176.;
-/// The same in a window with little width.
+/// The same in a page with little width.
 const SMALL_COVER: f32 = 140.;
 /// A page area narrower than this counts as that.
 const NARROW: f32 = 620.;
 const INTRODUCTION: f32 = 640.;
+/// Of the lines beside the cover, and of an unfolded introduction.
+const LINE: f32 = 1.4;
+const OPEN_LINE: f32 = 1.6;
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// The introduction: folded to one line, unfolded by the user.
 struct Introduction {
     open: bool,
     /// Longer than the line it has.
     long: bool,
+    /// All of it, as last laid out.
+    height: Rc<Cell<Pixels>>,
+}
+
+struct Owner {
+    name: SharedString,
+    avatar: Option<gpui::ImageSource>,
+    open: Option<ClickHandler>,
 }
 
 /// The header of a page. It scrolls away with the page; once its title has
@@ -37,12 +54,17 @@ pub struct PageHeader {
     cover: CoverArt,
     kind: SharedString,
     title: SharedString,
-    owner: Option<(SharedString, Option<gpui::ImageSource>)>,
+    owner: Option<Owner>,
     made: Option<SharedString>,
     introduction: Option<SharedString>,
     facts: Vec<SharedString>,
     actions: Vec<AnyElement>,
     usage: ComponentUse,
+}
+
+fn is_narrow(window: &Window, cx: &App) -> bool {
+    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+    page <= px(NARROW)
 }
 
 impl PageHeader {
@@ -68,12 +90,12 @@ impl PageHeader {
     }
 
     /// The side of the cover in this window.
-    pub fn cover_size(window: &Window) -> Pixels {
-        if window.viewport_size().width - px(metrics::PAGE_LEFT) <= px(NARROW) {
-            px(SMALL_COVER)
+    pub fn cover_size(window: &Window, cx: &App) -> Pixels {
+        px(if is_narrow(window, cx) {
+            SMALL_COVER
         } else {
-            px(COVER)
-        }
+            COVER
+        })
     }
 
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
@@ -87,12 +109,18 @@ impl PageHeader {
         self
     }
 
+    /// Who made it, and what a click on them does.
     pub fn owner(
         mut self,
         name: impl Into<SharedString>,
         avatar: Option<gpui::ImageSource>,
+        open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.owner = Some((name.into(), avatar));
+        self.owner = Some(Owner {
+            name: name.into(),
+            avatar,
+            open: Some(Box::new(open)),
+        });
         self
     }
 
@@ -118,45 +146,57 @@ impl PageHeader {
         self
     }
 
-    /// The same header while nothing is known yet.
-    pub fn loading(window: &Window) -> impl IntoElement + use<> {
-        let size = Self::cover_size(window);
-        let bar =
-            |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
+    /// The same header while nothing is known yet, with a bar where each line
+    /// will be.
+    pub fn loading(window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let size = Self::cover_size(window, cx);
+        let line = |height: f32, bar: Skeleton| {
+            div()
+                .h(px(height))
+                .flex()
+                .items_center()
+                .child(bar.h(px((height * 0.52).min(20.))).rounded_full())
+        };
+        let bar = |width: f32| Skeleton::new().w(px(width));
         let button = || Skeleton::new().w(px(102.)).h(px(32.)).rounded(px(8.));
-        frame()
+        frame(window, cx)
             .child(Skeleton::new().flex_none().size(size).rounded(px(12.)))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(bar(32., 9.))
-                    .child(div().mt(px(18.)).child(bar(260., 20.)))
-                    .child(div().mt(px(20.)).child(bar(120., 9.)))
-                    .child(div().mt(px(15.)).child(bar(170., 9.)))
-                    .child(
-                        div()
-                            .mt(px(22.))
-                            .flex()
-                            .gap(px(8.))
-                            .child(button())
-                            .child(button()),
-                    ),
+                column()
+                    .child(line(17., bar(32.)))
+                    .child(line(36.5, bar(260.)))
+                    .child(line(20., bar(120.)))
+                    .child(line(18., Skeleton::new().w(relative(0.56))).max_w(px(INTRODUCTION)))
+                    .child(line(17., bar(170.)))
+                    .child(actions().child(button()).child(button())),
             )
     }
 }
 
-fn frame() -> gpui::Div {
+fn frame(window: &Window, cx: &App) -> gpui::Div {
     div()
         .relative()
         .flex()
         .items_end()
-        .gap(px(24.))
+        .gap(px(if is_narrow(window, cx) { 18. } else { 24. }))
         .px(px(metrics::GUTTER))
         .pt(px(18.))
         .pb(px(22.))
+}
+
+/// What stands beside the cover.
+fn column() -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(5.))
+        .line_height(relative(LINE))
+}
+
+fn actions() -> gpui::Div {
+    div().pt(px(8.)).flex().items_center().gap(px(8.))
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -164,96 +204,136 @@ fn letters(text: &str) -> usize {
     text.chars().map(|c| if c > '\u{ff}' { 2 } else { 1 }).sum()
 }
 
+/// One line of the introduction with the button that unfolds it, or all of it.
+fn introduction(
+    id: &ElementId,
+    text: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> (bool, AnyElement) {
+    let state = window.use_keyed_state((id.clone(), "introduction"), cx, |_, _| Introduction {
+        open: false,
+        long: false,
+        height: Rc::default(),
+    });
+    let (open, long, height) = {
+        let state = state.read(cx);
+        (state.open, state.long, state.height.clone())
+    };
+    let part = transition(
+        (id.clone(), "unfolding"),
+        if open { 1. } else { 0. },
+        Transition::new(std::time::Duration::from_millis(300)).easing(motion::EMPHASIZED_OUT),
+        window,
+        cx,
+    );
+    let theme = cx.theme();
+    let folded = theme.text_body * LINE;
+    let measure = {
+        let (state, text, font) = (state.clone(), text.clone(), theme.font());
+        let size = theme.text_body;
+        canvas(
+            move |bounds, window, cx| {
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                // Several paragraphs never fit one line.
+                let long = text.contains('\n') || {
+                    let line = window
+                        .text_system()
+                        .shape_line(text.clone(), size, &[run], None);
+                    line.width() > bounds.size.width.min(px(INTRODUCTION))
+                };
+                if state.read(cx).long != long {
+                    state.update(cx, |state, cx| {
+                        state.long = long;
+                        cx.notify();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    };
+    let unfold = long.then(|| {
+        div()
+            .id("unfold")
+            .flex_none()
+            .cursor_pointer()
+            .text_size(theme.text_small)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text)
+            .hover(|style| style.underline())
+            .on_click(move |_: &ClickEvent, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.open = !state.open;
+                    cx.notify();
+                });
+            })
+            .child(if open { "收起" } else { "展开" })
+    });
+    let words = if part > 0. {
+        let whole = height.get().max(folded);
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(folded + (whole - folded) * part)
+            .overflow_hidden()
+            .child(
+                div()
+                    .relative()
+                    .line_height(relative(OPEN_LINE))
+                    .child(
+                        canvas(
+                            move |bounds, window, _| {
+                                if height.replace(bounds.size.height) != bounds.size.height {
+                                    window.request_animation_frame();
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .inset_0()
+                        .size_full(),
+                    )
+                    .child(text),
+            )
+    } else {
+        let line = text.split('\n').next().map(SharedString::new);
+        div().min_w_0().truncate().children(line)
+    };
+    let whole = div()
+        .relative()
+        .text_color(theme.text_secondary)
+        .child(measure)
+        .child(
+            div()
+                .max_w(px(INTRODUCTION))
+                .flex()
+                .items_end()
+                .gap(px(4.))
+                .child(words)
+                .children(unfold),
+        );
+    (open, whole.into_any_element())
+}
+
 impl RenderOnce for PageHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let size = Self::cover_size(window);
-        let state =
-            window.use_keyed_state((self.id.clone(), "introduction"), cx, |_, _| Introduction {
-                open: false,
-                long: false,
-            });
-        let (open, long) = {
-            let state = state.read(cx);
-            (state.open, state.long)
-        };
-        let introduction = self.introduction.map(|text| {
-            let theme = cx.theme();
-            let measure = {
-                let (state, text, font) = (state.clone(), text.clone(), theme.font());
-                let size = theme.text_body;
-                canvas(
-                    move |bounds, window, cx| {
-                        let run = TextRun {
-                            len: text.len(),
-                            font: font.clone(),
-                            color: gpui::black(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
-                        // Several paragraphs never fit one line.
-                        let long = text.contains('\n') || {
-                            let line =
-                                window
-                                    .text_system()
-                                    .shape_line(text.clone(), size, &[run], None);
-                            // Room the button takes from the line.
-                            line.width() > bounds.size.width.min(px(INTRODUCTION))
-                        };
-                        if state.read(cx).long != long {
-                            state.update(cx, |state, cx| {
-                                state.long = long;
-                                cx.notify();
-                            });
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .inset_0()
-                .size_full()
-            };
-            let line = text.split('\n').next().map(SharedString::new);
-            let unfold = long.then(|| {
-                let state = state.clone();
-                div()
-                    .id("unfold")
-                    .flex_none()
-                    .cursor_pointer()
-                    .text_size(theme.text_small)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text)
-                    .hover(|style| style.underline())
-                    .on_click(move |_: &ClickEvent, _, cx| {
-                        state.update(cx, |state, cx| {
-                            state.open = !state.open;
-                            cx.notify();
-                        });
-                    })
-                    .child(if open { "收起" } else { "展开" })
-            });
-            div()
-                .relative()
-                .text_color(theme.text_secondary)
-                .child(measure)
-                .child(
-                    div()
-                        .max_w(px(INTRODUCTION))
-                        .flex()
-                        .items_end()
-                        .gap(px(4.))
-                        .child(if open {
-                            div()
-                                .min_w_0()
-                                .line_height(relative(1.6))
-                                .child(text)
-                                .into_any_element()
-                        } else {
-                            div().min_w_0().truncate().children(line).into_any_element()
-                        })
-                        .children(unfold),
-                )
-        });
+        let size = Self::cover_size(window, cx);
+        let (open, introduction) = self
+            .introduction
+            .map(|text| introduction(&self.id, text, window, cx))
+            .unzip();
+        let open = open.unwrap_or(false);
+        let frame = frame(window, cx);
 
         let theme = cx.theme();
         let small = |div: gpui::Div| {
@@ -261,46 +341,57 @@ impl RenderOnce for PageHeader {
                 .text_color(theme.text_tertiary)
         };
         // A long name takes two smaller lines before it is cut.
-        let title = div().relative().child(self.scroll.title_marker());
+        let title = div()
+            .relative()
+            .line_height(relative(1.3))
+            .font_weight(FontWeight::BOLD)
+            .child(self.scroll.title_marker());
         let title = if letters(&self.title) > 34 {
             title.child(
                 div()
                     .text_size(px(21.))
-                    .line_height(relative(1.3))
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(self.title.clone()),
             )
         } else {
             title.child(
                 div()
                     .text_size(theme.text_display)
-                    .line_height(relative(1.3))
                     .truncate()
                     .child(self.title.clone()),
             )
         };
+        let text = theme.text;
         let by = (self.owner.is_some() || self.made.is_some()).then(|| {
             small(div())
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .children(self.owner.map(|(name, image)| {
-                    let avatar = Avatar::new(px(20.)).name(name.clone());
-                    let avatar = match image {
+                .children(self.owner.map(|owner| {
+                    let avatar = Avatar::new(px(20.)).name(owner.name.clone());
+                    let avatar = match owner.avatar {
                         Some(image) => avatar.image(image),
                         None => avatar,
                     };
                     div()
+                        .id("owner")
                         .min_w_0()
                         .flex()
                         .items_center()
                         .gap(px(6.))
                         .text_color(theme.text_secondary)
                         .font_weight(FontWeight::MEDIUM)
+                        .when_some(owner.open, |owner, open| {
+                            owner
+                                .cursor_pointer()
+                                .hover(move |style| style.text_color(text))
+                                .on_click(open)
+                        })
                         .child(avatar)
-                        .child(div().truncate().child(name))
+                        .child(div().min_w_0().truncate().child(owner.name))
                 }))
-                .children(self.made)
+                .children(self.made.map(|made| div().flex_none().child(made)))
         });
         let facts = (!self.facts.is_empty()).then(|| {
             small(div()).child(
@@ -311,12 +402,7 @@ impl RenderOnce for PageHeader {
                     .join("  ·  "),
             )
         });
-        let meta = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
+        let meta = column()
             .child(
                 div()
                     .text_size(theme.text_small)
@@ -324,19 +410,12 @@ impl RenderOnce for PageHeader {
                     .text_color(theme.accent)
                     .child(self.kind),
             )
-            .child(title.font_weight(FontWeight::BOLD))
+            .child(title)
             .children(by)
             .children(introduction)
             .children(facts)
-            .child(
-                div()
-                    .pt(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .children(self.actions),
-            );
-        let header = frame()
+            .child(actions().children(self.actions));
+        let header = frame
             .id(self.id)
             .when(open, |header| header.items_start())
             .child(
