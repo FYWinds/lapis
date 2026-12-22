@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use gpui_base::input::Input;
-use lapis_model::{Comment, CommentId, CommentOrder, Cursor, Load, Membership, Phase, Thread};
+use lapis_model::{Comment, CommentId, CommentOrder, Cursor, Load, Phase, Thread};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
@@ -561,7 +561,7 @@ impl Comments {
                     .font_weight(FontWeight::MEDIUM)
                     .child(LinkText::new("name").link(author.name.clone(), go)),
             )
-            .children((comment.by_member.then_some(Membership::Vip)).and_then(account::membership));
+            .children(comment.by_member.then(account::member));
         let text = div()
             .line_height(relative(TEXT_LINE))
             .when(is_long && !is_open, |text| {
