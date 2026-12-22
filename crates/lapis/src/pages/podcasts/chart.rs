@@ -29,6 +29,8 @@ const TITLE: &str = "播客榜单";
 const TABS: [&str; 2] = ["高分必听", "今日最热"];
 const ROW: f32 = 64.;
 const PENDING: usize = 8;
+/// The title and the tabs.
+const HEADER: f32 = 110.;
 /// A narrower page goes without how many subscribed.
 const NARROW: f32 = 560.;
 
@@ -130,7 +132,7 @@ impl ChartPage {
                     .items_center()
                     .gap(px(12.))
                     .children(subscribers)
-                    .child(subscribe),
+                    .child(parts::subscribe_within(subscribe)),
             )
         })
     }
@@ -181,13 +183,14 @@ impl ChartPage {
         }
         let nothing = Message::new(IconName::Chart, "榜单还没有出来").text("过一会儿再来看看");
         match error {
-            _ if is_there => div().child(nothing),
+            _ if is_there => div().child(nothing.below(px(HEADER))),
             None => list.children((0..PENDING).map(EpisodeRow::loading)),
             Some(error) => {
                 let this = cx.entity().downgrade();
-                div().child(trouble(&error, nothing, move |_, cx| {
+                let trouble = trouble(&error, nothing, move |_, cx| {
                     let _ = this.update(cx, |this, cx| this.again(cx));
-                }))
+                });
+                div().child(trouble.below(px(HEADER)))
             }
         }
     }

@@ -7,9 +7,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, ElementId, EntityId, Hitbox, HitboxBehavior,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, RenderOnce, SharedString, Window, canvas, div, point, prelude::*, px, relative,
+    App, Bounds, CursorStyle, DispatchPhase, ElementId, EntityId, FocusHandle, Hitbox,
+    HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, RenderOnce, SharedString, Window, canvas, div, point, prelude::*,
+    px, relative,
 };
 use gpui_base::transition;
 
@@ -165,6 +166,7 @@ impl RenderOnce for SeekLine {
             drag,
             view: window.current_view(),
             on_seek: self.on_seek.clone(),
+            focus: focus.clone(),
         };
         let (on_seek, from) = (self.on_seek, self.at);
         let line = div()
@@ -237,6 +239,7 @@ struct Pointer {
     drag: Drag,
     view: EntityId,
     on_seek: SeekHandler,
+    focus: FocusHandle,
 }
 
 impl Pointer {
@@ -250,6 +253,7 @@ impl Pointer {
             drag,
             view,
             on_seek,
+            focus,
         } = self;
         let place = move |position: Point<Pixels>| {
             let width = bounds.size.width.as_f32().max(1.);
@@ -299,6 +303,8 @@ impl Pointer {
                     && area.is_hovered(window)
                 {
                     let fraction = place(event.position);
+                    // The keys go on from here.
+                    window.focus(&focus, cx);
                     drag.set(Some(fraction));
                     say(fraction, window, cx);
                     cx.stop_propagation();
