@@ -251,10 +251,12 @@ impl PodcastPage {
         self.piece.begin();
         let (id, order) = (self.id, self.order);
         let answer = services(cx).ask(|it| it.podcast_episodes(id, order, None));
-        let key = (order == EpisodeOrder::Latest).then(|| CacheKey::podcast_episodes(id));
+        let key = move || match order {
+            EpisodeOrder::Latest => CacheKey::podcast_episodes(id),
+            EpisodeOrder::Earliest => CacheKey::earliest_episodes(id),
+        };
         let profile = services(cx).engine.profile();
-        let first = key.as_ref().filter(|_| self.episodes.is_empty());
-        let kept = first.map(|_| profile.cached(CacheKey::podcast_episodes(id)));
+        let kept = (self.episodes.is_empty()).then(|| profile.cached(key()));
         self.fetching = cx.spawn(async move |this, cx| {
             let answer = or_kept(kept, answer, |kept| {
                 let _ = this.update(cx, |this, cx| {
@@ -264,8 +266,8 @@ impl PodcastPage {
                 });
             });
             let answer = answer.await;
-            if let (Ok(piece), Some(key)) = (&answer, key) {
-                drop(profile.cache(key, piece.clone()));
+            if let Ok(piece) = &answer {
+                drop(profile.cache(key(), piece.clone()));
             }
             let _ = this.update(cx, |this, cx| this.arrived(answer, true, cx));
         });

@@ -7,7 +7,8 @@ use gpui::{
     AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, RenderImage,
     SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
-use lapis_model::{Artwork, Playlist, PlaylistEdit, Song};
+use lapis_model::{Artwork, Playlist, PlaylistEdit, Song, TagGroup};
+use lapis_store::CacheKey;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, Chip, ConfirmDialog, Cover, CoverArt, Dialog,
     DropdownMenu, Icon, IconName, InputState, Menu, MenuItem, Popover, TextArea, TextField,
@@ -17,6 +18,7 @@ use lapis_ui::{
 use super::reopen;
 use crate::app::outside::{self, Wanted};
 use crate::data::artwork;
+use crate::data::asked::{Answered, Asked};
 use crate::services::services;
 use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::words;
@@ -56,7 +58,9 @@ pub struct EditPlaylist {
     refused: Refused,
     work: Task<()>,
     is_saving: bool,
-    _watching: [Subscription; 3],
+    /// What there is to tag it with.
+    _groups: Entity<Asked<Vec<TagGroup>>>,
+    _watching: [Subscription; 4],
 }
 
 impl EditPlaylist {
@@ -70,20 +74,21 @@ impl EditPlaylist {
                 .default_value(text)
         });
         let tags = cx.new(|_| TagPicker::new(playlist.tags.to_vec(), MOST_TAGS));
-        let groups = services(cx).ask(|it| it.playlist_tags());
-        let picker = tags.downgrade();
-        cx.spawn(async move |_, cx| match groups.await {
-            Ok(groups) => {
-                let groups = groups.into_iter().map(|group| PickerGroup {
-                    name: group.name,
-                    tags: group.tags.into_iter().map(|tag| (tag, None)).collect(),
-                });
-                let _ = picker.update(cx, |picker, cx| picker.set_groups(groups.collect(), cx));
-            }
-            Err(error) => log::warn!("there are no tags to choose from: {error}"),
-        })
-        .detach();
+        let groups = cx.new(|cx| Asked::new(CacheKey::playlist_tags, |it| it.playlist_tags(), cx));
         let watching = [
+            cx.subscribe(&groups, |this: &mut Self, groups, _: &Answered, cx| {
+                let asked = groups.read(cx);
+                let Some(groups) = asked.value() else {
+                    let error = asked.load().error();
+                    return log::warn!("there are no tags to choose from: {error:?}");
+                };
+                let groups = groups.iter().map(|group| PickerGroup {
+                    name: group.name.clone(),
+                    tags: group.tags.iter().map(|tag| (tag.clone(), None)).collect(),
+                });
+                let groups = groups.collect();
+                this.tags.update(cx, |it, cx| it.set_groups(groups, cx));
+            }),
             cx.observe(&name, |this: &mut Self, name, cx| {
                 this.is_nameless &= name.read(cx).value().trim().is_empty();
                 cx.notify();
@@ -104,6 +109,7 @@ impl EditPlaylist {
             refused: Refused::default(),
             work: Task::ready(()),
             is_saving: false,
+            _groups: groups,
             _watching: watching,
         }
     }

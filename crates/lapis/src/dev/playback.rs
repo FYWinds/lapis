@@ -23,6 +23,8 @@ pub fn offer_made_up(cx: &mut App) {
             |verses, cx| {
                 made_up(cx).set_verses(verses);
                 if has_services(cx) {
+                    // What was kept of the others would be shown instead.
+                    services(cx).engine.clear_pages();
                     let lyrics = services(cx).lyrics.clone();
                     lyrics.update(cx, CurrentLyrics::forget);
                 }

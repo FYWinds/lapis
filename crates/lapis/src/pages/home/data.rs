@@ -17,6 +17,7 @@ use lapis_model::{
 use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
 
+use crate::data::artists;
 use crate::data::asked::Asked;
 use crate::data::charts::{self, Charts};
 use crate::data::days;
@@ -63,7 +64,7 @@ pub struct HomeData {
     similar: HashMap<ArtistId, Entity<Asked<Vec<ArtistSummary>>>>,
     tagged: HashMap<Arc<str>, Entity<Asked<Vec<PlaylistSummary>>>>,
     songs_like: HashMap<SongId, Entity<Asked<Vec<Song>>>>,
-    tags: Option<Entity<Asked<Vec<Arc<str>>>>>,
+    tags: Option<Entity<Asked<Vec<TagGroup>>>>,
     /// What is on this machine. It is put together when that changes: a music
     /// library can have ten thousand songs, and the pages are drawn often.
     downloads: Rc<[Pick]>,
@@ -289,7 +290,7 @@ impl HomeData {
             let ask = move |it: &Arc<dyn Backend>| -> Answer<Playlist> {
                 Box::pin(with_first_songs(it.clone(), id))
             };
-            Asked::fleeting(ask, cx)
+            Asked::first_songs(id, FIRST, ask, cx)
         };
         let playlist = self.playlists.entry(id);
         playlist
@@ -316,7 +317,10 @@ impl HomeData {
     }
 
     pub fn podcast(&mut self, id: PodcastId, cx: &mut Context<Self>) -> Entity<Asked<Podcast>> {
-        let make = |cx: &mut Context<_>| Asked::fleeting(move |it| it.podcast(id), cx);
+        let make = |cx: &mut Context<_>| {
+            let key = move || CacheKey::podcast(id);
+            Asked::new(key, move |it| it.podcast(id), cx)
+        };
         let podcast = self.podcasts.entry(id);
         podcast
             .or_insert_with(|| ask(make, &mut self.again, cx))
@@ -355,7 +359,7 @@ impl HomeData {
         id: ArtistId,
         cx: &mut Context<Self>,
     ) -> Entity<Asked<Vec<ArtistSummary>>> {
-        let make = |cx: &mut Context<_>| Asked::fleeting(move |it| it.similar_artists(id), cx);
+        let make = |cx: &mut Context<_>| artists::similar(id, cx);
         let similar = self.similar.entry(id);
         similar
             .or_insert_with(|| ask(make, &mut self.again, cx))
@@ -368,22 +372,20 @@ impl HomeData {
         id: SongId,
         cx: &mut Context<Self>,
     ) -> Entity<Asked<Vec<Song>>> {
-        let make = |cx: &mut Context<_>| Asked::fleeting(move |it| it.similar_songs(id), cx);
+        let make = |cx: &mut Context<_>| {
+            let key = move || CacheKey::similar_songs(id);
+            Asked::new(key, move |it| it.similar_songs(id), cx)
+        };
         let similar = self.songs_like.entry(id);
         similar
             .or_insert_with(|| ask(make, &mut self.again, cx))
             .clone()
     }
 
-    /// Kinds of music there are playlists of, one of each group in turn.
-    pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Arc<str>>>> {
-        let make = |cx: &mut Context<_>| {
-            let ask = |it: &Arc<dyn Backend>| -> Answer<Vec<Arc<str>>> {
-                let groups = it.playlist_tags();
-                Box::pin(async move { Ok(in_turn(&groups.await?)) })
-            };
-            Asked::fleeting(ask, cx)
-        };
+    /// Kinds of music there are playlists of; see [`in_turn`].
+    pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<TagGroup>>> {
+        let make =
+            |cx: &mut Context<_>| Asked::new(CacheKey::playlist_tags, |it| it.playlist_tags(), cx);
         let tags = &mut self.tags;
         tags.get_or_insert_with(|| ask(make, &mut self.again, cx))
             .clone()
@@ -396,8 +398,11 @@ impl HomeData {
         cx: &mut Context<Self>,
     ) -> Entity<Asked<Vec<PlaylistSummary>>> {
         let asked = tag.clone();
-        let make =
-            |cx: &mut Context<_>| Asked::fleeting(move |it| it.tagged_playlists(asked.clone()), cx);
+        let make = |cx: &mut Context<_>| {
+            let kept_as = asked.clone();
+            let key = move || CacheKey::tagged_playlists(&kept_as);
+            Asked::new(key, move |it| it.tagged_playlists(asked.clone()), cx)
+        };
         let tagged = self.tagged.entry(tag);
         tagged
             .or_insert_with(|| ask(make, &mut self.again, cx))
@@ -520,7 +525,8 @@ impl HomeData {
     }
 }
 
-fn in_turn(groups: &[TagGroup]) -> Vec<Arc<str>> {
+/// The first of them, one of each group in turn.
+pub fn in_turn(groups: &[TagGroup]) -> Vec<Arc<str>> {
     let most = groups.iter().map(|group| group.tags.len()).max();
     let turns = 0..most.unwrap_or(0);
     let all = turns.flat_map(|at| groups.iter().filter_map(move |group| group.tags.get(at)));

@@ -12,8 +12,8 @@ use gpui::{
 };
 use lapis_files::JobState;
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Phase, Playability, Scene,
-    Song, Thread, Track,
+    Album, AlbumId, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Page as Piece, Phase,
+    Playability, Scene, Song, Thread, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -27,8 +27,8 @@ use lapis_ui::{
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::comments::Comments;
-use crate::data::asked::Asked;
-use crate::data::{artwork, collection};
+use crate::data::asked::{Answered, Asked};
+use crate::data::{artists, artwork, collection};
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -71,6 +71,14 @@ enum Saved {
     All,
 }
 
+/// What the page shows of the first artist.
+struct AboutArtist {
+    id: ArtistId,
+    portrait: Entity<Asked<Artwork>>,
+    /// The first of them.
+    _albums: Entity<Asked<Piece<AlbumSummary>>>,
+}
+
 pub struct AlbumPage {
     id: AlbumId,
     asked: Entity<Asked<Arc<Album>>>,
@@ -80,13 +88,10 @@ pub struct AlbumPage {
     comments: Option<Entity<Comments>>,
     tab: Tab,
     turned: Option<Instant>,
-    /// The picture of the first artist.
-    portrait: Option<Artwork>,
+    about: Option<AboutArtist>,
     others: Vec<AlbumSummary>,
     saved: Saved,
     scroll: PageScroll,
-    /// Asking about the first artist.
-    about: Option<(ArtistId, [Task<()>; 2])>,
     looking: Option<Task<()>>,
     _following: Task<()>,
 }
@@ -149,11 +154,10 @@ impl AlbumPage {
             comments: None,
             tab: Tab::Songs,
             turned: None,
-            portrait: None,
+            about: None,
             others: Vec::new(),
             saved: Saved::No,
             scroll,
-            about: None,
             looking: None,
             _following: following,
         }
@@ -201,32 +205,29 @@ impl AlbumPage {
         let Some(id) = artists.first().and_then(|artist| artist.id) else {
             return;
         };
-        if self.about.as_ref().is_some_and(|(asked, _)| *asked == id) {
+        if self.about.as_ref().is_some_and(|about| about.id == id) {
             return;
         }
-        let artist = services(cx).ask(|it| it.artist(id));
-        let albums = services(cx).ask(|it| it.artist_albums(id, None));
-        let portrait = cx.spawn(async move |this, cx| {
-            if let Ok(artist) = artist.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.portrait = Some(artist.summary.artwork);
-                    cx.notify();
-                });
-            }
+        let portrait = cx.new(|cx| artists::portrait(id, cx));
+        cx.observe(&portrait, |_, _, cx| cx.notify()).detach();
+        let key = move || CacheKey::artist_albums(id);
+        let albums = cx.new(|cx| Asked::new(key, move |it| it.artist_albums(id, None), cx));
+        cx.subscribe(&albums, |this, albums, _: &Answered, cx| {
+            let albums = albums.read(cx).value();
+            let mut albums = albums.map_or_else(Vec::new, |page| page.items.clone());
+            albums.retain(|album| album.id != this.id);
+            albums.sort_by_key(|album| std::cmp::Reverse(album.released_at));
+            albums.truncate(OTHERS);
+            this.others = albums;
+            cx.notify();
+        })
+        .detach();
+        self.about = Some(AboutArtist {
+            id,
+            portrait,
+            _albums: albums,
         });
-        let others = cx.spawn(async move |this, cx| {
-            if let Ok(albums) = albums.await {
-                let _ = this.update(cx, |this, cx| {
-                    let mut albums = albums.items;
-                    albums.retain(|album| album.id != this.id);
-                    albums.sort_by_key(|album| std::cmp::Reverse(album.released_at));
-                    albums.truncate(OTHERS);
-                    this.others = albums;
-                    cx.notify();
-                });
-            }
-        });
-        self.about = Some((id, [portrait, others]));
+        self.others.clear();
     }
 
     fn spec(album: &Album, cx: &mut Context<Self>) -> ListSpec {
@@ -407,8 +408,9 @@ impl AlbumPage {
             .introduction(album.description.clone());
         if let [first, others @ ..] = &*summary.artists {
             let id = first.id;
-            let portrait = self.portrait.as_ref().and_then(|portrait| {
-                match artwork::cover(portrait, 0, px(20.), window, cx) {
+            let portrait = self.about.as_ref().and_then(|about| {
+                let portrait = about.portrait.read(cx).value().cloned()?;
+                match artwork::cover(&portrait, 0, px(20.), window, cx) {
                     CoverArt::Picture { image, .. } => Some(image.into()),
                     _ => None,
                 }

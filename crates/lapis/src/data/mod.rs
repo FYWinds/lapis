@@ -2,6 +2,7 @@
 
 pub mod ahead;
 pub mod arrangement;
+pub mod artists;
 pub mod artwork;
 pub mod asked;
 pub mod baking;

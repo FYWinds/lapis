@@ -11,7 +11,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use lapis_model::{Episode, PodcastId, PodcastSummary};
-use lapis_store::{CacheKey, Cached};
+use lapis_store::CacheKey;
 use lapis_ui::format::Calendar;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, Chip, ComponentMeta, ComponentUse, CoverArt,
@@ -51,8 +51,6 @@ const AHEAD: f32 = 800.;
 
 pub struct UpdatesPage {
     pieces: Entity<Pieces<Episode>>,
-    /// What was there the last time, until the service has answered.
-    kept: Vec<Episode>,
     /// Only those of this podcast.
     only: Option<PodcastId>,
     /// Only those that were not heard to their end.
@@ -68,11 +66,12 @@ pub struct UpdatesPage {
 
 impl UpdatesPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let pieces = cx.new(|_| {
+        let pieces = cx.new(|cx| {
             Pieces::new(
                 |episode: &Episode| episode.id.0,
                 |from, cx| services(cx).ask(|it| it.podcast_updates(from)),
             )
+            .kept(CacheKey::podcast_updates, cx)
         });
         cx.observe(&pieces, |this, _, cx| this.sort_out(cx))
             .detach();
@@ -88,21 +87,9 @@ impl UpdatesPage {
             // Some may have been subscribed to elsewhere.
             collection.update(cx, |collection, cx| collection.reload::<PodcastSummary>(cx));
             pieces.update(cx, |pieces, cx| pieces.more(cx));
-            let profile = self::services(cx).engine.profile();
-            let kept = profile.cached(CacheKey::podcast_updates());
-            cx.spawn(async move |this, cx| {
-                if let Ok(Some(Cached { value, .. })) = kept.await {
-                    let _ = this.update(cx, |this: &mut Self, cx| {
-                        this.kept = value.items;
-                        this.sort_out(cx);
-                    });
-                }
-            })
-            .detach();
         }
         Self {
             pieces,
-            kept: Vec::new(),
             only: None,
             unheard: false,
             shows_all: false,
@@ -115,12 +102,7 @@ impl UpdatesPage {
 
     /// All of them, as far as they are there.
     fn all<'a>(&'a self, cx: &'a App) -> &'a [Episode] {
-        let pieces = self.pieces.read(cx);
-        if pieces.items.is_empty() && !pieces.is_whole() {
-            &self.kept
-        } else {
-            &pieces.items
-        }
+        &self.pieces.read(cx).items
     }
 
     fn sort_out(&mut self, cx: &mut Context<Self>) {

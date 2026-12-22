@@ -34,8 +34,8 @@ use super::common::{self, Facts};
 use super::listing::Listing;
 use super::part::{self};
 use super::pieces::{self, AnyPieces, Pieces};
-use crate::data::artwork;
 use crate::data::asked::Asked;
+use crate::data::{artists, artwork};
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator;
@@ -104,7 +104,7 @@ pub struct ArtistPage {
     hot: Option<Group>,
     songs: Entity<Pieces<Song>>,
     listing: Listing,
-    /// How many songs the list has been told of.
+    /// Which songs the list has been told of.
     listed: usize,
     order: SongOrder,
     albums: Entity<Pieces<AlbumSummary>>,
@@ -138,17 +138,19 @@ impl ArtistPage {
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         let scroll = PageScroll::new();
-        let songs = cx.new(|_| {
+        let songs = cx.new(|cx| {
             Pieces::new(
                 |song: &Song| song.id.0,
                 move |from, cx| services(cx).ask(|it| it.artist_songs(id, from)),
             )
+            .kept(move || CacheKey::artist_songs(id), cx)
         });
-        let albums = cx.new(|_| {
+        let albums = cx.new(|cx| {
             Pieces::new(
                 |album: &AlbumSummary| album.id.0,
                 move |from, cx| services(cx).ask(|it| it.artist_albums(id, from)),
             )
+            .kept(move || CacheKey::artist_albums(id), cx)
         });
         cx.observe(&songs, |this, _, cx| this.songs_came(cx))
             .detach();
@@ -157,7 +159,7 @@ impl ArtistPage {
         let mut listing = Listing::new(&scroll).searched("找歌或专辑", window, cx);
         listing.set_shown(tab == Tab::Songs, cx);
         albums.update(cx, |albums, cx| albums.more(cx));
-        let similar = cx.new(|cx| Asked::fleeting(move |it| it.similar_artists(id), cx));
+        let similar = cx.new(|cx| artists::similar(id, cx));
         cx.observe(&similar, |_, _, cx| cx.notify()).detach();
         let key = move || CacheKey::artist(id);
         Self {
@@ -258,8 +260,8 @@ impl ArtistPage {
         // Rows in an order of their own would jump about with every piece, so
         // the list gets the rest of them together.
         let is_ordered = self.order != SongOrder::Hot && self.listing.songs().is_some();
-        if self.listed != songs.items.len() && (is_whole || !is_ordered) {
-            self.listed = songs.items.len();
+        if self.listed != songs.revision() && (is_whole || !is_ordered) {
+            self.listed = songs.revision();
             let known: Vec<_> = songs.items.iter().cloned().map(Arc::new).collect();
             let entries = known.iter().cloned().map(Entry::from).collect();
             let shared = services(cx).songs.clone();

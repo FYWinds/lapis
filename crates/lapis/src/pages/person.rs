@@ -69,7 +69,9 @@ const SPANS: [(RankingSpan, &str); 2] = [
 ];
 
 struct Ranking {
-    songs: Entity<Asked<Vec<RankedSong>>>,
+    songs: Entity<Asked<Arc<Vec<RankedSong>>>>,
+    /// What the list was made of.
+    listed: Option<Arc<Vec<RankedSong>>>,
     listing: Listing,
 }
 
@@ -160,7 +162,8 @@ impl PersonPage {
     fn ask_for_follows(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Person>>> {
         let id = self.id;
         let follows = self.follows.get_or_insert_with(|| {
-            let follows = cx.new(|cx| Asked::fleeting(move |it| it.followed_users(id), cx));
+            let key = move || CacheKey::user_follows(id);
+            let follows = cx.new(|cx| Asked::new(key, move |it| it.followed_users(id), cx));
             cx.observe(&follows, |_, _, cx| cx.notify()).detach();
             follows
         });
@@ -172,7 +175,8 @@ impl PersonPage {
         if self.rankings.contains_key(&span) {
             return;
         }
-        let songs = cx.new(|cx| Asked::fleeting(move |it| it.listening_ranking(id, span), cx));
+        let key = move || CacheKey::listening_ranking(id, span);
+        let songs = cx.new(|cx| Asked::shared(key, move |it| it.listening_ranking(id, span), cx));
         cx.observe(&songs, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&songs, move |this, _, _: &Answered, cx| {
             this.list_ranking(span, cx);
@@ -182,6 +186,7 @@ impl PersonPage {
             span,
             Ranking {
                 songs,
+                listed: None,
                 listing: Listing::new(&self.scroll),
             },
         );
@@ -192,9 +197,12 @@ impl PersonPage {
         let Some(ranking) = self.rankings.get_mut(&span) else {
             return;
         };
-        let Some(songs) = ranking.songs.read(cx).value() else {
+        let Some(songs) = ranking.songs.read(cx).value().cloned() else {
             return;
         };
+        if ranking.listed.replace(songs.clone()).as_ref() == Some(&songs) {
+            return;
+        }
         let most = songs.iter().map(|it| it.play_count).max();
         let known: Vec<_> = (songs.iter())
             .map(|ranked| Arc::new(ranked.song.clone()))
@@ -234,7 +242,9 @@ impl PersonPage {
     /// Whom they follow by now, the user of this application also in this
     /// minute.
     fn follow_count(&self, profile: &UserProfile, cx: &App) -> u64 {
-        let follows = self.follows.as_ref().and_then(|it| it.read(cx).value());
+        let follows = self.follows.as_ref().map(|it| it.read(cx));
+        // Those from last time may be fewer or more than the profile says.
+        let follows = follows.filter(|it| !it.is_old()).and_then(Asked::value);
         match follows {
             Some(all) if self.is_mine => {
                 let followed = all.iter().filter(|it| people::is_followed(it, cx));
@@ -514,7 +524,7 @@ impl PersonPage {
         if !self.is_mine && error.is_some_and(|error| error.kind == ErrorKind::Denied) {
             return hidden();
         }
-        let is_empty = state.value().is_none_or(Vec::is_empty);
+        let is_empty = state.value().is_none_or(|songs| songs.is_empty());
         let selected = SPANS.iter().position(|(span, _)| *span == self.span);
         let this = cx.entity();
         let theme = cx.theme();
