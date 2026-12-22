@@ -254,6 +254,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
     }
     offer_tracks(cx);
     fixtures::offer(cx);
+    desktop::lyrics::dev::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
 }
 
@@ -284,7 +285,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
          line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\n\
-         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}",
+         downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -314,6 +315,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.settings,
         snapshot.output.as_ref().map(|output| &output.name),
         song_list::report(cx),
+        desktop::lyrics::dev::report(cx),
     )
 }
 

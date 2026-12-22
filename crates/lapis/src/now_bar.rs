@@ -15,7 +15,6 @@ use crate::now::{self, Now};
 use crate::player::{self, From};
 use crate::route::Route;
 use crate::services::services;
-use crate::settings::{self, Section};
 use crate::side_panel::SidePanel;
 use crate::{artwork, navigator};
 

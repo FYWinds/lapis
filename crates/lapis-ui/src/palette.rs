@@ -21,6 +21,13 @@ impl Rgb {
         r.max(g).max(b) - r.min(g).min(b)
     }
 
+    /// Part of the way to another colour, as the eye sees it.
+    pub fn blend(self, other: Self, amount: f32) -> Self {
+        let (from, to) = (oklab(self), oklab(other));
+        let part = |at: usize| from[at] + (to[at] - from[at]) * amount;
+        encode(from_oklab([part(0), part(1), part(2)]))
+    }
+
     pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut out = self.0;
         for (value, other) in out.iter_mut().zip(other.0) {
@@ -481,6 +488,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn colours_blend_as_they_look() {
+        let grey = Rgb([1.; 3]).blend(Rgb([0.; 3]), 0.34);
+        // Two thirds of the lightness, which is less than two thirds of 255.
+        assert!((grey.0[0] - 0.573).abs() < 0.005 && grey.chroma() < 0.001);
+        let red = Rgb([0.9, 0.2, 0.3]);
+        assert!((red.blend(Rgb([1.; 3]), 0.).0[1] - 0.2).abs() < 0.001);
     }
 
     #[test]

@@ -174,6 +174,11 @@ impl Handle {
     /// Limits it to a part of itself, on screen and for the pointer; `None` is
     /// all of it. In physical pixels from its top left corner. Unlike a new
     /// size this never shows a frame that is half done.
+    ///
+    /// A window that is only out of sight for now should have no part at all,
+    /// `RECT::default()`, instead of being hidden. gpui wants one painted anew
+    /// when its size changes, and Windows asks a hidden one for that without
+    /// an end: no other window gets its turn any more.
     pub fn set_region(self, part: Option<RECT>) -> Result<()> {
         unsafe {
             let region = part.map(|it| CreateRectRgn(it.left, it.top, it.right, it.bottom));

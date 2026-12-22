@@ -1,7 +1,7 @@
 //! A line of lyrics that is lit word by word. The glyphs are live text: only the
 //! word being sung is drawn through a layer, whose mask is the soft edge.
 
-use std::ops::Range;
+use std::{iter, ops::Range};
 
 use gpui::{
     Bounds, Effect, Font, FontFeatureTag, FontFeatures, FontId, Glow, GlyphId, Hsla, LinearMask,
@@ -16,7 +16,7 @@ const CLOSING: &str =
     "」』）》〉】〕)]”’、。，．！？：；…ー々ぁぃぅぇぉっゃゅょァィゥェォッャュョ,.!?:;";
 
 /// A word and when it is sung, in seconds.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TimedWord {
     pub text: Range<usize>,
     pub start: f32,
@@ -51,6 +51,7 @@ pub struct LyricFill {
 /// What keeps lyrics readable on any background: an outline with soft shadows.
 #[derive(Clone, Copy)]
 pub struct LyricHalo {
+    /// None at all leaves the shadows alone.
     pub outline: Pixels,
     pub color: Hsla,
     pub shadows: [Glow; 2],
@@ -321,6 +322,8 @@ impl LyricText {
             size(self.size.width.max(place.room), self.size.height)
         };
         let bounds = Bounds::new(place.origin, room);
+        // Without an outline one copy, under the line, casts the shadows.
+        let copies = if halo.outline > px(0.) { 8 } else { 1 };
         let [near, far] = halo.shadows.map(|shadow| Effect::new().glow(shadow));
         window.paint_effect(bounds, &far, |window| {
             window.paint_effect(bounds, &near, |window| {
@@ -328,7 +331,7 @@ impl LyricText {
                     let origin = self.origin(word, &place);
                     for piece in &word.pieces {
                         self.turn(piece, origin, window, |window| {
-                            for step in 0..8 {
+                            for step in 0..copies {
                                 let (y, x) = (step as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
                                 let offset = point(halo.outline * x, halo.outline * y);
                                 piece.paint(origin + offset, halo.color, window);
@@ -568,7 +571,7 @@ fn break_rows(
     wrap: Option<Pixels>,
 ) -> Vec<Range<usize>> {
     let Some(wrap) = wrap else {
-        return Vec::from([0..words.len()]);
+        return iter::once(0..words.len()).collect();
     };
     let mut rows = Vec::new();
     let mut first = 0;

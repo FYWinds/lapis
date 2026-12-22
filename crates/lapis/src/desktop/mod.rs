@@ -6,6 +6,7 @@
 pub mod autostart;
 pub mod hotkeys;
 mod icon;
+pub mod lyrics;
 mod media;
 mod notices;
 mod system;
@@ -180,6 +181,7 @@ fn hides_on_close(cx: &App) -> bool {
 
 /// Call once, when there are services.
 pub fn start(cx: &mut App) {
+    lyrics::start(cx);
     let Some(desktop) = cx.try_global::<Desktop>() else {
         return;
     };
@@ -296,6 +298,7 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
         Event::System(SystemEvent::Look) => refresh(cx),
         Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
+        Event::System(SystemEvent::Screens) => lyrics::screens_changed(cx),
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),
