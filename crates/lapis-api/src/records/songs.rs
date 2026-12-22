@@ -1,13 +1,17 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use lapis_model::{Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Label, Song, SongId};
-use serde::Deserialize;
+use serde::{
+    Deserialize, Deserializer,
+    de::{Error as _, IgnoredAny},
+};
+use serde_json::value::RawValue;
 
 use super::{
-    access::{Privilege, access},
+    access::{Privilege, access, embedded},
     albums::AlbumRecord,
     artists::{ArtistRecord, artist_refs},
-    json::{List, first, lax, text},
+    json::{List, first, lax, loose, text},
     pictures::picture,
 };
 use crate::client::Client;
@@ -17,30 +21,36 @@ use crate::client::Client;
 #[serde(rename_all = "camelCase")]
 pub struct SongRecord {
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
     #[serde(default)]
     pub ar: List<ArtistOfSong>,
+    #[serde(default, deserialize_with = "loose")]
     pub al: Option<AlbumOfSong>,
     #[serde(default)]
     pub alia: List<Arc<str>>,
     #[serde(default)]
     pub tns: List<Arc<str>>,
     /// Milliseconds.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub dt: u64,
     /// The disc, as text.
+    #[serde(default, deserialize_with = "loose")]
     pub cd: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub no: u32,
+    #[serde(default, deserialize_with = "loose")]
     pub publish_time: Option<i64>,
     /// The number of its video.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub mv: u64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub fee: i32,
     /// The user's own file, when there is one.
+    #[serde(default, deserialize_with = "loose")]
     pub pc: Option<FileOfSong>,
     /// Comes along in search results and recommendations.
+    #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
 }
 
@@ -48,6 +58,7 @@ pub struct SongRecord {
 pub struct ArtistOfSong {
     #[serde(default, deserialize_with = "lax")]
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
 }
 
@@ -55,11 +66,12 @@ pub struct ArtistOfSong {
 pub struct AlbumOfSong {
     #[serde(default, deserialize_with = "lax")]
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
-    #[serde(rename = "picUrl")]
+    #[serde(default, deserialize_with = "loose", rename = "picUrl")]
     pub pic_url: Option<Arc<str>>,
     /// The number of the picture.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub pic: u64,
 }
 
@@ -67,11 +79,14 @@ pub struct AlbumOfSong {
 #[derive(Deserialize)]
 pub struct FileOfSong {
     /// The title.
+    #[serde(default, deserialize_with = "loose")]
     pub sn: Option<Arc<str>>,
     /// The file name.
-    #[serde(rename = "fn")]
+    #[serde(default, deserialize_with = "loose", rename = "fn")]
     pub file: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub ar: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub alb: Option<Arc<str>>,
 }
 
@@ -80,20 +95,24 @@ pub struct FileOfSong {
 #[serde(rename_all = "camelCase")]
 pub struct OldSongRecord {
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
     #[serde(default)]
     pub artists: List<ArtistRecord>,
+    #[serde(default, deserialize_with = "loose")]
     pub album: Option<AlbumRecord>,
     #[serde(default)]
     pub alias: List<Arc<str>>,
     #[serde(default)]
     pub trans_names: List<Arc<str>>,
     /// Milliseconds.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub duration: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub disc: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub no: u32,
+    #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
 }
 
@@ -104,6 +123,7 @@ impl SongRecord {
     pub fn label(&self) -> Label {
         Label {
             sealed: false,
+            disc: self.cd.clone().unwrap_or_default(),
             aliases: self.alia.items.clone().into(),
             translations: self.tns.items.clone().into(),
             artwork: self.al.as_ref().map_or(0, |album| album.pic),
@@ -211,6 +231,55 @@ impl AnySong for OldSongRecord {
     }
 }
 
+/// For endpoints that have been seen with both forms, or of which it is not
+/// known which one they have.
+pub enum EitherSong {
+    New(SongRecord),
+    Old(OldSongRecord),
+}
+
+impl<'de> Deserialize<'de> for EitherSong {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Form {
+            artists: Option<IgnoredAny>,
+            album: Option<IgnoredAny>,
+        }
+        // Not an untagged enum: lists inside need the text itself to read.
+        let text = <&'de RawValue>::deserialize(deserializer)?.get();
+        let form: Form = serde_json::from_str(text).map_err(D::Error::custom)?;
+        if form.artists.is_some() || form.album.is_some() {
+            serde_json::from_str(text).map(Self::Old)
+        } else {
+            serde_json::from_str(text).map(Self::New)
+        }
+        .map_err(D::Error::custom)
+    }
+}
+
+impl AnySong for EitherSong {
+    fn id(&self) -> u64 {
+        match self {
+            Self::New(song) => song.id(),
+            Self::Old(song) => song.id(),
+        }
+    }
+
+    fn take_privilege(&mut self) -> Option<Privilege> {
+        match self {
+            Self::New(song) => song.take_privilege(),
+            Self::Old(song) => song.take_privilege(),
+        }
+    }
+
+    fn into_song(self, access: Access, in_cloud: bool) -> Song {
+        match self {
+            Self::New(song) => song.into_song(access, in_cloud),
+            Self::Old(song) => song.into_song(access, in_cloud),
+        }
+    }
+}
+
 /// Written `1`, `01` or `1/2`.
 fn disc(text: Option<&str>) -> u32 {
     let text = text.unwrap_or_default().trim_start();
@@ -244,6 +313,10 @@ impl Client {
                 privileges.insert(record.id(), privilege);
             }
         }
+        let fees = privileges
+            .iter()
+            .map(|(&id, privilege)| (SongId(id), privilege.fee));
+        self.playback.note_fees(fees);
         let is_member = {
             let mut state = self.state();
             let flags = privileges
@@ -290,16 +363,31 @@ mod tests {
     }
 
     #[test]
+    fn a_field_of_another_type_does_not_take_the_song_along() {
+        let record: SongRecord = serde_json::from_str(
+            r#"{"id":1,"name":"n","ar":{},"al":"b","alia":"x","dt":"long","cd":3,
+                "publishTime":"soon","pc":false,"privilege":{"id":1,"fee":"much"}}"#,
+        )
+        .expect("a record");
+        assert!(record.privilege.is_none());
+        let song = record.into_song(Access::FREE, false);
+        assert_eq!((&*song.title, song.album.id.0), ("n", 0));
+        assert!(song.artists.is_empty() && !song.in_cloud);
+        // Without its number it would be another song.
+        assert!(serde_json::from_str::<SongRecord>(r#"{"id":null,"name":"n"}"#).is_err());
+    }
+
+    #[test]
     fn what_a_downloaded_file_says_is_kept() {
         let record: SongRecord = serde_json::from_str(
-            r#"{"id":1,"alia":["a","b"],"tns":["t"],"mv":9,"fee":8,
+            r#"{"id":1,"alia":["a","b"],"tns":["t"],"mv":9,"fee":8,"cd":"01",
                 "al":{"id":3,"pic":109951166563869559}}"#,
         )
         .expect("a record");
         let label = record.label();
         assert_eq!((label.aliases.len(), label.translations.len()), (2, 1));
         assert_eq!(label.artwork, 109951166563869559);
-        assert_eq!((label.video, label.fee), (9, 8));
+        assert_eq!((label.video, label.fee, &*label.disc), (9, 8, "01"));
     }
 
     #[test]

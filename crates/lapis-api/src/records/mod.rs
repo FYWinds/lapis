@@ -13,9 +13,11 @@
 pub mod access;
 pub mod albums;
 pub mod artists;
+pub mod devices;
 pub mod json;
 pub mod pages;
 pub mod pictures;
 pub mod playlists;
+pub mod podcasts;
 pub mod songs;
 pub mod users;

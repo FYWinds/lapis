@@ -1,5 +1,9 @@
 //! What the service has, looked up by its number.
 
+mod identify;
+mod lyrics;
+mod pages;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -19,7 +23,6 @@ use crate::{
     playback::scene_number,
     records::{access::Privilege, json::List, playlists::PlaylistRecord, songs::SongRecord},
     transport::Request,
-    unfinished::unfinished,
 };
 
 impl Catalog for Api {
@@ -31,28 +34,32 @@ impl Catalog for Api {
         self.run(|client| client.songs(ids))
     }
 
-    fn album(&self, _id: AlbumId) -> Answer<Album> {
-        unfinished("album")
+    fn album(&self, id: AlbumId) -> Answer<Album> {
+        self.run(move |client| client.album(id))
     }
 
-    fn artist(&self, _id: ArtistId) -> Answer<Artist> {
-        unfinished("artist")
+    fn artist(&self, id: ArtistId) -> Answer<Artist> {
+        self.run(move |client| client.artist(id))
     }
 
-    fn artist_songs(&self, _id: ArtistId, _from: Option<Cursor>) -> Answer<Page<Song>> {
-        unfinished("artist_songs")
+    fn artist_songs(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<Song>> {
+        self.run(move |client| client.artist_songs(id, from))
     }
 
-    fn artist_albums(&self, _id: ArtistId, _from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
-        unfinished("artist_albums")
+    fn artist_albums(&self, id: ArtistId, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
+        self.run(move |client| client.artist_albums(id, from))
     }
 
-    fn lyrics(&self, _song: SongId) -> Answer<Lyrics> {
-        unfinished("lyrics")
+    fn lyrics(&self, song: SongId) -> Answer<Lyrics> {
+        self.run(move |client| client.lyrics(song))
     }
 
-    fn identify(&self, _files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
-        unfinished("identify")
+    fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {
+        self.run(move |client| client.lyric_text(song))
+    }
+
+    fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
+        self.run(|client| client.identify(files))
     }
 }
 

@@ -4,7 +4,7 @@ use lapis_model::{Person, UserId, UserRef};
 use serde::Deserialize;
 
 use super::{
-    json::{lax, text},
+    json::{loose, text},
     pictures::picture,
 };
 
@@ -13,27 +13,36 @@ use super::{
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserRecord {
+    #[serde(default, deserialize_with = "loose")]
     pub user_id: Option<u64>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub nickname: Arc<str>,
+    #[serde(default, deserialize_with = "loose")]
     pub avatar_url: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub signature: Option<Arc<str>>,
     /// Zero for none.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub vip_type: i64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub followed: bool,
     /// Each follows the other.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub mutual: bool,
     /// Only in profiles.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub follow_me: bool,
     /// How many follow this one.
+    #[serde(default, deserialize_with = "loose")]
     pub followeds: Option<u64>,
     /// How many this one follows.
+    #[serde(default, deserialize_with = "loose")]
     pub follows: Option<u64>,
+    #[serde(default, deserialize_with = "loose")]
     pub create_time: Option<i64>,
+    /// Of a podcast host.
+    #[serde(default, deserialize_with = "loose")]
+    pub brand: Option<Arc<str>>,
 }
 
 impl UserRecord {

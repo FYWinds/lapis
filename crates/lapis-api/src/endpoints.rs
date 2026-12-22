@@ -5,19 +5,23 @@
 /// Endpoints that want a check token. The original list is the service's; this
 /// is the part that matters here. An entry that ends in a slash stands for
 /// everything below it.
-const CHECKED: [&str; 14] = [
+const CHECKED: &[&str] = &[
+    "/api/artist/sub",
     "/api/login/token/refresh",
     "/api/playlist/create",
     "/api/playlist/subscribe",
     "/api/playlist/update/playcount",
     "/api/playmode/intelligence/list",
     "/api/resource/comments/add",
+    "/api/resource/like",
+    "/api/resource/unlike",
     "/api/search/song/list/page",
     "/api/song/like",
     "/api/user/follow/",
     "/api/v1/comment/like",
     "/api/v1/comment/unlike",
     "/api/v1/playlist/manipulate/tracks",
+    "/api/v1/resource/comments/reply",
     "/api/v1/search/playlist/get",
     "/api/v6/playlist/detail",
 ];

@@ -4,7 +4,7 @@ use lapis_model::{Artist, ArtistId, ArtistRef, ArtistSummary, Song};
 use serde::Deserialize;
 
 use super::{
-    json::{List, first, lax, text},
+    json::{List, first, lax, loose, text},
     pictures::picture,
 };
 
@@ -15,22 +15,26 @@ use super::{
 pub struct ArtistRecord {
     #[serde(default, deserialize_with = "lax")]
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
     /// Wide.
+    #[serde(default, deserialize_with = "loose")]
     pub pic_url: Option<Arc<str>>,
-    #[serde(rename = "img1v1Url")]
+    #[serde(default, deserialize_with = "loose", rename = "img1v1Url")]
     pub square_url: Option<Arc<str>>,
     #[serde(default)]
     pub alias: List<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub trans: Option<Arc<str>>,
     #[serde(default)]
     pub trans_names: List<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub brief_desc: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub album_size: u32,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub music_size: u32,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub followed: bool,
 }
 

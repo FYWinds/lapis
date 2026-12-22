@@ -9,7 +9,8 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{
-    Accounts, Catalog, ErrorKind, Library, LoginStep, Membership, SessionEnd, SongId,
+    Accounts, Catalog, DeviceKey, DeviceKind, ErrorKind, Library, LoginStep, Membership,
+    SessionEnd, SongId,
 };
 use serde_json::json;
 
@@ -18,6 +19,8 @@ use super::{
     server::{Say, Service},
 };
 use crate::{SignerConfig, Upkeep};
+
+const MEMBERSHIP: &str = "/api/music-vip-membership/client/vip/info";
 
 /// Signs in with cookies that carry `mark`.
 fn cookies(mark: &str) -> Vec<(&'static str, String)> {
@@ -62,6 +65,11 @@ pub fn serve(service: &Service) {
             },
         }))
     });
+    service.on(MEMBERSHIP, |_| {
+        Say::json(json!({"code": 200, "data": {
+            "now": 1000, "associator": {"expireTime": 2000}, "redplus": {"expireTime": 500},
+        }}))
+    });
     service.on("/api/login/token/refresh", |_| {
         Say::json_with(cookies("refreshed"), json!({"code": 200, "bizCode": "200"}))
     });
@@ -95,8 +103,19 @@ fn a_membership_can_begin() {
             "profile": {"userId": 7, "nickname": "Somebody", "vipType": vip},
         }))
     };
+    let paid = |redplus: i64| {
+        Say::json(json!({"code": 200, "data": {
+            "now": 1000, "redplus": {"expireTime": redplus}, "associator": {"expireTime": redplus},
+        }}))
+    };
     bench.service.say("/api/w/nuser/account/get", who(0));
+    bench.service.say(MEMBERSHIP, paid(500));
     bench.sign_in();
+    let seen = bench.service.seen();
+    let request = seen.iter().find(|request| request.path == MEMBERSHIP);
+    let request = request.expect("the question");
+    assert_eq!(request.business(), json!({"userId": "7"}));
+    assert!(request.cookie().contains("-first"), "not signed in");
     let membership = |bench: &Bench| {
         let account = block_on(bench.api.account()).expect("an answer");
         account.expect("somebody").membership
@@ -105,9 +124,22 @@ fn a_membership_can_begin() {
 
     bench.service.say("/api/w/nuser/account/get", who(11));
     let account = block_on(bench.api.refresh_account()).expect("the account");
-    assert_eq!(account.membership, Membership::Vip);
+    assert_eq!(account.membership, Membership::None, "the dates decide");
+    bench.service.say(MEMBERSHIP, paid(2000));
+    let account = block_on(bench.api.refresh_account()).expect("the account");
+    assert_eq!(account.membership, Membership::Svip);
     bench.reopen(SignerConfig::default(), STILL);
-    assert_eq!(membership(&bench), Membership::Vip);
+    assert_eq!(membership(&bench), Membership::Svip);
+
+    // Not knowing the kind does not take it away; being none does.
+    bench
+        .service
+        .say(MEMBERSHIP, Say::json(json!({"code": 500})));
+    let account = block_on(bench.api.refresh_account()).expect("the account");
+    assert_eq!(account.membership, Membership::Svip);
+    bench.service.say("/api/w/nuser/account/get", who(0));
+    let account = block_on(bench.api.refresh_account()).expect("the account");
+    assert_eq!(account.membership, Membership::None);
 
     // A stranger's answer is not taken for the account's.
     let stranger = json!({"code": 200, "profile": {"userId": 8, "nickname": "Else"}});
@@ -116,7 +148,22 @@ fn a_membership_can_begin() {
         .say("/api/w/nuser/account/get", Say::json(stranger));
     let error = block_on(bench.api.refresh_account()).expect_err("somebody else");
     assert_eq!(error.kind, ErrorKind::SignedOut);
-    assert_eq!(membership(&bench), Membership::Vip);
+    assert_eq!(membership(&bench), Membership::None);
+}
+
+#[test]
+fn signing_in_does_not_depend_on_the_membership() {
+    for say in [
+        Say::Status(502),
+        Say::json(json!({"code": 301})),
+        Say::json(json!({"code": 200, "data": null})),
+    ] {
+        let bench = Bench::new();
+        bench.service.say(MEMBERSHIP, say);
+        bench.sign_in();
+        let account = block_on(bench.api.account()).expect("an answer");
+        assert_eq!(account.expect("somebody").membership, Membership::Vip);
+    }
 }
 
 #[test]
@@ -412,4 +459,65 @@ fn signing_out_works_without_the_service() {
     assert_eq!(bench.service.seen().len(), sent);
     bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(block_on(bench.api.account()), Ok(None));
+}
+
+#[test]
+fn devices_are_listed_while_they_are_signed_in() {
+    let bench = Bench::signed_in();
+    let path = "/api/middle/user/device/list";
+    let list = json!([
+        {"deviceKey": "a", "deviceName": "Desk", "os": "pc", "ifLoginDevice": true, "status": "1",
+         "loginPlace": "Here", "region": "There", "lastActiveTime": 5, "loginType": "code"},
+        {"deviceKey": "b", "deviceName": "Pocket", "os": "new", "hardwareTypeCode": "mobile",
+         "loginPlace": "", "region": "There", "lastActiveTime": null, "status": 1},
+        {"deviceKey": "c", "os": "ipad", "status": "0"},
+        {"deviceName": "no key"},
+    ]);
+    let limits = json!({"deviceLimit": 6});
+    bench.service.say(
+        path,
+        Say::json(json!({"code": 200, "data": {
+            "userDeviceList": list, "userDeviceLimitInfoDTO": limits,
+        }})),
+    );
+    let devices = block_on(bench.api.devices()).expect("devices");
+    assert_eq!(devices.limit, 6);
+    let [desk, pocket] = &devices.list[..] else {
+        panic!("{:?}", devices.list);
+    };
+    assert_eq!((&*desk.name, desk.kind), ("Desk", DeviceKind::Computer));
+    assert!(desk.current && !pocket.current);
+    assert_eq!(desk.place.as_deref(), Some("Here"));
+    assert_eq!(pocket.place.as_deref(), Some("There"));
+    assert_eq!((pocket.kind, pocket.last_active), (DeviceKind::Phone, 0));
+    assert_eq!(
+        bench.service.last(path).business(),
+        json!({"excStatus": "9"})
+    );
+
+    // What members may have, when the service does not say.
+    bench
+        .service
+        .say(path, Say::json(json!({"code": 200, "data": {}})));
+    let devices = block_on(bench.api.devices()).expect("devices");
+    assert_eq!((devices.list.len(), devices.limit), (0, 8));
+}
+
+#[test]
+fn a_device_may_need_a_code_to_be_removed() {
+    let bench = Bench::signed_in();
+    let path = "/api/middle/user/security/device/kickoff";
+    let remove = || block_on(bench.api.remove_device(&DeviceKey("b".into())));
+    bench
+        .service
+        .say(path, Say::json(json!({"code": 200, "data": true})));
+    assert_eq!(remove(), Ok(()));
+    assert_eq!(
+        bench.service.last(path).business(),
+        json!({"deviceKey": "b"})
+    );
+    for (code, kind) in [(401, ErrorKind::Verification), (400, ErrorKind::Refused)] {
+        bench.service.say(path, Say::json(json!({"code": code})));
+        assert_eq!(remove().expect_err("not removed").kind, kind);
+    }
 }

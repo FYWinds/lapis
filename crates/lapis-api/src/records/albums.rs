@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::{
     artists::{ArtistRecord, artist_refs},
-    json::{List, lax, text},
+    json::{List, loose, number, text},
     pictures::picture,
 };
 
@@ -14,18 +14,24 @@ use super::{
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlbumRecord {
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(deserialize_with = "number")]
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub name: Option<Arc<str>>,
     /// In words.
-    #[serde(rename = "type")]
+    #[serde(default, deserialize_with = "loose", rename = "type")]
     pub kind: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub publish_time: Option<i64>,
+    #[serde(default, deserialize_with = "loose")]
     pub pic_url: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub artist: Option<ArtistRecord>,
     #[serde(default)]
     pub artists: List<ArtistRecord>,
+    #[serde(default, deserialize_with = "loose")]
     pub description: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub company: Option<Arc<str>>,
 }
 

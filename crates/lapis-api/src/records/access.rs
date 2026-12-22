@@ -1,8 +1,8 @@
 //! What an account may do with a song, worked out from the service's bit sets.
 
 use lapis_model::{Access, Block, Playability, Quality, Tag};
-
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 
 use super::json::{lax, text_only};
 
@@ -44,6 +44,16 @@ pub struct FreeTrial {
     pub free_limit_tag_type: Option<String>,
 }
 
+/// The privilege inside of a song. An unreadable one does not take the song
+/// along, but it does not go unnoticed: without one a song counts as playable.
+pub fn embedded<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Privilege>, D::Error> {
+    let text = <&'de RawValue>::deserialize(deserializer)?.get();
+    Ok(serde_json::from_str(text).unwrap_or_else(|_| {
+        log::warn!("an unreadable privilege left out");
+        None
+    }))
+}
+
 const FLAG_EXCLUSIVE: i64 = 1 << 6;
 const FLAG_TRIAL: i64 = 1 << 10;
 const FLAG_DOWNLOAD_ONLY: i64 = 1 << 11;
@@ -51,7 +61,7 @@ const FLAG_DOWNLOAD_ONLY: i64 = 1 << 11;
 const FLAG_UNKNOWN: i64 = 1 << 22;
 
 const FEE_MEMBERS: i64 = 1;
-const FEE_ALBUM: i64 = 4;
+pub const FEE_ALBUM: i64 = 4;
 const FEE_DOWNLOAD_ONLY: i64 = 16;
 const FEE_MEMBERS_ONLY: i64 = 32;
 const FEE_UNKNOWN: i64 = 64;

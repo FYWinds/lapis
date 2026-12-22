@@ -34,7 +34,7 @@ impl PretendSigner {
             if !*lives.lock().expect("a switch") {
                 return Say::Status(500);
             }
-            let input: Value = serde_json::from_str(&request.body).unwrap_or_default();
+            let input: Value = serde_json::from_slice(&request.body).unwrap_or_default();
             let output = match request.target.as_str() {
                 "/below/v1/describe" => json!({
                     "api": 1, "algo_rev": 1, "platform": "pc", "appver": "3.1.44.1",

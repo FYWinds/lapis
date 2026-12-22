@@ -1,11 +1,18 @@
 //! What the account collected and what it played.
 
+mod changes;
+mod covers;
+mod recent;
+mod saved;
+mod tags;
+
 use std::{collections::HashSet, sync::Arc};
 
+use bytes::Bytes;
 use lapis_model::{
-    AlbumSummary, Answer, Episode, Library, NewPlaylist, Played, PlaylistEdit, PlaylistId,
-    PlaylistKind, PlaylistSummary, PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup,
-    TrackEntry, UserId,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, Episode, Library,
+    NewPlaylist, Page, Played, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary,
+    PodcastSummary, Result, Song, SongId, SongTagGroup, TagGroup, TrackEntry, UserId,
 };
 use serde::Deserialize;
 
@@ -14,11 +21,10 @@ use crate::{
     client::Client,
     params::Params,
     records::{
-        json::{List, lax},
+        json::{List, loose},
         playlists::PlaylistRecord,
     },
     transport::Request,
-    unfinished::unfinished,
 };
 
 impl Library for Api {
@@ -30,64 +36,88 @@ impl Library for Api {
         self.run(Client::liked_songs)
     }
 
-    fn set_liked(&self, _song: SongId, _liked: bool) -> Answer<()> {
-        unfinished("set_liked")
+    fn set_liked(&self, song: SongId, liked: bool) -> Answer<()> {
+        self.run(move |client| client.set_liked(song, liked))
     }
 
-    fn create_playlist(&self, _playlist: NewPlaylist) -> Answer<PlaylistSummary> {
-        unfinished("create_playlist")
+    fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary> {
+        self.run(|client| client.create_playlist(playlist))
     }
 
-    fn edit_playlist(&self, _id: PlaylistId, _edit: PlaylistEdit) -> Answer<()> {
-        unfinished("edit_playlist")
+    fn edit_playlist(&self, id: PlaylistId, edit: PlaylistEdit) -> Answer<()> {
+        self.run(move |client| client.edit_playlist(id, edit))
     }
 
-    fn delete_playlist(&self, _id: PlaylistId) -> Answer<()> {
-        unfinished("delete_playlist")
+    fn delete_playlist(&self, id: PlaylistId) -> Answer<()> {
+        self.run(move |client| client.delete_playlist(id))
     }
 
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>> {
-        unfinished("playlist_tags")
+        self.run(Client::playlist_tags)
     }
 
-    fn add_to_playlist(&self, _id: PlaylistId, _songs: Vec<SongId>) -> Answer<()> {
-        unfinished("add_to_playlist")
+    fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.change_tracks(id, "add", songs))
     }
 
-    fn remove_from_playlist(&self, _id: PlaylistId, _songs: Vec<SongId>) -> Answer<()> {
-        unfinished("remove_from_playlist")
+    fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.change_tracks(id, "del", songs))
     }
 
-    fn order_playlist(&self, _id: PlaylistId, _songs: Vec<SongId>) -> Answer<()> {
-        unfinished("order_playlist")
+    fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
+        self.run(move |client| client.change_tracks(id, "update", songs))
     }
 
-    fn set_playlist_subscribed(&self, _id: PlaylistId, _subscribed: bool) -> Answer<()> {
-        unfinished("set_playlist_subscribed")
+    fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()> {
+        self.run(move |client| client.set_playlist_subscribed(id, subscribed))
     }
 
-    fn song_tags(&self, _entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
-        unfinished("song_tags")
+    fn set_playlist_cover(&self, id: PlaylistId, picture: Bytes) -> Answer<Artwork> {
+        self.run(move |client| client.set_playlist_cover(id, picture))
+    }
+
+    fn publish_playlist(&self, id: PlaylistId) -> Answer<()> {
+        self.run(move |client| client.publish_playlist(id))
+    }
+
+    fn saved_albums(&self, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
+        self.run(|client| client.saved_albums(from))
+    }
+
+    fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()> {
+        self.run(move |client| client.set_album_saved(id, saved))
+    }
+
+    fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>> {
+        self.run(|client| client.followed_artists(from))
+    }
+
+    fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()> {
+        self.run(move |client| client.set_artist_followed(id, followed))
+    }
+
+    fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {
+        self.run(|client| client.song_tags(entries))
     }
 
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
-        unfinished("recent_songs")
+        self.run(Client::recent_songs)
     }
 
     fn recent_playlists(&self) -> Answer<Vec<Played<PlaylistSummary>>> {
-        unfinished("recent_playlists")
+        self.run(Client::recent_playlists)
     }
 
     fn recent_albums(&self) -> Answer<Vec<Played<AlbumSummary>>> {
-        unfinished("recent_albums")
+        self.run(Client::recent_albums)
     }
 
     fn recent_podcasts(&self) -> Answer<Vec<Played<PodcastSummary>>> {
-        unfinished("recent_podcasts")
+        self.run(Client::recent_podcasts)
     }
 
     fn recent_episodes(&self) -> Answer<Vec<Played<Episode>>> {
-        unfinished("recent_episodes")
+        self.run(Client::recent_episodes)
     }
 }
 
@@ -95,7 +125,7 @@ const LISTS_PER_PAGE: usize = 1000;
 
 #[derive(Deserialize)]
 struct PlaylistsReply {
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     more: bool,
     #[serde(default)]
     playlist: List<PlaylistRecord>,
@@ -205,7 +235,7 @@ impl Client {
             .map(|list| list.id))
     }
 
-    async fn liked_songs(self: Arc<Self>) -> Result<Vec<SongId>> {
+    pub async fn liked_songs(self: Arc<Self>) -> Result<Vec<SongId>> {
         let Some(id) = self.liked_list().await? else {
             return Ok(Vec::new());
         };

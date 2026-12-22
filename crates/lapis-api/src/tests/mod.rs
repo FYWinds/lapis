@@ -14,6 +14,7 @@ mod playback;
 mod podcasts;
 #[cfg(feature = "probe")]
 mod probe;
+mod reports;
 mod search;
 mod server;
 mod signing;
@@ -29,7 +30,7 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{Accounts, LoginStep, MediaRequest, Quality, Scene, SongId, Track};
-use server::Service;
+use server::{Listener, Service};
 
 use crate::{Api, Config, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS};
 
@@ -101,6 +102,8 @@ fn tuning(base: &str) -> Tuning {
         refresh_delay: Duration::ZERO,
         silence: Duration::from_millis(200),
         host_pause: Duration::from_millis(1),
+        logs: base.to_owned(),
+        report_pause: Duration::from_millis(20),
         files: None,
     }
 }
@@ -170,6 +173,26 @@ impl Bench {
         let dir = tempfile::tempdir().expect("a directory");
         let service = Service::start();
         let api = open(dir.path(), &service.base, SignerConfig::default(), STILL);
+        Self { api, service, dir }
+    }
+
+    /// With somebody else in the place of the hosts files go to and come from.
+    fn with_files(files: &Listener) -> Self {
+        collect_logs();
+        let dir = tempfile::tempdir().expect("a directory");
+        let service = Service::start();
+        let port = files.base.rsplit(':').next().expect("a port");
+        let tuning = Tuning {
+            files: Some(port.parse().expect("a number")),
+            ..tuning(&service.base)
+        };
+        let config = Config {
+            identity: identity(),
+            upkeep: STILL,
+            data_dir: dir.path().to_owned(),
+            signer: SignerConfig::default(),
+        };
+        let api = Api::with_tuning(config, tuning).expect("an API");
         Self { api, service, dir }
     }
 

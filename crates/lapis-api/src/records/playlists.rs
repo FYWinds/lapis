@@ -6,11 +6,12 @@ use lapis_model::{
 use serde::Deserialize;
 
 use super::{
-    json::{List, lax, text},
+    json::{List, loose, text},
     pictures::picture,
     songs::SongRecord,
     users::UserRecord,
 };
+use crate::client::Client;
 
 /// The songs somebody likes.
 const LIKED_SONGS: i64 = 5;
@@ -22,37 +23,43 @@ const PRIVATE: i64 = 10;
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistRecord {
     pub id: u64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub name: Arc<str>,
+    #[serde(default, deserialize_with = "loose")]
     pub cover_img_url: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
     pub creator: Option<UserRecord>,
+    #[serde(default, deserialize_with = "loose")]
     pub user_id: Option<u64>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub create_time: i64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub update_time: i64,
     /// When their number changed, as opposed to their order.
+    #[serde(default, deserialize_with = "loose")]
     pub track_number_update_time: Option<i64>,
+    #[serde(default, deserialize_with = "loose")]
     pub track_update_time: Option<i64>,
     /// Without the songs from the cloud drive.
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub track_count: u32,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub cloud_track_count: u32,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub play_count: u64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub subscribed_count: u64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub share_count: u64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub comment_count: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub description: Option<Arc<str>>,
     #[serde(default)]
     pub tags: List<Arc<str>>,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub privacy: i64,
-    #[serde(default, deserialize_with = "lax")]
+    #[serde(default, deserialize_with = "loose")]
     pub special_type: i64,
     /// Some of the first ones.
     #[serde(default)]
@@ -64,6 +71,7 @@ pub struct PlaylistRecord {
 #[derive(Deserialize)]
 pub struct TrackId {
     pub id: u64,
+    #[serde(default, deserialize_with = "loose")]
     pub at: Option<i64>,
 }
 
@@ -127,6 +135,30 @@ impl PlaylistRecord {
             entries,
             songs,
         }
+    }
+}
+
+impl Client {
+    /// Turns records into summaries, one for each and in the same order, for
+    /// lists that are not the account's own. What each is to the account is told
+    /// as far as its lists are known by now.
+    pub fn playlists_from(&self, records: Vec<PlaylistRecord>) -> Vec<PlaylistSummary> {
+        let state = self.state();
+        let user = state.account().map(|account| account.user.id);
+        records
+            .into_iter()
+            .map(|record| {
+                let known = state
+                    .lists
+                    .as_ref()
+                    .and_then(|lists| lists.get(&PlaylistId(record.id)).copied());
+                let kind = known.unwrap_or_else(|| match user {
+                    Some(user) if record.user_id == Some(user.0) => record.kind_in_list_of(user),
+                    _ => PlaylistKind::Other,
+                });
+                record.into_summary(kind)
+            })
+            .collect()
     }
 }
 

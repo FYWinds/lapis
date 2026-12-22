@@ -1,6 +1,6 @@
 //! How request parameters are turned into text.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt::Display};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Serialize, Serializer, ser::SerializeMap};
@@ -96,6 +96,12 @@ impl Params {
 
 pub fn escape(text: &str) -> impl Iterator<Item = &str> {
     utf8_percent_encode(text, ESCAPED)
+}
+
+/// Numbers the way most endpoints want a list of them: JSON, and each as text.
+pub fn id_list(ids: impl IntoIterator<Item = impl Display>) -> String {
+    let ids: Vec<String> = ids.into_iter().map(|id| format!(r#""{id}""#)).collect();
+    format!("[{}]", ids.join(","))
 }
 
 fn push_pair(out: &mut String, name: &str, value: &str) {

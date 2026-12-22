@@ -154,6 +154,7 @@ fn from_a_code_to_an_address() {
             "/api/login/qrcode/client/login",
             "/api/login/qrcode/client/login",
             "/api/w/nuser/account/get",
+            "/api/music-vip-membership/client/vip/info",
             "/api/user/playlist",
             "/api/v6/playlist/detail",
             "/api/playlist/v4/detail",
@@ -167,25 +168,25 @@ fn from_a_code_to_an_address() {
     );
     assert_eq!(seen[1].params["type"], "3");
     assert_eq!(
-        seen[7].business(),
+        seen[8].business(),
         json!({"uid": "7", "offset": "0", "limit": "1000"})
     );
     assert_eq!(
-        seen[8].business(),
+        seen[9].business(),
         json!({"id": "10", "n": "500", "s": "0", "newStyle": "true", "trialMode": "43", "checkToken": ""})
     );
-    let key = seen[9].params["cache_key"].as_str().expect("a key");
+    let key = seen[10].params["cache_key"].as_str().expect("a key");
     let query: String = crate::params::escape(key).collect();
     assert_eq!(
-        seen[9].target,
+        seen[10].target,
         format!("/eapi/playlist/v4/detail?cache_key={query}")
     );
     assert_eq!(
-        seen[10].business(),
+        seen[11].business(),
         json!({"c": r#"[{"id":"4","v":0}]"#, "trialMode": "-1"})
     );
     assert_eq!(
-        seen[11].business(),
+        seen[12].business(),
         json!({
             "ids": r#"["1"]"#, "level": "lossless", "immerseType": "c51",
             "encodeType": "mp3", "trialMode": "43",

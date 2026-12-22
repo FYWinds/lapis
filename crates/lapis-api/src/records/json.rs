@@ -4,12 +4,12 @@
 //! can do without has a default; a record that lacks what it needs is left out
 //! of its list, and the rest of the list stays.
 
-use std::{fmt, marker::PhantomData, sync::Arc};
+use std::sync::Arc;
 
 use lapis_model::{Error, ErrorKind, Result};
 use serde::{
     Deserialize, Deserializer,
-    de::{IgnoredAny, SeqAccess, Visitor},
+    de::{Error as _, IgnoredAny},
 };
 use serde_json::value::RawValue;
 
@@ -44,7 +44,8 @@ impl<'de> Deserialize<'de> for Code {
     }
 }
 
-/// The readable records of a list; empty for null.
+/// The readable records of a list; empty for null. Something else in its place
+/// counts as one unreadable record.
 pub struct List<T> {
     pub items: Vec<T>,
     pub skipped: usize,
@@ -76,32 +77,20 @@ impl<T> List<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for List<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Records<T>(PhantomData<T>);
-
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for Records<T> {
-            type Value = List<T>;
-
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                f.write_str("a list or null")
-            }
-
-            fn visit_unit<E>(self) -> Result<List<T>, E> {
-                Ok(List::default())
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<List<T>, A::Error> {
-                let mut list = List::default();
-                while let Some(record) = seq.next_element::<&'de RawValue>()? {
+        let text = <&'de RawValue>::deserialize(deserializer)?.get();
+        let mut list = Self::default();
+        match serde_json::from_str::<Option<Vec<&RawValue>>>(text) {
+            Ok(records) => {
+                for record in records.unwrap_or_default() {
                     match serde_json::from_str(record.get()) {
                         Ok(item) => list.items.push(item),
                         Err(_) => list.skipped += 1,
                     }
                 }
-                Ok(list)
             }
+            Err(_) => list.skipped = 1,
         }
-
-        deserializer.deserialize_any(Records(PhantomData))
+        Ok(list)
     }
 }
 
@@ -112,6 +101,32 @@ where
     T: Default + Deserialize<'de>,
 {
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+/// A value of another type than expected means the same as missing. For what the
+/// rest of an answer can be shown without.
+pub fn loose<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    let value = <&'de RawValue>::deserialize(deserializer)?;
+    Ok(serde_json::from_str(value.get()).unwrap_or_default())
+}
+
+/// A number, also one written as text.
+pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    optional_number(deserializer)?.ok_or_else(|| D::Error::custom("not a number"))
+}
+
+pub fn optional_number<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Number(number) => number.as_u64(),
+        serde_json::Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 /// Text if it is text; nobody knows what other types would mean.
@@ -175,6 +190,8 @@ mod tests {
         for text in [r#"{"list":null}"#, r#"{"list":[]}"#, "{}"] {
             assert!(read(text).usable("x").expect("none").is_empty());
         }
-        assert!(read(r#"{"list":[{}]}"#).usable("x").is_err());
+        for text in [r#"{"list":[{}]}"#, r#"{"list":{"1":2}}"#, r#"{"list":"x"}"#] {
+            assert!(read(text).usable("x").is_err(), "{text}");
+        }
     }
 }

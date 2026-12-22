@@ -14,7 +14,8 @@ use percent_encoding::percent_decode_str;
 use serde_json::{Map, Value};
 
 use super::{
-    accounts, catalog, cloud, discovery, library, playback, podcasts, search, signing, social,
+    accounts, catalog, cloud, discovery, library, playback, podcasts, reports, search, signing,
+    social,
 };
 use crate::crypto::server::{open_body, seal_answer};
 
@@ -59,8 +60,9 @@ impl Say {
 pub struct Seen {
     /// As on the request line.
     pub target: String,
+    /// Their names in small letters.
     pub headers: Vec<(String, String)>,
-    pub body: String,
+    pub body: Vec<u8>,
     /// The logical path; the rest only for requests to the service.
     pub path: String,
     pub params: Value,
@@ -91,12 +93,13 @@ impl Seen {
 
     fn understand(&mut self) {
         let address = self.target.split('?').next().unwrap_or_default();
+        let body = str::from_utf8(&self.body).unwrap_or_default();
         if address.starts_with("/eapi/") {
-            (self.path, self.params) = open_body(&self.body);
+            (self.path, self.params) = open_body(body);
             assert_eq!(address.replacen("/eapi/", "/api/", 1), self.path);
         } else if address.starts_with("/xeapi/") {
             self.path = address.replacen("/xeapi/", "/api/", 1);
-            let (session, query) = self.body.split_once('|').expect("a sealed body");
+            let (session, query) = body.split_once('|').expect("a sealed body");
             self.session = Some(session.to_owned());
             let text = |part: &str| {
                 Value::String(percent_decode_str(part).decode_utf8_lossy().into_owned())
@@ -107,6 +110,8 @@ impl Seen {
                 .map(|(name, value)| (name.to_owned(), text(value)))
                 .collect();
             self.params = Value::Object(params);
+        } else {
+            self.path = address.to_owned();
         }
     }
 }
@@ -157,6 +162,15 @@ impl Listener {
             .count()
     }
 
+    /// The latest request to an endpoint.
+    pub fn last(&self, path: &str) -> Seen {
+        lock(&self.seen)
+            .iter()
+            .rfind(|request| request.path == path)
+            .unwrap_or_else(|| panic!("nobody asked {path}"))
+            .clone()
+    }
+
     /// How many unanswered requests were given up.
     pub fn hung_up(&self) -> usize {
         *lock(&self.hung_up)
@@ -186,11 +200,12 @@ fn converse(
             let Some((name, value)) = line.trim_end().split_once(": ") else {
                 break;
             };
-            request.headers.push((name.to_owned(), value.to_owned()));
+            let name = name.to_ascii_lowercase();
+            request.headers.push((name, value.to_owned()));
         }
         let mut body = vec![0; request.header("content-length").parse().unwrap_or(0)];
         input.read_exact(&mut body)?;
-        request.body = String::from_utf8(body).expect("text");
+        request.body = body;
         request.understand();
         lock(log).push(request.clone());
 
@@ -283,6 +298,7 @@ impl Service {
             library::serve,
             playback::serve,
             podcasts::serve,
+            reports::serve,
             search::serve,
             signing::serve,
             social::serve,
