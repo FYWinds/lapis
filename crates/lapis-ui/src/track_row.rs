@@ -1470,7 +1470,7 @@ impl TrackRow {
         &mut self,
         columns: &TrackColumns,
         width: f32,
-        window: &Window,
+        window: &mut Window,
         cx: &App,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -1486,7 +1486,7 @@ impl TrackRow {
         );
         let natural = natural.as_f32();
         let least = natural.min(LEAST_TITLE).ceil();
-        let buttons = self.buttons_out(width - least, cx);
+        let buttons = self.buttons_out(width - least, window, cx);
         let room = width - buttons.map_or(0., |all| self.buttons_width(all));
         // What the name shares its line with goes first, the marks before the
         // artists.
@@ -1628,14 +1628,14 @@ impl TrackRow {
             .flex()
             .items_center()
             .child(text.flex_1())
-            .children(self.buttons(buttons, cx))
+            .children(self.buttons(buttons, window, cx))
             .into_any_element()
     }
 
     /// Whether the buttons are out, and if so whether all of them: with too
     /// little room only the one for the menu is, which has the others in it.
-    fn buttons_out(&self, room: f32, cx: &App) -> Option<bool> {
-        let open = self.has_open(cx);
+    fn buttons_out(&self, room: f32, window: &mut Window, cx: &App) -> Option<bool> {
+        let open = self.has_open(window, cx);
         let some = !self.acts.is_empty() || self.menu.is_some();
         ((self.pointed || open) && some)
             .then(|| self.menu.is_none() || self.buttons_width(true) <= room)
@@ -1649,10 +1649,10 @@ impl TrackRow {
     /// The buttons after the title. They are out only under the pointer, or
     /// while the menu of the row is open; without that they take no room from
     /// the title either.
-    fn buttons(&mut self, all: Option<bool>, cx: &App) -> Option<AnyElement> {
+    fn buttons(&mut self, all: Option<bool>, window: &mut Window, cx: &App) -> Option<AnyElement> {
         let all = all?;
         let id = self.menu_id("more");
-        let open = self.has_open(cx);
+        let open = self.has_open(window, cx);
         let mut acts = std::mem::take(&mut self.acts);
         if !all {
             acts.clear();
@@ -1697,14 +1697,14 @@ impl TrackRow {
     }
 
     /// Whether a menu of one of its buttons is open.
-    fn has_open(&self, cx: &App) -> bool {
+    fn has_open(&self, window: &mut Window, cx: &App) -> bool {
         let menus = self
             .acts
             .iter()
             .filter(|act| matches!(act.does, Does::Opens(_)));
         std::iter::once("more")
             .chain(menus.map(|act| act.name))
-            .any(|name| floating::is_open(&self.menu_id(name), cx))
+            .any(|name| floating::is_open(&self.menu_id(name), window, cx))
     }
 
     fn menu_id(&self, name: &'static str) -> ElementId {
@@ -1712,11 +1712,11 @@ impl TrackRow {
     }
 
     /// Whether a menu of the row `id` is open.
-    pub fn is_held(id: impl Into<ElementId>, cx: &App) -> bool {
+    pub fn is_held(id: impl Into<ElementId>, window: &mut Window, cx: &App) -> bool {
         let id = id.into();
         ["more", "context"]
             .into_iter()
-            .any(|name| floating::is_open(&ElementId::from((id.clone(), name)), cx))
+            .any(|name| floating::is_open(&ElementId::from((id.clone(), name)), window, cx))
     }
 }
 
@@ -1731,7 +1731,7 @@ impl RenderOnce for TrackRow {
             let usual = [Index, Cover, Title, Album, Like, Duration];
             Rc::new(TrackColumns::fit(&usual, false, width))
         });
-        let held = Self::is_held(self.id.clone(), cx);
+        let held = Self::is_held(self.id.clone(), window, cx);
         let lit = self.selected || held;
         let cells: Vec<_> = columns
             .fitted

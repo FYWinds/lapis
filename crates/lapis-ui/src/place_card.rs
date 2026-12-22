@@ -162,10 +162,11 @@ impl PlaceCard {
 }
 
 impl RenderOnce for PlaceCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let menu_id = ElementId::from((self.id.clone(), "context"));
         let more_id = ElementId::from((self.id.clone(), "more"));
-        let held = floating::is_open(&menu_id, cx) || floating::is_open(&more_id, cx);
+        let held =
+            floating::is_open(&menu_id, window, cx) || floating::is_open(&more_id, window, cx);
         let theme = cx.theme();
         let (size, side) = (self.size, self.size.cover());
         let below = matches!(size, PlaceSize::Below(_));

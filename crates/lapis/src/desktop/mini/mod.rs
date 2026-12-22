@@ -18,8 +18,8 @@ use gpui_base::Root;
 use lapis_model::Track;
 use lapis_store::settings::{MiniView, Point as Place};
 use lapis_ui::{
-    ActiveTheme, FloatRegion, FloatRoom, IconName, TipAnchor, Toast, close_menu, hide_tip,
-    is_anything_open, motion, toast,
+    ActiveTheme, FloatRegion, FloatRoom, IconName, Toast, close_menu, hide_tip, is_anything_open,
+    motion, toast,
 };
 use windows::Win32::Foundation::{POINT, RECT};
 
@@ -342,7 +342,6 @@ pub struct Mini {
     /// All of the card, and the row of buttons on it.
     whole: FloatRegion,
     row: FloatRegion,
-    heart: TipAnchor,
     ground: Entity<Ground>,
     controls: Entity<Controls>,
     verses: Entity<LyricsView>,
@@ -443,7 +442,6 @@ impl Mini {
             room: FloatRoom::new(),
             whole: FloatRegion::new(),
             row: FloatRegion::new(),
-            heart: TipAnchor::new(),
             ground,
             controls,
             verses: cx.new(|cx| LyricsView::new(Metrics::PANEL, cx)),
@@ -1018,16 +1016,20 @@ impl Mini {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave(window, cx);
         let view = self.view;
-        super::once("told-of-mini", cx, move |cx| {
-            const GOES_ON: &str = "迷你播放器已关闭，歌继续放";
-            let has_window = cx.global::<Desktop>().handle.is_shown();
-            if has_window {
-                let said = Toast::new(GOES_ON).icon(IconName::PictureInPicture);
-                toast(cx, said.action("再打开", move |_, cx| open(view, cx)));
-            } else {
-                super::say(GOES_ON, "点托盘里的图标打开主窗口。", cx);
-            }
-        });
+        super::once(
+            |it| &mut it.told_of_mini,
+            cx,
+            move |cx| {
+                const GOES_ON: &str = "迷你播放器已关闭，歌继续放";
+                let has_window = cx.global::<Desktop>().handle.is_shown();
+                if has_window {
+                    let said = Toast::new(GOES_ON).icon(IconName::PictureInPicture);
+                    toast(cx, said.action("再打开", move |_, cx| open(view, cx)));
+                } else {
+                    super::say(GOES_ON, "点托盘里的图标打开主窗口。", cx);
+                }
+            },
+        );
     }
 
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {

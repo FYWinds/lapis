@@ -696,7 +696,7 @@ impl QueuePane {
         let row = QueueRow::new("current", entry)
             .current(self.playback.read(cx).is_playing())
             .light(light)
-            .held(ContextMenu::is_open("current-menu", cx));
+            .held(ContextMenu::is_open("current-menu", window, cx));
         ContextMenu::new("current-menu", row, track_menu::current).into_any_element()
     }
 
@@ -734,7 +734,7 @@ impl QueuePane {
         let played = this.clone();
         let focus = self.focus.clone();
         let row = QueueRow::new(id, entry)
-            .held(ContextMenu::is_open(menu_id.clone(), cx))
+            .held(ContextMenu::is_open(menu_id.clone(), window, cx))
             .selected(self.selected == Some(key) && self.focus.is_focused(window))
             .faint(carried.as_ref().is_some_and(|carried| carried.what == key))
             .still(carried.is_some())

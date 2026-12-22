@@ -10,10 +10,10 @@ use crate::{
     account::needs_account,
     desktop,
     dialogs::{self, Kept},
-    navigator, now_bar,
+    navigator,
     route::Route,
     services::services,
-    side_panel, song_actions, words,
+    side_panel, song_actions, transport, words,
 };
 
 type This = WeakEntity<Mini>;
@@ -177,7 +177,7 @@ pub fn all(this: &This, cx: &App) -> Menu {
     })
     .icon(IconName::Captions)
     .on_select(|_, cx| {
-        now_bar::toggle_desktop_lyrics(cx);
+        transport::toggle_desktop_lyrics(cx);
     });
     about(this, Menu::new(), cx)
         .item(

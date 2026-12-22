@@ -8,9 +8,12 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Task,
     Window, div, prelude::*, px,
 };
-use lapis_model::{DislikeAbout, DislikeReason, MetIn, SongId, Track};
+use lapis_model::{DislikeAbout, DislikeReason, MetIn, SongId};
 use lapis_player::Timer;
-use lapis_store::settings::{ModeAnimation, Output};
+use lapis_store::{
+    Settings,
+    settings::{ModeAnimation, Output},
+};
 use lapis_ui::{
     ActiveTheme, BarButton, DropdownMenu, FloatRegion, IconName, Menu, MenuItem, MenuTrigger,
     ModeButton, MorphStyle, Popover, Segmented, Slider, SliderState, Toast, VolumeButton, format,
@@ -18,12 +21,11 @@ use lapis_ui::{
 };
 
 use crate::now;
-use crate::now_bar::{self, LEAP, leap, player, queue};
 use crate::roaming;
 use crate::services::services;
 use crate::settings::{self, Section};
+use crate::transport::{self, Back, Buttons, SPEEDS, player, queue};
 
-pub const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
 /// What the speed can be set to.
 const SLOWEST: f32 = 0.5;
 const FASTEST: f32 = 3.;
@@ -86,10 +88,42 @@ impl Fit {
 }
 
 fn is_episode(cx: &App) -> bool {
-    matches!(
-        services(cx).playback.read(cx).track(),
-        Some(Track::Episode(_))
-    )
+    services(cx).playback.read(cx).is_episode()
+}
+
+/// A slider for the volume. A key or a menu may change that as well, so it goes
+/// by the settings as long as the subscriptions are kept.
+pub fn volume_slider<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> (Entity<SliderState>, [Subscription; 2]) {
+    let settings = services(cx).settings.clone();
+    let level = |settings: &Settings| f32::from(settings.remembered.volume);
+    let at = level(settings.read(cx));
+    let slider = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(at));
+    let follows = {
+        let slider = slider.clone();
+        cx.observe_in(&settings, window, move |_, settings, window, cx| {
+            let level = level(settings.read(cx));
+            slider.update(cx, |state, cx| {
+                if state.value().end().round() != level {
+                    state.set_value(level, window, cx);
+                }
+            });
+        })
+    };
+    let moves = cx.observe(&slider, |_, slider, cx| {
+        let percent = slider.read(cx).value().end().round() as u8;
+        let preferences = services(cx).engine.preferences();
+        if preferences.get().remembered.volume != percent {
+            preferences.update(|settings| {
+                settings.remembered.volume = percent;
+                settings.remembered.muted = false;
+            });
+        }
+        cx.notify();
+    });
+    (slider, [follows, moves])
 }
 
 /// What the buttons keep. Whoever shows them observes it.
@@ -101,7 +135,7 @@ pub struct Controls {
     /// What can be said against a song while roaming, and which one.
     reasons: (Option<SongId>, Rc<[DislikeReason]>),
     asking: Task<()>,
-    _watching: [Subscription; 4],
+    _watching: [Subscription; 5],
 }
 
 impl Controls {
@@ -110,48 +144,31 @@ impl Controls {
             let services = services(cx);
             (services.playback.clone(), services.settings.clone())
         };
-        let remembered = settings.read(cx).remembered.clone();
-        let volume = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(100.)
-                .default_value(f32::from(remembered.volume))
-        });
+        let (volume, [volume_follows, volume_moves]) = volume_slider(window, cx);
+        let speed = settings.read(cx).remembered.podcast_speed;
         let speed = cx.new(|_| {
             SliderState::new()
                 .min(SLOWEST)
                 .max(FASTEST)
                 .step(0.05)
-                .default_value(remembered.podcast_speed)
+                .default_value(speed)
         });
         let mut this = Self {
             _watching: [
                 cx.observe(&playback, |this, _, cx| this.ask(cx)),
-                // A key or a menu changes them as well.
+                // A key or a menu changes it as well.
                 cx.observe_in(&settings, window, |this, settings, window, cx| {
-                    let remembered = &settings.read(cx).remembered;
-                    let (volume, speed) = (f32::from(remembered.volume), remembered.podcast_speed);
-                    this.volume.update(cx, |state, cx| {
-                        if state.value().end().round() != volume {
-                            state.set_value(volume, window, cx);
-                        }
-                    });
+                    let speed = settings.read(cx).remembered.podcast_speed;
                     this.speed.update(cx, |state, cx| {
                         if (state.value().end() - speed).abs() > 0.001 {
                             state.set_value(speed, window, cx);
                         }
                     });
                 }),
-                cx.observe(&volume, |_, volume, cx| {
-                    let percent = volume.read(cx).value().end().round() as u8;
-                    let preferences = services(cx).engine.preferences();
-                    if preferences.get().remembered.volume != percent {
-                        preferences.update(|settings| settings.remembered.volume = percent);
-                    }
-                    cx.notify();
-                }),
+                volume_follows,
+                volume_moves,
                 cx.observe(&speed, |_, speed, cx| {
-                    set_speed(speed.read(cx).value().end(), cx);
+                    transport::set_speed(speed.read(cx).value().end(), cx);
                     cx.notify();
                 }),
             ],
@@ -325,22 +342,20 @@ impl Controls {
     /// Goes back: to the song before, by some seconds in a podcast. Roaming has
     /// no way back; one can only say what is wrong with the song.
     pub fn back(&self, fit: &Fit, cx: &App) -> AnyElement {
-        if is_episode(cx) {
-            return leap_button(fit, true, cx).into_any_element();
+        match Buttons::get(cx).back {
+            Back::Leap => leap_button(fit, true, cx).into_any_element(),
+            Back::Dislike => self.dislike_button(fit).into_any_element(),
+            Back::Previous => {
+                let button = BarButton::new(fit.id("previous"), IconName::SkipBackFilled);
+                fit.large(button, cx)
+                    .tooltip("上一首")
+                    .act(|_, cx| {
+                        player(cx).previous();
+                        None
+                    })
+                    .into_any_element()
+            }
         }
-        if queue(cx).is_roaming() {
-            return self.dislike_button(fit).into_any_element();
-        }
-        fit.large(
-            BarButton::new(fit.id("previous"), IconName::SkipBackFilled),
-            cx,
-        )
-        .tooltip("上一首")
-        .act(|_, cx| {
-            player(cx).previous();
-            None
-        })
-        .into_any_element()
     }
 
     /// Tells the service that the song is not wanted. It stands where the way
@@ -384,23 +399,23 @@ fn leap_button(fit: &Fit, back: bool, cx: &App) -> BarButton {
         .icon_size(fit.skip_icon + px(4.))
         .tooltip(tip)
         .act(move |_, cx| {
-            leap(LEAP, back, cx);
+            transport::leap(back, cx);
             None
         })
 }
 
 /// The next song, or on by some seconds in a podcast.
 pub fn forward(fit: &Fit, cx: &App) -> BarButton {
-    if is_episode(cx) {
+    let buttons = Buttons::get(cx);
+    if buttons.is_episode() {
         return leap_button(fit, false, cx);
     }
-    let queue = queue(cx);
     fit.large(
         BarButton::new(fit.id("next"), IconName::SkipForwardFilled),
         cx,
     )
     .tooltip("下一首")
-    .disabled(queue.is_roaming() && queue.roam().is_waiting())
+    .disabled(buttons.is_waiting)
     .act(|_, cx| {
         player(cx).next();
         None
@@ -430,15 +445,7 @@ pub fn morph(animation: ModeAnimation) -> MorphStyle {
     }
 }
 
-pub fn set_speed(speed: f32, cx: &App) {
-    let preferences = services(cx).engine.preferences();
-    if (preferences.get().remembered.podcast_speed - speed).abs() > 0.001 {
-        preferences.update(|settings| settings.remembered.podcast_speed = speed);
-    }
-}
-
 /// When what plays is to stop, in words; `None` if it is not to.
-#[allow(dead_code, reason = "comes with the page of an episode")]
 pub fn sleep_text(cx: &App) -> Option<String> {
     let timer = services(cx).playback.read(cx).snapshot().timer?;
     Some(match timer {
@@ -504,7 +511,7 @@ pub fn lyrics_button(fit: &Fit, cx: &App) -> BarButton {
         } else {
             "打开桌面歌词"
         })
-        .act(|_, cx| Some(now_bar::toggle_desktop_lyrics(cx).into()))
+        .act(|_, cx| Some(transport::toggle_desktop_lyrics(cx).into()))
 }
 
 /// Where the sound comes out, and what is done to it.

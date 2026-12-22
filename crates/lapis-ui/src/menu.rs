@@ -924,15 +924,15 @@ impl ContextMenu {
     }
 
     /// Whether the menu of the target `id` is open, to draw the target as held.
-    pub fn is_open(id: impl Into<ElementId>, cx: &App) -> bool {
-        floating::is_open(&id.into(), cx)
+    pub fn is_open(id: impl Into<ElementId>, window: &mut Window, cx: &App) -> bool {
+        floating::is_open(&id.into(), window, cx)
     }
 }
 
 impl RenderOnce for ContextMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = floating::is_open(&self.id, cx);
-        let target = floating::context_target(self.id, self.child, self.focus, self.menu);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = floating::is_open(&self.id, window, cx);
+        let target = floating::context_target(self.id, self.child, self.focus, self.menu, window);
         self.usage.props(|| format!("open={open}")).tag(target)
     }
 }
@@ -1036,10 +1036,16 @@ impl DropdownMenu {
 }
 
 impl RenderOnce for DropdownMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = floating::is_open(&self.id, cx);
-        let trigger =
-            floating::opening(self.id, self.side, self.trigger, Opens::Menu(self.menu), cx);
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let open = floating::is_open(&self.id, window, cx);
+        let trigger = floating::opening(
+            self.id,
+            self.side,
+            self.trigger,
+            Opens::Menu(self.menu),
+            window,
+            cx,
+        );
         self.usage.props(|| format!("open={open}")).tag(trigger)
     }
 }
