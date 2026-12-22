@@ -4,15 +4,19 @@
 //!
 //! Sends nothing without `--live`, and logs every request with it. The first
 //! thing that goes wrong ends it: from then on nothing is sent.
+//!
+//! `--check-report` finds out whether the service takes a report of what was
+//! played, and what becomes of it.
 
 use std::{
+    collections::HashSet,
     env,
     future::Future,
     io::{self, Write},
     path::PathBuf,
     process::{Command, ExitCode},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -20,12 +24,13 @@ use std::{
 };
 
 use futures_lite::{StreamExt, future::block_on};
-use lapis_api::{Api, Config as ApiConfig, Proxy, SignServer, SignerConfig, Upkeep};
+use lapis_api::{Api, Config as ApiConfig, Proxy, ReportsStatus, SignServer, SignerConfig, Upkeep};
 use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError};
 use lapis_model::{
-    Accounts, Answer, AudioRequest, AudioStream, Catalog, DislikeReason, Download, Error,
-    ErrorKind, Library, Media, MediaRequest, Origin, Picks, PlayReport, PlayState, Playback,
-    Playlist, PlaylistId, PlaylistKind, Quality, Result, Roamed, Scene, Song, SongId, Track,
+    Accounts, Answer, AudioRequest, AudioStream, Catalog, Discovery, DislikeReason, Download,
+    Error, ErrorKind, Library, Media, MediaRequest, Origin, Picks, PlayReport, PlayState,
+    Playability, Playback, Playlist, PlaylistId, PlaylistKind, Quality, RankingSpan, Result,
+    Roamed, Scene, Social, Song, SongId, Tag, Track, UserId,
 };
 use lapis_player::{
     CacheConfig, Config, Listener, Player, Settings,
@@ -50,6 +55,10 @@ cargo run -p lapis-player --example play -- [options]
   --roam            play what the service chooses instead of a playlist; going
                     on with --seconds tells it that a song was skipped
   --report          put down what is played for the account's history
+  --check-report    with --live and --report: plays a song of a chart that the
+                    account has not played lately for a minute, in silence,
+                    makes sure that the service takes the reports, and looks
+                    for the song in the history; chooses everything by itself
 
 Run the console first to sign in:
   cargo run -p lapis-api --example console -- --live
@@ -72,6 +81,7 @@ struct Options {
     titles: bool,
     roam: bool,
     report: bool,
+    check_report: bool,
 }
 
 /// Set by anything that is reported as an error, also in the background.
@@ -109,6 +119,7 @@ fn run(options: &Options) -> Outcome<()> {
     let backend = Arc::new(OneStrike {
         api: open(options)?,
         report: options.report,
+        only: OnceLock::new(),
     });
     let Some(account) = ask(backend.pass(Api::account))? else {
         return Err("There is no session. Sign in with the console of lapis-api first.".into());
@@ -137,6 +148,14 @@ fn run(options: &Options) -> Outcome<()> {
     } else {
         Player::with_host(|| Ok(Nowhere), config)?
     };
+    if options.check_report {
+        let result = check_report(&backend, player, account.user.id);
+        println!("{:?}", backend.api.reports_status());
+        return result;
+    }
+    if options.report {
+        ask(backend.pass(|api| api.set_reporting(true)))?;
+    }
     if options.roam {
         player.start_roam(Vec::new());
         return listen(&player, options, &[]);
@@ -290,6 +309,152 @@ fn listen(player: &Player, options: &Options, songs: &[Song]) -> Outcome<()> {
     }
 }
 
+/// How long the song plays.
+const A_MINUTE: Duration = Duration::from_secs(60);
+/// Reports go out every ten seconds.
+const SENDING: Duration = Duration::from_secs(60);
+/// Until the service has put a report into the history.
+const SETTLING: Duration = Duration::from_secs(20);
+
+fn check_report(backend: &OneStrike, player: Player, user: UserId) -> Outcome<()> {
+    let recent = ask(backend.pass(Api::recent_songs))?;
+    let ranking = ask(backend.pass(|api| api.listening_ranking(user, RankingSpan::Week)))?;
+    println!(
+        "Before: {} songs played lately, {} in the ranking of the week.",
+        recent.len(),
+        ranking.len()
+    );
+    let mut played: HashSet<SongId> = recent.iter().map(|played| played.item.id).collect();
+    played.extend(ranking.iter().map(|ranked| ranked.song.id));
+
+    let groups = ask(backend.pass(Api::charts))?;
+    let mut charts = groups.iter().flat_map(|group| &group.charts);
+    let chart = charts.next().ok_or("there are no charts")?;
+    let playlist = ask(backend.pass(|api| api.playlist(chart.id)))?;
+    let fits = |song: &&Song| {
+        !played.contains(&song.id)
+            && song.access.play == Playability::Playable
+            && song.access.tag != Some(Tag::Trial)
+            && song.duration >= A_MINUTE + Duration::from_secs(30)
+    };
+    // Playlists of others come without the songs themselves.
+    let first = playlist.entries.iter().take(100).map(|entry| entry.song);
+    let songs = ask(backend.pass(|api| api.songs(first.collect())))?;
+    let song = songs.iter().find(fits);
+    let song = song.ok_or("no song of the chart will do")?.id;
+    let entries: Vec<SongId> = playlist.entries.iter().map(|entry| entry.song).collect();
+    let place = entries.iter().position(|entry| *entry == song);
+    let place = place.ok_or("the song is not on the chart")?;
+    println!("Number {} of the first chart it is.", place + 1);
+
+    let _ = backend.only.set(song);
+    ask(backend.pass(|api| api.set_reporting(true)))?;
+    let old = reports_go_well(backend)?.waiting;
+    if old > 0 {
+        return Err(format!("{old} reports of an earlier run wait; they would go out, too").into());
+    }
+
+    // All of the chart is played, beginning with this one.
+    let (before, rest) = entries.split_at(place);
+    let list = rest.iter().chain(before).copied().map(Candidate::from);
+    let source = Source {
+        origin: Origin::Playlist(playlist.summary.id),
+        name: playlist.summary.title.clone(),
+        scene: Scene::Elsewhere,
+    };
+    player.learn(&songs);
+    let begun = now();
+    player
+        .play(list, None, source)
+        .map_err(|refused| format!("the chart cannot be played: {refused:?}"))?;
+    play_a_minute(backend, &player)?;
+    player.next();
+    // It hands over what it still has to report.
+    drop(player);
+
+    println!("Played. Waiting until both reports are taken.");
+    let start = Instant::now();
+    loop {
+        let status = reports_go_well(backend)?;
+        if status.waiting == 0 && status.taken >= 2 {
+            break;
+        }
+        if start.elapsed() > SENDING {
+            return Err(format!(
+                "Not everything was sent in time: {} reports wait. They stay for the next run \
+                 that reports.",
+                status.waiting
+            )
+            .into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    println!("The service has taken both reports.");
+
+    thread::sleep(SETTLING);
+    let recent = ask(backend.pass(Api::recent_songs))?;
+    match recent.iter().position(|played| played.item.id == song) {
+        Some(at) => println!(
+            "The song is number {} of what was played lately, {} s after it was started, on {:?}.",
+            at + 1,
+            (recent[at].at - begun) / 1000,
+            recent[at].device
+        ),
+        None => println!("The song is NOT among what was played lately."),
+    }
+    let ranking = ask(backend.pass(|api| api.listening_ranking(user, RankingSpan::Week)))?;
+    match ranking.iter().find(|ranked| ranked.song.id == song) {
+        Some(ranked) => println!(
+            "The ranking of the week has it {} times.",
+            ranked.play_count
+        ),
+        None => println!("It is not in the ranking of the week."),
+    }
+    Ok(())
+}
+
+fn play_a_minute(backend: &OneStrike, player: &Player) -> Outcome<()> {
+    let asked = Instant::now();
+    let mut since = None;
+    loop {
+        reports_go_well(backend)?;
+        let snapshot = player.snapshot();
+        match snapshot.state {
+            PlayState::Playing => {
+                if snapshot.stream.is_some_and(|stream| stream.trial.is_some()) {
+                    return Err("only an excerpt plays".into());
+                }
+                if since.get_or_insert_with(Instant::now).elapsed() >= A_MINUTE {
+                    return Ok(());
+                }
+            }
+            PlayState::Loading if asked.elapsed() < 2 * A_MINUTE => {}
+            other => return Err(format!("the song does not play: {other:?}").into()),
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ends reporting at the first sign that the service does not want it.
+fn reports_go_well(backend: &OneStrike) -> Outcome<ReportsStatus> {
+    let status = backend.api.reports_status();
+    if status.refused > 0 {
+        // Not through `pass`: this has to happen after a failure, too.
+        block_on(backend.api.set_reporting(false))?;
+        return Err("The service did not take a report. Reporting is off now.".into());
+    }
+    if status.failures > 0 {
+        return Err(format!(
+            "Sending got no answer, and is not tried again: {} reports wait. They stay for the \
+             next run that reports.",
+            status.waiting
+        )
+        .into());
+    }
+    check()?;
+    Ok(status)
+}
+
 /// The details of the songs that will be played, and of the one after them.
 fn details(
     backend: &OneStrike,
@@ -312,6 +477,8 @@ struct OneStrike {
     api: Api,
     /// Whether what is played counts as listened to.
     report: bool,
+    /// Reports about other songs are kept back.
+    only: OnceLock<SongId>,
 }
 
 const OUT: &str = "nothing is sent after a failure";
@@ -372,7 +539,9 @@ impl Playback for OneStrike {
     }
 
     fn report(&self, report: PlayReport) -> Answer<()> {
-        if !self.report {
+        let only = self.only.get();
+        let is_other = only.is_some_and(|only| report.track != Track::Song(*only));
+        if !self.report || is_other {
             return Box::pin(async { Ok(()) });
         }
         self.pass(|api| api.report(report))
@@ -475,6 +644,7 @@ fn options() -> std::result::Result<Options, String> {
         titles: false,
         roam: false,
         report: false,
+        check_report: false,
     };
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -512,7 +682,16 @@ fn options() -> std::result::Result<Options, String> {
             "--titles" => options.titles = true,
             "--roam" => options.roam = true,
             "--report" => options.report = true,
+            "--check-report" => options.check_report = true,
             _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
+        }
+    }
+    if options.check_report {
+        if options.live && !options.report {
+            return Err("--check-report puts something into the history: add --report".into());
+        }
+        if options.aloud || options.roam || options.titles {
+            return Err("--check-report goes without --aloud, --roam and --titles".into());
         }
     }
     if options.data.as_os_str().is_empty() {
@@ -529,6 +708,12 @@ fn nth<T>(items: &[T], number: usize) -> Option<&T> {
 fn seed() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |now| now.as_nanos() as u64)
+}
+
+/// As the service counts.
+fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_millis() as i64)
 }
 
 struct Stderr;
