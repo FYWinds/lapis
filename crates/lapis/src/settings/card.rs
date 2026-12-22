@@ -6,7 +6,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use lapis_store::Settings;
-use lapis_ui::{ActiveTheme, IconButton, IconName, motion};
+use lapis_ui::{ActiveTheme, IconButton, IconName, focus, motion};
 
 use super::item::{Form, Group, Item};
 use super::put_back::usual;
@@ -84,14 +84,11 @@ impl SettingsLayer {
             .filter(|jump| jump.item == item.id)
             .map(|jump| self.lit(jump, window, cx));
         let undo = (is_changed && !is_block).then(|| self.undo(&item));
-        let holds = window
-            .use_keyed_state(
-                SharedString::from(format!("holds-{}", item.id)),
-                cx,
-                |_, cx| cx.focus_handle(),
-            )
-            .read(cx)
-            .clone();
+        let holds = focus::focus_of(
+            &ElementId::from(SharedString::from(format!("holds-{}", item.id))),
+            window,
+            cx,
+        );
         let reveal =
             (self.tabbed.get() && holds.contains_focused(window, cx)).then(|| self.reveal(cx));
         let about = item.about().clone();

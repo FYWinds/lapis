@@ -11,18 +11,18 @@ use gpui::{
 };
 use lapis_model::{
     Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, Load, Page as Piece, Phase, Podcast,
-    PodcastId, Result, Thread, UserId,
+    PodcastId, Result, Thread,
 };
 use lapis_store::{CacheKey, Cached};
 use lapis_ui::format::{Calendar, count};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, ChapterLine, ComponentMeta, ComponentUse, Cover,
-    CoverArt, DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message,
-    PageFrame, PageHeader, PageScroll, Part, Popover, Skeleton, Tabs, component_meta, metrics,
-    motion, page_width,
+    DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message, PageFrame,
+    PageHeader, PageScroll, Part, Popover, Skeleton, Tabs, component_meta, metrics, motion,
+    page_width,
 };
 
-use super::super::common::{come, comments, section, stale, trouble};
+use super::super::common::{come, comments, owner, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -370,14 +370,7 @@ impl EpisodePage {
             header = header.fact(fact);
         }
         if let Some(host) = episode.host.as_ref().filter(|host| !host.name.is_empty()) {
-            let id: UserId = host.id;
-            let picture = match artwork::cover(&host.avatar, id.0, px(20.), window, cx) {
-                CoverArt::Picture(picture) => Some(picture.into()),
-                _ => None,
-            };
-            header = header.owner(host.name.clone(), picture, move |_, _, cx| {
-                navigator::go(Route::Person(id), cx);
-            });
+            header = owner(header, host, window, cx);
         }
         if episodes::blocked(episode, cx).is_some() {
             return header;
@@ -894,9 +887,7 @@ impl Render for EpisodePage {
         };
         let page = match (self.episode().cloned(), failed) {
             (Some(episode), _) => {
-                let tint = artwork::palette(episodes::picture(&episode), episode.id.0, cx)
-                    .filter(|_| *episodes::picture(&episode) != lapis_model::Artwork::None)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(episodes::picture(&episode), 0, cx);
                 let header = self.header(&episode, window, cx);
                 frame
                     .tint(tint)

@@ -203,28 +203,25 @@ impl Transfers {
             self.rows.push(Row { line, gone: None });
             self.rows.extend(after.into_iter().flatten());
         }
-        self.keep_time(cx);
         cx.notify();
     }
 
+    /// Looks again how far they are after a while. Called when it is drawn: a
+    /// page nobody sees does not have to know.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
         let moves = |row: &Row| matches!(row.line.state, LineState::Running) && row.gone.is_none();
-        if !self.rows.iter().any(moves) {
-            self.ticking = None;
-        } else if self.ticking.is_none() {
-            self.ticking = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(TICK).await;
-                    let told = this.update(cx, |this, cx| {
-                        this.progress = this.carrier.progress(cx);
-                        cx.notify();
-                    });
-                    if told.is_err() {
-                        return;
-                    }
-                }
-            }));
+        if self.ticking.is_some() || !self.rows.iter().any(moves) {
+            return;
         }
+        self.ticking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            let _ = this.update(cx, |this, cx| {
+                // The end of this very task.
+                this.ticking.take().into_iter().for_each(Task::detach);
+                this.progress = this.carrier.progress(cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn lines(&self) -> impl Iterator<Item = &Line> {
@@ -781,6 +778,7 @@ impl Render for Transfers {
         if self.rows.is_empty() {
             return div();
         }
+        self.keep_time(cx);
         let narrow = ListHeader::is_narrow(window, cx);
         // The last ones are on their way out, and the frame goes with them.
         let last = self.rows.iter().all(|row| row.gone.is_some());

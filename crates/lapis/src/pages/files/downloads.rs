@@ -61,8 +61,9 @@ pub struct Downloads {
     /// The folder that was asked about last.
     measured: PathBuf,
     measuring: Task<()>,
-    /// Asks how far the files are that are taken along.
-    moving: Option<Task<()>>,
+    /// Files are being taken along.
+    is_moving: bool,
+    ticking: Option<Task<()>>,
     is_shown: bool,
 }
 
@@ -159,7 +160,8 @@ impl Downloads {
             space: None,
             measured: PathBuf::new(),
             measuring: Task::ready(()),
-            moving: None,
+            is_moving: false,
+            ticking: None,
             is_shown: false,
         };
         this.measure(cx);
@@ -174,19 +176,8 @@ impl Downloads {
             self.measure(cx);
         }
         let is_moving = (state.moving.as_ref()).is_some_and(|it| it.state == MoveState::Running);
-        if !is_moving {
-            if self.moving.take().is_some() {
-                self.measure(cx);
-            }
-        } else if self.moving.is_none() {
-            self.moving = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(TICK).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        return;
-                    }
-                }
-            }));
+        if std::mem::replace(&mut self.is_moving, is_moving) && !is_moving {
+            self.measure(cx);
         }
         cx.notify();
     }
@@ -396,6 +387,21 @@ impl Downloads {
             this.update(cx, |this, cx| this.turn_to(tab, cx));
         })
         .tools(FindField::new("find", &self.find))
+    }
+
+    /// Looks again how far the files are after a while. Called when that is drawn:
+    /// a page nobody sees does not have to know.
+    fn keep_time(&mut self, cx: &mut Context<Self>) {
+        if self.is_moving && self.ticking.is_none() {
+            self.ticking = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(TICK).await;
+                let _ = this.update(cx, |this, cx| {
+                    // The end of this very task.
+                    this.ticking.take().into_iter().for_each(Task::detach);
+                    cx.notify();
+                });
+            }));
+        }
     }
 
     /// Files that are in a folder of before, and those on their way here.
@@ -619,6 +625,7 @@ impl Downloads {
                 above: Vec::new(),
             };
         }
+        self.keep_time(cx);
         let narrow = ListHeader::is_narrow(window, cx);
         let header = self.header(false, window, cx);
         let content = come(div().child(self.content(cx)), self.turned, window, cx);

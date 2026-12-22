@@ -5,9 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
+use jiff::Timestamp;
 use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
 use lapis_model::{Block, ErrorKind, FileId, FolderId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
@@ -77,11 +78,6 @@ pub fn shelf(cx: &mut App) -> Entity<Shelf> {
     let shelf = cx.new(Shelf::new);
     cx.set_global(Installed(shelf.clone()));
     shelf
-}
-
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |time| time.as_millis() as i64)
 }
 
 pub fn format_name(format: Format) -> &'static str {
@@ -317,7 +313,7 @@ impl Shelf {
             last: last(songs.all()).max(last(songs.away())),
             count: songs.all().len(),
             first,
-            since: now(),
+            since: Timestamp::now().as_millisecond(),
             began: false,
         });
     }

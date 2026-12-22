@@ -536,12 +536,11 @@ impl SettingsLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let handle = window
-            .use_keyed_state(("settings-section", section as usize), cx, |_, cx| {
-                cx.focus_handle()
-            })
-            .read(cx)
-            .clone();
+        let handle = focus::focus_of(
+            &gpui::ElementId::from(("settings-section", section as usize)),
+            window,
+            cx,
+        );
         let theme = cx.theme();
         let ring = focus_ring(&handle, theme.radius_md, window, cx);
         let theme = cx.theme();

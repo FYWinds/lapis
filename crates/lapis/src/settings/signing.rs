@@ -10,6 +10,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::*, px, relative,
 };
 use gpui_base::input::InputEvent;
+use jiff::Timestamp;
 use lapis_api::{SignerKind, SigningStatus, SigningTrouble};
 use lapis_store::settings::{Secret, Signing};
 use lapis_ui::format::Calendar;
@@ -128,7 +129,7 @@ impl Content {
         let works = |status| matches!(status, SigningStatus::Working(_));
         if works(status) && !works(before) && !self.is_asking {
             self.found = Some(Found {
-                at: now(),
+                at: Timestamp::now().as_millisecond(),
                 took: None,
             });
         }
@@ -215,7 +216,7 @@ impl Content {
                 match answer {
                     Ok(SigningStatus::Working(_)) => {
                         this.found = Some(Found {
-                            at: now(),
+                            at: Timestamp::now().as_millisecond(),
                             took: Some(took),
                         });
                     }
@@ -345,10 +346,6 @@ impl Content {
             },
         }
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 struct Card {

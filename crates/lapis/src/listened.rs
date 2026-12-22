@@ -4,9 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, EventEmitter, Task};
+use jiff::Timestamp;
 use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
@@ -62,12 +63,6 @@ pub enum Heard {
 }
 
 impl EventEmitter<Heard> for Listened {}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
 
 fn is_begun(progress: &EpisodeProgress) -> bool {
     !progress.finished && progress.position >= EpisodeProgress::BEGUN
@@ -319,7 +314,7 @@ impl Listened {
                     position: Duration::ZERO,
                     duration: episode.duration,
                     finished: true,
-                    at: now(),
+                    at: Timestamp::now().as_millisecond(),
                 },
             });
             write_down(episode.id, now, cx);
@@ -481,7 +476,7 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
         position: current.at,
         duration,
         finished: current.at + EpisodeProgress::REST > duration,
-        at: now(),
+        at: Timestamp::now().as_millisecond(),
     })
 }
 
@@ -499,7 +494,8 @@ mod tests {
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
             mark: Some(EpisodeMark::Paid),
-            ..lapis_fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+            ..lapis_fixtures::episode(EpisodeId(id), Timestamp::now().as_millisecond())
+                .expect("it is made up")
         };
         let (first, second) = (paid(10_127), paid(10_126));
         let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);

@@ -251,10 +251,7 @@ impl List {
             window,
             cx,
         );
-        let handle = window
-            .use_keyed_state(("license-focus", index), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
+        let handle = focus::focus_of(&gpui::ElementId::from(("license-focus", index)), window, cx);
         let radius = cx.theme().radius_md;
         let ring = focus_ring(&handle, radius, window, cx);
         let theme = cx.theme();

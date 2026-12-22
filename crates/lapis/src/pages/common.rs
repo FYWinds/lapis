@@ -7,14 +7,15 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Pixels, SharedString, Window, div,
     prelude::*, px, relative,
 };
-use lapis_model::{Error, ErrorKind, Thread};
+use lapis_model::{Error, ErrorKind, Thread, UserRef};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Chip, IconName, Message, metrics, motion, page_width, toast,
+    ActiveTheme, Button, ButtonVariant, Chip, CoverArt, IconName, Message, PageHeader, metrics,
+    motion, page_width, toast,
 };
 
 use crate::comments::Comments;
 use crate::route::Route;
-use crate::{login, navigator, words};
+use crate::{artwork, login, navigator, words};
 
 /// How long what is in a tab takes to come up, and from how far below.
 const COME: Duration = Duration::from_millis(360);
@@ -150,6 +151,18 @@ pub fn part_failed(
             .line()
             .action(again),
     )
+}
+
+/// Who is behind it, in the header of its page. Leads to them.
+pub fn owner(header: PageHeader, user: &UserRef, window: &mut Window, cx: &mut App) -> PageHeader {
+    let id = user.id;
+    let picture = match artwork::cover(&user.avatar, id.0, px(20.), window, cx) {
+        CoverArt::Picture(picture) => Some(picture.into()),
+        _ => None,
+    };
+    header.owner(user.name.clone(), picture, move |_, _, cx| {
+        navigator::go(Route::Person(id), cx);
+    })
 }
 
 /// A row of a page that keeps to its margins, such as its tabs.

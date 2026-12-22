@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, App, Context, Effect, ElementId, FontWeight, Pixels, SharedString, Subscription,
     Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
 };
+use jiff::Timestamp;
 use lapis_model::{
     Account, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Load, Membership, UserId,
 };
@@ -114,7 +115,7 @@ impl Content {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match &answer {
-                    Ok(_) => this.known_at = now(),
+                    Ok(_) => this.known_at = Timestamp::now().as_millisecond(),
                     Err(error) => log::warn!("the devices of the account cannot be had: {error}"),
                 }
                 this.devices.finish(answer);
@@ -159,7 +160,7 @@ impl Content {
                 this.going = None;
                 if let Some(devices) = this.devices.value_mut() {
                     devices.list.retain(|it| it.key != device.key);
-                    this.known_at = now();
+                    this.known_at = Timestamp::now().as_millisecond();
                 }
                 let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
                 toast(cx, gone);
@@ -346,10 +347,6 @@ impl Content {
             .tools(tools)
             .item(item.flush().words(words))
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 fn name(device: &Device) -> SharedString {

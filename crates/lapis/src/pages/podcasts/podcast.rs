@@ -20,12 +20,12 @@ use lapis_store::{CacheKey, CollectedState};
 use lapis_ui::format::{Calendar, count, thousands};
 use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Cell, Chip, ComponentMeta, ComponentUse,
-    CoverArt, DropdownMenu, FindField, IconButton, IconName, InputState, Menu, MenuItem, Message,
-    PageFrame, PageHeader, PageScroll, Select, SelectOption, Spinner, Tabs, TrackColumn, TrackRow,
-    TrackTable, component_meta, metrics, page_width, text_width,
+    DropdownMenu, FindField, IconButton, IconName, InputState, Menu, MenuItem, Message, PageFrame,
+    PageHeader, PageScroll, Select, SelectOption, Spinner, Tabs, TrackColumn, TrackRow, TrackTable,
+    component_meta, metrics, page_width, text_width,
 };
 
-use super::super::common::{come, comments, section, stale, trouble};
+use super::super::common::{come, comments, owner, section, stale, trouble};
 use super::parts;
 use crate::asked::or_kept;
 use crate::comments::Comments;
@@ -33,12 +33,11 @@ use crate::episodes;
 use crate::listened::Heard;
 use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
-use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{Pick, next_words};
 use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, SongList, Start};
 use crate::things::{self, Thing};
-use crate::{artwork, navigator, words};
+use crate::{artwork, words};
 
 static META: ComponentMeta = component_meta!("PodcastPage");
 
@@ -753,14 +752,7 @@ impl PodcastPage {
             header = header.fact(format!("{}更新", Calendar::now().on_day(at)));
         }
         if let Some(host) = podcast.host.as_ref().filter(|host| !host.name.is_empty()) {
-            let (id, picture) = (host.id, px(20.));
-            let picture = match artwork::cover(&host.avatar, id.0, picture, window, cx) {
-                CoverArt::Picture(picture) => Some(picture.into()),
-                _ => None,
-            };
-            header = header.owner(host.name.clone(), picture, move |_, _, cx| {
-                navigator::go(Route::Person(id), cx);
-            });
+            header = owner(header, host, window, cx);
         }
         for badge in badges(podcast) {
             header = header.badge(badge);
@@ -1217,9 +1209,7 @@ impl Render for PodcastPage {
         let page = match (self.podcast.value().cloned(), self.podcast.phase()) {
             (Some(podcast), _) => {
                 let summary = &podcast.summary;
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .filter(|_| summary.artwork != lapis_model::Artwork::None)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, 0, cx);
                 let frame = frame.tint(tint).child(self.header(&podcast, window, cx));
                 if summary.episode_count == 0 && self.episodes.is_empty() {
                     frame.child(no_episodes())

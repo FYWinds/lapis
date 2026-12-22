@@ -274,11 +274,8 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
         .into_iter()
         .enumerate()
         .map(|(index, picture)| {
-            let handle = window
-                .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(true);
+            let handle =
+                focus::focus_of(&gpui::ElementId::from((id, index)), window, cx).tab_stop(true);
             let chosen = picture.value == now;
             let theme = cx.theme();
             let ring = lapis_ui::focus_ring(&handle, theme.radius_md, window, cx);
@@ -393,11 +390,8 @@ pub fn dots<T: Copy + PartialEq + 'static>(
         .into_iter()
         .enumerate()
         .map(|(index, (value, name, color))| {
-            let handle = window
-                .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(true);
+            let handle =
+                focus::focus_of(&gpui::ElementId::from((id, index)), window, cx).tab_stop(true);
             let focused = lapis_ui::focus_ring(&handle, px(14.), window, cx);
             let theme = cx.theme();
             let dot = div()

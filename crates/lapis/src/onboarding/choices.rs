@@ -1,9 +1,8 @@
 //! What one chooses with: cards with a small drawing, and lines with a mark.
 
 use gpui::{
-    App, ClickEvent, Div, Effect, ElementId, FocusHandle, FontWeight, IntoElement, LinearMask,
-    Pixels, Stateful, Window, black, div, mask_stop, point, prelude::*, px, relative, rgb, white,
-    with_effect,
+    App, ClickEvent, Div, Effect, ElementId, FontWeight, IntoElement, LinearMask, Pixels, Stateful,
+    Window, black, div, mask_stop, point, prelude::*, px, relative, rgb, white, with_effect,
 };
 use gpui_base::spring;
 use lapis_store::settings::{Home, PageStyle, Theme};
@@ -12,12 +11,6 @@ use lapis_ui::{ActiveTheme, focus, focus_ring, motion};
 /// The pictures are 16 by 10.
 const SHAPE: f32 = 1.6;
 const RADIUS: f32 = 10.;
-
-fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
-    let id = ElementId::from((id.clone(), "focus"));
-    let handle = window.use_keyed_state(id, cx, |_, cx| cx.focus_handle());
-    handle.read(cx).clone().tab_stop(true)
-}
 
 /// A drawing with its name under it.
 pub struct Card {
@@ -41,7 +34,7 @@ pub fn picture(
         is_chosen,
     } = card;
     let id = ElementId::from(id);
-    let handle = focus_of(&id, window, cx);
+    let handle = focus::focus_of(&id, window, cx).tab_stop(true);
     // Around the frame of the chosen one, which is wider.
     let ring = focus_ring(&handle, px(RADIUS + 4.), window, cx);
     let theme = cx.theme();
@@ -110,7 +103,7 @@ pub fn line(
     cx: &mut App,
 ) -> Stateful<Div> {
     let id = id.into();
-    let handle = focus_of(&id, window, cx);
+    let handle = focus::focus_of(&id, window, cx).tab_stop(true);
     let filled = spring(
         (id.clone(), "mark"),
         if is_chosen { 1. } else { 0. },
