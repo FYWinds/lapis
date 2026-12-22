@@ -49,6 +49,8 @@ pub struct Entry {
 pub struct File {
     pub size: u64,
     pub format: SharedString,
+    /// Where that kind stands among others.
+    pub rank: u32,
 }
 
 impl Entry {
@@ -252,13 +254,9 @@ impl Question {
         if words.is_empty() {
             return true;
         }
-        let Some(song) = &self.songs[entry as usize] else {
-            return false;
-        };
-        let says = |text: &str| text.to_lowercase().contains(words);
-        says(&song.title)
-            || says(&song.album.name)
-            || song.artists.iter().any(|artist| says(&artist.name))
+        self.songs[entry as usize]
+            .as_ref()
+            .is_some_and(|song| says(song, words))
     }
 
     /// Rows that say nothing about what it goes by come last, and equal ones
@@ -301,9 +299,7 @@ impl Question {
                 sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.size));
             }
             TrackColumn::Format => {
-                sort_by_key(view, from_end, |it| {
-                    Some(given(it).file.as_ref()?.format.clone())
-                });
+                sort_by_key(view, from_end, |it| Some(given(it).file.as_ref()?.rank));
             }
             TrackColumn::Index
             | TrackColumn::Cover
@@ -336,6 +332,22 @@ impl Question {
             Some(_) => Vec::new(),
         }
     }
+}
+
+/// Whether a song has these words in it, which are in lower case.
+fn says(song: &Song, words: &str) -> bool {
+    let says = |text: &str| text.to_lowercase().contains(words);
+    says(&song.title)
+        || says(&song.album.name)
+        || song.artists.iter().any(|artist| says(&artist.name))
+}
+
+/// How many of a list would be found, for one that is not on screen. Its
+/// entries have their songs.
+pub fn count_found(entries: &[Entry], words: &str) -> usize {
+    let words = words.trim().to_lowercase();
+    let songs = entries.iter().filter_map(|entry| entry.song.as_ref());
+    songs.filter(|song| says(song, &words)).count()
 }
 
 fn sort_by_key<K: Ord>(view: &mut Vec<u32>, from_end: bool, key: impl Fn(u32) -> Option<K>) {

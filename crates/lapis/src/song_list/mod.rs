@@ -36,7 +36,7 @@ use lapis_ui::{
 use self::drag::Drag;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Group, Headed, Sorting};
+pub use self::order::{Entry, File, Group, Headed, Sorting, count_found};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -418,7 +418,9 @@ impl SongList {
         cx: &mut Context<Self>,
     ) {
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
-        let picked = self.picked.iter().filter_map(moved).collect();
+        let picked: HashSet<u32> = self.picked.iter().filter_map(moved).collect();
+        // What the boxes were for was done.
+        self.is_picking &= self.picked.is_empty() || !picked.is_empty();
         let anchor = self.anchor.as_ref().and_then(moved);
         let cursor = self.cursor.as_ref().and_then(moved);
         let first = self
