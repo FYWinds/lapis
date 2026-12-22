@@ -57,13 +57,11 @@ impl Silence {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    #[cfg(feature = "devtools")]
     pub fn is_unplugged(&self) -> bool {
         self.outputs().is_unplugged
     }
 
     /// Pulls the headphones out, or puts them back.
-    #[cfg(feature = "devtools")]
     pub fn set_unplugged(&self, is_unplugged: bool) {
         let changed = {
             let mut outputs = self.outputs();

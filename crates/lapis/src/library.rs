@@ -231,8 +231,8 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::fixtures::Scene;
     use crate::made_up;
+    use lapis_fixtures::Scene;
 
     #[gpui::test]
     fn a_heart_goes_back_when_the_service_refuses(cx: &mut TestAppContext) {

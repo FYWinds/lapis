@@ -11,7 +11,6 @@ mod devices;
 mod files;
 mod history;
 mod home;
-#[cfg(feature = "devtools")]
 mod past;
 mod people;
 mod pictures;
@@ -27,23 +26,13 @@ mod world;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
-#[cfg(feature = "devtools")]
 pub use connection::Signer;
-#[cfg(feature = "devtools")]
 pub use devices::Listing;
-#[cfg(feature = "devtools")]
 pub use files::Traffic;
-#[cfg(feature = "devtools")]
 pub use past::past;
-#[cfg(feature = "devtools")]
 pub use pictures::PictureLine;
-#[cfg(feature = "devtools")]
 pub use podcasts::{episode, some_episode};
-#[cfg(feature = "devtools")]
 pub use session::{Phone, ways_to_end};
-#[cfg(feature = "devtools")]
 pub use sound::Silence;
-#[cfg(feature = "devtools")]
 pub use trials::Way;
-#[cfg(feature = "devtools")]
 pub use verses::Verses;
