@@ -9,7 +9,8 @@ use super::parts::{self, button, value};
 use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
-use crate::services::{change_account, services};
+use crate::services::services;
+use crate::session;
 
 pub struct Content;
 
@@ -24,7 +25,7 @@ impl Content {
 /// Goes on as the other device. That ends the session, so whoever is signed in
 /// has a say first.
 fn switch_device(random: bool, cx: &mut App) {
-    let switch = move |cx: &mut App| change_account(Change::RandomDevice(random), cx);
+    let switch = move |cx: &mut App| session::change(Change::RandomDevice(random), cx);
     if services(cx).engine.account().is_none() {
         return switch(cx);
     }

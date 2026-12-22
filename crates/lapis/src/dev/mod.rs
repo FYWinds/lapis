@@ -183,8 +183,8 @@ fn offer_scenes(cx: &mut App) {
                 services::reload(cx);
                 navigator::restart(None, cx);
             }
-            Some(account) => services::change_account(Change::SignedIn(account), cx),
-            None => services::change_account(Change::Ended(Default::default()), cx),
+            Some(account) => crate::session::change(Change::SignedIn(account), cx),
+            None => crate::session::change(Change::Ended(Default::default()), cx),
         }
     };
     let choice = Choice::of(

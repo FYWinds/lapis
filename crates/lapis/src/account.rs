@@ -6,14 +6,13 @@ use gpui::{
     Window, div, px,
 };
 use lapis_model::{Account, Membership, UserRef};
-use lapis_store::settings::Theme;
 use lapis_ui::metrics::CAPSULE;
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Avatar, Badge, BadgeTone, CoverArt, DropdownMenu, GlassButton,
     IconName, Menu, MenuItem,
 };
 
-use crate::{artwork, login, navigator, route::Route, services::services, settings};
+use crate::{artwork, login, looks, navigator, route::Route, services::services, settings};
 
 /// What only somebody who is signed in can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,15 +162,5 @@ fn appearance_item(cx: &App) -> MenuItem {
         .icon(icon)
         .hint(name)
         .stays()
-        .on_select(move |_, cx| set_appearance(next, cx))
-}
-
-/// Changes the colours of the whole interface, from now on.
-fn set_appearance(mode: AppearanceMode, cx: &mut App) {
-    let theme = match mode {
-        AppearanceMode::System => Theme::System,
-        AppearanceMode::Dark => Theme::Dark,
-        AppearanceMode::Light => Theme::Light,
-    };
-    crate::settings::change(cx, |settings| settings.appearance.theme = theme);
+        .on_select(move |_, cx| looks::set_mode(next, cx))
 }

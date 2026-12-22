@@ -149,9 +149,9 @@ mod tests {
             let hits = hits(text, words);
             hits.into_iter().map(|hit| text[hit].to_owned()).collect()
         };
-        assert_eq!(found("去 ＭＯＮＯ 的 mono", "Mono"), ["ＭＯＮＯ", "mono"]);
+        assert_eq!(found("去 ＭＯＯＮ 的 moon", "Moon"), ["ＭＯＯＮ", "moon"]);
         assert_eq!(found("北岛电台，在北岛", "北岛"), ["北岛", "北岛"]);
-        assert_eq!(found("Big Yellow Taxi", "taxi big"), ["Big", "Taxi"]);
+        assert_eq!(found("Big Paper Boat", "boat big"), ["Big", "Boat"]);
         assert_eq!(found("aaa", "aa"), ["aa"]);
         assert!(found("别的", "北岛").is_empty());
         assert!(found("别的", "  ").is_empty());

@@ -332,7 +332,7 @@ mod tests {
     fn endpoint(port: u16) -> Endpoint {
         serde_json::from_value(serde_json::json!({
             "v": 1, "pid": 7, "port": port, "token": "00112233445566778899aabbccddeeff",
-            "label": "omp", "cwd": "X:\\work", "started": "2026-12-18T09:00:00Z"
+            "label": "agent", "cwd": "X:\\work", "started": "2026-12-18T09:00:00Z"
         }))
         .unwrap()
     }
@@ -362,11 +362,11 @@ mod tests {
     #[test]
     fn ping_carries_version_and_token_and_reads_the_state() {
         let (endpoint, server) =
-            serve_once("{\"ok\":true,\"label\":\"omp · lapis-ncm\",\"busy\":true}\n");
+            serve_once("{\"ok\":true,\"label\":\"agent · project\",\"busy\":true}\n");
         assert_eq!(
             endpoint.ping().unwrap(),
             Pong {
-                label: "omp · lapis-ncm".into(),
+                label: "agent · project".into(),
                 busy: true
             }
         );

@@ -74,7 +74,7 @@ impl MainWindow {
                         desktop::start(cx);
                         this.returning = cx.observe_window_activation(window, |_, window, cx| {
                             if window.is_window_active() {
-                                services::apply_motion(cx);
+                                crate::looks::apply_motion(cx);
                             }
                         });
                         State::Open(cx.new(|cx| Shell::new(this.route, window, cx)))
