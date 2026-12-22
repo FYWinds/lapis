@@ -33,7 +33,7 @@ impl RenderOnce for Tipped {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let (id, text, at) = (self.id.clone(), self.text, bounds.clone());
-        let (same, now) = (id.clone(), text.clone());
+        let (same, now, own) = (id.clone(), text.clone(), id.clone());
         let correct = canvas(
             move |at, window, cx| floating::correct_tip(&same, at, &now, window, cx),
             |_, (), _, _| {},
@@ -47,6 +47,6 @@ impl RenderOnce for Tipped {
             .relative()
             .child(self.child)
             .child(correct.absolute().inset_0());
-        floating::measured(anchor, bounds)
+        floating::measured_with_tip(anchor, bounds, Some(own))
     }
 }

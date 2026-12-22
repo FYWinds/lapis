@@ -112,6 +112,7 @@ impl Manner {
         }
         let tip = self.locked.clone().or(self.tooltip);
         let tip = tip.filter(|_| !self.held && !self.disabled);
+        let own_tip = tip.is_some().then(|| id.clone());
         let on_hover = self.on_hover;
         if tip.is_some() || on_hover.is_some() {
             let (id, at) = (id.clone(), anchor.clone());
@@ -140,7 +141,7 @@ impl Manner {
                 }
             });
         }
-        floating::measured(button, anchor.cell())
+        floating::measured_with_tip(button, anchor.cell(), own_tip)
     }
 }
 
