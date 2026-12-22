@@ -5,6 +5,7 @@
 
 mod backend;
 mod catalogue;
+mod home;
 mod pictures;
 mod playlists;
 mod session;

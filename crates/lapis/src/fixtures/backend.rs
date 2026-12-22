@@ -25,6 +25,7 @@ use lapis_model::{
 
 use super::{
     catalogue::{self, Size},
+    home,
     playlists::{self, Shelf},
     session::{Ends, Look, Phone},
     sound,
@@ -69,12 +70,16 @@ pub enum Scene {
     ChangedElsewhere,
     /// Of what a playlist says about itself only the words are taken.
     HalfSaved,
+    /// Some sections of the home page fail.
+    HalfHome,
+    /// And some the service does not have.
+    ThinHome,
 }
 
 impl Scene {
     /// Identifier and name of each, for the development panel.
     #[cfg(feature = "devtools")]
-    pub const ALL: [(Self, &str, &str); 17] = [
+    pub const ALL: [(Self, &str, &str); 19] = [
         (Self::Usual, "usual", "平常"),
         (Self::Long, "long", "一万首"),
         (Self::Loading, "loading", "加载中"),
@@ -96,6 +101,8 @@ impl Scene {
             "歌单在别处改过",
         ),
         (Self::HalfSaved, "half-saved", "编辑只存上一部分"),
+        (Self::HalfHome, "half-home", "首页一部分取不到"),
+        (Self::ThinHome, "thin-home", "首页少给了几样"),
     ];
 
     fn size(self) -> Size {
@@ -125,7 +132,9 @@ impl Scene {
             | Self::NoPicks
             | Self::HalfSongs
             | Self::ChangedElsewhere
-            | Self::HalfSaved => None,
+            | Self::HalfSaved
+            | Self::HalfHome
+            | Self::ThinHome => None,
         }
     }
 }
@@ -289,6 +298,25 @@ impl FakeBackend {
             None => change(&mut state.shelf, scene.size(), now()),
         };
         after(400, move || answer.map_err(failed))
+    }
+
+    /// What a page about suggestions asks for. Nobody has to be signed in for
+    /// some of it.
+    fn suggest<T: Send + 'static>(
+        &self,
+        is_public: bool,
+        answer: impl FnOnce(Scene) -> Result<T> + Send + 'static,
+    ) -> Answer<T> {
+        let scene = self.scene();
+        let failure = match scene.failure() {
+            Some(ErrorKind::SignedOut) if is_public => None,
+            failure => failure,
+        };
+        match (scene, failure) {
+            (Scene::Loading, _) => Box::pin(future::pending()),
+            (_, Some(kind)) => after(350, move || Err(failed(kind))),
+            _ => after(350, move || answer(scene)),
+        }
     }
 
     /// The answer to a change that worked or did not.
@@ -532,6 +560,7 @@ impl Catalog for FakeBackend {
             return Box::pin(future::pending());
         }
         let playlist = self.state().shelf.get(id, scene.size(), now());
+        let playlist = playlist.or_else(|| home::playlist(id, now()));
         let playlist = playlist.map(|playlist| self.with_hearts(playlist));
         // Those of others can be seen by anybody.
         let is_public = playlist
@@ -587,40 +616,58 @@ impl Catalog for FakeBackend {
 
 impl Discovery for FakeBackend {
     fn daily_songs(&self) -> Answer<Vec<DailySong>> {
-        nothing_yet()
+        self.suggest(false, |scene| match scene {
+            Scene::Empty => Ok(Vec::new()),
+            _ => Ok(home::daily()),
+        })
     }
 
-    fn home_section(&self, _: HomeKind) -> Answer<Option<HomeSection>> {
-        nothing_yet()
+    fn home_section(&self, kind: HomeKind) -> Answer<Option<HomeSection>> {
+        self.suggest(true, move |scene| match (scene, kind) {
+            (Scene::Empty, _)
+            | (Scene::ThinHome, HomeKind::NewReleases | HomeKind::StyleSongs)
+            | (Scene::SignedOut, HomeKind::Today | HomeKind::SimilarSongs) => Ok(None),
+            (Scene::HalfHome, HomeKind::Playlists | HomeKind::SimilarSongs) => {
+                Err(failed(ErrorKind::Server))
+            }
+            _ => Ok(Some(home::section(kind))),
+        })
     }
 
     fn charts(&self) -> Answer<Vec<ChartGroup>> {
-        nothing_yet()
+        self.suggest(true, |scene| match scene {
+            Scene::Empty => Ok(Vec::new()),
+            Scene::HalfHome => Err(failed(ErrorKind::Server)),
+            _ => Ok(home::charts()),
+        })
     }
 
-    fn similar_songs(&self, _: SongId) -> Answer<Vec<Song>> {
-        nothing_yet()
+    fn similar_songs(&self, song: SongId) -> Answer<Vec<Song>> {
+        self.suggest(true, move |_| Ok(home::similar_songs(song)))
     }
 
-    fn similar_artists(&self, _: ArtistId) -> Answer<Vec<ArtistSummary>> {
-        nothing_yet()
+    fn similar_artists(&self, artist: ArtistId) -> Answer<Vec<ArtistSummary>> {
+        self.suggest(true, move |_| Ok(home::similar_artists(artist)))
     }
 
     fn daily_dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        nothing_yet()
+        self.suggest(false, |_| Ok(catalogue::reasons()))
     }
 
     fn dislike_daily(
         &self,
-        _: SongId,
+        song: SongId,
         _: Option<Arc<str>>,
         _: DislikeReason,
     ) -> Answer<Option<DailySong>> {
-        nothing_yet()
+        self.suggest(false, move |scene| match scene {
+            Scene::NoPicks => Ok(None),
+            _ => Ok(home::instead_of(song)),
+        })
     }
 
-    fn tagged_playlists(&self, _: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
-        nothing_yet()
+    fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
+        self.suggest(true, move |_| Ok(home::tagged(&tag)))
     }
 }
 
@@ -767,7 +814,7 @@ impl Playback for FakeBackend {
     }
 
     fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
-        nothing_yet()
+        self.change()
     }
 }
 
