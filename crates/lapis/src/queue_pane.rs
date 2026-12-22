@@ -455,7 +455,10 @@ impl QueuePane {
             })
             .collect();
         let known = services(cx).songs.clone();
-        known.update(cx, |known, cx| known.want_in_queue(songs.into_iter(), cx));
+        let list = cx.entity_id();
+        known.update(cx, |known, cx| {
+            known.want_on_screen(list, songs.into_iter(), cx)
+        });
         let episodes: Vec<EpisodeId> = tracks
             .iter()
             .filter_map(|track| match track {

@@ -290,10 +290,8 @@ pub struct Lines {
     /// The edges under the pointer.
     pointed: Edges,
     waking: Task<()>,
-    /// The song after this one, which is announced at the end, and the way to
-    /// its title.
+    /// The song after this one, which is announced at the end.
     next: Option<SongId>,
-    asking: Task<()>,
     _watching: [Subscription; 5],
 }
 
@@ -343,7 +341,6 @@ impl Lines {
             pointed: Edges::default(),
             waking: Task::ready(()),
             next: None,
-            asking: Task::ready(()),
         }
     }
 
@@ -358,9 +355,8 @@ impl Lines {
         if self.next.replace(next) == Some(next) || songs.read(cx).song(next).is_some() {
             return;
         }
-        let song = songs.update(cx, |songs, cx| songs.load(next, cx));
         // Everybody hears of it from the songs.
-        self.asking = cx.background_spawn(async move { drop(song.await) });
+        songs.update(cx, |songs, cx| songs.want(std::iter::once(next), cx));
     }
 
     /// Of the song, in seconds; zero if nobody knows it.

@@ -364,7 +364,7 @@ impl Sizes {
 impl Today {
     /// The songs on the pile: what plays from it and what comes after, or its
     /// first ones.
-    fn coming(choice: &Choice, playing: Option<bool>, cx: &App) -> Vec<Arc<Song>> {
+    fn coming(choice: &Choice, playing: Option<bool>, cx: &mut App) -> Vec<Arc<Song>> {
         let first = || choice.songs.iter().take(PILE).cloned().collect();
         if playing.is_none() {
             return first();
@@ -374,11 +374,18 @@ impl Today {
         let current = playback.track().into_iter();
         let queue = &playback.snapshot().queue;
         let tracks = current.chain(queue.upcoming().map(|entry| entry.track));
-        let songs = tracks.filter_map(|track| match track {
-            Track::Song(id) => store.song(id).cloned(),
+        let ids = tracks.filter_map(|track| match track {
+            Track::Song(id) => Some(id),
             _ => None,
         });
-        let mut songs: Vec<Arc<Song>> = songs.take(PILE).collect();
+        let ids: Vec<SongId> = ids.take(PILE).collect();
+        let songs = ids.iter().filter_map(|id| store.song(*id).cloned());
+        let mut songs: Vec<Arc<Song>> = songs.collect();
+        // After a start of the program only their numbers are known.
+        if songs.len() < ids.len() {
+            let store = services.songs.clone();
+            store.update(cx, |store, cx| store.want(ids.into_iter(), cx));
+        }
         // The same one again is no other cover.
         let mut seen = Vec::new();
         songs.retain(|song| {
