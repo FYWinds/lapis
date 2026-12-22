@@ -21,6 +21,8 @@ pub struct DevState {
     pub appearance: Option<String>,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
+    /// What was chosen of what the app offers.
+    pub choices: BTreeMap<String, String>,
 }
 
 impl DevState {
@@ -62,6 +64,7 @@ mod tests {
             scheme: Some("azure".into()),
             appearance: Some("light".into()),
             flags: BTreeMap::from([("component-outlines".into(), true)]),
+            choices: BTreeMap::from([("scene".into(), "empty".into())]),
         };
         state.save(&path).unwrap();
         let loaded = DevState::load(&path);

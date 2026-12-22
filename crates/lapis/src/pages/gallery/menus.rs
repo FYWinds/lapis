@@ -1,20 +1,18 @@
 //! Gallery cards for menus, the context menu, the dropdown menu and the popover.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
 
 use gpui::{
-    App, Context, Entity, FontWeight, IntoElement, Render, SharedString, UniformListScrollHandle,
-    WeakEntity, Window, div, prelude::*, px, uniform_list,
+    App, Context, Entity, FontWeight, IntoElement, Render, SharedString, WeakEntity, Window, div,
+    prelude::*, px,
 };
-use gpui_base::Scrollbar;
 use lapis_ui::{
-    ActiveTheme, Button, ContextMenu, DropdownMenu, Icon, IconButton, IconName, Menu, MenuItem,
-    MenuPanel, PanelAlign, Popover, PopoverHandle, Slider, SliderState, TrackRow,
+    ActiveTheme, Button, DropdownMenu, FloatRegion, Glass, Icon, IconButton, IconName, Menu,
+    MenuItem, MenuPanel, Popover, PopoverHandle, SliderState, TrackRow, VolumeButton,
 };
 
-/// Rows of the virtual list in the context menu card.
-const TRACKS: usize = 40;
+/// Rows in the context menu card.
+const TRACKS: usize = 5;
 const PLACES: [&str; 8] = [
     "午夜",
     "晚风",
@@ -78,7 +76,8 @@ pub struct MenusDemo {
     descending: bool,
     quality: usize,
     volume: Entity<SliderState>,
-    tracks: UniformListScrollHandle,
+    muted: bool,
+    region: FloatRegion,
 }
 
 impl MenusDemo {
@@ -97,7 +96,8 @@ impl MenusDemo {
             descending: false,
             quality: 2,
             volume,
-            tracks: UniformListScrollHandle::new(),
+            muted: false,
+            region: FloatRegion::new(),
         }
     }
 
@@ -374,47 +374,29 @@ impl Render for MenusDemo {
         )
         .child(Self::note_line(&self.menu_note, cx));
 
-        let rows = uniform_list(
-            "menu-demo-tracks",
-            TRACKS,
-            cx.processor(|this, range: Range<usize>, _, cx| {
-                let demo = cx.entity().downgrade();
-                range
-                    .map(|index| {
-                        let target = ("menu-demo-track", index);
-                        let row = TrackRow::new(("menu-demo-row", index), index)
-                            .title(title(index))
-                            .artists(ARTISTS[index % ARTISTS.len()])
-                            .album(ALBUMS[index % ALBUMS.len()])
-                            .duration(duration(index))
-                            .selected(
-                                this.selected == Some(index) || ContextMenu::is_open(target, cx),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.selected = Some(index);
-                                cx.notify();
-                            }));
-                        let demo = demo.clone();
-                        ContextMenu::new(target, row, move |_, cx| {
-                            Self::track_menu(&demo, index, cx)
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.tracks)
-        .h(TrackRow::height(cx) * 5.);
+        let rows: Vec<_> = (0..TRACKS)
+            .map(|index| {
+                let demo = this.clone();
+                TrackRow::new(("menu-demo-row", index), index)
+                    .cover(index as u64)
+                    .title(title(index))
+                    .artists(ARTISTS[index % ARTISTS.len()])
+                    .album(ALBUMS[index % ALBUMS.len()])
+                    .duration(duration(index))
+                    .selected(self.selected == Some(index))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected = Some(index);
+                        cx.notify();
+                    }))
+                    .menu(move |_, cx| Self::track_menu(&demo, index, cx))
+            })
+            .collect();
         let context = super::card(
             "ContextMenu",
-            "右键点一行，在指针处打开；再右键另一行会移过去。列表是虚拟列表，行会被回收",
+            "右键点一行，在指针处打开；行右边的“更多”打开同一个菜单",
             cx,
         )
-        .child(
-            div()
-                .relative()
-                .child(rows)
-                .child(Scrollbar::vertical(&self.tracks)),
-        )
+        .child(div().flex().flex_col().children(rows))
         .child(Self::note_line(&self.context_note, cx));
 
         let sort = DropdownMenu::new(
@@ -433,59 +415,41 @@ impl Render for MenusDemo {
                 let this = this.clone();
                 move |_, _| Self::more_menu(&this)
             },
-        )
-        .align(PanelAlign::End);
-        let dropdown = super::card(
-            "DropdownMenu",
-            "按钮下方打开，再点一次关闭；左边对齐起始边，右边对齐末尾边",
-            cx,
-        )
-        .child(
-            super::row()
-                .child(sort)
-                .child(Self::note_line(&self.dropdown_note, cx))
-                .child(div().flex_1())
-                .child(more),
         );
+        let dropdown = super::card("DropdownMenu", "从按钮长出来，居中对着它；再点一次关闭", cx)
+            .child(
+                super::row()
+                    .child(sort)
+                    .child(Self::note_line(&self.dropdown_note, cx))
+                    .child(div().flex_1())
+                    .child(more),
+            );
 
         let level = self.volume.read(cx).value().end();
-        let volume_icon = match level {
-            level if level <= 0. => IconName::VolumeX,
-            level if level < 50. => IconName::Volume1,
-            _ => IconName::Volume2,
-        };
-        let volume = Popover::new(
+        let (asked, changed) = (this.clone(), this.clone());
+        let volume = VolumeButton::new(
             "volume-popover",
-            IconButton::new("volume-trigger", volume_icon).tooltip("音量"),
-            {
-                let slider = self.volume.clone();
-                move |_: &PopoverHandle, _, cx| {
-                    let theme = cx.theme();
-                    div()
-                        .w(px(220.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            Icon::new(volume_icon)
-                                .size(px(16.))
-                                .color(theme.text_secondary),
-                        )
-                        .child(div().flex_1().child(Slider::new(&slider)))
-                        .child(
-                            div()
-                                .w(px(26.))
-                                .flex()
-                                .justify_end()
-                                .text_size(theme.text_small)
-                                .text_color(theme.text_secondary)
-                                .child(format!("{level:.0}")),
-                        )
-                }
+            &self.volume,
+            &self.region,
+            self.muted,
+            move |cx| asked.upgrade().is_some_and(|demo| demo.read(cx).muted),
+            move |muted, _, cx| {
+                let _ = changed.update(cx, |demo, cx| {
+                    demo.muted = muted;
+                    cx.notify();
+                });
             },
-        )
-        .align(PanelAlign::Center)
-        .above();
+        );
+        // A bar the volume opens above of.
+        let volume = div()
+            .relative()
+            .h(px(48.))
+            .px(px(8.))
+            .flex()
+            .items_center()
+            .child(Glass::large(px(16.)).pane(cx))
+            .child(self.region.measure())
+            .child(div().relative().child(volume));
 
         let chosen = self.quality;
         let quality = Popover::new(
@@ -498,6 +462,7 @@ impl Render for MenusDemo {
                     let hover = theme.hover;
                     div()
                         .w(px(260.))
+                        .p(px(8.))
                         .flex()
                         .flex_col()
                         .gap(px(2.))
@@ -511,7 +476,7 @@ impl Render for MenusDemo {
                                 .child("在线播放音质"),
                         )
                         .children(QUALITIES.iter().enumerate().map(|(index, (name, detail))| {
-                            let (handle, this) = (handle.clone(), this.clone());
+                            let (handle, this) = (*handle, this.clone());
                             div()
                                 .id(index)
                                 .h(px(44.))

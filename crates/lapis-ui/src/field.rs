@@ -9,7 +9,10 @@ use gpui_base::input::InputState;
 use gpui_base::slider::SliderState;
 use gpui_base::{Input, InputBase, SliderIndicator, SliderThumb, SliderTrack};
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, component_meta,
+    metrics::CAPSULE,
+};
 
 static SEARCH: ComponentMeta = component_meta!("SearchField");
 static SLIDER: ComponentMeta = component_meta!("Slider");
@@ -21,6 +24,7 @@ pub struct SearchField {
     id: ElementId,
     state: Entity<InputState>,
     hint: Option<SharedString>,
+    glass: bool,
     usage: ComponentUse,
 }
 
@@ -31,6 +35,7 @@ impl SearchField {
             id: id.into(),
             state: state.clone(),
             hint: None,
+            glass: false,
             usage: ComponentUse::new(&SEARCH),
         }
     }
@@ -38,6 +43,14 @@ impl SearchField {
     /// A short note at the trailing edge, such as the shortcut that focuses the field.
     pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+}
+
+impl SearchField {
+    /// A capsule of the top bar rather than a field in a page.
+    pub fn glass(mut self) -> Self {
+        self.glass = true;
         self
     }
 }
@@ -53,10 +66,11 @@ impl RenderOnce for SearchField {
             .flex()
             .items_center()
             .gap(px(8.))
-            .h(px(32.))
+            .relative()
+            .h(px(if self.glass { CAPSULE } else { 32. }))
             .px(px(12.))
             .rounded_full()
-            .bg(theme.hover)
+            .when(!self.glass, |field| field.bg(theme.hover))
             .border_1()
             .border_color(transparent_black())
             .text_size(theme.text_body)
@@ -66,6 +80,9 @@ impl RenderOnce for SearchField {
                 state.update(cx, |state, cx| state.focus(window, cx));
                 // Keeps a focusable ancestor from taking the focus back.
                 window.prevent_default();
+            })
+            .when(self.glass, |field| {
+                field.child(Glass::small(px(CAPSULE / 2.)).pane(cx))
             })
             .child(
                 Icon::new(IconName::Search)

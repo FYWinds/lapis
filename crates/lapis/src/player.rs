@@ -1,129 +1,260 @@
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{Context, Task};
-use lapis_ui::Repeat;
+use gpui::{Context, EventEmitter, Task};
+use lapis_model::{
+    Block, Error, ErrorKind, PlayMode, PlayState, Playability, PlaylistId, Quality, Song, SongId,
+};
+use lapis_ui::{Toast, ToastTone, toast};
 
-use crate::fixtures::{self, Track};
+use crate::services::services;
 
-/// Stands in for the player until there is one. It keeps what the player bar
-/// shows and counts seconds; it makes no sound.
-pub struct FakePlayer {
-    pub playlist: usize,
-    pub track: usize,
-    pub playing: bool,
-    pub liked: bool,
-    pub shuffle: bool,
-    pub repeat: Repeat,
-    pub elapsed: u32,
-    /// A track asked to play next, ahead of the playlist's order.
-    next: Option<(usize, usize)>,
-    ticker: Option<Task<()>>,
+/// The ones a player without recommendations can offer.
+pub const MODES: [PlayMode; 4] = [
+    PlayMode::Sequence,
+    PlayMode::LoopAll,
+    PlayMode::LoopOne,
+    PlayMode::Shuffle,
+];
+pub const QUALITIES: [Quality; 5] = [
+    Quality::Standard,
+    Quality::Higher,
+    Quality::ExHigh,
+    Quality::Lossless,
+    Quality::HiRes,
+];
+/// So many songs in a row that cannot be played end the search for one.
+const PATIENCE: usize = 30;
+
+/// Another song, or it plays instead of being paused. What rests on it need
+/// not follow every second that passes.
+pub struct Turned;
+
+/// Stands in for the player until there is one. It keeps a queue and what the
+/// interface shows, and counts seconds; it makes no sound.
+pub struct Player {
+    /// In the order it plays.
+    queue: Vec<SongId>,
+    at: usize,
+    /// The queue before it was shuffled.
+    ordered: Option<Vec<SongId>>,
+    /// The playlist it was started from.
+    source: Option<PlaylistId>,
+    song: Option<Arc<Song>>,
+    state: PlayState,
+    mode: PlayMode,
+    quality: Quality,
+    position: Duration,
+    loading: Task<()>,
+    ticking: Task<()>,
 }
 
-impl FakePlayer {
+impl EventEmitter<Turned> for Player {}
+
+/// Why a song does not play, for the user.
+pub fn blocked(why: Block) -> &'static str {
+    match why {
+        Block::NoCopyright => "没有版权，暂时不能播放",
+        Block::Region => "所在的地区不能播放",
+        Block::Payment => "要购买后才能播放",
+        Block::DownloadOnly => "买了之后要下载才能播放",
+        Block::Unsupported | Block::Unknown => "暂时不能播放",
+    }
+}
+
+/// Some order, by the clock.
+fn shuffle(songs: &mut [SongId]) {
+    let mut seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |since| since.as_nanos() as u64 | 1);
+    for last in (1..songs.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        songs.swap(last, (seed % (last as u64 + 1)) as usize);
+    }
+}
+
+impl Player {
     pub fn new() -> Self {
         Self {
-            playlist: 0,
-            track: 3,
-            playing: false,
-            liked: true,
-            shuffle: false,
-            repeat: Repeat::Off,
-            elapsed: 47,
-            next: None,
-            ticker: None,
+            queue: Vec::new(),
+            at: 0,
+            ordered: None,
+            source: None,
+            song: None,
+            state: PlayState::Empty,
+            mode: PlayMode::default(),
+            quality: Quality::Lossless,
+            position: Duration::ZERO,
+            loading: Task::ready(()),
+            ticking: Task::ready(()),
         }
     }
 
-    pub fn current(&self) -> &'static Track {
-        &fixtures::playlists()[self.playlist].tracks[self.track]
+    /// Stops and forgets the queue. How it plays stays as it was set.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.queue.clear();
+        (self.at, self.position) = (0, Duration::ZERO);
+        (self.ordered, self.source, self.song) = (None, None, None);
+        self.loading = Task::ready(());
+        self.set_state(PlayState::Empty, cx);
     }
 
-    /// Position in the current track, from 0 to 1.
-    pub fn progress(&self) -> f32 {
-        self.elapsed as f32 / self.current().seconds as f32
+    pub fn song(&self) -> Option<&Arc<Song>> {
+        self.song.as_ref()
     }
 
-    pub fn play(&mut self, playlist: usize, track: usize, cx: &mut Context<Self>) {
-        (self.playlist, self.track, self.elapsed) = (playlist, track, 0);
-        self.set_playing(true, cx);
+    pub fn current(&self) -> Option<SongId> {
+        self.queue.get(self.at).copied()
+    }
+
+    /// The playlist it was started from.
+    pub fn source(&self) -> Option<PlaylistId> {
+        self.source
+    }
+
+    /// Whether it is on its way through a song, or about to be.
+    pub fn is_playing(&self) -> bool {
+        matches!(self.state, PlayState::Playing | PlayState::Loading)
+    }
+
+    pub fn mode(&self) -> PlayMode {
+        self.mode
+    }
+
+    pub fn quality(&self) -> Quality {
+        self.quality
+    }
+
+    pub fn position(&self) -> Duration {
+        self.position
+    }
+
+    /// What plays after the current song.
+    pub fn upcoming(&self) -> &[SongId] {
+        self.queue.get(self.at + 1..).unwrap_or_default()
+    }
+
+    /// Plays a list from one of its songs on.
+    pub fn play(
+        &mut self,
+        songs: Vec<SongId>,
+        at: usize,
+        source: PlaylistId,
+        cx: &mut Context<Self>,
+    ) {
+        if songs.is_empty() {
+            return;
+        }
+        (self.queue, self.at) = (songs, at);
+        (self.ordered, self.source) = (None, Some(source));
+        if self.mode == PlayMode::Shuffle {
+            self.shuffle();
+        }
+        self.begin(true, cx);
+    }
+
+    /// Plays a list in some order.
+    pub fn play_shuffled(
+        &mut self,
+        mut songs: Vec<SongId>,
+        source: PlaylistId,
+        cx: &mut Context<Self>,
+    ) {
+        self.mode = PlayMode::Shuffle;
+        let ordered = songs.clone();
+        shuffle(&mut songs);
+        self.play(songs, 0, source, cx);
+        self.ordered = Some(ordered);
+    }
+
+    /// Goes on with one of the next songs, leaving out those before it.
+    pub fn skip_to(&mut self, song: SongId, cx: &mut Context<Self>) {
+        if let Some(ahead) = self.upcoming().iter().position(|&next| next == song) {
+            self.at += 1 + ahead;
+            self.begin(true, cx);
+        }
+    }
+
+    pub fn play_next(&mut self, song: SongId, cx: &mut Context<Self>) {
+        if self.current() == Some(song) {
+            return;
+        }
+        if let Some(before) = self.queue.iter().position(|&queued| queued == song) {
+            self.queue.remove(before);
+            self.at -= usize::from(before < self.at);
+        }
+        let next = (self.at + 1).min(self.queue.len());
+        self.queue.insert(next, song);
+        if self.queue.len() == 1 {
+            self.begin(true, cx);
+        }
+        cx.notify();
     }
 
     pub fn toggle(&mut self, cx: &mut Context<Self>) {
-        self.set_playing(!self.playing, cx);
-    }
-
-    pub fn toggle_like(&mut self, cx: &mut Context<Self>) {
-        self.liked = !self.liked;
-        cx.notify();
-    }
-
-    pub fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
-        self.shuffle = !self.shuffle;
-        cx.notify();
-    }
-
-    pub fn cycle_repeat(&mut self, cx: &mut Context<Self>) {
-        self.repeat = self.repeat.next();
-        cx.notify();
-    }
-
-    /// Jumps to a position in the current track, from 0 to 1.
-    pub fn seek(&mut self, position: f32, cx: &mut Context<Self>) {
-        let seconds = self.current().seconds;
-        self.elapsed = ((position.clamp(0., 1.) * seconds as f32) as u32).min(seconds - 1);
-        cx.notify();
-    }
-
-    /// Makes a track the one that plays after the current one.
-    pub fn queue_next(&mut self, playlist: usize, track: usize, cx: &mut Context<Self>) {
-        self.next = Some((playlist, track));
-        cx.notify();
-    }
-
-    /// The tracks that play after the current one, as `(playlist, track)`.
-    pub fn upcoming(&self, count: usize) -> Vec<(usize, usize)> {
-        let (mut playlist, mut track) = (self.playlist, self.track);
-        let mut upcoming = Vec::with_capacity(count);
-        if let Some(next) = self.next {
-            upcoming.push(next);
-            (playlist, track) = next;
+        match self.state {
+            PlayState::Playing | PlayState::Loading => self.set_state(PlayState::Paused, cx),
+            PlayState::Paused if self.song.is_some() => self.set_state(PlayState::Playing, cx),
+            PlayState::Paused | PlayState::Failed(_) => self.begin(true, cx),
+            PlayState::Empty => {}
         }
-        while upcoming.len() < count {
-            track = (track + 1) % fixtures::playlists()[playlist].tracks.len();
-            upcoming.push((playlist, track));
-        }
-        upcoming
     }
 
-    /// Turns shuffle on and starts the playlist at a track picked by the clock.
-    pub fn play_shuffled(&mut self, playlist: usize, cx: &mut Context<Self>) {
-        let count = fixtures::playlists()[playlist].tracks.len();
-        let pick = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.subsec_nanos() as usize);
-        self.shuffle = true;
-        self.play(playlist, pick % count, cx);
-    }
-
-    /// Moves to the next (`1`) or previous (`-1`) track, wrapping around. A
-    /// track queued to play next comes first.
+    /// To the next song (`1`) or the one before (`-1`).
     pub fn skip(&mut self, by: isize, cx: &mut Context<Self>) {
-        match self.next.take().filter(|_| by > 0) {
-            Some((playlist, track)) => (self.playlist, self.track) = (playlist, track),
-            None => {
-                let count = fixtures::playlists()[self.playlist].tracks.len() as isize;
-                self.track = (self.track as isize + by).rem_euclid(count) as usize;
+        if !self.queue.is_empty() {
+            let count = self.queue.len() as isize;
+            self.at = (self.at as isize + by).rem_euclid(count) as usize;
+            self.begin(by > 0, cx);
+        }
+    }
+
+    /// Jumps to a place in the song, from 0 to 1.
+    pub fn seek(&mut self, to: f32, cx: &mut Context<Self>) {
+        if let Some(song) = &self.song {
+            self.position = song.duration.mul_f32(to.clamp(0., 1.));
+            cx.notify();
+        }
+    }
+
+    pub fn set_quality(&mut self, quality: Quality, cx: &mut Context<Self>) {
+        self.quality = quality;
+        cx.notify();
+    }
+
+    pub fn set_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
+        self.mode = mode;
+        if mode == PlayMode::Shuffle {
+            if self.ordered.is_none() {
+                self.shuffle();
+            }
+        } else if let Some(ordered) = self.ordered.take() {
+            let current = self.current();
+            // One played next meanwhile is in neither place: it stays here.
+            let at = ordered.iter().position(|&song| Some(song) == current);
+            if let Some(at) = at {
+                (self.queue, self.at) = (ordered, at);
             }
         }
-        self.elapsed = 0;
         cx.notify();
     }
 
-    fn set_playing(&mut self, playing: bool, cx: &mut Context<Self>) {
-        self.playing = playing;
-        // Dropping the task stops the clock.
-        self.ticker = playing.then(|| {
+    /// The current song first, then all others in some order.
+    fn shuffle(&mut self) {
+        if self.queue.is_empty() {
+            return;
+        }
+        self.ordered = Some(self.queue.clone());
+        self.queue.swap(0, self.at);
+        self.at = 0;
+        shuffle(&mut self.queue[1..]);
+    }
+
+    fn set_state(&mut self, state: PlayState, cx: &mut Context<Self>) {
+        self.state = state;
+        self.ticking = if self.state == PlayState::Playing {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
@@ -132,16 +263,64 @@ impl FakePlayer {
                     }
                 }
             })
-        });
+        } else {
+            Task::ready(())
+        };
+        cx.emit(Turned);
         cx.notify();
     }
 
+    /// Starts the current song, or one beyond it that can be played.
+    fn begin(&mut self, forward: bool, cx: &mut Context<Self>) {
+        self.position = Duration::ZERO;
+        self.set_state(PlayState::Loading, cx);
+        let songs = services(cx).songs.clone();
+        self.loading = cx.spawn(async move |this, cx| {
+            for _ in 0..PATIENCE {
+                let Ok(Some(id)) = this.read_with(cx, |this, _| this.current()) else {
+                    return;
+                };
+                let song = songs.update(cx, |songs, cx| songs.load(id, cx)).await;
+                let playable = song
+                    .as_ref()
+                    .is_some_and(|song| song.access.play == Playability::Playable);
+                let done = this.update(cx, |this, cx| {
+                    if playable {
+                        this.song = song;
+                        this.set_state(PlayState::Playing, cx);
+                    } else {
+                        let count = this.queue.len();
+                        let step = if forward { 1 } else { count - 1 };
+                        this.at = (this.at + step) % count;
+                    }
+                    playable
+                });
+                if done.unwrap_or(true) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                let error = Error::new(ErrorKind::NotFound, "no song of the queue plays");
+                this.set_state(PlayState::Failed(error), cx);
+                toast(cx, Toast::new("没有找到能播放的歌").tone(ToastTone::Error));
+            });
+        });
+    }
+
     fn tick(&mut self, cx: &mut Context<Self>) {
-        self.elapsed += 1;
-        if self.elapsed >= self.current().seconds {
-            match self.repeat {
-                Repeat::One => self.elapsed = 0,
-                Repeat::Off | Repeat::All => self.skip(1, cx),
+        let Some(song) = &self.song else {
+            return;
+        };
+        self.position += Duration::from_secs(1);
+        if self.position >= song.duration {
+            let last = self.at + 1 == self.queue.len();
+            match self.mode {
+                PlayMode::LoopOne => self.position = Duration::ZERO,
+                PlayMode::Sequence if last => {
+                    self.position = Duration::ZERO;
+                    self.set_state(PlayState::Paused, cx);
+                }
+                _ => self.skip(1, cx),
             }
         }
         cx.notify();

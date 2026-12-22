@@ -13,4 +13,6 @@ devtools = []
 [dependencies]
 gpui.workspace = true
 gpui-base.workspace = true
+jiff.workspace = true
+kurbo.workspace = true
 lapis-experiments.workspace = true

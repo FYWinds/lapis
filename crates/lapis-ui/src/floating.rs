@@ -1,0 +1,1215 @@
+//! What opens over everything else: menus, panels attached to a button, and
+//! tooltips.
+//!
+//! One menu or panel is open at a time in the whole application. It is kept
+//! in a global rather than in the element that opened it, so it stays open
+//! while its row is rebuilt or scrolled out of a virtual list, and so it can
+//! still be drawn while it leaves. [`FloatLayer`] draws it.
+//!
+//! Everything grows out of what opened it: centred over it, moved inwards only
+//! where the window ends, scaled from the point of its edge that faces it.
+
+use std::cell::Cell;
+use std::panic::Location;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, DispatchPhase, Effect, Element, ElementId, EntityId,
+    FocusHandle, Global, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement,
+    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, Position, RenderOnce,
+    ScrollEvent, SharedString, Size, Style, Task, Window, WindowId, anchored, canvas, deferred,
+    div, point, prelude::*, px,
+};
+use gpui_base::{DeferredPopover, Easing, FocusTrapElement as _, GlobalState, POPUP_PRIORITY};
+
+use crate::menu::{Menu, MenuState, Outcome, menu_panel};
+use crate::{ActiveTheme, Glass, motion};
+
+/// Distance everything keeps from the edges of the window.
+pub(crate) const WINDOW_MARGIN: f32 = 8.;
+/// Between a panel and what it stands clear of.
+const GAP: f32 = 8.;
+/// Above dialogs and the popups of gpui-base.
+const PRIORITY: usize = POPUP_PRIORITY + 1;
+/// How small a panel is when it starts to grow.
+const SEED: f32 = 0.55;
+const GROW: Duration = Duration::from_millis(300);
+const FADE: Duration = Duration::from_millis(180);
+const LEAVE: Duration = Duration::from_millis(200);
+/// The pointer rests this long on a control before its tooltip shows.
+const TIP_DELAY: Duration = Duration::from_millis(520);
+/// How long a tooltip stays that says what a click just did.
+const TIP_FLASH: Duration = Duration::from_millis(1300);
+
+pub(crate) type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
+pub(crate) type PanelBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// A part of the window that what opens from inside it stays clear of, such
+/// as the player bar: panels opened from its buttons float over the whole bar
+/// and not over the button. Put [`Self::measure`] into that part, and hand
+/// the region to the menus and popovers in it.
+#[derive(Clone, Default)]
+pub struct FloatRegion(Rc<Cell<Bounds<Pixels>>>);
+
+impl FloatRegion {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An invisible child that fills its `relative` parent and remembers where
+    /// that is.
+    pub fn measure(&self) -> impl IntoElement + use<> {
+        let bounds = self.0.clone();
+        canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+            .absolute()
+            .inset_0()
+            .size_full()
+    }
+}
+
+/// On which side of its trigger something opens, if there is room.
+#[derive(Clone, Default)]
+pub(crate) struct Side {
+    pub above: bool,
+    pub clear: Option<FloatRegion>,
+}
+
+/// Where a floating panel belongs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Anchoring {
+    /// Its corner at the pointer, for a context menu.
+    Pointer(Point<Pixels>),
+    /// Centred on `trigger`, clear of `clear`.
+    Trigger {
+        trigger: Bounds<Pixels>,
+        clear: Bounds<Pixels>,
+        above: bool,
+    },
+    /// Next to the item of a menu, for its submenu.
+    Beside(Bounds<Pixels>),
+}
+
+#[derive(Debug, PartialEq)]
+struct Placed {
+    origin: Point<Pixels>,
+    /// The point that stays where it is while the panel grows, from its origin.
+    seed: Point<Pixels>,
+}
+
+fn place(
+    anchoring: Anchoring,
+    panel: Size<Pixels>,
+    radius: Pixels,
+    window: Size<Pixels>,
+) -> Placed {
+    let margin = px(WINDOW_MARGIN);
+    // The start wins where the panel is larger than the window.
+    let within =
+        |value: Pixels, length: Pixels, room: Pixels| value.min(room - length - margin).max(margin);
+    match anchoring {
+        Anchoring::Pointer(at) => {
+            let fits = at.x + panel.width <= window.width - margin;
+            let x = if fits {
+                at.x
+            } else {
+                (at.x - panel.width).max(margin)
+            };
+            let up = at.y + panel.height > window.height - margin;
+            let y = if up {
+                (at.y - panel.height).max(margin)
+            } else {
+                at.y
+            };
+            let origin = point(x, y);
+            Placed {
+                origin,
+                seed: point(at.x - x, (at.y - y).clamp(px(0.), panel.height)),
+            }
+        }
+        Anchoring::Trigger {
+            trigger,
+            clear,
+            above,
+        } => {
+            let middle = trigger.center().x;
+            let x = within(middle - panel.width / 2., panel.width, window.width);
+            let over = clear.top() - px(GAP) - panel.height;
+            let under = clear.bottom() + px(GAP);
+            let fits_under = under + panel.height <= window.height - margin;
+            let above = if above {
+                over >= margin || !fits_under
+            } else {
+                !fits_under
+            };
+            let y = if above { over.max(margin) } else { under };
+            Placed {
+                origin: point(x, y),
+                seed: point(
+                    (middle - x).min(panel.width - radius).max(radius),
+                    if above { panel.height } else { px(0.) },
+                ),
+            }
+        }
+        Anchoring::Beside(item) => {
+            let right = item.right() + px(2.);
+            let fits = right + panel.width <= window.width - margin;
+            let x = if fits {
+                right
+            } else {
+                item.left() - px(2.) - panel.width
+            };
+            let y = within(item.top() - px(5.), panel.height, window.height);
+            Placed {
+                origin: point(x, y),
+                seed: point(if fits { px(0.) } else { panel.width }, px(20.)),
+            }
+        }
+    }
+}
+
+/// What is inside the open panel.
+enum Body {
+    Menu(Box<MenuState>),
+    Panel { build: PanelBuilder, radius: Pixels },
+}
+
+struct Float {
+    window: WindowId,
+    /// Who opened it: the id of a trigger or of a context menu target.
+    owner: ElementId,
+    anchoring: Anchoring,
+    body: Body,
+    focus: FocusHandle,
+    /// Where focus was before, to give it back.
+    restore: Option<FocusHandle>,
+    opened: Instant,
+    /// Names its animation and the ids inside.
+    generation: usize,
+    /// Tells popups of gpui-base that one opened after them is open.
+    _popup: DeferredPopover,
+}
+
+/// A panel on its way out: drawn, but no longer reacting.
+struct Leaving {
+    float: Float,
+    since: Instant,
+    opacity: f32,
+    scale: f32,
+}
+
+/// A right press on the backdrop of a menu, offered for one frame to the
+/// context menu target under it once the menu is gone.
+struct Reopen {
+    window: WindowId,
+    position: Point<Pixels>,
+    armed: bool,
+}
+
+#[derive(Default)]
+struct Host {
+    open: Option<Float>,
+    leaving: Option<Leaving>,
+    reopen: Option<Reopen>,
+    generation: usize,
+    /// The view the layer was last drawn in, to draw only that again.
+    view: Option<EntityId>,
+    tip: Option<Tip>,
+    tips: usize,
+}
+
+impl Global for Host {}
+
+/// Whether `owner` is what the open menu or panel belongs to.
+pub(crate) fn is_open(owner: &ElementId, cx: &App) -> bool {
+    cx.try_global::<Host>()
+        .and_then(|host| host.open.as_ref())
+        .is_some_and(|open| open.owner == *owner)
+}
+
+/// Draws the layer again, and nothing that is cached besides.
+fn redraw(window: &mut Window, cx: &mut App) {
+    match cx.default_global::<Host>().view {
+        Some(view) => cx.notify(view),
+        None => window.refresh(),
+    }
+}
+
+fn open(owner: ElementId, anchoring: Anchoring, body: Body, window: &mut Window, cx: &mut App) {
+    close(window, cx);
+    hide_tip(window, cx);
+    let focus = cx.focus_handle();
+    let restore = window.focused(cx);
+    let popup = GlobalState::register_deferred_popover(cx);
+    let window_id = window.window_handle().window_id();
+    let host = cx.default_global::<Host>();
+    host.generation += 1;
+    host.open = Some(Float {
+        window: window_id,
+        owner,
+        anchoring,
+        body,
+        focus: focus.clone(),
+        restore,
+        opened: Instant::now(),
+        generation: host.generation,
+        _popup: popup,
+    });
+    focus.focus(window, cx);
+    // What opened it is drawn as pressed, wherever it is.
+    window.refresh();
+}
+
+fn open_menu(
+    owner: ElementId,
+    anchoring: Anchoring,
+    menu: Menu,
+    from_keyboard: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = MenuState::new(menu, from_keyboard);
+    open(owner, anchoring, Body::Menu(Box::new(state)), window, cx);
+}
+
+/// Closes whatever menu or panel is open.
+pub fn close(window: &mut Window, cx: &mut App) {
+    let Some(open) = cx.default_global::<Host>().open.take() else {
+        return;
+    };
+    if open.focus.contains_focused(window, cx) {
+        match &open.restore {
+            Some(previous) => previous.focus(window, cx),
+            None => window.blur(cx),
+        }
+    }
+    let (opacity, scale) = growth(open.opened.elapsed());
+    cx.global_mut::<Host>().leaving = Some(Leaving {
+        float: open,
+        since: Instant::now(),
+        opacity,
+        scale,
+    });
+    window.refresh();
+}
+
+/// Opacity and scale of a panel this long after it opened.
+fn growth(elapsed: Duration) -> (f32, f32) {
+    let at = |length: Duration, easing: Easing| {
+        easing.sample((elapsed.as_secs_f32() / length.as_secs_f32()).min(1.))
+    };
+    (
+        at(FADE, Easing::EaseOut),
+        SEED + (1. - SEED) * at(GROW, motion::EMPHASIZED_OUT),
+    )
+}
+
+/// Changes the open menu and does what the change asks for.
+pub(crate) fn update_menu(
+    window: &mut Window,
+    cx: &mut App,
+    change: impl FnOnce(&mut MenuState) -> Outcome,
+) {
+    let outcome = match cx.default_global::<Host>().open.as_mut() {
+        Some(Float {
+            body: Body::Menu(menu),
+            ..
+        }) => change(menu),
+        _ => Outcome::Nothing,
+    };
+    match outcome {
+        Outcome::Nothing => {}
+        Outcome::Redraw => redraw(window, cx),
+        Outcome::Close(action) => {
+            close(window, cx);
+            if let Some(action) = action {
+                action(window, cx);
+            }
+        }
+    }
+}
+
+/// Starts or ends the one frame in which a right press on the backdrop is
+/// offered to the context menu target under it.
+fn arm_reopen(window: WindowId, cx: &mut App) {
+    let host = cx.default_global::<Host>();
+    let expired = host
+        .reopen
+        .as_mut()
+        .filter(|reopen| reopen.window == window)
+        .is_some_and(|reopen| std::mem::replace(&mut reopen.armed, true));
+    if expired {
+        host.reopen = None;
+    }
+}
+
+fn offered_reopen(window: WindowId, cx: &App) -> Option<Point<Pixels>> {
+    cx.try_global::<Host>()?
+        .reopen
+        .as_ref()
+        .filter(|reopen| reopen.armed && reopen.window == window)
+        .map(|reopen| reopen.position)
+}
+
+/// Lays its child out on its own, puts it where it belongs and grows it from
+/// there. It takes no room itself.
+struct Growing {
+    child: AnyElement,
+    anchoring: Anchoring,
+    radius: Pixels,
+    effect: Effect,
+    /// Closes the panel on a press outside of it and of this trigger, without
+    /// keeping the press from what is there.
+    dismiss: Option<Bounds<Pixels>>,
+}
+
+impl Element for Growing {
+    type RequestLayoutState = ();
+    type PrepaintState = Bounds<Pixels>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            position: Position::Absolute,
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Bounds<Pixels> {
+        let available = Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        };
+        let size = self.child.layout_as_root(available, window, cx);
+        let placed = place(self.anchoring, size, self.radius, window.viewport_size());
+        let bounds = Bounds::new(window.pixel_snap_point(placed.origin), size);
+        self.effect = self.effect.origin(placed.seed.x, placed.seed.y);
+        let child = &mut self.child;
+        window.prepaint_effect(bounds, &self.effect, |window| {
+            child.prepaint_at(bounds.origin, window, cx);
+        });
+        bounds
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        bounds: &mut Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(trigger) = self.dismiss {
+            let bounds = *bounds;
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture
+                    && !bounds.contains(&event.position)
+                    && !trigger.contains(&event.position)
+                {
+                    close(window, cx);
+                }
+            });
+        }
+        let child = &mut self.child;
+        window.paint_effect(*bounds, &self.effect, |window| child.paint(window, cx));
+    }
+}
+
+/// Draws the open menu, panel or tooltip of its window, above everything
+/// else. Mount one as the last child of the root of every window.
+#[derive(IntoElement, Default)]
+pub struct FloatLayer;
+
+impl FloatLayer {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+/// What is drawn for one float.
+struct Content {
+    root: AnyElement,
+    /// The submenu that is open, and the item it belongs to.
+    submenu: Option<(Bounds<Pixels>, AnyElement)>,
+    radius: Pixels,
+    anchoring: Anchoring,
+    generation: usize,
+    focus: FocusHandle,
+    is_menu: bool,
+}
+
+/// Builds what the open float of this window shows, or the one leaving.
+fn content(leaving: bool, window: &mut Window, cx: &mut App) -> Option<Content> {
+    let window_id = window.window_handle().window_id();
+    let host = cx.try_global::<Host>()?;
+    let float = if leaving {
+        host.leaving.as_ref().map(|leaving| &leaving.float)
+    } else {
+        host.open.as_ref()
+    }
+    .filter(|float| float.window == window_id)?;
+
+    let (anchoring, generation) = (float.anchoring, float.generation);
+    let focus = float.focus.clone();
+    let (root, submenu, radius, is_menu) = match &float.body {
+        Body::Menu(menu) => {
+            let max_height = window.viewport_size().height - px(WINDOW_MARGIN * 2.);
+            let (root, submenu) = menu_panel(menu, !leaving, max_height, cx);
+            (root, submenu, cx.theme().radius_lg, true)
+        }
+        Body::Panel { build, radius } => {
+            let (build, radius) = (build.clone(), *radius);
+            (build(window, cx), None, radius, false)
+        }
+    };
+    Some(Content {
+        root,
+        submenu,
+        radius,
+        anchoring,
+        generation,
+        focus,
+        is_menu,
+    })
+}
+
+/// A panel of glass in the interface's type, to be grown by [`Growing`].
+fn frame(content: AnyElement, live: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    div()
+        .id("panel")
+        .relative()
+        .font(theme.font())
+        .text_size(theme.text_body)
+        .text_color(theme.text)
+        .occlude()
+        .child(content)
+        // One on its way out no longer reacts.
+        .when(!live, |panel| {
+            panel.child(div().absolute().inset_0().occlude())
+        })
+}
+
+fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.keystroke.modifiers.modified() {
+        return;
+    }
+    let key = event.keystroke.key.as_str();
+    let outcome = match cx.default_global::<Host>().open.as_mut() {
+        Some(Float {
+            body: Body::Menu(menu),
+            ..
+        }) => menu.key(key),
+        Some(_) if key == "escape" => Some(Outcome::Close(None)),
+        _ => None,
+    };
+    if let Some(outcome) = outcome {
+        cx.stop_propagation();
+        update_menu(window, cx, |_| outcome);
+    }
+}
+
+/// The open float with what surrounds it.
+fn draw_open(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let content = content(false, window, cx)?;
+    let opened = cx.global::<Host>().open.as_ref()?.opened;
+    let elapsed = if cx.reduce_motion() {
+        GROW
+    } else {
+        opened.elapsed()
+    };
+    if elapsed < GROW {
+        window.request_animation_frame();
+    }
+    let (opacity, scale) = growth(elapsed);
+    let theme = cx.theme();
+    let glass = Glass::small(content.radius).effect(theme);
+    let viewport = window.viewport_size();
+
+    let panel = frame(content.root, true, cx)
+        .on_key_down(on_key)
+        // Keeps Tab from moving focus out of what is open.
+        .focus_trap("float", &content.focus);
+    let growing = Growing {
+        child: div()
+            .id(("float", content.generation))
+            .child(panel)
+            .into_any_element(),
+        anchoring: content.anchoring,
+        radius: content.radius,
+        effect: glass.opacity(opacity).scale(scale),
+        dismiss: match content.anchoring {
+            Anchoring::Trigger { trigger, .. } if !content.is_menu => Some(trigger),
+            _ => None,
+        },
+    };
+    let submenu = content.submenu.map(|(item, menu)| Growing {
+        child: frame(menu, true, cx).into_any_element(),
+        anchoring: Anchoring::Beside(item),
+        radius: content.radius,
+        effect: glass,
+        dismiss: None,
+    });
+    // Takes every press outside a menu, so what is under it does not react.
+    let backdrop = content.is_menu.then(|| {
+        anchored().position(Point::default()).child(
+            div()
+                .w(viewport.width)
+                .h(viewport.height)
+                .occlude()
+                .on_mouse_move(|_, window, cx| update_menu(window, cx, MenuState::leave))
+                .on_any_mouse_down(|event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    close(window, cx);
+                    if event.button == MouseButton::Right {
+                        cx.default_global::<Host>().reopen = Some(Reopen {
+                            window: window.window_handle().window_id(),
+                            position: event.position,
+                            armed: false,
+                        });
+                    }
+                }),
+        )
+    });
+    Some(
+        div()
+            .children(backdrop)
+            .child(growing)
+            .children(submenu)
+            .into_any_element(),
+    )
+}
+
+/// The float that was closed last, until it is gone.
+fn draw_leaving(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let leaving = cx.try_global::<Host>()?.leaving.as_ref()?;
+    let (since, opacity, scale) = (leaving.since, leaving.opacity, leaving.scale);
+    let progress = motion::since(since, LEAVE, Easing::EaseOut, window, cx);
+    if progress >= 1. {
+        cx.global_mut::<Host>().leaving = None;
+        return None;
+    }
+    let content = content(true, window, cx)?;
+    let glass = Glass::small(content.radius).effect(cx.theme());
+    let end = scale.min(0.9);
+    Some(
+        Growing {
+            child: div()
+                .id(("float", content.generation))
+                .child(frame(content.root, false, cx))
+                .into_any_element(),
+            anchoring: content.anchoring,
+            radius: content.radius,
+            effect: glass
+                .opacity(opacity * (1. - progress))
+                .scale(scale + (end - scale) * progress),
+            dismiss: None,
+        }
+        .into_any_element(),
+    )
+}
+
+impl RenderOnce for FloatLayer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let window_id = window.window_handle().window_id();
+        arm_reopen(window_id, cx);
+        let view = window.current_view();
+        let host = cx.default_global::<Host>();
+        let mine = |float: &Float| float.window == window_id;
+        if host.open.as_ref().is_some_and(mine)
+            || host
+                .leaving
+                .as_ref()
+                .is_some_and(|leaving| mine(&leaving.float))
+            || host.tip.as_ref().is_some_and(|tip| tip.window == window_id)
+            || host.view.is_none()
+        {
+            host.view = Some(view);
+        }
+        let leaving = draw_leaving(window, cx);
+        let open = draw_open(window, cx);
+        let tip = draw_tip(window, cx);
+        let layer = div();
+        if leaving.is_none() && open.is_none() && tip.is_none() {
+            return layer;
+        }
+        layer.child(
+            deferred(div().children(leaving).children(open).children(tip)).with_priority(PRIORITY),
+        )
+    }
+}
+
+// ---------------------------------------------------------------- tooltips
+
+enum TipState {
+    /// Until the pointer has rested long enough. Dropping the task cancels it.
+    Waiting(#[allow(dead_code)] Task<()>),
+    Shown(Instant),
+    Leaving(Instant),
+}
+
+struct Tip {
+    window: WindowId,
+    owner: (ElementId, Point<Pixels>),
+    anchor: Bounds<Pixels>,
+    clear: Bounds<Pixels>,
+    text: SharedString,
+    state: TipState,
+    /// Tells the timers of one tooltip from those of the next.
+    number: usize,
+}
+
+/// Changes the tooltip after a while, unless another one has taken its place.
+fn later(
+    number: usize,
+    delay: Duration,
+    window: &Window,
+    cx: &mut App,
+    change: impl FnOnce(&mut Tip) + 'static,
+) -> Task<()> {
+    window.spawn(cx, async move |cx| {
+        cx.background_executor().timer(delay).await;
+        let _ = cx.update(|window, cx| {
+            let host = cx.default_global::<Host>();
+            if let Some(tip) = host.tip.as_mut().filter(|tip| tip.number == number) {
+                change(tip);
+                redraw(window, cx);
+            }
+        });
+    })
+}
+
+/// The pointer came to rest on a control with a tooltip, or left it.
+pub(crate) fn hover_tip(
+    id: &ElementId,
+    anchor: Bounds<Pixels>,
+    text: &SharedString,
+    hovered: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let owner = (id.clone(), anchor.origin);
+    let host = cx.default_global::<Host>();
+    if !hovered {
+        if host.tip.as_ref().is_some_and(|tip| tip.owner == owner) {
+            hide_tip(window, cx);
+        }
+        return;
+    }
+    // A tooltip would lie over what is open.
+    if host.open.is_some() {
+        return;
+    }
+    host.tips += 1;
+    let number = host.tips;
+    let window_id = window.window_handle().window_id();
+    let task = later(number, TIP_DELAY, window, cx, |tip| {
+        tip.state = TipState::Shown(Instant::now());
+    });
+    cx.global_mut::<Host>().tip = Some(Tip {
+        window: window_id,
+        owner,
+        anchor,
+        clear: anchor,
+        text: text.clone(),
+        state: TipState::Waiting(task),
+        number,
+    });
+}
+
+/// Shows a tooltip at once: at a point the pointer is choosing, such as a time
+/// on the progress rim, until [`hide_tip`].
+pub(crate) fn point_tip(
+    id: &ElementId,
+    at: Point<Pixels>,
+    text: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let anchor = Bounds::new(at, Size::default());
+    show_tip(id, anchor, text, window, cx);
+}
+
+fn show_tip(
+    id: &ElementId,
+    anchor: Bounds<Pixels>,
+    text: SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> usize {
+    let window_id = window.window_handle().window_id();
+    let host = cx.default_global::<Host>();
+    host.tips += 1;
+    let number = host.tips;
+    // One that is already up changes in place.
+    let since = match &host.tip {
+        Some(Tip {
+            state: TipState::Shown(since),
+            ..
+        }) => *since,
+        _ => Instant::now(),
+    };
+    host.tip = Some(Tip {
+        window: window_id,
+        owner: (id.clone(), anchor.origin),
+        anchor,
+        clear: anchor,
+        text,
+        state: TipState::Shown(since),
+        number,
+    });
+    redraw(window, cx);
+    number
+}
+
+/// Says what a click on the control at `anchor` just did, for a moment.
+pub(crate) fn flash_tip(
+    id: &ElementId,
+    anchor: Bounds<Pixels>,
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let number = show_tip(id, anchor, text.into(), window, cx);
+    later(number, TIP_FLASH, window, cx, |tip| {
+        tip.state = TipState::Leaving(Instant::now());
+    })
+    .detach();
+}
+
+pub(crate) fn hide_tip(window: &mut Window, cx: &mut App) {
+    let host = cx.default_global::<Host>();
+    match host.tip.as_mut().map(|tip| &mut tip.state) {
+        Some(TipState::Waiting(_)) => host.tip = None,
+        Some(state @ TipState::Shown(_)) => {
+            *state = TipState::Leaving(Instant::now());
+            redraw(window, cx);
+        }
+        Some(TipState::Leaving(_)) | None => {}
+    }
+}
+
+fn draw_tip(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let window_id = window.window_handle().window_id();
+    let tip = cx.try_global::<Host>()?.tip.as_ref()?;
+    if tip.window != window_id {
+        return None;
+    }
+    let (shown, scale) = match tip.state {
+        TipState::Waiting(_) => (None, 1.),
+        TipState::Shown(since) => {
+            let grown = motion::since(since, GROW, motion::EMPHASIZED_OUT, window, cx);
+            let faded = motion::since(since, FADE, Easing::EaseOut, window, cx);
+            (Some(faded), 0.8 + 0.2 * grown)
+        }
+        TipState::Leaving(since) => {
+            let gone = motion::since(since, FADE, Easing::EaseOut, window, cx);
+            if gone >= 1. {
+                cx.global_mut::<Host>().tip = None;
+                return None;
+            }
+            (Some(1. - gone), 1. - 0.2 * gone)
+        }
+    };
+    let tip = cx.global::<Host>().tip.as_ref()?;
+    let (anchor, clear, text) = (tip.anchor, tip.clear, tip.text.clone());
+    // A press or a scroll moves on from what the tooltip was about.
+    let watch = canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    hide_tip(window, cx);
+                }
+            });
+            window.on_mouse_event(|_: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    hide_tip(window, cx);
+                }
+            });
+        },
+    );
+    let theme = cx.theme();
+    let bubble = shown.map(|opacity| Growing {
+        child: div()
+            .px(px(9.))
+            .py(px(5.))
+            .font(theme.font())
+            .text_size(theme.text_small)
+            .text_color(theme.text)
+            .whitespace_nowrap()
+            .child(text)
+            .into_any_element(),
+        anchoring: Anchoring::Trigger {
+            trigger: anchor,
+            clear,
+            above: true,
+        },
+        radius: theme.radius_md,
+        effect: Glass::small(theme.radius_md)
+            .effect(theme)
+            .opacity(opacity)
+            .scale(scale),
+        dismiss: None,
+    });
+    Some(div().child(watch).children(bubble).into_any_element())
+}
+
+// ---------------------------------------------------------------- triggers
+
+/// The menu of a right press.
+#[derive(Clone)]
+struct Context {
+    owner: ElementId,
+    build: MenuBuilder,
+    /// Opens above the child, clear of this region if there is one, instead of
+    /// at the pointer.
+    over: Option<Option<FloatRegion>>,
+}
+
+impl Context {
+    fn open(self, child: Bounds<Pixels>, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let menu = (self.build)(window, cx);
+        let anchoring = match self.over {
+            None => Anchoring::Pointer(at),
+            Some(region) => Anchoring::Trigger {
+                trigger: child,
+                clear: region.map_or(child, |region| region.0.get()),
+                above: true,
+            },
+        };
+        open_menu(self.owner, anchoring, menu, false, window, cx);
+    }
+}
+
+/// Lays its child out untouched and adds what a trigger needs around it.
+struct TriggerFrame {
+    child: AnyElement,
+    /// Receives where the child was laid out.
+    bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
+    /// Called on a left press over the child.
+    on_press: Option<Handler>,
+    /// What a right press over the child opens.
+    context: Option<Context>,
+}
+
+impl TriggerFrame {
+    fn new(child: AnyElement) -> Self {
+        Self {
+            child,
+            bounds: None,
+            on_press: None,
+            context: None,
+        }
+    }
+}
+
+/// `child`, writing where it is into `bounds`.
+pub(crate) fn measured(
+    child: impl IntoElement,
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+) -> impl IntoElement {
+    TriggerFrame {
+        bounds: Some(bounds),
+        ..TriggerFrame::new(child.into_any_element())
+    }
+}
+
+/// What a trigger opens.
+pub(crate) enum Opens {
+    Menu(MenuBuilder),
+    Panel { build: PanelBuilder, radius: Pixels },
+}
+
+/// Makes `trigger` open something on a press and close it on the next. It is
+/// given its click handler, which only has the keyboard left to answer.
+pub(crate) fn opening(
+    id: ElementId,
+    side: Side,
+    trigger: Box<dyn FnOnce(ClickHandler, bool) -> AnyElement>,
+    opens: Opens,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let open_now = is_open(&id, cx);
+    let bounds = Rc::new(Cell::new(Bounds::default()));
+    let toggle = {
+        let bounds = bounds.clone();
+        Rc::new(
+            move |from_keyboard: bool, window: &mut Window, cx: &mut App| {
+                if is_open(&id, cx) {
+                    close(window, cx);
+                    return;
+                }
+                let trigger = bounds.get();
+                let anchoring = Anchoring::Trigger {
+                    trigger,
+                    clear: side.clear.as_ref().map_or(trigger, |region| region.0.get()),
+                    above: side.above,
+                };
+                match &opens {
+                    Opens::Menu(build) => {
+                        let menu = build(window, cx);
+                        open_menu(id.clone(), anchoring, menu, from_keyboard, window, cx);
+                    }
+                    Opens::Panel { build, radius } => {
+                        let body = Body::Panel {
+                            build: build.clone(),
+                            radius: *radius,
+                        };
+                        open(id.clone(), anchoring, body, window, cx);
+                    }
+                }
+            },
+        )
+    };
+    let on_click: ClickHandler = {
+        let toggle = toggle.clone();
+        // A press of the pointer has opened it already.
+        Box::new(move |event, window, cx| {
+            if event.is_keyboard() {
+                toggle(true, window, cx);
+            }
+        })
+    };
+    TriggerFrame {
+        bounds: Some(bounds),
+        on_press: Some(Rc::new(move |window, cx| toggle(false, window, cx))),
+        ..TriggerFrame::new(trigger(on_click, open_now))
+    }
+}
+
+/// Makes a right press on `child` open a menu at the pointer.
+pub(crate) fn context_target(
+    id: ElementId,
+    child: AnyElement,
+    menu: MenuBuilder,
+) -> impl IntoElement {
+    TriggerFrame {
+        context: Some(Context {
+            owner: id,
+            build: menu,
+            over: None,
+        }),
+        ..TriggerFrame::new(child)
+    }
+}
+
+/// Makes a right press on `child` open a menu above it, clear of `region`.
+pub(crate) fn context_over(
+    id: ElementId,
+    child: AnyElement,
+    region: Option<FloatRegion>,
+    menu: MenuBuilder,
+) -> impl IntoElement {
+    TriggerFrame {
+        context: Some(Context {
+            owner: id,
+            build: menu,
+            over: Some(region),
+        }),
+        ..TriggerFrame::new(child)
+    }
+}
+
+pub(crate) type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+impl Element for TriggerFrame {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<Hitbox>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Hitbox> {
+        if let Some(cell) = &self.bounds {
+            cell.set(bounds);
+        }
+        let hitbox = (self.on_press.is_some() || self.context.is_some())
+            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
+        self.child.prepaint(window, cx);
+        hitbox
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        hitbox: &mut Option<Hitbox>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(hitbox) = hitbox.clone() {
+            let (on_press, context) = (self.on_press.clone(), self.context.clone());
+            // Registered ahead of the child, so a target nested in it hears the
+            // press first.
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                    return;
+                }
+                match (event.button, &on_press, &context) {
+                    (MouseButton::Left, Some(on_press), _) => {
+                        cx.stop_propagation();
+                        on_press(window, cx);
+                    }
+                    (MouseButton::Right, _, Some(context)) => {
+                        cx.stop_propagation();
+                        context
+                            .clone()
+                            .open(hitbox.bounds, event.position, window, cx);
+                    }
+                    _ => {}
+                }
+            });
+        }
+        self.child.paint(window, cx);
+
+        // After the child, so a target nested in it claims the press first.
+        let window_id = window.window_handle().window_id();
+        if let (Some(hitbox), Some(context)) = (hitbox.as_ref(), &self.context)
+            && let Some(position) = offered_reopen(window_id, cx)
+            && hitbox.is_hovered(window)
+            && hitbox.bounds.contains(&position)
+        {
+            let (context, child) = (context.clone(), hitbox.bounds);
+            window.defer(cx, move |window, cx| {
+                let claimed = cx
+                    .default_global::<Host>()
+                    .reopen
+                    .take_if(|reopen| reopen.position == position)
+                    .is_some();
+                if claimed {
+                    context.open(child, position, window, cx);
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::size;
+
+    const WINDOW: Size<Pixels> = Size {
+        width: px(1000.),
+        height: px(700.),
+    };
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    fn at(x: f32, y: f32) -> Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    #[test]
+    fn a_panel_over_the_player_bar_clears_the_bar_and_grows_from_its_button() {
+        let bar = rect(8., 628., 984., 64.);
+        let button = rect(600., 644., 32., 32.);
+        let anchoring = Anchoring::Trigger {
+            trigger: button,
+            clear: bar,
+            above: true,
+        };
+        let placed = place(anchoring, size(px(200.), px(100.)), px(12.), WINDOW);
+        assert_eq!(placed.origin, at(516., 520.));
+        assert_eq!(placed.seed, at(100., 100.));
+    }
+
+    #[test]
+    fn near_the_edge_a_panel_moves_in_but_still_points_at_its_trigger() {
+        let button = rect(950., 20., 32., 32.);
+        let anchoring = Anchoring::Trigger {
+            trigger: button,
+            clear: button,
+            above: false,
+        };
+        let placed = place(anchoring, size(px(200.), px(100.)), px(12.), WINDOW);
+        assert_eq!(placed.origin, at(792., 60.));
+        assert_eq!(placed.seed, at(174., 0.));
+    }
+
+    #[test]
+    fn a_panel_takes_the_other_side_where_its_own_has_no_room() {
+        let low = rect(100., 650., 32., 32.);
+        let below = Anchoring::Trigger {
+            trigger: low,
+            clear: low,
+            above: false,
+        };
+        let placed = place(below, size(px(200.), px(100.)), px(12.), WINDOW);
+        assert_eq!(placed.origin.y, px(542.));
+
+        let high = rect(100., 20., 32., 32.);
+        let above = Anchoring::Trigger {
+            trigger: high,
+            clear: high,
+            above: true,
+        };
+        let placed = place(above, size(px(200.), px(100.)), px(12.), WINDOW);
+        assert_eq!(placed.origin.y, px(60.));
+    }
+
+    #[test]
+    fn a_context_menu_turns_to_the_side_with_room() {
+        let menu = size(px(200.), px(300.));
+        let open = place(Anchoring::Pointer(at(50., 60.)), menu, px(12.), WINDOW);
+        assert_eq!((open.origin, open.seed), (at(50., 60.), at(0., 0.)));
+        let corner = place(Anchoring::Pointer(at(990., 690.)), menu, px(12.), WINDOW);
+        assert_eq!(
+            (corner.origin, corner.seed),
+            (at(790., 390.), at(200., 300.))
+        );
+    }
+}

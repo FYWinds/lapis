@@ -1,28 +1,20 @@
-//! Menus: the model, the panel, the context menu opened at the pointer, the
-//! dropdown menu attached to a button, and the layer that draws whichever one
-//! is open.
-//!
-//! One menu is open at a time in the whole application. Its state lives in a
-//! global rather than in the element that opened it, so a context menu stays
-//! open while its row is rebuilt or scrolled out of a virtual list.
+//! Menus: the model, what they look like inside, how the user moves through
+//! them, the context menu and the dropdown menu. `floating` opens, places and
+//! closes them.
 
-use std::cell::Cell;
-use std::panic::Location;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, ClickEvent, Corners, DispatchPhase, Div, Edges, Element,
-    ElementId, FocusHandle, FontWeight, Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Size, Stateful, Window,
-    WindowId, anchored, deferred, div, fill, point, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FontWeight, Hsla, IntoElement,
+    MouseMoveEvent, Pixels, Point, RenderOnce, ScrollHandle, SharedString, Stateful, Window, div,
+    point, prelude::*, px,
 };
-use gpui_base::{DeferredPopover, FocusTrapElement as _, GlobalState, POPUP_PRIORITY, Sequence};
 
+use crate::floating::{self, ClickHandler, FloatRegion, Handler, Opens, Side, update_menu};
 use crate::{
-    ActiveTheme, Button, ComponentMeta, ComponentUse, Icon, IconButton, IconName, Theme,
-    component_meta, motion,
+    ActiveTheme, Button, ComponentMeta, ComponentUse, Glass, GlassButton, Icon, IconButton,
+    IconName, Theme, component_meta,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -31,23 +23,13 @@ static DROPDOWN_MENU: ComponentMeta = component_meta!("DropdownMenu");
 
 const ITEM_HEIGHT: f32 = 32.;
 /// Room between the edge of a panel and its items.
-const PADDING: f32 = 4.;
-const MIN_WIDTH: f32 = 180.;
+const PADDING: f32 = 5.;
+const MIN_WIDTH: f32 = 190.;
 const MAX_WIDTH: f32 = 320.;
-/// Distance a panel keeps from the edges of the window.
-const WINDOW_MARGIN: f32 = 8.;
-/// Gap between a trigger and the panel it opens.
-pub(crate) const TRIGGER_GAP: f32 = 6.;
-/// How far a panel slides while it appears.
-pub(crate) const SLIDE: f32 = 4.;
 /// How long the pointer may cross other items on its way into an open submenu.
 const SUBMENU_GRACE: Duration = Duration::from_millis(300);
-/// Above dialogs and popovers.
-const PRIORITY: usize = POPUP_PRIORITY + 1;
 
-type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 type MenuBuilder = Rc<dyn Fn(&mut Window, &mut App) -> Menu>;
-type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The entries of a menu. It is built when the menu opens and not updated
 /// while it stays open.
@@ -104,6 +86,7 @@ pub struct MenuItem {
     icon: Option<IconName>,
     hint: Option<SharedString>,
     checked: Option<bool>,
+    chosen: bool,
     disabled: bool,
     danger: bool,
     action: Option<Handler>,
@@ -117,6 +100,7 @@ impl MenuItem {
             icon: None,
             hint: None,
             checked: None,
+            chosen: false,
             disabled: false,
             danger: false,
             action: None,
@@ -143,6 +127,12 @@ impl MenuItem {
         self
     }
 
+    /// Ticks an item that has an icon of its own, at its trailing edge.
+    pub fn chosen(mut self, chosen: bool) -> Self {
+        self.chosen = chosen;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -166,51 +156,6 @@ impl MenuItem {
         self.submenu = Some(menu);
         self
     }
-}
-
-/// Which edge of its trigger a floating panel lines up with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PanelAlign {
-    #[default]
-    Start,
-    Center,
-    End,
-}
-
-impl PanelAlign {
-    /// The corner of a panel that touches its trigger, for a panel below the
-    /// trigger or above it.
-    pub(crate) fn panel_corner(self, above: bool) -> Anchor {
-        match (above, self) {
-            (false, PanelAlign::Start) => Anchor::TopLeft,
-            (false, PanelAlign::Center) => Anchor::TopCenter,
-            (false, PanelAlign::End) => Anchor::TopRight,
-            (true, PanelAlign::Start) => Anchor::BottomLeft,
-            (true, PanelAlign::Center) => Anchor::BottomCenter,
-            (true, PanelAlign::End) => Anchor::BottomRight,
-        }
-    }
-}
-
-/// The surface menus and popovers share.
-pub(crate) fn surface(theme: &Theme) -> Div {
-    div()
-        .rounded(theme.radius_lg)
-        .bg(theme.floating)
-        .border_1()
-        .border_color(theme.border)
-        .shadow(theme.shadow_floating())
-        .font(theme.font())
-        .text_size(theme.text_body)
-        .text_color(theme.text)
-}
-
-/// Progress from 0 to 1 of a panel appearing. It plays once for an id.
-pub(crate) fn appear(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> f32 {
-    Sequence::new(id.into(), 0.)
-        .with_step(1., motion::fade())
-        .sample(window, cx)
-        .into_value()
 }
 
 /// Whether the items of `entries` need a column before their labels.
@@ -281,6 +226,14 @@ fn item_row(item: &MenuItem, leading: bool, nested: bool, highlighted: bool, the
                 .text_color(theme.text_tertiary)
                 .child(hint)
         }))
+        .when(item.chosen, |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .pl(px(12.))
+                    .child(Icon::new(IconName::Check).size(px(15.)).color(theme.accent)),
+            )
+        })
         .when(nested && item.submenu.is_some(), |row| {
             row.child(
                 Icon::new(IconName::ChevronRight)
@@ -312,9 +265,9 @@ fn section_label(text: SharedString, theme: &Theme) -> Div {
         .child(text)
 }
 
-/// The panel frame around the rows of a menu.
-fn panel_frame(theme: &Theme) -> Div {
-    surface(theme)
+/// The column of rows of a menu.
+fn rows_frame() -> Div {
+    div()
         .flex()
         .flex_col()
         .min_w(px(MIN_WIDTH))
@@ -354,60 +307,51 @@ enum Level {
     Sub,
 }
 
-/// Where the open menu is placed.
-#[derive(Clone, Copy)]
-enum Anchoring {
-    /// At the pointer, for a context menu.
-    Pointer(Point<Pixels>),
-    /// Below a trigger, for a dropdown menu.
-    Below {
-        trigger: Bounds<Pixels>,
-        align: PanelAlign,
-    },
-}
-
 struct Submenu {
     /// The entry of the root menu it belongs to.
     index: usize,
     highlight: Option<usize>,
     scroll: ScrollHandle,
-    /// Counts submenus opened, so each one plays its entrance.
-    generation: usize,
 }
 
-struct OpenMenu {
-    window: WindowId,
-    /// Who opened it: the id of a trigger or of a context menu target.
-    owner: ElementId,
+/// The open menu: which of its panels and entries the user is at.
+pub(crate) struct MenuState {
     menu: Menu,
-    anchoring: Anchoring,
-    focus: FocusHandle,
-    /// Where focus was before, to give it back.
-    restore: Option<FocusHandle>,
-    generation: usize,
     /// The panel the keyboard moves in.
     level: Level,
     highlight: Option<usize>,
     scroll: ScrollHandle,
     submenu: Option<Submenu>,
-    submenus: usize,
     /// The last pointer position over the root panel.
     pointer: Option<Point<Pixels>>,
     /// Where the pointer left the item of the open submenu, and when.
     grace: Option<(Point<Pixels>, Instant)>,
-    /// Tells popups of gpui-base that one opened after them is open.
-    _popup: DeferredPopover,
 }
 
 /// What a change of the open menu asks for.
-enum Outcome {
+pub(crate) enum Outcome {
     Nothing,
     Redraw,
     /// Close the menu, then run the action of the chosen item.
     Close(Option<Handler>),
 }
 
-impl OpenMenu {
+impl MenuState {
+    pub fn new(menu: Menu, from_keyboard: bool) -> Self {
+        let highlight = from_keyboard
+            .then(|| step(&menu.entries, None, true))
+            .flatten();
+        Self {
+            menu,
+            level: Level::Root,
+            highlight,
+            scroll: ScrollHandle::new(),
+            submenu: None,
+            pointer: None,
+            grace: None,
+        }
+    }
+
     fn child_menu(&self, index: usize) -> Option<&Menu> {
         self.menu.entries.get(index)?.item()?.submenu.as_ref()
     }
@@ -465,12 +409,10 @@ impl OpenMenu {
             .as_ref()
             .is_none_or(|submenu| submenu.index != index)
         {
-            self.submenus += 1;
             self.submenu = Some(Submenu {
                 index,
                 highlight: None,
                 scroll: ScrollHandle::new(),
-                generation: self.submenus,
             });
         }
         self.highlight = Some(index);
@@ -489,7 +431,7 @@ impl OpenMenu {
     }
 
     /// Handles a key; `None` if the menu has no use for it.
-    fn key(&mut self, key: &str) -> Option<Outcome> {
+    pub fn key(&mut self, key: &str) -> Option<Outcome> {
         let level = self.level;
         let current = self.highlight(level);
         let target = match key {
@@ -608,7 +550,7 @@ impl OpenMenu {
 
     /// The pointer is off both panels: the highlight goes, except on the item
     /// of an open submenu.
-    fn leave(&mut self) -> Outcome {
+    pub fn leave(&mut self) -> Outcome {
         let root = self.submenu.is_none() && self.highlight.take().is_some();
         let sub = self
             .submenu
@@ -649,154 +591,17 @@ impl OpenMenu {
     }
 }
 
-/// A right press on the backdrop of a menu, offered for one frame to the
-/// context menu target under it once the menu is gone.
-struct Reopen {
-    window: WindowId,
-    position: Point<Pixels>,
-    armed: bool,
-}
-
-#[derive(Default)]
-struct MenuHost {
-    open: Option<OpenMenu>,
-    reopen: Option<Reopen>,
-    generation: usize,
-}
-
-impl Global for MenuHost {}
-
-fn is_owner(owner: &ElementId, cx: &App) -> bool {
-    cx.try_global::<MenuHost>()
-        .and_then(|host| host.open.as_ref())
-        .is_some_and(|open| open.owner == *owner)
-}
-
-fn open_menu(
-    owner: ElementId,
-    anchoring: Anchoring,
-    menu: Menu,
-    from_keyboard: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    close_menu(window, cx);
-    let focus = cx.focus_handle();
-    let restore = window.focused(cx);
-    let highlight = if from_keyboard {
-        step(&menu.entries, None, true)
-    } else {
-        None
-    };
-    let popup = GlobalState::register_deferred_popover(cx);
-    let window_id = window.window_handle().window_id();
-    let host = cx.default_global::<MenuHost>();
-    host.generation += 1;
-    host.open = Some(OpenMenu {
-        window: window_id,
-        owner,
-        menu,
-        anchoring,
-        focus: focus.clone(),
-        restore,
-        generation: host.generation,
-        level: Level::Root,
-        highlight,
-        scroll: ScrollHandle::new(),
-        submenu: None,
-        submenus: 0,
-        pointer: None,
-        grace: None,
-        _popup: popup,
-    });
-    focus.focus(window, cx);
-    window.refresh();
-}
-
-fn close_menu(window: &mut Window, cx: &mut App) {
-    let Some(open) = cx.default_global::<MenuHost>().open.take() else {
-        return;
-    };
-    if open.focus.contains_focused(window, cx) {
-        match open.restore {
-            Some(previous) => previous.focus(window, cx),
-            None => window.blur(cx),
-        }
-    }
-    window.refresh();
-}
-
-fn apply(outcome: Outcome, window: &mut Window, cx: &mut App) {
-    match outcome {
-        Outcome::Nothing => {}
-        Outcome::Redraw => window.refresh(),
-        Outcome::Close(action) => {
-            close_menu(window, cx);
-            if let Some(action) = action {
-                action(window, cx);
-            }
-        }
-    }
-}
-
-fn update(window: &mut Window, cx: &mut App, change: impl FnOnce(&mut OpenMenu) -> Outcome) {
-    let outcome = cx
-        .default_global::<MenuHost>()
-        .open
-        .as_mut()
-        .map_or(Outcome::Nothing, change);
-    apply(outcome, window, cx);
-}
-
-fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
-    if event.keystroke.modifiers.modified() {
-        return;
-    }
-    let outcome = cx
-        .default_global::<MenuHost>()
-        .open
-        .as_mut()
-        .and_then(|open| open.key(&event.keystroke.key));
-    if let Some(outcome) = outcome {
-        cx.stop_propagation();
-        apply(outcome, window, cx);
-    }
-}
-
-/// Starts or ends the one frame in which a right press on the backdrop is
-/// offered to the context menu target under it.
-fn arm_reopen(window: WindowId, cx: &mut App) {
-    let pending = cx
-        .try_global::<MenuHost>()
-        .and_then(|host| host.reopen.as_ref())
-        .is_some_and(|reopen| reopen.window == window);
-    if !pending {
-        return;
-    }
-    let host = cx.global_mut::<MenuHost>();
-    let expired = host.reopen.as_mut().is_some_and(|reopen| {
-        let was_armed = reopen.armed;
-        reopen.armed = true;
-        was_armed
-    });
-    if expired {
-        host.reopen = None;
-    }
-}
-
-fn offered_reopen(window: WindowId, cx: &App) -> Option<Point<Pixels>> {
-    cx.try_global::<MenuHost>()?
-        .reopen
-        .as_ref()
-        .filter(|reopen| reopen.armed && reopen.window == window)
-        .map(|reopen| reopen.position)
-}
-
-/// The panel of one level of the open menu.
-fn level_panel(open: &OpenMenu, level: Level, max_height: Pixels, theme: &Theme) -> Stateful<Div> {
-    let entries = open.entries(level);
+/// The rows of one level of the open menu.
+fn level_panel(
+    menu: &MenuState,
+    level: Level,
+    live: bool,
+    max_height: Pixels,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let entries = menu.entries(level);
     let leading = has_leading(entries);
-    let highlight = open.highlight(level);
+    let highlight = menu.highlight(level);
     let rows = entries
         .iter()
         .enumerate()
@@ -812,31 +617,32 @@ fn level_panel(open: &OpenMenu, level: Level, max_height: Pixels, theme: &Theme)
                     theme,
                 )
                 .id(index);
-                if item.disabled {
+                if item.disabled || !live {
                     return row.into_any_element();
                 }
                 row.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                     cx.stop_propagation();
-                    update(window, cx, |open| {
-                        open.point(level, Some(index), event.position)
+                    update_menu(window, cx, |menu| {
+                        menu.point(level, Some(index), event.position)
                     });
                 })
                 .on_click(move |_, window, cx| {
-                    update(window, cx, |open| open.activate(level, index, false));
+                    update_menu(window, cx, |menu| menu.activate(level, index, false));
                 })
                 .into_any_element()
             }
         });
 
-    panel_frame(theme)
+    rows_frame()
         .id(match level {
             Level::Root => "menu",
             Level::Sub => "submenu",
         })
-        .occlude()
         .max_h(max_height)
-        .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-            update(window, cx, |open| open.point(level, None, event.position));
+        .when(live, |panel| {
+            panel.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                update_menu(window, cx, |menu| menu.point(level, None, event.position));
+            })
         })
         .child(
             div()
@@ -845,124 +651,36 @@ fn level_panel(open: &OpenMenu, level: Level, max_height: Pixels, theme: &Theme)
                 .flex()
                 .flex_col()
                 .overflow_y_scroll()
-                .track_scroll(open.scroll(level))
+                .track_scroll(menu.scroll(level))
                 .children(rows),
         )
 }
 
-/// Draws the open menu of its window, above everything else. Mount one at the
-/// root of every window that opens menus.
-#[derive(IntoElement, Default)]
-pub struct MenuLayer;
-
-impl MenuLayer {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl RenderOnce for MenuLayer {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let window_id = window.window_handle().window_id();
-        arm_reopen(window_id, cx);
-        let layer = div();
-        let Some((generation, submenu)) = cx
-            .try_global::<MenuHost>()
-            .and_then(|host| host.open.as_ref())
-            .filter(|open| open.window == window_id)
-            .map(|open| {
-                (
-                    open.generation,
-                    open.submenu.as_ref().map(|submenu| submenu.generation),
-                )
-            })
-        else {
-            return layer;
+/// What the open menu shows: its panel, and the submenu that is open with
+/// where the item it belongs to is. Without `live` nothing in it reacts.
+pub(crate) fn menu_panel(
+    menu: &MenuState,
+    live: bool,
+    max_height: Pixels,
+    cx: &App,
+) -> (AnyElement, Option<(Bounds<Pixels>, AnyElement)>) {
+    let theme = cx.theme();
+    let root = level_panel(menu, Level::Root, live, max_height, theme);
+    let (count, highlight) = (menu.menu.entries.len(), menu.highlight);
+    let root = ComponentUse::new(&MENU)
+        .props(|| format!("entries={count} highlight={highlight:?}"))
+        .tag(root);
+    let submenu = menu.submenu.as_ref().filter(|_| live).and_then(|submenu| {
+        let item = menu.scroll.bounds_for_item(submenu.index)?;
+        let item = Bounds {
+            origin: item.origin + menu.scroll.offset(),
+            ..item
         };
-        let shown = appear(("menu", generation), window, cx);
-        let submenu_shown = submenu.map(|generation| appear(("submenu", generation), window, cx));
-        let viewport = window.viewport_size();
-        let max_height = viewport.height - px(WINDOW_MARGIN * 2.);
-        let margin = Edges::all(px(WINDOW_MARGIN));
-        let theme = cx.theme();
-        let Some(open) = cx.global::<MenuHost>().open.as_ref() else {
-            return layer;
-        };
-
-        let root = level_panel(open, Level::Root, max_height, theme)
-            .opacity(shown)
-            .relative()
-            .top(px(-SLIDE * (1. - shown)))
-            .on_key_down(on_key)
-            // Keeps Tab from moving focus out of the open menu.
-            .focus_trap("menu", &open.focus);
-        let highlight = open.highlight;
-        let count = open.menu.entries.len();
-        let root = ComponentUse::new(&MENU)
-            .props(|| format!("entries={count} highlight={highlight:?}"))
-            .tag(root);
-        let placed = match open.anchoring {
-            // A zero-sized target at the pointer, so the menu flips to the other
-            // side of the pointer where it would not fit.
-            Anchoring::Pointer(position) => anchored()
-                .attach(Bounds::new(position, Size::default()), Anchor::BottomRight)
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(2.), px(2.))),
-            Anchoring::Below { trigger, align } => anchored()
-                .attach(trigger, align.panel_corner(true))
-                .anchor(align.panel_corner(false))
-                .offset(point(px(0.), px(TRIGGER_GAP))),
-        }
-        .snap_to_window_with_margin(margin)
-        .child(root);
-
-        let submenu = open
-            .submenu
-            .as_ref()
-            .zip(submenu_shown)
-            .and_then(|(submenu, shown)| {
-                let item = open.scroll.bounds_for_item(submenu.index)?;
-                let item = Bounds {
-                    origin: item.origin + open.scroll.offset(),
-                    ..item
-                };
-                let panel = level_panel(open, Level::Sub, max_height, theme).opacity(shown);
-                Some(
-                    anchored()
-                        .attach(item, Anchor::TopRight)
-                        .anchor(Anchor::TopLeft)
-                        // Beside the panel's border, its first item level with the
-                        // item it belongs to.
-                        .offset(point(px(PADDING + 3.), px(-(PADDING + 1.))))
-                        .snap_to_window_with_margin(margin)
-                        .child(ComponentUse::new(&MENU).tag(panel)),
-                )
-            });
-
-        // Takes every press outside the menu, so what is under it does not react.
-        let backdrop = anchored().position(Point::default()).child(
-            div()
-                .w(viewport.width)
-                .h(viewport.height)
-                .occlude()
-                .on_mouse_move(|_, window, cx| update(window, cx, OpenMenu::leave))
-                .on_any_mouse_down(|event: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    close_menu(window, cx);
-                    if event.button == MouseButton::Right {
-                        cx.default_global::<MenuHost>().reopen = Some(Reopen {
-                            window: window.window_handle().window_id(),
-                            position: event.position,
-                            armed: false,
-                        });
-                    }
-                }),
-        );
-
-        layer.child(
-            deferred(div().child(backdrop).child(placed).children(submenu)).with_priority(PRIORITY),
-        )
-    }
+        let panel = level_panel(menu, Level::Sub, live, max_height, theme);
+        let panel = ComponentUse::new(&MENU).tag(panel).into_any_element();
+        Some((item, panel))
+    });
+    (root.into_any_element(), submenu)
 }
 
 /// A menu drawn in place rather than floating, such as for a preview. Its items
@@ -1012,147 +730,12 @@ impl RenderOnce for MenuPanel {
                 }
             })
             .collect();
-        let panel = panel_frame(theme).id(self.id).children(rows);
+        let glass = Glass::small(theme.radius_lg);
+        let panel = div()
+            .relative()
+            .child(glass.pane(cx))
+            .child(rows_frame().relative().id(self.id).children(rows));
         self.usage.props(|| format!("entries={count}")).tag(panel)
-    }
-}
-
-/// Lays its child out untouched and adds what a trigger of a floating panel
-/// needs around it.
-struct TriggerFrame {
-    child: AnyElement,
-    /// Receives where the child was laid out.
-    bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
-    /// Draws the child as pressed, while what it opened is open.
-    pressed: bool,
-    /// Called on a left press over the child.
-    on_press: Option<Handler>,
-    /// The owner and the menu of a right press over the child.
-    context: Option<(ElementId, MenuBuilder)>,
-}
-
-/// `child`, drawn as pressed while `pressed`.
-pub(crate) fn pressed_frame(child: AnyElement, pressed: bool) -> impl IntoElement {
-    TriggerFrame {
-        child,
-        bounds: None,
-        pressed,
-        on_press: None,
-        context: None,
-    }
-}
-
-impl Element for TriggerFrame {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<Hitbox>;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Hitbox> {
-        if let Some(cell) = &self.bounds {
-            cell.set(bounds);
-        }
-        let hitbox = (self.on_press.is_some() || self.context.is_some())
-            .then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal));
-        self.child.prepaint(window, cx);
-        hitbox
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _request_layout: &mut (),
-        hitbox: &mut Option<Hitbox>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if self.pressed {
-            let theme = cx.theme();
-            // Icon buttons are round; buttons with a label have the medium radius.
-            let radius = if f32::from(bounds.size.width - bounds.size.height).abs() < 0.5 {
-                bounds.size.height / 2.
-            } else {
-                theme.radius_md
-            };
-            window.paint_quad(fill(bounds, theme.pressed).corner_radii(Corners::all(radius)));
-        }
-        if let Some(hitbox) = hitbox.clone() {
-            let (on_press, context) = (self.on_press.clone(), self.context.clone());
-            // Registered ahead of the child, so a target nested in it hears the
-            // press first.
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
-                    return;
-                }
-                match (event.button, &on_press, &context) {
-                    (MouseButton::Left, Some(on_press), _) => {
-                        cx.stop_propagation();
-                        on_press(window, cx);
-                    }
-                    (MouseButton::Right, _, Some((owner, build))) => {
-                        cx.stop_propagation();
-                        let menu = build(window, cx);
-                        open_menu(
-                            owner.clone(),
-                            Anchoring::Pointer(event.position),
-                            menu,
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
-                    _ => {}
-                }
-            });
-        }
-        self.child.paint(window, cx);
-
-        // After the child, so a target nested in it claims the press first.
-        let window_id = window.window_handle().window_id();
-        if let (Some(hitbox), Some((owner, build))) = (hitbox.as_ref(), &self.context)
-            && let Some(position) = offered_reopen(window_id, cx)
-            && hitbox.is_hovered(window)
-            && hitbox.bounds.contains(&position)
-        {
-            let (owner, build) = (owner.clone(), build.clone());
-            window.defer(cx, move |window, cx| {
-                let claimed = cx
-                    .default_global::<MenuHost>()
-                    .reopen
-                    .take_if(|reopen| reopen.position == position)
-                    .is_some();
-                if claimed {
-                    let menu = build(window, cx);
-                    open_menu(owner, Anchoring::Pointer(position), menu, false, window, cx);
-                }
-            });
-        }
     }
 }
 
@@ -1185,30 +768,26 @@ impl ContextMenu {
 
     /// Whether the menu of the target `id` is open, to draw the target as held.
     pub fn is_open(id: impl Into<ElementId>, cx: &App) -> bool {
-        is_owner(&id.into(), cx)
+        floating::is_open(&id.into(), cx)
     }
 }
 
 impl RenderOnce for ContextMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_owner(&self.id, cx);
-        let frame = TriggerFrame {
-            child: self.child,
-            bounds: None,
-            pressed: false,
-            on_press: None,
-            context: Some((self.id, self.menu)),
-        };
-        self.usage.props(|| format!("open={open}")).tag(frame)
+        let open = floating::is_open(&self.id, cx);
+        let target = floating::context_target(self.id, self.child, self.menu);
+        self.usage.props(|| format!("open={open}")).tag(target)
     }
 }
 
-/// A control a menu or a popover opens from: a [`Button`] or an [`IconButton`].
+/// A control a menu or a popover opens from: a [`Button`], an [`IconButton`], a
+/// [`GlassButton`].
 pub trait MenuTrigger: IntoElement + 'static {
     /// Sets what a click does, from the pointer or the keyboard.
     fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self;
 
-    /// Tells the control whether what it opens is showing.
+    /// Tells the control whether what it opens is showing: it looks pressed
+    /// then, and does not say what it is for.
     fn showing(self, showing: bool) -> Self;
 }
 
@@ -1217,8 +796,8 @@ impl MenuTrigger for Button {
         Button::on_click(self, handler)
     }
 
-    fn showing(self, _showing: bool) -> Self {
-        self
+    fn showing(self, showing: bool) -> Self {
+        self.held(showing)
     }
 }
 
@@ -1227,20 +806,29 @@ impl MenuTrigger for IconButton {
         IconButton::on_click(self, handler)
     }
 
-    // Its tooltip would lie over the panel.
     fn showing(self, showing: bool) -> Self {
-        self.tooltip_hidden(showing)
+        self.held(showing)
     }
 }
 
-/// A button that opens a menu attached below it, and closes it again. The
-/// button looks pressed while its menu is open.
+impl MenuTrigger for GlassButton {
+    fn on_click(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        GlassButton::on_click(self, handler)
+    }
+
+    fn showing(self, showing: bool) -> Self {
+        self.held(showing)
+    }
+}
+
+/// A button that opens a menu, centred on it, and closes it again. The button
+/// looks pressed while its menu is open.
 #[derive(IntoElement)]
 pub struct DropdownMenu {
     id: ElementId,
     trigger: Box<dyn FnOnce(ClickHandler, bool) -> AnyElement>,
     menu: MenuBuilder,
-    align: PanelAlign,
+    side: Side,
     usage: ComponentUse,
 }
 
@@ -1259,60 +847,33 @@ impl DropdownMenu {
                 trigger.showing(open).on_click(on_click).into_any_element()
             }),
             menu: Rc::new(menu),
-            align: PanelAlign::default(),
+            side: Side::default(),
             usage: ComponentUse::new(&DROPDOWN_MENU),
         }
     }
 
-    /// Which edge of the trigger the menu lines up with; the start edge unless set.
-    pub fn align(mut self, align: PanelAlign) -> Self {
-        self.align = align;
+    /// Opens above the trigger instead of below it.
+    pub fn above(mut self) -> Self {
+        self.side.above = true;
+        self
+    }
+
+    /// Opens above this whole region, which the trigger is part of.
+    pub fn over(mut self, region: &FloatRegion) -> Self {
+        self.side = Side {
+            above: true,
+            clear: Some(region.clone()),
+        };
         self
     }
 }
 
 impl RenderOnce for DropdownMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let open = is_owner(&self.id, cx);
-        let align = self.align;
-        let bounds = Rc::new(Cell::new(Bounds::default()));
-        let toggle = {
-            let (id, menu, bounds) = (self.id, self.menu, bounds.clone());
-            Rc::new(
-                move |from_keyboard: bool, window: &mut Window, cx: &mut App| {
-                    if is_owner(&id, cx) {
-                        close_menu(window, cx);
-                        return;
-                    }
-                    let menu = menu(window, cx);
-                    let anchoring = Anchoring::Below {
-                        trigger: bounds.get(),
-                        align,
-                    };
-                    open_menu(id.clone(), anchoring, menu, from_keyboard, window, cx);
-                },
-            )
-        };
-        let on_click: ClickHandler = {
-            let toggle = toggle.clone();
-            // A press of the pointer has opened the menu already.
-            Box::new(move |event, window, cx| {
-                if event.is_keyboard() {
-                    toggle(true, window, cx);
-                }
-            })
-        };
-        let trigger = self.trigger;
-        let frame = TriggerFrame {
-            child: trigger(on_click, open),
-            bounds: Some(bounds),
-            pressed: open,
-            on_press: Some(Rc::new(move |window, cx| toggle(false, window, cx))),
-            context: None,
-        };
-        self.usage
-            .props(|| format!("open={open} align={align:?}"))
-            .tag(frame)
+        let open = floating::is_open(&self.id, cx);
+        let trigger =
+            floating::opening(self.id, self.side, self.trigger, Opens::Menu(self.menu), cx);
+        self.usage.props(|| format!("open={open}")).tag(trigger)
     }
 }
 

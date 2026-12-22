@@ -3,6 +3,8 @@ use gpui::{
     point, px, rgb, white,
 };
 
+use crate::GlassTheme;
+
 /// The accent colour of a theme. Everything else follows from the base palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ColorScheme {
@@ -121,6 +123,11 @@ pub struct Theme {
     pub mode: AppearanceMode,
     pub appearance: Appearance,
     pub scheme: ColorScheme,
+    /// What the glass surfaces are made of.
+    pub glass: GlassTheme,
+    /// White on dark, black on light. Laid over anything at low opacity for a
+    /// quiet block, see [`Theme::ink`].
+    ink: Hsla,
     font_family: &'static str,
     font_fallbacks: &'static [&'static str],
 
@@ -151,6 +158,9 @@ pub struct Theme {
     pub text: Hsla,
     pub text_secondary: Hsla,
     pub text_tertiary: Hsla,
+    /// Secondary text on the large glass surfaces. Firmer than on a page,
+    /// because a cover of any brightness may be passing underneath.
+    pub text_on_glass: Hsla,
 
     pub accent: Hsla,
     pub accent_hover: Hsla,
@@ -169,11 +179,15 @@ pub struct Theme {
     pub radius_md: Pixels,
     pub radius_lg: Pixels,
     pub radius_xl: Pixels,
+    /// The player bar and what opens over it in the same shape.
+    pub radius_bar: Pixels,
 
     pub text_caption: Pixels,
     pub text_small: Pixels,
     pub text_body: Pixels,
     pub text_emphasis: Pixels,
+    /// The heading of a section inside a page.
+    pub text_section: Pixels,
     pub text_title: Pixels,
     pub text_display: Pixels,
 }
@@ -183,8 +197,10 @@ impl Global for Theme {}
 impl Theme {
     fn new(mode: AppearanceMode, appearance: Appearance, scheme: ColorScheme) -> Self {
         let accent: Hsla = rgb(scheme.accent).into();
-        let lightness = |delta: f32| Hsla {
-            l: (accent.l + delta).clamp(0., 1.),
+        // Mixes the accent with white or black; neither has a hue of its own.
+        let mixed = |other: f32, amount: f32| Hsla {
+            s: accent.s * (1. - amount),
+            l: accent.l * (1. - amount) + other * amount,
             ..accent
         };
         let dark = appearance == Appearance::Dark;
@@ -193,10 +209,13 @@ impl Theme {
         let pick = |on_dark: u32, on_light: u32| -> Hsla {
             rgb(if dark { on_dark } else { on_light }).into()
         };
+        let window = pick(0x101014, 0xf6f6f8);
         Self {
             mode,
             appearance,
             scheme,
+            glass: GlassTheme::new(appearance, window),
+            ink,
             font_family: "Segoe UI Variable Text",
             // Noto Sans SC before YaHei: YaHei has no weight between regular
             // and bold, so medium and semibold text would come out bold.
@@ -208,7 +227,7 @@ impl Theme {
                 "Malgun Gothic",
             ],
 
-            window: pick(0x101014, 0xf6f6f8),
+            window,
             sidebar: pick(0x16161b, 0xececf0),
             raised: pick(0x1c1c22, 0xffffff),
             floating: pick(0x24242c, 0xffffff),
@@ -225,11 +244,12 @@ impl Theme {
             text: pick(0xf3f3f6, 0x18181c),
             text_secondary: hsla(240. / 360., 0.06, if dark { 0.70 } else { 0.36 }, 1.),
             text_tertiary: hsla(240. / 360., 0.05, if dark { 0.48 } else { 0.56 }, 1.),
+            text_on_glass: hsla(240. / 360., 0.06, if dark { 0.80 } else { 0.28 }, 1.),
 
             accent,
-            accent_hover: lightness(0.06),
-            accent_pressed: lightness(-0.06),
-            accent_soft: accent.opacity(if dark { 0.16 } else { 0.13 }),
+            accent_hover: mixed(1., 0.12),
+            accent_pressed: mixed(0., 0.12),
+            accent_soft: accent.opacity(0.16),
             on_accent: white(),
             danger: pick(0xe5484d, 0xd13438),
             success: pick(0x3dd68c, 0x18a05f),
@@ -240,11 +260,13 @@ impl Theme {
             radius_md: px(8.),
             radius_lg: px(12.),
             radius_xl: px(18.),
+            radius_bar: px(20.),
 
             text_caption: px(11.),
             text_small: px(12.),
             text_body: px(13.),
             text_emphasis: px(15.),
+            text_section: px(17.),
             text_title: px(20.),
             text_display: px(28.),
         }
@@ -263,26 +285,33 @@ impl Theme {
         }
     }
 
+    /// The ink at an opacity: 0.04 to 0.07 for blocks inside a page, which
+    /// never use glass.
+    pub fn ink(&self, opacity: f32) -> Hsla {
+        self.ink.opacity(opacity)
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.appearance == Appearance::Dark
+    }
+
     /// Shadows are much fainter on a light surface.
-    fn shade(&self, on_dark: f32) -> Hsla {
-        black().opacity(match self.appearance {
-            Appearance::Dark => on_dark,
-            Appearance::Light => on_dark * 0.36,
-        })
+    fn shade(&self, on_dark: f32, on_light: f32) -> Hsla {
+        black().opacity(if self.is_dark() { on_dark } else { on_light })
     }
 
     /// Shadow under something that floats above the page.
     pub fn shadow_floating(&self) -> Vec<BoxShadow> {
         vec![
             BoxShadow {
-                color: self.shade(0.45),
+                color: self.shade(0.50, 0.18),
                 offset: point(px(0.), px(12.)),
                 blur_radius: px(32.),
                 spread_radius: px(-4.),
                 inset: false,
             },
             BoxShadow {
-                color: self.shade(0.30),
+                color: self.shade(0.30, 0.10),
                 offset: point(px(0.), px(2.)),
                 blur_radius: px(6.),
                 spread_radius: px(0.),
@@ -294,12 +323,32 @@ impl Theme {
     /// Shadow under a card.
     pub fn shadow_raised(&self) -> Vec<BoxShadow> {
         vec![BoxShadow {
-            color: self.shade(0.28),
+            color: self.shade(0.30, 0.10),
             offset: point(px(0.), px(4.)),
             blur_radius: px(14.),
             spread_radius: px(-2.),
             inset: false,
         }]
+    }
+
+    /// Shadow under the large cover of a page's header.
+    pub fn shadow_cover(&self) -> Vec<BoxShadow> {
+        vec![
+            BoxShadow {
+                color: black().opacity(0.55),
+                offset: point(px(0.), px(22.)),
+                blur_radius: px(44.),
+                spread_radius: px(-18.),
+                inset: false,
+            },
+            BoxShadow {
+                color: black().opacity(0.18),
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(8.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ]
     }
 
     /// Shadow around a thumb. It has no offset, so the thumb looks centred

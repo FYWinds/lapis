@@ -23,6 +23,8 @@ pub struct NavItem {
     icon: IconName,
     label: SharedString,
     selected: bool,
+    held: bool,
+    height: f32,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
 }
@@ -38,6 +40,8 @@ impl NavItem {
             icon,
             label: label.into(),
             selected: false,
+            held: false,
+            height: Self::HEIGHT,
             on_click: None,
             usage: ComponentUse::new(&META),
         }
@@ -45,6 +49,18 @@ impl NavItem {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Looks pressed, while its menu is open.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
+
+    /// For a window with little height.
+    pub fn low(mut self, low: bool) -> Self {
+        self.height = if low { 34. } else { Self::HEIGHT };
         self
     }
 
@@ -68,7 +84,11 @@ impl RenderOnce for NavItem {
                 theme.accent.opacity(0.22),
             )
         } else {
-            (None, theme.hover, theme.pressed)
+            (
+                self.held.then_some(theme.pressed),
+                theme.hover,
+                theme.pressed,
+            )
         };
 
         let highlight = div()
@@ -100,7 +120,7 @@ impl RenderOnce for NavItem {
         let mut item = gpui_base::Button::new(self.id)
             .group(GROUP)
             .w_full()
-            .h(px(Self::HEIGHT))
+            .h(px(self.height))
             .py(px(1.))
             .text_size(theme.text_body)
             .text_color(if self.selected {

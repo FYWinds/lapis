@@ -1,0 +1,181 @@
+//! Which page is open, and the way back to the ones before it.
+
+use std::rc::Rc;
+
+use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Render};
+use gpui::{SharedString, Window};
+use lapis_ui::{CoverArt, PageScroll};
+
+use crate::pages;
+use crate::route::Route;
+
+/// Pages that are kept to go back to. Older ones are forgotten.
+const KEPT: usize = 20;
+
+/// What a page is to the shell around it. Its view fills the whole window and
+/// draws a [`PageFrame`](lapis_ui::PageFrame) with the scroll it names here.
+pub trait Page: Render + Sized {
+    fn scroll(&self) -> &PageScroll;
+
+    /// What the top bar says once the page's title has scrolled away.
+    fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline>;
+}
+
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub struct Headline {
+    pub title: SharedString,
+    pub cover: CoverArt,
+    /// It is what plays now.
+    pub playing: bool,
+    /// What the play button beside it does.
+    pub play: Option<Action>,
+}
+
+/// The side of the picture in a [`Headline`].
+pub const HEADLINE_COVER: f32 = 26.;
+
+type HeadlineOf = Rc<dyn Fn(&mut Window, &mut App) -> Option<Headline>>;
+
+/// A page as the navigator keeps it.
+#[derive(Clone)]
+pub struct OpenPage {
+    pub route: Route,
+    pub view: AnyView,
+    pub scroll: PageScroll,
+    pub headline: HeadlineOf,
+}
+
+impl OpenPage {
+    pub fn new<P: Page>(route: Route, page: Entity<P>, cx: &App) -> Self {
+        Self {
+            route,
+            scroll: page.read(cx).scroll().clone(),
+            view: page.clone().into(),
+            headline: Rc::new(move |window, cx| P::headline(&page, window, cx)),
+        }
+    }
+}
+
+pub struct Navigator {
+    window: AnyWindowHandle,
+    current: OpenPage,
+    /// The pages themselves, not only their names: one comes back to where one
+    /// was scrolled to, without asking for anything again.
+    back: Vec<OpenPage>,
+    forward: Vec<OpenPage>,
+    /// Counts page changes, so each one plays the entrance again.
+    turns: usize,
+    backwards: bool,
+}
+
+struct Installed(Entity<Navigator>);
+
+impl Global for Installed {}
+
+/// Call while building the main window.
+pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Navigator> {
+    let current = pages::open(route, window, cx);
+    let handle = window.window_handle();
+    let navigator = cx.new(|_| Navigator {
+        window: handle,
+        current,
+        back: Vec::new(),
+        forward: Vec::new(),
+        turns: 0,
+        backwards: false,
+    });
+    cx.set_global(Installed(navigator.clone()));
+    navigator
+}
+
+/// Opens a page, remembering the one left behind.
+pub fn go(route: Route, cx: &mut App) {
+    with_window(cx, move |this, window, cx| {
+        if route == this.current.route {
+            return this.current.scroll.to_top();
+        }
+        let next = pages::open(route, window, cx);
+        let left = std::mem::replace(&mut this.current, next);
+        this.back.push(left);
+        if this.back.len() > KEPT {
+            this.back.remove(0);
+        }
+        this.forward.clear();
+        this.turned(false, cx);
+    });
+}
+
+/// Forgets the way here and opens the page again, for a change of account.
+pub fn restart(cx: &mut App) {
+    with_window(cx, |this, window, cx| {
+        this.back.clear();
+        this.forward.clear();
+        this.current = pages::open(this.current.route, window, cx);
+        this.turned(false, cx);
+    });
+}
+
+fn with_window(
+    cx: &mut App,
+    change: impl FnOnce(&mut Navigator, &mut Window, &mut Context<Navigator>) + 'static,
+) {
+    let Some(navigator) = cx.try_global::<Installed>().map(|it| it.0.clone()) else {
+        return;
+    };
+    let window = navigator.read(cx).window;
+    // Called from the window's own handlers, which hold it.
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            navigator.update(cx, |navigator, cx| change(navigator, window, cx));
+        });
+    });
+}
+
+impl Navigator {
+    pub fn current(&self) -> &OpenPage {
+        &self.current
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    /// Changes with every page change.
+    pub fn turns(&self) -> usize {
+        self.turns
+    }
+
+    /// Whether the last change went back.
+    pub fn is_backwards(&self) -> bool {
+        self.backwards
+    }
+
+    pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = self.back.pop() {
+            let left = std::mem::replace(&mut self.current, page);
+            self.forward.push(left);
+            self.turned(true, cx);
+        }
+    }
+
+    pub fn go_forward(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = self.forward.pop() {
+            let left = std::mem::replace(&mut self.current, page);
+            self.back.push(left);
+            self.turned(false, cx);
+        }
+    }
+
+    fn turned(&mut self, backwards: bool, cx: &mut Context<Self>) {
+        self.turns += 1;
+        self.backwards = backwards;
+        #[cfg(feature = "devtools")]
+        lapis_devtools::set_route(cx, &self.current.route.id());
+        cx.notify();
+    }
+}

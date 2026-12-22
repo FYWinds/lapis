@@ -17,7 +17,7 @@ experiment! {
         remove_when: "歌单页定稿、行高确定之后",
         treatments: {
             Comfortable = "comfortable" => "宽松：56 px，带封面",
-            Compact = "compact" => "紧凑：40 px，不带封面",
+            Compact = "compact" => "紧凑：40 px，小封面",
         },
     }
 }

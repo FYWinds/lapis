@@ -1,0 +1,85 @@
+//! Drawn covers, or the ones in the folder `LAPIS_DEV_COVERS` names.
+
+use std::io::Cursor;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
+
+use image::{ImageFormat, Rgb, RgbImage};
+use lapis_model::{Answer, Error, ErrorKind};
+
+/// The files of the folder, in order of their names.
+static FOLDER: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
+    let mut files: Vec<_> = std::env::var_os("LAPIS_DEV_COVERS")
+        .and_then(|folder| std::fs::read_dir(folder).ok())
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|end| end == "jpg" || end == "png")
+        })
+        .collect();
+    files.sort();
+    files
+});
+
+const SIDE: u32 = 320;
+
+/// The file behind the address of a made-up picture.
+pub fn load(address: Arc<str>, _pixels: u32) -> Answer<Vec<u8>> {
+    Box::pin(async move {
+        let missing = || Error::new(ErrorKind::NotFound, address.clone());
+        let name = address.strip_prefix("made-up:").ok_or_else(missing)?;
+        let picture = match name {
+            // Not quite one colour, like a scanned sleeve.
+            "white" => RgbImage::from_pixel(SIDE, SIDE, Rgb([252, 252, 250])),
+            "black" => RgbImage::from_pixel(SIDE, SIDE, Rgb([6, 6, 8])),
+            _ => {
+                let number: u64 = name.parse().map_err(|_| missing())?;
+                if let Some(path) = FOLDER.get(number as usize % FOLDER.len().max(1)) {
+                    return std::fs::read(path).map_err(|_| missing());
+                }
+                draw(number)
+            }
+        };
+        let mut file = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut file, ImageFormat::Png)
+            .map_err(|error| Error::new(ErrorKind::Protocol, error.to_string()))?;
+        Ok(file.into_inner())
+    })
+}
+
+/// A sleeve in three colours: a ground, a shape on it, and a band.
+fn draw(number: u64) -> RgbImage {
+    let hue = (number as f32 * 0.381_966) % 1.;
+    let dark = !number.is_multiple_of(3);
+    let ground = color(hue, 0.45, if dark { 0.24 } else { 0.78 });
+    let shape = color((hue + 0.45) % 1., 0.65, if dark { 0.62 } else { 0.42 });
+    let band = color((hue + 0.1) % 1., 0.55, if dark { 0.45 } else { 0.6 });
+    let side = SIDE as f32;
+    let (x0, y0) = (
+        side * (0.3 + 0.05 * (number % 9) as f32),
+        side * (0.35 + 0.04 * (number % 7) as f32),
+    );
+    let radius = side * (0.18 + 0.03 * (number % 5) as f32);
+    let tilt = (number % 11) as f32 / 11. - 0.5;
+    let level = side * (0.6 + 0.03 * (number % 6) as f32);
+    RgbImage::from_fn(SIDE, SIDE, |x, y| {
+        let (x, y) = (x as f32, y as f32);
+        let across = y - level - (x - side / 2.) * tilt;
+        if (x - x0).hypot(y - y0) < radius {
+            shape
+        } else if (0. ..side * 0.12).contains(&across) {
+            band
+        } else {
+            let shade = 1. - 0.25 * y / side;
+            Rgb(ground.0.map(|value| (f32::from(value) * shade) as u8))
+        }
+    })
+}
+
+fn color(hue: f32, saturation: f32, lightness: f32) -> Rgb<u8> {
+    let color = gpui::Rgba::from(gpui::hsla(hue, saturation, lightness, 1.));
+    Rgb([color.r, color.g, color.b].map(|value| (value * 255.) as u8))
+}

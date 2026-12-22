@@ -1,9 +1,12 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyView, App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce,
-    SharedString, Window, div, prelude::*, px, transparent_black,
+    App, Bounds, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce,
+    SharedString, Window, prelude::*, px, transparent_black,
 };
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
+use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, floating};
 
 static BUTTON: ComponentMeta = component_meta!("Button");
 static ICON_BUTTON: ComponentMeta = component_meta!("IconButton");
@@ -54,6 +57,7 @@ pub struct Button {
     icon: Option<IconName>,
     variant: ButtonVariant,
     selected: bool,
+    held: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
@@ -68,6 +72,7 @@ impl Button {
             icon: None,
             variant: ButtonVariant::default(),
             selected: false,
+            held: false,
             disabled: false,
             on_click: None,
             usage: ComponentUse::new(&BUTTON),
@@ -87,6 +92,12 @@ impl Button {
     /// Marks the button as the chosen one of a group.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Looks pressed, while what it opened is showing.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
         self
     }
 
@@ -119,7 +130,7 @@ impl RenderOnce for Button {
             .text_size(theme.text_body)
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
-            .bg(background)
+            .bg(if self.held { pressed } else { background })
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
             .selected(self.selected)
@@ -154,7 +165,7 @@ pub struct IconButton {
     icon_size: Option<Pixels>,
     color: Option<Hsla>,
     tooltip: Option<SharedString>,
-    tooltip_hidden: bool,
+    held: bool,
     disabled: bool,
     on_click: Option<ClickHandler>,
     usage: ComponentUse,
@@ -171,7 +182,7 @@ impl IconButton {
             icon_size: None,
             color: None,
             tooltip: None,
-            tooltip_hidden: false,
+            held: false,
             disabled: false,
             on_click: None,
             usage: ComponentUse::new(&ICON_BUTTON),
@@ -206,10 +217,9 @@ impl IconButton {
         self
     }
 
-    /// Keeps the tooltip away, for as long as something the button opened
-    /// is showing next to it.
-    pub fn tooltip_hidden(mut self, hidden: bool) -> Self {
-        self.tooltip_hidden = hidden;
+    /// Looks pressed and says nothing, while what it opened is showing.
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
         self
     }
 
@@ -239,18 +249,23 @@ impl RenderOnce for IconButton {
             });
         let icon_size = self.icon_size.unwrap_or(self.size * 0.5);
 
+        let id = self.id.clone();
         let mut button = gpui_base::Button::new(self.id)
             .flex_none()
             .size(self.size)
             .rounded_full()
-            .bg(background)
+            .bg(if self.held { pressed } else { background })
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
             .disabled(self.disabled)
             .styles(|styles| styles.disabled(|style| style.opacity(0.35)))
             .child(Icon::new(self.icon).size(icon_size).color(ink));
-        if let Some(text) = self.tooltip.clone().filter(|_| !self.tooltip_hidden) {
-            button = button.tooltip(move |_, cx| text_tooltip(text.clone(), cx));
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        if let Some(text) = self.tooltip.clone().filter(|_| !self.held) {
+            let at = bounds.clone();
+            button = button.on_hover(move |hovered, window, cx| {
+                floating::hover_tip(&id, at.get(), &text, *hovered, window, cx);
+            });
         }
         if let Some(on_click) = self.on_click {
             button = button.on_click(on_click);
@@ -260,31 +275,6 @@ impl RenderOnce for IconButton {
         self.usage
             .props(|| format!("icon={icon:?} variant={variant:?}"))
             .text(|| tooltip.unwrap_or_default())
-            .tag(button)
+            .tag(floating::measured(button, bounds))
     }
-}
-
-struct TextTooltip(SharedString);
-
-impl Render for TextTooltip {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .px(px(8.))
-            .py(px(5.))
-            .rounded(theme.radius_sm)
-            .bg(theme.floating)
-            .border_1()
-            .border_color(theme.border)
-            .shadow(theme.shadow_raised())
-            .font(theme.font())
-            .text_size(theme.text_small)
-            .text_color(theme.text)
-            .child(self.0.clone())
-    }
-}
-
-/// A tooltip that is one line of text.
-fn text_tooltip(text: SharedString, cx: &mut App) -> AnyView {
-    cx.new(|_| TextTooltip(text)).into()
 }

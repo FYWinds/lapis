@@ -1,8 +1,9 @@
+use lapis_model::PlaylistId;
+
 /// A page of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    /// The playlist at this index of the made-up data.
-    Playlist(usize),
+    Playlist(PlaylistId),
     /// Every component in its states. Development builds only.
     #[cfg(feature = "devtools")]
     Gallery,
@@ -10,7 +11,8 @@ pub enum Route {
 
 impl Default for Route {
     fn default() -> Self {
-        Route::Playlist(0)
+        // Until there is a home page: the made-up liked songs.
+        Self::Playlist(PlaylistId(1))
     }
 }
 
@@ -19,16 +21,16 @@ impl Route {
     /// Stable identifier, stored between runs of a development build.
     pub fn id(self) -> String {
         match self {
-            Route::Playlist(index) => format!("playlist/{index}"),
-            Route::Gallery => "gallery".to_owned(),
+            Self::Playlist(id) => format!("playlist/{id}"),
+            Self::Gallery => "gallery".to_owned(),
         }
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
         if id == "gallery" {
-            return Some(Route::Gallery);
+            return Some(Self::Gallery);
         }
-        let index: usize = id.strip_prefix("playlist/")?.parse().ok()?;
-        (index < crate::fixtures::playlists().len()).then_some(Route::Playlist(index))
+        let id = id.strip_prefix("playlist/")?.parse().ok()?;
+        Some(Self::Playlist(PlaylistId(id)))
     }
 }

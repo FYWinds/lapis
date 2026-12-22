@@ -1,285 +1,269 @@
-use std::collections::HashSet;
-use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    ClipboardItem, Context, Entity, FontWeight, IntoElement, Render, UniformListScrollHandle,
-    Window, div, prelude::*, px, uniform_list,
+    App, ClipboardItem, Context, Entity, IntoElement, Render, Task, Window, prelude::*, px,
 };
-use gpui_base::Scrollbar;
+use lapis_model::{Load, Phase, Playlist, PlaylistId, PlaylistKind, SongId};
+use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover,
-    DropdownMenu, IconButton, IconName, Menu, MenuItem, Toast, ToastTone, TrackRow, component_meta,
-    toast,
+    Button, ButtonVariant, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Menu,
+    MenuItem, Message, PageFrame, PageHeader, PageScroll, Tabs, Toast, ToastTone, TrackRow,
+    TrackTable, component_meta, toast,
 };
 
-use crate::fixtures::{self, Playlist};
-use crate::player::FakePlayer;
+use crate::artwork;
+use crate::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::player::Turned;
+use crate::services::services;
+use crate::song_list::SongList;
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
-static HEADER: ComponentMeta = component_meta!("PlaylistHeader");
 
-/// A playlist: what it is, then its tracks.
+/// Adding up the lengths of more songs than this would mean asking for them.
+const SUMMED: usize = 1_000;
+/// Rows drawn while nothing is known.
+const PENDING: usize = 12;
+
+/// A playlist: what it is, then its songs.
 pub struct PlaylistPage {
-    playlist: usize,
-    player: Entity<FakePlayer>,
-    selected: Option<usize>,
-    /// The playlists the user marked as collected, for as long as the window lives.
-    collected: HashSet<usize>,
-    scroll: UniformListScrollHandle,
+    id: PlaylistId,
+    playlist: Load<Playlist>,
+    songs: Option<Entity<SongList>>,
+    scroll: PageScroll,
+    asking: Task<()>,
 }
 
 impl PlaylistPage {
-    pub fn new(player: Entity<FakePlayer>, cx: &mut Context<Self>) -> Self {
-        // The row of the track being played is marked.
-        cx.observe(&player, |_, _, cx| cx.notify()).detach();
-        Self {
-            playlist: 0,
-            player,
-            selected: None,
-            collected: HashSet::new(),
-            scroll: UniformListScrollHandle::new(),
-        }
+    pub fn new(id: PlaylistId, cx: &mut Context<Self>) -> Self {
+        // The buttons say whether this playlist is the one that plays.
+        let player = services(cx).player.clone();
+        cx.subscribe(&player, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
+        let mut this = Self {
+            id,
+            playlist: Load::default(),
+            songs: None,
+            scroll: PageScroll::new(),
+            asking: Task::ready(()),
+        };
+        this.load(cx);
+        this
     }
 
-    /// Shows the playlist at `index`, from its top.
-    pub fn open(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index != self.playlist {
-            self.playlist = index;
-            self.selected = None;
-            self.scroll = UniformListScrollHandle::new();
-        }
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.playlist.begin();
+        cx.notify();
+        let answer = services(cx).backend.playlist(self.id);
+        self.asking = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
+        });
+    }
+
+    fn loaded(&mut self, answer: lapis_model::Result<Playlist>, cx: &mut Context<Self>) {
+        let answer = answer.map(|mut playlist| {
+            let (id, scroll) = (self.id, self.scroll.clone());
+            let entries = playlist.entries.clone();
+            let known = std::mem::take(&mut playlist.songs);
+            let songs = services(cx).songs.clone();
+            songs.update(cx, |songs, cx| songs.add(known, cx));
+            self.songs = Some(cx.new(|cx| SongList::new(entries, id, scroll, cx)));
+            playlist
+        });
+        self.playlist.finish(answer);
         cx.notify();
     }
 
-    fn data(&self) -> &'static Playlist {
-        &fixtures::playlists()[self.playlist]
+    fn is_playing(&self, cx: &App) -> bool {
+        let player = services(cx).player.read(cx);
+        player.source() == Some(self.id) && player.is_playing()
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let playlist = self.data();
-        let total: u32 = playlist.tracks.iter().map(|track| track.seconds).sum();
-        let length = match (total / 3600, total % 3600 / 60) {
-            (0, minutes) => format!("{minutes} 分钟"),
-            (hours, minutes) => format!("{hours} 小时 {minutes} 分钟"),
-        };
-        let index = self.playlist;
-        let collected = self.collected.contains(&index);
+    /// The length of all songs together, if all are known.
+    fn length(&self, playlist: &Playlist, cx: &App) -> Option<Duration> {
+        if playlist.entries.is_empty() || playlist.entries.len() > SUMMED {
+            return None;
+        }
+        let songs = services(cx).songs.read(cx);
+        let length = |id: SongId| songs.song(id).map(|song| song.duration);
+        playlist
+            .entries
+            .iter()
+            .map(|entry| length(entry.song))
+            .sum()
+    }
 
-        let mut collect = IconButton::new(
-            "collect",
-            if collected {
-                IconName::HeartFilled
+    fn header(
+        &self,
+        playlist: &Playlist,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let summary = &playlist.summary;
+        let empty = playlist.entries.is_empty();
+        let cover = artwork::cover(
+            &summary.artwork,
+            summary.id.0,
+            PageHeader::cover_size(window),
+            window,
+            cx,
+        );
+        let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
+            .cover(cover)
+            .kind(if summary.private {
+                "歌单 · 只有自己能看到"
             } else {
-                IconName::Heart
-            },
-        )
-        .tooltip(if collected { "取消收藏" } else { "收藏" })
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let message = if this.collected.remove(&index) {
-                Toast::new("已取消收藏")
-            } else {
-                this.collected.insert(index);
-                Toast::new("已收藏").tone(ToastTone::Success)
-            };
-            toast(cx, message.description(this.data().title.clone()));
-            cx.notify();
-        }));
-        if collected {
-            collect = collect.color(theme.accent);
+                "歌单"
+            })
+            .introduction(playlist.description.clone())
+            .fact(format!("{} 首", format::thousands(playlist.entries.len())));
+        if let Some(owner) = &summary.owner {
+            header = header.owner(owner.name.clone(), None);
+        }
+        // It was made together with the account, which says nothing.
+        if summary.kind != PlaylistKind::Liked {
+            let day = Calendar::now().date(playlist.created_at);
+            header = header.made(format!("{day} 创建"));
+        }
+        if let Some(length) = self.length(playlist, cx) {
+            header = header.fact(format::length(length));
+        }
+        if summary.play_count > 0 {
+            header = header.fact(format!("播放 {} 次", format::count(summary.play_count)));
         }
 
-        let player = self.player.downgrade();
-        let more =
-            DropdownMenu::new(
+        let playing = self.is_playing(cx);
+        let (label, icon) = if playing {
+            ("暂停", IconName::PauseFilled)
+        } else {
+            ("播放全部", IconName::PlayFilled)
+        };
+        let title = summary.title.clone();
+        header
+            .action(
+                Button::new("play-all", label)
+                    .icon(icon)
+                    .variant(ButtonVariant::Primary)
+                    .disabled(empty)
+                    .on_click(cx.listener(|this, _, _, cx| this.play(cx))),
+            )
+            .action(
+                Button::new("shuffle-all", "随机播放")
+                    .icon(IconName::Shuffle)
+                    .disabled(empty)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(songs) = this.songs.clone() {
+                            songs.update(cx, |songs, cx| songs.play_shuffled(cx));
+                        }
+                    })),
+            )
+            .action(DropdownMenu::new(
                 "more",
                 IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
                 move |_, _| {
-                    let player = player.clone();
-                    let title = playlist.title.clone();
-                    Menu::new()
-                        .item(MenuItem::new("播放全部").icon(IconName::Play).on_select(
-                            move |_, cx| {
-                                let _ = player.update(cx, |player, cx| player.play(index, 0, cx));
-                            },
-                        ))
-                        .separator()
-                        .item(MenuItem::new("复制歌单名").icon(IconName::Copy).on_select(
-                            move |_, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(title.to_string()));
-                                toast(cx, Toast::new("已复制歌单名"));
-                            },
-                        ))
+                    let title = title.clone();
+                    Menu::new().item(MenuItem::new("复制歌单名").icon(IconName::Copy).on_select(
+                        move |_, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(title.to_string()));
+                            toast(cx, Toast::new("已复制").tone(ToastTone::Success));
+                        },
+                    ))
                 },
-            );
+            ))
+    }
 
-        let actions = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .pt(px(8.))
-            .child(
-                Button::new("play-all", "播放全部")
-                    .icon(IconName::PlayFilled)
-                    .variant(ButtonVariant::Primary)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.player
-                            .update(cx, |player, cx| player.play(index, 0, cx));
-                    })),
-            )
-            .child(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.player
-                            .update(cx, |player, cx| player.play_shuffled(index, cx));
-                    })),
-            )
-            .child(collect)
-            .child(more);
+    fn play(&mut self, cx: &mut Context<Self>) {
+        if let Some(songs) = self.songs.clone() {
+            songs.update(cx, |songs, cx| songs.play_all(cx));
+        }
+    }
 
-        let header = div()
-            .flex_none()
-            .flex()
-            .items_end()
-            .gap(px(24.))
-            .px(px(28.))
-            .pt(px(8.))
-            .pb(px(20.))
-            .child(
-                div()
-                    .flex_none()
-                    .rounded(theme.radius_lg)
-                    .shadow(theme.shadow_floating())
-                    .child(Cover::new(playlist.cover, px(176.)).radius(theme.radius_lg)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(theme.text_small)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.accent)
-                            .child("歌单"),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(theme.text_display)
-                            .font_weight(FontWeight::BOLD)
-                            .child(playlist.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_color(theme.text_secondary)
-                            .child(playlist.description.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.text_small)
-                            .text_color(theme.text_tertiary)
-                            .child(format!("{} 首 · {length}", playlist.tracks.len())),
-                    )
-                    .child(actions),
-            );
-        ComponentUse::new(&HEADER).tag(header)
+    fn nothing(kind: PlaylistKind) -> Message {
+        let (icon, title, text) = match kind {
+            PlaylistKind::Liked => (
+                IconName::Heart,
+                "还没有喜欢的歌",
+                "点歌曲旁边的心，就会收在这里",
+            ),
+            PlaylistKind::Own => (IconName::ListMusic, "歌单还是空的", "还没有放歌进来"),
+            PlaylistKind::Subscribed | PlaylistKind::Other => {
+                (IconName::ListMusic, "歌单还是空的", "创建者还没有放歌进来")
+            }
+        };
+        Message::new(icon, title).text(text)
+    }
+}
+
+impl Page for PlaylistPage {
+    fn scroll(&self) -> &PageScroll {
+        &self.scroll
+    }
+
+    fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
+        let summary = this.read(cx).playlist.value()?.summary.clone();
+        let cover = artwork::cover(
+            &summary.artwork,
+            summary.id.0,
+            px(HEADLINE_COVER),
+            window,
+            cx,
+        );
+        let page = this.clone();
+        Some(Headline {
+            title: summary.title.into(),
+            cover,
+            playing: this.read(cx).is_playing(cx),
+            play: Some(Rc::new(move |_, cx| {
+                page.update(cx, |page, cx| page.play(cx));
+            })),
+        })
     }
 }
 
 impl Render for PlaylistPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = uniform_list(
-            "tracks",
-            self.data().tracks.len(),
-            cx.processor(move |this, range: Range<usize>, _, cx| {
-                let (playlist, player) = (this.playlist, this.player.read(cx));
-                let playing = (player.playlist == playlist).then_some(player.track);
-                range
-                    .map(|index| {
-                        let track = &this.data().tracks[index];
-                        let menu_open = ContextMenu::is_open(("track-menu", index), cx);
-                        let row = TrackRow::new(index, index)
-                            .cover(track.cover)
-                            .title(track.title.clone())
-                            .artists(track.artists.clone())
-                            .album(track.album.clone())
-                            .duration(track.duration.clone())
-                            // The row its menu belongs to looks held.
-                            .selected(this.selected == Some(index) || menu_open)
-                            .playing(playing == Some(index))
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                this.selected = Some(index);
-                                if event.click_count() >= 2 {
-                                    this.player
-                                        .update(cx, |player, cx| player.play(playlist, index, cx));
-                                }
-                                cx.notify();
-                            }));
-                        let player = this.player.downgrade();
-                        ContextMenu::new(("track-menu", index), row, move |_, _| {
-                            let (play, queue) = (player.clone(), player.clone());
-                            Menu::new()
-                                .item(MenuItem::new("播放").icon(IconName::Play).on_select(
-                                    move |_, cx| {
-                                        let _ = play.update(cx, |player, cx| {
-                                            player.play(playlist, index, cx);
-                                        });
-                                    },
-                                ))
-                                .item(
-                                    MenuItem::new("下一首播放")
-                                        .icon(IconName::ListStart)
-                                        .on_select(move |_, cx| {
-                                            let _ = queue.update(cx, |player, cx| {
-                                                player.queue_next(playlist, index, cx);
-                                            });
-                                            toast(
-                                                cx,
-                                                Toast::new("下一首播放")
-                                                    .icon(IconName::ListStart)
-                                                    .description(track.title.clone()),
-                                            );
-                                        }),
-                                )
-                                .separator()
-                                .item(
-                                    MenuItem::new("复制歌名和歌手")
-                                        .icon(IconName::Copy)
-                                        .on_select(move |_, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                format!("{} - {}", track.title, track.artists),
-                                            ));
-                                            toast(cx, Toast::new("已复制"));
-                                        }),
-                                )
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.scroll)
-        .h_full();
-
-        let page = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(self.header(cx))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(20.))
-                    .child(rows)
-                    .child(Scrollbar::vertical(&self.scroll)),
-            );
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = PageFrame::new(("playlist", self.id.0), &self.scroll);
+        let page = match (self.playlist.value(), self.playlist.phase()) {
+            (Some(playlist), _) => {
+                let tint = artwork::palette(&playlist.summary.artwork, playlist.summary.id.0, cx)
+                    .map(|palette| palette.vibrant);
+                let frame = frame.tint(tint).child(self.header(playlist, window, cx));
+                match &self.songs {
+                    Some(songs) if !playlist.entries.is_empty() => frame
+                        .guide(songs.read(cx).guide(cx))
+                        .child(
+                            section().child(
+                                Tabs::new("tabs", 0)
+                                    .items(["歌曲"])
+                                    .count(0, format::thousands(playlist.entries.len()))
+                                    .divider(true),
+                            ),
+                        )
+                        .child(songs.clone()),
+                    _ => frame.child(Self::nothing(playlist.summary.kind)),
+                }
+            }
+            (None, Phase::Failed(error)) => {
+                let this = cx.entity().downgrade();
+                frame.child(super::failure(error, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| this.load(cx));
+                }))
+            }
+            (None, _) => frame
+                .child(PageHeader::loading(window))
+                .child(section().child(Tabs::new("tabs", 0).items(["歌曲"]).divider(true)))
+                .child(TrackTable::new(
+                    "pending",
+                    PENDING,
+                    &self.scroll,
+                    |index, _, _| TrackRow::loading(index, index),
+                )),
+        };
         ComponentUse::new(&META).tag(page)
     }
+}
+
+fn section() -> gpui::Div {
+    gpui::div().px(px(lapis_ui::metrics::GUTTER))
 }

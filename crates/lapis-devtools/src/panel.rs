@@ -8,7 +8,7 @@ use lapis_ui::{
     component_meta,
 };
 
-use crate::{DevTools, FLAG_COMPONENT_OUTLINES};
+use crate::{DevTools, FLAG_COMPONENT_OUTLINES, FLAG_FRAME_LOG};
 
 static META: ComponentMeta = component_meta!("DevPanel");
 
@@ -93,7 +93,62 @@ impl Render for DevPanel {
                 ))
         });
 
-        let outlines = dev.state.flag(FLAG_COMPONENT_OUTLINES);
+        let choices = dev.choices.iter().enumerate().map(|(position, choice)| {
+            let current = (choice.current)(cx);
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded(theme.radius_md)
+                .bg(theme.raised)
+                .child(choice.title)
+                .child(note(choice.note.into()))
+                .child(
+                    div().flex().flex_wrap().gap_2().children(
+                        choice
+                            .options
+                            .iter()
+                            .enumerate()
+                            .map(|(index, (id, name))| {
+                                Button::new(
+                                    SharedString::from(format!("{}/{id}", choice.id)),
+                                    *name,
+                                )
+                                .selected(index == current)
+                                .on_click(move |_, _, cx| crate::choose(cx, position, index))
+                            }),
+                    ),
+                )
+        });
+        let switch = |flag: &'static str, title: &'static str, text: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .p_3()
+                .rounded(theme.radius_md)
+                .bg(theme.raised)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(title)
+                        .child(note(text.into())),
+                )
+                .child(
+                    Toggle::new(flag, dev.state.flag(flag)).on_change(move |next, _, cx| {
+                        let dev = cx.global_mut::<DevTools>();
+                        dev.state.flags.insert(flag.into(), next);
+                        dev.save_state();
+                        cx.refresh_windows();
+                    }),
+                )
+        };
         let root = div()
             .id("dev-panel")
             .size_full()
@@ -122,31 +177,23 @@ impl Render for DevPanel {
                     ),
             )
             .children(cards)
+            .child(heading("假数据和外观"))
+            .children(choices)
             .child(heading("调试开关"))
+            .child(switch(
+                FLAG_COMPONENT_OUTLINES,
+                "组件边框",
+                "给每个带标识的组件画出边界",
+            ))
+            .child(switch(
+                FLAG_FRAME_LOG,
+                "测帧间隔",
+                "每次动起来再停下，把帧间隔的中位、95% 和最大写到标准输出。重启后窗口在后台也按全速画",
+            ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_3()
-                    .rounded(theme.radius_md)
-                    .bg(theme.raised)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child("组件边框")
-                            .child(note("给每个带标识的组件画出边界".into())),
-                    )
-                    .child(
-                        Toggle::new("component-outlines", outlines).on_change(|next, _, cx| {
-                            let dev = cx.global_mut::<DevTools>();
-                            dev.state.flags.insert(FLAG_COMPONENT_OUTLINES.into(), next);
-                            dev.save_state();
-                            cx.refresh_windows();
-                        }),
-                    ),
+                Button::new("exercise", "滚动当前页测一次")
+                    .disabled(!dev.state.flag(FLAG_FRAME_LOG))
+                    .on_click(|_, _, cx| crate::frame_log::exercise(cx)),
             )
             .child(heading("状态"))
             .child(

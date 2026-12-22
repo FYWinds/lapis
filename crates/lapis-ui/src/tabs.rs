@@ -26,6 +26,8 @@ struct Measured {
 pub struct Tabs {
     id: ElementId,
     items: Vec<SharedString>,
+    /// Behind the label of a tab: how much is in it.
+    count: Option<(usize, SharedString)>,
     selected: usize,
     divider: bool,
     on_change: Option<ChangeHandler>,
@@ -38,6 +40,7 @@ impl Tabs {
         Self {
             id: id.into(),
             items: Vec::new(),
+            count: None,
             selected,
             divider: false,
             on_change: None,
@@ -47,6 +50,12 @@ impl Tabs {
 
     pub fn items(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.items = items.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Says behind the label of the tab at `index` how much is in it.
+    pub fn count(mut self, index: usize, count: impl Into<SharedString>) -> Self {
+        self.count = Some((index, count.into()));
         self
     }
 
@@ -109,12 +118,25 @@ impl RenderOnce for Tabs {
             let chosen = index == selected;
             let on_change = self.on_change.clone();
             let measured = measured.clone();
+            let amount = self
+                .count
+                .as_ref()
+                .filter(|(at, _)| *at == index)
+                .map(|(_, amount)| {
+                    div()
+                        .ml(px(6.))
+                        .text_size(theme.text_small)
+                        .text_color(theme.text_tertiary)
+                        .child(amount.clone())
+                });
             Tab::new(index)
                 .selected(chosen)
                 .set_position(index + 1, count)
                 .flex_none()
                 .h(px(38.))
                 .px(px(4.))
+                .flex()
+                .items_center()
                 .rounded(theme.radius_sm)
                 .cursor_pointer()
                 .text_color(if chosen { text } else { text_secondary })
@@ -170,6 +192,7 @@ impl RenderOnce for Tabs {
                             .size_full(),
                         ),
                 )
+                .children(amount)
         });
 
         let on_key = self.on_change.clone();

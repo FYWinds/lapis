@@ -8,7 +8,9 @@ use gpui_base::actions::{SelectDown, SelectUp};
 use gpui_base::{Align, POPUP_PRIORITY, Placement, Positioner, Presence, Scrollbar};
 
 use crate::checkbox::focus_ring;
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, motion};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, component_meta, motion,
+};
 
 static META: ComponentMeta = component_meta!("Select");
 
@@ -341,16 +343,13 @@ impl RenderOnce for Select {
                     .flex()
                     .flex_col()
                     .p(px(4.))
-                    .rounded(theme.radius_lg)
-                    .bg(theme.floating)
-                    .border_1()
-                    .border_color(theme.border)
-                    .shadow(theme.shadow_floating())
+                    .relative()
                     .font(theme.font())
                     .text_size(theme.text_body)
                     .text_color(theme.text)
                     .opacity(presence.progress)
                     .role(Role::ListBox)
+                    .child(Glass::small(theme.radius_lg).pane(cx))
                     .child(
                         div()
                             .relative()

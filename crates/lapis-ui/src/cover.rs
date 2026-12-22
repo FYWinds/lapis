@@ -1,35 +1,50 @@
+use std::sync::Arc;
+
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, SharedString, Window, div, hsla,
-    linear_color_stop, linear_gradient, prelude::*, px, white,
+    AnyElement, App, FontWeight, ImageSource, IntoElement, ObjectFit, Pixels, RenderImage,
+    RenderOnce, SharedString, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    white,
 };
 
+use crate::palette::seed_colors;
 use crate::{ActiveTheme, Icon, IconName};
 
-/// The two colours a seed stands for. The same seed always gives the same pair.
-fn colors(seed: u64) -> (Hsla, Hsla) {
-    // The golden angle spreads consecutive seeds around the colour wheel.
-    let hue = (seed as f32 * 137.508).rem_euclid(360.) / 360.;
-    (
-        hsla(hue, 0.46, 0.52, 1.),
-        hsla((hue + 0.10).fract(), 0.52, 0.26, 1.),
-    )
+/// The picture of a track, album or playlist, or what stands in for it.
+#[derive(Clone, Debug, Default)]
+pub enum CoverArt {
+    /// On its way: a quiet surface.
+    #[default]
+    Loading,
+    /// Something without a picture: a gradient that is always the same for
+    /// the same seed.
+    Seed(u64),
+    /// Decoded, and best as large as it is drawn: nothing smooths it when it
+    /// is scaled down.
+    Picture(Arc<RenderImage>),
 }
 
-/// The square artwork of a track, album or playlist. Until there are images
-/// it is a gradient derived from a seed.
+impl From<u64> for CoverArt {
+    fn from(seed: u64) -> Self {
+        Self::Seed(seed)
+    }
+}
+
+/// Square artwork. Children lie on top of it.
 #[derive(IntoElement)]
 pub struct Cover {
-    seed: u64,
+    art: CoverArt,
     size: Pixels,
     radius: Option<Pixels>,
+    children: Vec<AnyElement>,
 }
 
 impl Cover {
-    pub fn new(seed: u64, size: Pixels) -> Self {
+    pub fn new(art: impl Into<CoverArt>, size: Pixels) -> Self {
         Self {
-            seed,
+            art: art.into(),
             size,
             radius: None,
+            children: Vec::new(),
         }
     }
 
@@ -39,26 +54,58 @@ impl Cover {
     }
 }
 
+impl ParentElement for Cover {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
 impl RenderOnce for Cover {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (from, to) = colors(self.seed);
-        div()
+        let theme = cx.theme();
+        let radius = self.radius.unwrap_or(theme.radius_sm);
+        let cover = div()
+            .relative()
             .flex_none()
             .size(self.size)
-            .rounded(self.radius.unwrap_or(cx.theme().radius_sm))
-            .bg(linear_gradient(
-                145.,
-                linear_color_stop(from, 0.),
-                linear_color_stop(to, 1.),
-            ))
+            .rounded(radius)
             .flex()
             .items_center()
-            .justify_center()
-            .child(
-                Icon::new(IconName::Disc)
-                    .size(self.size * 0.42)
-                    .color(white().opacity(0.5)),
-            )
+            .justify_center();
+        let cover = match self.art {
+            CoverArt::Loading => cover.bg(theme.ink(0.07)),
+            CoverArt::Seed(seed) => {
+                let (from, to) = seed_colors(seed);
+                cover
+                    .bg(linear_gradient(
+                        145.,
+                        linear_color_stop(from, 0.),
+                        linear_color_stop(to, 1.),
+                    ))
+                    .child(
+                        Icon::new(IconName::Disc)
+                            .size(self.size * 0.42)
+                            .color(white().opacity(0.5)),
+                    )
+            }
+            CoverArt::Picture(picture) => cover
+                .child(
+                    img(ImageSource::Render(picture))
+                        .size_full()
+                        .rounded(radius)
+                        .object_fit(ObjectFit::Cover),
+                )
+                // Keeps a white cover from dissolving into a light page.
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(theme.border),
+                ),
+        };
+        cover.children(self.children)
     }
 }
 
@@ -67,6 +114,8 @@ impl RenderOnce for Cover {
 pub enum BadgeTone {
     #[default]
     Neutral,
+    /// Only an outline, for what is said on nearly every row.
+    Line,
     Accent,
     /// For audio quality marks.
     Gold,
@@ -77,6 +126,7 @@ pub enum BadgeTone {
 pub struct Badge {
     label: SharedString,
     tone: BadgeTone,
+    small: bool,
 }
 
 impl Badge {
@@ -84,7 +134,14 @@ impl Badge {
         Self {
             label: label.into(),
             tone: BadgeTone::default(),
+            small: false,
         }
+    }
+
+    /// For the second line of a list row.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
     }
 
     pub fn tone(mut self, tone: BadgeTone) -> Self {
@@ -98,18 +155,24 @@ impl RenderOnce for Badge {
         let theme = cx.theme();
         let ink = match self.tone {
             BadgeTone::Neutral => theme.text_secondary,
+            BadgeTone::Line => theme.text_tertiary,
             BadgeTone::Accent => theme.accent,
             BadgeTone::Gold => theme.gold,
         };
         div()
             .flex_none()
-            .h(px(16.))
-            .px(px(5.))
+            .h(px(if self.small { 14. } else { 16. }))
+            .px(px(if self.small { 4. } else { 5. }))
             .flex()
             .items_center()
             .rounded(theme.radius_xs)
-            .bg(ink.opacity(0.14))
-            .text_size(px(10.))
+            .map(|badge| match self.tone {
+                BadgeTone::Line => badge.border_1().border_color(theme.border_strong),
+                BadgeTone::Neutral => badge.bg(theme.ink(0.08)),
+                BadgeTone::Accent | BadgeTone::Gold => badge.bg(ink.opacity(0.14)),
+            })
+            .whitespace_nowrap()
+            .text_size(px(if self.small { 9.5 } else { 10. }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
             .child(self.label)

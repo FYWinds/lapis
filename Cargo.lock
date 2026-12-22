@@ -1844,7 +1844,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -1954,7 +1954,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -1978,7 +1978,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "criterion",
@@ -1990,7 +1990,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2000,7 +2000,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2018,7 +2018,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2034,7 +2034,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2066,7 +2066,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2088,7 +2088,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2113,7 +2113,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2152,7 +2152,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2182,7 +2182,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2211,7 +2211,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2219,7 +2219,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2235,7 +2235,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2257,7 +2257,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2283,7 +2283,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2298,7 +2298,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "schemars",
  "serde",
@@ -2308,7 +2308,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "heapless",
  "rayon",
@@ -2317,7 +2317,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/zed-industries/gpui?rev=65a5483f1eb6a7c447b51fc62dac5f71e16b51d5#65a5483f1eb6a7c447b51fc62dac5f71e16b51d5"
+source = "git+https://github.com/FYWinds/gpui-lapis?rev=d6e83b3853b0e28c11577b252b7866d09cd18f14#d6e83b3853b0e28c11577b252b7866d09cd18f14"
 dependencies = [
  "anyhow",
  "log",
@@ -2886,8 +2886,10 @@ dependencies = [
  "gpui",
  "gpui-base",
  "gpui_platform",
+ "image",
  "lapis-devtools",
  "lapis-experiments",
+ "lapis-model",
  "lapis-ui",
 ]
 
@@ -2942,6 +2944,8 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui-base",
+ "jiff",
+ "kurbo",
  "lapis-experiments",
 ]
 

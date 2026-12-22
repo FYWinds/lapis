@@ -6,11 +6,11 @@ use gpui::{
     App, ElementId, FontWeight, Global, Hsla, IntoElement, Pixels, RenderOnce, SharedString,
     Window, deferred, div, prelude::*, px,
 };
-use gpui_base::{ElementExt as _, Presence, transition};
+use gpui_base::{ElementExt as _, Presence};
 
 use crate::{
-    ActiveTheme, Button, ComponentMeta, ComponentUse, Icon, IconButton, IconName, Theme,
-    component_meta, motion,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, Theme, component_meta,
+    metrics::BAR_ROOM, motion,
 };
 
 static META: ComponentMeta = component_meta!("ToastLayer");
@@ -58,7 +58,7 @@ impl Toast {
         }
     }
 
-    /// A second, quieter line.
+    /// What it is about, quieter, after the message.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
@@ -274,8 +274,8 @@ fn key(name: &'static str, id: u64) -> ElementId {
     ElementId::NamedInteger(name.into(), id)
 }
 
-/// Where toasts appear. Mount one in a `relative` container, such as the page
-/// area; toasts stack upward from its bottom centre.
+/// Where toasts appear. Mount one in the `relative` root of the window; toasts
+/// stack upward from above the player bar.
 #[derive(IntoElement)]
 pub struct ToastLayer {
     usage: ComponentUse,
@@ -299,19 +299,12 @@ impl Default for ToastLayer {
 
 impl RenderOnce for ToastLayer {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (entries, hovered): (Vec<(u64, Toast, bool)>, _) = cx
+        let entries: Vec<(u64, Toast, bool)> = cx
             .try_global::<Toasts>()
-            .map_or_else(Default::default, |toasts| {
-                let queue = &toasts.queue;
-                (
-                    queue
-                        .entries
-                        .iter()
-                        .map(|entry| (entry.id, entry.value.clone(), entry.active()))
-                        .collect(),
-                    queue.hovered,
-                )
-            });
+            .into_iter()
+            .flat_map(|toasts| &toasts.queue.entries)
+            .map(|entry| (entry.id, entry.value.clone(), entry.active()))
+            .collect();
 
         let slots: Vec<_> = entries
             .into_iter()
@@ -332,14 +325,7 @@ impl RenderOnce for ToastLayer {
                     })
                     .read(cx)
                     .clone();
-                let close = transition(
-                    key("toast-close", id),
-                    if hovered == Some(id) { 1. } else { 0. },
-                    motion::fade(),
-                    window,
-                    cx,
-                );
-                Some(slot(id, toast, shown.progress, close, height, cx))
+                Some(slot(id, toast, shown.progress, height, cx))
             })
             .collect();
 
@@ -352,7 +338,7 @@ impl RenderOnce for ToastLayer {
             .justify_end()
             .items_center()
             .px(px(16.))
-            .pb(px(16.))
+            .pb(px(BAR_ROOM + 20.))
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
@@ -373,7 +359,6 @@ fn slot(
     id: u64,
     toast: Toast,
     progress: f32,
-    close: f32,
     height: Rc<Cell<Pixels>>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -381,28 +366,26 @@ fn slot(
     let icon = toast
         .leading_icon()
         .map(|icon| Icon::new(icon).size(px(16.)).color(toast.icon_color(theme)));
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .child(toast.title.clone()),
-        )
-        .children(toast.description.clone().map(|description| {
-            div()
-                .text_size(theme.text_small)
-                .text_color(theme.text_secondary)
-                .child(description)
-        }));
     let action = toast.action.clone().map(|(label, handler)| {
-        Button::new(key("toast-action", id), label).on_click(move |_, window, cx| {
-            handler(window, cx);
-            update(cx, |queue, now| queue.dismiss(id, now));
-        })
+        let hover = theme.hover;
+        div()
+            .id(key("toast-action", id))
+            .flex_none()
+            .h(px(26.))
+            .px(px(10.))
+            .mr(px(-10.))
+            .flex()
+            .items_center()
+            .rounded(px(13.))
+            .cursor_pointer()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.accent)
+            .hover(move |style| style.bg(hover))
+            .on_click(move |_, window, cx| {
+                handler(window, cx);
+                update(cx, |queue, now| queue.dismiss(id, now));
+            })
+            .child(label)
     });
 
     let card = gpui_base::Toast::new(key("toast", id))
@@ -412,32 +395,26 @@ fn slot(
             let hovered = *hovered;
             update(cx, |queue, now| queue.hover(id, hovered, now));
         })
+        .relative()
         .flex()
         .items_center()
         .gap(px(10.))
-        .min_w(px(240.))
-        .max_w(px(420.))
-        .min_h(px(48.))
-        .pl(px(14.))
-        .pr(px(8.))
-        .py(px(8.))
-        .rounded(theme.radius_lg)
-        .bg(theme.floating)
-        .border_1()
-        .border_color(theme.border_strong)
-        .shadow(theme.shadow_floating())
+        .max_w(px(520.))
+        .min_h(px(38.))
+        .px(px(16.))
+        .py(px(6.))
         .opacity(progress)
+        .child(Glass::small(px(19.)).backing(0.35).pane(cx))
         .children(icon)
-        .child(text)
-        .children(action)
-        .child(
-            div().opacity(close).child(
-                IconButton::new(key("toast-dismiss", id), IconName::X)
-                    .size(px(22.))
-                    .icon_size(px(12.))
-                    .on_click(move |_, _, cx| update(cx, |queue, now| queue.dismiss(id, now))),
-            ),
-        );
+        .child(div().min_w_0().truncate().child(toast.title.clone()))
+        .children(toast.description.clone().map(|description| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(theme.text_secondary)
+                .child(description)
+        }))
+        .children(action);
 
     let measured = height.get();
     div()
@@ -451,7 +428,7 @@ fn slot(
                 .left_0()
                 .right_0()
                 .bottom_0()
-                .pt(px(10.))
+                .pt(px(8.))
                 .flex()
                 .justify_center()
                 .on_prepaint(move |bounds, window, _| {

@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
-    ParentElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    ParentElement, RenderOnce, SharedString, Window, div, prelude::*, px, with_effect,
 };
 use gpui_base::Presence;
 
 use crate::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, IconButton, IconName,
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Glass, IconButton, IconName,
     component_meta, motion,
 };
 
@@ -189,19 +189,14 @@ impl RenderOnce for Dialog {
                 // Presses on the panel stay off the scrim.
                 .occlude()
                 .relative()
-                // Rises a little while it fades in; leaving, it only fades.
-                .top(px(if open { 12. * (1. - progress) } else { 0. }))
-                .opacity(progress)
                 .w(px(420.))
                 .max_w(window.viewport_size().width - px(48.))
                 .p(px(24.))
                 .flex()
                 .flex_col()
                 .rounded(theme.radius_xl)
-                .bg(theme.floating)
                 .border_1()
                 .border_color(theme.border)
-                .shadow(theme.shadow_floating())
                 .font(theme.font())
                 .text_size(theme.text_body)
                 .text_color(theme.text)
@@ -243,6 +238,16 @@ impl RenderOnce for Dialog {
                 .when(!open, |panel| {
                     panel.child(div().absolute().inset_0().occlude())
                 });
+
+            // The scale starts close to the end: it is large.
+            let panel = with_effect(
+                panel,
+                Glass::small(theme.radius_xl)
+                    .backing(0.72)
+                    .effect(theme)
+                    .opacity(progress)
+                    .scale(0.94 + 0.06 * progress),
+            );
 
             // Above the scrim, so the window can still be moved and closed.
             let title_bar = crate::window_controls::title_bar_overlay(window, cx);

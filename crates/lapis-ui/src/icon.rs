@@ -34,6 +34,7 @@ macro_rules! icons {
 
 icons! {
     AudioLines => "audio-lines",
+    Ban => "ban",
     Check => "check",
     ChevronDown => "chevron-down",
     ChevronLeft => "chevron-left",
@@ -43,6 +44,7 @@ icons! {
     CircleCheck => "circle-check",
     CircleUser => "circle-user",
     Clock => "clock",
+    Cloud => "cloud",
     Compass => "compass",
     Copy => "copy",
     Disc => "disc-3",
@@ -51,21 +53,30 @@ icons! {
     Flask => "flask-conical",
     Heart => "heart",
     HeartFilled => "heart-filled",
+    HeartOff => "heart-off",
+    HeartPulse => "heart-pulse",
     House => "house",
+    Inbox => "inbox",
     Info => "info",
     LayoutGrid => "layout-grid",
     Library => "library",
     Link => "link",
     List => "list",
     ListMusic => "list-music",
+    ListOrdered => "list-ordered",
     ListPlus => "list-plus",
     ListStart => "list-start",
+    Locate => "locate-fixed",
+    Lock => "lock",
+    LogOut => "log-out",
     Maximize => "maximize-2",
     Mic => "mic",
     MicVocal => "mic-vocal",
     Minus => "minus",
+    Monitor => "monitor",
     Moon => "moon",
     MousePointerClick => "mouse-pointer-click",
+    Music => "music",
     Palette => "palette",
     PanelLeft => "panel-left",
     Pause => "pause",
@@ -77,6 +88,7 @@ icons! {
     Radio => "radio",
     Repeat => "repeat",
     RepeatOne => "repeat-1",
+    RotateCw => "rotate-cw",
     Search => "search",
     Settings => "settings",
     Shuffle => "shuffle",
@@ -93,8 +105,25 @@ icons! {
     Volume1 => "volume-1",
     Volume2 => "volume-2",
     VolumeX => "volume-x",
+    WifiOff => "wifi-off",
     X => "x",
 }
+
+impl IconName {
+    /// The drawing, for code that takes its lines apart.
+    pub(crate) fn source(self) -> &'static str {
+        let path = self.path();
+        FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .and_then(|(_, bytes)| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// One bar of the moving level that marks what is playing. Not an icon of the
+/// set: it is stretched.
+pub(crate) const LEVEL_BAR: &str = "shapes/level-bar.svg";
 
 /// Serves the files embedded in the client. Give it to the application:
 /// `gpui_platform::application().with_assets(lapis_ui::Assets)`.
@@ -102,6 +131,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == LEVEL_BAR {
+            let bytes = include_bytes!("../assets/shapes/level-bar.svg");
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         Ok(FILES
             .iter()
             .find(|(name, _)| *name == path)

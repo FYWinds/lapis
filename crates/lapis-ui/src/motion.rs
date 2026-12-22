@@ -8,7 +8,7 @@
 //!
 //! Colours and opacity use timed transitions with cubic Bézier easing.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, ElementId, Window};
 use gpui_base::{Easing, Sequence, Spring, Stagger, StaggerOrigin, Transition};
@@ -73,4 +73,22 @@ pub fn entrance(
 /// Delay of item `index` of `count` that enter one after another.
 pub fn stagger(index: usize, count: usize) -> Duration {
     Stagger::new(Duration::from_millis(40), StaggerOrigin::First).delay(index, count)
+}
+
+/// Eased progress from 0 to 1 of something that began at `start`; asks for the
+/// next frame until it is done. For state that knows when it changed; the
+/// functions keyed by an id are for everything else.
+pub fn since(
+    start: Instant,
+    length: Duration,
+    easing: Easing,
+    window: &mut Window,
+    cx: &App,
+) -> f32 {
+    let elapsed = start.elapsed();
+    if cx.reduce_motion() || elapsed >= length {
+        return 1.;
+    }
+    window.request_animation_frame();
+    easing.sample(elapsed.as_secs_f32() / length.as_secs_f32())
 }

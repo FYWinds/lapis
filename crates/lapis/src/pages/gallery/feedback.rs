@@ -4,12 +4,11 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Context, FontWeight, IntoElement, Pixels, Render, SharedString, Window, div,
-    prelude::*, px, relative,
+    prelude::*, px,
 };
-use lapis_experiments::registry::TrackRowDensity;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ConfirmDialog, Cover, Dialog, ExperimentsExt, IconName,
-    Skeleton, Toast, ToastTone, Toggle, TrackRow, toast,
+    ActiveTheme, Button, ButtonVariant, ConfirmDialog, Cover, Dialog, IconName, Message, Skeleton,
+    Toast, ToastTone, Toggle, TrackRow, toast,
 };
 
 use super::{card, row};
@@ -21,15 +20,6 @@ const TRACKS: [(&str, &str, &str, &str); 4] = [
     ("Neon Ferry", "Lumen Coast", "Harbor Lights", "4:05"),
     ("纸飞机与晚霞", "七号公园", "夏日剪影（加长版）", "2:52"),
     ("Quiet Orbit", "Astra Vale / 林间", "Satellites", "5:18"),
-];
-
-/// Widths of the skeleton bars of each row, so the rows do not look stamped:
-/// title and artists as a share of the heading, album in pixels.
-const BARS: [(f32, f32, f32); 4] = [
-    (0.46, 0.28, 120.),
-    (0.34, 0.22, 150.),
-    (0.52, 0.31, 96.),
-    (0.40, 0.25, 136.),
 ];
 
 pub struct FeedbackDemo {
@@ -323,11 +313,10 @@ impl FeedbackDemo {
         let loading = self.loading;
         let rows: Vec<_> = TRACKS
             .iter()
-            .zip(BARS)
             .enumerate()
-            .map(|(index, (&(title, artists, album, duration), bars))| {
+            .map(|(index, &(title, artists, album, duration))| {
                 if loading {
-                    skeleton_row(bars, cx).into_any_element()
+                    TrackRow::loading(("feedback-loading", index), index).into_any_element()
                 } else {
                     TrackRow::new(("feedback-track", index), index)
                         .cover(index as u64 + 11)
@@ -410,93 +399,25 @@ fn line(size: Pixels) -> Pixels {
     size * 1.618
 }
 
-/// A track row while it loads: the geometry of `TrackRow` with bars in place
-/// of the text and a block in place of the artwork.
-fn skeleton_row((title, artists, album): (f32, f32, f32), cx: &App) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let comfortable = cx.experiment::<TrackRowDensity>() == TrackRowDensity::Comfortable;
-    let bar = |width: gpui::DefiniteLength, height: f32| {
-        Skeleton::new()
-            .w(width)
-            .h(px(height))
-            .rounded(theme.radius_xs)
-    };
-    // Each bar sits centred in a box as tall as the line it replaces.
-    let title_line = div()
-        .h(line(theme.text_body))
-        .flex()
-        .items_center()
-        .child(bar(relative(title), 11.));
-    let artists_line = div()
-        .h(line(theme.text_small))
-        .flex()
-        .items_center()
-        .child(bar(relative(artists), 9.));
-    let heading = if comfortable {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .child(title_line)
-            .child(artists_line)
-    } else {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(title_line.flex_1())
-            .child(artists_line.flex_1())
-    };
-
-    div()
-        .h(TrackRow::height(cx))
-        .w_full()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .px(px(8.))
-        .child(
-            div()
-                .flex_none()
-                .w(px(28.))
-                .flex()
-                .justify_center()
-                .child(bar(px(14.).into(), 9.)),
-        )
-        .when(comfortable, |row| {
-            row.child(
-                Skeleton::new()
-                    .flex_none()
-                    .size(px(40.))
-                    .rounded(theme.radius_sm),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .border_b_1()
-                .border_color(theme.divider)
-                .child(heading.flex_1().min_w_0())
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(220.))
-                        .child(bar(px(album).into(), 10.)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(48.))
-                        .flex()
-                        .justify_end()
-                        .child(bar(px(28.).into(), 9.)),
+fn messages(cx: &App) -> impl IntoElement + use<> {
+    card("Message", "空、出错、离线、未登录、没有权限", cx).child(
+        row()
+            .child(div().w(px(300.)).child(
+                Message::new(IconName::Inbox, "这里还没有内容").text("放进来的歌会出现在这里"),
+            ))
+            .child(
+                div().w(px(300.)).child(
+                    Message::new(IconName::CircleAlert, "没能加载出来")
+                        .text("服务器没有回应，再试一次通常就好")
+                        .action(Button::new("message-retry", "重试").icon(IconName::RotateCw)),
                 ),
-        )
+            )
+            .child(
+                div()
+                    .w(px(300.))
+                    .child(Message::new(IconName::WifiOff, "没有网络").text("连上网络后再试一次")),
+            ),
+    )
 }
 
 impl Render for FeedbackDemo {
@@ -508,5 +429,6 @@ impl Render for FeedbackDemo {
             .child(self.dialogs(cx))
             .child(self.toasts(cx))
             .child(self.skeletons(cx))
+            .child(messages(cx))
     }
 }

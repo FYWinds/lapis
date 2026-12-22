@@ -9,11 +9,13 @@
 //!   and restart comes back to the same place.
 
 mod capture;
+mod frame_log;
 mod panel;
 mod picker;
 mod state;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, BorderStyle, Bounds, Entity, Global, IntoElement, KeyBinding, Pixels,
@@ -33,6 +35,24 @@ actions!(lapis_dev, [TogglePicker, ToggleDevPanel]);
 /// Debug switch: draw the bounds of every tagged component.
 pub(crate) const FLAG_COMPONENT_OUTLINES: &str = "component-outlines";
 
+/// Debug switch: measure the time between frames.
+pub(crate) const FLAG_FRAME_LOG: &str = "frame-log";
+
+/// Makes the choice of the option at an index.
+type Choose = Rc<dyn Fn(usize, &mut App)>;
+
+/// Something of the app the development panel can change. What was chosen is
+/// remembered for the next run.
+pub struct Choice {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub note: &'static str,
+    /// Identifier and name of each.
+    pub options: Vec<(&'static str, &'static str)>,
+    pub current: Box<dyn Fn(&App) -> usize>,
+    pub choose: Choose,
+}
+
 /// What the app tells the development tools about itself.
 pub struct AppInfo {
     /// Name and version, as reported to the agent.
@@ -50,6 +70,8 @@ pub(crate) struct DevTools {
     pub(crate) picker: Option<Entity<picker::Picker>>,
     /// The pick tool's side panel is showing in the main window.
     pub(crate) picker_open: bool,
+    pub(crate) choices: Vec<Choice>,
+    frames: frame_log::FrameLog,
 }
 
 impl Global for DevTools {}
@@ -85,6 +107,8 @@ pub fn init(cx: &mut App, info: AppInfo) {
         panel_window: None,
         picker: None,
         picker_open: false,
+        choices: Vec::new(),
+        frames: frame_log::FrameLog::default(),
     });
 
     cx.bind_keys([
@@ -154,6 +178,34 @@ pub fn set_appearance_mode(cx: &mut App, mode: AppearanceMode) {
     dev.save_state();
 }
 
+/// Adds a choice to the development panel, and makes it as it was made in the
+/// last run.
+pub fn offer(cx: &mut App, choice: Choice) {
+    let dev = cx.global_mut::<DevTools>();
+    let saved = dev.state.choices.get(choice.id).and_then(|saved| {
+        let is = |option: &(&str, &str)| option.0 == saved;
+        choice.options.iter().position(is)
+    });
+    let choose = choice.choose.clone();
+    dev.choices.push(choice);
+    if let Some(index) = saved {
+        choose(index, cx);
+    }
+}
+
+pub(crate) fn choose(cx: &mut App, choice: usize, option: usize) {
+    let dev = cx.global_mut::<DevTools>();
+    let Some(offered) = dev.choices.get(choice) else {
+        return;
+    };
+    let id = offered.options[option].0;
+    let choose = offered.choose.clone();
+    dev.state.choices.insert(offered.id.into(), id.into());
+    dev.save_state();
+    choose(option, cx);
+    cx.refresh_windows();
+}
+
 /// The page that was open when the last run ended.
 pub fn saved_route(cx: &App) -> Option<String> {
     cx.global::<DevTools>().state.route.clone()
@@ -207,9 +259,34 @@ pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Adapts the options of the main window to the debug switches. With
+/// `LAPIS_DEV_BACKGROUND` set it opens behind the window in use, for a tool
+/// that looks at it while the user works on.
+pub fn window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
+    if std::env::var_os("LAPIS_DEV_BACKGROUND").is_some() {
+        options.focus = false;
+    }
+    if cx.global::<DevTools>().state.flag(FLAG_FRAME_LOG) {
+        // Otherwise a window in the background only gets thirty a second.
+        options.inactive_frame_interval = None;
+    }
+    options
+}
+
+/// Whether something looks at the components of the whole window: a view that
+/// is not drawn again does not report the ones in it.
+pub fn watches_components(cx: &App) -> bool {
+    let dev = cx.global::<DevTools>();
+    dev.picker_open || dev.state.flag(FLAG_COMPONENT_OUTLINES)
+}
+
 /// Call at the start of the render of a window's root view.
 pub fn begin_frame(window: &Window, cx: &mut App) {
     ComponentFrame::begin(window, cx);
+    let dev = cx.global_mut::<DevTools>();
+    if dev.main_window == Some(window.window_handle()) && dev.state.flag(FLAG_FRAME_LOG) {
+        dev.frames.frame();
+    }
 }
 
 /// What the development tools draw over the main window, if anything.
@@ -233,18 +310,20 @@ pub fn overlay(cx: &App) -> Option<impl IntoElement + use<>> {
 }
 
 /// The entry points of the development tools, for the app's sidebar.
-pub fn sidebar_controls(cx: &App) -> impl IntoElement + use<> {
+/// `low` for a window with little height.
+pub fn sidebar_controls(low: bool, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.))
         .child(
             NavItem::new("dev-pick", IconName::MousePointerClick, "选取反馈")
+                .low(low)
                 .selected(cx.global::<DevTools>().picker_open)
                 .on_click(|_, _, cx| toggle_picker(cx)),
         )
         .child(
             NavItem::new("dev-panel", IconName::Flask, "开发面板")
+                .low(low)
                 .on_click(|_, _, cx| toggle_panel(cx)),
         )
 }

@@ -2,6 +2,8 @@ mod feedback;
 mod forms;
 mod menus;
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, Pixels, Render, SharedString,
     Window, div, prelude::*, px, rgb,
@@ -9,10 +11,13 @@ use gpui::{
 use gpui_base::{Presence, Spring, spring};
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Badge, BadgeTone, Button, ButtonVariant, ColorScheme,
-    ComponentMeta, ComponentUse, Cover, Icon, IconButton, IconName, InputState, NavItem, PlayerBar,
-    Repeat, SearchField, Segmented, Slider, SliderEvent, SliderState, Toggle, TrackRow,
+    ComponentMeta, ComponentUse, Cover, FloatRegion, Glass, GlassButton, Icon, IconButton,
+    IconName, InputState, Menu, MenuItem, ModeButton, MorphStyle, NavItem, NowPlaying, PageFrame,
+    PageScroll, PlayerBar, SearchField, Segmented, Slider, SliderState, Toggle, TrackRow,
     component_meta, motion,
 };
+
+use crate::navigator::{Headline, Page};
 
 static META: ComponentMeta = component_meta!("GalleryPage");
 
@@ -27,11 +32,12 @@ pub struct GalleryPage {
     slider: Entity<SliderState>,
     playing: bool,
     liked: bool,
-    shuffle: bool,
-    repeat: Repeat,
+    mode: usize,
+    motion: usize,
     /// Position of the demo player bar, from 0 to 1.
-    seek: Entity<SliderState>,
-    seeking: bool,
+    position: f32,
+    region: FloatRegion,
+    scroll: PageScroll,
     /// Which end the spring demo rests at.
     spring_end: bool,
     present: bool,
@@ -46,18 +52,6 @@ impl GalleryPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let slider = cx.new(|_| SliderState::new().min(0.).max(100.).default_value(64.));
         cx.observe(&slider, |_, _, cx| cx.notify()).detach();
-        let seek = cx.new(|_| {
-            SliderState::new()
-                .min(0.)
-                .max(1.)
-                .step(0.001)
-                .default_value(0.32)
-        });
-        cx.observe(&seek, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&seek, |this, _, event: &SliderEvent, _| {
-            this.seeking = matches!(event, SliderEvent::Change(_));
-        })
-        .detach();
         Self {
             toggle: true,
             clicks: 0,
@@ -67,10 +61,11 @@ impl GalleryPage {
             slider,
             playing: true,
             liked: false,
-            shuffle: false,
-            repeat: Repeat::Off,
-            seek,
-            seeking: false,
+            mode: 0,
+            motion: 0,
+            position: 0.32,
+            region: FloatRegion::new(),
+            scroll: PageScroll::new(),
             spring_end: false,
             present: true,
             replays: 0,
@@ -89,6 +84,16 @@ impl GalleryPage {
             change(this);
             cx.notify();
         })
+    }
+}
+
+impl Page for GalleryPage {
+    fn scroll(&self) -> &PageScroll {
+        &self.scroll
+    }
+
+    fn headline(_: &Entity<Self>, _: &mut Window, _: &mut gpui::App) -> Option<Headline> {
+        None
     }
 }
 
@@ -414,31 +419,30 @@ impl Render for GalleryPage {
                 ),
         );
 
-        let small =
-            card(
-                "Badge、Cover、Icon",
-                "封面在有图片之前是按种子生成的渐变",
-                cx,
-            )
-            .child(
-                row()
-                    .child(Badge::new("无损").tone(BadgeTone::Gold))
-                    .child(Badge::new("Hi-Res").tone(BadgeTone::Gold))
-                    .child(Badge::new("VIP").tone(BadgeTone::Accent))
-                    .child(Badge::new("MV")),
-            )
-            .child(row().children(
-                (0..8).map(|seed| Cover::new(seed, px(56.)).radius(cx.theme().radius_md)),
-            ))
-            .child(
-                row()
-                    .gap(px(10.))
-                    .children(IconName::ALL.iter().map(|&icon| {
-                        Icon::new(icon)
-                            .size(px(18.))
-                            .color(cx.theme().text_secondary)
-                    })),
-            );
+        let small = card(
+            "Badge、Cover、Icon",
+            "封面在有图片之前是按种子生成的渐变",
+            cx,
+        )
+        .child(
+            row()
+                .child(Badge::new("无损").tone(BadgeTone::Gold))
+                .child(Badge::new("Hi-Res").tone(BadgeTone::Gold))
+                .child(Badge::new("VIP").tone(BadgeTone::Accent))
+                .child(Badge::new("MV")),
+        )
+        .child(row().children(
+            (0..8_u64).map(|seed| Cover::new(seed, px(56.)).radius(cx.theme().radius_md)),
+        ))
+        .child(
+            row()
+                .gap(px(10.))
+                .children(IconName::ALL.iter().map(|&icon| {
+                    Icon::new(icon)
+                        .size(px(18.))
+                        .color(cx.theme().text_secondary)
+                })),
+        );
 
         let navigation = card("NavItem", "", cx).child(
             div().w(px(220.)).flex().flex_col().children(
@@ -457,7 +461,7 @@ impl Render for GalleryPage {
             ),
         );
 
-        let tracks = card("TrackRow", "普通、选中、正在播放、过长", cx).child(
+        let tracks = card("TrackRow", "普通、选中、正在播放、过长、加载中、没有了", cx).child(
             div()
                 .flex()
                 .flex_col()
@@ -484,35 +488,158 @@ impl Render for GalleryPage {
                         .artists("青柠计划 / 白昼信号 / Kite & Co. / ゆきのまち / 南塔")
                         .album("二十四小时便利店（十周年纪念版，附现场录音）")
                         .duration("12:48"),
-                ),
+                )
+                .child(TrackRow::loading("row-loading", 4))
+                .child(TrackRow::missing("row-missing", 5, "这首歌不在了")),
         );
 
-        // An invented track of three minutes and seven seconds.
-        let elapsed = (self.seek.read(cx).value().end() * 187.) as u32;
-        let player_bar = card("PlayerBar", "拖动或点顶上的线跳转；随机和循环可以切", cx).child(
-            div()
-                .border_1()
-                .border_color(cx.theme().border)
-                .rounded(cx.theme().radius_sm)
-                .mt(px(8.))
-                .child(
-                    PlayerBar::new("gallery-player-bar", &self.seek)
-                        .seeking(self.seeking)
-                        .cover(7)
-                        .title("晚风里的 Garden")
-                        .artists("青柠计划")
-                        .quality("无损")
-                        .playing(self.playing)
-                        .liked(self.liked)
-                        .shuffle(self.shuffle)
-                        .repeat(self.repeat)
-                        .times(format!("{}:{:02}", elapsed / 60, elapsed % 60), "3:07")
-                        .on_play_pause(Self::set(cx, |this| this.playing = !this.playing))
-                        .on_like(Self::set(cx, |this| this.liked = !this.liked))
-                        .on_shuffle(Self::set(cx, |this| this.shuffle = !this.shuffle))
-                        .on_repeat(Self::set(cx, |this| this.repeat = this.repeat.next())),
-                ),
-        );
+        const MODES: [(IconName, &str); 5] = [
+            (IconName::ListOrdered, "顺序播放"),
+            (IconName::Repeat, "列表循环"),
+            (IconName::RepeatOne, "单曲循环"),
+            (IconName::Shuffle, "随机播放"),
+            (IconName::HeartPulse, "心动模式"),
+        ];
+        let (icon, name) = MODES[self.mode];
+        let this = cx.entity().downgrade();
+        let (listed, clicked) = (this.clone(), this.clone());
+        let mode = ModeButton::new(
+            "gallery-mode",
+            icon,
+            name,
+            move |_, _| {
+                MODES
+                    .iter()
+                    .enumerate()
+                    .fold(Menu::new(), |menu, (index, (icon, name))| {
+                        let this = listed.clone();
+                        menu.item(MenuItem::new(*name).icon(*icon).on_select(move |_, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.mode = index;
+                                cx.notify();
+                            });
+                        }))
+                    })
+            },
+            move |_, cx| {
+                let next = clicked.update(cx, |this, cx| {
+                    this.mode = (this.mode + 1) % MODES.len();
+                    cx.notify();
+                    this.mode
+                });
+                MODES[next.unwrap_or(0)].1.into()
+            },
+        )
+        .style(MorphStyle::ALL[self.motion])
+        .over(&self.region);
+        let sought = this.clone();
+        let length = Duration::from_secs(187);
+        let bar = PlayerBar::new("gallery-player-bar", &self.region)
+            .now(Some(NowPlaying {
+                cover: 7.into(),
+                title: "晚风里的 Garden".into(),
+                artists: "青柠计划".into(),
+                liked: self.liked,
+                position: length.mul_f32(self.position),
+                length,
+                quality: None,
+            }))
+            .playing(self.playing)
+            .mode(mode)
+            .on_play_pause(Self::set(cx, |this| this.playing = !this.playing))
+            .on_like(Self::set(cx, |this| this.liked = !this.liked))
+            .on_previous(Self::set(cx, |this| this.position = 0.))
+            .on_next(Self::set(cx, |this| this.position = 0.))
+            .on_seek(move |to, _, cx| {
+                let _ = sought.update(cx, |this, cx| {
+                    this.position = to;
+                    cx.notify();
+                });
+            });
+        let styles = Segmented::new("morph-style", self.motion)
+            .items(MorphStyle::ALL.map(MorphStyle::name))
+            .on_change(move |index, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.motion = index;
+                    cx.notify();
+                });
+            });
+        let player_bar = card(
+            "PlayerBar、ModeButton",
+            "沿着上边拖动跳转；点模式按钮看切换动画，右键列出全部",
+            cx,
+        )
+        .child(div().h(px(64.)).mt(px(6.)).child(bar))
+        .child(row().child(styles));
+
+        let covers = |size: f32| {
+            (0..12_u64).map(move |seed| Cover::new(seed * 7 + 2, px(size)).radius(px(0.)))
+        };
+        let glass = card("Glass", "上：小块。下：大块，和加了底色的", cx)
+            .child(
+                div()
+                    .relative()
+                    .h(px(90.))
+                    .overflow_hidden()
+                    .flex()
+                    .children(covers(90.))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(12.))
+                            .children(["移上来变亮", "按下发光"].map(|label| {
+                                GlassButton::new(label, px(18.))
+                                    .h(px(36.))
+                                    .px(px(16.))
+                                    .flex()
+                                    .items_center()
+                                    .child(label)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(150.))
+                    .overflow_hidden()
+                    .flex()
+                    .children(covers(150.))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(16.))
+                            .children([0., 0.35, 0.72].map(|backing| {
+                                div()
+                                    .relative()
+                                    .w(px(230.))
+                                    .h(px(110.))
+                                    .p(px(16.))
+                                    .child(Glass::large(px(20.)).backing(backing).pane(cx))
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(4.))
+                                            .child(format!("底色 {backing}"))
+                                            .child(
+                                                div()
+                                                    .text_size(cx.theme().text_small)
+                                                    .text_color(cx.theme().text_on_glass)
+                                                    .child("玻璃上的次要文字用 text_on_glass"),
+                                            ),
+                                    )
+                            })),
+                    ),
+            );
 
         // Motion.
         let travel = 360.;
@@ -698,8 +825,10 @@ impl Render for GalleryPage {
                 ),
             );
 
-        let page = div().id("gallery").size_full().overflow_y_scroll().child(
+        let page = PageFrame::new("gallery", &self.scroll).child(
             div()
+                .relative()
+                .child(self.scroll.title_marker())
                 .max_w(px(980.))
                 .flex()
                 .flex_col()
@@ -721,6 +850,7 @@ impl Render for GalleryPage {
                 .child(navigation)
                 .child(tracks)
                 .child(player_bar)
+                .child(glass)
                 .child(self.menus.clone())
                 .child(self.feedback.clone())
                 .child(self.forms.clone())

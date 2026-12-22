@@ -1,0 +1,397 @@
+//! The invented songs and playlists. Everything follows from its number, so it
+//! is the same on every run and nothing has to be kept.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use lapis_model::{
+    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, Playability, Playlist,
+    PlaylistId, PlaylistKind, PlaylistSummary, Quality, Song, SongId, Tag, TrackEntry, UserId,
+    UserRef,
+};
+
+const HEADS: [&str; 24] = [
+    "午夜",
+    "漂流",
+    "蓝色",
+    "最后的",
+    "夏日",
+    "无名",
+    "晚风里的",
+    "Paper ",
+    "Silent ",
+    "星の",
+    "旧城",
+    "雨后的",
+    "Neon ",
+    "慢速",
+    "第三个",
+    "Glass ",
+    "海边的",
+    "没有寄出的",
+    "Small ",
+    "冬の",
+    "凌晨三点的",
+    "Hollow ",
+    "纸做的",
+    "回程",
+];
+const TAILS: [&str; 24] = [
+    "电台",
+    "来信",
+    "海岸线",
+    "回声",
+    "Garden",
+    "列车",
+    "Letters",
+    "轨道",
+    "雨",
+    "备忘录",
+    "唱片机",
+    "Ferry",
+    "花火",
+    "灯塔",
+    "Summer",
+    "便利店",
+    "天气预报",
+    "Machine",
+    "月台",
+    "日记",
+    "Parade",
+    "窗口",
+    "风筝",
+    "Orbit",
+];
+const ARTISTS: [&str; 18] = [
+    "林屿",
+    "Mono Harbor",
+    "青柠计划",
+    "白昼信号",
+    "Kite & Co.",
+    "南塔",
+    "ゆきのまち",
+    "雾港乐队",
+    "纸船与鲸",
+    "Lumen Coast",
+    "七号公园",
+    "Astra Vale",
+    "苏木",
+    "北岛电台",
+    "Ida Roe",
+    "潮间带",
+    "The Late Buses",
+    "长夏",
+];
+const ALBUM_HEADS: [&str; 15] = [
+    "第七号",
+    "Low ",
+    "慢",
+    "Ordinary ",
+    "二十四小时",
+    "潮汐",
+    "城市",
+    "Satellite ",
+    "夏日",
+    "无人",
+    "Harbor ",
+    "玻璃",
+    "远方的",
+    "Spare ",
+    "第二次",
+];
+const ALBUM_TAILS: [&str; 14] = [
+    "仓库",
+    "Tide",
+    "镜头",
+    "Weather",
+    "便利店",
+    "备忘录",
+    "边缘",
+    "Rooms",
+    "剪影",
+    "车站",
+    "Lights",
+    "温室",
+    "天线",
+    "Hours",
+];
+const ALBUMS: u64 = 420;
+
+/// Songs start here; the ones from [`PLAIN`] on have covers of one colour.
+const FIRST: u64 = 100_000;
+const SONGS: u64 = 12_000;
+const PLAIN: u64 = 200_000;
+
+const HOUR: i64 = 3_600_000;
+const DAY: i64 = 24 * HOUR;
+
+struct Outline {
+    title: &'static str,
+    description: &'static str,
+    count: usize,
+    kind: PlaylistKind,
+    owner: &'static str,
+    /// Hours between two songs being added.
+    pace: i64,
+    plays: u64,
+}
+
+const fn own(title: &'static str, description: &'static str, count: usize) -> Outline {
+    Outline {
+        title,
+        description,
+        count,
+        kind: PlaylistKind::Own,
+        owner: "",
+        pace: 90,
+        plays: 61,
+    }
+}
+
+const fn kept(
+    title: &'static str,
+    owner: &'static str,
+    description: &'static str,
+    count: usize,
+) -> Outline {
+    Outline {
+        title,
+        description,
+        count,
+        kind: PlaylistKind::Subscribed,
+        owner,
+        pace: 40,
+        plays: 4_260_000,
+    }
+}
+
+const PLAYLISTS: [Outline; 11] = [
+    Outline {
+        title: "我喜欢的音乐",
+        description: "",
+        count: 268,
+        kind: PlaylistKind::Liked,
+        owner: "",
+        pace: 70,
+        plays: 1_834,
+    },
+    own("通勤路上", "四十分钟，刚好从家到公司。", 80),
+    own("深夜写代码", "没有人声，不打断思路。", 62),
+    own(
+        "黑白",
+        "封面只有纯白和纯黑两种，用来看玻璃上的字清不清楚。",
+        60,
+    ),
+    own(
+        "一个名字特别长的歌单，长到标题一行放不下，要换成小一号的两行才能显示完，再长就只好在末尾截断",
+        "介绍也很长。先是一段说明这个歌单怎么来的：前几年每到换季就会把那阵子反复听的歌挑出来放在一起，后来懒得分季节，就都堆在这里了。\n第二段说怎么听：顺序是按加进来的时间排的，随机播放也没有关系，只是有几首连在一起会更好。\n第三段没有什么要说的，只是为了让它更长一点。",
+        45,
+    ),
+    own("空歌单", "", 0),
+    kept(
+        "周末早晨",
+        "慢慢醒",
+        "不赶时间的时候听。先是钢琴，再是吉他，喝完咖啡刚好放完。",
+        212,
+    ),
+    kept("自习室", "图书馆关门以后", "循环一整个下午也不腻。", 118),
+    kept("跑步 170", "步频一百七", "步频一百七，不快不慢。", 33),
+    kept("老唱片", "旧物商店", "从别人那里收藏来的。", 46),
+    kept("两千首后摇", "远雷", "攒了八年，还在加。", 2_137),
+];
+
+/// A well mixed number for `value`.
+fn mix(value: u64) -> u64 {
+    let mut mixed = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+fn pick<'a>(from: &[&'a str], number: u64) -> &'a str {
+    from[(number % from.len() as u64) as usize]
+}
+
+fn picture(name: impl std::fmt::Display) -> Artwork {
+    Artwork::Remote(format!("made-up:{name}").into())
+}
+
+pub fn me() -> UserRef {
+    UserRef {
+        id: UserId(1),
+        name: "一只路过的猫".into(),
+        avatar: Artwork::None,
+    }
+}
+
+/// A few of the numbers no longer have a song.
+pub fn song(id: SongId) -> Option<Song> {
+    let number = id.0.checked_sub(FIRST)?;
+    let dice = mix(number);
+    if number % 211 == 17 && id.0 < PLAIN {
+        return None;
+    }
+    let album = mix(dice >> 7) % ALBUMS;
+    let artist = mix(album) % ARTISTS.len() as u64;
+    let credit = |index: u64| ArtistRef {
+        id: ArtistId(1 + index % ARTISTS.len() as u64),
+        name: pick(&ARTISTS, index).into(),
+    };
+    let artists: Arc<[ArtistRef]> = if dice.is_multiple_of(5) {
+        [credit(artist), credit(artist + 1 + (dice >> 20) % 16)].into()
+    } else {
+        [credit(artist)].into()
+    };
+    let title: Arc<str> = if number % 97 == 40 {
+        "一个长到一行放不下、需要在末尾截断并显示省略号的曲名（现场版，未删减）".into()
+    } else {
+        format!("{}{}", pick(&HEADS, dice >> 3), pick(&TAILS, dice >> 11)).into()
+    };
+    let subtitle = match dice % 13 {
+        0 => Some("Live at the Old Harbour".into()),
+        1 => Some("电影《慢车》插曲".into()),
+        _ => None,
+    };
+    let artwork = match id.0.checked_sub(PLAIN) {
+        Some(plain) if plain.is_multiple_of(2) => picture("white"),
+        Some(_) => picture("black"),
+        None if album % 41 == 9 => Artwork::None,
+        None => picture(album),
+    };
+    let access = match dice % 29 {
+        3 => Access {
+            play: Playability::Blocked(Block::NoCopyright),
+            greyed: true,
+            ..Access::FREE
+        },
+        7 | 11 => Access {
+            tag: Some(Tag::Vip),
+            ..Access::FREE
+        },
+        13 => Access {
+            tag: Some(Tag::Trial),
+            ..Access::FREE
+        },
+        17 => Access {
+            play: Playability::Blocked(Block::Payment),
+            tag: Some(Tag::Paid),
+            ..Access::FREE
+        },
+        _ => Access::FREE,
+    };
+    Some(Song {
+        id,
+        title,
+        subtitle,
+        artists,
+        album: AlbumRef {
+            id: AlbumId(1 + album),
+            name: format!(
+                "{}{}",
+                pick(&ALBUM_HEADS, mix(album + 1)),
+                pick(&ALBUM_TAILS, album)
+            )
+            .into(),
+            artwork,
+        },
+        duration: Duration::from_secs(95 + (dice >> 30) % 260),
+        in_cloud: dice % 23 == 5,
+        access: Access {
+            best: Some(match (dice >> 40) % 3 {
+                0 => Quality::ExHigh,
+                1 => Quality::Lossless,
+                _ => Quality::HiRes,
+            }),
+            ..access
+        },
+    })
+}
+
+fn summary(index: usize, outline: &Outline, count: usize) -> PlaylistSummary {
+    let owner = match outline.kind {
+        PlaylistKind::Liked | PlaylistKind::Own => me(),
+        PlaylistKind::Subscribed | PlaylistKind::Other => UserRef {
+            id: UserId(100 + index as u64),
+            name: outline.owner.into(),
+            avatar: Artwork::None,
+        },
+    };
+    PlaylistSummary {
+        id: PlaylistId(1 + index as u64),
+        title: outline.title.into(),
+        artwork: match outline.title {
+            "黑白" => picture("white"),
+            "空歌单" => Artwork::None,
+            _ => picture(1_000 + index),
+        },
+        owner: Some(owner),
+        kind: outline.kind,
+        private: outline.title == "深夜写代码",
+        song_count: count as u32,
+        play_count: outline.plays,
+    }
+}
+
+/// How the lists are to be, apart from what is written above.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Usual,
+    /// The liked songs are ten thousand.
+    Long,
+    Empty,
+}
+
+fn count(index: usize, outline: &Outline, size: Size) -> usize {
+    match size {
+        Size::Usual => outline.count,
+        Size::Long if index == 0 => 10_000,
+        Size::Long => outline.count,
+        Size::Empty => 0,
+    }
+}
+
+pub fn summaries(size: Size) -> Vec<PlaylistSummary> {
+    PLAYLISTS
+        .iter()
+        .enumerate()
+        .map(|(index, outline)| summary(index, outline, count(index, outline, size)))
+        .collect()
+}
+
+/// `now` in milliseconds since the epoch: the newest songs were just added.
+pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
+    let index = usize::try_from(id.0.checked_sub(1)?).ok()?;
+    let outline = PLAYLISTS.get(index)?;
+    let count = count(index, outline, size);
+    let pace = if count > 5_000 { 5 } else { outline.pace } * HOUR;
+    let entries: Arc<[TrackEntry]> = (0..count as u64)
+        .map(|position| {
+            let song = if outline.title == "黑白" {
+                PLAIN + position
+            } else {
+                // Seven has no factor in common with the number of songs, so
+                // no song comes twice.
+                FIRST + (position * 7 + index as u64 * 613) % SONGS
+            };
+            let jitter = (mix(position + 77) % pace as u64) as i64;
+            TrackEntry {
+                song: SongId(song),
+                added_at: Some(now - position as i64 * pace - jitter),
+            }
+        })
+        .collect();
+    let songs = entries
+        .iter()
+        .take(20)
+        .filter_map(|entry| song(entry.song))
+        .collect();
+    Some(Playlist {
+        summary: summary(index, outline, count),
+        description: (!outline.description.is_empty()).then(|| outline.description.into()),
+        tags: Arc::new([]),
+        created_at: now - count as i64 * pace - 40 * DAY,
+        updated_at: now - DAY,
+        entries,
+        songs,
+    })
+}

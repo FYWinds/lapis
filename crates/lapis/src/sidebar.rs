@@ -1,63 +1,61 @@
 use gpui::{
-    Context, DragMoveEvent, Empty, EventEmitter, FontWeight, IntoElement, Pixels, Render,
-    SharedString, Window, WindowControlArea, div, prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Window, WindowControlArea, div, prelude::*, px,
 };
 use gpui_base::{MotionReveal, spring};
+use lapis_model::{PlaylistId, PlaylistKind, PlaylistSummary};
 use lapis_ui::{
-    ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, NavItem, component_meta, motion,
+    ActiveTheme, ComponentMeta, ComponentUse, ContextMenu, Glass, Icon, IconName, Menu, MenuItem,
+    NavItem, Skeleton, component_meta, metrics, motion,
 };
 
-use crate::fixtures;
+use crate::navigator::{self, Navigator};
 use crate::route::Route;
-use crate::shell::TOP_BAR_HEIGHT;
+use crate::services::services;
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
 
-const DEFAULT_WIDTH: Pixels = px(220.);
-const MIN_WIDTH: Pixels = px(176.);
-const MAX_WIDTH: Pixels = px(360.);
+const RADIUS: f32 = 18.;
 
-/// A titled group of playlists. The user can fold it and move it.
-struct Section {
-    /// Stays the same when sections are reordered; names their animation state.
-    key: usize,
-    title: &'static str,
-    collapsed: bool,
-    /// Indices into the made-up playlists, in the order shown.
-    playlists: Vec<usize>,
+/// The groups of playlists, which can be folded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Own,
+    Kept,
 }
 
-/// What a dragged section title carries.
-struct DraggedSection {
-    position: usize,
-    title: SharedString,
-}
+impl Group {
+    const ALL: [Self; 2] = [Self::Own, Self::Kept];
 
-/// What a dragged playlist carries.
-struct DraggedPlaylist {
-    section: usize,
-    position: usize,
-    icon: IconName,
-    title: SharedString,
-}
+    fn title(self) -> &'static str {
+        match self {
+            Self::Own => "创建的歌单",
+            Self::Kept => "收藏的歌单",
+        }
+    }
 
-/// Dragging the sidebar's edge. It shows nothing at the pointer.
-struct ResizeSidebar;
+    fn holds(self, kind: PlaylistKind) -> bool {
+        match self {
+            Self::Own => kind == PlaylistKind::Own,
+            Self::Kept => kind == PlaylistKind::Subscribed,
+        }
+    }
 
-impl Render for ResizeSidebar {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Empty
+    fn name(self, what: &'static str) -> ElementId {
+        ElementId::from((what, self as usize))
     }
 }
 
-/// What follows the pointer while a section or a playlist is dragged.
-struct DragChip {
-    icon: Option<IconName>,
-    label: SharedString,
+/// What a dragged playlist carries, and what follows the pointer meanwhile.
+#[derive(Clone)]
+struct DraggedPlaylist {
+    group: Group,
+    id: PlaylistId,
+    title: SharedString,
 }
 
-impl Render for DragChip {
+impl Render for DraggedPlaylist {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         div()
@@ -70,245 +68,303 @@ impl Render for DragChip {
             .bg(theme.floating)
             .border_1()
             .border_color(theme.border_strong)
-            .shadow(theme.shadow_floating())
+            .shadow(theme.shadow_raised())
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
-            .children(
-                self.icon
-                    .map(|icon| Icon::new(icon).size(px(17.)).color(theme.text_secondary)),
+            .child(
+                Icon::new(IconName::ListMusic)
+                    .size(px(17.))
+                    .color(theme.text_secondary),
             )
-            .child(self.label.clone())
+            .child(self.title.clone())
     }
 }
 
-fn icon_of(playlist: usize) -> IconName {
-    if playlist == 0 {
-        IconName::Heart
-    } else {
-        IconName::ListMusic
-    }
-}
-
-/// The left column of the main window: the brand, the sections of playlists,
-/// and in development builds the tools. It emits the page to open.
+/// The glass column at the left: the brand, the account's playlists, and in
+/// development builds the tools.
 ///
-/// How the sections are folded and ordered and how wide the column is live
-/// only as long as the window; nothing is stored yet.
+/// How the groups are folded and the playlists ordered lives only as long as
+/// the window; nothing is stored yet.
 pub struct Sidebar {
-    route: Route,
-    sections: Vec<Section>,
-    width: Pixels,
+    navigator: Entity<Navigator>,
+    folded: Vec<Group>,
+    /// Playlists the user moved, in their new order; the others follow.
+    order: Vec<PlaylistId>,
+    _watching: [Subscription; 2],
 }
-
-impl EventEmitter<Route> for Sidebar {}
 
 impl Sidebar {
-    pub fn new(route: Route) -> Self {
-        let section = |key, title, playlists: &[usize]| Section {
-            key,
-            title,
-            collapsed: false,
-            playlists: playlists.to_vec(),
-        };
+    pub fn new(navigator: Entity<Navigator>, cx: &mut Context<Self>) -> Self {
+        let library = services(cx).library.clone();
         Self {
-            route,
-            sections: vec![
-                section(0, "我的音乐", &[0]),
-                section(1, "创建的歌单", &[1, 2, 3, 4]),
-                section(2, "收藏的歌单", &[5, 6, 7]),
+            _watching: [
+                cx.observe(&navigator, |_, _, cx| cx.notify()),
+                cx.observe(&library, |_, _, cx| cx.notify()),
             ],
-            width: DEFAULT_WIDTH,
+            navigator,
+            folded: Vec::new(),
+            order: Vec::new(),
         }
     }
 
-    /// Marks the page that is open.
-    pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
-        self.route = route;
+    /// The playlists of a group in the order they are shown.
+    fn list(&self, group: Group, cx: &App) -> Vec<PlaylistSummary> {
+        let library = services(cx).library.read(cx);
+        let mut list: Vec<_> = library
+            .playlists()
+            .value()
+            .into_iter()
+            .flatten()
+            .filter(|playlist| group.holds(playlist.kind))
+            .cloned()
+            .collect();
+        list.sort_by_key(|playlist| {
+            self.order
+                .iter()
+                .position(|&id| id == playlist.id)
+                .unwrap_or(usize::MAX)
+        });
+        list
+    }
+
+    /// Puts a playlist in the place of another one of its group.
+    fn move_to(&mut self, dragged: &DraggedPlaylist, to: PlaylistId, cx: &mut Context<Self>) {
+        let mut ids: Vec<_> = self
+            .list(dragged.group, cx)
+            .iter()
+            .map(|playlist| playlist.id)
+            .collect();
+        let at = |id| ids.iter().position(|&other| other == id);
+        let (Some(from), Some(to)) = (at(dragged.id), at(to)) else {
+            return;
+        };
+        let moved = ids.remove(from);
+        ids.insert(to, moved);
+        self.order.retain(|id| !ids.contains(id));
+        self.order.extend(ids);
         cx.notify();
     }
 
-    fn move_section(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if from != to && from < self.sections.len() && to < self.sections.len() {
-            let section = self.sections.remove(from);
-            self.sections.insert(to, section);
-            cx.notify();
-        }
-    }
-
-    fn move_playlist(&mut self, key: usize, from: usize, to: usize, cx: &mut Context<Self>) {
-        let Some(section) = self.sections.iter_mut().find(|section| section.key == key) else {
-            return;
-        };
-        if from != to && from < section.playlists.len() && to < section.playlists.len() {
-            let playlist = section.playlists.remove(from);
-            section.playlists.insert(to, playlist);
-            cx.notify();
-        }
-    }
-
-    fn section(
+    fn entry(
         &self,
-        position: usize,
-        open: f32,
+        playlist: &PlaylistSummary,
+        low: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = cx.theme();
-        let section = &self.sections[position];
-        let key = section.key;
-        let drop_tint = theme.accent.opacity(0.10);
-        let (secondary, tertiary) = (theme.text_secondary, theme.text_tertiary);
+        let route = Route::Playlist(playlist.id);
+        let menu_id = ElementId::from(("playlist-menu", playlist.id.0));
+        let icon = if playlist.kind == PlaylistKind::Liked {
+            IconName::Heart
+        } else {
+            IconName::ListMusic
+        };
+        let item = NavItem::new(("playlist", playlist.id.0), icon, playlist.title.clone())
+            .low(low)
+            .selected(self.navigator.read(cx).current().route == route)
+            .held(ContextMenu::is_open(menu_id.clone(), cx))
+            .on_click(move |_, _, cx| navigator::go(route, cx));
+        let (id, empty) = (playlist.id, playlist.song_count == 0);
+        ContextMenu::new(menu_id, item, move |_, _| {
+            Menu::new()
+                .item(
+                    MenuItem::new("播放")
+                        .icon(IconName::Play)
+                        .disabled(empty)
+                        .on_select(move |_, cx| play(id, cx)),
+                )
+                .item(
+                    MenuItem::new("打开")
+                        .icon(IconName::ListMusic)
+                        .on_select(move |_, cx| navigator::go(Route::Playlist(id), cx)),
+                )
+        })
+    }
 
-        let header = div()
-            .id(("section-title", key))
+    fn group(
+        &self,
+        group: Group,
+        open: f32,
+        low: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let list = self.list(group, cx);
+        if list.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (secondary, tertiary) = (theme.text_on_glass, theme.text_tertiary);
+        let (drop_tint, radius) = (theme.accent.opacity(0.10), theme.radius_md);
+        let title = div()
+            .id(group.name("group"))
+            .group("title")
             .h(px(30.))
-            .mt(px(6.))
+            .mt(px(8.))
             .px(px(10.))
             .flex()
             .items_center()
-            .rounded(theme.radius_sm)
+            .gap(px(4.))
             .cursor_pointer()
             .text_size(theme.text_caption)
             .font_weight(FontWeight::MEDIUM)
             .text_color(tertiary)
             .hover(move |style| style.text_color(secondary))
             .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(section) = this.sections.iter_mut().find(|section| section.key == key) {
-                    section.collapsed = !section.collapsed;
-                    cx.notify();
-                }
-            }))
-            .on_drag(
-                DraggedSection {
-                    position,
-                    title: section.title.into(),
-                },
-                |dragged, _, _, cx| {
-                    cx.new(|_| DragChip {
-                        icon: None,
-                        label: dragged.title.clone(),
-                    })
-                },
-            )
-            .child(div().flex_1().child(section.title))
-            // Points down when open and right when folded.
-            .child(
-                Icon::new(IconName::ChevronDown)
-                    .size(px(13.))
-                    .turn(-0.25 * (1. - open)),
-            );
-
-        // The reveal lays its child out on its own: without a width the
-        // column would shrink to its longest title.
-        let items =
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .children(
-                    section
-                        .playlists
-                        .iter()
-                        .enumerate()
-                        .map(|(index, &playlist)| {
-                            let route = Route::Playlist(playlist);
-                            let title = fixtures::playlists()[playlist].title.clone();
-                            div()
-                                .id(("playlist", playlist))
-                                .rounded(theme.radius_md)
-                                .on_drag(
-                                    DraggedPlaylist {
-                                        section: key,
-                                        position: index,
-                                        icon: icon_of(playlist),
-                                        title: title.clone(),
-                                    },
-                                    |dragged, _, _, cx| {
-                                        cx.new(|_| DragChip {
-                                            icon: Some(dragged.icon),
-                                            label: dragged.title.clone(),
-                                        })
-                                    },
-                                )
-                                // A playlist moves only within its own section.
-                                .drag_over::<DraggedPlaylist>(move |style, dragged, _, _| {
-                                    if dragged.section == key && dragged.position != index {
-                                        style.bg(drop_tint)
-                                    } else {
-                                        style
-                                    }
-                                })
-                                .on_drop(cx.listener(
-                                    move |this, dragged: &DraggedPlaylist, _, cx| {
-                                        if dragged.section == key {
-                                            this.move_playlist(key, dragged.position, index, cx);
-                                        }
-                                    },
-                                ))
-                                .child(
-                                    NavItem::new(
-                                        ("playlist-item", playlist),
-                                        icon_of(playlist),
-                                        title,
-                                    )
-                                    .selected(route == self.route)
-                                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(route))),
-                                )
-                        }),
-                );
-
-        let block = div()
-            .id(("section", key))
-            .rounded(theme.radius_md)
-            .drag_over::<DraggedSection>(move |style, dragged, _, _| {
-                if dragged.position != position {
-                    style.bg(drop_tint)
+                if this.folded.contains(&group) {
+                    this.folded.retain(|&other| other != group);
                 } else {
-                    style
+                    this.folded.push(group);
                 }
-            })
-            .on_drop(cx.listener(move |this, dragged: &DraggedSection, _, cx| {
-                this.move_section(dragged.position, position, cx);
+                cx.notify();
             }))
-            .child(header)
-            .child(MotionReveal::new(
-                ("section-items", key),
-                open,
-                items.into_any_element(),
-            ));
-        ComponentUse::new(&SECTION).tag(block)
+            .child(group.title())
+            // Points down when open and right when folded; out only where it
+            // says something.
+            .child(
+                div()
+                    .when(open > 0.99, |arrow| {
+                        arrow
+                            .invisible()
+                            .group_hover("title", |style| style.visible())
+                    })
+                    .child(
+                        Icon::new(IconName::ChevronDown)
+                            .size(px(13.))
+                            .turn(-0.25 * (1. - open)),
+                    ),
+            );
+        let items: Vec<_> = list
+            .iter()
+            .map(|playlist| {
+                let id = playlist.id;
+                let dragged = DraggedPlaylist {
+                    group,
+                    id,
+                    title: playlist.title.clone().into(),
+                };
+                div()
+                    .id(("playlist-drag", id.0))
+                    .rounded(radius)
+                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    // A playlist moves only within its own group.
+                    .drag_over::<DraggedPlaylist>(move |style, dragged, _, _| {
+                        if dragged.group == group && dragged.id != id {
+                            style.bg(drop_tint)
+                        } else {
+                            style
+                        }
+                    })
+                    .on_drop(cx.listener(move |this, dragged: &DraggedPlaylist, _, cx| {
+                        this.move_to(dragged, id, cx);
+                    }))
+                    .child(self.entry(playlist, low, cx))
+            })
+            .collect();
+        // The reveal lays its child out on its own: without a width the column
+        // would shrink to its longest title.
+        let items = div().w_full().flex().flex_col().children(items);
+        let block = div().child(title).child(MotionReveal::new(
+            group.name("group-items"),
+            open,
+            items.into_any_element(),
+        ));
+        Some(ComponentUse::new(&SECTION).tag(block))
     }
+
+    fn lists(&self, open: [f32; 2], low: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let library = services(cx).library.read(cx);
+        let known = library.playlists().value().is_some();
+        let nobody = matches!(library.account().value(), Some(None));
+        let liked = library
+            .playlists()
+            .value()
+            .into_iter()
+            .flatten()
+            .find(|playlist| playlist.kind == PlaylistKind::Liked)
+            .cloned();
+        if nobody {
+            let theme = cx.theme();
+            let note = div()
+                .mt(px(6.))
+                .px(px(12.))
+                .py(px(14.))
+                .rounded(theme.radius_lg)
+                .bg(theme.ink(0.05))
+                .text_size(theme.text_small)
+                .text_color(theme.text_on_glass)
+                .child("登录后，你的歌单和收藏会出现在这里。");
+            return vec![note.into_any_element()];
+        }
+        if !known {
+            return (0..5)
+                .map(|index| {
+                    div()
+                        .h(px(NavItem::HEIGHT))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .child(Skeleton::new().size(px(17.)).rounded(px(5.)))
+                        .child(
+                            Skeleton::new()
+                                .w(px([112., 76., 96., 64., 104.][index]))
+                                .h(px(9.))
+                                .rounded_full(),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+        }
+        let liked = liked.map(|liked| self.entry(&liked, low, cx).into_any_element());
+        let mut lists: Vec<_> = liked.into_iter().collect();
+        for (group, open) in Group::ALL.into_iter().zip(open) {
+            let group = self.group(group, open, low, cx);
+            lists.extend(group.map(IntoElement::into_any_element));
+        }
+        lists
+    }
+}
+
+/// Plays a playlist without opening it.
+fn play(id: PlaylistId, cx: &mut App) {
+    let services = services(cx);
+    let (answer, player, songs) = (
+        services.backend.playlist(id),
+        services.player.clone(),
+        services.songs.clone(),
+    );
+    cx.spawn(async move |cx| match answer.await {
+        Ok(playlist) => {
+            songs.update(cx, |songs, cx| songs.add(playlist.songs, cx));
+            let ids = playlist.entries.iter().map(|entry| entry.song).collect();
+            player.update(cx, |player, cx| player.play(ids, 0, id, cx));
+        }
+        Err(_) => cx.update(|cx| {
+            let failed = lapis_ui::Toast::new("没能播放这个歌单");
+            lapis_ui::toast(cx, failed.tone(lapis_ui::ToastTone::Error));
+        }),
+    })
+    .detach();
 }
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let low = window.viewport_size().height < px(metrics::LOW);
         // Folding animates; the values are read before the theme is borrowed.
-        let open: Vec<f32> = self
-            .sections
-            .iter()
-            .map(|section| {
-                spring(
-                    gpui::ElementId::from(("section-open", section.key)),
-                    if section.collapsed { 0. } else { 1. },
-                    motion::smooth(),
-                    window,
-                    cx,
-                )
-            })
-            .collect();
-        let sections: Vec<_> = open
-            .into_iter()
-            .enumerate()
-            .map(|(position, open)| self.section(position, open, cx))
-            .collect();
+        let open = Group::ALL.map(|group| {
+            let folded = self.folded.contains(&group);
+            let to = if folded { 0. } else { 1. };
+            spring(group.name("group-open"), to, motion::smooth(), window, cx)
+        });
+        let lists = self.lists(open, low, cx);
 
         let theme = cx.theme();
-        let accent = theme.accent;
         let brand = div()
             .id("brand")
             .flex_none()
-            .h(px(TOP_BAR_HEIGHT))
-            .px(px(20.))
+            .h(px(44.))
+            .pl(px(16.))
+            .pr(px(10.))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -333,84 +389,63 @@ impl Render for Sidebar {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("lapis"),
             );
-
         let sidebar = div()
             .id("sidebar")
+            .occlude()
             .relative()
-            .flex_none()
-            .w(self.width)
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.border)
-            // The column starts at the window's left edge, so the pointer's
-            // position is the width asked for.
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<ResizeSidebar>, _, cx| {
-                    this.width = event.event.position.x.clamp(MIN_WIDTH, MAX_WIDTH);
-                    cx.notify();
-                }),
-            )
+            .font(theme.font())
+            .text_size(theme.text_body)
+            .text_color(theme.text)
+            .child(Glass::large(px(RADIUS)).pane(cx))
             .child(brand)
             .child(
                 div()
-                    .id("sections")
+                    .id("lists")
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(10.))
-                    .pb(px(10.))
-                    .children(sections),
+                    .pt(px(4.))
+                    .pb(px(12.))
+                    .children(lists),
             );
         #[cfg(feature = "devtools")]
-        let sidebar = sidebar.child(
-            div()
-                .flex_none()
-                .px(px(10.))
-                .pb(px(10.))
-                .border_t_1()
-                .border_color(theme.divider)
-                .child(
-                    div()
-                        .h(px(30.))
-                        .mt(px(6.))
-                        .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .text_size(theme.text_caption)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.text_tertiary)
-                        .child("开发构建"),
-                )
-                .child(
-                    NavItem::new("gallery", IconName::LayoutGrid, "组件与动画")
-                        .selected(self.route == Route::Gallery)
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Route::Gallery))),
-                )
-                .child(lapis_devtools::sidebar_controls(cx)),
-        );
-        // Below the title bar's height, where the brand's drag area ends.
-        let sidebar = sidebar.child(
-            div()
-                .id("sidebar-edge")
-                .absolute()
-                .top(px(TOP_BAR_HEIGHT))
-                .bottom_0()
-                .right_0()
-                .w(px(5.))
-                .cursor_col_resize()
-                .hover(move |style| style.bg(accent.opacity(0.5)))
-                .on_drag(ResizeSidebar, |_, _, _, cx| cx.new(|_| ResizeSidebar))
-                // A double click puts the width back.
-                .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                    if event.click_count() >= 2 {
-                        this.width = DEFAULT_WIDTH;
-                        cx.notify();
-                    }
-                })),
-        );
+        let sidebar = {
+            let route = self.navigator.read(cx).current().route;
+            sidebar.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .px(px(10.))
+                    .py(px(6.))
+                    .border_t_1()
+                    .border_color(theme.divider)
+                    .when(!low, |tools| {
+                        tools.child(
+                            div()
+                                .h(px(26.))
+                                .px(px(10.))
+                                .flex()
+                                .items_center()
+                                .text_size(theme.text_caption)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_tertiary)
+                                .child("开发构建"),
+                        )
+                    })
+                    .child(
+                        NavItem::new("gallery", IconName::LayoutGrid, "组件与动画")
+                            .low(low)
+                            .selected(route == Route::Gallery)
+                            .on_click(|_, _, cx| navigator::go(Route::Gallery, cx)),
+                    )
+                    .child(lapis_devtools::sidebar_controls(low, cx)),
+            )
+        };
         ComponentUse::new(&META).tag(sidebar)
     }
 }
