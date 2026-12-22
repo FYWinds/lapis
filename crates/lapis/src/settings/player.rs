@@ -18,7 +18,7 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, pick, pictures, quiet_button, segments, switch};
 use super::{Shows, art, close};
 use crate::controls;
-use crate::player::{self, From};
+use crate::player::{self, Door};
 use crate::services::services;
 
 const ANIMATIONS: [(ModeAnimation, &str); 3] = [
@@ -270,7 +270,7 @@ impl Shows for Content {
         let look = quiet_button("see-page", "打开看看", IconName::Maximize, |_, cx| {
             if services(cx).playback.read(cx).track().is_some() {
                 close(cx);
-                player::open(From::Bar, cx);
+                player::open(Door::Bar, cx);
             }
         })
         .disabled(services(cx).playback.read(cx).track().is_none());
