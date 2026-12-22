@@ -22,6 +22,7 @@ use crate::data::days;
 use crate::pages::part::Stand;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{home, home_shelves as text};
 use crate::things::Thing;
 use crate::things::cards;
 use crate::things::song_rows::Group;
@@ -196,12 +197,12 @@ impl Shelves {
             if songs.is_empty() {
                 return None;
             }
-            let source = set_source(&format!("和《{}》相似", seed.title));
+            let source = set_source(&text::like_song(&seed.title));
             let songs = in_threes(Group::new(songs.into_iter().map(Arc::new), source));
             let cover = seed_card(&seed, window, cx);
             Some(seeded(cover, beside(songs)).into_any_element())
         });
-        Row::new(stand, loading).title(format!("因为你常听《{}》", seed.title))
+        Row::new(stand, loading).title(text::because_of_song(&seed.title))
     }
 
     pub(super) fn charts(&self, cx: &mut Context<Self>) -> Row {
@@ -236,7 +237,8 @@ impl Shelves {
             let dates: Vec<Option<String>> = (songs.iter())
                 .map(|song| song.released_at.map(|at| days::date(days::of(at))))
                 .collect();
-            let group = Group::new(songs.into_iter().map(Arc::new), set_source("新歌"));
+            let songs = songs.into_iter().map(Arc::new);
+            let group = Group::new(songs, set_source(home::new_songs()));
             let albums: Vec<_> = albums.into_iter().take(6).collect();
             let (count, songs) = (albums.len(), group.picks.len().min(18));
             let shelf = mixed("new", count, songs, move |at, window, cx| {
@@ -309,7 +311,7 @@ impl Shelves {
             let shelf = shelf.each(each, px(22.)).lift(30.);
             (count > 0).then(|| shelf.into_any_element())
         });
-        let row = Row::new(stand, loading).title(format!("喜欢{}的人也在听", spaced(name)));
+        let row = Row::new(stand, loading).title(text::fans_hear(spaced(name)));
         // The picture of the one it begins with is not known, its songs' is.
         let songs = self.seeds(cx);
         let song = songs

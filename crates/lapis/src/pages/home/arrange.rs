@@ -12,6 +12,7 @@ use lapis_ui::{
 
 use super::shelves::{icon, name, offered};
 use crate::services::services;
+use crate::text::{common, home_shelves as text};
 
 /// The height of a line.
 const LINE: f32 = 44.;
@@ -197,15 +198,15 @@ impl Render for Arrange {
             .child(watch);
         let (this, done) = (cx.entity(), cx.entity());
         Dialog::new("arrange-shelves", self.is_open)
-            .title("调整货架")
+            .title(text::arrange())
             .width(px(380.))
             .child(body)
-            .button(Button::new("reset", "恢复默认").on_click(|_, _, cx| {
+            .button(Button::new("reset", common::reset()).on_click(|_, _, cx| {
                 let shelves = Layout::default().shelves;
                 Self::change(|layout| layout.shelves = shelves, cx);
             }))
             .button(
-                Button::new("done", "完成")
+                Button::new("done", common::done())
                     .variant(ButtonVariant::Primary)
                     .on_click(move |_, _, cx| {
                         done.update(cx, |this, cx| {

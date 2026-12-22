@@ -25,6 +25,7 @@ use crate::pages::files;
 use crate::pages::part::{Retry, Stand};
 use crate::seams;
 use crate::services::services;
+use crate::text::common;
 use crate::things::song_actions::Pick;
 use crate::things::song_rows::Group;
 
@@ -523,7 +524,7 @@ impl HomeData {
                 cx.notify();
                 let section = section.read(cx);
                 if section.load().error().is_none() && section.value() == before.as_ref() {
-                    toast(cx, Toast::new("没有更多了"));
+                    toast(cx, Toast::new(common::no_more()));
                 }
             },
         );

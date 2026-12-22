@@ -31,6 +31,7 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::navigator::{Headline, Page};
 use crate::shell::route::Route;
+use crate::text;
 
 static META: ComponentMeta = component_meta!("HomePage");
 
@@ -124,16 +125,16 @@ impl HomePage {
                 let retry = move |_: &mut Window, cx: &mut App| {
                     data.update(cx, |data, cx| data.retry(cx));
                 };
-                Message::new(IconName::CircleAlert, "首页没能加载出来")
+                Message::new(IconName::CircleAlert, text::home::not_loaded())
                     .text(crate::words::trouble(&error))
                     .page()
                     .action(common::retry(retry))
             }
-            None => Message::new(IconName::Disc, "今天还没有推荐")
-                .text("多听几首、多喜欢几首，这里就知道该放什么")
+            None => Message::new(IconName::Disc, text::home::nothing_suggested())
+                .text(text::home::nothing_suggested_hint())
                 .page()
                 .action(
-                    Button::new("charts", "看看排行榜")
+                    Button::new("charts", text::home::see_charts())
                         .on_click(|_, _, cx| navigator::go(Route::Charts, cx)),
                 ),
         })
@@ -151,7 +152,7 @@ impl Page for HomePage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: "首页".into(),
+            title: text::common::home().into(),
             cover: CoverArt::default(),
             playing: false,
             play: None,
