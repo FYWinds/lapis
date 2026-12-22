@@ -21,8 +21,6 @@ use crate::{
 /// A file that cannot be reached this many times in a row is given up, so that
 /// the others get their turn.
 const OUTAGES: u32 = 3;
-/// More at a time make nothing faster.
-const MOST_AT_ONCE: usize = 5;
 
 /// What has to be known about something to put it into a [`Queue`].
 pub(crate) trait Queued: Clone + Serialize + DeserializeOwned {
@@ -138,7 +136,7 @@ impl<T: Queued> Queue<T> {
     }
 
     pub fn set_at_once(&mut self, at_once: usize) {
-        self.at_once = at_once.clamp(1, MOST_AT_ONCE);
+        self.at_once = at_once.max(1);
     }
 
     pub fn at_once(&self) -> usize {
