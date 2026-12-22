@@ -149,7 +149,7 @@ impl DownloadsState {
     pub fn folders(&self) -> Vec<PathBuf> {
         let mut folders = vec![self.folder.clone()];
         for file in self.files().iter().filter(|file| !file.missing) {
-            if !folders.iter().any(|folder| folder == file.root()) {
+            if !folders.iter().any(|folder| file.is_in(folder)) {
                 folders.push(file.root().to_path_buf());
             }
         }
@@ -299,7 +299,7 @@ impl Downloads {
     /// Takes back a cancellation. Those go on where they were, unless that was
     /// thrown away by now. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
-        self.worker.tell(move |hub| hub.restore_jobs(jobs));
+        self.worker.tell(move |hub| hub.restore_jobs(&jobs));
     }
 
     // What is here.

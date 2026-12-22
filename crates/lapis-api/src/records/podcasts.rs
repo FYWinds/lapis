@@ -9,7 +9,7 @@ use serde::Deserialize;
 use super::{
     json::{List, loose, number, optional_number, text},
     pictures::picture,
-    songs::EitherSong,
+    songs::SongRecord,
     users::UserRecord,
 };
 use crate::client::Client;
@@ -129,7 +129,7 @@ pub struct EpisodeRecord {
     pub radio_fee_type: i32,
 
     #[serde(default, deserialize_with = "loose")]
-    pub songs: List<EitherSong>,
+    pub songs: List<SongRecord>,
 }
 
 #[derive(Default, Deserialize)]

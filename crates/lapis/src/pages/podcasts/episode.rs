@@ -35,7 +35,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::next_words;
 use crate::things::{self, Thing};
-use crate::{artwork, login, navigator, network, now, transport};
+use crate::{artwork, login, navigator, now, transport};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
@@ -89,6 +89,7 @@ impl EpisodePage {
         let services = services(cx);
         let (playback, settings) = (services.playback.clone(), services.settings.clone());
         let (listened, thumbs) = (services.listened.clone(), services.thumbs.clone());
+        let known = services.episodes.read(cx).item(id).cloned();
         let (collection, library) = (services.collection.clone(), services.library.clone());
         cx.observe(&playback, |this, _, cx| this.played(cx))
             .detach();
@@ -122,7 +123,7 @@ impl EpisodePage {
             controls,
             scroll: PageScroll::new(),
         };
-        if let Some(known) = episodes::known(id, cx) {
+        if let Some(known) = known {
             this.show((*known).clone(), cx);
         }
         this.load(true, cx);
@@ -136,7 +137,7 @@ impl EpisodePage {
         self.episode.begin();
         cx.notify();
         let id = self.id;
-        let answer = services(cx).backend().episode(id);
+        let answer = services(cx).ask(|it| it.episode(id));
         let kept = is_first.then(|| services(cx).engine.profile().cached_episodes(vec![id]));
         self.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
@@ -153,7 +154,6 @@ impl EpisodePage {
     }
 
     fn loaded(&mut self, answer: Result<Episode>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         match answer {
             Ok(episode) => {
                 let profile = services(cx).engine.profile();
@@ -209,7 +209,7 @@ impl EpisodePage {
                 (
                     profile.cached(CacheKey::podcast(podcast)),
                     profile.cached(CacheKey::podcast_episodes(podcast)),
-                    services(cx).backend().podcast(podcast),
+                    services(cx).ask(|it| it.podcast(podcast)),
                 )
             });
             if let Ok(Some(Cached { value, .. })) = kept.await {
@@ -230,10 +230,8 @@ impl EpisodePage {
             };
             let (mut all, mut from) = (Vec::new(), None);
             loop {
-                let piece = cx.update(|cx| {
-                    let backend = services(cx).backend();
-                    backend.podcast_episodes(podcast, order, from)
-                });
+                let piece = cx
+                    .update(|cx| services(cx).ask(|it| it.podcast_episodes(podcast, order, from)));
                 let Ok(Piece { items, next, .. }) = piece.await else {
                     return;
                 };

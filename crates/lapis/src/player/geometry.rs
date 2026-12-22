@@ -3,6 +3,7 @@
 
 use gpui::{Bounds, Pixels, bounds, point, px, size};
 use lapis_store::settings::PageStyle;
+use lapis_ui::motion::mix;
 
 use crate::lyrics::Metrics;
 
@@ -58,7 +59,7 @@ impl Rect {
 
     /// Part of the way to another one.
     pub fn toward(self, other: Self, part: f32) -> Self {
-        let mix = |from: f32, to: f32| from + (to - from) * part;
+        let mix = |from: f32, to: f32| mix(from, to, part);
         Self {
             x: mix(self.x, other.x),
             y: mix(self.y, other.y),

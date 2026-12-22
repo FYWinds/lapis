@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Account, Backend, Error, SessionEnd, Track};
+use lapis_model::{Account, Answer, Backend, Error, SessionEnd, Track};
 use lapis_store::{
     CacheKey, Settings,
     settings::{Accent, Appearance, Motion, TextSize, Theme},
@@ -24,6 +24,7 @@ use crate::{
     collection::{self, Collection},
     desktop,
     engine::{Change, Changed, Engine, Notice},
+    episodes::Episodes,
     keys,
     library::Library,
     listened::Listened,
@@ -49,8 +50,9 @@ pub struct Services {
     pub library: Entity<Library>,
     /// Its albums, artists and podcasts, once somebody asks for them.
     pub collection: Entity<Collection>,
-    /// The songs known so far.
+    /// The songs and the episodes known so far.
     pub songs: Entity<Songs>,
+    pub episodes: Entity<Episodes>,
     /// The episodes the account likes.
     pub thumbs: Entity<Thumbs>,
     /// How far the episodes were heard.
@@ -70,8 +72,9 @@ pub struct Services {
 impl Global for Services {}
 
 impl Services {
-    pub fn backend(&self) -> &dyn Backend {
-        &**self.engine.backend()
+    /// The way to ask the service something; see [`Engine::ask`].
+    pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
+        self.engine.ask(ask)
     }
 
     /// Another one once everything that was loaded is forgotten. Answers to
@@ -107,6 +110,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
             cx.notify();
         }
     });
+    let network = cx.new(|_| Network::new());
+    follow(&network, engine.watch_network(), cx, Network::follow);
     let lyrics = cx.new(|_| CurrentLyrics::new());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
@@ -114,12 +119,13 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         library: cx.new(|_| Library::new(engine.account())),
         collection: cx.new(|_| Collection::default()),
         songs: cx.new(|_| Songs::new()),
+        episodes: cx.new(|_| Episodes::new()),
         thumbs: cx.new(|_| Thumbs::default()),
         listened: cx.new(|_| Listened::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         lyrics: lyrics.clone(),
-        network: cx.new(|_| Network::new()),
+        network: network.clone(),
         arrangement: arrangement.clone(),
         changes,
         era: 0,
@@ -130,7 +136,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let collection = services.collection.clone();
     let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
-    let network = services.network.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -192,7 +197,7 @@ const SEEN: &str = "account-seen";
 /// Asks the service who is signed in now and what they may do, and has
 /// everything follow.
 pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
-    let answer = services(cx).backend().refresh_account();
+    let answer = services(cx).ask(|it| it.refresh_account());
     let profile = services(cx).engine.profile();
     cx.spawn(async move |cx| {
         let error = match answer.await {
@@ -294,11 +299,13 @@ pub fn apply_looks(cx: &mut App) {
 /// Asks again for what could not be had without the network.
 fn reconnected(cx: &mut App) {
     let services = services(cx);
-    let (artwork, songs) = (services.artwork.clone(), services.songs.clone());
+    let artwork = services.artwork.clone();
+    let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
     let (library, collection) = (services.library.clone(), services.collection.clone());
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     artwork.update(cx, ArtworkCache::reconnected);
     songs.update(cx, Songs::retry);
+    episodes.update(cx, Episodes::retry);
     library.update(cx, Library::reload);
     collection.update(cx, Collection::retry);
     arrangement.update(cx, Arrangement::retry);
@@ -311,7 +318,8 @@ pub fn reload(cx: &mut App) {
     cx.global_mut::<Services>().era += 1;
     let services = services(cx);
     let account = services.engine.account();
-    let (library, songs) = (services.library.clone(), services.songs.clone());
+    let library = services.library.clone();
+    let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
     let collection = services.collection.clone();
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
@@ -319,7 +327,8 @@ pub fn reload(cx: &mut App) {
     let lyrics = services.lyrics.clone();
     roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
-    songs.update(cx, |songs, cx| songs.clear(cx));
+    songs.update(cx, Songs::clear);
+    episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);
     listened.update(cx, Listened::clear);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
@@ -510,12 +519,15 @@ mod tests {
         cx.update(|cx| {
             let thumbs = services(cx).thumbs.clone();
             thumbs.update(cx, |thumbs, cx| thumbs.want(EPISODE, cx));
+            let episodes = services(cx).episodes.clone();
+            episodes.update(cx, |it, cx| it.want([EPISODE].into_iter(), cx));
         });
         made_up::until(cx, "all the failures", |cx| {
             let library = services(cx).library.read(cx);
             library.playlists().error().is_some()
                 && section.read(cx).load().error().is_some()
                 && services(cx).thumbs.read(cx).has_failed(EPISODE)
+                && services(cx).episodes.read(cx).get(EPISODE).is_some()
         });
 
         world.backend.set_scene(Scene::Usual);
@@ -527,6 +539,7 @@ mod tests {
                 && library.liked().next().is_some()
                 && section.read(cx).value().is_some()
                 && services(cx).thumbs.read(cx).of(EPISODE).is_some()
+                && services(cx).episodes.read(cx).item(EPISODE).is_some()
         });
     }
 }

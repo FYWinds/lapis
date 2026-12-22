@@ -18,7 +18,7 @@ use crate::{
     records::{
         json::{List, loose, number, text},
         pages,
-        songs::EitherSong,
+        songs::SongRecord,
         users::UserRecord,
     },
     refusal,
@@ -42,7 +42,7 @@ impl Social for Api {
     }
 
     fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment> {
-        self.run(move |client| client.add_comment(thread, text))
+        self.carry_out(move |client| client.add_comment(thread, text))
     }
 
     fn reply_to_comment(
@@ -51,15 +51,15 @@ impl Social for Api {
         comment: CommentId,
         text: Arc<str>,
     ) -> Answer<Comment> {
-        self.run(move |client| client.reply_to_comment(thread, comment, text))
+        self.carry_out(move |client| client.reply_to_comment(thread, comment, text))
     }
 
     fn delete_comment(&self, thread: Thread, comment: CommentId) -> Answer<()> {
-        self.run(move |client| client.delete_comment(thread, comment))
+        self.carry_out(move |client| client.delete_comment(thread, comment))
     }
 
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()> {
-        self.run(move |client| client.set_comment_liked(thread, comment, liked))
+        self.carry_out(move |client| client.set_comment_liked(thread, comment, liked))
     }
 
     fn reactions(&self, track: Track) -> Answer<Reactions> {
@@ -79,7 +79,7 @@ impl Social for Api {
     }
 
     fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()> {
-        self.run(move |client| client.set_user_followed(id, followed))
+        self.carry_out(move |client| client.set_user_followed(id, followed))
     }
 
     fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>> {
@@ -210,7 +210,7 @@ struct RankingReply {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RankedRecord {
-    song: EitherSong,
+    song: SongRecord,
     #[serde(default, deserialize_with = "loose")]
     play_count: u32,
 }
@@ -239,15 +239,9 @@ impl CommentRecord {
     }
 }
 
-/// The comments and how many the service sent.
-fn readable(records: List<CommentRecord>, label: &str) -> Result<(Vec<Comment>, usize)> {
-    let received = records.received();
-    let records = records.usable(label)?;
-    let comments = records
-        .into_iter()
-        .filter_map(CommentRecord::into_comment)
-        .collect();
-    Ok((comments, received))
+fn comments(records: Vec<CommentRecord>) -> Vec<Comment> {
+    let records = records.into_iter();
+    records.filter_map(CommentRecord::into_comment).collect()
 }
 
 /// How the service calls a thread of comments. What is liked besides comments
@@ -262,13 +256,27 @@ pub fn thread_name(thread: Thread) -> String {
     }
 }
 
-/// A place among the hot comments, together with the size of the thread: only
-/// the first piece is known to come with that.
-fn hot_place(offset: usize, count: u64) -> Cursor {
-    Cursor::new(format!("{offset}/{count}"))
+/// A piece of the hot comments. A place among them stands together with the size
+/// of the thread: only the first piece is known to come with that.
+fn hot_comments(
+    records: List<CommentRecord>,
+    offset: u32,
+    more: bool,
+    count: u64,
+    label: &str,
+) -> Result<Comments> {
+    let page = pages::page(records, offset, more, None, label, comments)?;
+    let next = page.next.map(|at| format!("{}/{count}", at.as_str()));
+    Ok(Comments {
+        page: Page {
+            next: next.map(Cursor::new),
+            ..page
+        },
+        count,
+    })
 }
 
-fn read_hot_place(from: &Cursor) -> Result<(usize, u64)> {
+fn read_hot_place(from: &Cursor) -> Result<(u32, u64)> {
     let read = || {
         let (offset, count) = from.as_str().split_once('/')?;
         Some((offset.parse().ok()?, count.parse().ok()?))
@@ -284,26 +292,17 @@ impl Client {
     ) -> Result<Comments> {
         let offset = pages::offset(from)?;
         let (label, reply) = self.thread(thread, offset).await?;
-        let (comments, received) = readable(reply.comments, label)?;
         let total = u32::try_from(reply.total).ok();
         Ok(Comments {
-            page: pages::page(comments, offset, received, reply.more, total),
+            page: pages::page(reply.comments, offset, reply.more, total, label, comments)?,
             count: reply.total,
         })
     }
 
     async fn first_hot_comments(self: &Arc<Self>, thread: Thread) -> Result<Comments> {
         let (label, reply) = self.thread(thread, 0).await?;
-        let (comments, received) = readable(reply.hot_comments, label)?;
-        let next = reply.more_hot && received > 0;
-        Ok(Comments {
-            page: Page {
-                items: comments,
-                total: None,
-                next: next.then(|| hot_place(received, reply.total)),
-            },
-            count: reply.total,
-        })
+        let (more, count) = (reply.more_hot, reply.total);
+        hot_comments(reply.hot_comments, 0, more, count, label)
     }
 
     async fn thread(
@@ -346,16 +345,8 @@ impl Client {
                 .with("compareUserLocation", false),
         );
         let reply: CommentsReply = self.ask(&request).await?;
-        let (comments, received) = readable(reply.hot_comments, request.label())?;
-        let next = reply.has_more && received > 0;
-        Ok(Comments {
-            page: Page {
-                items: comments,
-                total: None,
-                next: next.then(|| hot_place(offset + received, count)),
-            },
-            count,
-        })
+        let (records, more) = (reply.hot_comments, reply.has_more);
+        hot_comments(records, offset, more, count, request.label())
     }
 
     async fn add_comment(self: Arc<Self>, thread: Thread, text: Arc<str>) -> Result<Comment> {

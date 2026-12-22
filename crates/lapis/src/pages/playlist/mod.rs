@@ -13,20 +13,20 @@ use gpui::{
     WeakEntity, Window, div, prelude::*, px,
 };
 use lapis_model::{
-    ErrorKind, Load, Origin, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup,
-    Thread,
+    ErrorKind, Load, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup, Thread,
 };
 use lapis_store::Pin;
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu, FindField,
-    IconButton, IconName, InputState, Menu, MenuItem, Message, PageFrame, PageHeader, PageScroll,
-    Popover, ShownToast, Tabs, Toast, ToastTone, TrackRow, TrackTable, component_meta, metrics,
-    page_width, show_toast, toast,
+    ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu,
+    IconButton, IconName, Menu, MenuItem, Message, PageFrame, PageHeader, PageScroll, Popover,
+    ShownToast, Tabs, Toast, ToastTone, TrackRow, TrackTable, component_meta, metrics, page_width,
+    show_toast, toast,
 };
 
 use self::often::Often;
 use super::common::{self, Facts};
+use super::listing::{self, Listing};
 use crate::account::{self, Act};
 use crate::comments::Comments;
 use crate::library::{LibraryEvent, SongsChange};
@@ -38,7 +38,7 @@ use crate::song_actions;
 use crate::song_list::{Entry, Gone, ListSpec, Moved, SongList, TakingOut, TakingOutRun};
 use crate::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::things::{self, Thing};
-use crate::{arrangement, artwork, dialogs, navigator, network, search, words};
+use crate::{arrangement, artwork, dialogs, navigator, search, words};
 
 static META: ComponentMeta = component_meta!("PlaylistPage");
 
@@ -64,18 +64,15 @@ struct TagFilter {
 pub struct PlaylistPage {
     id: PlaylistId,
     playlist: Load<Playlist>,
-    songs: Option<Entity<SongList>>,
+    listing: Listing,
     comments: Option<Entity<Comments>>,
     often: Option<Entity<Often>>,
-    find: Entity<InputState>,
     filter: Option<TagFilter>,
     tab: Tab,
     /// When another tab was chosen.
     turned: Option<Instant>,
     /// Songs that were unliked here and can come back.
     unliked: HashMap<SongId, (Rc<Gone>, ShownToast)>,
-    /// The row that plays is to be shown once the songs are there.
-    shows_playing: bool,
     scroll: PageScroll,
     asking: Task<()>,
 }
@@ -92,28 +89,18 @@ impl PlaylistPage {
         cx.subscribe(&library, Self::library_changed).detach();
         // Whether it is subscribed to.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在歌单里找"));
-        cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
-            if let Some(songs) = &this.songs {
-                songs.update(cx, |songs, cx| songs.look_for(words, cx));
-            }
-            cx.notify();
-        })
-        .detach();
+        let scroll = PageScroll::new();
         let mut this = Self {
             id,
             playlist: Load::default(),
-            songs: None,
+            listing: Listing::new(&scroll).searched("在歌单里找", window, cx),
             comments: None,
             often: None,
-            find,
             filter: None,
             tab: Tab::Songs,
             turned: None,
             unliked: HashMap::new(),
-            shows_playing: false,
-            scroll: PageScroll::new(),
+            scroll,
             asking: Task::ready(()),
         };
         this.load(cx);
@@ -139,7 +126,8 @@ impl PlaylistPage {
                 cx.notify();
             }
             LibraryEvent::StillLiked(song) => {
-                if let (Some((gone, said)), Some(songs)) = (self.unliked.remove(song), &self.songs)
+                if let (Some((gone, said)), Some(songs)) =
+                    (self.unliked.remove(song), self.listing.songs())
                 {
                     said.withdraw(cx);
                     songs.update(cx, |songs, cx| songs.put_back(&gone, cx));
@@ -157,7 +145,7 @@ impl PlaylistPage {
         let services = services(cx);
         let kept = (self.playlist.value().is_none())
             .then(|| services.engine.profile().cached_playlist(self.id));
-        let answer = services.backend().playlist(self.id);
+        let answer = services.ask(|it| it.playlist(self.id));
         self.asking = cx.spawn(async move |this, cx| {
             let answer = common::ask(kept, answer, |playlist| {
                 let _ = this.update(cx, |this, cx| {
@@ -171,7 +159,6 @@ impl PlaylistPage {
     }
 
     fn loaded(&mut self, answer: lapis_model::Result<Playlist>, cx: &mut Context<Self>) {
-        network::heard(&answer, cx);
         match answer {
             Ok(playlist) => {
                 let kept = services(cx)
@@ -190,7 +177,7 @@ impl PlaylistPage {
                 if common::is_gone(&error) {
                     // What is kept of it is of no use either.
                     self.playlist.clear();
-                    self.songs = None;
+                    self.listing.clear();
                 } else if self.playlist.value().is_some() {
                     common::stale(&error, cx);
                 }
@@ -208,21 +195,10 @@ impl PlaylistPage {
         }
         let is_same =
             (self.playlist.value()).is_some_and(|before| before.entries == playlist.entries);
-        let entries = || playlist.entries.iter().map(Entry::from).collect();
-        match &self.songs {
-            Some(_) if is_same => {}
-            Some(songs) => songs.update(cx, |songs, cx| songs.replace(entries(), cx)),
-            None => {
-                let spec = Self::spec(&playlist, cx);
-                let songs = cx.new(|cx| SongList::new(entries(), spec, self.scroll.clone(), cx));
-                // The numbers in the header, and where dragging the scroll bar
-                // rests.
-                cx.observe(&songs, |_, _, cx| cx.notify()).detach();
-                if self.shows_playing {
-                    songs.read(cx).show_playing(cx);
-                }
-                self.songs = Some(songs);
-            }
+        if !is_same || self.listing.songs().is_none() {
+            let entries = playlist.entries.iter().map(Entry::from).collect();
+            self.listing
+                .show(entries, |cx| Self::spec(&playlist, cx), cx);
         }
         self.playlist = Load::ready(playlist);
         cx.notify();
@@ -411,45 +387,17 @@ impl PlaylistPage {
 
     // What the header offers.
 
-    fn is_playing(&self, cx: &App) -> bool {
-        let playback = services(cx).playback.read(cx);
-        playback.is_from(Origin::Playlist(self.id)) && playback.is_playing()
-    }
-
-    fn with_songs(&self, cx: &mut App, act: impl FnOnce(&SongList, &mut App)) {
-        if let Some(songs) = self.songs.clone() {
-            songs.update(cx, |songs, cx| act(songs, cx));
-        }
-    }
-
     fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab == tab {
             return;
         }
         self.tab = tab;
         self.turned = Some(Instant::now());
-        if let Some(songs) = &self.songs {
-            songs.update(cx, |songs, cx| {
-                songs.set_shown(tab == Tab::Songs, cx);
-                if tab == Tab::Details {
-                    songs.fill(cx);
-                }
-            });
+        self.listing.set_shown(tab == Tab::Songs, cx);
+        if let Some(songs) = self.listing.songs().filter(|_| tab == Tab::Details) {
+            songs.update(cx, |songs, cx| songs.fill(cx));
         }
         cx.notify();
-    }
-
-    fn start_picking(&mut self, cx: &mut Context<Self>) {
-        self.turn_to(Tab::Songs, cx);
-        if let Some(songs) = &self.songs {
-            songs.update(cx, |songs, cx| {
-                if songs.is_picking() {
-                    songs.drop_picks(cx);
-                } else {
-                    songs.start_picking(cx);
-                }
-            });
-        }
     }
 
     fn is_subscribed(&self, cx: &App) -> bool {
@@ -471,8 +419,11 @@ impl PlaylistPage {
             return Menu::new();
         };
         let (id, title) = (page.id, playlist.summary.title.clone());
-        let is_empty = page.count(cx) == 0;
-        let (play, shuffle) = (this.clone(), this.clone());
+        let Some(songs) = page.listing.songs() else {
+            return Menu::new();
+        };
+        let is_empty = songs.read(cx).is_empty();
+        let (play, shuffle) = (songs.clone(), songs.clone());
         let thing = Thing::from(&playlist.summary);
         let link = title.clone();
         let menu = Menu::new()
@@ -480,16 +431,14 @@ impl PlaylistPage {
                 MenuItem::new("播放")
                     .icon(IconName::Play)
                     .disabled(is_empty)
-                    .on_select(move |_, cx| {
-                        play.update(cx, |page, cx| page.with_songs(cx, SongList::play_anew));
-                    }),
+                    .on_select(move |_, cx| play.update(cx, |songs, cx| songs.play_anew(cx))),
             )
             .item(
                 MenuItem::new("随机播放")
                     .icon(IconName::Shuffle)
                     .disabled(is_empty)
                     .on_select(move |_, cx| {
-                        shuffle.update(cx, |page, cx| page.with_songs(cx, SongList::play_shuffled));
+                        shuffle.update(cx, |songs, cx| songs.play_shuffled(cx));
                     }),
             )
             .separator();
@@ -524,14 +473,9 @@ impl PlaylistPage {
 
     // Drawing.
 
-    /// How many songs there are now.
-    fn count(&self, cx: &App) -> usize {
-        self.songs.as_ref().map_or(0, |songs| songs.read(cx).len())
-    }
-
     /// The length of all songs together, once all are known.
     fn length(&self, cx: &App) -> Option<Duration> {
-        let songs = self.songs.as_ref()?.read(cx);
+        let songs = self.listing.songs()?.read(cx);
         let known = songs.known();
         let is_whole = known.missing == 0 && known.failed == 0;
         (is_whole && (1..=SUMMED).contains(&songs.len())).then_some(known.length)
@@ -544,7 +488,7 @@ impl PlaylistPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let summary = &playlist.summary;
-        let count = self.count(cx);
+        let count = self.listing.len(cx);
         let is_empty = count == 0;
         let size = PageHeader::cover_size(window, cx);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
@@ -580,11 +524,6 @@ impl PlaylistPage {
             header = header.fact(format!("播放 {} 次", format::count(summary.play_count)));
         }
 
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
         let is_mine = matches!(summary.kind, PlaylistKind::Liked | PlaylistKind::Own);
         let subscribe = (!is_mine).then(|| {
             let (label, icon) = if self.is_subscribed(cx) {
@@ -598,9 +537,10 @@ impl PlaylistPage {
                 .on_click(cx.listener(|this, _, _, cx| this.subscribe(cx)))
         });
         let pick = (!is_empty).then(|| {
-            IconButton::new("pick", IconName::ListChecks)
-                .tooltip("多选")
-                .on_click(cx.listener(|this, _, _, cx| this.start_picking(cx)))
+            Listing::pick_button(cx.listener(|this, _, _, cx| {
+                this.turn_to(Tab::Songs, cx);
+                this.listing.toggle_picking(cx);
+            }))
         });
         let edit = (summary.kind == PlaylistKind::Own).then(|| {
             IconButton::new("edit", IconName::Pencil)
@@ -612,24 +552,8 @@ impl PlaylistPage {
                 }))
         });
         header = header
-            .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, SongList::play_all);
-                    })),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, SongList::play_shuffled);
-                    })),
-            );
+            .action(self.listing.play_button(cx))
+            .action(self.listing.shuffle_button(cx));
         if let Some(subscribe) = subscribe {
             header = header.action(subscribe);
         }
@@ -663,7 +587,7 @@ impl PlaylistPage {
     fn tab_row(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = Self::tabs(playlist.summary.kind);
         let selected = (tabs.iter()).position(|(tab, _)| *tab == self.tab);
-        let count = self.count(cx);
+        let count = self.listing.len(cx);
         let mut row = Tabs::new("tabs", selected.unwrap_or(0))
             .items(tabs.iter().map(|(_, name)| *name))
             .count(0, thousands(count))
@@ -707,7 +631,7 @@ impl PlaylistPage {
             .items_center()
             .gap(px(8.))
             .children(filter)
-            .child(FindField::new("find", &self.find))
+            .children(self.listing.find_field())
     }
 
     /// What one can pick tags with. They are asked for when it is first opened.
@@ -719,7 +643,7 @@ impl PlaylistPage {
         cx.subscribe(&picker, |this, _, _: &PickedTags, cx| this.tags_changed(cx))
             .detach();
         let entries = (self.playlist.value()).map(|it| it.entries.clone());
-        let answer = (services(cx).backend()).song_tags(entries.unwrap_or_default());
+        let answer = services(cx).ask(|it| it.song_tags(entries.unwrap_or_default()));
         let asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
@@ -755,7 +679,7 @@ impl PlaylistPage {
 
     /// In one group any of the tags will do, of several groups each has to.
     fn tags_changed(&mut self, cx: &mut Context<Self>) {
-        let (Some(filter), Some(songs)) = (&self.filter, &self.songs) else {
+        let (Some(filter), Some(songs)) = (&self.filter, self.listing.songs()) else {
             return;
         };
         let picked = filter.picker.read(cx).picked();
@@ -777,7 +701,7 @@ impl PlaylistPage {
         if picked.is_empty() {
             return None;
         }
-        let found = self.songs.as_ref()?.read(cx).found();
+        let found = self.listing.songs()?.read(cx).found();
         let theme = cx.theme();
         let text = theme.text;
         let chips = picked.into_iter().map(|tag| {
@@ -887,7 +811,7 @@ impl PlaylistPage {
                 .fact("收藏", format!("{} 人", format::count(kept)))
                 .fact("分享", format!("{} 次", format::count(shared)));
         }
-        let known = self.songs.as_ref().map(|songs| songs.read(cx).known());
+        let known = self.listing.songs().map(|songs| songs.read(cx).known());
         if let Some(known) = known.filter(|known| known.missing == 0 && known.blocked > 0) {
             facts = facts.fact("不能播放", format!("{} 首", thousands(known.blocked)));
         }
@@ -939,31 +863,16 @@ impl Page for PlaylistPage {
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
         let summary = this.read(cx).playlist.value()?.summary.clone();
-        let cover = artwork::cover(
-            &summary.artwork,
-            summary.id.0,
-            px(HEADLINE_COVER),
-            window,
-            cx,
-        );
-        let page = this.clone();
-        Some(Headline {
-            title: summary.title.into(),
-            cover,
-            playing: this.read(cx).is_playing(cx),
-            play: Some(Rc::new(move |_, cx| {
-                page.update(cx, |page, cx| page.with_songs(cx, SongList::play_all));
-            })),
-        })
+        let size = px(HEADLINE_COVER);
+        let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
+        let songs = this.read(cx).listing.songs().cloned();
+        Some(listing::headline(summary.title, cover, songs, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.turn_to(Tab::Songs, cx);
-            match &this.songs {
-                Some(songs) => songs.read(cx).show_playing(cx),
-                None => this.shows_playing = true,
-            }
+            this.listing.show_playing(cx);
         });
     }
 }
@@ -972,7 +881,7 @@ impl Render for PlaylistPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("playlist", self.id.0), &self.scroll);
         let playlist = self.playlist.value().cloned();
-        let page = match (playlist, self.songs.clone()) {
+        let page = match (playlist, self.listing.songs().cloned()) {
             (Some(playlist), Some(songs)) => {
                 let summary = &playlist.summary;
                 let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
@@ -980,16 +889,10 @@ impl Render for PlaylistPage {
                 if songs.read(cx).is_empty() {
                     frame.child(Self::nothing(summary.kind))
                 } else {
-                    let mut frame = frame
+                    let frame = frame
                         .child(common::section().child(self.tab_row(&playlist, cx)))
-                        .child(self.body(&playlist, songs.clone(), window, cx));
-                    if self.tab == Tab::Songs {
-                        frame = frame.guide(songs.read(cx).guide(cx));
-                    }
-                    for floating in SongList::above(&songs, window, cx) {
-                        frame = frame.above(floating);
-                    }
-                    frame
+                        .child(self.body(&playlist, songs, window, cx));
+                    self.listing.frame(frame, window, cx)
                 }
             }
             _ => match self.playlist.phase() {

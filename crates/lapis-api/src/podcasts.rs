@@ -2,10 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use futures_util::{
-    future::try_join,
-    stream::{self, StreamExt, TryStreamExt},
-};
+use futures_util::future::try_join;
 use lapis_model::{
     Answer, Cursor, Episode, EpisodeId, EpisodeOrder, Error, ErrorKind, Page, Podcast,
     PodcastCategory, PodcastCategoryId, PodcastId, PodcastSubcategory, PodcastSummary, Podcasts,
@@ -15,14 +12,14 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
-    Api,
+    Api, batches,
     client::{Client, aside},
     params::Params,
     records::{
-        json::{List, digits, loose, some_of},
+        json::{List, digits, loose},
         pages,
         podcasts::{EpisodeRecord, PodcastRecord},
-        songs::{AnySong, EitherSong},
+        songs::SongRecord,
     },
     social::thread_name,
     transport::Request,
@@ -47,7 +44,7 @@ impl Podcasts for Api {
     }
 
     fn set_podcast_subscribed(&self, id: PodcastId, subscribed: bool) -> Answer<()> {
-        self.run(move |client| client.set_podcast_subscribed(id, subscribed))
+        self.carry_out(move |client| client.set_podcast_subscribed(id, subscribed))
     }
 
     fn podcast_updates(&self, from: Option<Cursor>) -> Answer<Page<Episode>> {
@@ -75,7 +72,7 @@ impl Podcasts for Api {
     }
 
     fn set_episode_liked(&self, id: EpisodeId, liked: bool) -> Answer<()> {
-        self.run(move |client| client.set_episode_liked(id, liked))
+        self.carry_out(move |client| client.set_episode_liked(id, liked))
     }
 
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {
@@ -186,7 +183,7 @@ struct EpisodeReply {
 #[derive(Deserialize)]
 struct TracksReply {
     #[serde(default)]
-    tracks: List<EitherSong>,
+    tracks: List<SongRecord>,
 }
 
 #[derive(Deserialize)]
@@ -276,18 +273,19 @@ impl Client {
             more,
             asc,
         } = reply.data;
-        let received = programs.received();
         let is_whole = programs.skipped == 0;
-        let records = programs.usable(request.label())?;
-        let serials: Vec<i64> = records.iter().map(|record| record.serial_num).collect();
-        let mut episodes = self.episodes_from(records);
-        if is_whole {
-            let numbers = numbers(&serials, asc.unwrap_or(earliest_first), offset, count);
-            for (episode, number) in episodes.iter_mut().zip(numbers) {
-                episode.number = number;
+        let turn = |records: Vec<EpisodeRecord>| {
+            let serials: Vec<i64> = records.iter().map(|record| record.serial_num).collect();
+            let mut episodes = self.episodes_from(records);
+            if is_whole {
+                let numbers = numbers(&serials, asc.unwrap_or(earliest_first), offset, count);
+                for (episode, number) in episodes.iter_mut().zip(numbers) {
+                    episode.number = number;
+                }
             }
-        }
-        Ok(pages::page(episodes, offset, received, more, count))
+            episodes
+        };
+        pages::page(programs, offset, more, count, request.label(), turn)
     }
 
     async fn set_podcast_subscribed(
@@ -397,7 +395,7 @@ impl Client {
         let mut privileges = None;
         if !songs.is_empty() {
             // They come without, and would all look as if they could be played.
-            let ids = songs.iter().map(AnySong::id);
+            let ids = songs.iter().map(|song| song.id);
             privileges = aside(self.privileges(ids).await);
         }
         let songs = self.songs_from(songs, privileges.unwrap_or_default());
@@ -418,7 +416,7 @@ impl Client {
         })
     }
 
-    async fn episode_tracks(self: &Arc<Self>, id: EpisodeId) -> Result<List<EitherSong>> {
+    async fn episode_tracks(self: &Arc<Self>, id: EpisodeId) -> Result<List<SongRecord>> {
         let request = Request::new(
             "/api/v1/dj/program/tracks",
             Params::default().with("id", id.to_string()),
@@ -437,26 +435,11 @@ impl Client {
     }
 
     async fn episodes(self: Arc<Self>, ids: Vec<EpisodeId>) -> Result<Vec<Episode>> {
-        let mut wanted = ids.clone();
-        wanted.sort_unstable();
-        wanted.dedup();
-        // Made ahead of the stream, for the reason given at `Client::songs`.
-        let batches: Vec<_> = wanted
-            .chunks(EPISODES_PER_REQUEST)
-            .map(|batch| self.episode_batch(batch))
-            .collect();
-        let found: Vec<(Vec<Episode>, usize)> = stream::iter(batches)
-            .buffered(EPISODE_REQUESTS_AT_ONCE)
-            .try_collect()
-            .await?;
-        let skipped = found.iter().map(|(_, skipped)| skipped).sum();
-        // As at `Client::songs`.
-        let found = found.into_iter().flat_map(|(episodes, _)| episodes);
-        let found: HashMap<EpisodeId, Episode> = some_of(found.collect(), skipped, EPISODES)?
-            .into_iter()
-            .map(|episode| (episode.id, episode))
-            .collect();
-        Ok(ids.iter().filter_map(|id| found.get(id).cloned()).collect())
+        let wanted = batches::distinct(&ids);
+        let requests = wanted.chunks(EPISODES_PER_REQUEST);
+        let requests = requests.map(|batch| self.episode_batch(batch)).collect();
+        let at_once = EPISODE_REQUESTS_AT_ONCE;
+        batches::collect(&ids, requests, at_once, EPISODES, |episode| episode.id).await
     }
 
     /// The episodes, and how many could not be read.

@@ -216,9 +216,7 @@ pub struct Transport {
 
 impl Transport {
     pub fn new(proxy: Proxy, tuning: &Tuning) -> io::Result<Self> {
-        let mut letters = [0; 6];
-        getrandom::fill(&mut letters).map_err(io::Error::other)?;
-        let letters: String = letters
+        let letters: String = crypto::random::<6>()
             .iter()
             .map(|byte| char::from(b'a' + byte % 26))
             .collect();

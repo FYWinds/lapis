@@ -170,8 +170,7 @@ impl RoamPage {
 
     fn look(&mut self, cx: &mut Context<Self>) {
         roaming::know(cx);
-        let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).song(id));
-        let song = song.cloned();
+        let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).shown(id));
         let now = song.as_ref().map(|song| song.id);
         if now.is_some() && self.song.as_ref().map(|song| song.id) != now {
             if let Some(before) = self.song.take() {

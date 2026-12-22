@@ -18,7 +18,7 @@ pub use self::{
     states::{Lack, lack_chip, lack_row, lack_stage, lack_tag},
     view::{FocusPoint, LyricsView, Metrics},
 };
-use crate::{network, playback::Playback, services::services};
+use crate::{playback::Playback, services::services};
 
 /// Going back to a song just heard must not ask again.
 const KEPT: usize = 24;
@@ -150,11 +150,11 @@ impl CurrentLyrics {
         };
         let engine = services(cx).engine.clone();
         let answer: Answer<Lyrics> = match place {
-            Place::Song(id) => engine.backend().lyrics(id),
-            Place::Cloud(id) => engine.backend().cloud_lyrics(id),
+            Place::Song(id) => engine.ask(|it| it.lyrics(id)),
+            Place::Cloud(id) => engine.ask(|it| it.cloud_lyrics(id)),
             Place::File(file, song) => {
                 let beside = engine.local_lyrics(file);
-                let known = song.map(|id| engine.backend().lyrics(id));
+                let known = song.map(|id| engine.ask(|it| it.lyrics(id)));
                 Box::pin(async move {
                     if let Ok(Some(sheet)) = beside.await {
                         return Ok(Lyrics::Written(sheet));
@@ -169,7 +169,6 @@ impl CurrentLyrics {
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 this.heard(place, answer.map(Words::from));
                 cx.notify();
             });

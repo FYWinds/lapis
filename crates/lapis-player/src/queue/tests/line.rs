@@ -49,7 +49,7 @@ fn the_end_of_the_list_comes_after_the_line() {
     assert_eq!(queue.finished(), play(11));
     assert_eq!(queue.following(), None);
     assert_eq!(queue.next(0), Step::Stay);
-    assert_eq!(queue.finished(), Step::Stop(Stop::End));
+    assert_eq!(queue.finished(), Step::Stop);
     // What is put behind the list then is what comes.
     let _ = queue.play_next(candidates([3]), playlist(1));
     assert_eq!(queue.finished(), play(3));
@@ -76,7 +76,7 @@ fn the_first_plays_when_nothing_else_does() {
     assert_eq!(all(&queue), (1, vec![], vec![]));
     line_up(&mut queue, [2]);
     assert_eq!(queue.finished(), play(2));
-    assert_eq!(queue.finished(), Step::Stop(Stop::End));
+    assert_eq!(queue.finished(), Step::Stop);
 
     // A list can still grow behind it.
     assert_eq!(queue.play_next(candidates([5, 6]), playlist(3)), Step::Stay);
@@ -212,7 +212,7 @@ fn roaming_goes_on_after_the_line() {
     assert_eq!(queue.previous(), Step::Stay);
     assert_eq!(queue.next(9000), play(13));
     assert_eq!(queue.next(9100), Step::Stay, "too soon");
-    assert_eq!(queue.finished(), Step::Restock(Some(song(22))));
+    assert_eq!(queue.finished(), Step::PlayAndRestock(song(22)));
     assert_eq!(now(&queue), 22);
 
     // A dislike leads to the line too, and undoing it back.
@@ -227,9 +227,9 @@ fn the_line_helps_out_when_the_roaming_has_nothing() {
     let mut queue = Queue::new(1);
     let _ = queue.start_roam(vec![]);
     let _ = queue.restock(picks(1..=3), 0);
-    assert_eq!(queue.finished(), Step::Restock(Some(song(2))));
-    assert_eq!(queue.finished(), Step::Restock(Some(song(3))));
-    assert_eq!(queue.finished(), Step::Restock(None));
+    assert_eq!(queue.finished(), Step::PlayAndRestock(song(2)));
+    assert_eq!(queue.finished(), Step::PlayAndRestock(song(3)));
+    assert_eq!(queue.finished(), Step::RunDry);
     assert_eq!(queue.line_up(candidates([11, 12]), playlist(2)), play(11));
     assert_eq!(line(&queue), [12]);
     // The answer comes in time now, and interrupts nothing.
@@ -434,12 +434,12 @@ fn failing_songs_in_line_are_over_and_the_list_has_its_chance() {
     // However many fail, the list was not tried yet.
     let steps: Vec<_> = (0..5).map(|_| queue.failed()).collect();
     assert_eq!(steps[..4], [11, 12, 13, 2].map(play));
-    assert_eq!(steps[4], Step::Stop(Stop::Failures));
+    assert_eq!(steps[4], Step::Stop);
 
     let mut queue = Queue::new(1);
     let _ = queue.line_up(candidates([11, 12]), playlist(2));
     assert_eq!(queue.failed(), play(12));
-    assert!(matches!(queue.failed(), Step::Stop(_)));
+    assert!(matches!(queue.failed(), Step::Stop));
 }
 
 #[test]

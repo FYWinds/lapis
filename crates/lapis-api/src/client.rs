@@ -159,6 +159,12 @@ impl State {
             .ok_or_else(|| Error::new(ErrorKind::SignedOut, "nobody is signed in"))
     }
 
+    /// What the service knows the sign-in by, for when it is over here.
+    pub fn session(&self) -> Option<(Arc<Engine>, Jar)> {
+        self.token()?;
+        Some((self.engine.clone()?, self.saved.cookies.clone()))
+    }
+
     /// Forgets the account and everything that has to do with it.
     pub fn end_sign_in(&mut self) {
         self.saved.account = None;
@@ -308,7 +314,7 @@ impl Client {
     /// Goes on as another device, with nobody signed in. Fails when that cannot
     /// be written down; then nothing has changed.
     /// Makes the caller wait for the disk.
-    pub fn set_random_device(&self, random: bool) -> io::Result<()> {
+    pub fn set_random_device(self: &Arc<Self>, random: bool) -> io::Result<()> {
         let identity = store::identity(&self.data_dir, random, self.tuning.machine)?;
         let id = identity.device_id.clone();
         let version = {
@@ -322,13 +328,16 @@ impl Client {
         // other device would come back with it.
         self.store
             .save(|| Saved::of_device(id.clone(), version.clone()))?;
-        {
+        let session = {
             let mut state = self.state();
+            let session = state.session();
             state.end_sign_in();
             state.saved = Saved::of_device(id, version);
             state.device = Arc::new(Device::new(identity, &self.transport));
             state.engine = None;
-        }
+            session
+        };
+        self.say_goodbye(session);
         // Something under way may have written the old state in between;
         // `save` logs failures.
         let _ = self.save();

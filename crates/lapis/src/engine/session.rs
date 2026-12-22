@@ -1,10 +1,7 @@
 //! Signing in and out. The player, the uploads and the records belong to an
 //! account; the downloads and the music library do not.
 
-use std::{
-    mem,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{mem, sync::Arc};
 
 use lapis_model::{Account, Error, ErrorKind, Membership, SessionEnd};
 use lapis_player::{Listener, Paused};
@@ -165,23 +162,6 @@ impl Engine {
         save(&profile, &queue, self.player.position().at);
         *lock(&self.profile) = profile;
         *kept = Some(Arc::clone(&queue));
-    }
-
-    /// Tells whether there is a network. What is loaded or sent waits for it.
-    pub fn set_offline(&self, offline: bool) {
-        self.offline.store(offline, Ordering::Relaxed);
-        self.hold_transfers();
-    }
-
-    /// Without a network there is nothing to load or send, and nobody else but
-    /// an account may load.
-    pub(super) fn hold_transfers(&self) {
-        let offline = self.offline.load(Ordering::Relaxed);
-        self.downloads
-            .hold(offline || lock(&self.account).is_none());
-        if let Some(uploads) = &*lock(&self.uploads) {
-            uploads.hold(offline);
-        }
     }
 
     fn close_uploads(&self) {

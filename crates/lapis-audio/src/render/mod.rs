@@ -141,6 +141,8 @@ impl Renderer {
             limiter: Limiter::new(rate),
             lengths: Lengths {
                 edge: rate / 100,
+                volume: rate / 50,
+                gain: rate / 10,
                 refill: rate as usize,
             },
             shared,
@@ -252,7 +254,7 @@ impl Renderer {
         self.filters.process(out);
         let volume = self.shared.volume();
         if volume != self.volume.target() {
-            self.volume.go(volume, self.rate / 50);
+            self.volume.go(volume, self.lengths.volume);
         }
         scale(out, &mut self.volume);
         self.limiter.process(out);
@@ -427,7 +429,7 @@ impl Renderer {
                     let next = self.next.as_mut().map(|next| &mut next.voice);
                     for voice in self.current.iter_mut().chain(next) {
                         if voice.serial == serial {
-                            voice.gain.go(gain, self.rate / 10);
+                            voice.gain.go(gain, self.lengths.gain);
                         }
                     }
                 }

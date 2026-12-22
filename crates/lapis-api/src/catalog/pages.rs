@@ -15,11 +15,11 @@ use crate::{
     params::Params,
     records::{
         access::is_bought,
-        albums::AlbumRecord,
+        albums::{AlbumRecord, summaries},
         artists::ArtistRecord,
         json::{List, loose},
         pages,
-        songs::{OldSongRecord, SongRecord},
+        songs::SongRecord,
     },
     transport::Request,
 };
@@ -68,7 +68,7 @@ struct ArtistNowReply {
 #[derive(Deserialize)]
 struct ArtistSongsReply {
     #[serde(default)]
-    songs: List<OldSongRecord>,
+    songs: List<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
     more: bool,
     #[serde(default, deserialize_with = "loose")]
@@ -165,16 +165,10 @@ impl Client {
                 .with("offset", offset),
         );
         let reply: ArtistSongsReply = self.ask(&request).await?;
-        let received = reply.songs.received();
-        let songs = reply.songs.usable(request.label())?;
-        let songs = self.songs_from(songs, List::default());
-        Ok(pages::page(
-            songs,
-            offset,
-            received,
-            reply.more,
-            reply.total,
-        ))
+        let ArtistSongsReply { songs, more, total } = reply;
+        pages::page(songs, offset, more, total, request.label(), |songs| {
+            self.songs_from(songs, List::default())
+        })
     }
 
     pub(super) async fn artist_albums(
@@ -192,12 +186,10 @@ impl Client {
                 .with("offset", offset),
         );
         let reply: ArtistAlbumsReply = self.ask(&request).await?;
-        let received = reply.hot_albums.received();
-        let albums = reply.hot_albums.usable(request.label())?;
-        let albums = albums.into_iter().map(AlbumRecord::into_summary).collect();
         let total = reply.artist.map(|artist| artist.album_size);
         let total = total.filter(|&total| total > 0);
-        Ok(pages::page(albums, offset, received, reply.more, total))
+        let (albums, more) = (reply.hot_albums, reply.more);
+        pages::page(albums, offset, more, total, request.label(), summaries)
     }
 
     /// Asks for something its page can be shown without.

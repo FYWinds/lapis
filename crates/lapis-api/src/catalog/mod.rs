@@ -4,12 +4,8 @@ mod identify;
 pub mod lyrics;
 mod pages;
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
-use futures_util::stream::{self, StreamExt, TryStreamExt};
 use lapis_model::{
     Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, Catalog, Cursor, Error, ErrorKind,
     FileTags, Lyrics, Page, Playlist, PlaylistId, PlaylistKind, Result, Scene, Song, SongId,
@@ -17,16 +13,11 @@ use lapis_model::{
 use serde::Deserialize;
 
 use crate::{
-    Api,
+    Api, batches,
     client::Client,
     params::{Params, id_list},
     playback::scene_number,
-    records::{
-        access::Privilege,
-        json::{List, some_of},
-        playlists::PlaylistRecord,
-        songs::SongRecord,
-    },
+    records::{access::Privilege, json::List, playlists::PlaylistRecord, songs::SongRecord},
     transport::Request,
 };
 
@@ -188,29 +179,10 @@ impl Client {
     }
 
     pub async fn songs(self: Arc<Self>, ids: Vec<SongId>) -> Result<Vec<Song>> {
-        let mut seen = HashSet::with_capacity(ids.len());
-        let wanted: Vec<SongId> = ids.iter().copied().filter(|id| seen.insert(*id)).collect();
-        // Made ahead of the stream: a closure inside it that borrows its input
-        // keeps the compiler from seeing that the whole can change threads.
-        let batches: Vec<_> = wanted
-            .chunks(SONGS_PER_REQUEST)
-            .map(|batch| self.song_batch(batch))
-            .collect();
-        let found: Vec<(Vec<Song>, usize)> = stream::iter(batches)
-            .buffered(SONG_REQUESTS_AT_ONCE)
-            .try_collect()
-            .await?;
-        let skipped = found.iter().map(|(_, skipped)| skipped).sum();
-        // A small batch of nothing but these does not spoil the others.
-        let found = found.into_iter().flat_map(|(songs, _)| songs).collect();
-        let found: HashMap<SongId, Song> = some_of(found, skipped, SONGS)?
-            .into_iter()
-            .map(|song| (song.id, song))
-            .collect();
-        Ok(ids
-            .into_iter()
-            .filter_map(|id| found.get(&id).cloned())
-            .collect())
+        let wanted = batches::distinct(&ids);
+        let requests = wanted.chunks(SONGS_PER_REQUEST);
+        let requests = requests.map(|batch| self.song_batch(batch)).collect();
+        batches::collect(&ids, requests, SONG_REQUESTS_AT_ONCE, SONGS, |song| song.id).await
     }
 
     /// The songs, and how many could not be read.

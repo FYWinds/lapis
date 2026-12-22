@@ -503,14 +503,35 @@ fn whoever_waits_hears_of_the_end() {
 }
 
 #[test]
-fn signing_out_works_without_the_service() {
+fn signing_out_does_not_wait_for_the_service() {
     let mut bench = Bench::signed_in();
-    let sent = bench.service.seen().len();
+    let path = "/api/logout";
+    bench.service.say(path, Say::Nothing);
     assert_eq!(block_on(bench.api.sign_out()), Ok(()));
     assert_eq!(block_on(bench.api.account()), Ok(None));
-    assert_eq!(bench.service.seen().len(), sent);
+    eventually("the service is told", || bench.service.count(path) == 1);
+    let told = bench.service.last(path);
+    assert!(told.cookie().contains("MUSIC_U"), "whose session it is");
+
+    // There is nothing to tell the second time.
+    assert_eq!(block_on(bench.api.sign_out()), Ok(()));
     bench.reopen(SignerConfig::default(), STILL);
     assert_eq!(block_on(bench.api.account()), Ok(None));
+    assert_eq!(bench.service.count(path), 1);
+}
+
+#[test]
+fn a_question_about_an_old_code_leaves_the_new_one_alone() {
+    let bench = Bench::new();
+    let old = block_on(bench.api.login_code()).expect("a code");
+    let path = "/api/login/qrcode/unikey";
+    let answer = json!({"code": 200, "unikey": "another"});
+    bench.service.say(path, Say::json(answer));
+    let new = block_on(bench.api.login_code()).expect("a code");
+    bench.service.login([803]);
+    let step = |code| block_on(bench.api.login_step(code)).expect("a step");
+    assert_eq!(step(&old), LoginStep::Expired);
+    assert!(matches!(step(&new), LoginStep::Done(_)));
 }
 
 #[test]
