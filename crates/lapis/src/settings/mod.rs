@@ -293,6 +293,9 @@ pub struct SettingsLayer {
     /// When the section came. The first one comes with the dialog.
     since: Option<Instant>,
     jump: Option<Jump>,
+    focused: Option<gpui::FocusHandle>,
+    /// The keyboard went on to something that may be out of view.
+    tabbed: Rc<Cell<bool>>,
     question: Option<Question>,
     is_asking: bool,
     _watching: [Subscription; 2],
@@ -314,6 +317,8 @@ impl SettingsLayer {
             hits_scroll: ScrollHandle::new(),
             since: None,
             jump: None,
+            focused: None,
+            tabbed: Rc::default(),
             question: None,
             is_asking: false,
             _watching: [
@@ -839,6 +844,16 @@ impl SettingsLayer {
             .filter(|jump| jump.item == item.id)
             .map(|jump| self.lit(jump, window, cx));
         let undo = (is_changed && !item.is_block).then(|| self.undo(&item));
+        let holds = window
+            .use_keyed_state(
+                SharedString::from(format!("holds-{}", item.id)),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        let reveal =
+            (self.tabbed.get() && holds.contains_focused(window, cx)).then(|| self.reveal(cx));
         let content = (item.draw)(window, cx);
         let theme = cx.theme();
         let row = ElementId::from(SharedString::from(format!("setting-{}", item.id)));
@@ -890,6 +905,7 @@ impl SettingsLayer {
             .id(row)
             .group("setting")
             .relative()
+            .track_focus(&holds)
             .children(has_line.then(|| {
                 div()
                     .absolute()
@@ -918,6 +934,36 @@ impl SettingsLayer {
                     }),
             )
             .children(lit)
+            .children(reveal)
+    }
+
+    /// Scrolls until what it lies on can be seen.
+    fn reveal(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        const AROUND: f32 = 12.;
+        let (scroll, tabbed, this) = (self.scroll.clone(), self.tabbed.clone(), cx.weak_entity());
+        canvas(
+            move |bounds: Bounds<Pixels>, window, _| {
+                if !tabbed.replace(false) {
+                    return;
+                }
+                let view = scroll.bounds();
+                let above = (view.top() + px(AROUND) - bounds.top()).max(px(0.));
+                let below = (bounds.bottom() + px(AROUND) - view.bottom()).max(px(0.));
+                let by = if above > px(0.) { above } else { -below };
+                if by == px(0.) {
+                    return;
+                }
+                let mut offset = scroll.offset();
+                offset.y = (offset.y + by).clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+                window.on_next_frame(move |_, cx| {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// Shows up under the pointer, before the control.
@@ -1109,6 +1155,11 @@ fn reset_all(cx: &mut App) {
 
 impl Render for SettingsLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = window.focused(cx);
+        if self.focused != focused {
+            self.focused = focused;
+            self.tabbed.set(window.last_input_was_keyboard());
+        }
         let this = cx.weak_entity();
         let (closing, escaping) = (this.clone(), this);
         let overlay = Overlay::new("settings", self.is_open, "设置")
