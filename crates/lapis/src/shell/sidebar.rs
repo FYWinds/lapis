@@ -235,10 +235,8 @@ impl Sidebar {
             .filter(|playlist| holds(section, playlist.kind))
             .filter(|playlist| !layout.pins.contains(&Pin::Playlist(playlist.id)))
             .collect();
-        list.sort_by_key(|playlist| {
-            let at = layout.playlists.iter().position(|&id| id == playlist.id);
-            at.unwrap_or(usize::MAX)
-        });
+        // What came since they were put in order has no place yet: it is first.
+        list.sort_by_key(|playlist| layout.playlists.iter().position(|&id| id == playlist.id));
         list.into_iter().map(|it| Entry::playlist(it, cx)).collect()
     }
 
@@ -907,5 +905,44 @@ impl Render for Sidebar {
             )
         };
         ComponentUse::new(&META).tag(sidebar)
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::made_up::{self, until};
+
+    #[gpui::test]
+    fn a_new_playlist_is_on_top_of_those_put_in_order(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (sidebar, cx) = cx.add_window_view(|window, cx| {
+            let navigator = navigator::install(Route::default(), window, cx);
+            Sidebar::new(navigator, cx)
+        });
+        let own = |cx: &App| -> Vec<Pin> {
+            let list = sidebar.read(cx).list(SidebarSection::Own, cx);
+            list.into_iter().map(|entry| entry.pin).collect()
+        };
+        until(cx, "the playlists", |cx| own(cx).len() > 1);
+
+        // Nothing moves until the order of the last time was read.
+        until(cx, "that order", |cx| {
+            services(cx).arrangement.read(cx).has_read()
+        });
+
+        let before = cx.read(own);
+        let list = List::Section(SidebarSection::Own);
+        sidebar.update(cx, |this, cx| this.move_by(list, before[0], 1, cx));
+        let ordered = cx.read(own);
+        assert_eq!(ordered[..2], [before[1], before[0]]);
+
+        let library = cx.read(|cx| services(cx).library.clone());
+        let made = library.update(cx, |it, cx| it.create_playlist("New".into(), false, cx));
+        until(cx, "the new one", |cx| own(cx).len() > ordered.len());
+        assert_eq!(cx.read(own)[1..], ordered);
+        drop(made);
     }
 }

@@ -91,9 +91,8 @@ fn main() {
 
 fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App) {
     let settings = ground.preferences().get();
-    let looks = looks::of(&settings.appearance);
     let is_hidden = desktop::starts_hidden(&settings);
-    lapis_ui::init(cx, looks);
+    looks::init(&settings.appearance, cx);
     seams::init(&source, cx);
     keys::bind(settings, cx);
 

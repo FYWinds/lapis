@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use futures_lite::future::block_on;
 use gpui::{App, TestAppContext};
-use lapis_ui::Looks;
+use lapis_store::settings::Appearance;
 use tempfile::TempDir;
 
+use crate::app::looks;
 use crate::engine::{Engine, Ground, Source, Taken};
 use crate::services;
 use lapis_fixtures::{FakeBackend, Scene};
@@ -40,7 +41,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     let opened = block_on(Engine::open(Arc::new(ground), source));
     let (engine, notices) = opened.expect("the engine runs");
     cx.update(|cx| {
-        lapis_ui::init(cx, Looks::default());
+        looks::init(&Appearance::default(), cx);
         crate::dev::install(cx);
         services::install(engine, notices, cx);
     });

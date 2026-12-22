@@ -47,10 +47,10 @@ use std::str::SplitWhitespace;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
-    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px,
-    size,
+    AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent,
+    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window,
+    point, px, size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -416,7 +416,20 @@ async fn run(
 
 fn press(window: AnyWindowHandle, key: Keystroke, cx: &mut AsyncApp) -> Outcome {
     let down = key.clone();
-    window.update(cx, |_, window, cx| window.dispatch_keystroke(down, cx))?;
+    window.update(cx, |_, window, cx| {
+        if matches!(down.key.as_str(), "enter" | "tab") {
+            // Otherwise it is taken for the character as well where no action
+            // is, which Windows does not do.
+            let down = KeyDownEvent {
+                keystroke: down,
+                is_held: false,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(PlatformInput::KeyDown(down), cx);
+        } else {
+            window.dispatch_keystroke(down, cx);
+        }
+    })?;
     // A button is only pressed when the key comes up. That is an event of its
     // own: what the first one put off has happened by then.
     window.update(cx, |_, window, cx| {
