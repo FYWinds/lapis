@@ -32,7 +32,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use futures_lite::future::block_on;
-use lapis_api::{Api, Upkeep};
+use lapis_api::{Api, Connection, Upkeep};
 use lapis_disk::{InstanceLock, Locked, Watch};
 use lapis_files::{
     DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
@@ -51,7 +51,7 @@ use crate::fixtures;
 #[cfg(any(test, feature = "devtools"))]
 use crate::fixtures::FakeBackend;
 
-pub use around::{Cached, Connection, is_proxy};
+pub use around::{Cached, is_proxy};
 #[cfg(any(test, feature = "devtools"))]
 pub use pictures::Fetch;
 pub use pictures::Pictures;

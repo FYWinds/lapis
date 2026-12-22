@@ -7,12 +7,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use lapis_api::{Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
+use lapis_api::{Connection, Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
 use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Error, ErrorKind};
 
 use super::backend::{FakeBackend, Scene};
-use crate::engine::Connection;
 
 /// How long it takes to find out whether somebody is there.
 const TAKES: Duration = Duration::from_millis(900);
