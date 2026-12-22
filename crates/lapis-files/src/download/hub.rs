@@ -283,7 +283,7 @@ impl Hub {
             let mut lists = self.lists();
             lists.opened = Some(opened);
             // It was not brought to an end.
-            lists.mover = is_moving.then(|| Mover::new(MoveState::Paused));
+            lists.mover = is_moving.then(|| Mover::resting(MoveState::Paused));
             files.iter().for_each(|file| lists.queue.saw(file.id.0));
             lists.files.edit().extend(files.into_iter().map(Arc::new));
             lists.sort_files();
