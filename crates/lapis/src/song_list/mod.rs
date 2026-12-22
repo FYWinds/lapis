@@ -36,7 +36,7 @@ use lapis_ui::{
 use self::drag::Drag;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Group, Headed, Sorting, sort_by_name};
+pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -75,6 +75,7 @@ type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
 type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
 type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
 type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
+type NearEnd = Rc<dyn Fn(&mut App)>;
 type Wording = fn(&Calendar, i64) -> String;
 
 /// What makes the list of one page different from those of others.
@@ -118,6 +119,9 @@ pub struct ListSpec {
     /// How often the most played one was, for the bars of
     /// [that column](TrackColumn::Times).
     pub most_plays: Option<u32>,
+    /// Called when the last rows are about to be seen, for a list that comes
+    /// in pieces.
+    pub near_end: Option<NearEnd>,
 }
 
 impl ListSpec {
@@ -154,6 +158,7 @@ impl ListSpec {
             time: Calendar::ago,
             play_from: None,
             most_plays: None,
+            near_end: None,
         }
     }
 }
@@ -421,7 +426,9 @@ impl SongList {
         cx: &mut Context<Self>,
     ) {
         let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
-        let picked = self.picked.iter().filter_map(moved).collect();
+        let picked: HashSet<u32> = self.picked.iter().filter_map(moved).collect();
+        // What the boxes were for was done.
+        self.is_picking &= self.picked.is_empty() || !picked.is_empty();
         let anchor = self.anchor.as_ref().and_then(moved);
         let cursor = self.cursor.as_ref().and_then(moved);
         let first = self
@@ -865,14 +872,18 @@ impl SongList {
     }
 
     fn candidate(&self, entry: u32, cx: &App) -> Candidate {
-        let track = self.entries[entry as usize].track;
-        match (track, self.song(entry, cx)) {
+        let Entry { track, podcast, .. } = self.entries[entry as usize];
+        let candidate = match (track, self.song(entry, cx)) {
             (Track::Song(id), None) => services(cx).songs.read(cx).candidate(id),
             (_, Some(song)) => Candidate {
                 track,
                 ..Candidate::from(&**song)
             },
             _ => track.into(),
+        };
+        Candidate {
+            podcast,
+            ..candidate
         }
     }
 
@@ -1039,9 +1050,11 @@ impl SongList {
         (self.view.iter())
             .filter(|entry| entries.contains(entry))
             .filter_map(|&entry| {
+                let given = &self.entries[entry as usize];
                 Some(Pick {
-                    track: self.entries[entry as usize].track,
+                    track: given.track,
                     song: self.song(entry, cx)?.clone(),
+                    podcast: given.podcast,
                 })
             })
             .collect()
@@ -1101,6 +1114,11 @@ impl SongList {
             if let Some(song) = self.song(self.view[row], cx).cloned() {
                 artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
             }
+        }
+        if range.end + AHEAD >= count
+            && let Some(near_end) = self.spec.near_end.clone()
+        {
+            cx.defer(move |cx| near_end(cx));
         }
     }
 

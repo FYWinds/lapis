@@ -5,13 +5,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lapis_model::{
-    AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, EpisodeId, Feature,
-    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, Playability, Playlist,
-    PlaylistCard, PlaylistId, PlaylistKind, PlaylistSummary, PodcastFee, PodcastId, PodcastSummary,
-    Song, SongId, TrackEntry, UserId, UserRef,
+    AlbumSummary, Artwork, Chart, ChartEntry, ChartGroup, DailySong, Feature, FeatureTarget,
+    HomeContent, HomeKind, HomeSection, LastRank, Playability, Playlist, PlaylistCard, PlaylistId,
+    PlaylistKind, PlaylistSummary, Song, SongId, TrackEntry, UserId, UserRef,
 };
 
+use super::backend::now;
 use super::catalogue::{self, mix, pick, picture};
+use super::podcasts;
 
 /// Charts are playlists with these numbers.
 const CHARTS: u64 = 500;
@@ -70,21 +71,6 @@ const PEOPLE: [&str; 6] = [
     "阁楼上的唱机",
     "图书馆关门以后",
     "雨天不出门",
-];
-
-const PODCASTS: [(&str, &str); 12] = [
-    ("唱片背面", "音乐"),
-    ("晚安电波", "情感"),
-    ("合成器夜谈", "音乐"),
-    ("城市散步指南", "生活"),
-    ("半个历史系", "知识"),
-    ("厨房里的收音机", "生活"),
-    ("后台通行证", "音乐"),
-    ("睡不着的时候", "情感"),
-    ("电影散场以后", "影视"),
-    ("一分钟物理", "知识"),
-    ("海边来信", "旅行"),
-    ("他们在听什么", "音乐"),
 ];
 
 /// Asking again brings something else, as far as there is something else.
@@ -285,22 +271,6 @@ pub fn tagged(tag: &str) -> Vec<PlaylistSummary> {
         .collect()
 }
 
-pub fn podcast(id: PodcastId) -> PodcastSummary {
-    let number = id.0;
-    let (title, category) = PODCASTS[(number % PODCASTS.len() as u64) as usize];
-    PodcastSummary {
-        id,
-        title: title.into(),
-        artwork: picture(2_000 + number),
-        description: Some("每周一次，从一首歌说到别处去。".into()),
-        category: Some(category.into()),
-        episode_count: 40,
-        subscriber_count: 12_000 + mix(number) % 900_000,
-        updated_at: Some(1_780_000_000_000),
-        fee: PodcastFee::Free,
-    }
-}
-
 fn album(song: &Song) -> AlbumSummary {
     AlbumSummary {
         id: song.album.id,
@@ -402,17 +372,11 @@ pub fn section(kind: HomeKind) -> HomeSection {
         }
         HomeKind::MusicEpisodes => (
             "音乐播客".into(),
-            HomeContent::Episodes(
-                (40..46)
-                    .map(|id| catalogue::episode(EpisodeId(id)))
-                    .collect(),
-            ),
+            HomeContent::Episodes(podcasts::about_music(now())),
         ),
         HomeKind::Podcasts => {
-            // There are only so many.
-            let start = batch % 2 * 6;
-            let podcasts = (start..start + 6).map(|number| podcast(PodcastId(number)));
-            ("播客".into(), HomeContent::Podcasts(podcasts.collect()))
+            let podcasts = podcasts::recommended(batch, now());
+            ("播客".into(), HomeContent::Podcasts(podcasts))
         }
     };
     HomeSection {

@@ -1,5 +1,6 @@
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, FontWeight, IntoElement, Pixels, RenderOnce, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use crate::{
@@ -15,6 +16,8 @@ enum Room {
     #[default]
     Block,
     Page,
+    /// What is left of a page below something so high.
+    Below(Pixels),
     /// One line in the place of a section.
     Line,
 }
@@ -57,6 +60,12 @@ impl Message {
     /// Stands in the middle of the whole page.
     pub fn page(mut self) -> Self {
         self.room = Room::Page;
+        self
+    }
+
+    /// Stands in the middle of the page, whose header takes so much of it.
+    pub fn below(mut self, header: Pixels) -> Self {
+        self.room = Room::Below(header);
         self
     }
 
@@ -111,6 +120,11 @@ impl RenderOnce for Message {
             Room::Block => px(220.),
             Room::Page => {
                 window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.)
+            }
+            Room::Below(header) => {
+                let page =
+                    window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
+                (page - header).max(px(220.))
             }
         };
         let message = div()

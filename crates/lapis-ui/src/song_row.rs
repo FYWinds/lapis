@@ -201,7 +201,7 @@ impl SongRow {
 }
 
 /// The number of a place on a chart. The first three stand out.
-fn place(rank: u32, cx: &App) -> gpui::Div {
+pub(crate) fn place(rank: u32, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     div()
         .flex_none()

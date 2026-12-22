@@ -11,8 +11,8 @@ use gpui::{
 use gpui_base::{Transition, transition};
 
 use crate::{
-    ActiveTheme, Avatar, ComponentMeta, ComponentUse, Cover, CoverArt, LinkText, PageRoom,
-    PageScroll, Skeleton, component_meta, metrics, motion,
+    ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
+    LinkText, PageRoom, PageScroll, Skeleton, component_meta, metrics, motion,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -54,7 +54,7 @@ pub struct PageHeader {
     id: ElementId,
     scroll: PageScroll,
     cover: CoverArt,
-    kind: SharedString,
+    kind: LinkText,
     title: SharedString,
     owner: Option<Owner>,
     /// Who else made it.
@@ -62,7 +62,11 @@ pub struct PageHeader {
     made: Option<SharedString>,
     introduction: Option<SharedString>,
     facts: Vec<SharedString>,
+    badges: Vec<Badge>,
     actions: Vec<AnyElement>,
+    small: bool,
+    bare: bool,
+    back: Option<AnyElement>,
     usage: ComponentUse,
 }
 
@@ -82,14 +86,18 @@ impl PageHeader {
             id: id.into(),
             scroll: scroll.clone(),
             cover: CoverArt::default(),
-            kind: SharedString::default(),
+            kind: LinkText::new("kind"),
             title: title.into(),
             owner: None,
             others: None,
             made: None,
             introduction: None,
             facts: Vec::new(),
+            badges: Vec::new(),
             actions: Vec::new(),
+            small: false,
+            bare: false,
+            back: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -103,6 +111,50 @@ impl PageHeader {
         })
     }
 
+    /// For what is only a part of another page, with the way back to that. Its
+    /// cover is [this large](Self::small_cover_size).
+    pub fn small(
+        mut self,
+        back: impl Into<SharedString>,
+        open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> Self {
+        let theme = cx.theme();
+        let (hover, text) = (theme.hover, theme.text);
+        let ink = theme.text_secondary;
+        let back = div()
+            .id("back")
+            .h(px(24.))
+            .ml(px(-6.))
+            .pl(px(4.))
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .rounded(px(12.))
+            .text_size(theme.text_small)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(text))
+            .on_click(open)
+            .child(Icon::new(IconName::ChevronLeft).size(px(13.)))
+            .child(back.into());
+        self.small = true;
+        self.back = Some(div().flex().child(back).into_any_element());
+        self
+    }
+
+    pub fn small_cover_size(window: &Window, cx: &App) -> Pixels {
+        px(if is_narrow(window, cx) { 96. } else { 112. })
+    }
+
+    /// It has no cover.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = art.into();
         self
@@ -110,7 +162,20 @@ impl PageHeader {
 
     /// What the page is about, in a word: `歌单`.
     pub fn kind(mut self, kind: impl Into<SharedString>) -> Self {
-        self.kind = kind.into();
+        self.kind = LinkText::new("kind").text(kind);
+        self
+    }
+
+    /// The same for a part of something else, with the way there.
+    pub fn part_of(
+        mut self,
+        what: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        if !self.kind.is_empty() {
+            self.kind = self.kind.text(" · ");
+        }
+        self.kind = self.kind.link(what, open);
         self
     }
 
@@ -158,6 +223,12 @@ impl PageHeader {
     /// A number worth knowing, already in words.
     pub fn fact(mut self, fact: impl Into<SharedString>) -> Self {
         self.facts.push(fact.into());
+        self
+    }
+
+    /// A short mark under the numbers, such as what it costs.
+    pub fn badge(mut self, badge: Badge) -> Self {
+        self.badges.push(badge);
         self
     }
 
@@ -216,7 +287,12 @@ fn column() -> gpui::Div {
 }
 
 fn actions() -> gpui::Div {
-    div().pt(px(8.)).flex().items_center().gap(px(8.))
+    div()
+        .pt(px(8.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -347,7 +423,11 @@ fn introduction(
 
 impl RenderOnce for PageHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let size = Self::cover_size(window, cx);
+        let size = if self.small {
+            Self::small_cover_size(window, cx)
+        } else {
+            Self::cover_size(window, cx)
+        };
         let (open, introduction) = self
             .introduction
             .map(|text| introduction(&self.id, text, window, cx))
@@ -377,7 +457,11 @@ impl RenderOnce for PageHeader {
         } else {
             title.child(
                 div()
-                    .text_size(theme.text_display)
+                    .text_size(if self.small {
+                        px(24.)
+                    } else {
+                        theme.text_display
+                    })
                     .truncate()
                     .child(self.title.clone()),
             )
@@ -436,29 +520,35 @@ impl RenderOnce for PageHeader {
                     .join("  ·  "),
             )
         });
+        let badges = (!self.badges.is_empty())
+            .then(|| div().flex().flex_wrap().gap(px(6.)).children(self.badges));
         let meta = column()
-            .child(
+            .child(self.back.unwrap_or_else(|| {
                 div()
                     .text_size(theme.text_small)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.accent)
-                    .child(self.kind),
-            )
+                    .child(self.kind)
+                    .into_any_element()
+            }))
             .child(title)
             .children(by)
             .children(introduction)
             .children(facts)
+            .children(badges)
             .child(actions().children(self.actions));
         let header = frame
             .id(self.id)
             .when(open, |header| header.items_start())
-            .child(
-                div()
-                    .flex_none()
-                    .rounded(theme.radius_lg)
-                    .shadow(theme.shadow_cover())
-                    .child(Cover::new(self.cover, size).radius(theme.radius_lg)),
-            )
+            .when(!self.bare, |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .rounded(theme.radius_lg)
+                        .shadow(theme.shadow_cover())
+                        .child(Cover::new(self.cover, size).radius(theme.radius_lg)),
+                )
+            })
             .child(meta);
         let title = self.title;
         self.usage.text(|| title).tag(header)

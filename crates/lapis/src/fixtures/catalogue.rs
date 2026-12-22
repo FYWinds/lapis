@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use lapis_model::{
     Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, DislikeAbout, DislikeReason,
-    Episode, EpisodeId, LastRank, LyricLine, LyricSheet, Lyrics, Pick, Picks, Playability,
-    Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef, Quality, Reactions,
-    Song, SongId, Tag, Thread, Track, TrackEntry, UserId, UserRef,
+    EpisodeId, LastRank, LyricLine, LyricSheet, Lyrics, Pick, Picks, Playability, Playlist,
+    PlaylistId, PlaylistKind, PlaylistSummary, Quality, Reactions, Song, SongId, Tag, Thread,
+    Track, TrackEntry, UserId, UserRef,
 };
 
 const HEADS: [&str; 24] = [
@@ -485,36 +485,6 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
         entries,
         songs,
     })
-}
-
-/// Every number has an episode, forty of each podcast.
-pub fn episode(id: EpisodeId) -> Episode {
-    const TITLES: [&str; 5] = [
-        "凌晨两点的便利店",
-        "搬家公司的人都在听什么",
-        "一盘没有标签的磁带",
-        "雨季里的调音师",
-        "最后一班渡轮，和船上的点唱机",
-    ];
-    let dice = mix(id.0);
-    let podcast = id.0 / 40;
-    Episode {
-        id,
-        title: TITLES[id.0 as usize % TITLES.len()].into(),
-        artwork: picture(2_000 + podcast),
-        podcast: PodcastRef {
-            id: PodcastId(podcast),
-            title: "晚安电波".into(),
-        },
-        host: Some(somebody_else()),
-        play_count: dice % 90_000,
-        mark: None,
-        number: Some(1 + (id.0 % 40) as u32),
-        published_at: 1_780_000_000_000 - (id.0 % 40) as i64 * 7 * DAY,
-        duration: Duration::from_secs(1_500 + dice % 2_400),
-        description: None,
-        songs: Vec::new(),
-    }
 }
 
 /// Most songs have words. Of the others some have none to have.

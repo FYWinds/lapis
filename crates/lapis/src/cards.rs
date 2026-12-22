@@ -12,7 +12,7 @@ use lapis_ui::format::{count, thousands};
 use lapis_ui::{Card, CardShape, ChartCard, IconName};
 
 use crate::things::{self, Kind, Thing};
-use crate::{artwork, navigator, song_marks};
+use crate::{artwork, episodes, navigator, song_marks};
 
 /// A card of anything: it opens it, plays it, and has its menu.
 pub fn of(
@@ -26,7 +26,10 @@ pub fn of(
     let (name, seed) = key(kind);
     let id = ElementId::NamedInteger(name.into(), seed);
     let side = Card::cover_size(shape, width);
-    let cover = artwork::cover(&thing.artwork, seed, side, window, cx);
+    let cover = match kind {
+        Kind::Podcast(_) => episodes::art(&thing.artwork, side, window, cx),
+        _ => artwork::cover(&thing.artwork, seed, side, window, cx),
+    };
     let card = Card::new(id, shape, width, thing.title.clone())
         .cover(cover)
         .playing(kind.playing(cx))

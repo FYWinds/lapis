@@ -30,7 +30,12 @@ pub fn place(route: Route) -> (IconName, &'static str) {
         Route::Playlist(_) => (IconName::ListMusic, "歌单"),
         Route::Album(_) => (IconName::Disc, "专辑"),
         Route::Artist(_) => (IconName::MicVocal, "歌手"),
-        Route::Podcast(_) => (IconName::Podcast, "播客"),
+        Route::Podcast(_)
+        | Route::FreeEpisodes(_)
+        | Route::PodcastUpdates
+        | Route::PodcastCategory(_)
+        | Route::PodcastChart
+        | Route::EpisodeChart => (IconName::Podcast, "播客"),
         Route::Episode(_) => (IconName::Podcast, "节目"),
         Route::Person(_) => (IconName::User, "用户"),
         #[cfg(feature = "devtools")]

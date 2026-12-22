@@ -3,14 +3,17 @@
 use gpui::{App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::{
-    Foundation::{HWND, POINT, RECT},
+    Foundation::{HWND, LPARAM, POINT, RECT, WPARAM},
     Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     UI::WindowsAndMessaging::{
-        GetWindowRect, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
-        SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+        GetForegroundWindow, GetWindowRect, ICON_BIG, ICON_SMALL, IsIconic, SW_HIDE, SW_RESTORE,
+        SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
+        SetWindowPos, ShowWindow, WM_SETICON,
     },
 };
 use windows::core::Result;
+
+use super::icon::Icon;
 
 /// A window of the system. The functions send it messages, which gpui answers:
 /// call them only through [`later`].
@@ -34,6 +37,15 @@ impl Handle {
         self.0
     }
 
+    /// What stands for it on the taskbar and between windows. The icons have
+    /// to live as long as the window.
+    pub fn set_icon(self, small: &Icon, large: &Icon) {
+        for (which, icon) in [(ICON_SMALL, small), (ICON_BIG, large)] {
+            let icon = LPARAM(icon.handle().0 as isize);
+            unsafe { SendMessageW(self.0, WM_SETICON, Some(WPARAM(which as usize)), Some(icon)) };
+        }
+    }
+
     pub fn hide(self) {
         _ = unsafe { ShowWindow(self.0, SW_HIDE) };
     }
@@ -53,6 +65,11 @@ impl Handle {
                 _ = SetForegroundWindow(self.0);
             }
         }
+    }
+
+    /// Whether the user works with it.
+    pub fn is_in_front(self) -> bool {
+        unsafe { GetForegroundWindow() == self.0 }
     }
 
     pub fn rect(self) -> RECT {

@@ -3,13 +3,12 @@
 use std::collections::HashSet;
 
 use lapis_model::{
-    AlbumId, AlbumSummary, DeviceKind, Episode, EpisodeId, Played, PlaylistSummary, PodcastSummary,
-    Song,
+    AlbumId, AlbumSummary, DeviceKind, Episode, Played, PlaylistSummary, PodcastSummary, Song,
 };
 
 use super::albums;
 use super::catalogue::{self, Size, mix};
-use super::waves;
+use super::podcasts::{some_episode, some_podcast};
 
 const MINUTE: i64 = 60_000;
 
@@ -66,11 +65,9 @@ pub fn albums(now: i64) -> Vec<Played<AlbumSummary>> {
 }
 
 pub fn podcasts(now: i64) -> Vec<Played<PodcastSummary>> {
-    played(9, 60, now, |place| Some(waves::podcast(place + 1)))
+    played(9, 60, now, |place| Some(some_podcast(place, now)))
 }
 
 pub fn episodes(now: i64) -> Vec<Played<Episode>> {
-    played(26, 20, now, |place| {
-        Some(waves::episode(EpisodeId(40 + mix(place) % 400)))
-    })
+    played(26, 20, now, |place| Some(some_episode(place, now)))
 }

@@ -16,7 +16,7 @@ use crate::account::needs_account;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, copy_link};
-use crate::{arrangement, dialogs, network, playback, words};
+use crate::{arrangement, dialogs, episodes, network, playback, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -147,15 +147,13 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
         Kind::Podcast(id) => {
             let order = EpisodeOrder::Latest;
             let answer = cx.update(|cx| services(cx).backend().podcast_episodes(id, order, None));
-            let episodes = answer.await?.items;
+            let all = answer.await?.items;
+            let list = cx.update(|cx| {
+                let candidate = |episode| episodes::candidate(episode, cx);
+                all.iter().map(candidate).collect()
+            });
             Ok(Contents {
-                list: episodes
-                    .iter()
-                    .map(|episode| Candidate {
-                        podcast: Some(id),
-                        ..Candidate::from(Track::Episode(episode.id))
-                    })
-                    .collect(),
+                list,
                 songs: Vec::new(),
                 source: source(Scene::Elsewhere),
             })

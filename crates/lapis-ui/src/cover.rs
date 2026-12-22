@@ -19,6 +19,8 @@ pub enum CoverArt {
     /// Something without a picture: a gradient that is always the same for
     /// the same seed.
     Seed(u64),
+    /// The same without colours of its own: a sign of what kind of thing it is.
+    Sign(IconName),
     /// Decoded, and best as large as it is drawn: nothing smooths it when it
     /// is scaled down.
     Picture(Arc<RenderImage>),
@@ -30,6 +32,7 @@ impl CoverArt {
         match (self, other) {
             (Self::Loading, Self::Loading) => true,
             (Self::Seed(one), Self::Seed(other)) => one == other,
+            (Self::Sign(one), Self::Sign(other)) => one == other,
             (Self::Picture(one), Self::Picture(other)) => Arc::ptr_eq(one, other),
             _ => false,
         }
@@ -101,6 +104,11 @@ impl RenderOnce for Cover {
                             .color(white().opacity(0.5)),
                     )
             }
+            CoverArt::Sign(icon) => cover.bg(theme.ink(0.07)).child(
+                Icon::new(icon)
+                    .size((self.size * 0.34).clamp(px(14.), px(56.)))
+                    .color(theme.text_tertiary),
+            ),
             CoverArt::Picture(picture) => cover
                 .child(
                     img(ImageSource::Render(picture))

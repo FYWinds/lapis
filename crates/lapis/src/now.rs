@@ -5,12 +5,12 @@ use std::sync::Arc;
 
 use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
 use lapis_model::{
-    ArtistRef, Artwork, Episode, ErrorKind, Membership, PlayMode, PlayState, Quality, Song, SongId,
-    Track,
+    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, PlayMode, PlayState, Quality,
+    Song, SongId, Track,
 };
 use lapis_ui::{
-    ActiveTheme, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem, Palette,
-    Progress, QualityMark, Trouble, format,
+    ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
+    Palette, Progress, QualityMark, Trouble, format,
 };
 
 use crate::playback::{MODES, QUALITIES, no_heartbeat};
@@ -118,6 +118,17 @@ impl Now {
             .unwrap_or_default()
     }
 
+    /// `None` for what cannot be liked, now or ever.
+    pub fn is_liked(&self, cx: &App) -> Option<bool> {
+        if !account::is_signed_in(cx) {
+            return None;
+        }
+        if let Track::Episode(episode) = self.track {
+            return Some(services(cx).thumbs.read(cx).of(episode)?.liked);
+        }
+        Some(services(cx).library.read(cx).is_liked(self.song?))
+    }
+
     pub fn is_episode(&self) -> bool {
         matches!(self.track, Track::Episode(_))
     }
@@ -156,6 +167,26 @@ impl Now {
         }))
     }
 
+    /// What stands for the heart with an episode of a podcast.
+    pub fn thumb_button(&self, id: &'static str, cx: &App) -> Option<BarButton> {
+        let Track::Episode(episode) = self.track else {
+            return None;
+        };
+        let button = BarButton::new(id, IconName::ThumbsUp);
+        if let Some(why) = account::locked(account::Act::Thumb, cx) {
+            return Some(button.disabled(true).tooltip(why));
+        }
+        let liked = self.is_liked(cx);
+        let is_on = liked == Some(true);
+        Some(
+            button
+                .on(is_on)
+                .disabled(liked.is_none())
+                .tooltip(if is_on { "取消点赞" } else { "点赞" })
+                .act(move |_, cx| like_episode(episode, cx)),
+        )
+    }
+
     /// The quality it plays in, which opens the choice of one.
     pub fn quality_mark(&self, over: Option<&FloatRegion>, cx: &App) -> QualityMark {
         let playback = services(cx).playback.read(cx);
@@ -192,8 +223,30 @@ fn give(song: SongId, cx: &mut App) -> &'static str {
 
 /// The same for what plays, by a key. `None` for what cannot be liked.
 pub fn like(now: &Now, cx: &mut App) -> Option<SharedString> {
+    if let Track::Episode(episode) = now.track {
+        return like_episode(episode, cx);
+    }
     let song = now.song?;
     Some(account::locked(account::Act::Like, cx).unwrap_or_else(|| give(song, cx).into()))
+}
+
+/// Likes an episode or takes that back, and says which it was. `None` while it
+/// is not known how it is.
+pub fn like_episode(episode: EpisodeId, cx: &mut App) -> Option<SharedString> {
+    if let Some(why) = account::locked(account::Act::Thumb, cx) {
+        return Some(why);
+    }
+    let thumbs = services(cx).thumbs.clone();
+    let liked = !thumbs.read(cx).of(episode)?.liked;
+    thumbs.update(cx, |thumbs, cx| thumbs.set(episode, liked, cx));
+    Some(
+        if liked {
+            "已点赞"
+        } else {
+            "已取消点赞"
+        }
+        .into(),
+    )
 }
 
 /// Why the current track does not play.
