@@ -9,7 +9,7 @@ use gpui_base::{Easing, TextSelectionLayer, spring};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PLAYER_BAR, SIDEBAR, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, FloatLayer, PageRoom, PageTint, Palette, ToastLayer,
-    Wash, WindowControls, component_meta, motion,
+    Wash, WindowControls, component_meta, inert, motion,
 };
 
 use crate::desktop;
@@ -211,7 +211,7 @@ impl Shell {
                 .right(px(FLOAT_GAP) - side_panel::away(width) * (1. - out))
                 .bottom(px(BAR_ROOM + FLOAT_GAP))
                 .w(width)
-                .child(self.panel.clone())
+                .child(inert(self.panel.clone(), !open))
                 .into_any_element()
         })
     }
@@ -392,7 +392,7 @@ impl Render for Shell {
                 this.go(direction == NavigationDirection::Forward, cx);
             }))
             .children(behind)
-            .child(self.player.clone())
+            .child(inert(self.player.clone(), !self.player.read(cx).is_open()))
             .child(self.settings.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())

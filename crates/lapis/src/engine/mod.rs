@@ -45,10 +45,14 @@ use lapis_player::{
 };
 use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 
+#[cfg(feature = "devtools")]
+use crate::fixtures;
 #[cfg(any(test, feature = "devtools"))]
-use crate::fixtures::{self, FakeBackend};
+use crate::fixtures::FakeBackend;
 
 pub use around::{Cached, Connection, is_proxy};
+#[cfg(any(test, feature = "devtools"))]
+pub use pictures::Fetch;
 pub use pictures::Pictures;
 pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
@@ -275,7 +279,7 @@ impl Engine {
         let (api, pictures) = match &source {
             #[cfg(any(test, feature = "devtools"))]
             Source::MadeUp { backend: fake, .. } => {
-                let pictures = Pictures::from(Arc::new(fixtures::load_picture), kept_pictures);
+                let pictures = Pictures::from(fake.pictures(), kept_pictures);
                 backend = fake.clone();
                 connection = fake.clone();
                 drop(connection.set_signer(settings::signer(&settings.signing)));

@@ -9,6 +9,7 @@ use gpui_base::Scrollbar;
 use gpui_base::input::InputState;
 
 use crate::focus::focus_of;
+use crate::inert::inert;
 use crate::modal::{Handler, Shown, child_id, hold_focus, shown};
 use crate::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Glass, IconButton, IconName,
@@ -235,11 +236,7 @@ impl RenderOnce for Dialog {
                 .text_color(theme.text)
                 .child(header)
                 .child(body)
-                .children(buttons)
-                // A closing panel ignores presses.
-                .when(!open, |panel| {
-                    panel.child(div().absolute().inset_0().occlude())
-                });
+                .children(buttons);
             let panel = with_effect(
                 panel,
                 Glass::small(theme.radius_xl)
@@ -272,7 +269,7 @@ impl RenderOnce for Dialog {
             if let Some(description) = self.description {
                 dialog = dialog.accessibility_description(description);
             }
-            root = root.child(dialog);
+            root = root.child(inert(dialog, !open));
         }
 
         self.usage

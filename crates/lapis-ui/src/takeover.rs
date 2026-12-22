@@ -5,6 +5,7 @@ use gpui::{
     Window, div, prelude::*, px, with_effect,
 };
 
+use crate::inert::inert;
 use crate::modal::{Handler, hold_focus};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, window_controls};
 
@@ -74,8 +75,7 @@ impl RenderOnce for Takeover {
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)
-            // On its way out it is no longer in the way.
-            .when(open, |whole| whole.occlude())
+            .occlude()
             // What stands in the title bar has to be over the part that moves
             // the window.
             .children(drag)
@@ -114,6 +114,6 @@ impl RenderOnce for Takeover {
         self.usage
             .props(|| format!("open={open}"))
             .text(|| label)
-            .tag(div().id(self.id).absolute().child(modal))
+            .tag(div().id(self.id).absolute().child(inert(modal, !open)))
     }
 }

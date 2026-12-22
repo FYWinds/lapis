@@ -34,7 +34,11 @@ impl Network {
             return;
         }
         self.offline = offline;
-        services(cx).engine.set_offline(offline);
+        let engine = &services(cx).engine;
+        engine.set_offline(offline);
+        if !offline {
+            engine.pictures().reconnect();
+        }
         cx.notify();
         self.trying = if offline {
             cx.spawn(async move |this, cx| {

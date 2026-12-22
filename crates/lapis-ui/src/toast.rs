@@ -9,6 +9,7 @@ use gpui::{
 use gpui_base::{ElementExt as _, Presence, spring};
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
+use crate::inert::inert;
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, PageRoom, Theme,
     component_meta, metrics::BAR_ROOM, motion,
@@ -479,7 +480,7 @@ fn slot(
                         window.request_animation_frame();
                     }
                 })
-                .child(card),
+                .child(inert(card, !stage.active)),
         )
 }
 
