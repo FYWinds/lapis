@@ -531,7 +531,7 @@ impl PodcastPage {
             columns
         });
         spec.labels = vec![(TrackColumn::Title, "节目".into())];
-        spec.noun = ("节目", "期");
+        spec.noun = crate::things::song_actions::Noun::Episodes;
         spec.sortable = false;
         spec.near_end = Some(Rc::new(move |cx| {
             let _ = page.update(cx, |page, cx| {

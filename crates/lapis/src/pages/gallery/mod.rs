@@ -246,7 +246,7 @@ impl Render for GalleryPage {
                                     } else {
                                         cx.theme().text_secondary
                                     })
-                                    .child(choice.name),
+                                    .child(choice.name()),
                             )
                     })),
             );

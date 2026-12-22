@@ -11,6 +11,7 @@ use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::data::artwork;
 use crate::data::stock::Known;
 use crate::services::services;
+use crate::text::{common, song_list as text};
 use crate::things::song_actions;
 use crate::things::song_marks;
 use crate::things::song_marks::marks;
@@ -64,8 +65,8 @@ pub(super) fn draw(
                 Track::Episode(_) | Track::File(_) => None,
             };
             match known {
-                Some(Known::Gone) => TrackRow::missing(id, at, "这首歌不在了"),
-                Some(Known::Failed) => TrackRow::missing(id, at, "没能加载出来，点一下重试"),
+                Some(Known::Gone) => TrackRow::missing(id, at, text::song_gone()),
+                Some(Known::Failed) => TrackRow::missing(id, at, text::song_not_loaded()),
                 _ => TrackRow::loading(id, at),
             }
         }
@@ -104,7 +105,7 @@ pub(super) fn draw(
     }
     if let Some((plays, most)) = given.plays.zip(spec.most_plays) {
         let part = plays as f32 / most.max(1) as f32;
-        let times = Cell::Share(format!("{plays} 次").into(), part);
+        let times = Cell::Share(text::times(plays).into(), part);
         row = row.cell(TrackColumn::Times, times);
     }
     if let Some((icon, name)) = given.device.and_then(words::device) {
@@ -207,7 +208,7 @@ fn of_song(
             row = row.act(
                 "download",
                 IconName::Download,
-                "下载",
+                common::download(),
                 None,
                 move |_, _, cx| song_actions::download(vec![song.clone()], cx),
             );
@@ -276,7 +277,7 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     };
     let list = list.clone();
     menu.item(
-        MenuItem::new("多选")
+        MenuItem::new(common::select_many())
             .icon(IconName::ListChecks)
             .on_select(move |_, cx| list.update(cx, |list, cx| list.start_picking(cx))),
     )

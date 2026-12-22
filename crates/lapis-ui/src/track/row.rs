@@ -12,6 +12,7 @@ use super::table::{Picked, is_dense, tick};
 use crate::marks::{self, Marks};
 use crate::measure::text_width;
 use crate::play_cover::{PlayCover, play_look};
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu, Icon,
     IconButton, IconName, Levels, LikeButton, LinkText, Menu, PageScroll, Skeleton, Theme,
@@ -850,7 +851,7 @@ impl TrackRow {
         let more = self.menu.clone().map(|menu| {
             DropdownMenu::new(
                 id,
-                button("more", IconName::Ellipsis).tooltip("更多"),
+                button("more", IconName::Ellipsis).tooltip(text::more()),
                 move |window, cx| menu(window, cx),
             )
         });

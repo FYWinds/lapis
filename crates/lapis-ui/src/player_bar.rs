@@ -16,6 +16,7 @@ use crate::rim::ProgressRim;
 use crate::scrub::{Dragged, Naming, SeekHandler};
 use crate::seek_bar::{Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
+use crate::text::{parts, player_bar as text};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
     Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, component_meta,
@@ -321,10 +322,10 @@ fn play_button(
                 .into_any_element()
         });
     let tip = match (state, playing) {
-        (BarState::Failed(_), _) => "再试一次",
-        _ if waits => "正在加载，点一下停住",
-        (_, Some(true)) => "暂停",
-        _ => "播放",
+        (BarState::Failed(_), _) => text::try_again(),
+        _ if waits => text::loading(),
+        (_, Some(true)) => parts::pause(),
+        _ => parts::play(),
     };
     let manner = Manner {
         tooltip: Some(tip.into()),
@@ -440,7 +441,7 @@ impl RenderOnce for TroubleLine {
             .font_weight(FontWeight::MEDIUM)
             .text_color(accent)
             .hover(move |style| style.text_color(hover).underline())
-            .child("重试");
+            .child(text::retry());
         let (ink, danger) = (theme.text, theme.danger);
         let again = Manner::of(move |_, window, cx| retry(window, cx))
             .apply(&id, again, None, radius, window, cx);
@@ -490,7 +491,7 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
     let cover = div()
         .flex_none()
         .when(now.is_away, |cover| cover.invisible())
-        .child(tipped("open-player-tip", "打开播放页", cover));
+        .child(tipped("open-player-tip", text::open_player(), cover));
     let second = match now.state {
         BarState::Failed(trouble) => TroubleLine(trouble).into_any_element(),
         BarState::Sounding | BarState::Loading => Links::new("artists", artists).into_any_element(),
@@ -969,9 +970,9 @@ impl RenderOnce for VolumeButton {
             .size(self.size)
             .icon_size(self.icon_size)
             .tooltip(if muted {
-                "音量（已静音）".to_owned()
+                SharedString::from(text::volume_muted())
             } else {
-                format!("音量 {now:.0}")
+                text::volume(format_args!("{now:.0}")).into()
             });
         let button = match self.color {
             Some(color) => button.color(color),
@@ -1004,7 +1005,11 @@ impl RenderOnce for VolumeButton {
                 .child(
                     BarButton::new("mute", volume_icon(now))
                         .icon_size(px(17.))
-                        .tooltip(if now > 0. { "静音" } else { "取消静音" })
+                        .tooltip(if now > 0. {
+                            text::mute()
+                        } else {
+                            text::unmute()
+                        })
                         .act(move |window, cx| {
                             toggle(now > 0., window, cx);
                             // Turned down to nothing, there is no volume to go
@@ -1058,7 +1063,7 @@ impl RenderOnce for VolumeButton {
             .on_scroll(move |event, window, cx| {
                 if turn(event, &level, &on_mute, window, cx) {
                     let now = level.read(cx).value().end();
-                    let text = format!("音量 {now:.0}");
+                    let text = text::volume(format_args!("{now:.0}"));
                     floating::flash_tip(&"volume-wheel".into(), at.get(), text, window, cx);
                 }
             })

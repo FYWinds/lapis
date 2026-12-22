@@ -278,7 +278,7 @@ impl RecentPage {
                 vec![Cover, Title, Played, Duration]
             });
             spec.labels = vec![(TrackColumn::Title, "节目".into())];
-            spec.noun = ("节目", "期");
+            spec.noun = crate::things::song_actions::Noun::Episodes;
             spec.kind = Some(Rc::new(kind));
             spec
         };

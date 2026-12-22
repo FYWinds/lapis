@@ -105,7 +105,7 @@ fn spec(tab: Tab) -> ListSpec {
                 DOWNLOADED.label(),
             ];
             spec.batch = vec![BatchAct::Play, BatchAct::Next];
-            spec.noun = ("节目", "期");
+            spec.noun = crate::things::song_actions::Noun::Episodes;
         }
     }
     spec

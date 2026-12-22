@@ -10,6 +10,7 @@ use lapis_ui::{ActiveTheme, Cover, CoverArt};
 
 use super::SongList;
 use crate::data::artwork;
+use crate::text::song_list as text;
 
 /// How far the pointer goes before a press becomes a drag.
 const START: f32 = 6.;
@@ -135,9 +136,9 @@ pub(super) fn layer(
         });
     }
     let title: SharedString = match &song {
-        _ if count > 1 => format!("{count} 首歌").into(),
+        _ if count > 1 => text::dragged_songs(count).into(),
         Some(song) => song.title.clone().into(),
-        None => "1 首歌".into(),
+        None => text::dragged_songs(1).into(),
     };
     let cover = song.map_or(CoverArt::default(), |song| {
         artwork::cover(

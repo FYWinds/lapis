@@ -48,7 +48,7 @@ impl Shows for Content {
         let accents = Item::row("accent", "主色", move |window, cx| {
             let choices = Accent::ALL.iter().map(|&accent| {
                 let scheme = scheme(accent);
-                (accent, scheme.name.into(), art::accent(scheme))
+                (accent, scheme.name().into(), art::accent(scheme))
             });
             dots(
                 "accent",
@@ -59,7 +59,7 @@ impl Shows for Content {
                 cx,
             )
         })
-        .hint(scheme(accent).name)
+        .hint(scheme(accent).name())
         .words("颜色 配色 主题色 强调色")
         .of(setting!(appearance.accent));
 

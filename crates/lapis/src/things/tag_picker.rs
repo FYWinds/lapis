@@ -7,6 +7,8 @@ use gpui::{Context, EventEmitter, IntoElement, Render, SharedString, Window, div
 use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, Chip};
 
+use crate::text::common;
+
 pub struct PickerGroup {
     pub name: Arc<str>,
     /// Each with how much there is under it, where that is known.
@@ -78,7 +80,7 @@ impl Render for TagPicker {
             let waiting = div()
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
-                .child("正在加载");
+                .child(common::loading());
             return panel.child(waiting);
         }
         let (small, quiet) = (theme.text_small, theme.text_tertiary);

@@ -12,6 +12,7 @@ use super::SongList;
 use crate::dialogs;
 use crate::services::services;
 use crate::shell::account::{self, Act};
+use crate::text::common;
 use crate::things::song_actions::{Pick, like};
 use crate::things::song_marks;
 
@@ -61,7 +62,7 @@ impl Drawn<'_> {
         row.act(
             "keep",
             IconName::ListPlus,
-            "收藏到歌单",
+            common::save_to_playlist(),
             account::locked(Act::Keep, cx),
             move |_, _, cx| dialogs::collect(vec![id], cx),
         )

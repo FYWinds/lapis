@@ -12,6 +12,7 @@ use super::columns::{GAP, PADDING, TrackColumn, TrackColumns};
 use super::row::TrackRow;
 use crate::press::Manner;
 use crate::rows::{Rows, StickyHead};
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, Glass, Headings, Icon, IconName, PageScroll,
     component_meta, metrics,
@@ -343,7 +344,7 @@ impl Head {
             let id = ElementId::from("pick-all");
             let all = gpui_base::Button::new(id.clone())
                 .cursor_pointer()
-                .accessibility_label("全选")
+                .accessibility_label(text::pick_all())
                 .child(tick(*picked, cx));
             return Manner::of(move |_, window, cx| pick_all(window, cx))
                 .apply(&id, all, None, px(5.), window, cx)
@@ -353,7 +354,10 @@ impl Head {
             .labels
             .iter()
             .find(|(named, _)| *named == column)
-            .map_or_else(|| column.spec().label.into(), |(_, label)| label.clone());
+            .map_or_else(
+                || (column.spec().label)().into(),
+                |(_, label)| label.clone(),
+            );
         let Some(on_sort) = self.on_sort.clone().filter(|_| column.spec().sorts) else {
             return div().child(label).into_any_element();
         };

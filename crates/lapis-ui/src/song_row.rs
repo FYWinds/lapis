@@ -11,6 +11,7 @@ use gpui::{
 use crate::floating;
 use crate::marks::{self, Marks};
 use crate::play_cover::PlayCover;
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Icon, IconName,
     LinkText, Menu, Skeleton, component_meta, format,
@@ -52,7 +53,7 @@ impl RenderOnce for Moved {
                 theme.text_tertiary,
             ),
             Move::Same => (Some(IconName::Minus), None, theme.text_tertiary),
-            Move::New => (None, Some("新".into()), theme.accent),
+            Move::New => (None, Some(text::new_on_chart().into()), theme.accent),
         };
         div()
             .flex_none()

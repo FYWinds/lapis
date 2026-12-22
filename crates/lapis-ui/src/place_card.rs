@@ -10,6 +10,7 @@ use gpui::{
 use crate::floating;
 use crate::marks::{self, Marks};
 use crate::play_cover::PlayCover;
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu,
     IconButton, IconName, LikeButton, LinkText, Menu, Move, Moved, Skeleton, component_meta,
@@ -243,7 +244,7 @@ impl RenderOnce for PlaceCard {
             let button = IconButton::new("more-button", IconName::Ellipsis)
                 .size(px(28.))
                 .icon_size(px(15.))
-                .tooltip("更多");
+                .tooltip(text::more());
             let menu = DropdownMenu::new(more_id, button, move |window, cx| menu(window, cx));
             quiet(false, menu.into_any_element())
         });

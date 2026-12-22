@@ -5,6 +5,7 @@ use gpui::{
     Window, black, div, prelude::*, px, white,
 };
 
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton, IconName,
     Levels, Skeleton, component_meta, format,
@@ -235,7 +236,7 @@ impl RenderOnce for QueueRow {
             let button = IconButton::new("remove", IconName::X)
                 .size(px(28.))
                 .icon_size(px(14.))
-                .tooltip("从队列移除")
+                .tooltip(text::remove_from_queue())
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     on_remove(window, cx);

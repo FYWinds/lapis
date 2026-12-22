@@ -14,7 +14,8 @@ use lapis_ui::{ActiveTheme, CapsuleButton, Glass, IconName, PageRoom, metrics, m
 use super::{BatchAct, SongList};
 use crate::dialogs;
 use crate::shell::account::{self, Act};
-use crate::things::song_actions::{self, Pick};
+use crate::text::{common, song_list as text};
+use crate::things::song_actions::{self, Noun, Pick};
 
 const UP: Duration = Duration::from_millis(300);
 const DOWN: Duration = Duration::from_millis(200);
@@ -64,7 +65,7 @@ pub(super) fn bar(
     let acts: Vec<_> = acts
         .into_iter()
         .map(|act| match act {
-            BatchAct::Play => button("batch-play", IconName::Play, "播放")
+            BatchAct::Play => button("batch-play", IconName::Play, common::play())
                 .disabled(is_blocked)
                 .on_click(own(SongList::play_picks)),
             BatchAct::Next => button("batch-next", icon, label)
@@ -75,7 +76,7 @@ pub(super) fn bar(
                 })),
             BatchAct::Keep => {
                 let is_idle = is_idle || !is_kept;
-                button("batch-keep", IconName::ListPlus, "收藏到歌单")
+                button("batch-keep", IconName::ListPlus, common::save_to_playlist())
                     .disabled(is_idle)
                     .locked(account::locked(Act::Keep, cx).filter(|_| !is_idle))
                     .on_click(own(|list, cx| {
@@ -83,7 +84,7 @@ pub(super) fn bar(
                         dialogs::collect(ids, cx);
                     }))
             }
-            BatchAct::Download => button("batch-download", IconName::Download, "下载")
+            BatchAct::Download => button("batch-download", IconName::Download, common::download())
                 .disabled(is_blocked)
                 .on_click(own(|list, cx| {
                     let plays = |pick: &Pick| {
@@ -117,14 +118,15 @@ pub(super) fn bar(
             .on_click(move |_, _, cx| list.update(cx, |list, cx| list.take_picks(cx)))
     });
     let close = list.clone();
-    let close = CapsuleButton::new("batch-close", IconName::X, "取消选择")
+    let close = CapsuleButton::new("batch-close", IconName::X, text::stop_picking())
         .short(true)
         .on_click(move |_, _, cx| close.update(cx, |list, cx| list.drop_picks(cx)));
     let theme = cx.theme();
-    let words: SharedString = if is_idle {
-        format!("选择{}", noun.0).into()
-    } else {
-        format!("已选 {} {}", thousands(count), noun.1).into()
+    let words: SharedString = match (noun, is_idle) {
+        (Noun::Songs, true) => text::pick_songs().into(),
+        (Noun::Songs, false) => text::picked_songs(thousands(count)).into(),
+        (Noun::Episodes, true) => text::pick_episodes().into(),
+        (Noun::Episodes, false) => text::picked_episodes(thousands(count)).into(),
     };
     let line = || {
         div()

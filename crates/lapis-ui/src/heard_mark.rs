@@ -4,6 +4,7 @@ use gpui::{
     App, IntoElement, Pixels, RenderOnce, SharedString, Window, div, prelude::*, px, relative,
 };
 
+use crate::text::parts as text;
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta, format};
 
 static META: ComponentMeta = component_meta!("HeardMark");
@@ -99,7 +100,7 @@ impl RenderOnce for HeardMark {
                         .size(px(13.))
                         .color(theme.text_tertiary),
                 )
-                .children(words("听完".into())),
+                .children(words(text::heard().into())),
             Heard::Partly(part, rest) => {
                 let ink = if self.lit {
                     theme.accent

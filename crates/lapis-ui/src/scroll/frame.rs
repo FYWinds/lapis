@@ -13,6 +13,7 @@ use super::bar::{Grip, scroll_bar};
 use super::{BOTTOM, ListGuide, Look, PageScroll};
 use crate::floating;
 use crate::metrics::{BAR_ROOM, PAGE_LEFT, TOP_BAR};
+use crate::text::parts as text;
 use crate::tip::tipped;
 use crate::toast::has_toasts;
 use crate::{ActiveTheme, GlassButton, Icon, IconName, PageRoom, Rgb, motion};
@@ -256,7 +257,7 @@ fn locate_button(
     let quiet = cx.theme().text_secondary;
     layer.opacity(shown).child(tipped(
         "locate-tip",
-        "回到正在播放的这首",
+        text::locate_playing(),
         GlassButton::new("locate-playing", px(18.))
             .h(px(36.))
             .pl(px(11.))

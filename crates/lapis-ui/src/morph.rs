@@ -12,6 +12,7 @@ use gpui::{
 use gpui_base::Easing;
 use kurbo::{BezPath, ParamCurve as _, ParamCurveArclen as _, PathSeg};
 
+use crate::text::parts as text;
 use crate::{Icon, IconName, motion};
 
 /// How a [`MorphIcon`] gets from one icon to the next.
@@ -33,9 +34,9 @@ impl MorphStyle {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Replace => "替换",
-            Self::Blur => "模糊",
-            Self::Draw => "描边",
+            Self::Replace => text::morph_replace(),
+            Self::Blur => text::morph_blur(),
+            Self::Draw => text::morph_draw(),
         }
     }
 

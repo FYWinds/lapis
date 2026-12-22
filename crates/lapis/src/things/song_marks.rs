@@ -9,6 +9,7 @@ use lapis_ui::{ActiveTheme, Badge, BadgeTone, LinkText};
 
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::song_marks as text;
 use crate::words;
 
 /// A name, with the way to its page. Names of files on this machine lead
@@ -58,12 +59,12 @@ pub fn marked(line: impl Into<SharedString>, hits: Vec<Range<usize>>, cx: &App) 
 /// What keeps a song from playing, in a word.
 pub fn block(why: Block) -> &'static str {
     match why {
-        Block::NoCopyright => "无版权",
-        Block::Region => "地区限制",
-        Block::Payment => "要购买",
-        Block::DownloadOnly => "仅限下载",
-        Block::Unreleased => "专辑未发行",
-        Block::Unsupported | Block::Unknown => "不能播放",
+        Block::NoCopyright => text::no_copyright(),
+        Block::Region => text::other_region(),
+        Block::Payment => text::to_buy(),
+        Block::DownloadOnly => text::download_only(),
+        Block::Unreleased => text::unreleased(),
+        Block::Unsupported | Block::Unknown => text::unplayable(),
     }
 }
 
@@ -75,12 +76,12 @@ pub fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<
 
 fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
     let name = match song.access.best {
-        Some(Quality::Lossless) => "无损",
-        Some(Quality::HiRes) => "Hi-Res",
+        Some(Quality::Lossless) => text::lossless(),
+        Some(Quality::HiRes) => text::hi_res(),
         _ => return None,
     };
     let mark = Badge::new(name).tone(BadgeTone::Line);
-    Some((mark, Some(format!("最高音质：{name}").into())))
+    Some((mark, Some(text::best_quality(name).into())))
 }
 
 /// The same for rows with little room.
@@ -105,17 +106,25 @@ fn rights(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<Sha
     let tag = access.tag.filter(|tag| !(is_free && costs(tag)));
     let tag = tag.and_then(|tag| {
         let (name, tone, tip) = match tag {
-            Tag::Paid => ("专辑付费", BadgeTone::Accent, "买了这张专辑才能听完整的歌"),
+            Tag::Paid => (
+                text::paid_album(),
+                BadgeTone::Accent,
+                text::paid_album_hint(),
+            ),
             _ if is_blocked => return None,
-            Tag::Vip => ("VIP", BadgeTone::Accent, "会员歌曲"),
-            Tag::Trial => ("试听", BadgeTone::Line, "不是会员时只能听一段"),
-            Tag::LimitedFree => ("限免", BadgeTone::Line, "现在免费，过些时候就要会员"),
+            Tag::Vip => (text::member(), BadgeTone::Accent, text::member_hint()),
+            Tag::Trial => (text::trial(), BadgeTone::Line, text::trial_hint()),
+            Tag::LimitedFree => (
+                text::limited_free(),
+                BadgeTone::Line,
+                text::limited_free_hint(),
+            ),
         };
         Some((Badge::new(name).tone(tone), Some(tip.into())))
     });
     let line = |name: &'static str| Badge::new(name).tone(BadgeTone::Line);
     let exclusive = access
         .exclusive
-        .then(|| (line("独家"), Some("只有网易云音乐有".into())));
+        .then(|| (line(text::exclusive()), Some(text::exclusive_hint().into())));
     [blocked, tag, exclusive].into_iter().flatten()
 }

@@ -14,6 +14,7 @@ use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 use crate::data::artwork;
 use crate::services::services;
 use crate::shell::navigator;
+use crate::text::{common, things as text};
 use crate::things::episodes::Group;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::things::{episodes, song_marks};
@@ -76,7 +77,7 @@ pub fn playlist(
     let is_own = matches!(playlist.kind, PlaylistKind::Own | PlaylistKind::Liked);
     if is_own {
         let songs = playlist.song_count.unwrap_or(0) as usize;
-        return card.details(format!("{} 首", thousands(songs)));
+        return card.details(common::songs(thousands(songs)));
     }
     let card = card.corner(Some(IconName::PlayFilled), count(playlist.play_count));
     match &playlist.owner {
@@ -112,7 +113,7 @@ pub fn artist(artist: &ArtistSummary, width: Pixels, window: &mut Window, cx: &m
     if artist.album_count == 0 {
         return card;
     }
-    card.details(format!("{} 张专辑", artist.album_count))
+    card.details(text::albums(artist.album_count))
 }
 
 /// `fresh` is how many episodes came since one last looked. Lists of podcasts
@@ -130,7 +131,7 @@ pub fn podcast(
     let details = host.or_else(|| podcast.category.clone().map(Into::into));
     let card = card.details(details.unwrap_or_default());
     if fresh > 0 {
-        card.corner(None, format!("{fresh} 期新节目"))
+        card.corner(None, text::new_episodes(fresh))
     } else {
         card
     }

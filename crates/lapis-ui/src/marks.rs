@@ -2,6 +2,7 @@
 
 use gpui::{AnyElement, App, SharedString, prelude::*, px};
 
+use crate::text::parts as text;
 use crate::{ActiveTheme, Badge, Icon, IconName, tipped};
 
 /// Short words, and what each means.
@@ -13,7 +14,7 @@ pub(crate) fn draw(marks: Marks, in_cloud: bool, cx: &App) -> impl Iterator<Item
         let icon = Icon::new(IconName::Cloud)
             .size(px(13.))
             .color(cx.theme().text_tertiary);
-        tipped("cloud", "在你的云盘里", icon).into_any_element()
+        tipped("cloud", text::in_cloud(), icon).into_any_element()
     });
     let marks = marks.into_iter().enumerate();
     marks
