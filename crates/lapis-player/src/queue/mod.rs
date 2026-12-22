@@ -501,8 +501,9 @@ impl Queue {
         Step::Play(track)
     }
 
-    /// The user picks one of the tracks to come, or any other of the list. What
-    /// is in line before it goes on waiting.
+    /// The user picks one of the tracks to come, or any other of the list. In
+    /// line, those before it are passed over: they leave without having played.
+    /// When it is one of the list, all of the line goes on waiting.
     pub fn jump(&mut self, section: Section, track: Track) -> Step {
         let is_there = match section {
             Section::Line => self.line.find(track).is_some(),
@@ -513,7 +514,10 @@ impl Queue {
         }
         self.failures = 0;
         match section {
-            Section::Line => self.go_in_line(track, true),
+            Section::Line => {
+                self.line.skip_to(track);
+                self.go_in_line(track, true);
+            }
             Section::List => self.go(track, true),
         }
         Step::Play(track)
