@@ -253,9 +253,11 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     };
     let position = services.engine.player().position();
     let settings = services.settings.read(cx);
+    let downloads = services.engine.downloads().state();
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n\
+         downloads={} jobs={:?} held={}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -274,6 +276,13 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         snapshot.timer,
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
+        downloads.files().len(),
+        downloads
+            .jobs
+            .iter()
+            .map(|job| &job.state)
+            .collect::<Vec<_>>(),
+        downloads.held,
         song_list::report(cx),
     )
 }
