@@ -284,7 +284,8 @@ impl Listened {
     }
 
     /// Says of episodes that they were heard to the end, or not at all. The
-    /// one that plays is left as it is. Gives how they were, for
+    /// one that plays goes to its end, and what comes after it begins; it
+    /// cannot be one nobody has heard. Gives how they were, for
     /// [`Self::restore`].
     pub fn set(
         &mut self,
@@ -296,6 +297,10 @@ impl Listened {
         let mut before = Vec::with_capacity(episodes.len());
         for episode in episodes {
             if self.is_current(episode.id) {
+                if let Some(was) = self.now(cx).filter(|was| finished && !was.finished) {
+                    before.push((episode.id, Some(was)));
+                    services(cx).engine.player().seek(was.duration);
+                }
                 continue;
             }
             let was = self.known.get(&episode.id).copied().flatten();
@@ -334,6 +339,9 @@ impl Listened {
         let profile = services(cx).engine.profile();
         for (id, was) in before {
             if self.is_current(id) {
+                if let Some(was) = was {
+                    services(cx).engine.player().seek(was.position);
+                }
                 continue;
             }
             match was {

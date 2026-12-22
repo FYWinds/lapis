@@ -717,6 +717,11 @@ pub struct TrackRow {
     usage: ComponentUse,
 }
 
+/// Pressing a button twice is not a double click on its row.
+fn keep(_: &gpui::ClickEvent, _: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
+}
+
 impl TrackRow {
     /// `index` counts from zero; the row shows it from one. `id` should stay
     /// with the track when that moves to another row.
@@ -1283,16 +1288,20 @@ impl TrackRow {
             .tooltip(if self.liked { "取消喜欢" } else { "喜欢" })
             .locked(locked)
             .on_click(on_like);
-        if self.liked {
-            button.color(cx.theme().accent).into_any_element()
+        let button = if self.liked {
+            button.color(cx.theme().accent)
         } else {
-            div()
-                .when(scale == 1., |cell| {
-                    cell.invisible().group_hover(GROUP, |style| style.visible())
-                })
-                .child(button)
-                .into_any_element()
-        }
+            button
+        };
+        let waits = !self.liked && scale == 1.;
+        div()
+            .id("like-cell")
+            .on_click(keep)
+            .when(waits, |cell| {
+                cell.invisible().group_hover(GROUP, |style| style.visible())
+            })
+            .child(button)
+            .into_any_element()
     }
 
     fn bars(&self, column: TrackColumn, columns: &TrackColumns) -> AnyElement {
@@ -1394,6 +1403,8 @@ impl TrackRow {
             )
             .child(
                 layer()
+                    .id("play-cell")
+                    .on_click(keep)
                     .invisible()
                     .group_hover(GROUP, |style| style.visible())
                     .child(
@@ -1670,6 +1681,8 @@ impl TrackRow {
             }
         });
         let buttons = div()
+            .id("buttons")
+            .on_click(keep)
             .flex_none()
             .ml(px(8.))
             .flex()

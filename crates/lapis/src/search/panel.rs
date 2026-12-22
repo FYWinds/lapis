@@ -476,8 +476,15 @@ impl SearchPanel {
 
     /// Takes the keys that are for the panel before the field does.
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // An input method uses the same keys for itself.
-        if event.keystroke.modifiers.modified() || self.field.read(cx).is_composing() {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        // An input method uses the same keys for itself, and takes most of them
+        // before they get here.
+        if self.field.read(cx).is_composing() {
+            if matches!(&*event.keystroke.key, "up" | "down" | "enter" | "escape") {
+                cx.stop_propagation();
+            }
             return;
         }
         let is_open = self.is_open(cx);

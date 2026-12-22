@@ -168,7 +168,8 @@ impl RenderOnce for ChapterLine {
             on_seek: self.on_seek.clone(),
             focus: focus.clone(),
         };
-        let (on_seek, from) = (self.on_seek, self.at);
+        // Two presses may come before it is drawn again.
+        let (on_seek, from) = (self.on_seek, Cell::new(self.at));
         let line = div()
             .id(self.id)
             .relative()
@@ -179,11 +180,12 @@ impl RenderOnce for ChapterLine {
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let last = length.saturating_sub(Duration::from_secs(1));
                 let to = match event.keystroke.key.as_str() {
-                    "left" => from.saturating_sub(STEP),
-                    "right" => (from + STEP).min(last),
+                    "left" => from.get().saturating_sub(STEP),
+                    "right" => (from.get() + STEP).min(last),
                     _ => return,
                 };
                 cx.stop_propagation();
+                from.set(to);
                 on_seek(to, window, cx);
             })
             .children(segments)

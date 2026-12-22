@@ -3,10 +3,7 @@
 //! Most come from one endpoint that has them as blocks: a block has cards, and
 //! a card has resources, which are the things to show.
 
-use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lapis_model::{
     AlbumId, AlbumSummary, Error, ErrorKind, Feature, FeatureTarget, HomeContent, HomeKind,
@@ -33,10 +30,6 @@ use crate::{
 
 const BLOCKS: &str = "/api/homepage/block/page";
 const PODCASTS: usize = 12;
-
-/// How long the first section asked for waits for others. A page asks for all of
-/// its sections at once.
-const GATHERING: Duration = Duration::from_millis(20);
 
 /// Sections asked for at about the same time, to be had with one request.
 #[derive(Default)]
@@ -357,7 +350,7 @@ impl Client {
     }
 
     async fn answer_waiting(self: Arc<Self>) {
-        sleep(GATHERING).await;
+        sleep(self.tuning.gathering).await;
         let list = std::mem::take(&mut *self.home.list());
         let codes: Vec<_> = list.iter().map(|asked| asked.code).collect();
         let mut blocks = self.blocks(&codes).await;

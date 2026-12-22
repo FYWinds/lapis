@@ -352,7 +352,11 @@ impl UpdatesPage {
             return None;
         }
         Some(if self.unheard {
-            Message::new(IconName::Check, "都听完了").text("这一个月的更新你都听过了")
+            Message::new(IconName::Check, "都听完了").text(if self.only.is_some() {
+                "这个播客最近一个月的更新你都听过了"
+            } else {
+                "最近一个月的更新你都听过了"
+            })
         } else {
             Message::new(IconName::Podcast, "最近没有更新").text("有新的一期时会出现在这里")
         })

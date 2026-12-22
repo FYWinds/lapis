@@ -66,6 +66,8 @@ const SPANS: [(RankingSpan, &str); 2] = [
 ];
 
 struct Ranking {
+    /// The playing song is to be shown once it is there.
+    shows_playing: bool,
     songs: Entity<Asked<Vec<RankedSong>>>,
     list: Option<Entity<SongList>>,
 }
@@ -209,7 +211,14 @@ impl PersonPage {
             this.list_ranking(span, cx);
         })
         .detach();
-        self.rankings.insert(span, Ranking { songs, list: None });
+        self.rankings.insert(
+            span,
+            Ranking {
+                shows_playing: false,
+                songs,
+                list: None,
+            },
+        );
     }
 
     fn list_ranking(&mut self, span: RankingSpan, cx: &mut Context<Self>) {
@@ -231,7 +240,7 @@ impl PersonPage {
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
         let mut spec = ListSpec::new(Source {
-            origin: Origin::Other,
+            origin: Origin::Ranking(self.id, span),
             name: format!("{name}的听歌排行").into(),
             scene: Scene::Elsewhere,
         });
@@ -242,6 +251,9 @@ impl PersonPage {
         spec.most_plays = most;
         let list = cx.new(|cx| SongList::new(entries, spec, self.scroll.clone(), cx));
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
+        if std::mem::take(&mut ranking.shows_playing) {
+            list.read(cx).show_playing(cx);
+        }
         ranking.list = Some(list);
         cx.notify();
     }
@@ -669,6 +681,26 @@ fn numbers_pending() -> impl IntoElement {
 impl Page for PersonPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn show_playing(this: &Entity<Self>, cx: &mut App) {
+        let id = this.read(cx).id;
+        let source = services(cx).playback.read(cx).snapshot().queue.source();
+        let span = match source.map(|source| source.origin) {
+            Some(Origin::Ranking(whose, span)) if whose == id => span,
+            _ => return,
+        };
+        this.update(cx, |this, cx| {
+            this.turn_to(Tab::Ranking, cx);
+            this.look_at(span, cx);
+            this.ask_for_ranking(cx);
+            if let Some(ranking) = this.rankings.get_mut(&span) {
+                match &ranking.list {
+                    Some(list) => list.read(cx).show_playing(cx),
+                    None => ranking.shows_playing = true,
+                }
+            }
+        });
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {

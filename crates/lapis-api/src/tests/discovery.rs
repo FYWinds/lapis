@@ -1,5 +1,7 @@
 //! What the service suggests.
 
+use std::time::Duration;
+
 use lapis_model::{
     AlbumId, ArtistId, Artwork, Discovery, DislikeAbout, DislikeReason, ErrorKind, FeatureTarget,
     HomeContent, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistKind, SongId, Tag,
@@ -22,6 +24,12 @@ pub fn serve(service: &Service) {
             .collect();
         Say::json(json!({"code": 200, "data": {"blocks": blocks, "hasMore": false}}))
     });
+}
+
+fn section_request(bench: &Bench) -> Seen {
+    let mut seen = bench.service.seen().into_iter();
+    seen.find(|request| request.path == HOME)
+        .expect("a request")
 }
 
 /// Which blocks a request asks for.
@@ -135,16 +143,11 @@ fn sections_have_what_this_client_knows() {
 }
 
 #[test]
-fn sections_wanted_together_come_together_and_fail_apart() {
+fn a_section_is_asked_for_by_its_name() {
     let bench = Bench::new();
-    let request = |at: usize| {
-        let seen = bench.service.seen();
-        let mut requests = seen.into_iter().filter(|request| request.path == HOME);
-        requests.nth(at).expect("a request")
-    };
     block_on(bench.api.home_section(HomeKind::Playlists)).expect("an answer");
     assert_eq!(
-        request(0).business(),
+        section_request(&bench).business(),
         json!({
             "cursor": r#"{"blockCodeOrderList":["HOMEPAGE_BLOCK_PLAYLIST_RCMD"],"offset":0}"#,
             "extInfo": r#"{"abInfo":{}}"#,
@@ -152,6 +155,15 @@ fn sections_wanted_together_come_together_and_fail_apart() {
         })
     );
 
+    bench.service.say(HOME, Say::json(json!({"code": 500})));
+    let error = block_on(bench.api.home_section(HomeKind::Playlists)).expect_err("a refusal");
+    assert_eq!(error.kind, ErrorKind::Server);
+}
+
+#[test]
+fn sections_wanted_together_come_together_and_fail_apart() {
+    // Time for a busy machine to ask for all of them.
+    let bench = Bench::tuned(|tuning| tuning.gathering = Duration::from_secs(1));
     let good = bench.api.home_section(HomeKind::Playlists);
     let bad = bench.api.home_section(HomeKind::SimilarSongs);
     let missing = bench.api.home_section(HomeKind::MemberSongs);
@@ -161,12 +173,8 @@ fn sections_wanted_together_come_together_and_fail_apart() {
     let error = block_on(bad).expect_err("unreadable");
     assert_eq!(error.kind, ErrorKind::Protocol);
     assert_eq!(block_on(missing), Ok(None));
-    assert_eq!(bench.service.count(HOME), 2);
-    assert!(wanted(&request(1)).len() >= 3);
-
-    bench.service.say(HOME, Say::json(json!({"code": 500})));
-    let error = block_on(bench.api.home_section(HomeKind::Playlists)).expect_err("a refusal");
-    assert_eq!(error.kind, ErrorKind::Server);
+    assert_eq!(bench.service.count(HOME), 1);
+    assert!(wanted(&section_request(&bench)).len() >= 3);
 }
 
 #[test]

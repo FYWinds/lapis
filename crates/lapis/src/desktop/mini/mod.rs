@@ -75,10 +75,11 @@ pub fn observe<T: 'static>(cx: &mut Context<T>) -> Subscription {
     cx.observe_global::<Current>(|_, cx| cx.notify())
 }
 
-/// Closes the mini player from outside of its window.
-pub fn close(cx: &mut App) {
+/// Opens the mini player as it was last, or closes it. Not for its own window.
+pub fn toggle(cx: &mut App) {
     let Some(Current(Some(Opened { window, mini }), _)) = cx.try_global() else {
-        return;
+        let view = services(cx).settings.read(cx).mini_player.view;
+        return open(view, cx);
     };
     let (window, mini) = (*window, mini.clone());
     let _ = window.update(cx, |_, window, cx| {

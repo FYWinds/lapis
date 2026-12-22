@@ -16,9 +16,9 @@ use crate::rim::ProgressRim;
 use crate::seek_bar::{Dragged, Naming, Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
-    ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverArt, FloatRegion, Glass, Icon,
-    IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, component_meta, floating,
-    focus, format, motion,
+    ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
+    Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, component_meta,
+    floating, focus, format, motion,
 };
 
 static META: ComponentMeta = component_meta!("PlayerBar");
@@ -152,6 +152,8 @@ pub struct NowPlaying {
     pub marks: Vec<AnyElement>,
     /// What a click on the cover does.
     pub open: Act,
+    /// What a right click on the cover and the words opens.
+    pub menu: MenuBuilder,
     /// Where the cover is, for what takes it from there; it is not drawn while
     /// it is away.
     pub place: FloatRegion,
@@ -605,7 +607,11 @@ impl RenderOnce for PlayerBar {
             let seeker = on_seek
                 .filter(|_| beside > 0.)
                 .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek));
-            let about = (beside < 1.).then(|| about(now, window, cx));
+            let menu = now.menu.clone();
+            let about = (beside < 1.).then(|| {
+                let about = about(now, window, cx);
+                ContextMenu::new("now-menu", about, move |window, cx| menu(window, cx))
+            });
             div()
                 .relative()
                 .size_full()

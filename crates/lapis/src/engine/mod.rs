@@ -61,6 +61,10 @@ use settings::Applied;
 #[derive(Clone)]
 pub enum Source {
     Service,
+    /// The service, for looking at real data: nothing is heard, and what is kept
+    /// is kept in a directory of its own.
+    #[cfg(feature = "devtools")]
+    Quiet(PathBuf),
     /// Nothing is sent and nothing is heard, and what is kept is kept in a
     /// directory of its own. All else is as it always is.
     #[cfg(any(test, feature = "devtools"))]
@@ -82,6 +86,8 @@ impl Source {
                     music.ok_or_else(none)?.join("lapis"),
                 ))
             }
+            #[cfg(feature = "devtools")]
+            Self::Quiet(dir) => Ok((dir.clone(), dir.join("downloads"))),
             #[cfg(any(test, feature = "devtools"))]
             Self::MadeUp { dir, .. } => Ok((dir.clone(), dir.join("downloads"))),
         }
@@ -219,6 +225,8 @@ fn failed(error: impl std::fmt::Display) -> Error {
 fn start_player(source: &Source, config: Config) -> std::result::Result<Player, OutputError> {
     match source {
         Source::Service => Player::new(config),
+        #[cfg(feature = "devtools")]
+        Source::Quiet(_) => Player::with_host(|| Ok(fixtures::Silence::default()), config),
         #[cfg(any(test, feature = "devtools"))]
         Source::MadeUp { backend, .. } => {
             let silence = backend.silence();
@@ -265,7 +273,15 @@ impl Engine {
         let backend: Arc<dyn Backend>;
         let connection: Arc<dyn Connection>;
         let (api, pictures) = match &source {
-            Source::Service => {
+            #[cfg(any(test, feature = "devtools"))]
+            Source::MadeUp { backend: fake, .. } => {
+                let pictures = Pictures::from(Arc::new(fixtures::load_picture), kept_pictures);
+                backend = fake.clone();
+                connection = fake.clone();
+                drop(connection.set_signer(settings::signer(&settings.signing)));
+                (None, pictures)
+            }
+            _ => {
                 let api = Arc::new(
                     Api::new(lapis_api::Config {
                         random_device: settings.privacy.random_device,
@@ -283,14 +299,6 @@ impl Engine {
                 backend = api.clone();
                 connection = api.clone();
                 (Some(api), pictures)
-            }
-            #[cfg(any(test, feature = "devtools"))]
-            Source::MadeUp { backend: fake, .. } => {
-                let pictures = Pictures::from(Arc::new(fixtures::load_picture), kept_pictures);
-                backend = fake.clone();
-                connection = fake.clone();
-                drop(connection.set_signer(settings::signer(&settings.signing)));
-                (None, pictures)
             }
         };
         let account = backend.account().await?;

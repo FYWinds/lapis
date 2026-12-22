@@ -449,6 +449,7 @@ impl SidePanel {
             .w_full()
             .when(bare, |title| title.text_center())
             .line_clamp(if short && !bare { 1 } else { 2 })
+            .text_ellipsis()
             .line_height(gpui::relative(1.3))
             .text_size(if bare {
                 px(18.)

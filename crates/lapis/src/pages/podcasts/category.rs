@@ -241,8 +241,8 @@ impl CategoryPage {
             let fresh = news.get(&podcast.id).copied().unwrap_or(0);
             let card = parts::card(&podcast, fresh, width, window, cx);
             let come = match added {
-                Some((from, since)) if (from..from + COMING).contains(&at) => {
-                    let since = since + APART * (at - from) as u32;
+                Some((from, since)) if at >= from => {
+                    let since = since + APART * (at - from).min(COMING - 1) as u32;
                     motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
                 }
                 _ => 1.,

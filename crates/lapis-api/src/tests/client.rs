@@ -9,7 +9,7 @@ use lapis_model::{
 };
 use serde_json::json;
 
-use super::{Bench, LOG, SECRET, STILL, block_on, eventually, identity, open, server::Say, sound};
+use super::{Bench, LOG, SECRET, block_on, eventually, identity, server::Say, sound};
 use crate::{SignerConfig, Upkeep, params::Params, transport::Request, version::Version};
 
 #[test]
@@ -373,7 +373,7 @@ fn a_refused_visitor_registers_again() {
 
 #[test]
 fn a_silent_service_is_offline_after_three_attempts() {
-    let bench = Bench::signed_in();
+    let bench = Bench::impatient();
     let path = "/api/song/enhance/player/url/v1";
     for silence in [Say::Nothing, Say::Goodbye] {
         let before = bench.service.count(path);
@@ -392,14 +392,17 @@ fn a_silent_service_is_offline_after_three_attempts() {
 
 #[test]
 fn nobody_there_is_offline() {
-    let dir = tempfile::tempdir().expect("a directory");
     // Bound and dropped: nothing listens there now.
     let base = {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         format!("http://{}", socket.local_addr().expect("an address"))
     };
-    let api = open(dir.path(), &base, SignerConfig::default(), STILL);
-    let error = block_on(api.login_code()).expect_err("nobody");
+    let bench = Bench::tuned(|tuning| {
+        tuning.base = base;
+        // The system takes its time to say that nobody is there.
+        tuning.read_timeout = Duration::from_millis(300);
+    });
+    let error = block_on(bench.api.login_code()).expect_err("nobody");
     assert_eq!(error.kind, ErrorKind::Offline);
 }
 
@@ -431,7 +434,7 @@ fn useless_answers_say_what_kind_they_are() {
 
 #[test]
 fn a_dropped_answer_is_a_cancelled_request() {
-    let bench = Bench::signed_in();
+    let bench = Bench::impatient();
     let path = "/api/v3/song/detail";
     bench.service.say(path, Say::Nothing);
     let answer = bench.api.songs(vec![SongId(1)]);

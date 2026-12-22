@@ -296,6 +296,12 @@ fn say(title: &str, text: &str, cx: &App) {
     }
 }
 
+/// Whether it is the one with the pages.
+pub fn is_main(window: &Window, cx: &App) -> bool {
+    let desktop = cx.try_global::<Desktop>();
+    desktop.is_none_or(|desktop| desktop.main == window.window_handle())
+}
+
 /// Brings the main window up, wherever it is.
 pub fn show_main(cx: &App) {
     #[cfg(feature = "devtools")]

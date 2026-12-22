@@ -442,7 +442,7 @@ impl Covers {
                 "right" => 1,
                 _ => return,
             };
-            if key.modifiers.modified() || is_elsewhere(window) {
+            if key.modifiers.modified() || is_elsewhere(window, cx) {
                 return;
             }
             let Some(this) = this.upgrade() else {

@@ -178,7 +178,7 @@ impl Today {
             let key = &event.keystroke;
             if key.key != "escape"
                 || key.modifiers.modified()
-                || crate::song_list::is_elsewhere(window)
+                || crate::song_list::is_elsewhere(window, cx)
             {
                 return;
             }
