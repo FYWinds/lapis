@@ -2,16 +2,14 @@
 //! pages, pages of the current song. Everything in them is in parts of their
 //! width, so they fit any card.
 
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, Div, Effect, Hsla, IntoElement, LinearMask, ObjectFit, RenderImage, Window,
+    AnyElement, App, Div, Effect, Hsla, IntoElement, LinearMask, ObjectFit, Window,
     black, div, img, linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px,
     relative, rgb, white, with_effect,
 };
 use lapis_model::Artwork;
 use lapis_store::settings::{Home, PageStyle};
-use lapis_ui::{ActiveTheme, ColorScheme};
+use lapis_ui::{ActiveTheme, ColorScheme, CoverArt, Palette};
 
 use crate::artwork;
 use crate::now::Now;
@@ -115,27 +113,34 @@ pub fn both_windows(width: f32, cx: &App) -> Div {
 }
 
 /// A picture that fills what it is in, or what stands in for it.
-fn picture(art: &Option<Arc<RenderImage>>, cx: &App) -> AnyElement {
-    match art {
-        Some(picture) => img(picture.clone())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        None => {
-            let theme = cx.theme();
-            div()
+fn picture(art: &CoverArt, cx: &App) -> AnyElement {
+    let (from, to) = match art {
+        CoverArt::Picture(picture) => {
+            return img(picture.clone())
                 .size_full()
-                .bg(linear_gradient(
-                    135.,
-                    linear_color_stop(theme.ink(0.3), 0.),
-                    linear_color_stop(theme.ink(0.1), 1.),
-                ))
-                .into_any_element()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element();
         }
-    }
+        CoverArt::Seed(seed) => {
+            let palette = Palette::from_seed(*seed);
+            (palette.main[0].into(), palette.main[1].into())
+        }
+        CoverArt::Loading => {
+            let theme = cx.theme();
+            (theme.ink(0.3), theme.ink(0.1))
+        }
+    };
+    div()
+        .size_full()
+        .bg(linear_gradient(
+            135.,
+            linear_color_stop(from, 0.),
+            linear_color_stop(to, 1.),
+        ))
+        .into_any_element()
 }
 
-fn blurred(art: &Option<Arc<RenderImage>>, by: f32, cx: &App) -> impl IntoElement + use<> {
+fn blurred(art: &CoverArt, by: f32, cx: &App) -> impl IntoElement + use<> {
     with_effect(
         div()
             .absolute()
@@ -149,8 +154,9 @@ fn blurred(art: &Option<Arc<RenderImage>>, by: f32, cx: &App) -> impl IntoElemen
 }
 
 /// The cover of what plays.
-fn playing(cx: &App) -> Option<Arc<RenderImage>> {
-    artwork::held(&Now::get(cx)?.artwork, cx)
+fn playing(cx: &App) -> CoverArt {
+    let picture = Now::get(cx).and_then(|now| artwork::held(&now.artwork, cx));
+    picture.map_or(CoverArt::Loading, CoverArt::Picture)
 }
 
 /// The page of the current song, with its cover.
@@ -297,8 +303,9 @@ pub fn page(style: PageStyle, cx: &App) -> AnyElement {
     .into_any_element()
 }
 
-/// Covers for the drawings of the home page: those the interface shows anyway.
-pub struct Covers(Vec<Option<Arc<RenderImage>>>);
+/// Covers for the drawings of the home page: those the interface shows anyway,
+/// and made-up ones where there are not enough.
+pub struct Covers(Vec<CoverArt>);
 
 impl Covers {
     pub fn get(cx: &App) -> Self {
@@ -321,18 +328,17 @@ impl Covers {
             .cloned()
             .collect();
         let pictures = artworks.iter().filter_map(|it| artwork::held(it, cx));
-        Self(pictures.take(22).map(Some).collect())
+        let made_up = (0..).map(CoverArt::Seed);
+        let covers = pictures.map(CoverArt::Picture).chain(made_up);
+        Self(covers.take(22).collect())
     }
 
-    fn at(&self, index: usize) -> &Option<Arc<RenderImage>> {
-        if self.0.is_empty() {
-            return &None;
-        }
-        &self.0[index % self.0.len()]
+    fn at(&self, index: usize) -> &CoverArt {
+        &self.0[index]
     }
 }
 
-fn square(art: &Option<Arc<RenderImage>>, cx: &App) -> Div {
+fn square(art: &CoverArt, cx: &App) -> Div {
     div()
         .relative()
         .flex_none()
