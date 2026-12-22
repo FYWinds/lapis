@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
 use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px, size};
-use lapis_model::{Artwork, PlayState, SongId};
+use lapis_model::{Artwork, MetIn, PlayState, SongId};
 use lapis_store::{CacheKey, Settings, settings::CloseButton};
 use lapis_ui::IconName;
 use windows::Win32::{
@@ -416,7 +416,7 @@ fn previous(cx: &mut App) {
     let Some(song) = playback.current() else {
         return;
     };
-    let reasons = services(cx).backend().dislike_reasons(song);
+    let reasons = services(cx).backend().dislike_reasons(song, MetIn::Roam);
     cx.spawn(async move |cx| {
         // The first one is about the song alone.
         let reason = reasons

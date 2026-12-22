@@ -15,12 +15,13 @@ use lapis_model::{
     CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, DeviceKind,
     Devices, Discovery, DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error,
     ErrorKind, FileTags, HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep,
-    LyricMatch, Lyrics, Media, MediaRequest, Membership, NewPlaylist, Page, Person, Picks,
-    PlayEvent, PlayReport, Playability, Playback, Played, Playlist, PlaylistEdit, PlaylistId,
-    PlaylistKind, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
-    PodcastSummary, Podcasts, Quality, RankedSong, RankingSpan, Reactions, Result, Roamed, Search,
-    SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup, Suggestions, Tag,
-    TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading, UserId, UserProfile,
+    LyricMatch, Lyrics, Media, MediaRequest, Membership, MetIn, NewPlaylist, Page, Person, Picks,
+    PlayEvent, PlayReport, Playability, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
+    PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
+    Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
+    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup,
+    Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading,
+    UserId, UserProfile,
 };
 
 use super::{
@@ -914,23 +915,6 @@ impl Discovery for FakeBackend {
         self.part(move || albums::similar_artists(id))
     }
 
-    fn daily_dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        self.suggest(false, |_| Ok(catalogue::reasons()))
-    }
-
-    fn dislike_daily(
-        &self,
-        song: SongId,
-        _: Option<Arc<str>>,
-        _: DislikeReason,
-    ) -> Answer<Option<DailySong>> {
-        self.suggest(false, move |scene| match scene {
-            Scene::NoPicks => Ok(None),
-            Scene::HalfHome => Err(failed(ErrorKind::Server)),
-            _ => Ok(home::instead_of(song)),
-        })
-    }
-
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
         self.suggest(true, move |_| Ok(home::tagged(&tag)))
     }
@@ -1002,7 +986,7 @@ impl Search for FakeBackend {
     }
 }
 
-impl Playback for FakeBackend {
+impl Sound for FakeBackend {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         let scene = self.scene();
         if scene == Scene::NoSound {
@@ -1080,6 +1064,21 @@ impl Playback for FakeBackend {
         after(40, move || Ok(Box::pin(pieces) as AudioStream))
     }
 
+    fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
+        let traffic = self.state().traffic;
+        self.suggest(false, move |_| {
+            let length = match track {
+                Track::Song(id) => catalogue::song(id).map(|song| song.duration),
+                Track::Episode(id) => podcasts::episode(id, now()).map(|it| it.duration),
+                Track::File(_) => None,
+            };
+            let length = length.ok_or_else(|| failed(ErrorKind::NotFound))?;
+            files::download(traffic, track, quality, (length, 0)).map_err(failed)
+        })
+    }
+}
+
+impl Recommendations for FakeBackend {
     fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
         if self.scene() == Scene::NoPicks {
             return after(300, || Err(failed(ErrorKind::Server)));
@@ -1109,6 +1108,36 @@ impl Playback for FakeBackend {
         self.change()
     }
 
+    fn dislike_reasons(&self, _: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
+        match met {
+            MetIn::Daily => self.suggest(false, |_| Ok(catalogue::reasons())),
+            MetIn::Roam => after(200, || Ok(catalogue::reasons())),
+        }
+    }
+
+    fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
+        self.change()
+    }
+
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        _: Option<Arc<str>>,
+        _: DislikeReason,
+    ) -> Answer<Option<DailySong>> {
+        self.suggest(false, move |scene| match scene {
+            Scene::NoPicks => Ok(None),
+            Scene::HalfHome => Err(failed(ErrorKind::Server)),
+            _ => Ok(home::instead_of(song)),
+        })
+    }
+
+    fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
+        self.change()
+    }
+}
+
+impl Reporting for FakeBackend {
     fn report(&self, report: PlayReport) -> Answer<()> {
         if let (PlayEvent::Ended { .. }, Track::Song(id)) = (report.event, report.track)
             && let Some(item) = catalogue::song(id)
@@ -1126,31 +1155,6 @@ impl Playback for FakeBackend {
 
     fn set_reporting(&self, _: bool) -> Answer<()> {
         after(1, || Ok(()))
-    }
-
-    fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
-        let traffic = self.state().traffic;
-        self.suggest(false, move |_| {
-            let length = match track {
-                Track::Song(id) => catalogue::song(id).map(|song| song.duration),
-                Track::Episode(id) => podcasts::episode(id, now()).map(|it| it.duration),
-                Track::File(_) => None,
-            };
-            let length = length.ok_or_else(|| failed(ErrorKind::NotFound))?;
-            files::download(traffic, track, quality, (length, 0)).map_err(failed)
-        })
-    }
-
-    fn dislike_reasons(&self, _: SongId) -> Answer<Vec<DislikeReason>> {
-        after(200, || Ok(catalogue::reasons()))
-    }
-
-    fn dislike_roamed(&self, _: Roamed, _: DislikeReason) -> Answer<()> {
-        self.change()
-    }
-
-    fn undo_dislike(&self, _: SongId, _: DislikeReason) -> Answer<()> {
-        self.change()
     }
 }
 

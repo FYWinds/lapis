@@ -59,7 +59,7 @@ impl Home {
         let cover = self.cover.clone();
         let config = DownloadsConfig {
             database: self.database(),
-            playback: service.clone(),
+            sound: service.clone(),
             catalog: service.clone(),
             cloud: service,
             pictures: Arc::new(move |address| {

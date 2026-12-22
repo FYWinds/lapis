@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use lapis_model::{DislikeAbout, DislikeReason, Error, ErrorKind, Result, SongId};
+use lapis_model::{DislikeAbout, DislikeReason, Error, ErrorKind, MetIn, Result, SongId};
 use serde::Deserialize;
 
 use crate::{
@@ -80,19 +80,26 @@ fn parts(reason: &DislikeReason) -> Result<(&str, &str)> {
         .ok_or_else(|| Error::new(ErrorKind::Protocol, "not a reason of the service"))
 }
 
+/// What the service calls the place.
+fn place(met: MetIn) -> &'static str {
+    match met {
+        MetIn::Daily => "DAILY_SONG",
+        MetIn::Roam => "PRIVATE_FM",
+    }
+}
+
 impl Client {
-    /// `place` is the service's name for where the song was suggested.
     pub async fn dislike_reasons(
         self: &Arc<Self>,
-        place: &'static str,
         song: SongId,
+        met: MetIn,
     ) -> Result<Vec<DislikeReason>> {
         let request = Request::new(
             "/api/common/resource/dislike/reason",
             Params::default()
                 .with("targetId", song.to_string())
                 .with("targetType", "song")
-                .with("targetScene", place)
+                .with("targetScene", place(met))
                 .with("newVersion", true),
         );
         let reply: ReasonsReply = self.ask(&request).await?;
@@ -107,7 +114,7 @@ impl Client {
     /// The answer can hold a song that takes the place of this one.
     pub async fn dislike(
         self: &Arc<Self>,
-        place: &'static str,
+        met: MetIn,
         song: SongId,
         alg: Option<&str>,
         reason: &DislikeReason,
@@ -116,7 +123,7 @@ impl Client {
         let mut params = Params::default()
             .with("targetId", song.to_string())
             .with("targetType", "song")
-            .with("dislikeScene", place)
+            .with("dislikeScene", place(met))
             .with("dislikeReasonType", kind)
             .with("dislikeReasonId", id)
             .with("filterResourceIds", "[]");

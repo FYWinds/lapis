@@ -8,8 +8,8 @@ use std::{collections::HashMap, sync::Arc};
 
 use lapis_model::{
     Answer, ArtistId, ArtistSummary, Chart, ChartEntry, ChartGroup, DailySong, Discovery,
-    DislikeReason, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistSummary, Result, Song,
-    SongId,
+    DislikeReason, HomeKind, HomeSection, LastRank, MetIn, PlaylistId, PlaylistSummary, Result,
+    Song, SongId,
 };
 use serde::Deserialize;
 
@@ -48,26 +48,11 @@ impl Discovery for Api {
         self.run(move |client| client.similar_artists(artist))
     }
 
-    fn daily_dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>> {
-        self.run(async move |client: Arc<Client>| client.dislike_reasons(DAILY, song).await)
-    }
-
-    fn dislike_daily(
-        &self,
-        song: SongId,
-        alg: Option<Arc<str>>,
-        reason: DislikeReason,
-    ) -> Answer<Option<DailySong>> {
-        self.run(move |client| client.dislike_daily(song, alg, reason))
-    }
-
     fn tagged_playlists(&self, tag: Arc<str>) -> Answer<Vec<PlaylistSummary>> {
         self.run(move |client| client.tagged_playlists(tag))
     }
 }
 
-/// Where a disliked song was met.
-const DAILY: &str = "DAILY_SONG";
 const SIMILAR_ARTISTS: usize = 20;
 const TAGGED_PLAYLISTS: usize = 24;
 
@@ -235,13 +220,15 @@ impl Client {
             .collect()
     }
 
-    async fn dislike_daily(
+    pub async fn dislike_daily(
         self: Arc<Self>,
         song: SongId,
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Result<Option<DailySong>> {
-        let reply = self.dislike(DAILY, song, alg.as_deref(), &reason).await?;
+        let reply = self
+            .dislike(MetIn::Daily, song, alg.as_deref(), &reason)
+            .await?;
         // It is done, whatever else the answer says.
         let replacement = reply
             .read::<DislikeReply>()

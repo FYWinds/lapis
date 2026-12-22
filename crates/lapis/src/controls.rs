@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, ElementId, Entity, Hsla, IntoElement, Pixels, Subscription, Task,
     Window, div, prelude::*, px,
 };
-use lapis_model::{DislikeAbout, DislikeReason, SongId, Track};
+use lapis_model::{DislikeAbout, DislikeReason, MetIn, SongId, Track};
 use lapis_player::Timer;
 use lapis_store::settings::{ModeAnimation, Output};
 use lapis_ui::{
@@ -175,7 +175,7 @@ impl Controls {
         let Some(song) = song else {
             return;
         };
-        let reasons = services(cx).backend().dislike_reasons(song);
+        let reasons = services(cx).backend().dislike_reasons(song, MetIn::Roam);
         self.asking = cx.spawn(async move |this, cx| {
             let Ok(reasons) = reasons.await else {
                 return;
