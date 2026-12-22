@@ -1,8 +1,9 @@
 //! The queue in the panel beside the page: what plays, what the user put after
 //! it, and what follows from the list.
 
-use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+mod plan;
+
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,12 +15,13 @@ use gpui::{
 };
 use gpui_base::{Easing, transition};
 use lapis_model::Track;
-use lapis_player::queue::{Entry, Queue, Section};
+use lapis_player::queue::Section;
 use lapis_ui::{
     ActiveTheme, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName,
     QueueEntry, QueueRow, format, motion,
 };
 
+use self::plan::{BOTTOM, Fixed, Key, Line, Plan, ROW, TOP};
 use crate::navigator;
 use crate::now::{self, artists_text};
 use crate::playback::Playback;
@@ -27,11 +29,8 @@ use crate::route::Route;
 use crate::services::services;
 use crate::{artwork, episodes, track_menu};
 
-/// Above and below the rows, and beside them.
-const TOP: f32 = 6.;
-const BOTTOM: f32 = 16.;
+/// Beside the rows.
 const SIDE: f32 = 12.;
-const ROW: f32 = QueueRow::HEIGHT;
 
 const LEAVE: Duration = Duration::from_millis(160);
 const GLIDE: Duration = Duration::from_millis(300);
@@ -39,183 +38,6 @@ const ROLL: Duration = Duration::from_millis(400);
 const LIGHT: Duration = Duration::from_millis(1300);
 /// Within this distance of an end of the list, carrying a row there scrolls.
 const EDGE: f32 = 40.;
-
-/// A row, wherever it is: the same track can be in both sections.
-type Key = (Section, Track);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Line {
-    /// The heading of the whole list.
-    Title,
-    /// What the recommendations were made from.
-    Heart,
-    Now,
-    Current,
-    Heading(Section),
-    Row(Section, usize),
-    /// There is nothing more to come.
-    End,
-    /// There is, but nobody can say what.
-    Hidden,
-}
-
-/// Where everything of the list is, for one state of the queue.
-struct Plan {
-    queue: Arc<Queue>,
-    /// The tracks of the line and of the list.
-    line: Vec<Track>,
-    list: Vec<Track>,
-    /// Those of the list the service recommended.
-    recommended: HashSet<Track>,
-    /// Everything but the rows of the two sections, and where it begins.
-    fixed: Vec<(f32, Line)>,
-    /// Where the rows of the line and of the list begin.
-    starts: [f32; 2],
-    height: f32,
-    /// What tracks are counted in.
-    unit: &'static str,
-    /// It begins with what is to come.
-    is_brief: bool,
-}
-
-impl Plan {
-    fn new(queue: Arc<Queue>, is_brief: bool) -> Self {
-        let tracks = |entries: &mut dyn Iterator<Item = Entry<'_>>| -> Vec<Track> {
-            entries.map(|entry| entry.track).collect()
-        };
-        let line = tracks(&mut queue.line());
-        let list = tracks(&mut queue.upcoming());
-        let recommended = queue.upcoming().filter(|entry| entry.recommended);
-        let recommended = recommended.map(|entry| entry.track).collect();
-        let is_episode = |track: &Track| matches!(track, Track::Episode(_));
-        let current = queue.current().map(|entry| entry.track);
-        let only_episodes = current.iter().chain(&line).chain(&list).all(is_episode);
-
-        let mut fixed = Vec::new();
-        let mut at = TOP;
-        let mut put = |line: Line, height: f32, fixed: &mut Vec<_>| {
-            fixed.push((at, line));
-            at += height;
-            at
-        };
-        if !is_brief {
-            put(Line::Title, 34., &mut fixed);
-        }
-        if queue.heartbeat().is_some() {
-            put(Line::Heart, 4. + 38., &mut fixed);
-        }
-        if !is_brief {
-            put(Line::Now, 33., &mut fixed);
-            put(Line::Current, ROW, &mut fixed);
-        }
-        let mut starts = [0.; 2];
-        // The headings are taller while they have a button.
-        let heading = if line.is_empty() && !is_brief {
-            34.
-        } else {
-            38.
-        };
-        if !line.is_empty() {
-            starts[0] = put(Line::Heading(Section::Line), heading, &mut fixed);
-            put(
-                Line::Row(Section::Line, 0),
-                line.len() as f32 * ROW,
-                &mut fixed,
-            );
-        }
-        if !list.is_empty() {
-            starts[1] = put(Line::Heading(Section::List), heading, &mut fixed);
-            put(
-                Line::Row(Section::List, 0),
-                list.len() as f32 * ROW,
-                &mut fixed,
-            );
-        }
-        if queue.is_roaming() {
-            put(Line::Hidden, 10. + 38., &mut fixed);
-        } else if line.is_empty() && list.is_empty() {
-            put(Line::End, 34., &mut fixed);
-        }
-        fixed.retain(|(_, line)| !matches!(line, Line::Row(..)));
-        Self {
-            line,
-            list,
-            recommended,
-            fixed,
-            starts,
-            height: at + BOTTOM,
-            unit: if only_episodes { "期" } else { "首" },
-            is_brief,
-            queue,
-        }
-    }
-
-    fn tracks(&self, section: Section) -> &[Track] {
-        match section {
-            Section::Line => &self.line,
-            Section::List => &self.list,
-        }
-    }
-
-    fn start(&self, section: Section) -> f32 {
-        match section {
-            Section::Line => self.starts[0],
-            Section::List => self.starts[1],
-        }
-    }
-
-    /// How many are to come.
-    fn count(&self) -> usize {
-        self.line.len() + self.list.len()
-    }
-
-    /// The rows of a section that are between two heights.
-    fn seen(&self, section: Section, from: f32, to: f32) -> Range<usize> {
-        let (start, count) = (self.start(section), self.tracks(section).len());
-        let row = |y: f32| ((y - start) / ROW).clamp(0., count as f32);
-        row(from).floor() as usize..row(to).ceil() as usize
-    }
-
-    /// The place between two rows that is nearest to a height: before which row
-    /// of which section, and how high it is.
-    fn gap(&self, y: f32) -> Option<(Section, usize, f32)> {
-        [Section::Line, Section::List]
-            .into_iter()
-            .filter(|&section| !self.tracks(section).is_empty())
-            .map(|section| {
-                let count = self.tracks(section).len();
-                let start = self.start(section);
-                let before = ((y - start) / ROW).round().clamp(0., count as f32);
-                (section, before as usize, start + before * ROW)
-            })
-            .min_by(|a, b| (a.2 - y).abs().total_cmp(&(b.2 - y).abs()))
-    }
-
-    /// Where every row is.
-    fn places(&self) -> HashMap<Key, f32> {
-        let of = |section: Section| {
-            let start = self.start(section);
-            let rows = self.tracks(section).iter().enumerate();
-            rows.map(move |(at, &track)| ((section, track), start + at as f32 * ROW))
-        };
-        of(Section::Line).chain(of(Section::List)).collect()
-    }
-
-    /// The row a number of steps away from another one, or the first.
-    fn step(&self, from: Option<Key>, by: isize) -> Option<Key> {
-        let all = || {
-            let of = |section: Section| {
-                let rows = self.tracks(section).iter();
-                rows.map(move |&track| (section, track))
-            };
-            of(Section::Line).chain(of(Section::List))
-        };
-        let at = from.and_then(|from| all().position(|key| key == from));
-        let last = self.count().checked_sub(1)?;
-        let to = at.map_or(0, |at| at.saturating_add_signed(by).min(last));
-        all().nth(to)
-    }
-}
 
 /// Rows on their way to new places.
 struct Glide {
@@ -595,7 +417,6 @@ impl QueuePane {
                     cx,
                 )
             }
-            Line::Row(..) => div().into_any_element(),
         }
     }
 
@@ -803,11 +624,9 @@ impl QueuePane {
 
     /// The way back to what plays, once that has scrolled out.
     fn locate(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let current = self.plan.fixed.iter();
-        let bottom = current
-            .filter(|(_, line)| *line == Line::Current)
-            .map(|(y, _)| y + ROW)
-            .next()?;
+        let mut fixed = self.plan.fixed.iter();
+        let current = fixed.find(|fixed| fixed.line == Line::Current)?;
+        let bottom = current.top + current.height;
         let is_out = bottom < self.scrolled() + 8.;
         let shown = transition(
             "queue-locate",
@@ -894,25 +713,10 @@ impl Render for QueuePane {
                 .child(child)
         };
         let mut lines = Vec::new();
-        for (index, &(y, line)) in self.plan.fixed.iter().enumerate() {
-            let next = self
-                .plan
-                .fixed
-                .get(index + 1)
-                .map_or(y + 60., |next| next.0);
-            if next >= from && y <= to {
-                let height = match line {
-                    Line::Now => 33.,
-                    Line::Heading(_) if !self.plan.line.is_empty() || self.plan.is_brief => 38.,
-                    Line::Heading(_) | Line::End => 34.,
-                    Line::Current => ROW,
-                    Line::Title => 34.,
-                    Line::Heart => 42.,
-                    Line::Hidden => 48.,
-                    Line::Row(..) => 0.,
-                };
+        for &Fixed { line, top, height } in &self.plan.fixed {
+            if top + height >= from && top <= to {
                 let line = self.fixed(line, window, cx);
-                lines.push(place(y, line).h(px(height)));
+                lines.push(place(top, line).h(px(height)));
             }
         }
         let mut wanted: Vec<Track> = self.playback.read(cx).track().into_iter().collect();
@@ -1016,75 +820,5 @@ impl Render for QueuePane {
                 .absolute()
                 .size_0(),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use lapis_model::{Origin, Playability, Scene, SongId};
-    use lapis_player::queue::{Candidate, Source};
-
-    use super::*;
-
-    fn song(id: u64) -> Track {
-        Track::Song(SongId(id))
-    }
-
-    /// The first of `list` plays, and all of `line` waits before the others.
-    fn plan(list: Range<u64>, line: Range<u64>) -> Plan {
-        let source = || Source {
-            origin: Origin::Other,
-            name: "list".into(),
-            scene: Scene::Elsewhere,
-        };
-        let candidates = |ids: Range<u64>| {
-            ids.map(|id| Candidate {
-                track: song(id),
-                play: Some(Playability::Playable),
-                podcast: None,
-            })
-        };
-        let mut queue = Queue::new(1);
-        let _ = queue.play(candidates(list), Some(0), source());
-        let _ = queue.line_up(candidates(line), source());
-        Plan::new(Arc::new(queue), false)
-    }
-
-    #[test]
-    fn a_row_goes_to_the_nearest_gap_of_either_section() {
-        let plan = plan(1..5, 10..12);
-        let (line, list) = (plan.start(Section::Line), plan.start(Section::List));
-        let gap = |y: f32| plan.gap(y).map(|(section, place, _)| (section, place));
-
-        assert_eq!(gap(-500.), Some((Section::Line, 0)));
-        assert_eq!(gap(line + ROW * 1.4), Some((Section::Line, 1)));
-        // The heading in between belongs to whichever is nearer.
-        assert_eq!(gap(line + ROW * 2. + 2.), Some((Section::Line, 2)));
-        assert_eq!(gap(list - 2.), Some((Section::List, 0)));
-        assert_eq!(gap(f32::from(u16::MAX)), Some((Section::List, 3)));
-    }
-
-    #[test]
-    fn the_keys_walk_from_one_section_into_the_other() {
-        let plan = plan(1..4, 10..12);
-        let last_in_line = Some((Section::Line, song(11)));
-        let first_in_list = Some((Section::List, song(2)));
-
-        assert_eq!(plan.step(None, 1), Some((Section::Line, song(10))));
-        assert_eq!(plan.step(last_in_line, 1), first_in_list);
-        assert_eq!(plan.step(first_in_list, -1), last_in_line);
-        let end = Some((Section::List, song(3)));
-        assert_eq!(plan.step(end, 1), end);
-    }
-
-    #[test]
-    fn only_rows_that_can_be_seen_are_drawn() {
-        let plan = plan(1..10_001, 0..0);
-        let start = plan.start(Section::List);
-        assert_eq!(plan.seen(Section::List, 0., start), 0..0);
-        let seen = plan.seen(Section::List, start + ROW * 100.5, start + ROW * 103.5);
-        assert_eq!(seen, 100..104);
-        let end = plan.seen(Section::List, plan.height - ROW, plan.height + ROW);
-        assert_eq!(end.end, 9_999);
     }
 }

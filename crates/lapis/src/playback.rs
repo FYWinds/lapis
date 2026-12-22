@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration, time::Instant};
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_files::Item;
 use lapis_model::{
-    Episode, Error, ErrorKind, Origin, PlayMode, PlayState, PlaylistKind, PlaylistSummary, Quality,
-    Scene, Song, SongId, Track,
+    Episode, EpisodeId, Error, ErrorKind, Origin, PlayMode, PlayState, PlaylistKind,
+    PlaylistSummary, Quality, Scene, Song, SongId, Track,
 };
 use lapis_player::{
     Player, Position, Setback, SetbackKind, Snapshot, Timer,
@@ -43,6 +43,24 @@ const KEEP_EVERY: u32 = 5;
 /// service for songs.
 const HEART_WAITS: Duration = Duration::from_millis(600);
 
+/// What is known about a track.
+enum Details {
+    None,
+    Song(Arc<Song>),
+    Episode {
+        episode: Arc<Episode>,
+        chapters: Chapters,
+    },
+    /// It is an episode, and could not be loaded.
+    Lost,
+}
+
+impl From<Option<Arc<Song>>> for Details {
+    fn from(song: Option<Arc<Song>>) -> Self {
+        song.map_or(Self::None, Self::Song)
+    }
+}
+
 /// Another song, or it plays instead of being paused. What rests on it need
 /// not follow every second that passes.
 pub struct Turned;
@@ -52,12 +70,9 @@ pub struct Turned;
 /// itself, or through [`play`](Self::play) for a list.
 pub struct Playback {
     snapshot: Snapshot,
-    /// The current one, or the one before until its details are there.
-    song: Option<Arc<Song>>,
-    /// The same for a podcast. One of the two is there at most.
-    episode: Option<Arc<Episode>>,
-    /// The parts of that.
-    chapters: Option<Chapters>,
+    /// Those of the track before, if it was of the same kind, until there are
+    /// any of the current one.
+    details: Details,
     /// Another track is there that has not begun to play yet.
     is_new: bool,
     /// Where the current episode was last seen, and from where it went on.
@@ -67,7 +82,6 @@ pub struct Playback {
     said: Option<ShownToast>,
     /// The user has said where this one is to begin.
     placed: Option<Track>,
-    lost: bool,
     /// The mode the user chose, until the player has it.
     chosen: Option<PlayMode>,
     looking: Task<()>,
@@ -147,15 +161,12 @@ impl Playback {
     pub fn new(engine: &Engine) -> Self {
         Self {
             snapshot: engine.player().snapshot(),
-            song: None,
-            episode: None,
-            chapters: None,
+            details: Details::None,
             is_new: false,
             spot: None,
             resumed: None,
             said: None,
             placed: None,
-            lost: false,
             chosen: None,
             looking: Task::ready(()),
             ticking: Task::ready(()),
@@ -169,8 +180,8 @@ impl Playback {
         let songs = services(cx).songs.clone();
         cx.observe(&songs, |this, songs, cx| {
             let song = this.current().and_then(|id| songs.read(cx).shown(id));
-            if let Some(song) = song.filter(|song| this.song.as_ref() != Some(song)) {
-                this.song = Some(song);
+            if let Some(song) = song.filter(|song| this.song() != Some(song)) {
+                this.details = Details::Song(song);
                 cx.emit(Turned);
                 cx.notify();
             }
@@ -332,62 +343,71 @@ impl Playback {
         };
     }
 
-    /// Finds out what the current song is called.
+    /// Finds out what the current track is called.
     pub fn look_up(&mut self, cx: &mut Context<Self>) {
         self.looking = Task::ready(());
-        self.lost = false;
-        let track = self.snapshot.queue.current().map(|entry| entry.track);
-        if !matches!(track, Some(Track::Episode(_))) {
-            self.set_episode(None, cx);
+        let track = self.track();
+        let is_same_kind = match track {
+            Some(Track::Song(_)) => matches!(self.details, Details::Song(_)),
+            Some(Track::Episode(_)) => matches!(self.details, Details::Episode { .. }),
+            Some(Track::File(_)) | None => false,
+        };
+        if !is_same_kind {
+            self.details = Details::None;
         }
+        match track {
+            Some(Track::Song(id)) => self.look_up_song(id, cx),
+            Some(Track::Episode(id)) => self.look_up_episode(id, cx),
+            Some(Track::File(id)) => {
+                let song = services(cx).engine.local_song(id);
+                self.details = song.map(Arc::new).into();
+            }
+            None => {}
+        }
+    }
+
+    fn look_up_episode(&mut self, id: EpisodeId, cx: &mut Context<Self>) {
+        let services = services(cx);
+        let downloads = services.engine.downloads().state();
+        let own = downloads.file_of(Track::Episode(id));
+        let own = own.and_then(|file| match &*file.item {
+            Item::Episode(episode) => Some(Arc::new(episode.clone())),
+            Item::Song(_) | Item::Cloud(_) => None,
+        });
+        if let Some(own) = own {
+            return self.set_episode(own, cx);
+        }
+        let episode = services.ask(|it| it.episode(id));
+        self.looking = cx.spawn(async move |this, cx| {
+            let episode = episode.await;
+            let _ = this.update(cx, |this, cx| {
+                match episode {
+                    Ok(episode) => this.set_episode(Arc::new(episode), cx),
+                    Err(_) => this.details = Details::Lost,
+                }
+                cx.emit(Turned);
+                cx.notify();
+            });
+        });
+    }
+
+    fn look_up_song(&mut self, id: SongId, cx: &mut Context<Self>) {
         let everything = services(cx);
         let engine = &everything.engine;
-        let (track, id) = match track {
-            Some(track @ Track::Song(id)) => (track, id),
-            Some(Track::File(id)) => {
-                self.song = engine.local_song(id).map(Arc::new);
-                return;
-            }
-            Some(track @ Track::Episode(id)) => {
-                self.song = None;
-                let state = engine.downloads().state();
-                let own = state.file_of(track).and_then(|file| match &*file.item {
-                    Item::Episode(episode) => Some(Arc::new(episode.clone())),
-                    Item::Song(_) | Item::Cloud(_) => None,
-                });
-                if own.is_some() {
-                    self.set_episode(own, cx);
-                    return;
-                }
-                let episode = everything.ask(|it| it.episode(id));
-                self.looking = cx.spawn(async move |this, cx| {
-                    let episode = episode.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.lost = episode.is_err();
-                        this.set_episode(episode.ok().map(Arc::new), cx);
-                        cx.emit(Turned);
-                        cx.notify();
-                    });
-                });
-                return;
-            }
-            None => {
-                self.song = None;
-                return;
-            }
-        };
         if let Some(song) = everything.songs.read(cx).song(id).cloned() {
             // For the next start, which may be without the network.
             drop(engine.profile().cache_songs(vec![(*song).clone()]));
-            self.song = Some(song);
+            self.details = Details::Song(song);
             return;
         }
         let downloads = engine.downloads().state();
-        let own = downloads.file_of(track).and_then(|file| match &*file.item {
-            Item::Song(song) => Some(song.clone()),
-            Item::Cloud(file) => Some(file.song.clone()),
-            Item::Episode(_) => None,
-        });
+        let own = downloads
+            .file_of(Track::Song(id))
+            .and_then(|file| match &*file.item {
+                Item::Song(song) => Some(song.clone()),
+                Item::Cloud(file) => Some(file.song.clone()),
+                Item::Episode(_) => None,
+            });
         let own = own.or_else(|| engine.player().picked_song(id));
         let kept = engine.profile().cached_songs(vec![id]);
         let songs = everything.songs.clone();
@@ -399,7 +419,7 @@ impl Playback {
             // What is known here says nothing about whether it still plays, so
             // the service is asked in any case.
             let _ = this.update(cx, |this, cx| {
-                this.song = known.map(Arc::new);
+                this.details = known.map(Arc::new).into();
                 cx.emit(Turned);
                 cx.notify();
             });
@@ -417,35 +437,47 @@ impl Playback {
         });
     }
 
-    fn set_episode(&mut self, episode: Option<Arc<Episode>>, cx: &mut Context<Self>) {
-        if let Some(episode) = &episode {
-            let known = services(cx).episodes.clone();
-            known.update(cx, |known, cx| known.add([episode.clone()], cx));
-        }
-        self.chapters = episode.as_deref().map(Chapters::of);
-        self.episode = episode;
+    fn set_episode(&mut self, episode: Arc<Episode>, cx: &mut Context<Self>) {
+        let known = services(cx).episodes.clone();
+        known.update(cx, |known, cx| known.add([episode.clone()], cx));
+        self.details = Details::Episode {
+            chapters: Chapters::of(&episode),
+            episode,
+        };
     }
 
     /// The parts of the current episode.
     pub fn chapters(&self) -> Option<&Chapters> {
         // While the next one is on its way the old one is still there.
-        let is_it = self.episode.as_ref().map(|it| Track::Episode(it.id)) == self.track();
-        self.chapters.as_ref().filter(|_| is_it)
+        match &self.details {
+            Details::Episode { episode, chapters }
+                if self.track() == Some(Track::Episode(episode.id)) =>
+            {
+                Some(chapters)
+            }
+            _ => None,
+        }
     }
 
     /// The current episode could not be loaded.
     pub fn has_lost_episode(&self) -> bool {
-        self.lost
+        matches!(self.details, Details::Lost)
     }
 
     /// The current song, also of one from this machine.
     pub fn song(&self) -> Option<&Arc<Song>> {
-        self.song.as_ref()
+        match &self.details {
+            Details::Song(song) => Some(song),
+            _ => None,
+        }
     }
 
     /// The current episode of a podcast.
     pub fn episode(&self) -> Option<&Arc<Episode>> {
-        self.episode.as_ref()
+        match &self.details {
+            Details::Episode { episode, .. } => Some(episode),
+            _ => None,
+        }
     }
 
     pub fn track(&self) -> Option<Track> {
