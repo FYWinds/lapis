@@ -9,6 +9,8 @@
 //! milliseconds.
 //!
 //! ```text
+//! cursor X Y               where windows find the pointer when they look for it
+//!                          on the desktop, in physical pixels; `off` ends it
 //! move X Y                 with `ctrl` or `shift` after it, like all input
 //! down X Y [right]
 //! up X Y [right]
@@ -180,6 +182,13 @@ async fn run(
     let command = words.next().unwrap_or_default();
     let window = *at;
     match command {
+        "cursor" => {
+            let at = match words.clone().next() {
+                Some("off") => None,
+                _ => Some((number(&mut words)? as i32, number(&mut words)? as i32)),
+            };
+            cx.update(|_| crate::CURSOR.set(at));
+        }
         "move" => {
             let at = place(&mut words)?;
             send(window, cx, [Manner::of(words).moved(at, false)]).await?;
