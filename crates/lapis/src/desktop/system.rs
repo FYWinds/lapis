@@ -17,9 +17,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-                GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-                SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_NCCREATE,
-                WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
+                GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SPI_SETWORKAREA,
+                SetForegroundWindow, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
+                WM_DISPLAYCHANGE, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
             },
         },
     },
@@ -39,6 +39,8 @@ pub enum SystemEvent {
     TrayMenu,
     /// The taskbar may have become light or dark.
     Look,
+    /// A screen, or the part of it that the taskbar leaves, is another one now.
+    Screens,
 }
 
 pub struct SystemWindow {
@@ -197,7 +199,7 @@ unsafe extern "system" fn window_proc(
         }
         let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
         if let Some(state) = state.as_ref()
-            && state.handle(hwnd, message, lparam)
+            && state.handle(hwnd, message, wparam, lparam)
         {
             return LRESULT(0);
         }
@@ -206,9 +208,11 @@ unsafe extern "system" fn window_proc(
 }
 
 impl State {
-    fn handle(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
+    fn handle(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         let low = |value: usize| (value & 0xffff) as u16;
         let event = match message {
+            WM_DISPLAYCHANGE => SystemEvent::Screens,
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => SystemEvent::Screens,
             WM_SETTINGCHANGE => SystemEvent::Look,
             TRAY => match u32::from(low(lparam.0 as usize)) {
                 NIN_SELECT | KEY_SELECT => SystemEvent::TrayPressed,

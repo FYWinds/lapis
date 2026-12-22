@@ -237,6 +237,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_sessions(backend, cx);
     }
     offer_tracks(cx);
+    desktop::lyrics::dev::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
     lapis_devtools::offer(
         cx,
@@ -335,7 +336,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let settings = services.settings.read(cx);
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}",
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={}\n{}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
         position.at.as_secs_f32(),
@@ -355,6 +356,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
         song_list::report(cx),
+        desktop::lyrics::dev::report(cx),
     )
 }
 
