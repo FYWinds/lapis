@@ -58,11 +58,11 @@ impl Library for Api {
     }
 
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.add_or_remove(id, "add", songs))
+        self.run(move |client| client.add_to_playlist(id, songs))
     }
 
     fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.add_or_remove(id, "del", songs))
+        self.run(move |client| client.remove_from_playlist(id, songs))
     }
 
     fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {

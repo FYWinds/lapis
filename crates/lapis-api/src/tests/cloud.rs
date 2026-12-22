@@ -523,6 +523,24 @@ fn parts_the_storage_has_are_not_sent_again() {
     assert_eq!(parts(), 3 + 1 + 3);
 }
 
+#[cfg(feature = "probe")]
+#[test]
+fn an_alarm_from_a_host_for_uploads_ends_everything() {
+    let uploads = Uploads::start(|request| match request.path.as_str() {
+        CHECK => Say::Bytes(br#"{"code":405}"#.to_vec()),
+        _ => storage(request, 1),
+    });
+    let api = &uploads.bench.api;
+    api.careful(Duration::from_millis(1));
+    let (_, error) = uploads.upload("a.mp3", 10);
+    assert!(error.is_some());
+    let alarm = api.pace().alarm.expect("an alarm");
+    assert!(alarm.contains("405"), "{alarm}");
+    let sent = uploads.bench.service.seen().len();
+    block_on(api.cloud_files(None)).expect_err("nothing goes out");
+    assert_eq!(uploads.bench.service.seen().len(), sent);
+}
+
 #[test]
 fn dropping_the_steps_stops_the_upload() {
     let uploads = Uploads::start(|request| {

@@ -18,7 +18,7 @@ use super::{
     Bench, STILL, block_on, eventually,
     server::{Say, Seen, Service},
 };
-use crate::{SignerConfig, playback::ncbl::server::open as open_file};
+use crate::{ReportsStatus, SignerConfig, playback::ncbl::server::open as open_file};
 
 const PATH: &str = "/api/clientlog/encrypt/upload";
 /// Several rounds.
@@ -270,6 +270,13 @@ fn a_file_is_sent_until_it_is_taken() {
     bench.wait_for_uploads(3);
     let names = names.lock().expect("no panic");
     assert!(names[0] == names[1] && names[1] == names[2]);
+    let status = ReportsStatus {
+        waiting: 0,
+        taken: 1,
+        refused: 1,
+        failures: 1,
+    };
+    assert_eq!(bench.api.reports_status(), status);
 }
 
 #[test]
@@ -277,7 +284,9 @@ fn what_was_not_sent_waits_for_the_next_run() {
     let mut bench = Bench::reporting();
     bench.service.say(PATH, Say::Goodbye);
     bench.report(started(1));
-    eventually("an attempt", || bench.service.count(PATH) > 0);
+    let status = || bench.api.reports_status();
+    eventually("a failed attempt", || status().failures > 0);
+    assert_eq!((status().waiting, status().taken), (1, 0));
     bench.reopen(SignerConfig::default(), STILL);
     let raw = std::fs::read(bench.dir.path().join("reports.dat")).expect("the file");
     assert!(!raw.windows(4).any(|part| part == b"_plv"));

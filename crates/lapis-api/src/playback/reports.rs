@@ -75,6 +75,21 @@ pub struct Reports {
     news: Notify,
 }
 
+/// How the reports of what was played are doing, in numbers of reports. Apart
+/// from those that wait, everything counts from the start of this run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReportsStatus {
+    /// Of the account that is signed in now, and not taken yet. Zero while
+    /// reporting is off.
+    pub waiting: usize,
+    /// The service has confirmed them.
+    pub taken: usize,
+    /// The service answered without taking them. Counts again each time.
+    pub refused: usize,
+    /// Attempts to send some that got no answer, or did not get that far.
+    pub failures: usize,
+}
+
 #[derive(Default)]
 struct Desk {
     /// Only there while reporting is on.
@@ -82,6 +97,8 @@ struct Desk {
     journal: Journal,
     /// Files made by this process.
     files: u32,
+    /// Without those that wait.
+    status: ReportsStatus,
 }
 
 /// What is not sent yet. Kept on the disk.
@@ -121,6 +138,12 @@ impl Journal {
     fn has_any(&self, owner: Option<UserId>) -> bool {
         self.fresh.iter().any(|report| report.owner == owner)
             || self.files.iter().any(|file| file.owner == owner)
+    }
+
+    fn count(&self, owner: Option<UserId>) -> usize {
+        let files = self.files.iter().filter(|file| file.owner == owner);
+        let fresh = self.fresh.iter().filter(|report| report.owner == owner);
+        files.map(|file| file.reports.len()).sum::<usize>() + fresh.count()
     }
 
     fn drop_oldest(&mut self) {
@@ -269,6 +292,18 @@ impl Client {
         reports.save(journal)
     }
 
+    pub fn reports_status(&self) -> ReportsStatus {
+        let owner = self.state().account().map(|account| account.user.id);
+        let desk = self.reports.desk();
+        ReportsStatus {
+            waiting: desk
+                .sender
+                .as_ref()
+                .map_or(0, |_| desk.journal.count(owner)),
+            ..desk.status
+        }
+    }
+
     /// Writes a report down. It goes out by itself.
     pub fn report(self: &Arc<Self>, report: &PlayReport) -> Result<()> {
         let reports = &self.reports;
@@ -366,6 +401,7 @@ impl Client {
                 }
                 Err(error) => {
                     failures = failures.saturating_add(1);
+                    self.reports.desk().status.failures += 1;
                     log::debug!("reports have to wait: {error}");
                 }
             }
@@ -414,6 +450,13 @@ impl Client {
         let nothing = !files.iter().any(|file| taken.contains(&file.name));
         {
             let mut desk = reports.desk();
+            for file in &files {
+                if taken.contains(&file.name) {
+                    desk.status.taken += file.reports.len();
+                } else {
+                    desk.status.refused += file.reports.len();
+                }
+            }
             if desk.sender.is_some() {
                 desk.journal.settle(&files, taken);
                 desk.journal.unwelcome = nothing;

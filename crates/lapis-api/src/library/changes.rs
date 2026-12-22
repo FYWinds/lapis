@@ -218,14 +218,25 @@ impl Client {
         self.change_tracks(epoch, id, "update", songs).await
     }
 
-    pub(super) async fn add_or_remove(
+    pub(super) async fn add_to_playlist(
         self: Arc<Self>,
         id: PlaylistId,
-        change: &'static str,
+        mut songs: Vec<SongId>,
+    ) -> Result<()> {
+        let epoch = self.state().epoch;
+        // The service puts one after the other in front of all the rest, so that
+        // the last one ends up first.
+        songs.reverse();
+        self.change_tracks(epoch, id, "add", songs).await
+    }
+
+    pub(super) async fn remove_from_playlist(
+        self: Arc<Self>,
+        id: PlaylistId,
         songs: Vec<SongId>,
     ) -> Result<()> {
         let epoch = self.state().epoch;
-        self.change_tracks(epoch, id, change, songs).await
+        self.change_tracks(epoch, id, "del", songs).await
     }
 
     async fn change_tracks(

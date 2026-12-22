@@ -55,6 +55,7 @@ use tokio::{
 
 use crate::client::{Client, Tuning};
 
+pub use playback::ReportsStatus;
 pub use proxy::{Proxy, ProxyProtocol, ProxyServer};
 pub use signer::{SignServer, SignerConfig};
 pub use signing::{SignerKind, SigningStatus, SigningTrouble};
@@ -175,6 +176,11 @@ impl Api {
     pub fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
         self.client.set_signer(signer);
         self.retry_signing()
+    }
+
+    /// How it goes with telling the service what was played.
+    pub fn reports_status(&self) -> ReportsStatus {
+        self.client.reports_status()
     }
 
     fn runtime(&self) -> &Runtime {

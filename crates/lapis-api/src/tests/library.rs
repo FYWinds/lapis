@@ -208,15 +208,20 @@ fn songs_go_in_and_out_and_change_places() {
         .service
         .say(detail, Say::json(json!({"code": 200, "playlist": there})));
     let api = &bench.api;
-    for (answer, change) in [
-        (api.add_to_playlist(list, songs()), "add"),
-        (api.remove_from_playlist(list, songs()), "del"),
-        (api.order_playlist(list, songs()), "update"),
+    // What the service adds last comes first.
+    for (answer, change, sent) in [
+        (api.add_to_playlist(list, songs()), "add", r#"["1","2"]"#),
+        (
+            api.remove_from_playlist(list, songs()),
+            "del",
+            r#"["2","1"]"#,
+        ),
+        (api.order_playlist(list, songs()), "update", r#"["2","1"]"#),
     ] {
         assert_eq!(block_on(answer), Ok(()));
         // They may have been sent in any order.
         let expected = json!({
-            "op": change, "pid": "11", "trackIds": r#"["2","1"]"#, "checkToken": "",
+            "op": change, "pid": "11", "trackIds": sent, "checkToken": "",
         });
         let seen = bench.service.seen();
         assert!(seen.iter().any(|request| request.business() == expected));

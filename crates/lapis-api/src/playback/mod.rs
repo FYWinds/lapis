@@ -22,7 +22,7 @@ use lapis_model::{
 
 use crate::Api;
 pub use post::Post;
-pub use reports::Reports;
+pub use reports::{Reports, ReportsStatus};
 
 impl Playback for Api {
     fn media(&self, request: MediaRequest) -> Answer<Media> {

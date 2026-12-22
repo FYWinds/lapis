@@ -32,7 +32,9 @@ pub trait Library: Send + Sync + 'static {
     /// What a playlist can be tagged with, in groups.
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>>;
 
-    /// They go to the beginning of the playlist. Fails with
+    /// They go to the beginning of the playlist, in the order given here: the
+    /// first one becomes its first song. Whoever adds many in several calls has
+    /// to begin with the last ones. Fails with
     /// [`Duplicate`](crate::ErrorKind::Duplicate) for songs that are in it.
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()>;
 

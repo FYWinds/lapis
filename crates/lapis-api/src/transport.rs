@@ -475,8 +475,16 @@ impl Client {
             .files
             .post(self.reach(&format!("{host}{target}"))?)
             .header(COOKIE, cookie);
-        let body = receive(form(request))
-            .await
+        #[cfg(feature = "probe")]
+        let turn = self.transport.care.turn().await?;
+        let answer = fetch(form(request)).await;
+        #[cfg(feature = "probe")]
+        if let Some(turn) = turn {
+            let answer = answer.as_ref().ok();
+            turn.look(label, answer.map(|(status, body)| (*status, &**body)));
+        }
+        let body = answer
+            .and_then(succeeded)
             .map_err(|error| Error::new(error.kind, format!("{label}: {}", error.detail)))?;
         let reply = Reply::open(label, Vec::new(), body)?;
         log::debug!("{label}: HTTP 200, code {}", reply.code);
@@ -715,14 +723,22 @@ pub fn header(value: String) -> Result<HeaderValue> {
 
 /// The body of an answer whose status is that of success.
 pub async fn receive(request: RequestBuilder) -> Result<Vec<u8>> {
+    fetch(request).await.and_then(succeeded)
+}
+
+async fn fetch(request: RequestBuilder) -> Result<(StatusCode, Vec<u8>)> {
     let broken = |error: reqwest::Error| Error::new(ErrorKind::Offline, describe(&error));
     let response = request.send().await.map_err(broken)?;
     let status = response.status();
+    Ok((status, response.bytes().await.map_err(broken)?.into()))
+}
+
+fn succeeded((status, body): (StatusCode, Vec<u8>)) -> Result<Vec<u8>> {
     if status != StatusCode::OK {
         let detail = format!("HTTP {}", status.as_u16());
         return Err(Error::new(ErrorKind::Server, detail));
     }
-    Ok(response.bytes().await.map_err(broken)?.into())
+    Ok(body)
 }
 
 fn reason(body: Vec<u8>) -> Option<(i64, String)> {
