@@ -90,28 +90,27 @@ struct PrivilegesReply {
 impl Client {
     async fn playlist(self: Arc<Self>, id: PlaylistId) -> Result<Playlist> {
         let kind = self.kind_of(id).await?;
-        let reply = self.playlist_as(id, kind).await?;
+        let answer = self.playlist_as(id, kind).await?;
         let mine = {
             let state = self.state();
             let user = state.account().map(|account| account.user.id);
-            user.filter(|user| reply.playlist.user_id == Some(user.0))
-                .map(|user| (user, state.epoch))
+            user.filter(|user| answer.1.playlist.user_id == Some(user.0))
+                .map(|user| (user, state.epoch()))
         };
-        let (kind, reply) = match mine {
+        let (kind, (label, reply)) = match mine {
             // Made elsewhere after the account's lists were asked for.
             Some((user, epoch)) if kind == PlaylistKind::Other => {
-                let kind = reply.playlist.kind_in_list_of(user);
+                let kind = answer.1.playlist.kind_in_list_of(user);
                 self.note_list(epoch, id, Some(kind));
                 (kind, self.playlist_as(id, kind).await?)
             }
-            _ => (kind, reply),
+            _ => (kind, answer),
         };
 
         let PlaylistReply {
             mut playlist,
             privileges,
         } = reply;
-        let label = "playlist";
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         if own && !playlist.is_whole() {
             let detail = "a playlist of the account cannot be read as a whole";
@@ -125,11 +124,12 @@ impl Client {
         Ok(playlist.into_playlist(kind, entries, songs))
     }
 
+    /// The endpoint it was asked at, for the log, and its answer.
     async fn playlist_as(
         self: &Arc<Self>,
         id: PlaylistId,
         kind: PlaylistKind,
-    ) -> Result<PlaylistReply> {
+    ) -> Result<(&'static str, PlaylistReply)> {
         let own = matches!(kind, PlaylistKind::Liked | PlaylistKind::Own);
         let request = if own {
             let mut params = Params::default()
@@ -148,7 +148,7 @@ impl Client {
                 .with("s", 0);
             Request::new("/api/playlist/v4/detail", params)
         };
-        self.ask(&request).await
+        Ok((request.label(), self.ask(&request).await?))
     }
 
     /// The records of songs, and what the account may do with them.

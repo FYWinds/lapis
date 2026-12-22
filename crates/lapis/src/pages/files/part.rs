@@ -8,7 +8,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window, div,
     prelude::*, px,
 };
-use lapis_model::{Origin, Playability};
+use lapis_model::{LocalPart, Origin, Playability};
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, IconButton, IconName, Message,
@@ -23,7 +23,7 @@ use crate::artwork;
 use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
 use crate::outside::open_folder;
 use crate::playback::Turned;
-use crate::route::{LocalPart, Route};
+use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, SongList};
 
@@ -89,8 +89,7 @@ impl PartPage {
         if let Some(list) = &self.list {
             return list.update(cx, |list, cx| list.renew(entries, sliding, cx));
         }
-        let title = self.title();
-        let mut spec = spec(groups::source(title.to_string()));
+        let mut spec = spec(groups::part_source(self.part, &self.title()));
         if matches!(self.part, LocalPart::Album(_)) {
             spec.dense = true;
             spec.columns = Rc::new(|width, _| {
@@ -140,7 +139,7 @@ impl PartPage {
     }
 
     fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(&groups::source(self.title().to_string()), cx) == Some(true)
+        groups::playing(Origin::LocalPart(self.part), cx) == Some(true)
     }
 
     fn play_all(&self, cx: &mut Context<Self>) {

@@ -87,7 +87,11 @@ macro_rules! sections {
                 match self {
                     $(Self::$variant => {
                         let content = cx.new(|cx| $module::Content::new(window, cx));
-                        let watching = cx.observe(&content, |_, _, cx| cx.notify());
+                        let watching = cx.observe(&content, |this, _, cx| {
+                            if this.is_open {
+                                cx.notify();
+                            }
+                        });
                         Held { content: Box::new(content), _watching: watching }
                     })*
                 }
@@ -1214,8 +1218,8 @@ impl Render for SettingsLayer {
             self.focused = focused;
             self.tabbed.set(window.last_input_was_keyboard());
         }
-        let this = cx.weak_entity();
-        let (closing, escaping) = (this.clone(), this);
+        let this = cx.entity();
+        let (closing, escaping) = (cx.weak_entity(), cx.weak_entity());
         let overlay = Overlay::new("settings", self.is_open, "设置")
             .size(960., 680.)
             .on_close(move |_, cx| {
@@ -1224,30 +1228,27 @@ impl Render for SettingsLayer {
             .on_escape(move |window, cx| {
                 let escaped = escaping.update(cx, |this, cx| this.escape(window, cx));
                 escaped.unwrap_or(false)
+            })
+            .content(move |window, cx| {
+                this.update(cx, |this, cx| {
+                    let (body, is_changed) = this.body(window, cx);
+                    div()
+                        .id("settings-content")
+                        .size_full()
+                        .flex()
+                        .child(this.side(window, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .child(this.head(is_changed, cx))
+                                .child(body),
+                        )
+                })
             });
-        // Until it was opened for the first time there is nothing to close.
-        let overlay = if self.contents.is_empty() {
-            overlay
-        } else {
-            let (body, is_changed) = self.body(window, cx);
-            overlay.child(
-                div()
-                    .id("settings-content")
-                    .size_full()
-                    .flex()
-                    .child(self.side(window, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .flex()
-                            .flex_col()
-                            .child(self.head(is_changed, cx))
-                            .child(body),
-                    ),
-            )
-        };
         let over = match self.content(self.section) {
             Some(content) => content.over(window, cx),
             None => None,

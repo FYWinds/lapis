@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     Api,
-    client::Client,
+    client::{Client, Epoch},
     crypto,
     params::{Params, escape},
     records::json::{List, loose},
@@ -275,10 +275,8 @@ impl Client {
         upload: Upload,
         steps: UnboundedSender<UploadStep>,
     ) -> Result<CloudFile> {
-        let (user, epoch) = {
-            let state = self.state();
-            (state.signed_in()?.user.id, state.epoch)
-        };
+        let (account, epoch) = self.signed_in()?;
+        let user = account.user.id;
         let Upload {
             path,
             tags,
@@ -428,7 +426,7 @@ impl Client {
     /// attempt got to.
     async fn store(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         content: &Content,
         name: &str,
         whose: Whose,
@@ -547,7 +545,7 @@ impl Client {
         }
     }
 
-    async fn slot(self: &Arc<Self>, epoch: u64, name: &str, digest: &str) -> Result<SlotRecord> {
+    async fn slot(self: &Arc<Self>, epoch: Epoch, name: &str, digest: &str) -> Result<SlotRecord> {
         let mut form = String::new();
         for (field, value) in [
             ("bizKey", "9af6516d"),
@@ -608,7 +606,7 @@ impl Client {
     /// service's name for them. A song is worth uploading without them.
     async fn store_beside(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         path: Option<PathBuf>,
         kind: &str,
     ) -> Option<String> {
@@ -622,7 +620,12 @@ impl Client {
         }
     }
 
-    async fn store_small(self: &Arc<Self>, epoch: u64, path: &Path, kind: &str) -> Result<String> {
+    async fn store_small(
+        self: &Arc<Self>,
+        epoch: Epoch,
+        path: &Path,
+        kind: &str,
+    ) -> Result<String> {
         let ending = match words(path.extension()).to_lowercase().as_str() {
             "jpg" => "jpeg".to_owned(),
             ending => ending.to_owned(),
@@ -664,7 +667,7 @@ impl Client {
     /// wait before asking about it; `None` when it is ready.
     async fn enter(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         entry: Fields,
     ) -> Result<(SongId, Option<Duration>)> {
         let mut answer = self
@@ -744,7 +747,7 @@ impl Client {
         }
     }
 
-    async fn publish(self: &Arc<Self>, epoch: u64, song: SongId) -> Result<FileRecord> {
+    async fn publish(self: &Arc<Self>, epoch: Epoch, song: SongId) -> Result<FileRecord> {
         let request = Request::new(
             "/api/cloud/pub/v2",
             Params::default().with("songid", song.to_string()),
@@ -764,7 +767,7 @@ impl Client {
     /// another form than the usual host does, and answer without encryption.
     async fn ask_uploads(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         host: &str,
         path: &'static str,
         mut params: Fields,
@@ -790,7 +793,7 @@ impl Client {
     /// `form` takes the place of `/api/` in the address.
     async fn send_uploads(
         self: &Arc<Self>,
-        epoch: u64,
+        epoch: Epoch,
         host: &str,
         path: &'static str,
         form: Option<&str>,

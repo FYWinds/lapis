@@ -19,6 +19,7 @@ use lapis_ui::{
 
 use super::{Today, Turning};
 use crate::asked::Asked;
+use crate::pages::files;
 use crate::pages::home::data::HomeData;
 use crate::pages::home::item::{self, Play};
 use crate::route::Route;
@@ -216,7 +217,7 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
             why: "这些歌都在这台电脑上".into(),
             from: "下载好的歌".into(),
             route: Route::Downloads,
-            play: Play::Group(Group::new(songs.clone(), item::downloads_source())),
+            play: Play::Group(Group::new(songs.clone(), files::downloads_source())),
             songs,
             waits: false,
             facts: facts.into(),

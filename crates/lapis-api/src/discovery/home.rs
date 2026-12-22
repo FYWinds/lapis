@@ -421,7 +421,7 @@ impl Client {
     }
 
     async fn today(self: &Arc<Self>) -> Result<Option<HomeSection>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(
             "/api/pc/daily/rcmd/block",
             Params::default().with("clientTime", local_time()),
