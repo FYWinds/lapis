@@ -54,6 +54,20 @@ use crate::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Settings");
 
+const WIDTH: f32 = 960.;
+const HEIGHT: f32 = 680.;
+/// The part with the sections.
+const SIDE: f32 = 208.;
+/// Beside the cards.
+const AROUND: f32 = 28.;
+
+/// How wide the cards are. In a small window the dialog is less wide.
+fn room(window: &Window) -> f32 {
+    let dialog = (window.viewport_size().width.as_f32() - 96.).min(WIDTH);
+    let border = 1.;
+    dialog - 2. * border - SIDE - 2. * AROUND
+}
+
 /// How long what was looked for stays lit.
 const LIT: Duration = Duration::from_millis(2_600);
 
@@ -486,7 +500,7 @@ impl SettingsLayer {
         let theme = cx.theme();
         div()
             .flex_none()
-            .w(px(208.))
+            .w(px(SIDE))
             .h_full()
             .pt(px(14.))
             .flex()
@@ -661,8 +675,7 @@ impl SettingsLayer {
         });
         let list = div()
             .pt(px(2.))
-            .pl(px(28.))
-            .pr(px(28.))
+            .px(px(AROUND))
             .pb(px(32.))
             .flex()
             .flex_col()
@@ -703,7 +716,7 @@ impl Render for SettingsLayer {
         let this = cx.entity();
         let (closing, escaping) = (cx.weak_entity(), cx.weak_entity());
         let overlay = Overlay::new("settings", self.is_open, "设置")
-            .size(960., 680.)
+            .size(WIDTH, HEIGHT)
             .on_close(move |_, cx| {
                 let _ = closing.update(cx, |this, cx| this.close(cx));
             })
