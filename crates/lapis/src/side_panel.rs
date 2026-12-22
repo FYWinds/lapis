@@ -90,7 +90,7 @@ pub fn show_comments(cx: &mut App) {
         let _ = panel.clone().update(cx, |panel, cx| {
             if panel.playback.read(cx).track().is_some() {
                 if panel.open {
-                    panel.go_to(Tab::Comments);
+                    panel.go_to(Tab::Comments, cx);
                 }
                 (panel.tab, panel.open) = (Tab::Comments, true);
                 cx.notify();

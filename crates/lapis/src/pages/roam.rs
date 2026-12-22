@@ -354,6 +354,7 @@ impl RoamPage {
         let menu = move |_: &mut Window, cx: &mut App| {
             let track = Track::Song(known.id);
             let pick = Pick {
+                podcast: None,
                 track,
                 song: known.clone(),
             };

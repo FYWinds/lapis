@@ -1,6 +1,6 @@
-mod chart;
 mod album;
 mod artist;
+mod chart;
 mod charts;
 mod common;
 mod daily;
@@ -11,8 +11,8 @@ mod home;
 mod liked;
 mod pieces;
 mod playlist;
-mod roam;
 mod podcasts;
+mod roam;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
