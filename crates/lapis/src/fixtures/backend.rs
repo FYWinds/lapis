@@ -19,8 +19,8 @@ use lapis_model::{
     Playback, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary, Podcast,
     PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, Quality, RankedSong,
     RankingSpan, Reactions, Result, Roamed, Search, SearchOverview, SearchQuery, SessionEnd,
-    Social, Song, SongId, SongTagGroup, Suggestions, TagGroup, Thread, Track, TrackEntry, Upload,
-    Uploading, UserId, UserProfile,
+    Social, Song, SongId, SongTagGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry,
+    Upload, Uploading, UserId, UserProfile,
 };
 
 use super::{
@@ -557,13 +557,22 @@ impl Catalog for FakeBackend {
 
     fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>> {
         let scene = self.scene();
+        let is_member = self.state().membership != Some(Membership::None);
         after(250, move || match scene {
             Scene::SongsFail | Scene::Offline => Err(failed(ErrorKind::Offline)),
             // Large questions come from lists that want all of their songs.
             Scene::HalfSongs if ids.len() > 300 && ids[0].0.is_multiple_of(3) => {
                 Err(failed(ErrorKind::Server))
             }
-            _ => Ok(ids.into_iter().filter_map(catalogue::song).collect()),
+            _ => {
+                let mut songs: Vec<_> = ids.into_iter().filter_map(catalogue::song).collect();
+                for song in &mut songs {
+                    if !is_member && song.access.tag == Some(Tag::Vip) {
+                        song.access.tag = Some(Tag::Trial);
+                    }
+                }
+                Ok(songs)
+            }
         })
     }
 
@@ -899,7 +908,7 @@ impl Podcasts for FakeBackend {
     }
 
     fn set_episode_liked(&self, _: EpisodeId, _: bool) -> Answer<()> {
-        nothing_yet()
+        self.change()
     }
 
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {

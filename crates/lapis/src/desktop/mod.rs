@@ -1,11 +1,13 @@
 //! What there is of lapis outside of its window: the icon in the notification
-//! area and its menu, the buttons and the progress on the taskbar, and the
-//! media controls of the system.
+//! area and its menu, the buttons and the progress on the taskbar, the media
+//! controls of the system, and its notifications.
 
 mod icon;
 mod media;
+mod notices;
 mod system;
 mod taskbar;
+mod toast;
 mod tray_menu;
 mod window;
 
@@ -20,12 +22,14 @@ use lapis_ui::IconName;
 use self::{
     icon::Icon,
     media::{MediaControls, MediaEvent, Playing},
+    notices::Notices,
     system::{SystemEvent, SystemWindow},
     taskbar::{Button, Taskbar},
+    toast::Press,
     window::{Handle, later},
 };
 use crate::{
-    account, artwork,
+    artwork,
     now::{self, Now},
     now_bar,
     services::services,
@@ -38,6 +42,7 @@ enum Event {
     Media(MediaEvent),
     /// One of the buttons on the taskbar, by its place.
     Button(usize),
+    Toast(Press),
 }
 
 struct Desktop {
@@ -46,6 +51,7 @@ struct Desktop {
     /// The taskbar and the media controls are extras: lapis runs without.
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
+    _icons: Option<[Icon; 2]>,
     /// From when the engine runs.
     running: Option<Running>,
 }
@@ -57,6 +63,7 @@ struct Running {
     media: Option<MediaControls>,
     shown: Shown,
     menu: Option<AnyWindowHandle>,
+    notices: Notices,
     /// The cover for the media controls is on its way.
     cover: Task<()>,
     _ticking: Task<()>,
@@ -80,6 +87,7 @@ struct Shown {
 
 #[derive(Clone, PartialEq)]
 struct Track {
+    track: lapis_model::Track,
     title: SharedString,
     by: SharedString,
     album: SharedString,
@@ -104,6 +112,11 @@ const PICTURE: i32 = 32;
 const TOLD_EVERY: u32 = 5;
 const TICK: Duration = Duration::from_secs(1);
 
+/// Call before there is any window.
+pub fn identify(cx: &App) {
+    cx.set_app_identity(notices::APP_ID, "lapis");
+}
+
 /// Call where gpui builds the main window: it is not on the taskbar yet.
 pub fn attach(window: &mut Window, cx: &mut App) {
     let Some(handle) = Handle::of(window) else {
@@ -111,12 +124,22 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     };
     let events = async_channel::unbounded();
     let buttons = buttons(&Shown::default(), cx);
+    let icons = [16., 32.].map(|side| (side * window.scale_factor()) as i32);
+    let icons = icons.map(|side| Icon::new(side, &mark(side, cx)));
+    let icons = match icons {
+        [Ok(small), Ok(large)] => Some([small, large]),
+        _ => None,
+    };
+    if let Some([small, large]) = &icons {
+        handle.set_icon(small, large);
+    }
     let taskbar = Taskbar::new(handle.hwnd(), buttons, events.0.clone());
     cx.set_global(Desktop {
         main: window.window_handle(),
         handle,
         taskbar: taskbar.map_err(unavailable("the taskbar")).ok(),
         events,
+        _icons: icons,
         running: None,
     });
     window.on_window_should_close(cx, |window, cx| {
@@ -180,20 +203,23 @@ pub fn start(cx: &mut App) {
             ..Shown::default()
         },
         menu: None,
+        notices: Notices::default(),
         cover: Task::ready(()),
         _ticking: ticking,
     });
 
-    let (playback, library, settings) = {
+    let (playback, library, thumbs, settings) = {
         let services = services(cx);
         (
             services.playback.clone(),
             services.library.clone(),
+            services.thumbs.clone(),
             services.settings.clone(),
         )
     };
     cx.observe(&playback, |_, cx| refresh(cx)).detach();
     cx.observe(&library, |_, cx| refresh(cx)).detach();
+    cx.observe(&thumbs, |_, cx| refresh(cx)).detach();
     cx.observe(&settings, |_, cx| refresh(cx)).detach();
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
@@ -201,6 +227,7 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+    notices::watch_downloads(cx);
     refresh(cx);
 }
 
@@ -256,6 +283,11 @@ fn handle(event: Event, cx: &mut App) {
             tell_position(true, cx);
         }
         Event::Button(at) => press(at, cx),
+        Event::Toast(Press::Song) => show_main(cx),
+        Event::Toast(Press::Downloads) => notices::open_downloads(cx),
+        Event::Toast(Press::Like) => notices::like(cx),
+        Event::Toast(Press::Back) => press(1, cx),
+        Event::Toast(Press::On) => press(3, cx),
     }
 }
 
@@ -312,13 +344,11 @@ fn look(cx: &App) -> Shown {
     let settings = services.settings.read(cx);
     let queue = &playback.snapshot().queue;
     let now = Now::get(cx);
-    let library = services.library.read(cx);
-    let liked = (now.as_ref().and_then(|now| now.song))
-        .filter(|_| account::locked(account::Act::Like, cx).is_none())
-        .map(|song| library.is_liked(song));
+    let liked = now.as_ref().and_then(|now| now.is_liked(cx));
     Shown {
         is_episode: now.as_ref().is_some_and(Now::is_episode),
         now: now.map(|now| Track {
+            track: now.track,
             title: now.title.clone(),
             by: now.by_text(),
             album: now.origin(),
@@ -359,6 +389,10 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
     let title = now.now.as_ref().map(Track::line);
     let turned = before.now != now.now;
     if turned {
+        if let Some(lapis_model::Track::Episode(episode)) = now.now.as_ref().map(|now| now.track) {
+            let thumbs = services(cx).thumbs.clone();
+            thumbs.update(cx, |thumbs, cx| thumbs.want(episode, cx));
+        }
         let title = title.clone().unwrap_or_else(|| "lapis".to_owned());
         let icon = tray_icon(cx);
         let main = cx.global::<Desktop>().main;
@@ -380,6 +414,7 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
         log::warn!("the media controls are out of date: {error}");
     }
     tell_position(true, cx);
+    notices::follow(now, cx);
 }
 
 fn tell_media(
@@ -478,11 +513,13 @@ fn tell_position(also_media: bool, cx: &App) {
 fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
     let is_there = now.now.is_some();
     let like = match now.liked {
+        Some(true) if now.is_episode => (IconName::ThumbsUp, "取消点赞"),
+        _ if now.is_episode => (IconName::ThumbsUp, "点赞"),
         Some(true) => (IconName::HeartFilled, "取消喜欢"),
         _ => (IconName::Heart, "喜欢"),
     };
     let back = if now.is_episode {
-        (IconName::SkipBackFilled, "退 15 秒")
+        (IconName::Rewind, "退 15 秒")
     } else if now.is_roaming {
         (IconName::ThumbsDown, "不喜欢")
     } else {
@@ -494,7 +531,7 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
         (IconName::PlayFilled, "播放")
     };
     let on = if now.is_episode {
-        (IconName::SkipForwardFilled, "进 15 秒")
+        (IconName::FastForward, "进 15 秒")
     } else {
         (IconName::SkipForwardFilled, "下一首")
     };
@@ -543,17 +580,21 @@ fn coverage(icon: IconName, side: i32, cx: &App) -> Option<Vec<u8>> {
     Some(pixels.iter().map(|pixel| pixel[3]).collect())
 }
 
-/// White on the colour of lapis, with round corners.
 fn tray_icon(cx: &App) -> windows::core::Result<Icon> {
+    Icon::new(PICTURE, &mark(PICTURE, cx))
+}
+
+/// White on the colour of lapis, with round corners. In BGRA.
+fn mark(side: i32, cx: &App) -> Vec<[u8; 4]> {
     const CORNER: f32 = 0.27;
     const ACCENT: [u8; 3] = [0xf0, 0x55, 0x6a];
-    let mark = 20;
-    let edge = (PICTURE - mark) / 2;
+    let mark = side * 5 / 8;
+    let edge = (side - mark) / 2;
     let waves = coverage(IconName::AudioLines, mark, cx).unwrap_or_default();
-    let corner = CORNER * PICTURE as f32;
-    let picture: Vec<_> = (0..PICTURE * PICTURE)
+    let corner = CORNER * side as f32;
+    (0..side * side)
         .map(|at| {
-            let (x, y) = (at % PICTURE, at / PICTURE);
+            let (x, y) = (at % side, at / side);
             let inside = (edge..edge + mark).contains(&x) && (edge..edge + mark).contains(&y);
             let wave = (inside.then(|| (y - edge) * mark + x - edge))
                 .and_then(|at| waves.get(at as usize))
@@ -561,13 +602,12 @@ fn tray_icon(cx: &App) -> windows::core::Result<Icon> {
             // How far into the nearest corner's circle the pixel is.
             let deep = |at: i32| {
                 let at = at as f32 + 0.5;
-                (corner - at.min(PICTURE as f32 - at)).max(0.)
+                (corner - at.min(side as f32 - at)).max(0.)
             };
             let solid = (corner - deep(x).hypot(deep(y)) + 0.5).clamp(0., 1.);
             let [red, green, blue] =
                 ACCENT.map(|part| (f32::from(part) + (255. - f32::from(part)) * wave) as u8);
             [blue, green, red, (solid * 255.) as u8]
         })
-        .collect();
-    Icon::new(PICTURE, &picture)
+        .collect()
 }

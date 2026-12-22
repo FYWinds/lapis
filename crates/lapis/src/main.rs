@@ -33,6 +33,7 @@ mod song_actions;
 mod song_list;
 mod songs;
 mod tag_picker;
+mod thumbs;
 mod top_bar;
 mod track_menu;
 mod words;
@@ -106,6 +107,7 @@ fn start(ground: Arc<Ground>, source: Source, rings: Receiver<()>, cx: &mut App)
     #[cfg(feature = "devtools")]
     offer_choices(&source, cx);
 
+    desktop::identify(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();

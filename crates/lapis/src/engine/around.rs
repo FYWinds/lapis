@@ -1,7 +1,7 @@
 //! What only the pages for the settings and the first start ask for: the folders
 //! on this machine, how to reach the network, and who signs requests.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use lapis_api::{Api, Proxy, SignerConfig, SigningStatus};
 use lapis_disk::Watch;
@@ -51,11 +51,6 @@ impl Engine {
     /// The records of everybody who was signed in here.
     pub fn store(&self) -> &Store {
         &self.store
-    }
-
-    /// Where everything is kept.
-    pub fn dir(&self) -> &Path {
-        self.ground.dir()
     }
 
     /// Where downloads go.

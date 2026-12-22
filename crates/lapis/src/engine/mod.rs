@@ -388,6 +388,11 @@ impl Engine {
         &self.player
     }
 
+    /// Where everything is kept.
+    pub fn dir(&self) -> &Path {
+        &self.ground.dir
+    }
+
     pub fn preferences(&self) -> &Preferences {
         &self.ground.preferences
     }

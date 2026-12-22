@@ -280,6 +280,8 @@ pub struct SettingsLayer {
     /// Made when the settings are opened for the first time.
     contents: Vec<Held>,
     find: Entity<InputState>,
+    /// What the hits are for.
+    query: SharedString,
     hits: Vec<Hit>,
     active: usize,
     scroll: ScrollHandle,
@@ -301,6 +303,7 @@ impl SettingsLayer {
             is_open: false,
             section: Section::Look,
             contents: Vec::new(),
+            query: SharedString::default(),
             hits: Vec::new(),
             active: 0,
             scroll: ScrollHandle::new(),
@@ -402,13 +405,18 @@ impl SettingsLayer {
         cx.notify();
     }
 
-    fn query(&self, cx: &App) -> SharedString {
+    fn typed(&self, cx: &App) -> SharedString {
         self.find.read(cx).value()
     }
 
     fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.query(cx);
+        let query = self.typed(cx);
+        // The field tells of its cursor as well.
+        if query == self.query {
+            return;
+        }
         self.hits = self.found(&query, window, cx);
+        self.query = query;
         self.active = 0;
         self.hits_scroll.set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
@@ -481,7 +489,7 @@ impl SettingsLayer {
 
     /// Esc first empties the search. Returns whether it had to.
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.query(cx).is_empty() {
+        if self.typed(cx).is_empty() {
             return false;
         }
         self.find.update(cx, |find, cx| {
@@ -526,7 +534,7 @@ impl SettingsLayer {
     }
 
     fn side(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let is_searching = !self.query(cx).trim().is_empty();
+        let is_searching = !self.typed(cx).trim().is_empty();
         let list: Vec<AnyElement> = if !is_searching {
             Section::ALL
                 .iter()
@@ -541,11 +549,11 @@ impl SettingsLayer {
                     .text_center()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child(format!("没有找到「{}」", self.query(cx).trim()))
+                    .child(format!("没有找到「{}」", self.typed(cx).trim()))
                     .into_any_element(),
             ]
         } else {
-            let query = self.query(cx);
+            let query = self.typed(cx);
             self.hits
                 .iter()
                 .enumerate()

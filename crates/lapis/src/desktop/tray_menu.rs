@@ -101,7 +101,7 @@ pub fn open(cx: &mut App) {
     };
     let menu = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);
-        let menu = cx.new(|cx| TrayMenu::new(takes_focus, window, cx));
+        let menu = cx.new(|cx| TrayMenu::new(window, cx));
         cx.new(|cx| Root::new(menu, window, cx))
     });
     cx.spawn(async move |cx| {
@@ -149,12 +149,13 @@ struct TrayMenu {
 }
 
 impl TrayMenu {
-    fn new(takes_focus: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (playback, library, settings, artwork) = {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (playback, library, thumbs, settings, artwork) = {
             let services = services(cx);
             (
                 services.playback.clone(),
                 services.library.clone(),
+                services.thumbs.clone(),
                 services.settings.clone(),
                 services.artwork.clone(),
             )
@@ -164,6 +165,7 @@ impl TrayMenu {
         let mut watching = vec![
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             cx.observe_in(&settings, window, |this, settings, window, cx| {
                 let level = f32::from(settings.read(cx).remembered.volume);
@@ -189,13 +191,11 @@ impl TrayMenu {
                 }
             }),
         ];
-        if takes_focus {
-            watching.push(cx.observe_window_activation(window, |_, window, cx| {
-                if !window.is_window_active() {
-                    close(window, cx);
-                }
-            }));
-        }
+        watching.push(cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                close(window, cx);
+            }
+        }));
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         Self {
@@ -313,7 +313,13 @@ impl TrayMenu {
                             ),
                     ),
             )
-            .children(now.and_then(|now| now.like_button("tray-like", cx)))
+            .children(now.map(|now| {
+                let heart = now.like_button("tray-like", cx);
+                let thumb = now.thumb_button("tray-thumb", cx);
+                div()
+                    .children(heart)
+                    .children(thumb.map(|it| it.size(px(26.))))
+            }))
     }
 
     fn transport(&self, cx: &App) -> impl IntoElement + use<> {
@@ -565,7 +571,10 @@ impl Render for TrayMenu {
             .flex()
             .flex_col()
             // What is behind the window shows through, blurred by the system.
-            .bg(theme.window.opacity(0.86))
+            // What is behind shows more through a light one.
+            .bg(theme
+                .window
+                .opacity(if theme.is_dark() { 0.86 } else { 0.94 }))
             .font(theme.font())
             .text_size(theme.text_body)
             .text_color(theme.text)

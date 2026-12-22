@@ -3,9 +3,9 @@
 //! width, so they fit any card.
 
 use gpui::{
-    AnyElement, App, Div, Effect, Hsla, IntoElement, LinearMask, ObjectFit, Window,
-    black, div, img, linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px,
-    relative, rgb, white, with_effect,
+    AnyElement, App, Div, Effect, Hsla, IntoElement, LinearMask, ObjectFit, Window, black, div,
+    img, linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, relative, rgb,
+    white, with_effect,
 };
 use lapis_model::Artwork;
 use lapis_store::settings::{Home, PageStyle};

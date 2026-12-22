@@ -28,6 +28,7 @@ use crate::{
     playback::Playback,
     settings,
     songs::Songs,
+    thumbs::Thumbs,
 };
 
 pub struct Services {
@@ -40,6 +41,8 @@ pub struct Services {
     pub library: Entity<Library>,
     /// The songs known so far.
     pub songs: Entity<Songs>,
+    /// The episodes the account likes.
+    pub thumbs: Entity<Thumbs>,
     pub artwork: Entity<ArtworkCache>,
     /// What plays.
     pub playback: Entity<Playback>,
@@ -88,6 +91,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         settings,
         library: cx.new(|_| Library::new(engine.account())),
         songs: cx.new(|_| Songs::new()),
+        thumbs: cx.new(|_| Thumbs::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         network: cx.new(|_| Network::new()),
@@ -205,9 +209,10 @@ pub fn reload(cx: &mut App) {
     let services = services(cx);
     let account = services.engine.account();
     let (library, songs) = (services.library.clone(), services.songs.clone());
-    let arrangement = services.arrangement.clone();
+    let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
+    thumbs.update(cx, Thumbs::clear);
     library.update(cx, |library, cx| {
         library.set_account(account, cx);
         library.reload(cx);
