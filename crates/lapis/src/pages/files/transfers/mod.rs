@@ -24,6 +24,7 @@ use lapis_ui::{
 use super::{more_line, tile};
 use crate::data::artwork;
 use crate::services::services;
+use crate::text::{common, files_transfers as text};
 
 pub use self::downloads::{DownloadCarrier, choose_folder};
 pub use self::uploads::{UploadCarrier, uploads};
@@ -115,10 +116,28 @@ pub struct Stuck {
     pub fix: Option<Fix>,
 }
 
+/// What is said about all of them. That names what they are and which way they
+/// go, so each carrier has its own. The numbers are as they are shown.
+pub struct Words {
+    running: fn(usize) -> String,
+    not_done: fn(String) -> String,
+    paused: fn() -> &'static str,
+    waiting: fn(String) -> String,
+    more_waiting: fn(String) -> String,
+    failed: fn(String) -> String,
+    show_rest: fn(String) -> String,
+    first: fn() -> &'static str,
+    dropped: fn(usize) -> String,
+    cancel_all: fn() -> &'static str,
+    /// With the title of the only one.
+    cancelled: fn(SharedString) -> String,
+    all_cancelled: fn(String) -> String,
+}
+
 /// What moves the things: the downloads, or the uploads.
 pub trait Carrier: 'static {
-    /// What it does, what the things are counted in, and the icon for going on.
-    fn words(&self, cx: &App) -> (&'static str, &'static str, IconName);
+    /// What is said about it, and the icon for going on.
+    fn words(&self, cx: &App) -> (&'static Words, IconName);
     fn lines(&self, cx: &App) -> Vec<Line>;
     fn stuck(&self, cx: &App) -> Option<Stuck>;
     fn progress(&self, cx: &App) -> HashMap<u64, Progress>;
@@ -254,7 +273,9 @@ impl Transfers {
         let said = Toast::new(said).icon(IconName::X);
         toast(
             cx,
-            said.action("撤销", move |_, cx| carrier.restore(ids.clone(), cx)),
+            said.action(common::undo(), move |_, cx| {
+                carrier.restore(ids.clone(), cx);
+            }),
         );
     }
 
@@ -275,9 +296,9 @@ impl Transfers {
     }
 
     fn menu(this: &Entity<Self>, cx: &App) -> Menu {
-        let (verb, ..) = this.read(cx).carrier.words(cx);
+        let (words, _) = this.read(cx).carrier.words(cx);
         let has_failed = !this.read(cx).failed().is_empty();
-        let item = |label: SharedString, icon, act: fn(&mut Self, &mut Context<Self>)| {
+        let item = |label: &'static str, icon, act: fn(&mut Self, &mut Context<Self>)| {
             let this = this.clone();
             MenuItem::new(label)
                 .icon(icon)
@@ -285,31 +306,27 @@ impl Transfers {
         };
         Menu::new()
             .item(
-                item("重试失败的".into(), IconName::RotateCw, |this, cx| {
+                item(text::retry_failed(), IconName::RotateCw, |this, cx| {
                     this.carrier.clone().retry_failed(cx);
                 })
                 .disabled(!has_failed),
             )
             .item(
-                item("去掉失败的".into(), IconName::X, |this, cx| {
-                    let (failed, (_, unit, _)) = (this.failed(), this.carrier.words(cx));
-                    let said = format!("已去掉 {} {unit}", failed.len());
+                item(text::drop_failed(), IconName::X, |this, cx| {
+                    let (failed, (words, _)) = (this.failed(), this.carrier.words(cx));
+                    let said = (words.dropped)(failed.len());
                     this.cancel(failed, said, cx);
                 })
                 .disabled(!has_failed),
             )
             .separator()
             .item(
-                item(
-                    format!("取消全部{verb}").into(),
-                    IconName::CircleX,
-                    |this, cx| {
-                        let all: Vec<u64> = this.lines().map(|line| line.id).collect();
-                        let (_, unit, _) = this.carrier.words(cx);
-                        let said = format!("已取消 {} {unit}", thousands(all.len()));
-                        this.cancel(all, said, cx);
-                    },
-                )
+                item((words.cancel_all)(), IconName::CircleX, |this, cx| {
+                    let all: Vec<u64> = this.lines().map(|line| line.id).collect();
+                    let (words, _) = this.carrier.words(cx);
+                    let said = (words.all_cancelled)(thousands(all.len()));
+                    this.cancel(all, said, cx);
+                })
                 .danger(),
             )
     }
@@ -317,7 +334,7 @@ impl Transfers {
     // Drawing.
 
     fn head(&self, stuck: Option<&Stuck>, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (verb, unit, go) = self.carrier.words(cx);
+        let (words, go) = self.carrier.words(cx);
         let (mut running, mut waiting, mut paused, mut failed) = (0, 0, 0, 0);
         let (mut speed, mut left) = (0, 0);
         for line in self.lines() {
@@ -339,20 +356,20 @@ impl Transfers {
         let is_idle = running == 0 && waiting + paused > 0;
         let title: SharedString = match stuck {
             Some(stuck) => stuck.title.clone(),
-            None if running > 0 => format!("正在{verb} {running} {unit}").into(),
-            None if paused > 0 => format!("{verb}已暂停").into(),
-            None if waiting > 0 => format!("{} {unit}在等", thousands(waiting)).into(),
-            None => format!("{} {unit}没有{verb}成功", thousands(failed)).into(),
+            None if running > 0 => (words.running)(running).into(),
+            None if paused > 0 => (words.paused)().into(),
+            None if waiting > 0 => (words.waiting)(thousands(waiting)).into(),
+            None => (words.not_done)(thousands(failed)).into(),
         };
         let theme = cx.theme();
         let danger = theme.danger;
         let mut facts: Vec<(String, bool)> = Vec::new();
         if stuck.is_none() {
             if waiting > 0 && (running > 0 || paused > 0) {
-                facts.push((format!("还有 {} {unit}在等", thousands(waiting)), false));
+                facts.push(((words.more_waiting)(thousands(waiting)), false));
             }
             if failed > 0 && (running > 0 || is_idle) {
-                facts.push((format!("{} {unit}失败", thousands(failed)), true));
+                facts.push(((words.failed)(thousands(failed)), true));
             }
             if running > 0 && speed > 0 {
                 facts.push((format!("{}/s", size(speed)), false));
@@ -389,28 +406,28 @@ impl Transfers {
                     .on_click(move |_, _, cx| (fix.run)(cx))
             }),
             None if running > 0 => Some(
-                Button::new("pause-all", "全部暂停")
+                Button::new("pause-all", text::pause_all())
                     .icon(IconName::Pause)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.carrier.pause(None, cx))),
             ),
             None if is_idle => Some(
-                Button::new("resume-all", "全部继续")
+                Button::new("resume-all", text::resume_all())
                     .icon(go)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.carrier.resume(None, cx))),
             ),
             None => Some(
-                Button::new("retry-all", "全部重试")
+                Button::new("retry-all", text::retry_all())
                     .icon(IconName::RotateCw)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.carrier.retry_failed(cx))),
             ),
         };
         let (icon, tip) = if Self::is_folded(cx) {
-            (IconName::ChevronDown, "展开")
+            (IconName::ChevronDown, text::unfold())
         } else {
-            (IconName::ChevronUp, "收起")
+            (IconName::ChevronUp, common::collapse())
         };
         let this = cx.entity();
         div()
@@ -442,7 +459,7 @@ impl Transfers {
                         "more",
                         IconButton::new("more-button", IconName::Ellipsis)
                             .size(px(28.))
-                            .tooltip("更多"),
+                            .tooltip(common::more()),
                         move |_, cx| Self::menu(&this, cx),
                     ))
                     .child(
@@ -461,31 +478,28 @@ impl Transfers {
             0 => size(done),
             all => format!("{} / {}", size(done), size(all)),
         };
+        let stopped = || text::stopped_at((self.part_of(line) * 100.) as u32).into();
         match &line.state {
             LineState::Failed { why, .. } => why.clone(),
-            LineState::Processing => "传完了，服务器正在处理".into(),
-            LineState::Paused if done == 0 => "已暂停".into(),
-            LineState::Paused => format!("已暂停 · {}", of(done)).into(),
-            LineState::Waiting if done > 0 => {
-                format!("停在 {}%", (self.part_of(line) * 100.) as u32).into()
-            }
-            LineState::Waiting if size_of == 0 => "在等".into(),
+            LineState::Processing => text::processing().into(),
+            LineState::Paused if done == 0 => text::paused().into(),
+            LineState::Paused => format!("{} · {}", text::paused(), of(done)).into(),
+            LineState::Waiting if done > 0 => stopped(),
+            LineState::Waiting if size_of == 0 => text::waiting().into(),
             LineState::Waiting => {
                 let is_known = self.progress.get(&line.id).is_some_and(|it| it.size > 0);
-                let about = if is_known || line.picture.is_none() {
-                    ""
+                let size = if is_known || line.picture.is_none() {
+                    size(size_of)
                 } else {
-                    "约 "
+                    text::about(size(size_of))
                 };
-                format!("在等 · {about}{}", size(size_of)).into()
+                format!("{} · {size}", text::waiting()).into()
             }
-            LineState::Running if is_stuck => {
-                format!("停在 {}%", (self.part_of(line) * 100.) as u32).into()
-            }
+            LineState::Running if is_stuck => stopped(),
             LineState::Running => {
                 let speed = self.progress.get(&line.id).map_or(0, |it| it.speed);
                 match speed {
-                    0 if done == 0 => "正在连接".into(),
+                    0 if done == 0 => text::connecting().into(),
                     0 => of(done).into(),
                     speed => format!("{} · {}/s", of(done), size(speed)).into(),
                 }
@@ -501,7 +515,7 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let (verb, _, go) = self.carrier.words(cx);
+        let (wording, go) = self.carrier.words(cx);
         let id = line.id;
         let picture = match &line.picture {
             Some((artwork, seed)) => {
@@ -511,7 +525,7 @@ impl Transfers {
             None => tile(IconName::FileMusic, px(40.), cx).into_any_element(),
         };
         let icon_button =
-            |name: &'static str, icon, tip: SharedString, act: fn(&Self, u64, &mut App)| {
+            |name: &'static str, icon, tip: &'static str, act: fn(&Self, u64, &mut App)| {
                 IconButton::new((name, id), icon)
                     .size(px(28.))
                     .tooltip(tip)
@@ -530,7 +544,7 @@ impl Transfers {
                 }
                 if *can_retry {
                     acts.push(
-                        Button::new(("retry", id), "重试")
+                        Button::new(("retry", id), common::retry())
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.carrier.resume(Some(id), cx);
@@ -543,19 +557,19 @@ impl Transfers {
             // pause or to start.
             _ if is_stuck => {}
             LineState::Running => acts.push(
-                icon_button("pause", IconName::Pause, "暂停".into(), |this, id, cx| {
+                icon_button("pause", IconName::Pause, common::pause(), |this, id, cx| {
                     this.carrier.pause(Some(id), cx);
                 })
                 .into_any_element(),
             ),
             LineState::Paused => acts.push(
-                icon_button("resume", go, "继续".into(), |this, id, cx| {
+                icon_button("resume", go, common::resume(), |this, id, cx| {
                     this.carrier.resume(Some(id), cx);
                 })
                 .into_any_element(),
             ),
             LineState::Waiting => {
-                let tip = format!("先{verb}这个").into();
+                let tip = (wording.first)();
                 acts.push(
                     icon_button("first", IconName::ArrowUp, tip, |this, id, cx| {
                         this.carrier.first(id, cx);
@@ -567,9 +581,9 @@ impl Transfers {
         }
         let is_failed = matches!(line.state, LineState::Failed { .. });
         let tip = if is_failed {
-            "从这里去掉"
+            text::drop()
         } else {
-            "取消"
+            common::cancel()
         };
         acts.push(
             IconButton::new(("cancel", id), IconName::X)
@@ -580,11 +594,11 @@ impl Transfers {
                     let Some(title) = line.map(|line| line.title.clone()) else {
                         return;
                     };
-                    let (verb, ..) = this.carrier.words(cx);
                     let said = if is_failed {
-                        format!("已去掉《{title}》")
+                        text::dropped(title)
                     } else {
-                        format!("已取消{verb}《{title}》")
+                        let (words, _) = this.carrier.words(cx);
+                        (words.cancelled)(title)
                     };
                     this.cancel(vec![id], said, cx);
                 }))
@@ -737,11 +751,11 @@ impl Transfers {
             }
         }
         if quiet > 0 {
-            let (_, unit, _) = self.carrier.words(cx);
+            let (words, _) = self.carrier.words(cx);
             let (text, icon) = if self.is_open {
-                ("收起".to_owned(), IconName::ChevronUp)
+                (common::collapse().to_owned(), IconName::ChevronUp)
             } else {
-                let text = format!("展开其余 {} {unit}", thousands(quiet));
+                let text = (words.show_rest)(thousands(quiet));
                 (text, IconName::ChevronDown)
             };
             let toggle = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
@@ -763,9 +777,9 @@ impl Transfers {
 fn remaining(left: u64, speed: u64) -> String {
     let seconds = left / speed.max(1);
     match seconds {
-        0..5 => "马上就好".to_owned(),
-        5..60 => format!("大约 {} 秒", seconds.div_ceil(5) * 5),
-        _ => format!("大约 {}", format::length(Duration::from_secs(seconds))),
+        0..5 => text::almost_done().to_owned(),
+        5..60 => text::seconds_left(seconds.div_ceil(5) * 5),
+        _ => text::time_left(format::length(Duration::from_secs(seconds))),
     }
 }
 

@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{App, SharedString};
+use gpui::{App, SharedString, Window};
 use lapis_files::{DownloadId, Downloaded, Item};
 use lapis_model::{Quality, Track};
 use lapis_player::queue::Source;
@@ -15,11 +15,12 @@ use lapis_ui::{
 use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{name_of, shown};
-use super::{Off, bitrate, day, did, first_items, icon_item, named, sealed_note};
+use super::{Off, bitrate, day, first_items, icon_item, named, sealed_note};
 use crate::app::outside::reveal;
 use crate::playing::now::{self, quality_name};
 use crate::services::services;
 use crate::song_list::{Drawn, Kind, Start};
+use crate::text::{common, files_rows as text};
 use crate::things::episodes;
 use crate::things::song_actions::Pick;
 use crate::words;
@@ -52,12 +53,15 @@ fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App)
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
-            Ok(jobs) if jobs.is_empty() => toast(cx, Toast::new("已经在下载了")),
+            Ok(jobs) if jobs.is_empty() => toast(cx, Toast::new(text::loading_already())),
             Ok(jobs) => {
-                let said = did("重新下载", name.as_deref(), jobs.len(), "首");
+                let said = match name {
+                    Some(title) if jobs.len() == 1 => text::loading_again(title),
+                    _ => text::loading_again_many(thousands(jobs.len())),
+                };
                 toast(cx, Toast::new(said).icon(IconName::Download));
             }
-            Err(error) => toast(cx, words::failed("没能下载", &error)),
+            Err(error) => toast(cx, words::failed(text::load_failed(), &error)),
         });
     })
     .detach();
@@ -66,23 +70,20 @@ fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App)
 /// Asks before downloads are deleted.
 pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
     let is_episode = |file: &Arc<Downloaded>| matches!(*file.item, Item::Episode(_));
-    let noun = if files.iter().all(is_episode) {
-        "期节目"
-    } else {
-        "首歌"
-    };
+    let are_episodes = files.iter().all(is_episode);
     let question = match &*files {
         [] => return,
-        [one] => format!("删除《{}》？", one.item.title()),
-        many => format!("删除 {} {noun}？", thousands(many.len())),
+        [one] => text::delete_one(one.item.title()),
+        many if are_episodes => text::delete_episodes(thousands(many.len())),
+        many => text::delete_songs(thousands(many.len())),
     };
     let here = files.iter().filter(|file| !file.missing);
     let bytes: u64 = here.map(|file| file.size).sum();
     let folder = &shelf(cx).read(cx).downloads().folder;
     let keep = if bytes == 0 {
-        "文件已经不在了，只从「下载」里去掉".to_owned()
+        text::delete_keep_gone().to_owned()
     } else {
-        format!("只从「下载」里去掉，文件留在 {}", shown(folder))
+        text::delete_keep(shown(folder))
     };
     dialogs::remove(
         Removal {
@@ -90,32 +91,38 @@ pub fn delete_downloads(files: Vec<Arc<Downloaded>>, cx: &mut App) {
             bytes,
             files: true,
             keep: keep.into(),
-            drop: "想找回来，可以去回收站还原".into(),
-            ok: "删除",
-            then: Rc::new(move |with_files, cx| delete(&files, with_files, noun, cx)),
+            drop: text::bin().into(),
+            ok: common::delete(),
+            then: Rc::new(move |with_files, cx| delete(&files, with_files, are_episodes, cx)),
         },
         cx,
     );
 }
 
-fn delete(files: &[Arc<Downloaded>], with_files: bool, noun: &'static str, cx: &mut App) {
+fn delete(files: &[Arc<Downloaded>], with_files: bool, are_episodes: bool, cx: &mut App) {
     let ids: Vec<DownloadId> = files.iter().map(|file| file.id).collect();
     let name = files.first().map(|file| file.item.title().clone());
     let is_there = files.iter().any(|file| !file.missing);
     let answer = (services(cx).engine.downloads()).remove(ids.clone(), with_files);
-    let said = move |count| {
-        let said = did("已删除", name.as_deref(), count, noun);
-        said + if !with_files && is_there {
-            "，文件还在"
-        } else {
-            ""
+    let is_kept = !with_files && is_there;
+    let said = move |count| match name {
+        Some(title) if count == 1 && is_kept => text::deleted_kept(title),
+        Some(title) if count == 1 => text::deleted(title),
+        _ => {
+            let count = thousands(count);
+            match (are_episodes, is_kept) {
+                (true, true) => text::deleted_episodes_kept(count),
+                (true, false) => text::deleted_episodes(count),
+                (false, true) => text::deleted_songs_kept(count),
+                (false, false) => text::deleted_songs(count),
+            }
         }
     };
     let off = Off {
         ids,
         went: with_files && is_there,
-        failed: "没能删除",
-        unit: "个文件",
+        failed: text::delete_failed(),
+        not_binned: text::not_binned_files,
         back: |ids, cx| services(cx).engine.downloads().restore(ids),
     };
     off.tell(answer, said, cx);
@@ -128,21 +135,28 @@ fn download_facts(file: &Downloaded, cx: &mut App) {
         format = format!("{format} · {bitrate}");
     }
     let mut rows: Vec<(&str, SharedString)> = vec![
-        ("名字", name_of(&file.path).into()),
-        ("位置", shown(folder).into()),
-        ("音质", quality_name(file.quality).into()),
-        ("格式", sealed_note(format, file.sealed).into()),
-        ("大小", size(file.size).into()),
-        ("时长", clock(file.item.duration()).into()),
-        ("下载时间", day(file.finished_at)),
+        (common::name(), name_of(&file.path).into()),
+        (common::place(), shown(folder).into()),
+        (common::quality(), quality_name(file.quality).into()),
+        (common::format(), sealed_note(format, file.sealed).into()),
+        (common::size(), size(file.size).into()),
+        (common::length(), clock(file.item.duration()).into()),
+        (text::info_downloaded(), day(file.finished_at)),
     ];
     match &*file.item {
-        Item::Song(song) => rows.push(("线上的歌", named(&song.title, &song.artists).into())),
-        Item::Episode(episode) => rows.push(("播客", episode.podcast.title.clone().into())),
-        Item::Cloud(_) => rows.push(("来自", "云盘".into())),
+        Item::Song(song) => {
+            rows.push((
+                text::info_online(),
+                named(&song.title, &song.artists).into(),
+            ));
+        }
+        Item::Episode(episode) => {
+            rows.push((common::podcast(), episode.podcast.title.clone().into()));
+        }
+        Item::Cloud(_) => rows.push((text::info_from(), common::cloud().into())),
     }
     if file.untagged {
-        rows.push(("标签", "歌名和歌手没能写进这个文件".into()));
+        rows.push((text::info_tags(), text::info_tags_failed().into()));
     }
     let path = (!file.missing).then(|| file.path.to_path_buf());
     dialogs::tell(Facts { rows, path }, cx);
@@ -173,16 +187,13 @@ impl Kind for DownloadKind {
                 Some(at) => row.note(day(at)),
                 None => row,
             },
-            _ if drawn.song.artists.is_empty() => row.note("没有歌手信息"),
+            _ if drawn.song.artists.is_empty() => row.note(text::no_artist()),
             _ => drawn.artists(row),
         };
         if file.missing {
             row = row
-                .mark(
-                    Badge::new("文件不见了"),
-                    Some("这个文件被移走、改名或者删掉了"),
-                )
-                .blocked("文件不见了");
+                .mark(Badge::new(common::file_gone()), Some(text::file_gone_tip()))
+                .blocked(common::file_gone());
         }
         let mark = Badge::new(quality_name(file.quality)).tone(BadgeTone::Line);
         let tip = Some(format_name(file.format).into());
@@ -199,10 +210,11 @@ impl Kind for DownloadKind {
         let Some(file) = Self::file(track, cx).filter(|file| file.missing) else {
             return false;
         };
-        let said = Toast::new(format!("文件夹里没有 {} 了", name_of(&file.path)));
-        let said = said.icon(IconName::FileX).action("重新下载", move |_, cx| {
+        let said = Toast::new(text::not_in_folder(name_of(&file.path)));
+        let again = move |_: &mut Window, cx: &mut App| {
             load_again(std::slice::from_ref(&file), None, cx);
-        });
+        };
+        let said = said.icon(IconName::FileX).action(text::load_again(), again);
         toast(cx, said);
         true
     }
@@ -226,7 +238,7 @@ impl Kind for DownloadKind {
             menu
         } else {
             menu.item(
-                icon_item("重新下载", IconName::Download)
+                icon_item(text::load_again(), IconName::Download)
                     .on_select(move |_, cx| load_again(&missing, None, cx)),
             )
         };
@@ -235,7 +247,8 @@ impl Kind for DownloadKind {
         };
         let menu = if episodes.is_empty() && !file.missing {
             menu.item(
-                icon_item("换个音质重新下载", IconName::RefreshCw).submenu(quality_menu(file, cx)),
+                icon_item(text::other_quality(), IconName::RefreshCw)
+                    .submenu(quality_menu(file, cx)),
             )
         } else {
             menu
@@ -245,13 +258,13 @@ impl Kind for DownloadKind {
         } else {
             let path = file.path.clone();
             menu.item(
-                icon_item("在资源管理器里打开", IconName::FolderOpen)
+                icon_item(common::show_in_folder(), IconName::FolderOpen)
                     .on_select(move |_, cx| reveal(&path, cx)),
             )
         };
         let file = file.clone();
         menu.item(
-            icon_item("文件信息", IconName::FileText)
+            icon_item(common::file_info(), IconName::FileText)
                 .on_select(move |_, cx| download_facts(&file, cx)),
         )
     }

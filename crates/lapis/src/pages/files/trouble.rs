@@ -18,6 +18,7 @@ use super::{more_line, name_of, shown, tile, two_lines};
 use crate::app::outside::reveal;
 use crate::data::artwork;
 use crate::services::services;
+use crate::text::{common, files_rows, files_trouble as text};
 use crate::words;
 
 const SIDE: f32 = 40.;
@@ -117,15 +118,9 @@ impl Block<'_> {
             .collect();
         let more = (count > FEW).then(|| {
             let (text, icon) = match self.is_open {
-                true if count > MOST => (
-                    format!("收起（还有 {} 个没有列出来）", thousands(count - MOST)),
-                    IconName::ChevronUp,
-                ),
-                true => ("收起".to_owned(), IconName::ChevronUp),
-                false => (
-                    format!("还有 {} 个", thousands(count - FEW)),
-                    IconName::ChevronDown,
-                ),
+                true if count > MOST => (text::less(thousands(count - MOST)), IconName::ChevronUp),
+                true => (common::collapse().to_owned(), IconName::ChevronUp),
+                false => (text::more(thousands(count - FEW)), IconName::ChevronDown),
             };
             let line = more_line((self.id, 1usize), text, icon, cx, toggle);
             div()
@@ -136,7 +131,7 @@ impl Block<'_> {
         });
         Some(
             Section::new(self.id, self.title)
-                .note(format!("{} 个", thousands(count)))
+                .note(text::count(thousands(count)))
                 .tool(self.tool)
                 .child(
                     div()
@@ -170,10 +165,10 @@ fn name_all(library: &Shelf, unnamed: &[Arc<LocalSong>], cx: &App) -> AnyElement
         return div()
             .text_size(theme.text_small)
             .text_color(theme.text_tertiary)
-            .child("没有网络，暂时不能匹配")
+            .child(files_rows::match_offline())
             .into_any_element();
     }
-    small("name-all", "试着自动匹配")
+    small("name-all", text::name_all())
         .icon(IconName::Wand)
         .locked(cannot_match(cx))
         .on_click(move |_, _, cx| {
@@ -191,8 +186,8 @@ pub fn view(
     cx: &mut App,
 ) -> AnyElement {
     if trouble.count() == 0 {
-        return Message::new(IconName::CircleCheck, "都处理好了")
-            .text("扫描再遇到读不懂的文件，会放在这里")
+        return Message::new(IconName::CircleCheck, text::none())
+            .text(text::none_text())
             .below(header)
             .into_any_element();
     }
@@ -204,11 +199,11 @@ pub fn view(
     let missing = trouble.missing.clone();
     let lost = Block {
         id: "missing",
-        title: "文件不见了",
+        title: common::file_gone(),
         songs: &trouble.missing,
         is_open: open.contains(&Part::Missing),
-        tool: small("remove-missing", "全部移除")
-            .on_click(move |_, _, cx| rows::take_out(&missing, false, "已移除", cx))
+        tool: small("remove-missing", text::remove_all())
+            .on_click(move |_, _, cx| rows::take_out(&missing, false, cx))
             .into_any_element(),
     }
     .draw(toggling(Part::Missing), window, cx, |song, window, cx| {
@@ -222,16 +217,16 @@ pub fn view(
             div().opacity(0.45).child(cover).into_any_element()
         };
         let lost = song.clone();
-        let act = small(("find", song.id.0), "找回…")
+        let act = small(("find", song.id.0), text::find())
             .on_click(move |_, _, cx| find_again(lost.clone(), cx));
-        let place = format!("原来在 {}", shown(&song.path));
+        let place = text::was_in(shown(&song.path));
         row(song.id, art, title_of(song), place, act, cx)
     });
     let tool = name_all(library.read(cx), &trouble.unnamed, cx);
     let why = cannot_match(cx);
     let bare = Block {
         id: "unnamed",
-        title: "没有歌名和歌手",
+        title: text::unnamed(),
         songs: &trouble.unnamed,
         is_open: open.contains(&Part::Unnamed),
         tool,
@@ -239,7 +234,7 @@ pub fn view(
     .draw(toggling(Part::Unnamed), window, cx, |song, _, cx| {
         let art = tile(IconName::FileAudio, px(SIDE), cx).into_any_element();
         let bare = song.clone();
-        let act = small(("match", song.id.0), "匹配…")
+        let act = small(("match", song.id.0), text::match_song())
             .locked(why.clone())
             .on_click(move |_, _, cx| match_file(bare.clone(), cx));
         let folder = shown(song.path.parent().unwrap_or(&song.path));
@@ -252,18 +247,18 @@ pub fn view(
     let unplayable = trouble.unplayable.clone();
     let broken = Block {
         id: "unplayable",
-        title: "不能播放",
+        title: text::unplayable(),
         songs: &trouble.unplayable,
         is_open: open.contains(&Part::Unplayable),
-        tool: small("ignore", "不再提示")
+        tool: small("ignore", text::ignore())
             .on_click(move |_, _, cx| ignore(&unplayable, cx))
             .into_any_element(),
     }
     .draw(toggling(Part::Unplayable), window, cx, |song, _, cx| {
         let art = tile(IconName::FileX, px(SIDE), cx).into_any_element();
         let path = song.path.clone();
-        let act =
-            small(("where", song.id.0), "打开位置").on_click(move |_, _, cx| reveal(&path, cx));
+        let act = small(("where", song.id.0), text::open_place())
+            .on_click(move |_, _, cx| reveal(&path, cx));
         let why = format!("{} · {}", problem(song), size(song.size));
         row(song.id, art, name_of(&song.path), why, act, cx)
     });
@@ -283,16 +278,16 @@ fn ignore(songs: &[Arc<LocalSong>], cx: &mut App) {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(_) => {
-                let said = Toast::new("这几个文件不再提示").icon(IconName::Check);
+                let said = Toast::new(text::ignore_done()).icon(IconName::Check);
                 toast(
                     cx,
-                    said.action("撤销", move |_, cx| {
+                    said.action(common::undo(), move |_, cx| {
                         let answer = services(cx).engine.local().restore(ids.clone());
                         not_back(answer, false, cx);
                     }),
                 );
             }
-            Err(error) => toast(cx, words::failed("没能去掉", &error)),
+            Err(error) => toast(cx, words::failed(text::ignore_failed(), &error)),
         });
     })
     .detach();

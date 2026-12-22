@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString};
-use lapis_files::{FileState, LocalSong, Problem};
+use lapis_files::{FileState, Format, LocalSong, Problem};
 use lapis_model::{FileId, FolderId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{clock, size, thousands};
@@ -15,12 +15,13 @@ use lapis_ui::{Badge, Cell, IconName, Menu, Toast, TrackColumn, TrackRow, toast}
 use super::super::dialogs::{self, Facts, Removal};
 use super::super::shelf::{format_name, shelf};
 use super::super::{choose_paths, matching, name_of, shown};
-use super::{Off, bitrate, day, did, first_items, icon_item, named, no_match, sealed_note};
+use super::{Off, bitrate, day, first_items, icon_item, named, no_match, sealed_note};
 use crate::app::outside::{Wanted, reveal};
 use crate::dialogs::{Question, ask};
 use crate::services::services;
 use crate::shell::account;
 use crate::song_list::{Drawn, Kind, Start};
+use crate::text::{common, files_rows as text};
 use crate::things::song_actions::Pick;
 use crate::words;
 
@@ -37,9 +38,9 @@ pub fn title_of(song: &LocalSong) -> Arc<str> {
 /// Why nobody can say now which song a file is.
 pub fn cannot_match(cx: &App) -> Option<SharedString> {
     if services(cx).network.read(cx).is_offline() {
-        return Some("没有网络，暂时不能匹配".into());
+        return Some(text::match_offline().into());
     }
-    (!account::is_signed_in(cx)).then(|| "登录后才能匹配".into())
+    (!account::is_signed_in(cx)).then(|| text::match_signed_out().into())
 }
 
 pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
@@ -51,7 +52,7 @@ pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
 
 /// Has the user show where a file is now that is not where it was.
 pub fn find_again(song: Arc<LocalSong>, cx: &mut App) {
-    choose_paths(Wanted::File, "就是它", cx, move |paths, cx| {
+    choose_paths(Wanted::File, text::pick_file(), cx, move |paths, cx| {
         let Some(path) = paths.into_iter().next() else {
             return;
         };
@@ -71,17 +72,12 @@ async fn found_again(song: Arc<LocalSong>, path: PathBuf, cx: &mut gpui::AsyncAp
         let Some((is, was)) = gap else {
             return relocate(&song, path, cx);
         };
-        let text = format!(
-            "原来的长 {}，这个长 {}，{}。可能是另一首歌。",
-            clock(was),
-            clock(is),
-            matching::difference(is, was).unwrap_or_default(),
-        );
+        let difference = matching::difference(is, was).unwrap_or_default();
         ask(
             Question {
-                title: format!("还要用「{}」吗？", name_of(&path)).into(),
-                text: text.into(),
-                yes: "就用它".into(),
+                title: text::relocate_ask(name_of(&path)).into(),
+                text: text::relocate_text(clock(was), clock(is), difference).into(),
+                yes: text::relocate_yes().into(),
                 is_danger: false,
                 then: Rc::new(move |cx| relocate(&song, path.clone(), cx)),
             },
@@ -97,10 +93,10 @@ fn relocate(song: &LocalSong, path: PathBuf, cx: &mut App) {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(()) => {
-                let said = Toast::new(format!("找回了《{title}》"));
+                let said = Toast::new(text::found(title));
                 toast(cx, said.icon(IconName::Check));
             }
-            Err(error) => toast(cx, words::failed("没能换成这个文件", &error)),
+            Err(error) => toast(cx, words::failed(text::relocate_failed(), &error)),
         });
     })
     .detach();
@@ -110,8 +106,8 @@ fn relocate(song: &LocalSong, path: PathBuf, cx: &mut App) {
 pub fn remove_local(songs: Vec<Arc<LocalSong>>, cx: &mut App) {
     let title = match &*songs {
         [] => return,
-        [one] => format!("从本地音乐移除《{}》？", title_of(one)),
-        many => format!("从本地音乐移除 {} 首歌？", thousands(many.len())),
+        [one] => text::remove_one(title_of(one)),
+        many => text::remove_songs(thousands(many.len())),
     };
     let here = songs.iter().filter(|song| song.state == FileState::Here);
     let bytes = here.map(|song| song.size).sum();
@@ -120,29 +116,31 @@ pub fn remove_local(songs: Vec<Arc<LocalSong>>, cx: &mut App) {
             title,
             bytes,
             files: false,
-            keep: "文件留在原来的地方，以后扫描也不会再加回来".into(),
-            drop: "想找回来，可以去回收站还原".into(),
-            ok: "移除",
-            then: Rc::new(move |files, cx| take_out(&songs, files, "已移除", cx)),
+            keep: text::remove_keep().into(),
+            drop: text::bin().into(),
+            ok: common::remove(),
+            then: Rc::new(move |files, cx| take_out(&songs, files, cx)),
         },
         cx,
     );
 }
 
 /// Takes songs out of the library, and says so with a way back.
-pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &mut App) {
+pub fn take_out(songs: &[Arc<LocalSong>], files: bool, cx: &mut App) {
     let ids: Vec<FileId> = songs.iter().map(|song| song.id).collect();
     let title = songs.first().map(|song| title_of(song));
     let answer = services(cx).engine.local().remove(ids.clone(), files);
-    let said = move |count| {
-        let said = did(word, title.as_deref(), count, "首歌");
-        said + if files { "，文件在回收站" } else { "" }
+    let said = move |count| match title {
+        Some(title) if count == 1 && files => text::removed_binned(title),
+        Some(title) if count == 1 => text::removed(title),
+        _ if files => text::removed_songs_binned(thousands(count)),
+        _ => text::removed_songs(thousands(count)),
     };
     let off = Off {
         ids,
         went: files,
-        failed: "没能移除",
-        unit: "首",
+        failed: text::remove_failed(),
+        not_binned: text::not_binned_songs,
         back: |ids, cx| services(cx).engine.local().restore(ids),
     };
     off.tell(answer, said, cx);
@@ -152,51 +150,51 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
 pub fn problem(song: &LocalSong) -> String {
     match song.state {
         FileState::Unplayable(Problem::Unsupported) => {
-            format!("不支持 {}", kind_of(&song.path, format_name(song.format)))
+            text::unsupported(kind_of(&song.path, song.format))
         }
-        FileState::Unplayable(Problem::Damaged) => "文件是坏的，读到一半就断了".to_owned(),
-        FileState::Missing => "文件不见了".to_owned(),
-        FileState::Away => "磁盘没有连接".to_owned(),
+        FileState::Unplayable(Problem::Damaged) => text::damaged().to_owned(),
+        FileState::Missing => common::file_gone().to_owned(),
+        FileState::Away => text::disk_away().to_owned(),
         FileState::Here => String::new(),
     }
 }
 
 /// What kind of file it is, by its name if nothing else tells.
-fn kind_of(path: &Path, format: &str) -> String {
+fn kind_of(path: &Path, format: Format) -> String {
     let extension = path
         .extension()
         .map(|it| it.to_string_lossy().to_uppercase());
     match extension {
-        Some(extension) if format == "其他" => extension,
-        _ => format.to_owned(),
+        Some(extension) if format == Format::Other => extension,
+        _ => format_name(format).to_owned(),
     }
 }
 
 pub fn local_facts(song: &LocalSong, cx: &mut App) {
     let is_here = song.state != FileState::Missing && song.state != FileState::Away;
-    let mut kind = kind_of(&song.path, format_name(song.format));
+    let mut kind = kind_of(&song.path, song.format);
     if let Some(bitrate) = bitrate(song.bitrate) {
         kind = format!("{kind} · {bitrate}");
     }
     let folder = song.path.parent().unwrap_or(&song.path);
     let mut rows: Vec<(&str, SharedString)> = vec![
-        ("名字", name_of(&song.path).into()),
-        ("位置", shown(folder).into()),
-        ("格式", sealed_note(kind, song.sealed).into()),
-        ("大小", size(song.size).into()),
+        (common::name(), name_of(&song.path).into()),
+        (common::place(), shown(folder).into()),
+        (common::format(), sealed_note(kind, song.sealed).into()),
+        (common::size(), size(song.size).into()),
     ];
     if let Some(length) = song.duration {
-        rows.push(("时长", clock(length).into()));
+        rows.push((common::length(), clock(length).into()));
     }
     if song.cue.is_some() {
-        rows.push(("片段", "整张专辑在一个文件里，这是其中一首".into()));
+        rows.push((text::info_part(), text::info_part_cue().into()));
     }
-    rows.push(("加入时间", day(song.added_at)));
+    rows.push((text::info_added(), day(song.added_at)));
     let online = match song.online.song() {
         Some(online) => named(&online.title, &online.artists).into(),
-        None => "没有匹配".into(),
+        None => text::info_online_none().into(),
     };
-    rows.push(("线上的歌", online));
+    rows.push((text::info_online(), online));
     let path = is_here.then(|| song.path.to_path_buf());
     dialogs::tell(Facts { rows, path }, cx);
 }
@@ -222,7 +220,7 @@ impl LocalKind {
 impl Kind for LocalKind {
     fn dress(&self, row: TrackRow, drawn: &Drawn<'_>, cx: &mut App) -> TrackRow {
         let mut row = if drawn.song.artists.is_empty() {
-            row.note("没有歌手信息")
+            row.note(text::no_artist())
         } else {
             drawn.artists(row)
         };
@@ -230,8 +228,8 @@ impl Kind for LocalKind {
             return row;
         };
         let away = match song.state {
-            FileState::Missing => Some(("文件不见了", "这个文件被移走、改名或者删掉了")),
-            FileState::Away => Some(("磁盘没有连接", "连上以后就能播放")),
+            FileState::Missing => Some((common::file_gone(), text::file_gone_tip())),
+            FileState::Away => Some((text::disk_away(), text::disk_away_tip())),
             _ => None,
         };
         if let Some((mark, tip)) = away {
@@ -247,11 +245,10 @@ impl Kind for LocalKind {
             None => row.act(
                 "keep",
                 IconName::ListPlus,
-                "收藏到歌单",
+                common::save_to_playlist(),
                 None,
                 move |_, _, cx| {
-                    let why = "这个文件还没对上线上的歌，不能收藏到歌单";
-                    no_match(why, Some(song.clone()), cx);
+                    no_match(text::keep_not_online(), Some(song.clone()), cx);
                 },
             ),
         }
@@ -262,10 +259,10 @@ impl Kind for LocalKind {
             return false;
         };
         let said = match song.state {
-            FileState::Missing => Toast::new(format!("找不到 {}", name_of(&song.path)))
+            FileState::Missing => Toast::new(text::not_found(name_of(&song.path)))
                 .icon(IconName::FileX)
-                .action("找回", move |_, cx| find_again(song.clone(), cx)),
-            FileState::Away => Toast::new("这首歌所在的磁盘没有连接").icon(IconName::Usb),
+                .action(text::find(), move |_, cx| find_again(song.clone(), cx)),
+            FileState::Away => Toast::new(text::song_disk_away()).icon(IconName::Usb),
             _ => return false,
         };
         toast(cx, said);
@@ -282,18 +279,18 @@ impl Kind for LocalKind {
             return menu;
         };
         let info = song.clone();
-        let info = icon_item("文件信息", IconName::FileText)
+        let info = icon_item(common::file_info(), IconName::FileText)
             .on_select(move |_, cx| local_facts(&info, cx));
         if song.state == FileState::Missing {
             let song = song.clone();
-            let find = icon_item("找回文件…", IconName::FolderSearch)
+            let find = icon_item(text::find_file(), IconName::FolderSearch)
                 .on_select(move |_, cx| find_again(song.clone(), cx));
             return menu.item(find).item(info);
         }
         let label = if song.online.song().is_some() {
-            "匹配得不对…"
+            text::match_wrong()
         } else {
-            "匹配线上的歌…"
+            text::match_online()
         };
         let (path, matched) = (song.path.clone(), song.clone());
         let find = icon_item(label, IconName::Link);
@@ -302,7 +299,7 @@ impl Kind for LocalKind {
             None => find.on_select(move |_, cx| match_file(matched.clone(), cx)),
         };
         menu.item(
-            icon_item("在资源管理器里打开", IconName::FolderOpen)
+            icon_item(common::show_in_folder(), IconName::FolderOpen)
                 .disabled(song.state == FileState::Away)
                 .on_select(move |_, cx| reveal(&path, cx)),
         )
@@ -314,12 +311,12 @@ impl Kind for LocalKind {
 /// Takes a folder out of the library, with a way back.
 pub fn leave_folder(id: FolderId, path: &Path, cx: &mut App) {
     services(cx).engine.local().remove_folder(id);
-    let said = Toast::new(format!("「{}」移走了，文件没有动", name_of(path)));
-    let said = said.icon(IconName::Folder).action("撤销", move |_, cx| {
+    let said = Toast::new(text::folder_left(name_of(path))).icon(IconName::Folder);
+    let said = said.action(common::undo(), move |_, cx| {
         let answer = services(cx).engine.local().restore_folder(id);
         cx.spawn(async move |cx| {
             if let Err(error) = answer.await {
-                cx.update(|cx| toast(cx, words::failed("没能加回来", &error)));
+                cx.update(|cx| toast(cx, words::failed(text::folder_not_back(), &error)));
             }
         })
         .detach();
