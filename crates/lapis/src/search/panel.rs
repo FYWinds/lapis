@@ -28,12 +28,12 @@ use super::{History, hits};
 use crate::services::services;
 use crate::shell::navigator::{self, Navigator};
 use crate::shell::route::Route;
+use crate::text;
 use crate::things::Thing;
 use crate::things::cards;
 use crate::things::song_marks::{marked, names};
 
 const ID: &str = "search-panel";
-const ELSEWHERE: &str = "去本地与下载里找";
 /// The field while it is in use, and what the panel is centred on.
 const FIELD: f32 = 300.;
 const WIDTH: f32 = 440.;
@@ -675,11 +675,11 @@ impl SearchPanel {
             return Some(words.clone().into());
         }
         let Some(Found::Suggestions { typed, found }) = &self.found else {
-            return Some(ELSEWHERE.into());
+            return Some(text::search::in_local().into());
         };
         let words = found.words.len().min(WORDS);
         let (name, details, _) = describe(found.direct.get(at.checked_sub(words)?)?, typed);
-        Some(format!("{name}，{details}").into())
+        Some(text::search::suggestion(name, details).into())
     }
 
     /// Tells a screen reader that the field has a list, and what is chosen in
@@ -689,9 +689,9 @@ impl SearchPanel {
         let label = match chosen {
             Some(name) => {
                 let (at, count) = (self.at.unwrap_or(0) + 1, self.items.len());
-                format!("搜索，选中 {name}，第 {at} 项，共 {count} 项")
+                text::search::chosen(name, at, count)
             }
-            None => "搜索".to_owned(),
+            None => text::common::search().to_owned(),
         };
         let told = InputAccessibility::new(Some(Role::ComboBox))
             .with_label(Some(label.into()))
@@ -781,12 +781,16 @@ impl SearchPanel {
             })
         });
         let clear = self
-            .small_button("clear", "清空", cx)
+            .small_button("clear", text::search::history_clear(), cx)
             .mr(px(-8.))
             .on_click(cx.listener(|this, _, window, cx| this.forget_all(window, cx)));
         Some(
             div()
-                .child(heading("搜索历史", Some(clear.into_any_element()), cx))
+                .child(heading(
+                    text::search::history(),
+                    Some(clear.into_any_element()),
+                    cx,
+                ))
                 .child(
                     div()
                         .px(px(10.))
@@ -859,12 +863,14 @@ impl SearchPanel {
                 };
                 let mark = hot.mark.map(|mark| {
                     let (label, tone) = match mark {
-                        HotMark::Hot => ("热", BadgeTone::Accent),
-                        HotMark::Blazing => ("爆", BadgeTone::Accent),
-                        HotMark::New => ("新", BadgeTone::Neutral),
-                        HotMark::Recommended => ("推荐", BadgeTone::Neutral),
-                        HotMark::Rising => ("上升", BadgeTone::Neutral),
-                        HotMark::Advert => ("广告", BadgeTone::Line),
+                        HotMark::Hot => (text::search::mark_hot(), BadgeTone::Accent),
+                        HotMark::Blazing => (text::search::mark_blazing(), BadgeTone::Accent),
+                        HotMark::New => (text::search::mark_new(), BadgeTone::Neutral),
+                        HotMark::Recommended => {
+                            (text::search::mark_recommended(), BadgeTone::Neutral)
+                        }
+                        HotMark::Rising => (text::search::mark_rising(), BadgeTone::Neutral),
+                        HotMark::Advert => (text::search::mark_advert(), BadgeTone::Line),
                     };
                     Badge::new(label).tone(tone)
                 });
@@ -893,9 +899,9 @@ impl SearchPanel {
         }
         if let Phase::Failed(error) = self.hot.phase() {
             let (icon, said) = if is_offline(error) {
-                (IconName::WifiOff, "没有网络，热搜和联想暂时看不到")
+                (IconName::WifiOff, text::search::hot_no_network())
             } else {
-                (IconName::CircleAlert, "热搜没能加载出来")
+                (IconName::CircleAlert, text::search::hot_not_loaded())
             };
             return self
                 .trouble(icon, said, |this, cx| this.ask_for_hot(cx), cx)
@@ -923,7 +929,7 @@ impl SearchPanel {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let again = self
-            .small_button("retry", "重试", cx)
+            .small_button("retry", text::common::retry(), cx)
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text)
             .on_click(cx.listener(move |this, _, _, cx| retry(this, cx)));
@@ -1012,16 +1018,16 @@ impl SearchPanel {
         let (typed, found) = match &self.found {
             Some(Found::Suggestions { typed, found }) => (typed.clone(), found.clone()),
             _ => {
-                let local = ELSEWHERE.into_any_element();
+                let local = text::search::in_local().into_any_element();
                 let again = |this: &mut Self, cx: &mut Context<Self>| this.ask(false, cx);
                 return div()
-                    .child(self.trouble(IconName::WifiOff, "没有网络，搜不到线上的歌", again, cx))
+                    .child(self.trouble(IconName::WifiOff, text::search::offline(), again, cx))
                     .child(self.line(0, IconName::HardDrive, local, cx))
                     .into_any_element();
             }
         };
         if found.words.is_empty() && found.direct.is_empty() {
-            let words = SharedString::from(format!("搜索「{typed}」")).into_any_element();
+            let words = text::search::for_words(typed).into_any_element();
             return self.line(0, IconName::Search, words, cx).into_any_element();
         }
         let words: Vec<_> = found.words.iter().take(WORDS).enumerate().collect();
@@ -1044,7 +1050,7 @@ impl SearchPanel {
             let is_below = count > 0;
             div()
                 .when(is_below, |direct| direct.mt(px(8.)))
-                .child(heading("直接打开", None, cx))
+                .child(heading(text::search::open_directly(), None, cx))
                 .children(direct)
         });
         div().children(words).children(direct).into_any_element()
@@ -1061,14 +1067,14 @@ impl Render for SearchPanel {
             let is_below = past.is_some();
             let hot = div()
                 .when(is_below, |hot| hot.mt(px(8.)))
-                .child(heading("热搜", None, cx))
+                .child(heading(text::search::hot(), None, cx))
                 .child(self.hot(cx));
             div().children(past).child(hot).into_any_element()
         };
         div()
             .id(ID)
             .role(Role::ListBox)
-            .aria_label("搜索建议")
+            .aria_label(text::search::suggestions())
             .w(px(WIDTH))
             .max_h(room)
             .p(px(8.))
@@ -1182,28 +1188,35 @@ fn describe(found: &BestMatch, typed: &str) -> (SharedString, SharedString, bool
             let other = other
                 .filter(|it| hits(&artist.name, typed).is_empty() && !hits(it, typed).is_empty());
             let name = match other {
-                Some(other) => format!("{}（{other}）", artist.name).into(),
+                Some(other) => text::search::other_name(&artist.name, other).into(),
                 None => artist.name.clone().into(),
             };
             let details = match artist.album_count {
-                0 => "歌手".into(),
-                count => format!("歌手 · {count} 张专辑").into(),
+                0 => text::common::artist().into(),
+                count => {
+                    let albums = text::search::albums_of_artist(count);
+                    format!("{} · {albums}", text::common::artist()).into()
+                }
             };
             (name, details, true)
         }
         BestMatch::Album(album) => {
-            let details = format!("专辑 · {}", names(&album.artists));
+            let details = format!("{} · {}", text::common::album(), names(&album.artists));
             (album.title.clone().into(), details.into(), false)
         }
         BestMatch::Playlist(playlist) => {
             let details = match playlist.song_count {
-                Some(count) => format!("歌单 · {count} 首").into(),
-                None => "歌单".into(),
+                Some(count) => {
+                    let songs = text::common::songs(count);
+                    format!("{} · {songs}", text::common::playlist()).into()
+                }
+                None => text::common::playlist().into(),
             };
             (playlist.title.clone().into(), details, false)
         }
         BestMatch::Podcast(podcast) => {
-            let details = format!("播客 · {} 期", podcast.episode_count);
+            let episodes = text::common::episodes(podcast.episode_count);
+            let details = format!("{} · {episodes}", text::common::podcast());
             (podcast.title.clone().into(), details.into(), false)
         }
     }

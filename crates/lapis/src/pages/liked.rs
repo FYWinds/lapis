@@ -60,7 +60,7 @@ impl Render for LikedPage {
         let frame = PageFrame::new("liked", &self.scroll);
         let library = self.library.read(cx);
         match library.playlists().phase() {
-            _ if library.user().is_none() => frame.child(common::signed_out(common::SYNCED)),
+            _ if library.user().is_none() => frame.child(common::signed_out(common::synced())),
             Phase::Failed(error) => frame.child(common::failure(error, |_, cx| {
                 let library = services(cx).library.clone();
                 library.update(cx, |library, cx| library.reload(cx));

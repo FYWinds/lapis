@@ -32,7 +32,7 @@ use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
-use crate::{login, words};
+use crate::{login, text, words};
 
 /// Longer texts are folded to so many lines.
 const FOLDED: usize = 5;
@@ -86,7 +86,7 @@ impl Comments {
 
     /// About nothing yet; see [`Self::turn_to`].
     pub fn empty(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("说点什么"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(text::comments::write()));
         input.update(cx, |input, cx| {
             input.set_validator(|text, _| text.chars().count() <= LONGEST, cx);
         });
@@ -242,7 +242,7 @@ impl Comments {
                             items.extend(new.filter(|comment| !there.contains(&comment.id)));
                         }
                     }
-                    Err(error) => toast(cx, words::failed("没能加载更多评论", &error)),
+                    Err(error) => toast(cx, words::failed(text::comments::more_failed(), &error)),
                 }
                 cx.notify();
             });
@@ -263,7 +263,7 @@ impl Comments {
         let name = comment.author.name.clone();
         self.answering = Some((comment.id, name.clone()));
         self.input.update(cx, |input, cx| {
-            input.set_placeholder(format!("回复 {name}"), window, cx);
+            input.set_placeholder(text::comments::reply_to(name), window, cx);
         });
         self.input.focus_handle(cx).focus(window, cx);
         cx.notify();
@@ -272,7 +272,7 @@ impl Comments {
     fn stop_answering(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.answering = None;
         self.input.update(cx, |input, cx| {
-            input.set_placeholder("说点什么", window, cx);
+            input.set_placeholder(text::comments::write(), window, cx);
         });
         cx.notify();
     }
@@ -311,7 +311,7 @@ impl Comments {
                         }
                     }
                     // What was written stays in the field.
-                    Err(error) => toast(cx, words::failed("没能发出去", &error)),
+                    Err(error) => toast(cx, words::failed(text::comments::not_sent(), &error)),
                 }
                 cx.notify();
             });
@@ -339,9 +339,12 @@ impl Comments {
                         if this.thread == Some(thread) {
                             this.count = this.count.saturating_sub(1);
                         }
-                        toast(cx, Toast::new("评论已删除").icon(IconName::Trash));
+                        toast(
+                            cx,
+                            Toast::new(text::comments::deleted()).icon(IconName::Trash),
+                        );
                     }
-                    Err(error) => toast(cx, words::failed("没能删除评论", &error)),
+                    Err(error) => toast(cx, words::failed(text::comments::not_deleted(), &error)),
                 }
                 cx.notify();
             });
@@ -374,10 +377,10 @@ impl Comments {
                     div()
                         .flex_1()
                         .text_color(theme.text_tertiary)
-                        .child("登录后参与评论"),
+                        .child(text::comments::sign_in_first()),
                 )
                 .child(
-                    Button::new("sign-in", "登录")
+                    Button::new("sign-in", text::common::sign_in())
                         .variant(ButtonVariant::Primary)
                         .small()
                         .round()
@@ -412,9 +415,9 @@ impl Comments {
                 Button::new(
                     "send",
                     if self.sending {
-                        "正在发送"
+                        text::comments::sending()
                     } else {
-                        "发送"
+                        text::comments::send()
                     },
                 )
                 .variant(ButtonVariant::Primary)
@@ -437,18 +440,15 @@ impl Comments {
                 div()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child(format!("共 {} 条", thousands(self.count as usize))),
+                    .child(text::comments::total(thousands(self.count as usize))),
             )
             .child(orders)
     }
 
     fn orders(&self, cx: &mut Context<Self>) -> Segmented {
         let has_hot = (self.hot.items.value()).is_none_or(|items| !items.is_empty());
-        let orders: &[&str] = if has_hot {
-            &["热门", "最新"]
-        } else {
-            &["最新"]
-        };
+        let orders = [text::comments::popular(), text::common::latest()];
+        let orders = &orders[usize::from(!has_hot)..];
         let selected = if has_hot { self.order as usize } else { 0 };
         let this = cx.entity();
         Segmented::new("order", selected)
@@ -553,12 +553,16 @@ impl Comments {
                     }
                     cx.notify();
                 }))
-                .child(if is_open { "收起" } else { "展开" })
+                .child(if is_open {
+                    text::common::collapse()
+                } else {
+                    text::comments::unfold()
+                })
         });
         let quote = comment.quote.as_ref().map(|quote| {
             let text: SharedString = match &quote.text {
-                Some(text) => format!("@{}：{text}", quote.author.name).into(),
-                None => format!("@{}：评论已经删除", quote.author.name).into(),
+                Some(text) => text::comments::quote(&quote.author.name, text).into(),
+                None => text::comments::quote_deleted(&quote.author.name).into(),
             };
             div()
                 .py(px(6.))
@@ -570,7 +574,7 @@ impl Comments {
                 .text_color(theme.text_secondary)
                 .child(text)
         });
-        let place = (comment.place.as_ref()).map(|place| format!("来自{place}"));
+        let place = comment.place.as_ref().map(text::comments::from_place);
         let act = |name: &'static str, locked: bool| {
             let (hover, ink) = (theme.hover, theme.text_secondary);
             div()
@@ -595,14 +599,14 @@ impl Comments {
         let answered = comment.clone();
         let reply = if is_mine {
             act("delete", false)
-                .child("删除")
+                .child(text::common::delete())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     (this.deleting, this.is_asking_to_delete) = (Some(id), true);
                     cx.notify();
                 }))
                 .into_any_element()
         } else {
-            let reply = act("reply", no_reply.is_some()).child("回复");
+            let reply = act("reply", no_reply.is_some()).child(text::comments::reply());
             match no_reply {
                 Some(why) => tipped("reply-why", why, reply).into_any_element(),
                 None => reply
@@ -695,9 +699,9 @@ impl Comments {
             let is_loading = lane.more.is_some();
             let (pressed, text) = (theme.pressed, theme.text);
             let label = match (is_loading, is_hot) {
-                (true, _) => "正在加载",
-                (false, true) => "更多精彩评论",
-                (false, false) => "加载更多",
+                (true, _) => text::common::loading(),
+                (false, true) => text::comments::more_popular(),
+                (false, false) => text::comments::more(),
             };
             return div()
                 .id("more")
@@ -730,10 +734,10 @@ impl Comments {
             .text_size(theme.text_caption)
             .text_color(theme.text_tertiary);
         if !is_hot {
-            return end.child("没有更多了").into_any_element();
+            return end.child(text::common::no_more()).into_any_element();
         }
         let (accent, latest) = (theme.accent, CommentOrder::Latest);
-        end.child("没有更多精彩评论了，")
+        end.child(text::comments::no_more_popular())
             .child(
                 div()
                     .id("latest")
@@ -741,7 +745,7 @@ impl Comments {
                     .text_color(accent)
                     .hover(|style| style.underline())
                     .on_click(move |_, _, cx| this.update(cx, |this, cx| this.show(latest, cx)))
-                    .child("看看最新评论"),
+                    .child(text::comments::no_more_popular_see_latest()),
             )
             .into_any_element()
     }
@@ -783,10 +787,10 @@ impl Comments {
         let Some(items) = lane.items.value() else {
             return match lane.items.error() {
                 Some(error) => Body::Note(
-                    Message::new(IconName::CircleAlert, "评论没能加载出来")
+                    Message::new(IconName::CircleAlert, text::comments::not_loaded())
                         .text(words::trouble(error))
                         .action(
-                            Button::new("retry", "重试")
+                            Button::new("retry", text::common::retry())
                                 .icon(IconName::RotateCw)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let order = this.order;
@@ -799,11 +803,13 @@ impl Comments {
         };
         if items.is_empty() {
             let text = if account::is_signed_in(cx) {
-                "听完说两句吧，你可以写第一条"
+                text::comments::none_hint()
             } else {
-                "听完说两句吧，登录后可以写第一条"
+                text::comments::none_hint_signed_out()
             };
-            return Body::Note(Message::new(IconName::MessageCircle, "还没有评论").text(text));
+            return Body::Note(
+                Message::new(IconName::MessageCircle, text::comments::none()).text(text),
+            );
         }
         let calendar = Calendar::now();
         let is_hot = self.order == CommentOrder::Hot;
@@ -820,9 +826,9 @@ impl Comments {
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_tertiary)
             .child(if is_hot {
-                "精彩评论"
+                text::comments::popular_title()
             } else {
-                "最新评论"
+                text::comments::latest_title()
             });
         Body::List(div().child(section).children(rows).child(end))
     }
@@ -831,9 +837,9 @@ impl Comments {
     fn question(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (this, close) = (cx.entity(), cx.entity());
         ConfirmDialog::new("delete-comment", self.is_asking_to_delete)
-            .title("删除这条评论？")
-            .description("删掉以后找不回来。")
-            .confirm_label("删除")
+            .title(text::comments::ask_delete())
+            .description(text::comments::ask_delete_text())
+            .confirm_label(text::common::delete())
             .danger(true)
             .on_confirm(move |_, cx| this.update(cx, |this, cx| this.delete(cx)))
             .on_close(move |_, cx| {
@@ -891,9 +897,9 @@ impl Switch for LikedComment {
 
     fn refused(&self, liked: bool, error: Error, _: &mut Comments, cx: &mut Context<Comments>) {
         let title = if liked {
-            "没能点赞"
+            text::comments::not_liked()
         } else {
-            "没能取消点赞"
+            text::comments::not_unliked()
         };
         toast(cx, words::failed(title, &error));
     }

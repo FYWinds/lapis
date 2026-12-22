@@ -36,6 +36,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::song_list::{Entry, ListSpec};
+use crate::text;
 use crate::things::Thing;
 use crate::things::song_actions::copy_link;
 use crate::things::{cards, people};
@@ -57,16 +58,20 @@ enum Tab {
     Follows,
 }
 
-const TABS: [(Tab, &str); 3] = [
-    (Tab::Playlists, "歌单"),
-    (Tab::Ranking, "听歌排行"),
-    (Tab::Follows, "关注"),
-];
+fn tabs() -> [(Tab, &'static str); 3] {
+    [
+        (Tab::Playlists, text::common::playlist()),
+        (Tab::Ranking, text::person::ranking()),
+        (Tab::Follows, text::person::follows()),
+    ]
+}
 
-const SPANS: [(RankingSpan, &str); 2] = [
-    (RankingSpan::Week, "最近一周"),
-    (RankingSpan::AllTime, "所有时间"),
-];
+fn spans() -> [(RankingSpan, &'static str); 2] {
+    [
+        (RankingSpan::Week, text::person::ranking_week()),
+        (RankingSpan::AllTime, text::person::ranking_all_time()),
+    ]
+}
 
 struct Ranking {
     songs: Entity<Asked<Arc<Vec<RankedSong>>>>,
@@ -118,7 +123,8 @@ impl PersonPage {
             )
         });
         cx.observe(&playlists, |_, _, cx| cx.notify()).detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在关注里找"));
+        let find =
+            cx.new(|cx| InputState::new(window, cx).placeholder(text::person::find_follows()));
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
         Self {
             id,
@@ -218,7 +224,7 @@ impl PersonPage {
         let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(Source {
                 origin,
-                name: format!("{name}的听歌排行").into(),
+                name: text::person::ranking_of(name).into(),
                 scene: Scene::Elsewhere,
             });
             spec.columns = Rc::new(|_, _| {
@@ -269,8 +275,8 @@ impl PersonPage {
             .introduction(person.signature.clone())
             .mark(tipped(
                 "level",
-                "等级",
-                Badge::new(format!("Lv.{}", profile.level)),
+                text::person::level(),
+                Badge::new(text::person::level_badge(profile.level)),
             ));
         if self.is_mine {
             let library = services(cx).library.read(cx);
@@ -291,16 +297,16 @@ impl PersonPage {
         }
         let is_followed = people::is_followed(person, cx);
         if !self.is_mine && person.follows_back && !is_followed {
-            header = header.mark(Badge::new("关注了你").tone(BadgeTone::Line));
+            header = header.mark(Badge::new(text::person::follows_you()).tone(BadgeTone::Line));
         }
         if let Some(at) = profile.joined_at {
-            header = header.fact(format!("{} 年加入", Calendar::now().day(at).year()));
+            header = header.fact(text::person::joined(Calendar::now().day(at).year()));
         }
         let (id, name) = (self.id, person.user.name.clone());
         let share = move |cx: &mut App| copy_link("user/home", id.0, &name, cx);
         header = if self.is_mine {
             header.action(
-                Button::new("share", "复制主页链接")
+                Button::new("share", text::person::copy_link())
                     .icon(IconName::Link)
                     .on_click(move |_, _, cx| share(cx)),
             )
@@ -309,7 +315,7 @@ impl PersonPage {
                 .action(people::follow_button(person, None, cx))
                 .action(
                     IconButton::new("share", IconName::Link)
-                        .tooltip("复制链接")
+                        .tooltip(text::common::copy_link())
                         .on_click(move |_, _, cx| share(cx)),
                 )
         };
@@ -340,7 +346,7 @@ impl PersonPage {
                         .child(name),
                 )
         };
-        let follows = number(self.follow_count(profile, cx), "关注")
+        let follows = number(self.follow_count(profile, cx), text::person::follows())
             .id("follows")
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -350,15 +356,15 @@ impl PersonPage {
             .gap(px(4.))
             .when(narrow, |it| it.ml(px(-12.)))
             .child(follows)
-            .children(person.fan_count.map(|_| number(fans, "粉丝")))
-            .child(number(profile.listened_count, "听过的歌"));
+            .children(person.fan_count.map(|_| number(fans, text::person::fans())))
+            .child(number(profile.listened_count, text::person::listened()));
         header.aside(numbers)
     }
 
     fn tabs(&self, follows: Option<u64>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
         let mut row = Tabs::new("tabs", self.tab)
-            .items(TABS)
+            .items(tabs())
             .divider(true)
             .on_change(move |tab, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(tab, cx));
@@ -381,7 +387,7 @@ impl PersonPage {
         let retry = move |_: &mut Window, cx: &mut App| {
             records.update(cx, |records, cx| records.again(cx));
         };
-        let gone = Message::new(IconName::CircleAlert, "没能加载出来");
+        let gone = Message::new(IconName::CircleAlert, text::common::not_loaded());
         let trouble = common::trouble(error, gone, retry).below(px(HEADER));
         trouble.into_any_element()
     }
@@ -394,11 +400,15 @@ impl PersonPage {
             if let Some(error) = self.playlists.read(cx).load().error() {
                 return div().child(Self::failed(&self.playlists, error));
             }
-            return div().child(Section::new("made", "创建的歌单").child(CardGrid::new(
-                CardShape::Square,
-                6,
-                |at, width, _, _| Card::loading(CardShape::Square, width, at).into_any_element(),
-            )));
+            return div().child(
+                Section::new("made", text::person::made()).child(CardGrid::new(
+                    CardShape::Square,
+                    6,
+                    |at, width, _, _| {
+                        Card::loading(CardShape::Square, width, at).into_any_element()
+                    },
+                )),
+            );
         };
         let is_own = |it: &PlaylistSummary| {
             matches!(it.kind, PlaylistKind::Own | PlaylistKind::Liked)
@@ -407,16 +417,17 @@ impl PersonPage {
         let (made, kept): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
         if made.is_empty() && kept.is_empty() {
             return div().child(if self.is_mine {
-                let create = Button::new("create", "新建歌单").icon(IconName::Plus);
-                Message::new(IconName::ListMusic, "还没有歌单")
+                let create =
+                    Button::new("create", text::common::new_playlist()).icon(IconName::Plus);
+                Message::new(IconName::ListMusic, text::person::no_playlists())
                     .action(create.on_click(|_, _, cx| dialogs::new_playlist(cx)))
             } else {
                 let name = self.name(cx).unwrap_or_default();
-                Message::new(IconName::ListMusic, format!("{name} 还没有公开的歌单"))
+                Message::new(IconName::ListMusic, text::person::no_playlists_other(name))
             });
         }
         let create = self.is_mine.then(|| {
-            Button::new("create", "新建")
+            Button::new("create", text::person::create())
                 .icon(IconName::Plus)
                 .variant(ButtonVariant::Ghost)
                 .small()
@@ -457,7 +468,7 @@ impl PersonPage {
             let it = &all[at];
             let songs = it
                 .song_count
-                .map(|songs| format!("{} 首", thousands(songs as usize)));
+                .map(|songs| text::common::songs(thousands(songs as usize)));
             let line = if which == 0 {
                 songs
             } else {
@@ -485,14 +496,17 @@ impl PersonPage {
             div().opacity(part).child(card).into_any_element()
         })
         .titles(move |at| names[at].title.clone().into());
-        let (id, title) = [("made", "创建的歌单"), ("kept", "收藏的歌单")][which];
+        let (id, title) = [
+            ("made", text::person::made()),
+            ("kept", text::person::kept()),
+        ][which];
         let mut section = Section::new(id, title).note(thousands(total)).child(grid);
         if let Some(tool) = tool {
             section = section.tool(tool);
         }
         if count < total {
             let this = cx.entity();
-            let more = Button::new("all", format!("显示全部 {total} 个"))
+            let more = Button::new("all", text::person::show_all(total))
                 .variant(ButtonVariant::Ghost)
                 .on_click(move |_, _, cx| {
                     this.update(cx, |this, cx| {
@@ -509,8 +523,8 @@ impl PersonPage {
     fn ranking(&mut self, profile: &UserProfile, cx: &mut Context<Self>) -> Div {
         let name = &profile.person.user.name;
         let hidden = || {
-            let hidden = Message::new(IconName::Lock, "听歌排行没有公开");
-            div().child(hidden.text(format!("{name} 设成了只有自己能看到")))
+            let hidden = Message::new(IconName::Lock, text::person::ranking_hidden());
+            div().child(hidden.text(text::person::ranking_hidden_hint(name)))
         };
         if !self.is_mine && !profile.shows_ranking {
             return hidden();
@@ -525,14 +539,15 @@ impl PersonPage {
             return hidden();
         }
         let is_empty = state.value().is_none_or(|songs| songs.is_empty());
-        let selected = SPANS.iter().position(|(span, _)| *span == self.span);
+        let spans = spans();
+        let selected = spans.iter().position(|(span, _)| *span == self.span);
         let this = cx.entity();
         let theme = cx.theme();
         let seen = self.is_mine.then(|| {
             let (icon, words) = if profile.shows_ranking {
-                (IconName::Eye, "别人也能看到")
+                (IconName::Eye, text::person::ranking_public())
             } else {
-                (IconName::EyeOff, "只有你能看到")
+                (IconName::EyeOff, text::person::ranking_private())
             };
             div()
                 .flex()
@@ -544,7 +559,7 @@ impl PersonPage {
                 .child(words)
         });
         let list = ranking.listing.songs().cloned();
-        let play = Button::new("play-ranking", "播放")
+        let play = Button::new("play-ranking", text::common::play())
             .icon(IconName::PlayFilled)
             .small()
             .disabled(is_empty)
@@ -561,9 +576,9 @@ impl PersonPage {
             .gap(px(14.))
             .child(
                 Segmented::new("span", selected.unwrap_or(0))
-                    .items(SPANS.map(|(_, name)| name))
+                    .items(spans.map(|(_, name)| name))
                     .on_change(move |index, _, cx| {
-                        this.update(cx, |this, cx| this.look_at(SPANS[index].0, cx));
+                        this.update(cx, |this, cx| this.look_at(spans[index].0, cx));
                     }),
             )
             .children(seen)
@@ -573,9 +588,9 @@ impl PersonPage {
             (_, Some(error)) => Self::failed(&ranking.songs, error),
             (Some(_), None) if is_empty => {
                 let none = if self.span == RankingSpan::Week {
-                    "最近一周没有听歌"
+                    text::person::ranking_empty_week()
                 } else {
-                    "还没有听歌记录"
+                    text::person::ranking_empty()
                 };
                 Message::new(IconName::Chart, none).into_any_element()
             }
@@ -606,9 +621,9 @@ impl PersonPage {
         };
         if all.is_empty() {
             let title = if self.is_mine {
-                "你还没有关注任何人".to_owned()
+                text::person::follows_nobody_you().to_owned()
             } else {
-                format!("{} 没有关注任何人", self.name(cx).unwrap_or_default())
+                text::person::follows_nobody(self.name(cx).unwrap_or_default())
             };
             return div().child(Message::new(IconName::Users, title));
         }
@@ -618,7 +633,10 @@ impl PersonPage {
             .cloned()
             .collect();
         if found.is_empty() {
-            return div().child(Message::new(IconName::Search, "没有找到").text("换个词试试"));
+            return div().child(
+                Message::new(IconName::Search, text::common::nothing_found())
+                    .text(text::common::try_other_words()),
+            );
         }
         let names = found.clone();
         let count = found.len();
@@ -705,7 +723,7 @@ impl Render for PersonPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("person", self.id.0), &self.scroll);
         if self.is_mine && !account::is_signed_in(cx) {
-            let page = frame.child(common::signed_out(common::SYNCED));
+            let page = frame.child(common::signed_out(common::synced()));
             return ComponentUse::new(&META).tag(page);
         }
         let state = self.profile.read(cx).load();
@@ -732,9 +750,10 @@ impl Render for PersonPage {
             }
             None => match error {
                 Some(_) if is_gone => {
-                    let gone = Message::new(IconName::UserX, "找不到这个用户")
-                        .text("账号可能已经注销，或者链接不对")
-                        .action(common::back("返回").icon(IconName::ArrowLeft));
+                    let back = common::back(text::person::not_found_back());
+                    let gone = Message::new(IconName::UserX, text::person::not_found())
+                        .text(text::person::not_found_hint())
+                        .action(back.icon(IconName::ArrowLeft));
                     frame.child(gone.page())
                 }
                 Some(error) => {
@@ -744,7 +763,7 @@ impl Render for PersonPage {
                         profile.update(cx, |it, cx| it.again(cx));
                         playlists.update(cx, |it, cx| it.again(cx));
                     };
-                    let gone = Message::new(IconName::UserX, "找不到这个用户");
+                    let gone = Message::new(IconName::UserX, text::person::not_found());
                     frame.child(common::trouble(&error, gone, retry))
                 }
                 None => {
@@ -758,7 +777,7 @@ impl Render for PersonPage {
                             cx,
                         ))
                         .child(self.tabs(None, cx))
-                        .child(Section::new("made", "创建的歌单").child(pending))
+                        .child(Section::new("made", text::person::made()).child(pending))
                 }
             },
         };
