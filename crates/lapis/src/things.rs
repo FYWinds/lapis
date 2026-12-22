@@ -12,7 +12,7 @@ use lapis_model::{
     Scene, Song, SongId, Track, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
-use lapis_store::Pin;
+use lapis_store::{CacheKey, Pin};
 use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
 
 use crate::account::{Act, needs_account};
@@ -156,6 +156,9 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
         Kind::Playlist(id) | Kind::Chart(id) => {
             let answer = cx.update(|cx| services(cx).backend().playlist(id));
             let playlist = answer.await?;
+            // What it is called is known later, too, when one goes on with it.
+            let profile = cx.update(|cx| services(cx).engine.profile());
+            drop(profile.cache_playlist(playlist.clone()));
             let source = playback::source(&playlist.summary);
             let songs = cx.update(|cx| services(cx).songs.clone());
             let (list, known) = songs.update(cx, |songs, cx| {
@@ -172,7 +175,10 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
         }
         Kind::Album(id) => {
             let answer = cx.update(|cx| services(cx).backend().album(id));
-            Ok(of_songs(answer.await?.songs))
+            let album = answer.await?;
+            let profile = cx.update(|cx| services(cx).engine.profile());
+            drop(profile.cache(CacheKey::album(id), album.clone()));
+            Ok(of_songs(album.songs))
         }
         Kind::Artist(id) => {
             let answer = cx.update(|cx| services(cx).backend().artist(id));
