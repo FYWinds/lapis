@@ -168,7 +168,7 @@ impl RenderOnce for ListHeader {
             titles.reverse();
         }
         let facts = (self.line.is_none() && !self.facts.is_empty())
-            .then(|| SharedString::from(self.facts.join(" · ")));
+            .then(|| SharedString::from(self.facts.join("  ·  ")));
         let line = (self.line.is_some() || facts.is_some()).then(|| {
             div()
                 .h(px(17.))

@@ -122,8 +122,8 @@ impl RenderOnce for Message {
                 window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.)
             }
             Room::Below(header) => {
-                let page = window.viewport_size().height
-                    - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
+                let page =
+                    window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
                 (page - header).max(px(220.))
             }
         };

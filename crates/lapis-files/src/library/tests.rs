@@ -296,6 +296,7 @@ fn changes_show_after_a_scan() {
 fn a_folder_that_is_away_comes_back_with_its_songs() {
     let mut home = Home::new();
     home.put_song("a.mp3", &named("甲"));
+    home.put("bad.mp3", b"nothing");
     let (music, away) = (home.music(), home.dir.path().join("away"));
     let library = home.open(quiet());
     let folder = block_on(library.add_folder(&music)).unwrap();
@@ -305,6 +306,7 @@ fn a_folder_that_is_away_comes_back_with_its_songs() {
     let state = library.scanned();
     assert!(state.songs.all().is_empty() && state.songs.missing().is_empty());
     assert_eq!((state.folders[0].here, state.folders[0].songs), (false, 1));
+    assert_eq!(state.songs.away().len(), 1);
     fs::rename(&away, &music).unwrap();
     let state = library.scanned();
     assert_eq!((state.folders[0].here, state.songs.all()[0].id), (true, id));

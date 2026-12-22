@@ -642,9 +642,15 @@ impl Core {
                 entry.song = None;
                 continue;
             }
+            let is_gone = gone.contains(id);
+            // Nobody misses what could not be played.
+            if info.problem.is_some() && (!folder.here || is_gone) {
+                entry.song = None;
+                continue;
+            }
             let state = if !folder.here {
                 FileState::Away
-            } else if gone.contains(id) {
+            } else if is_gone {
                 FileState::Missing
             } else if let Some(problem) = info.problem {
                 FileState::Unplayable(problem)
