@@ -10,7 +10,7 @@ mod view;
 use std::collections::VecDeque;
 
 use gpui::{App, Context, Entity, Task};
-use lapis_model::{Answer, FileId, Load, Lyrics, Phase, SongId, Track};
+use lapis_model::{Answer, Error, FileId, Load, Lyrics, Phase, SongId, Track};
 
 pub use self::{
     island::Island,
@@ -39,7 +39,7 @@ pub struct CurrentLyrics {
     track: Option<Track>,
     place: Option<Place>,
     words: Load<Words>,
-    kept: VecDeque<(Track, Words)>,
+    kept: VecDeque<(Place, Words)>,
     asking: Task<()>,
 }
 
@@ -103,19 +103,35 @@ impl CurrentLyrics {
         if (self.track, self.place) == (track, place) {
             return;
         }
+        cx.notify();
+        if self.turn(track, place) {
+            self.ask(cx);
+        }
+    }
+
+    /// Goes over to another track, or to where the words of this one are. Says
+    /// whether they have to be asked for.
+    fn turn(&mut self, track: Option<Track>, place: Option<Place>) -> bool {
+        // What was asked for is from another place now.
+        self.asking = Task::ready(());
         if self.track != track {
-            // What was asked for is of another track now.
-            self.asking = Task::ready(());
             self.words.clear();
         }
         (self.track, self.place) = (track, place);
-        cx.notify();
-        let kept = self.kept.iter().find(|(of, _)| Some(*of) == track);
+        let kept = self.kept.iter().find(|(from, _)| Some(*from) == place);
         if let Some((_, words)) = kept {
             self.words = Load::ready(words.clone());
-        } else if track.is_some_and(|track| !matches!(track, Track::Episode(_))) {
-            self.ask(cx);
+            return false;
         }
+        !matches!(track, None | Some(Track::Episode(_)))
+    }
+
+    fn heard(&mut self, from: Place, answer: Result<Words, Error>) {
+        if let Ok(words) = &answer {
+            self.kept.truncate(KEPT - 1);
+            self.kept.push_front((from, words.clone()));
+        }
+        self.words.finish(answer);
     }
 
     /// Asks again after a failure.
@@ -128,11 +144,15 @@ impl CurrentLyrics {
     fn ask(&mut self, cx: &mut Context<Self>) {
         self.words.begin();
         cx.notify();
+        // It is asked once the song is known.
+        let Some(place) = self.place else {
+            return;
+        };
         let engine = services(cx).engine.clone();
-        let answer: Answer<Lyrics> = match self.place {
-            Some(Place::Song(id)) => engine.backend().lyrics(id),
-            Some(Place::Cloud(id)) => engine.backend().cloud_lyrics(id),
-            Some(Place::File(file, song)) => {
+        let answer: Answer<Lyrics> = match place {
+            Place::Song(id) => engine.backend().lyrics(id),
+            Place::Cloud(id) => engine.backend().cloud_lyrics(id),
+            Place::File(file, song) => {
                 let beside = engine.local_lyrics(file);
                 let known = song.map(|id| engine.backend().lyrics(id));
                 Box::pin(async move {
@@ -145,19 +165,12 @@ impl CurrentLyrics {
                     }
                 })
             }
-            // It is asked once the song is known.
-            None => return,
         };
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 network::heard(&answer, cx);
-                let answer = answer.map(Words::from);
-                if let (Some(track), Ok(words)) = (this.track, &answer) {
-                    this.kept.truncate(KEPT - 1);
-                    this.kept.push_front((track, words.clone()));
-                }
-                this.words.finish(answer);
+                this.heard(place, answer.map(Words::from));
                 cx.notify();
             });
         });
@@ -173,4 +186,26 @@ impl CurrentLyrics {
 /// The settings about how words are shown.
 fn choices(cx: &App) -> lapis_store::settings::Lyrics {
     services(cx).settings.read(cx).lyrics.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_turns_out_to_be_a_song_is_asked_about_again() {
+        let file = FileId(7);
+        let track = Some(Track::File(file));
+        let (unknown, known) = (Place::File(file, None), Place::File(file, Some(SongId(1))));
+        let mut lyrics = CurrentLyrics::new();
+        assert!(lyrics.turn(track, Some(unknown)));
+        lyrics.heard(unknown, Ok(Words::Missing));
+
+        assert!(lyrics.turn(track, Some(known)));
+        lyrics.heard(known, Ok(Words::Instrumental));
+        assert!(!lyrics.turn(track, Some(unknown)));
+        assert!(matches!(lyrics.words(), Some(Words::Missing)));
+        assert!(!lyrics.turn(track, Some(known)));
+        assert!(matches!(lyrics.words(), Some(Words::Instrumental)));
+    }
 }

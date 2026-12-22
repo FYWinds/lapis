@@ -241,3 +241,21 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
         },
     );
 }
+
+/// The same where nobody can be asked for the reason.
+pub fn dislike_song(cx: &mut App) {
+    let Some(disliked) = song(cx) else {
+        return;
+    };
+    let reasons = services(cx).backend().dislike_reasons(disliked);
+    cx.spawn(async move |cx| {
+        // The first one is about the song alone.
+        let reason = reasons.await.ok().and_then(|all| all.into_iter().next());
+        cx.update(|cx| {
+            if let Some(reason) = reason.filter(|_| song(cx) == Some(disliked)) {
+                services(cx).engine.player().dislike(reason);
+            }
+        });
+    })
+    .detach();
+}

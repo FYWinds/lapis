@@ -9,7 +9,6 @@ use gpui::{
     canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, with_effect,
 };
 use gpui_base::{Easing, Transition, transition};
-use lapis_model::{PlayState, Track};
 use lapis_store::settings::{DesktopAlignment, LyricColor, LyricDirection, SecondLine};
 use lapis_ui::{ActiveTheme, Icon, IconName, LyricStyle, LyricText, Palette, Segmented, motion};
 
@@ -19,7 +18,12 @@ use super::{
     ink::{self, Ground, Ink},
     place::{self, STRIP, Tools},
 };
-use crate::{desktop, lyrics::CurrentLyrics, now::Now, services::services};
+use crate::{
+    lyrics::CurrentLyrics,
+    now::Now,
+    services::services,
+    transport::{self, Back, Buttons},
+};
 
 const APPEAR: Duration = Duration::from_millis(150);
 const TIP_DELAY: Duration = Duration::from_millis(520);
@@ -288,9 +292,9 @@ impl ToolsView {
         }
         desk.update(cx, |desk, cx| desk.close_panel(cx));
         match key {
-            Key::Back => desktop::press(1, cx),
-            Key::Play => desktop::press(2, cx),
-            Key::On => desktop::press(3, cx),
+            Key::Back => transport::back(cx),
+            Key::Play => services(cx).playback.read(cx).toggle(cx),
+            Key::On => transport::on(cx),
             Key::Retry => {
                 let lyrics = services(cx).lyrics.clone();
                 lyrics.update(cx, CurrentLyrics::retry);
@@ -312,26 +316,26 @@ impl ToolsView {
     }
 
     fn face(&self, key: Key, cx: &App) -> Face {
-        let playback = services(cx).playback.read(cx);
-        let snapshot = playback.snapshot();
-        let track = playback.track();
-        let is_episode = matches!(track, Some(Track::Episode(_)));
-        let queue = &snapshot.queue;
-        let is_idle = track.is_none();
+        let buttons = Buttons::get(cx);
+        let is_idle = !buttons.is_there;
         let (icon, size, tip, is_off) = match key {
-            Key::Back if is_episode => (IconName::Rewind, 17., "退 15 秒", is_idle),
-            Key::Back if queue.is_roaming() => (IconName::ThumbsDown, 16., "不喜欢", is_idle),
-            Key::Back => (IconName::SkipBackFilled, 18., "上一首", is_idle),
-            Key::Play if matches!(snapshot.state, PlayState::Failed(_)) => {
-                (IconName::PlayFilled, 19., "再试一次", false)
+            Key::Back => {
+                let (icon, tip) = buttons.back_face();
+                let size = match buttons.back {
+                    Back::Previous => 18.,
+                    Back::Dislike => 16.,
+                    Back::Leap => 17.,
+                };
+                (icon, size, tip, is_idle)
             }
-            Key::Play if playback.is_playing() => (IconName::PauseFilled, 19., "暂停", is_idle),
-            Key::Play => (IconName::PlayFilled, 19., "播放", is_idle),
-            Key::On if is_episode => (IconName::FastForward, 17., "进 15 秒", is_idle),
+            Key::Play => {
+                let (icon, tip) = buttons.play_face();
+                (icon, 19., tip, is_idle)
+            }
             Key::On => {
-                let is_waiting = queue.is_roaming() && queue.roam().is_waiting();
-                let icon = IconName::SkipForwardFilled;
-                (icon, 18., "下一首", is_idle || is_waiting)
+                let (icon, tip) = buttons.on_face();
+                let size = if buttons.is_episode() { 17. } else { 18. };
+                (icon, size, tip, !buttons.can_go_on())
             }
             Key::Retry => (IconName::RotateCw, 16., "重新加载歌词", false),
             Key::Smaller | Key::Larger => {

@@ -355,7 +355,14 @@ impl Sidebar {
                 } else {
                     0.
                 };
-                let row = self.row(list, entry, (at, count), selected, (low, lifted), cx);
+                let row = self.row(
+                    list,
+                    entry,
+                    (at, count),
+                    (selected == Some(entry.pin), low, lifted),
+                    window,
+                    cx,
+                );
                 let row = if lifted {
                     deferred(row).with_priority(1).into_any_element()
                 } else {
@@ -373,8 +380,8 @@ impl Sidebar {
         list: List,
         entry: &Entry,
         (at, count): (usize, usize),
-        selected: Option<Pin>,
-        (low, lifted): (bool, bool),
+        (selected, low, lifted): (bool, bool, bool),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let menu_id = ElementId::from((entry.key(), "menu"));
@@ -386,8 +393,8 @@ impl Sidebar {
             .within(&self.scroll)
             .grip(self.editing && is_pin)
             .lifted(lifted)
-            .selected(selected == Some(pin))
-            .held(ContextMenu::is_open(menu_id.clone(), cx))
+            .selected(selected)
+            .held(ContextMenu::is_open(menu_id.clone(), window, cx))
             .on_click(move |_, _, cx| {
                 if !clicked.is_spent() {
                     navigator::go(route, cx);

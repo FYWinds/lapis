@@ -50,7 +50,6 @@ impl MediaControls {
         controls.SetIsPlayEnabled(true)?;
         controls.SetIsPauseEnabled(true)?;
         controls.SetIsNextEnabled(true)?;
-        controls.SetIsPreviousEnabled(true)?;
         controls.SetIsStopEnabled(true)?;
         let seeks = events.clone();
         controls.ButtonPressed(&TypedEventHandler::new(
@@ -127,6 +126,10 @@ impl MediaControls {
     /// Whether it is there and gets the media keys.
     pub fn set_enabled(&self, enabled: bool) -> Result<()> {
         self.controls.SetIsEnabled(enabled)
+    }
+
+    pub fn set_can_go_back(&self, can: bool) -> Result<()> {
+        self.controls.SetIsPreviousEnabled(can)
     }
 
     /// Takes the player off the panel.

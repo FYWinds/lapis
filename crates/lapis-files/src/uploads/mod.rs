@@ -282,11 +282,7 @@ impl Uploads {
 
     /// Takes them off the list. The files on this machine stay.
     pub fn cancel(&self, jobs: Vec<UploadId>) {
-        self.worker.tell(move |hub| hub.cancel(Some(jobs)));
-    }
-
-    pub fn cancel_all(&self) {
-        self.worker.tell(|hub| hub.cancel(None));
+        self.worker.tell(move |hub| hub.cancel(jobs));
     }
 
     /// Takes back a cancellation. Works until the next start.

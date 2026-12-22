@@ -666,7 +666,7 @@ fn a_cancelled_download_leaves_nothing() {
     });
     let job = home.add([1])[0];
     home.stopped_at(job, 100_000);
-    home.downloads().cancel_all();
+    home.downloads().cancel(vec![job]);
     home.until("the end", |state| state.jobs.is_empty());
     let start = Instant::now();
     while !home.files().is_empty() {

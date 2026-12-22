@@ -280,7 +280,7 @@ impl Shortcuts {
     }
 
     /// What a shortcut is for.
-    pub fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
+    fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
         places().find(|(action, reach)| self.get(*action, *reach) == Some(shortcut))
     }
 }
