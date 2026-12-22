@@ -1,24 +1,24 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent,
-    Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Window, black, div, prelude::*, px,
-    white,
+    Pixels, RenderOnce, ScrollDelta, ScrollEvent, SharedString, Task, Window, black, div,
+    prelude::*, px, white,
 };
 use gpui_base::slider::SliderState;
 use gpui_base::transition;
 
 use crate::Spinner;
-use crate::bar_button::tipped;
+use crate::press::{Manner, Under};
 use crate::rim::ProgressRim;
 use crate::seek_bar::{Dragged, Naming, Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, ContextMenu, CoverArt, FloatRegion, Glass,
     Icon, IconName, LinkText, Menu, MorphIcon, MorphStyle, Popover, Slider, component_meta,
-    floating, focus, format, motion,
+    floating, format, motion, tipped,
 };
 
 static META: ComponentMeta = component_meta!("PlayerBar");
@@ -280,49 +280,23 @@ impl Disc {
 fn play_button(
     look: Disc,
     playing: Option<bool>,
-    loading: bool,
-    failed: bool,
+    state: &BarState,
     act: Option<Act>,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let began = window.use_keyed_state("loading-since", cx, |_, _| None::<Instant>);
-    let since = began.update(cx, |began, _| {
-        *began = loading.then(|| began.unwrap_or_else(Instant::now));
-        *began
-    });
-    let waits = since.is_some_and(|since| {
-        let elapsed = since.elapsed();
-        if elapsed < PATIENCE {
-            // Looks again when it has taken too long.
-            let view = window.current_view();
-            window
-                .spawn(cx, async move |cx| {
-                    cx.background_executor().timer(PATIENCE - elapsed).await;
-                    let _ = cx.update(|_, cx| cx.notify(view));
-                })
-                .detach();
-        }
-        elapsed >= PATIENCE
-    });
-    let handle = focus::focus_of(&"play-pause".into(), window, cx);
-    let ring = focus::focus_ring(&handle, px(look.size / 2.), window, cx);
+    let is_loading = matches!(state, BarState::Loading) && playing == Some(true);
+    let waits = takes_long(is_loading, window, cx);
     let Disc { ink, icon, .. } = look;
     let [ground, hover, pressed] = look.grounds;
-    let is_playing = playing == Some(true);
-    let button = gpui_base::Button::new("play-pause")
-        .relative()
-        .track_focus(&handle)
-        .key_context(focus::PRESSED)
-        .children(ring)
+    let id = ElementId::from("play-pause");
+    let button = gpui_base::Button::new(id.clone())
         .flex_none()
         .size(px(look.size))
         .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
         .bg(ground)
         .group("play-pause")
+        .styles(|styles| styles.disabled(|style| style.opacity(0.35)))
         .children(look.halo.map(|halo| {
             div()
                 .absolute()
@@ -333,21 +307,9 @@ fn play_button(
                 .invisible()
                 .group_hover("play-pause", |style| style.visible())
         }))
-        .map(|button| {
-            if playing.is_some() {
-                button
-                    .hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
-            } else {
-                button.opacity(0.35)
-            }
-        })
-        .when_some(act.filter(|_| playing.is_some()), |button, act| {
-            button.on_click(move |_, window, cx| act(window, cx))
-        })
         .child(if waits {
             Spinner::new(px(icon + 1.), ink).into_any_element()
-        } else if is_playing {
+        } else if playing == Some(true) {
             Icon::new(IconName::PauseFilled)
                 .size(px(icon))
                 .color(ink)
@@ -358,16 +320,51 @@ fn play_button(
                 .child(Icon::new(IconName::PlayFilled).size(px(icon)).color(ink))
                 .into_any_element()
         });
-    let text = playing.map(|playing| {
-        let text = match (failed, waits, playing) {
-            (true, ..) => "再试一次",
-            (_, true, _) => "正在加载，点一下停住",
-            (.., true) => "暂停",
-            (.., false) => "播放",
-        };
-        text.into()
+    let tip = match (state, playing) {
+        (BarState::Failed(_), _) => "再试一次",
+        _ if waits => "正在加载，点一下停住",
+        (_, Some(true)) => "暂停",
+        _ => "播放",
+    };
+    let manner = Manner {
+        tooltip: Some(tip.into()),
+        disabled: playing.is_none(),
+        on_click: act
+            .map(|act| Rc::new(move |_: &_, window: &mut _, cx: &mut _| act(window, cx)) as _),
+        ..Manner::default()
+    };
+    let button = button.accessibility_label(tip);
+    let under = Under::new(hover, pressed);
+    manner.apply(&id, button, Some(under), px(look.size / 2.), window, cx)
+}
+
+/// Whether something has been loading for so long that it is worth saying.
+fn takes_long(is_loading: bool, window: &mut Window, cx: &mut App) -> bool {
+    let wait = window.use_keyed_state("loading", cx, |_, _| None::<Wait>);
+    if is_loading == wait.read(cx).is_some() {
+        return wait.read(cx).as_ref().is_some_and(|wait| wait.is_over);
+    }
+    wait.update(cx, |state, cx| {
+        *state = is_loading.then(|| Wait {
+            is_over: false,
+            _ends: cx.spawn(async move |wait, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = wait.update(cx, |wait, cx| {
+                    if let Some(wait) = wait {
+                        wait.is_over = true;
+                        cx.notify();
+                    }
+                });
+            }),
+        });
     });
-    tipped("play-pause-tip".into(), button, text).0
+    false
+}
+
+struct Wait {
+    is_over: bool,
+    /// Dropped when it no longer loads.
+    _ends: Task<()>,
 }
 
 /// The button that plays and pauses, as a disc in the colour of the text around
@@ -415,13 +412,10 @@ impl PlayDisc {
 
 impl RenderOnce for PlayDisc {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let is_loading = matches!(self.state, BarState::Loading);
-        let has_failed = matches!(self.state, BarState::Failed(_));
         play_button(
             self.look,
             self.playing,
-            is_loading && self.playing == Some(true),
-            has_failed,
+            &self.state,
             Some(self.act),
             window,
             cx,
@@ -477,7 +471,6 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
         .size(px(48.))
         .cursor_pointer()
         .on_click(move |_, window, cx| open(window, cx))
-        .when(now.is_away, |cover| cover.invisible())
         .child(now.place.measure())
         .child(CoverSwap::new("now-cover", now.cover, px(48.), radius))
         .child(
@@ -493,7 +486,10 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
                 .group_hover("now-cover", |style| style.opacity(1.))
                 .child(Icon::new(IconName::ChevronUp).size(px(20.)).color(white())),
         );
-    let cover = tipped("open-player-tip".into(), cover, Some("打开播放页".into())).0;
+    let cover = div()
+        .flex_none()
+        .when(now.is_away, |cover| cover.invisible())
+        .child(tipped("open-player-tip", "打开播放页", cover));
     let second = match now.state {
         BarState::Failed(trouble) => TroubleLine(trouble).into_any_element(),
         BarState::Sounding | BarState::Loading => Links::new("artists", artists).into_any_element(),
@@ -586,18 +582,15 @@ impl RenderOnce for PlayerBar {
             .use_keyed_state((self.id.clone(), "drag"), cx, |_, _| Dragged::default())
             .read(cx)
             .clone();
-        let state = self.now.as_ref().map(|now| now.state.clone());
-        let is_loading = matches!(state, Some(BarState::Loading));
-        let has_failed = matches!(state, Some(BarState::Failed(_)));
-        let is_sounding = matches!(state, Some(BarState::Sounding));
+        let state = (self.now.as_ref()).map_or(BarState::Loading, |now| now.state.clone());
+        let is_sounding = matches!(state, BarState::Sounding);
         let title = (self.now.as_ref()).map(|now| now.title.name.clone());
         let progress = self.now.as_ref().map(|now| now.progress);
 
         let play = play_button(
             Disc::of_bar(self.now.is_some(), cx),
             self.now.as_ref().map(|_| self.playing),
-            is_loading && self.playing,
-            has_failed,
+            &state,
             self.on_play_pause,
             window,
             cx,
@@ -811,52 +804,42 @@ impl RenderOnce for ModeButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let under = window.use_keyed_state((self.id.clone(), "under"), cx, |_, _| false);
         let is_under = *under.read(cx);
-        let handle = focus::focus_of(&self.id, window, cx);
-        let ring = focus::focus_ring(&handle, self.size / 2., window, cx);
-        let theme = cx.theme();
         let menu_id = ElementId::from((self.id.clone(), "menu"));
         let held = floating::is_open(&menu_id, window, cx);
+        let theme = cx.theme();
         let (hover, pressed) = (theme.hover, theme.pressed);
         let ink = match (self.on, is_under) {
             (true, _) => theme.accent,
             (false, true) => theme.text,
             (false, false) => self.color.unwrap_or(theme.text_on_glass),
         };
-        let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
-        let (tip_id, tip_text, tip_at) = (self.id.clone(), self.name.clone(), bounds.clone());
-        let (flash_id, flash_at, on_click) = (self.id.clone(), bounds.clone(), self.on_click);
         let button = gpui_base::Button::new(self.id.clone())
-            .relative()
-            .track_focus(&handle)
-            .key_context(focus::PRESSED)
-            .children(ring)
             .size(self.size)
             .flex_none()
             .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
             .when(held, |button| button.bg(pressed))
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
-            .on_hover(move |hovered, window, cx| {
+            .accessibility_label(self.name.clone())
+            .child(MorphIcon::new("icon", self.icon, self.icon_size, ink).style(self.style));
+        let on_click = self.on_click;
+        let manner = Manner {
+            tooltip: Some(self.name.clone()),
+            held,
+            act: Some(Rc::new(move |window, cx| Some(on_click(window, cx)))),
+            on_hover: Some(Rc::new(move |is_over, _, cx| {
                 under.update(cx, |under, cx| {
-                    *under = *hovered;
+                    *under = is_over;
                     cx.notify();
                 });
-                floating::hover_tip(&tip_id, tip_at.get(), &tip_text, *hovered, window, cx);
-            })
-            .on_click(move |_, window, cx| {
-                let name = on_click(window, cx);
-                floating::flash_tip(&flash_id, flash_at.get(), name, window, cx);
-            })
-            .child(MorphIcon::new("icon", self.icon, self.icon_size, ink).style(self.style));
-        let menu = self.menu;
+            })),
+            ..Manner::default()
+        };
+        let (under, radius) = (Under::new(hover, pressed), self.size / 2.);
+        let button = manner.apply(&self.id, button, Some(under), radius, window, cx);
         let target = floating::context_over(
             menu_id,
-            floating::measured(button, bounds).into_any_element(),
+            button.into_any_element(),
             self.region,
-            menu,
+            self.menu,
             window,
         );
         let name = self.name;
@@ -876,7 +859,6 @@ pub struct VolumeButton {
     id: ElementId,
     /// From 0 to 100.
     level: Entity<SliderState>,
-    muted: bool,
     region: FloatRegion,
     size: Pixels,
     icon_size: Pixels,
@@ -888,21 +870,19 @@ pub struct VolumeButton {
 
 impl VolumeButton {
     /// `level` goes from 0 to 100 and is kept by the owner, who also turns the
-    /// sound off and on. `is_muted` is asked by the strip, which stays open
-    /// while that changes.
+    /// sound off and on. `is_muted` is asked again and again by the strip, which
+    /// stays open while that changes.
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
         level: &Entity<SliderState>,
         region: &FloatRegion,
-        muted: bool,
         is_muted: impl Fn(&App) -> bool + 'static,
         on_mute: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
             level: level.clone(),
-            muted,
             region: region.clone(),
             size: px(32.),
             icon_size: px(16.),
@@ -982,11 +962,12 @@ impl RenderOnce for VolumeButton {
                 level.read(cx).value().end()
             }
         };
-        let now = shown(self.muted, &self.level, cx);
+        let muted = (self.is_muted)(cx);
+        let now = shown(muted, &self.level, cx);
         let button = BarButton::new((self.id.clone(), "button"), volume_icon(now))
             .size(self.size)
             .icon_size(self.icon_size)
-            .tooltip(if self.muted {
+            .tooltip(if muted {
                 "音量（已静音）".to_owned()
             } else {
                 format!("音量 {now:.0}")

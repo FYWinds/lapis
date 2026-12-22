@@ -201,7 +201,7 @@ impl Render for NowBar {
             .mode(controls.mode(&fit, cx))
             .back(controls.back(&fit, cx))
             .forward(controls::forward(&fit, cx))
-            .volume(controls.volume(&fit, cx))
+            .volume(controls.volume(&fit))
             .on_play_pause(|_, cx| services(cx).playback.read(cx).toggle(cx))
             .on_seek(|to, _, cx| seek(to, cx));
         let chapters = services(cx).playback.read(cx).chapters().cloned();

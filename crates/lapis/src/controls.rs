@@ -187,13 +187,12 @@ impl Controls {
         });
     }
 
-    pub fn volume(&self, fit: &Fit, cx: &App) -> impl IntoElement + use<> {
+    pub fn volume(&self, fit: &Fit) -> impl IntoElement + use<> {
         let is_muted = |cx: &App| services(cx).settings.read(cx).remembered.muted;
         let button = VolumeButton::new(
             fit.id("volume"),
             &self.volume,
             &fit.region,
-            is_muted(cx),
             is_muted,
             |muted, _, cx| {
                 let preferences = services(cx).engine.preferences();

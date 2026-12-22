@@ -2,14 +2,13 @@
 
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString, Window, div, prelude::*, px,
     relative,
 };
-use gpui_base::Easing;
 use lapis_experiments::registry::TrackRowDensity;
 
 use crate::measure::text_width;
@@ -29,8 +28,6 @@ const PADDING: f32 = 8.;
 const HEAD: f32 = 32.;
 const HEAD_GAP: f32 = 2.;
 const GROUP: &str = "track-row";
-/// How long the heart jumps after it was pressed.
-const POP: Duration = Duration::from_millis(320);
 /// A name keeps room for six characters, whatever else is on its line; the
 /// artists after it are not worth less than this.
 const LEAST_TITLE: f32 = 90.;
@@ -1273,15 +1270,7 @@ impl TrackRow {
         } else {
             IconName::Heart
         };
-        let scale = self.popped.map_or(1., |at| {
-            let done = motion::since(at, POP, Easing::Linear, window, cx);
-            let ease = |part: f32| Easing::EaseOut.sample(part);
-            if done < 0.5 {
-                0.82 + 0.34 * ease(done * 2.)
-            } else {
-                1.16 - 0.16 * ease(done * 2. - 1.)
-            }
-        });
+        let scale = (self.popped).map_or(1., |since| motion::pop(since, window, cx));
         let button = IconButton::new("like", icon)
             .size(px(28.))
             .icon_size(px(15. * scale))

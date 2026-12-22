@@ -30,7 +30,6 @@ static META: ComponentMeta = component_meta!("RoamPage");
 const DEAL: Duration = Duration::from_millis(460);
 const FADE: Duration = Duration::from_millis(240);
 const COME: Duration = Duration::from_millis(360);
-const POP: Duration = Duration::from_millis(320);
 
 /// Where a card lies: moved aside by a part of its side and some pixels,
 /// turned about its upper left corner, and how large it is.
@@ -475,15 +474,7 @@ impl RoamPage {
         }
         let id = song.id;
         let liked = services(cx).library.read(cx).is_liked(id);
-        let grown = self.popped.map_or(1., |since| {
-            let done = motion::since(since, POP, gpui_base::Easing::Linear, window, cx);
-            let ease = |part: f32| gpui_base::Easing::EaseOut.sample(part);
-            if done < 0.5 {
-                0.82 + 0.34 * ease(done * 2.)
-            } else {
-                1.16 - 0.16 * ease(done * 2. - 1.)
-            }
-        });
+        let grown = (self.popped).map_or(1., |since| motion::pop(since, window, cx));
         let reasons = self.reasons.as_ref().map(|(_, reasons)| reasons.clone());
         let dislike = DropdownMenu::new(
             "dislike",
