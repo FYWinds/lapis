@@ -160,16 +160,21 @@ fn downloading(
                 .description(words::trouble(&error))
                 .tone(ToastTone::Error);
         }
-        (Ok(added), Some(title)) if added.jobs.is_empty() => {
-            Toast::new(format!("《{title}》已经下载过了"))
-        }
-        (Ok(added), None) if added.jobs.is_empty() => Toast::new(format!("{all}都已经下载过了")),
+        (Ok(added), title) if added.jobs.is_empty() => Toast::new(match (title, added.coming) {
+            (Some(title), 0) => format!("《{title}》已经下载过了"),
+            (Some(title), _) => format!("《{title}》已经在下载了"),
+            (None, 0) => format!("{all}都已经下载过了"),
+            (None, _) => format!("{all}都已经在下载，或者下载过了"),
+        }),
         (Ok(_), Some(title)) => Toast::new(format!("开始下载《{title}》")),
         (Ok(added), None) => {
             let toast = Toast::new(format!("正在下载 {} {unit}", added.jobs.len()));
-            match added.already {
+            match added.already + added.coming {
                 0 => toast,
-                already => toast.description(format!("{already} {unit}已经下载过")),
+                there if added.coming == 0 => {
+                    toast.description(format!("{there} {unit}已经下载过"))
+                }
+                there => toast.description(format!("{there} {unit}已经在下载，或者下载过")),
             }
         }
     };
