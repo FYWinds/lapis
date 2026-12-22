@@ -953,7 +953,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
         play_count: 9,
         mark: None,
         number: Some(3),
-        published_at: 0,
+        published_at: None,
         duration: Duration::from_secs(60),
         description: None,
         songs: Vec::new(),
@@ -964,7 +964,7 @@ fn episodes_and_cloud_files_are_downloaded_too() {
         name: name.into(),
         size: 0,
         bitrate: 256_000,
-        added_at: 0,
+        added_at: None,
     };
     home.service.change(|shop| {
         let file: Arc<[u8]> = testing::mp3(61).into();

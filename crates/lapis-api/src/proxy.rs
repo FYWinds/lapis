@@ -149,7 +149,8 @@ impl Lines {
 pub struct Exit {
     proxy: Proxy,
     lines: Arc<Lines>,
-    /// What the lines were made for, and when that was last looked at.
+    /// What the lines were made for, and when that was last looked at. The text
+    /// for debugging is all that can be compared of it; it leaves out logins.
     system: String,
     looked: Instant,
 }

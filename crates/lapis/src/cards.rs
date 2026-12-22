@@ -12,7 +12,6 @@ use lapis_ui::format::{count, thousands};
 use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 
 use crate::episodes::Group;
-use crate::listened::is_playing;
 use crate::services::services;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, episodes, navigator, song_marks};
@@ -155,8 +154,8 @@ pub fn episode(
     let (played, group) = (group.clone(), group.clone());
     let card = Card::new(("episode", id.0), shape, width, episode.title.clone())
         .cover(cover)
-        .playing(is_playing(id, cx))
-        .on_play(move |_, _, cx| played.toggle(at, cx))
+        .playing(episodes::playing(id, cx))
+        .on_play(move |_, _, cx| played.play(at, cx))
         .menu(move |_, cx| group.menu(at, cx));
     let card = if shape == CardShape::Row {
         // A small picture has no room for words on it.
@@ -184,15 +183,6 @@ pub fn chart(
     cx: &mut App,
 ) -> Card {
     of(Thing::from(chart), shape, width, window, cx).details(chart.schedule.clone())
-}
-
-pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
-    let card = of(Thing::from(person), CardShape::Round, width, window, cx);
-    match (&person.signature, person.fan_count) {
-        (Some(signature), _) if !signature.is_empty() => card.details(signature.clone()),
-        (_, Some(fans)) => card.details(format!("{} 粉丝", count(fans))),
-        _ => card,
-    }
 }
 
 /// A chart with its first songs.
@@ -250,7 +240,10 @@ fn thing(kind: Kind, title: &Arc<str>, artwork: &Artwork) -> Thing {
 
 impl From<&PlaylistSummary> for Thing {
     fn from(it: &PlaylistSummary) -> Self {
-        thing(Kind::Playlist(it.id), &it.title, &it.artwork)
+        Self {
+            summary: Summary::Playlist(Arc::new(it.clone())),
+            ..thing(Kind::Playlist(it.id), &it.title, &it.artwork)
+        }
     }
 }
 

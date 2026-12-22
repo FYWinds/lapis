@@ -13,7 +13,7 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::{CacheKey, Pin};
-use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Menu, MenuItem, toast};
 
 use crate::account::{Act, needs_account};
 use crate::route::Route;
@@ -44,8 +44,9 @@ pub struct Thing {
 /// What there is to know about it for taking it into the collection.
 #[derive(Debug, Clone)]
 pub enum Summary {
-    /// Its number and name are enough.
+    /// Its number and name have to do.
     Unknown,
+    Playlist(Arc<PlaylistSummary>),
     Album(Arc<AlbumSummary>),
     Artist(Arc<ArtistSummary>),
     Podcast(Arc<PodcastSummary>),
@@ -55,7 +56,7 @@ pub enum Summary {
 struct Contents {
     list: Vec<Candidate>,
     /// The songs among them that are known.
-    songs: Vec<Song>,
+    songs: Vec<Arc<Song>>,
     source: Source,
 }
 
@@ -67,6 +68,22 @@ impl Global for Charts {}
 
 pub fn know_chart(id: PlaylistId, cx: &mut App) {
     cx.default_global::<Charts>().0.insert(id);
+}
+
+/// Those of the last time, for who comes to one before any was shown.
+pub fn recall_charts(cx: &App) {
+    let kept = services(cx).engine.profile().cached(CacheKey::charts());
+    cx.spawn(async move |cx| {
+        let Ok(Some(kept)) = kept.await else {
+            return;
+        };
+        cx.update(|cx| {
+            for chart in kept.value.iter().flat_map(|group| &group.charts) {
+                know_chart(chart.id, cx);
+            }
+        });
+    })
+    .detach();
 }
 
 /// The page of a playlist, which for a chart is another one.
@@ -128,9 +145,8 @@ impl Kind {
 
     /// Whether what plays is from it, and `true` while that is not paused.
     pub fn playing(self, cx: &App) -> Option<bool> {
-        let playback = services(cx).playback.read(cx);
-        (self.origin() != Origin::Other && playback.is_from(self.origin()))
-            .then(|| playback.is_playing())
+        let origin = Some(self.origin()).filter(|origin| *origin != Origin::Other)?;
+        services(cx).playback.read(cx).plays_from(origin)
     }
 }
 
@@ -149,7 +165,7 @@ impl Thing {
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
     let of_songs = |songs: Vec<Song>| Contents {
         list: songs.iter().map(Candidate::from).collect(),
-        songs,
+        songs: songs.into_iter().map(Arc::new).collect(),
         source: thing.source(),
     };
     match thing.kind {
@@ -160,12 +176,12 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
             let profile = cx.update(|cx| services(cx).engine.profile());
             drop(profile.cache_playlist(playlist.clone()));
             let source = playback::source(&playlist.summary);
+            let known: Vec<_> = playlist.songs.into_iter().map(Arc::new).collect();
             let songs = cx.update(|cx| services(cx).songs.clone());
-            let (list, known) = songs.update(cx, |songs, cx| {
-                songs.add(playlist.songs.clone(), cx);
+            let list = songs.update(cx, |songs, cx| {
+                songs.add(known.iter().cloned(), cx);
                 let ids = playlist.entries.iter().map(|entry| entry.song);
-                let list = ids.map(|id| songs.candidate(id)).collect();
-                (list, playlist.songs)
+                ids.map(|id| songs.candidate(id)).collect()
             });
             Ok(Contents {
                 list,
@@ -220,10 +236,15 @@ fn with_contents(
     cx.spawn(async move |cx| {
         let contents = contents(thing, cx).await;
         cx.update(|cx| match contents {
-            Ok(contents) => then(contents, cx),
+            Ok(contents) => {
+                let songs = services(cx).songs.clone();
+                songs.update(cx, |songs, cx| {
+                    songs.add(contents.songs.iter().cloned(), cx)
+                });
+                then(contents, cx);
+            }
             Err(error) => {
-                let failed = Toast::new(failure).description(words::trouble(&error));
-                toast(cx, failed.tone(ToastTone::Error));
+                toast(cx, words::failed(failure, &error));
             }
         });
     })
@@ -251,8 +272,6 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
                 if shuffled {
                     playback.choose_mode(PlayMode::Shuffle, true, cx);
                 }
-                let songs = services(cx).songs.clone();
-                songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
                 playback.play_list(contents.list, None, contents.source, cx);
             });
         },
@@ -276,8 +295,6 @@ fn play_at(thing: &Thing, track: Track, moment: Option<Duration>, cx: &mut App) 
         "没能播放",
         move |contents, cx| {
             let at = (contents.list.iter()).position(|candidate| candidate.track == track);
-            let songs = services(cx).songs.clone();
-            songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
             // It may have been taken out meanwhile.
             if let Some(moment) = moment.filter(|_| at.is_some()) {
                 services(cx).engine.player().set_start(track, Some(moment));
@@ -297,8 +314,6 @@ fn play_next(thing: &Thing, cx: &mut App) {
         thing,
         "没能加进来",
         move |contents, cx| {
-            let songs = services(cx).songs.clone();
-            songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
             song_actions::line_up(&title, contents.list, contents.source, cx);
         },
         cx,
@@ -325,10 +340,9 @@ pub fn download(thing: &Thing, cx: &mut App) {
             cx.spawn(async move |cx| {
                 let songs = answer.await;
                 cx.update(|cx| match songs {
-                    Ok(songs) => download_songs(songs, cx),
+                    Ok(songs) => download_songs(songs.into_iter().map(Arc::new), cx),
                     Err(error) => {
-                        let failed = Toast::new(failure).description(words::trouble(&error));
-                        toast(cx, failed.tone(ToastTone::Error));
+                        toast(cx, words::failed(failure, &error));
                     }
                 });
             })
@@ -338,11 +352,10 @@ pub fn download(thing: &Thing, cx: &mut App) {
     );
 }
 
-fn download_songs(songs: Vec<Song>, cx: &mut App) {
-    let songs = songs
-        .into_iter()
-        .filter(|song| song.access.play == Playability::Playable);
-    song_actions::download(songs.map(Arc::new).collect(), cx);
+fn download_songs(songs: impl IntoIterator<Item = Arc<Song>>, cx: &mut App) {
+    let songs = songs.into_iter();
+    let songs = songs.filter(|song| song.access.play == Playability::Playable);
+    song_actions::download(songs.collect(), cx);
 }
 
 /// How an account stands to a playlist, as far as is known.
@@ -370,7 +383,7 @@ pub fn is_kept(thing: &Thing, cx: &App) -> Option<bool> {
             .shelf::<PodcastSummary>()
             .has(it.id.0)
             .unwrap_or(false),
-        (Summary::Unknown, Kind::Playlist(id) | Kind::Chart(id)) => match kind_of(id, cx) {
+        (_, Kind::Playlist(id) | Kind::Chart(id)) => match kind_of(id, cx) {
             PlaylistKind::Own | PlaylistKind::Liked => return None,
             PlaylistKind::Subscribed => true,
             PlaylistKind::Other => false,
@@ -385,10 +398,9 @@ pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
         (Summary::Album(it), _) => collection::keep((**it).clone(), on, cx),
         (Summary::Artist(it), _) => collection::keep((**it).clone(), on, cx),
         (Summary::Podcast(it), _) => collection::keep((**it).clone(), on, cx),
+        (_, Kind::Playlist(id) | Kind::Chart(id)) if !on => dialogs::unsubscribe(id, cx),
+        (Summary::Playlist(it), _) => dialogs::subscribe((**it).clone(), true, cx),
         (Summary::Unknown, Kind::Playlist(id) | Kind::Chart(id)) => {
-            if !on {
-                return dialogs::unsubscribe(id, cx);
-            }
             // As much of it as a list of playlists shows.
             let playlist = PlaylistSummary {
                 id,

@@ -2,10 +2,11 @@
 
 mod cloud;
 pub mod dialogs;
+pub mod download_folder;
 mod downloads;
 mod drop;
 mod folders;
-pub mod groups;
+mod groups;
 mod halves;
 mod local;
 mod matching;
@@ -15,25 +16,22 @@ mod shelf;
 mod transfers;
 mod trouble;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
     SharedString, Window, div, prelude::*, px, relative,
 };
-use lapis_model::Error;
-use lapis_ui::{
-    ActiveTheme, Icon, IconName, ListHeader, MenuTrigger, Toast, ToastTone, motion, toast,
-};
+use lapis_ui::{ActiveTheme, Icon, IconName, ListHeader, MenuTrigger, motion};
 
 pub use self::cloud::CloudPage;
-pub use self::groups::route_of;
+pub use self::groups::{downloads_source, local_source};
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
+use crate::navigator;
 use crate::outside::{self, Wanted};
 use crate::route::Route;
-use crate::{navigator, words};
 
 /// How long what is in a tab takes to come up, and from how far below.
 const COME: Duration = Duration::from_millis(360);
@@ -52,12 +50,20 @@ fn shown(path: &Path) -> String {
     path.to_string_lossy().replace('/', "\\")
 }
 
+/// The letter of the disk a path is on, if that has one.
+pub fn disk(path: &Path) -> Option<char> {
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else {
+        return None;
+    };
+    Some(letter.to_ascii_uppercase().into())
+}
+
 /// The disk of a path in words: `D 盘`.
 fn disk_of(path: &Path) -> String {
-    match shown(path).split_once(':') {
-        Some((letter, _)) if letter.len() == 1 => format!("{} 盘", letter.to_uppercase()),
-        _ => "磁盘".to_owned(),
-    }
+    disk(path).map_or("磁盘".to_owned(), |letter| format!("{letter} 盘"))
 }
 
 /// Has the user choose, and calls `then` unless nothing was chosen.
@@ -79,11 +85,6 @@ fn choose_paths(
 
 fn go_to_downloads(cx: &mut App) {
     navigator::go(Route::Downloads, cx);
-}
-
-fn complain(title: impl Into<SharedString>, error: &Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
 }
 
 /// What came up in place of something else a moment ago, still on its way.
@@ -346,5 +347,17 @@ impl RenderOnce for PlaceButton {
             .child(small(self.icon, 13.))
             .child(div().min_w_0().truncate().child(self.text))
             .when(self.opens, |it| it.child(small(IconName::ChevronDown, 12.)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disk_is_known_by_its_letter() {
+        assert_eq!(disk(Path::new(r"d:\Music\lapis")), Some('D'));
+        assert_eq!(disk(Path::new(r"\\?\C:\Users")), Some('C'));
+        assert_eq!(disk(Path::new(r"\\server\music")), None);
     }
 }

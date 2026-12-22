@@ -76,18 +76,6 @@ pub fn thousands(value: usize) -> String {
     out
 }
 
-/// How far a development build pretends the clock has run on, in milliseconds.
-#[cfg(feature = "devtools")]
-pub static AHEAD: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-
-/// Now, in milliseconds since the epoch.
-fn now() -> i64 {
-    let now = Timestamp::now().as_millisecond();
-    #[cfg(feature = "devtools")]
-    let now = now + AHEAD.load(std::sync::atomic::Ordering::Relaxed);
-    now
-}
-
 /// Turns points in time into days where the user is. Keep one for a whole
 /// list: looking the time zone up is the expensive part.
 pub struct Calendar {
@@ -100,7 +88,7 @@ impl Calendar {
     pub fn now() -> Self {
         Self {
             zone: TimeZone::system(),
-            now: now(),
+            now: crate::clock::now().as_millisecond(),
         }
     }
 

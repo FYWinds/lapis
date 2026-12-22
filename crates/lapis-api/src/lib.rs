@@ -63,7 +63,7 @@ pub use signing::{SignerKind, SigningStatus, SigningTrouble};
 
 pub struct Config {
     /// Shows the service a made-up device instead of this one. Changes while the
-    /// client runs go through [`Api::set_random_device`]; a session that was
+    /// client runs go through [`Connection::set_random_device`]; a session that was
     /// signed in on the other device ends at the start.
     pub random_device: bool,
     pub proxy: Proxy,
@@ -93,6 +93,35 @@ impl Default for Upkeep {
             recover: true,
         }
     }
+}
+
+/// What the service has beside its content.
+pub trait Connection: Send + Sync {
+    /// Whether the music service can be reached through a proxy, without using
+    /// it for anything else. Says nothing about the user.
+    fn try_proxy(&self, proxy: Proxy) -> Answer<()>;
+
+    /// Goes on as a made-up device, or as this machine again. That signs out
+    /// first; whoever wants to go on has to sign in as the other device. Both
+    /// devices are kept, so that each stays the same one however often this
+    /// changes.
+    ///
+    /// Everything happens in the right order here, and the setting is to be
+    /// kept once this has answered. When it fails nothing has changed.
+    fn set_random_device(&self, random: bool) -> Answer<()>;
+
+    fn signing(&self) -> SigningStatus;
+
+    /// Tells when [`signing`](Self::signing) says something else.
+    fn watch_signing(&self) -> Watch;
+
+    /// Looks for the sign service again, and starts over with it. Answers with
+    /// what came of it, which can still be
+    /// [`Connecting`](SigningStatus::Connecting).
+    fn retry_signing(&self) -> Answer<SigningStatus>;
+
+    /// Another sign service, from as soon as it is found.
+    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus>;
 }
 
 /// Runs its requests on threads of its own, so its answers can be awaited
@@ -133,51 +162,6 @@ impl Api {
         self.client.set_proxy(proxy)
     }
 
-    /// Whether the music service can be reached through a proxy, without using
-    /// it for anything else. Says nothing about the user.
-    pub fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
-        self.run(async move |client: Arc<Client>| client.try_proxy(proxy).await)
-    }
-
-    /// Goes on as a made-up device, or as this machine again. That signs out
-    /// first; whoever wants to go on has to sign in as the other device. Both
-    /// devices are kept, so that each stays the same one however often this
-    /// changes.
-    ///
-    /// Everything happens in the right order here, and the setting is to be
-    /// kept once this has answered. When it fails nothing has changed.
-    pub fn set_random_device(&self, random: bool) -> Answer<()> {
-        self.carry_out(async move |client: Arc<Client>| {
-            block_in_place(|| client.set_random_device(random))
-                .map_err(|error| Error::new(ErrorKind::Storage, format!("the device: {error}")))
-        })
-    }
-
-    pub fn signing(&self) -> SigningStatus {
-        self.client.signing_status()
-    }
-
-    /// Tells when [`signing`](Self::signing) says something else.
-    pub fn watch_signing(&self) -> Watch {
-        self.client.board.watch()
-    }
-
-    /// Looks for the sign service again, and starts over with it. Answers with
-    /// what came of it, which can still be
-    /// [`Connecting`](SigningStatus::Connecting).
-    pub fn retry_signing(&self) -> Answer<SigningStatus> {
-        self.carry_out(async |client: Arc<Client>| {
-            client.clone().reconnect().await;
-            Ok(client.signing_status())
-        })
-    }
-
-    /// Another sign service, from as soon as it is found.
-    pub fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
-        self.client.set_signer(signer);
-        self.retry_signing()
-    }
-
     /// How it goes with telling the service what was played.
     pub fn reports_status(&self) -> ReportsStatus {
         self.client.reports_status()
@@ -206,6 +190,39 @@ impl Api {
     {
         let work = self.runtime().spawn(work(self.client.clone()));
         Box::pin(async { settled(work.await) })
+    }
+}
+
+impl Connection for Api {
+    fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
+        self.run(async move |client: Arc<Client>| client.try_proxy(proxy).await)
+    }
+
+    fn set_random_device(&self, random: bool) -> Answer<()> {
+        self.carry_out(async move |client: Arc<Client>| {
+            block_in_place(|| client.set_random_device(random))
+                .map_err(|error| Error::new(ErrorKind::Storage, format!("the device: {error}")))
+        })
+    }
+
+    fn signing(&self) -> SigningStatus {
+        self.client.signing_status()
+    }
+
+    fn watch_signing(&self) -> Watch {
+        self.client.board.watch()
+    }
+
+    fn retry_signing(&self) -> Answer<SigningStatus> {
+        self.carry_out(async |client: Arc<Client>| {
+            client.clone().reconnect().await;
+            Ok(client.signing_status())
+        })
+    }
+
+    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
+        self.client.set_signer(signer);
+        self.retry_signing()
     }
 }
 

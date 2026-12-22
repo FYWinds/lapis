@@ -15,7 +15,6 @@ use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, length};
 use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast};
 
-use crate::listened::is_playing;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick, copy_link, next_words};
@@ -36,6 +35,11 @@ impl Stocked for Episode {
     fn ask(backend: &dyn Backend, ids: Vec<EpisodeId>) -> Answer<Vec<Self>> {
         backend.episodes(ids)
     }
+}
+
+/// Whether this is the one that plays, and `true` while it is not paused.
+pub fn playing(id: EpisodeId, cx: &App) -> Option<bool> {
+    services(cx).playback.read(cx).plays(Track::Episode(id))
 }
 
 /// Where episodes of one podcast are played from.
@@ -92,12 +96,12 @@ pub fn price(episode: &Episode) -> Option<&'static str> {
 
 /// When it came out, where the service tells.
 pub fn day(episode: &Episode, calendar: &Calendar) -> Option<String> {
-    (episode.published_at > 0).then(|| calendar.on_day(episode.published_at))
+    episode.published_at.map(|at| calendar.on_day(at))
 }
 
 /// The same with the year, for a column of them.
 pub fn date(episode: &Episode, calendar: &Calendar) -> Option<String> {
-    (episode.published_at > 0).then(|| calendar.date(episode.published_at))
+    episode.published_at.map(|at| calendar.date(at))
 }
 
 /// How long it is, where the service tells.
@@ -143,7 +147,7 @@ pub fn play(episodes: &[Arc<Episode>], at: usize, source: Source, cx: &mut App) 
         return;
     };
     let playback = services(cx).playback.clone();
-    if is_playing(episode.id, cx).is_some() {
+    if playing(episode.id, cx).is_some() {
         return playback.read(cx).toggle(cx);
     }
     if stops(episode, cx) {
@@ -348,17 +352,9 @@ impl Group {
         }
     }
 
+    /// Plays them from this one on, or pauses it.
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
-    }
-
-    /// The same, or pauses it.
-    pub fn toggle(&self, at: usize, cx: &mut App) {
-        if is_playing(self.episodes[at].id, cx).is_some() {
-            services(cx).playback.read(cx).toggle(cx);
-        } else {
-            self.play(at, cx);
-        }
     }
 
     pub fn menu(&self, at: usize, cx: &mut App) -> Menu {
@@ -376,7 +372,7 @@ impl Group {
     pub fn play_from(&self, at: usize, moment: Duration, cx: &mut App) {
         let episode = &self.episodes[at];
         let track = Track::Episode(episode.id);
-        let is_current = is_playing(episode.id, cx).is_some();
+        let is_current = playing(episode.id, cx).is_some();
         if !is_current && stops(episode, cx) {
             return;
         }
@@ -420,7 +416,7 @@ impl Group {
             .mark(why.and_then(|_| badge(&episode)))
             .blocked(why.map(Into::into))
             .heard(listened.read(cx).mark(id, cx))
-            .playing(is_playing(id, cx))
+            .playing(playing(id, cx))
             .on_open(move |_, _, cx| open(&for_page, cx))
             .on_play(move |_, _, cx| play.play(at, cx))
             .menu(move |_, cx| group.menu(at, cx))

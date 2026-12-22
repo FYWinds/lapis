@@ -160,6 +160,12 @@ where
     }))
 }
 
+/// A point in time. The service writes zero, or something before it, for none.
+pub fn moment<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+    let at: Option<i64> = loose(deserializer)?;
+    Ok(at.filter(|&at| at > 0))
+}
+
 /// Reads a record. The service writes some fields twice: once as part of the
 /// record and once among its extensions.
 pub fn read<T: DeserializeOwned>(text: &str) -> serde_json::Result<T> {

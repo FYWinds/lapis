@@ -19,17 +19,16 @@ use lapis_player::queue::Source;
 use lapis_store::{CacheKey, Cached, CollectedState};
 use lapis_ui::format::{Calendar, count, thousands};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse,
+    ActiveTheme, Badge, BadgeTone, Button, ButtonVariant, Cell, Chip, ComponentMeta, ComponentUse,
     CoverArt, DropdownMenu, FindField, IconButton, IconName, InputState, Menu, MenuItem, Message,
     PageFrame, PageHeader, PageScroll, Select, SelectOption, Spinner, Tabs, TrackColumn, TrackRow,
     TrackTable, component_meta, metrics, page_width, text_width,
 };
 
-use super::super::common::{come, comments, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, section, stale, trouble};
 use super::parts;
 use crate::comments::Comments;
 use crate::episodes;
-use crate::listened::is_playing;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -78,11 +77,24 @@ struct Found {
     _asking: Task<()>,
 }
 
+/// What the page says that takes looking through all of its episodes, and
+/// through what was heard. It is drawn too often for that.
+#[derive(Default)]
+struct Digest {
+    /// It is known what was heard.
+    is_known: bool,
+    /// What the large button plays: the one that plays, else the one left in the
+    /// middle last, else the latest one that is new and can be heard.
+    target: Option<Arc<Episode>>,
+    begun: usize,
+    free: usize,
+}
+
 type Known = Rc<RefCell<HashMap<EpisodeId, Arc<Episode>>>>;
 
 pub struct PodcastPage {
     id: PodcastId,
-    podcast: Load<Podcast>,
+    podcast: Load<Arc<Podcast>>,
     /// How many came out since the user was here.
     fresh: u32,
     order: EpisodeOrder,
@@ -95,6 +107,7 @@ pub struct PodcastPage {
     fetching: Task<()>,
     /// Every one that was seen, for the rows.
     known: Known,
+    digest: Digest,
     /// One that was left in the middle and is not among them yet.
     sought: Option<EpisodeId>,
     songs: Option<Entity<SongList>>,
@@ -120,8 +133,11 @@ impl PodcastPage {
         let services = services(cx);
         let (playback, collection) = (services.playback.clone(), services.collection.clone());
         let listened = services.listened.clone();
-        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
-            .detach();
+        cx.subscribe(&playback, |this, _, _: &Turned, cx| {
+            this.look_through(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
         listened.update(cx, |listened, cx| listened.want_podcast(id, cx));
@@ -145,6 +161,7 @@ impl PodcastPage {
             piece: Load::default(),
             fetching: Task::ready(()),
             known: Known::default(),
+            digest: Digest::default(),
             sought: None,
             songs: None,
             filter: if free { Filter::Free } else { Filter::All },
@@ -177,8 +194,7 @@ impl PodcastPage {
                 && let Ok(Some(Cached { value, .. })) = kept.await
             {
                 let _ = this.update(cx, |this, cx| {
-                    this.podcast = Load::ready(value);
-                    this.podcast.begin();
+                    this.podcast = Load::kept(Arc::new(value));
                     this.renew(cx);
                 });
             }
@@ -194,11 +210,11 @@ impl PodcastPage {
                 let profile = services(cx).engine.profile();
                 drop(profile.cache(CacheKey::podcast(self.id), podcast.clone()));
                 self.see(&podcast, cx);
-                self.podcast = Load::ready(podcast);
+                self.podcast = Load::ready(Arc::new(podcast));
                 self.renew(cx);
             }
             Err(error) => {
-                if is_gone(&error) {
+                if error.is_gone() {
                     // What is kept of it is of no use either.
                     self.podcast.clear();
                 } else if self.podcast.value().is_some() {
@@ -363,6 +379,7 @@ impl PodcastPage {
 
     /// Has the list show what it should by now.
     fn renew(&mut self, cx: &mut Context<Self>) {
+        self.look_through(cx);
         cx.notify();
         if self.podcast.value().is_none() {
             // The player is told by the list what the podcast is called.
@@ -418,7 +435,7 @@ impl PodcastPage {
         // What can be heard may have changed as well.
         let is_other = version != self.version && self.has_price();
         self.version = version;
-        self.seek_unfinished(cx);
+        self.look_through(cx);
         let is_other = is_other
             || self.filter != Filter::All
                 && self.songs.as_ref().is_some_and(|songs| {
@@ -433,11 +450,27 @@ impl PodcastPage {
         }
     }
 
-    /// The button names the episode it goes on with, which may be far down.
-    fn seek_unfinished(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.unfinished(cx) else {
-            return;
+    /// To be called when the episodes, what plays or what was heard has changed.
+    fn look_through(&mut self, cx: &mut Context<Self>) {
+        let listened = services(cx).listened.read(cx);
+        let begun = listened.begun_of(self.id, cx);
+        let is_known = begun.is_some();
+        let begun = begun.unwrap_or_default();
+        let last = begun.iter().max_by_key(|progress| progress.at);
+        let last = last.map(|progress| progress.episode);
+        self.digest = Digest {
+            is_known,
+            target: self.target(last, cx),
+            begun: begun.len(),
+            free: self.episodes.iter().filter(|it| is_free(it)).count(),
         };
+        if let Some(last) = last {
+            self.seek(last, cx);
+        }
+    }
+
+    /// The button names the episode it goes on with, which may be far down.
+    fn seek(&mut self, id: EpisodeId, cx: &mut Context<Self>) {
         if self.known.borrow().contains_key(&id) || self.sought == Some(id) {
             return;
         }
@@ -449,18 +482,33 @@ impl PodcastPage {
             };
             let _ = this.update(cx, |this, cx| {
                 this.known.borrow_mut().insert(id, Arc::new(episode));
+                this.look_through(cx);
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// The one that was left in the middle last.
-    fn unfinished(&self, cx: &App) -> Option<EpisodeId> {
+    /// `last` was left in the middle last.
+    fn target(&self, last: Option<EpisodeId>, cx: &App) -> Option<Arc<Episode>> {
+        let known = self.known.borrow();
+        let playback = services(cx).playback.read(cx);
+        if let Some(Track::Episode(id)) = playback.track()
+            && let Some(episode) = known.get(&id)
+        {
+            return Some(episode.clone());
+        }
+        let plays = |episode: &&Arc<Episode>| episodes::blocked(episode, cx).is_none();
+        if let Some(episode) = last.and_then(|id| known.get(&id)).filter(plays) {
+            return Some(episode.clone());
+        }
         let listened = services(cx).listened.read(cx);
-        let all = listened.of_podcast(self.id, cx)?;
-        let begun = all.iter().find(|it| listened.is_begun(it.episode, cx));
-        begun.map(|progress| progress.episode)
+        let place = |episode: &&Arc<Episode>| {
+            let is_new = !listened.is_finished(episode.id, cx);
+            (is_new, episode.number, episode.published_at)
+        };
+        let all = self.episodes.iter().filter(plays);
+        all.max_by_key(place).cloned()
     }
 
     fn source(&self) -> Source {
@@ -649,41 +697,13 @@ impl PodcastPage {
 
     // The large button.
 
-    /// What it plays: the one that plays, else the one left in the middle last,
-    /// else the latest one that is new and can be heard.
-    fn target(&self, cx: &App) -> Option<Arc<Episode>> {
-        let known = self.known.borrow();
-        let playback = services(cx).playback.read(cx);
-        if let Some(Track::Episode(id)) = playback.track()
-            && let Some(episode) = known.get(&id)
-        {
-            return Some(episode.clone());
-        }
-        if let Some(id) = self.unfinished(cx)
-            && let Some(episode) = known.get(&id)
-            && episodes::blocked(episode, cx).is_none()
-        {
-            return Some(episode.clone());
-        }
-        let listened = services(cx).listened.read(cx);
-        let plays = |episode: &&Arc<Episode>| episodes::blocked(episode, cx).is_none();
-        let place = |episode: &&Arc<Episode>| (episode.number, episode.published_at);
-        let all = || self.episodes.iter().filter(plays);
-        all()
-            .filter(|episode| !listened.is_finished(episode.id, cx))
-            .max_by_key(place)
-            .or_else(|| all().max_by_key(place))
-            .cloned()
-    }
-
     fn play_label(&self, count: u32, cx: &App) -> (IconName, SharedString) {
         let listened = services(cx).listened.read(cx);
         // Not before it is known what was heard: the words would change.
-        let is_known = listened.of_podcast(self.id, cx).is_some();
-        let target = self.target(cx).filter(|_| is_known);
-        let label = match &target {
+        let target = self.digest.target.as_ref().filter(|_| self.digest.is_known);
+        let label = match target {
             None => "播放".into(),
-            Some(episode) if is_playing(episode.id, cx) == Some(true) => {
+            Some(episode) if episodes::playing(episode.id, cx) == Some(true) => {
                 return (IconName::PauseFilled, "暂停".into());
             }
             Some(episode) => match episode.number {
@@ -699,7 +719,7 @@ impl PodcastPage {
     }
 
     fn play(&self, cx: &mut App) {
-        let Some(target) = self.target(cx) else {
+        let Some(target) = self.digest.target.clone() else {
             return;
         };
         let place = self.episodes.iter().position(|it| it.id == target.id);
@@ -800,16 +820,9 @@ impl PodcastPage {
     }
 
     fn filters(&self, podcast: &Podcast, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let begun = {
-            let listened = services(cx).listened.read(cx);
-            let all = listened.of_podcast(self.id, cx).unwrap_or_default();
-            all.iter()
-                .filter(|it| listened.is_begun(it.episode, cx))
-                .count()
-        };
+        let begun = self.digest.begun;
         let has_price = podcast.summary.fee != PodcastFee::Free;
-        let free = (has_price && self.is_whole())
-            .then(|| self.episodes.iter().filter(|it| is_free(it)).count());
+        let free = (has_price && self.is_whole()).then_some(self.digest.free);
         let chips = [
             (Filter::All, "全部", None),
             (Filter::Unheard, "没听过", None),
@@ -954,11 +967,12 @@ impl PodcastPage {
         let failed = |error: &Error| {
             Message::new(IconName::CircleAlert, "没能加载出来").text(words::trouble(error))
         };
+        let is_empty = (self.songs.as_ref()).is_none_or(|songs| songs.read(cx).is_empty());
         let retry = Button::new("retry-list", "重试").icon(IconName::RotateCw);
         if let Some(found) = &self.found {
             return match &found.episodes {
                 Some(Err(error)) => Some(failed(error)),
-                Some(Ok(_)) if self.shown(cx).is_empty() => {
+                Some(Ok(_)) if is_empty => {
                     Some(Message::new(IconName::Search, "没有找到").text("换个词试试"))
                 }
                 _ => None,
@@ -972,7 +986,7 @@ impl PodcastPage {
                 _ => None,
             };
         }
-        if !self.is_whole() || !self.shown(cx).is_empty() {
+        if !self.is_whole() || !is_empty {
             return None;
         }
         Some(match self.filter {
@@ -1108,9 +1122,18 @@ impl Kind for Episodes {
         let mut row = row
             .number(episode.number)
             .under(under)
-            .heard(services(cx).listened.read(cx).mark(id, cx))
-            .published(day.unwrap_or_default(), again)
             .on_title(move |_, _, cx| episodes::open(&for_page, cx));
+        if let Some(day) = day {
+            let day = if again {
+                Cell::Again(day.into())
+            } else {
+                day.into()
+            };
+            row = row.cell(TrackColumn::Published, day);
+        }
+        if let Some(mark) = services(cx).listened.read(cx).mark(id, cx) {
+            row = row.cell(TrackColumn::Heard, Cell::Any(mark.into_any_element()));
+        }
         if let Some(badge) = episodes::badge(&episode) {
             row = row.mark(badge, None::<SharedString>);
         }
@@ -1154,16 +1177,17 @@ impl Page for PodcastPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let summary = this.read(cx).podcast.value()?.summary.clone();
+        let podcast = this.read(cx).podcast.value()?.clone();
+        let summary = &podcast.summary;
         let cover = episodes::art(&summary.artwork, px(HEADLINE_COVER), window, cx);
         let page = this.clone();
-        let target = this.read(cx).target(cx);
+        let target = this.read(cx).digest.target.clone();
         Some(Headline {
-            title: summary.title.into(),
+            title: summary.title.clone().into(),
             cover,
             playing: target
                 .as_ref()
-                .is_some_and(|it| is_playing(it.id, cx) == Some(true)),
+                .is_some_and(|it| episodes::playing(it.id, cx) == Some(true)),
             play: target.map(|_| {
                 let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.

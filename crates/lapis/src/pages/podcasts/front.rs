@@ -26,7 +26,6 @@ use super::super::part::{Stand, failed};
 use super::parts;
 use crate::asked::{Answered, Asked};
 use crate::episodes::{self, Group};
-use crate::listened::is_playing;
 use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::route::{CategoryNumber, Route};
@@ -289,7 +288,7 @@ impl FrontPage {
         let episode = group.episodes[0].clone();
         let id = episode.id;
         let cover = episodes::art(episodes::picture(&episode), px(COVER), window, cx);
-        let playing = is_playing(id, cx);
+        let playing = episodes::playing(id, cx);
         let heard = services(cx).listened.read(cx).mark(id, cx);
         let (icon, label) = if playing == Some(true) {
             (IconName::PauseFilled, "暂停")

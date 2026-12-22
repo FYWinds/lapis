@@ -1,10 +1,11 @@
 //! What day it is for things that are new every day, and what part of it.
 
 use gpui::Context;
-use jiff::{ToSpan as _, ZonedDateTime, civil::Date};
+use jiff::{ToSpan as _, ZonedDateTime, civil::Date, tz::TimeZone};
 use lapis_model::{DailySong, Origin, Scene};
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
+use lapis_ui::clock;
 
 use crate::asked::Asked;
 
@@ -13,20 +14,9 @@ const MORNING: i8 = 6;
 
 pub const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
 
-/// Now, or what a development build pretends it is.
 pub fn now() -> ZonedDateTime {
-    let now = ZonedDateTime::now();
-    #[cfg(feature = "devtools")]
-    if let Ok(hour) = i8::try_from(HOUR.load(std::sync::atomic::Ordering::Relaxed)) {
-        let then = now.with().hour(hour).minute(40).build();
-        return then.unwrap_or(now);
-    }
-    now
+    clock::now().to_zoned_datetime(TimeZone::system())
 }
-
-/// What a development build takes for the hour, if it is one.
-#[cfg(feature = "devtools")]
-pub static HOUR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(i32::MAX);
 
 /// The day whose songs these are: before the morning still the last one.
 pub fn day() -> Date {

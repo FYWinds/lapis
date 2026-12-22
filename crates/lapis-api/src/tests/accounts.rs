@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use futures_util::StreamExt;
 use lapis_model::{
     Accounts, Catalog, DeviceKey, DeviceKind, ErrorKind, Library, LoginStep, Membership,
     SessionEnd, SessionEndCause, SongId,
@@ -18,7 +19,7 @@ use super::{
     server::{Say, Service},
     tuning,
 };
-use crate::{Api, Config, SignerConfig, Upkeep};
+use crate::{Api, Config, Connection, SignerConfig, Upkeep};
 
 const MEMBERSHIP: &str = "/api/music-vip-membership/client/vip/info";
 
@@ -308,7 +309,7 @@ fn a_session_stays_with_its_device() {
     };
     let api = Api::with_tuning(other, tuning(&service.base)).expect("an API");
     assert_eq!(block_on(api.account()), Ok(None));
-    let end = block_on(api.session_ended()).expect("the news");
+    let end = block_on(api.session_ends().next()).expect("the news");
     assert_eq!(end.cause, SessionEndCause::OtherDevice);
     block_on(api.songs(vec![SongId(1)])).expect("songs");
     let seen = service.seen();
@@ -421,15 +422,15 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
         check,
         Say::json(json!({"code": 200, "data": {"action": 2, "title": "t", "message": "m", "followAction": 1}})),
     );
-    let mut early = bench.api.session_ended();
-    assert!(glance(&mut early).is_none());
+    let mut early = bench.api.session_ends();
+    assert!(glance(&mut early.next()).is_none());
     block_on(bench.api.my_playlists()).expect_err("refused");
     assert_eq!(block_on(bench.api.account()), Ok(None));
     // Whoever listened when it happened gave up; the next one still hears it.
     drop(early);
     assert_eq!(
-        block_on(bench.api.session_ended()),
-        Ok(SessionEnd {
+        block_on(bench.api.session_ends().next()),
+        Some(SessionEnd {
             cause: SessionEndCause::Removed,
             title: Some("t".into()),
             message: Some("m".into()),
@@ -437,7 +438,7 @@ fn a_sign_in_ends_only_when_the_service_says_so() {
         })
     );
     assert!(
-        glance(&mut bench.api.session_ended()).is_none(),
+        glance(&mut bench.api.session_ends().next()).is_none(),
         "told once"
     );
     bench.reopen(SignerConfig::default(), STILL);
@@ -464,7 +465,7 @@ fn three_failed_checks_end_a_sign_in() {
         let account = block_on(bench.api.account()).expect("an answer");
         assert_eq!(account.is_some(), signed_in);
     }
-    let end = block_on(bench.api.session_ended()).expect("the news");
+    let end = block_on(bench.api.session_ends().next()).expect("the news");
     assert_eq!(end.cause, SessionEndCause::Unknown);
 }
 
@@ -478,28 +479,28 @@ fn whoever_waits_hears_of_the_end() {
         "/api/middle/account/token/refresh",
         Say::json(json!({"code": 200, "data": {"action": 2}})),
     );
-    let end = bench.api.session_ended();
-    let waiting = thread::spawn(move || block_on(end));
+    let mut ends = bench.api.session_ends();
+    let waiting = thread::spawn(move || block_on(ends.next()));
     block_on(bench.api.my_playlists()).expect_err("refused");
     let end = waiting.join().expect("no panic");
     let removed = SessionEnd {
         cause: SessionEndCause::Removed,
         ..SessionEnd::default()
     };
-    assert_eq!(end, Ok(removed));
+    assert_eq!(end, Some(removed));
 
     // Nobody hears of the second end before somebody signs in again.
     bench.sign_in();
     block_on(bench.api.my_playlists()).expect_err("refused");
     bench.sign_in();
-    let mut end = bench.api.session_ended();
-    assert!(glance(&mut end).is_none(), "old news");
+    let mut ends = bench.api.session_ends();
+    assert!(glance(&mut ends.next()).is_none(), "old news");
     // One's own signing out is none either.
     block_on(bench.api.sign_out()).expect("signed out");
-    assert!(glance(&mut end).is_none());
+    assert!(glance(&mut ends.next()).is_none());
 
     drop(bench);
-    assert!(block_on(end).is_err(), "not left waiting forever");
+    assert!(block_on(ends.next()).is_none(), "not left waiting forever");
 }
 
 #[test]
@@ -562,7 +563,7 @@ fn devices_are_listed_while_they_are_signed_in() {
     assert!(desk.current && !pocket.current);
     assert_eq!(desk.place.as_deref(), Some("Here"));
     assert_eq!(pocket.place.as_deref(), Some("There"));
-    assert_eq!((pocket.kind, pocket.last_active), (DeviceKind::Phone, 0));
+    assert_eq!((pocket.kind, pocket.last_active), (DeviceKind::Phone, None));
     assert_eq!(
         bench.service.last(path).business(),
         json!({"excStatus": "9"})

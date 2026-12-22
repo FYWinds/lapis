@@ -19,8 +19,9 @@ use lapis_ui::{Toast, toast};
 
 use crate::asked::Asked;
 use crate::days;
-use crate::pages::files::groups;
+use crate::pages::files;
 use crate::pages::part::{Retry, Stand};
+use crate::seams;
 use crate::services::services;
 use crate::song_actions::Pick;
 use crate::song_rows::Group;
@@ -163,13 +164,13 @@ impl HomeData {
             lapis_files::Item::Song(song) => Some(Arc::new(song.clone())),
             _ => None,
         });
-        self.downloads = Group::new(songs, groups::source(groups::DOWNLOADS)).picks;
+        self.downloads = Group::new(songs, files::downloads_source()).picks;
         cx.notify();
     }
 
     fn look_at_files(&mut self, cx: &mut Context<Self>) {
         let state = services(cx).engine.local().state();
-        let source = groups::source(groups::LOCAL);
+        let source = files::local_source();
         self.files = Group::of_files(state.songs.all(), source).picks;
         cx.notify();
     }
@@ -178,7 +179,7 @@ impl HomeData {
     pub fn downloads(&self) -> Group {
         Group {
             picks: self.downloads.clone(),
-            source: groups::source(groups::DOWNLOADS),
+            source: files::downloads_source(),
         }
     }
 
@@ -186,7 +187,7 @@ impl HomeData {
     pub fn files(&self) -> Group {
         Group {
             picks: self.files.clone(),
-            source: groups::source(groups::LOCAL),
+            source: files::local_source(),
         }
     }
 
@@ -210,16 +211,10 @@ impl HomeData {
                     .unwrap_or_default(),
                 top: top.await.unwrap_or_default(),
             };
-            #[cfg(feature = "devtools")]
-            let (past, unfinished) = match crate::fixtures::past() {
-                Some((lists, days, top, episodes))
-                    if past.lists.is_empty() && past.top.is_empty() =>
-                {
-                    (Past { lists, days, top }, episodes)
-                }
-                _ => (past, unfinished),
-            };
+            let is_empty = past.lists.is_empty() && past.top.is_empty();
             let _ = this.update(cx, |this, cx| {
+                let made_up = is_empty.then(|| seams::past(cx)).flatten();
+                let (past, unfinished) = made_up.unwrap_or((past, unfinished));
                 // Their lengths, and what they are called.
                 let left = past.lists.iter().filter_map(|list| match list.spot.track {
                     Track::Song(id) => Some(id),

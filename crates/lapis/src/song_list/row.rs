@@ -9,15 +9,16 @@ use gpui::{
 };
 use lapis_model::{ArtistId, ArtistRef, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{ActiveTheme, IconName, Menu, MenuItem, TrackRow, motion};
+use lapis_ui::{
+    ActiveTheme, Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, TrackRow, motion,
+};
 
 use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
-use crate::route::Route;
 use crate::services::services;
 use crate::song_actions;
 use crate::song_marks::marks;
 use crate::stock::Known;
-use crate::{artwork, navigator, words};
+use crate::{artwork, song_marks, words};
 
 /// The id of a row, which stays with the song. Where rows come and go by
 /// themselves the number of the entry does not.
@@ -94,26 +95,27 @@ pub(super) fn draw(
         .menu(move |_, cx| self::menu(&menu, entry, cx));
     let spec = &list.read(cx).spec;
     if let Some(at) = song.and_then(|song| song.released_at) {
-        row = row.released(calendar.date(at));
+        row = row.cell(TrackColumn::Released, calendar.date(at));
     }
     if let Some(at) = given.at {
-        row = row.added((spec.time)(calendar, at));
+        let when = SharedString::from((spec.time)(calendar, at));
+        row = row
+            .cell(TrackColumn::Added, when.clone())
+            .cell(TrackColumn::Played, when);
     }
     if let Some(plays) = given.plays {
-        row = row.plays(count(plays.into()));
+        row = row.cell(TrackColumn::Plays, count(plays.into()));
     }
     if let Some((plays, most)) = given.plays.zip(spec.most_plays) {
         let part = plays as f32 / most.max(1) as f32;
-        row = row.times(format!("{plays} 次"), part);
+        let times = Cell::Share(format!("{plays} 次").into(), part);
+        row = row.cell(TrackColumn::Times, times);
     }
-    if let Some(device) = given.device {
-        row = row.device(words::device(device));
+    if let Some((icon, name)) = given.device.and_then(words::device) {
+        row = row.cell(TrackColumn::Device, Cell::Sign(icon, name));
     }
     if let Some((line, hits)) = given.line {
         row = row.under(matched(line, hits, cx));
-    }
-    if let Some(file) = given.file {
-        row = row.file(size(file.size), file.format);
     }
     if let Some((since, is_new)) = exchange {
         row = row.coming(if is_new {
@@ -141,6 +143,7 @@ fn of_song(
     let given = &this.entries[entry as usize];
     let (track, number, kind) = (given.track, given.number, this.spec.kind.clone());
     let (is_free, hosts) = (this.spec.free, this.spec.hosts.clone());
+    let file = given.file.clone();
     let id = id(this, entry);
     let cover = artwork::cover(
         &song.album.artwork,
@@ -154,21 +157,24 @@ fn of_song(
         .cover(cover)
         .title(song.title.clone())
         .alias(song.subtitle.clone())
-        .duration(if song.duration.is_zero() {
-            String::new()
-        } else {
-            clock(song.duration)
-        })
+        .cell(
+            TrackColumn::Album,
+            song_marks::album(LinkText::new("album"), &song.album),
+        )
         .in_cloud(song.in_cloud);
-    let album = song.album.name.clone();
-    row = match song.album.id {
-        Some(id) => row.album_link(album, move |_, cx| navigator::go(Route::Album(id), cx)),
-        None => row.album(album),
-    };
+    if !song.duration.is_zero() {
+        row = row.cell(TrackColumn::Duration, clock(song.duration));
+    }
+    if let Some(file) = file {
+        let mark = Cell::Mark(Badge::new(file.format), None);
+        row = row
+            .cell(TrackColumn::Size, size(file.size))
+            .cell(TrackColumn::Format, mark);
+    }
     if kind.is_none() {
         row = match hosts {
-            Some(hosts) => guests(row, song, &hosts),
-            None => artists(row, song),
+            Some(hosts) => row.cell(TrackColumn::Guests, guests(song, &hosts)),
+            None => row.artists(song_marks::artists(&song.artists)),
         };
         for (mark, tip) in marks(song, is_free) {
             row = row.mark(mark, tip);
@@ -224,28 +230,11 @@ fn matched(line: SharedString, hits: Vec<Range<usize>>, cx: &App) -> StyledText 
     StyledText::new(line).with_highlights(hits.into_iter().map(|hit_at| (hit_at, hit)))
 }
 
-fn guests(row: TrackRow, song: &Song, hosts: &[ArtistId]) -> TrackRow {
+fn guests(song: &Song, hosts: &[ArtistId]) -> LinkText {
     let is_host = |artist: &&ArtistRef| artist.id.is_some_and(|id| hosts.contains(&id));
     let guests = song.artists.iter().filter(|artist| !is_host(artist));
-    guests.fold(row, |row, artist| {
-        let id = artist.id;
-        row.guest(artist.name.clone(), move |_, cx| {
-            if let Some(id) = id {
-                navigator::go(Route::Artist(id), cx);
-            }
-        })
-    })
-}
-
-/// Names of files on this machine lead nowhere.
-pub(super) fn artists(row: TrackRow, song: &Song) -> TrackRow {
-    song.artists.iter().fold(row, |row, artist| {
-        let name = artist.name.clone();
-        match artist.id {
-            Some(id) => row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx)),
-            None => row.artist_text(name),
-        }
-    })
+    let guests: Vec<_> = guests.cloned().collect();
+    song_marks::credits(LinkText::new("guests"), &guests)
 }
 
 /// The menu of a row, or of everything that is picked if it is among that.

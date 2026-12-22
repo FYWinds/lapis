@@ -6,20 +6,46 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, IntoElement, SharedString, Window};
 use lapis_store::Settings;
+use lapis_ui::SelectOption;
 
-/// One value among the settings: whether it is another one, and how to take it
-/// over. Made with [`setting!`].
-#[derive(Clone, Copy)]
-pub struct Setting {
-    pub differs: fn(&Settings, &Settings) -> bool,
-    pub copy: fn(&Settings, &mut Settings),
+use super::parts;
+
+/// What can be put back among the settings: whether it is another one, and how
+/// to take it over.
+pub trait Setting {
+    fn differs(&self, one: &Settings, other: &Settings) -> bool;
+    fn copy(&self, from: &Settings, to: &mut Settings);
+}
+
+/// One value among the settings. Made with [`setting!`].
+pub struct Field<T> {
+    pub get: fn(&Settings) -> &T,
+    pub set: fn(&mut Settings, T),
+}
+
+impl<T> Clone for Field<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Field<T> {}
+
+impl<T: Clone + PartialEq> Setting for Field<T> {
+    fn differs(&self, one: &Settings, other: &Settings) -> bool {
+        (self.get)(one) != (self.get)(other)
+    }
+
+    fn copy(&self, from: &Settings, to: &mut Settings) {
+        (self.set)(to, (self.get)(from).clone());
+    }
 }
 
 macro_rules! setting {
     ($($path:ident).+) => {
-        $crate::settings::item::Setting {
-            differs: |one, other| one.$($path).+ != other.$($path).+,
-            copy: |from, to| to.$($path).+ = from.$($path).+.clone(),
+        $crate::settings::item::Field {
+            get: |settings| &settings.$($path).+,
+            set: |settings, value| settings.$($path).+ = value,
         }
     };
 }
@@ -52,7 +78,7 @@ pub struct Item {
     pub is_dim: bool,
     /// The hint says what is wrong.
     pub is_bad: bool,
-    pub settings: Vec<Setting>,
+    pub settings: Vec<Rc<dyn Setting>>,
     /// Going back to the beginning takes more than changing the setting. It is
     /// left alone then when all of them are put back together.
     pub undo: Option<Act>,
@@ -82,6 +108,38 @@ impl Item {
         }
     }
 
+    pub fn switch(id: &'static str, label: &'static str, field: Field<bool>) -> Self {
+        Self::row(id, label, move |_, cx| parts::switch(id, field, cx)).of(field)
+    }
+
+    /// One of a few.
+    pub fn segments<T: Copy + PartialEq + 'static>(
+        id: &'static str,
+        label: &'static str,
+        field: Field<T>,
+        choices: &[(T, &'static str)],
+    ) -> Self {
+        let choices = choices.to_vec();
+        Self::row(id, label, move |_, cx| {
+            parts::segments(id, &choices, field, cx)
+        })
+        .of(field)
+    }
+
+    /// One of many.
+    pub fn pick<T: Clone + PartialEq + 'static>(
+        id: &'static str,
+        label: &'static str,
+        field: Field<T>,
+        width: f32,
+        choices: impl IntoIterator<Item = (T, SelectOption)> + 'static,
+    ) -> Self {
+        Self::row(id, label, move |_, cx| {
+            parts::pick(id, width, choices, field, cx)
+        })
+        .of(field)
+    }
+
     /// Something of its own. The label is only for the search.
     pub fn block<E: IntoElement>(
         id: impl Into<SharedString>,
@@ -105,10 +163,10 @@ impl Item {
         self
     }
 
-    /// The values it changes. It can be put back once one is another than in
-    /// the beginning.
-    pub fn of(mut self, settings: impl IntoIterator<Item = Setting>) -> Self {
-        self.settings = settings.into_iter().collect();
+    /// A value it changes. It can be put back once that is another than in the
+    /// beginning.
+    pub fn of(mut self, setting: impl Setting + 'static) -> Self {
+        self.settings.push(Rc::new(setting));
         self
     }
 
@@ -150,7 +208,7 @@ impl Item {
     }
 
     pub fn is_changed(&self, now: &Settings, usual: &Settings) -> bool {
-        self.settings.iter().any(|it| (it.differs)(now, usual))
+        self.settings.iter().any(|it| it.differs(now, usual))
     }
 }
 

@@ -10,7 +10,7 @@ use crate::{
     params::Params,
     records::{
         devices::device_kind,
-        json::{List, loose, text},
+        json::{List, loose, moment, text},
     },
     transport::Request,
 };
@@ -50,8 +50,8 @@ struct DeviceRecord {
     login_place: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     region: Option<Arc<str>>,
-    #[serde(default, deserialize_with = "loose")]
-    last_active_time: i64,
+    #[serde(default, deserialize_with = "moment")]
+    last_active_time: Option<i64>,
     #[serde(default, deserialize_with = "loose")]
     status: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
@@ -95,7 +95,7 @@ impl DeviceRecord {
 
 impl Client {
     pub(super) async fn devices(self: Arc<Self>) -> Result<Devices> {
-        let membership = self.state().signed_in()?.membership;
+        let membership = self.signed_in()?.0.membership;
         let request = Request::new(
             "/api/middle/user/device/list",
             Params::default().with("excStatus", 9),

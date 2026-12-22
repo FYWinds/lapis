@@ -13,9 +13,9 @@ use gpui_base::{Presence, Spring, spring};
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Badge, BadgeTone, BarState, Button, ButtonVariant, ColorScheme,
     ComponentMeta, ComponentUse, Cover, FloatRegion, Glass, GlassButton, Icon, IconButton,
-    IconName, InputState, LikeButton, Link, Menu, MenuItem, ModeButton, MorphStyle, NavItem,
-    NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented, Slider,
-    SliderState, Toggle, TrackRow, component_meta, motion,
+    IconName, InputState, LikeButton, Link, LinkText, Menu, MenuItem, ModeButton, MorphStyle,
+    NavItem, NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented,
+    Slider, SliderState, Toggle, TrackColumn, TrackRow, component_meta, motion,
 };
 
 use crate::navigator::{Headline, Page};
@@ -466,29 +466,29 @@ impl Render for GalleryPage {
             div()
                 .flex()
                 .flex_col()
-                .child(TrackRow::new("row-plain", 0).title("午夜电台").artists("林屿").album("第七号仓库").duration("3:07"))
+                .child(TrackRow::new("row-plain", 0).title("午夜电台").artists(LinkText::new("artists").text("林屿")).cell(TrackColumn::Album, "第七号仓库").cell(TrackColumn::Duration, "3:07"))
                 .child(
                     TrackRow::new("row-selected", 1)
                         .title("Paper Letters")
-                        .artists("Mono Harbor / 南塔")
-                        .album("Low Tide")
-                        .duration("4:12")
+                        .artists(LinkText::new("artists").text("Mono Harbor / 南塔"))
+                        .cell(TrackColumn::Album, "Low Tide")
+                        .cell(TrackColumn::Duration, "4:12")
                         .selected(true),
                 )
                 .child(
                     TrackRow::new("row-playing", 2)
                         .title("晚风里的 Garden")
-                        .artists("青柠计划")
-                        .album("慢镜头")
-                        .duration("2:58")
+                        .artists(LinkText::new("artists").text("青柠计划"))
+                        .cell(TrackColumn::Album, "慢镜头")
+                        .cell(TrackColumn::Duration, "2:58")
                         .playing(true),
                 )
                 .child(
                     TrackRow::new("row-long", 3)
                         .title("一个长到一行放不下、需要在末尾截断并显示省略号的曲名，用来检查截断是不是发生在该发生的地方")
-                        .artists("青柠计划 / 白昼信号 / Kite & Co. / ゆきのまち / 南塔")
-                        .album("二十四小时便利店（十周年纪念版，附现场录音）")
-                        .duration("12:48"),
+                        .artists(LinkText::new("artists").text("青柠计划 / 白昼信号 / Kite & Co. / ゆきのまち / 南塔"))
+                        .cell(TrackColumn::Album, "二十四小时便利店（十周年纪念版，附现场录音）")
+                        .cell(TrackColumn::Duration, "12:48"),
                 )
                 .child(TrackRow::loading("row-loading", 4))
                 .child(TrackRow::missing("row-missing", 5, "这首歌不在了")),

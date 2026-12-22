@@ -4,7 +4,7 @@ use lapis_model::{Person, UserId, UserRef};
 use serde::Deserialize;
 
 use super::{
-    json::{loose, optional_number, text},
+    json::{loose, moment, optional_number, text},
     pictures::picture,
 };
 
@@ -38,7 +38,7 @@ pub struct UserRecord {
     /// How many this one follows.
     #[serde(default, deserialize_with = "loose")]
     pub follows: Option<u64>,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "moment")]
     pub create_time: Option<i64>,
     /// What the service confirms somebody to be.
     #[serde(default, deserialize_with = "loose")]

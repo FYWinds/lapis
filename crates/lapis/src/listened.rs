@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Task};
-use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PlayState, PodcastId, Track};
+use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
 
@@ -224,20 +224,17 @@ impl Listened {
         .detach();
     }
 
-    /// Everything that was listened to of a podcast, the latest first; `None`
-    /// until that is known.
-    pub fn of_podcast(&self, podcast: PodcastId, cx: &App) -> Option<Vec<EpisodeProgress>> {
+    /// Those of a podcast that were left in the middle, in any order; `None`
+    /// until that is known. Goes through everything that is known.
+    pub fn begun_of(&self, podcast: PodcastId, cx: &App) -> Option<Vec<EpisodeProgress>> {
         if !self.podcasts.contains(&podcast) {
             return None;
         }
-        let of_it = |progress: &EpisodeProgress| progress.podcast == podcast;
-        let mut all: Vec<_> = (self.known.values().flatten())
-            .filter(|&progress| of_it(progress) && !self.is_current(progress.episode))
-            .copied()
-            .chain(self.now(cx).filter(of_it))
-            .collect();
-        all.sort_by_key(|progress| std::cmp::Reverse(progress.at));
-        Some(all)
+        let known = (self.known.values().flatten().copied())
+            .filter(|progress| !self.is_current(progress.episode))
+            .chain(self.now(cx));
+        let begun = known.filter(|progress| progress.podcast == podcast && is_begun(progress));
+        Some(begun.collect())
     }
 
     pub fn is_current(&self, id: EpisodeId) -> bool {
@@ -494,16 +491,6 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
     })
 }
 
-/// Whether it is on its way through this episode.
-pub fn is_playing(id: EpisodeId, cx: &App) -> Option<bool> {
-    let playback = services(cx).playback.read(cx);
-    let is_it = playback.track() == Some(Track::Episode(id));
-    is_it.then(|| {
-        let state = &playback.snapshot().state;
-        matches!(state, PlayState::Playing | PlayState::Loading)
-    })
-}
-
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::TestAppContext;
@@ -518,7 +505,7 @@ mod tests {
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
             mark: Some(EpisodeMark::Paid),
-            ..crate::fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+            ..lapis_fixtures::episode(EpisodeId(id), now()).expect("it is made up")
         };
         let (first, second) = (paid(10_127), paid(10_126));
         let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);

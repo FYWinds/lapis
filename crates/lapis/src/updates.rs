@@ -1,20 +1,16 @@
 //! New versions of the program. There is no place yet that they are published
 //! at, so nobody is asked for them; only a development build can pretend.
 
-#![cfg_attr(
-    not(feature = "devtools"),
-    allow(
-        dead_code,
-        reason = "there are no new versions before they are published"
-    )
-)]
-
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 
-use crate::services::services;
+use crate::{seams, services::services};
 
+#[cfg_attr(
+    not(feature = "devtools"),
+    allow(dead_code, reason = "there is none before one is published")
+)]
 #[derive(Debug, PartialEq)]
 pub struct Release {
     pub version: SharedString,
@@ -57,26 +53,13 @@ impl Global for Installed {}
 pub fn start(cx: &mut App) {
     let updates = cx.new(|_| Updates::default());
     cx.set_global(Installed(updates.clone()));
-    if has_source(cx) && services(cx).settings.read(cx).system.check_updates {
+    if seams::has_releases(cx) && services(cx).settings.read(cx).system.check_updates {
         updates.update(cx, |updates, cx| updates.check(cx));
     }
 }
 
 pub fn updates(cx: &App) -> Entity<Updates> {
     cx.global::<Installed>().0.clone()
-}
-
-/// Whether there is a place that new versions are published at.
-pub fn has_source(cx: &App) -> bool {
-    #[cfg(feature = "devtools")]
-    {
-        crate::fixtures::pretend(cx).releases.is_some()
-    }
-    #[cfg(not(feature = "devtools"))]
-    {
-        let _ = cx;
-        false
-    }
 }
 
 impl Updates {
@@ -100,74 +83,41 @@ impl Updates {
 
     /// Looks for a new version.
     pub fn check(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "devtools")]
-        if has_source(cx) {
-            self.pretend_to_check(cx);
-            return;
-        }
-        self.show(Stage::Nowhere, cx);
-    }
-
-    /// Loads the one that was found.
-    pub fn load(&mut self, cx: &mut Context<Self>) {
-        #[cfg(feature = "devtools")]
-        self.pretend_to_load(cx);
-        #[cfg(not(feature = "devtools"))]
-        let _ = cx;
-    }
-
-    /// Goes over to the one that was loaded.
-    pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.show(Stage::Newest, cx);
-    }
-}
-
-#[cfg(feature = "devtools")]
-impl Updates {
-    fn pretend_to_check(&mut self, cx: &mut Context<Self>) {
-        use crate::fixtures::Releases;
-
-        self.show(Stage::Asking, cx);
-        let release = || Release {
-            version: "0.2.0".into(),
-            published_on: "2026-12-19".into(),
-            size: 38 << 20,
-            changes: vec![
-                "桌面歌词可以显示翻译".into(),
-                "均衡器可以存自己的预设".into(),
-                "修好了换输出设备时偶尔没有声音".into(),
-            ],
+        let Some(answer) = seams::newest_release(cx) else {
+            return self.show(Stage::Nowhere, cx);
         };
+        self.show(Stage::Asking, cx);
         self.work = Some(cx.spawn(async move |this, cx| {
-            let takes = std::time::Duration::from_millis(1_100);
-            cx.background_executor().timer(takes).await;
+            let stage = match answer.await {
+                Ok(Some(release)) => Stage::New(Arc::new(release)),
+                Ok(None) => Stage::Newest,
+                Err(()) => Stage::Failed,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.asked_at = Some(jiff::Timestamp::now().as_millisecond());
-                let stage = match crate::fixtures::pretend(cx).releases {
-                    None => Stage::Nowhere,
-                    Some(Releases::Newest) => Stage::Newest,
-                    Some(Releases::New) => Stage::New(Arc::new(release())),
-                    Some(Releases::Unreachable) => Stage::Failed,
-                };
                 this.show(stage, cx);
             });
         }));
     }
 
-    fn pretend_to_load(&mut self, cx: &mut Context<Self>) {
+    /// Loads the one that was found.
+    pub fn load(&mut self, cx: &mut Context<Self>) {
         let Stage::New(release) = &self.stage else {
             return;
         };
         let release = release.clone();
+        let parts = seams::load_release(&release, cx);
         self.work = Some(cx.spawn(async move |this, cx| {
-            for step in 0..12 {
-                let part = step as f32 * 0.09;
+            while let Ok(part) = parts.recv().await {
                 let stage = Stage::Loading(release.clone(), part);
                 let _ = this.update(cx, |this, cx| this.show(stage, cx));
-                let pause = std::time::Duration::from_millis(160);
-                cx.background_executor().timer(pause).await;
             }
             let _ = this.update(cx, |this, cx| this.show(Stage::Ready(release), cx));
         }));
+    }
+
+    /// Goes over to the one that was loaded.
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
+        self.show(Stage::Newest, cx);
     }
 }

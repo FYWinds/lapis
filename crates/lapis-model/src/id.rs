@@ -38,6 +38,8 @@ ids! {
     /// A song in the music library of this machine, or a part of a file that
     /// holds several. Nobody else knows it.
     FileId,
+    /// A folder of that library.
+    FolderId,
     CommentId,
 }
 

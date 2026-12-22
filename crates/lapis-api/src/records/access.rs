@@ -90,6 +90,15 @@ const QUALITIES: [(Quality, &str, Has); 10] = [
     (Quality::Vivid, "vivid", Has::Flag(1 << 21)),
 ];
 
+// The table is looked up by the number of the quality.
+const _: () = {
+    let mut at = 0;
+    while at < QUALITIES.len() {
+        assert!(QUALITIES[at].0 as usize == at);
+        at += 1;
+    }
+};
+
 #[derive(Clone, Copy)]
 enum Has {
     Kbps(i64),

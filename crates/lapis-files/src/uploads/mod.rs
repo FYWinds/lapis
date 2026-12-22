@@ -46,8 +46,8 @@ pub struct UploadsConfig {
     pub cloud: Arc<dyn Cloud>,
     /// Who is signed in at `cloud`. What another account began waits for it.
     pub account: UserId,
-    /// How many are sent at the same time, from 1 to 5. The service's work with
-    /// a file that has arrived does not count.
+    /// How many are sent at the same time, at least one. The service's work
+    /// with a file that has arrived does not count.
     pub at_once: usize,
 }
 

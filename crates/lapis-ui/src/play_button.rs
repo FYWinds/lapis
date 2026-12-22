@@ -6,9 +6,9 @@ use gpui::{
 };
 use gpui_base::{spring, transition};
 
-use crate::{ActiveTheme, Icon, IconName, motion, tipped};
-
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+use crate::focus::{focus_of, is_reached};
+use crate::press::{ClickHandler, Manner};
+use crate::{ActiveTheme, Icon, IconName, motion};
 
 /// The white round button on a picture that plays what it stands for. It gives
 /// a little under the pointer.
@@ -67,8 +67,9 @@ impl PlayButton {
 
 impl RenderOnce for PlayButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown = self.shown;
         let button_id = self.id;
+        let focus = focus_of(&button_id, window, cx);
+        let shown = self.shown || is_reached(&focus, window);
         let pressed =
             window.use_keyed_state((button_id.clone(), "pressed"), cx, |_, _| (false, false));
         let (hovered, down) = *pressed.read(cx);
@@ -105,12 +106,7 @@ impl RenderOnce for PlayButton {
         };
         let (size, on_play) = (self.size, self.on_play);
         let side = size * scale;
-        let (over, press, lift, out) = (
-            pressed.clone(),
-            pressed.clone(),
-            pressed.clone(),
-            pressed.clone(),
-        );
+        let (press, lift, out) = (pressed.clone(), pressed.clone(), pressed.clone());
         let theme = cx.theme();
         let (ground, ink, scale, side) = if self.is_plain {
             let ground = theme.ink(if hovered { 0.18 } else { 0.1 });
@@ -138,15 +134,12 @@ impl RenderOnce for PlayButton {
                     .size(px((size * 0.45).round() * scale))
                     .color(ink),
             );
-        div()
-            .id(button_id.clone())
+        let button = gpui_base::Button::new(button_id.clone())
             .size(px(size))
             .mt(rise)
-            .flex()
-            .items_center()
-            .justify_center()
+            .accessibility_label(tip)
+            // Not `invisible`: the keys would pass it by.
             .opacity(there)
-            .when(there <= 0., |button| button.invisible())
             .cursor_pointer()
             // The card under it is not what was pressed.
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
@@ -170,16 +163,24 @@ impl RenderOnce for PlayButton {
                     });
                 }
             })
-            .on_hover(move |hovered, _, cx| {
-                over.update(cx, |state, cx| {
-                    state.0 = *hovered;
+            .child(face);
+        let manner = Manner {
+            tooltip: Some(tip.into()),
+            focus: Some(focus),
+            on_hover: Some(Rc::new(move |hovered, _, cx| {
+                pressed.update(cx, |state, cx| {
+                    state.0 = hovered;
                     cx.notify();
                 });
-            })
-            .on_click(move |event, window, cx| {
+            })),
+            ..Manner::of(move |event, window, cx| {
+                if !shown {
+                    return;
+                }
                 cx.stop_propagation();
                 on_play(event, window, cx);
             })
-            .child(tipped((button_id, "tip"), tip, face))
+        };
+        manner.apply(&button_id, button, None, px(size / 2.), window, cx)
     }
 }

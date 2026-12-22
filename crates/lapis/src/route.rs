@@ -1,16 +1,8 @@
-use lapis_files::FolderId;
-use lapis_model::{AlbumId, ArtistId, EpisodeId, PlaylistId, PodcastCategoryId, PodcastId, UserId};
+use lapis_model::{
+    AlbumId, ArtistId, EpisodeId, LocalPart, PlaylistId, PodcastCategoryId, PodcastId, UserId,
+};
 
 use crate::search::Term;
-
-/// Something of the music on this machine that has a page of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum LocalPart {
-    /// By a number made of their keys.
-    Album(u64),
-    Artist(u64),
-    Folder(FolderId),
-}
 
 /// A page of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -152,7 +144,7 @@ impl Route {
             "person" => Self::Person(UserId(number)),
             "local-album" => Self::LocalPart(LocalPart::Album(number)),
             "local-artist" => Self::LocalPart(LocalPart::Artist(number)),
-            "local-folder" => Self::LocalPart(LocalPart::Folder(FolderId(number))),
+            "local-folder" => Self::LocalPart(LocalPart::Folder(lapis_model::FolderId(number))),
             _ => return None,
         })
     }

@@ -7,8 +7,8 @@ use gpui::{
     AnyElement, App, ElementId, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px,
     relative,
 };
-use lapis_files::{Folder, FolderId, LibraryState};
-use lapis_model::Artwork;
+use lapis_files::{Folder, LibraryState};
+use lapis_model::{Artwork, FolderId, LocalPart};
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, IconButton, IconName, Menu, MenuItem,
@@ -20,7 +20,8 @@ use super::rows::leave_folder;
 use super::shelf::{Shelf, shelf};
 use super::{choose_paths, name_of, shown, tile};
 use crate::outside::{Wanted, open_folder};
-use crate::route::{LocalPart, Route};
+use crate::route::Route;
+use crate::services::services;
 use crate::{artwork, navigator};
 
 /// The pictures of a few albums that are in each folder.
@@ -147,7 +148,7 @@ fn frame(id: impl Into<ElementId>, width: gpui::Pixels, cx: &App) -> gpui::State
         .rounded(cx.theme().radius_lg)
 }
 
-fn lines(title: String, lines: [(SharedString, bool); 2], dim: bool, cx: &App) -> gpui::Div {
+fn lines(title: SharedString, lines: [(SharedString, bool); 2], dim: bool, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     let lines = lines.into_iter().filter(|(line, _)| !line.is_empty());
     div()
@@ -183,7 +184,7 @@ fn card(
     cx: &mut App,
 ) -> AnyElement {
     let id = folder.id;
-    let title = name_of(&folder.path);
+    let title = SharedString::from(name_of(&folder.path));
     let is_open_to = folder.here && folder.songs > 0;
     let picture = if is_open_to && !pictures.is_empty() {
         mosaic(pictures, window, cx)
@@ -195,8 +196,8 @@ fn card(
         };
         tile(icon, px(SIDE), cx).into_any_element()
     };
-    let list = groups::source(title.clone());
-    let playing = groups::playing(&list, cx);
+    let list = groups::part_source(LocalPart::Folder(id), &title);
+    let playing = services(cx).playback.read(cx).plays_from(list.origin);
     let context = ("folder-context", id.0);
     let theme = cx.theme();
     let (rest, lit) = (theme.ink(0.04), theme.ink(0.07));
@@ -269,7 +270,7 @@ pub fn view(library: &Shelf, covers: &Covers, window: &mut Window, cx: &mut App)
         .on_click(|_, _, cx| choose(cx))
         .child(tile(IconName::FolderPlus, px(SIDE), cx))
         .child(lines(
-            "添加文件夹".to_owned(),
+            "添加文件夹".into(),
             [
                 ("也可以把文件夹拖进来".into(), true),
                 (SharedString::default(), true),

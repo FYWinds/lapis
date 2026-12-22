@@ -35,6 +35,7 @@ use crate::{
     controls::Controls,
     lyrics::{Island, LyricsView, Metrics},
     queue_pane::QueuePane,
+    seams,
     services::services,
 };
 
@@ -86,13 +87,6 @@ pub fn toggle(cx: &mut App) {
     });
 }
 
-fn takes_focus() -> bool {
-    #[cfg(feature = "devtools")]
-    return !lapis_devtools::is_in_background();
-    #[cfg(not(feature = "devtools"))]
-    true
-}
-
 /// Opens the mini player. One that is open changes to this view and comes to
 /// the front.
 pub fn open(view: MiniView, cx: &mut App) {
@@ -118,7 +112,7 @@ pub fn open(view: MiniView, cx: &mut App) {
                     let scale = window.scale_factor();
                     (mini.placement).update(cx, |it, cx| it.come_back(scale, cx));
                     let handle = mini.handle;
-                    later(cx, move || handle.show(takes_focus()));
+                    later(cx, move || handle.show(!seams::is_in_background()));
                 });
             });
         });
@@ -127,7 +121,7 @@ pub fn open(view: MiniView, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        focus: takes_focus(),
+        focus: !seams::is_in_background(),
         // It has no place yet.
         show: false,
         kind: WindowKind::PopUp,
@@ -140,8 +134,7 @@ pub fn open(view: MiniView, cx: &mut App) {
     };
     let window = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);
-        #[cfg(feature = "devtools")]
-        lapis_devtools::name_window("mini", window, cx);
+        seams::name_window("mini", window, cx);
         let mini = cx.new(|cx| Mini::new(view, window, cx));
         cx.default_global::<Current>().opened = Some(Opened {
             window: window.window_handle(),
@@ -211,7 +204,7 @@ async fn place_first(cx: &mut gpui::AsyncApp) {
     if is_on_top == Some(false) {
         set_on_top(handle, false);
     }
-    handle.show(takes_focus());
+    handle.show(!seams::is_in_background());
 }
 
 fn set_on_top(handle: Handle, on_top: bool) {

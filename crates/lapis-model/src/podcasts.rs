@@ -126,7 +126,7 @@ pub struct Episode {
     pub mark: Option<EpisodeMark>,
     /// Which one of the podcast it is, counted from one.
     pub number: Option<u32>,
-    pub published_at: i64,
+    pub published_at: Option<i64>,
     pub duration: Duration,
     pub description: Option<Arc<str>>,
     /// The songs heard in it, where the service tells.

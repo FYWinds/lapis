@@ -457,8 +457,8 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         title: episode.title.clone().into(),
         // Some do not tell when they came out.
         by: match episode.published_at {
-            ..=0 => LinkText::new("date"),
-            at => LinkText::new("date").text(calendar.date(at)),
+            Some(at) => LinkText::new("date").text(calendar.date(at)),
+            None => LinkText::new("date"),
         },
         end: End::Text(clock(episode.duration).into()),
         blocked: (episodes::price(episode).zip(episodes::blocked(episode, cx)))
@@ -576,9 +576,7 @@ impl Play {
         match self {
             Play::Group(group) => group.playing(cx),
             Play::Thing(thing) => thing.kind.playing(cx),
-            Play::Episodes(group) => {
-                (playback.is_from(group.source.origin)).then(|| playback.is_playing())
-            }
+            Play::Episodes(group) => playback.plays_from(group.source.origin),
             Play::Roam => roaming::is_on(playback).then(|| playback.is_playing()),
         }
     }

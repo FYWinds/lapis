@@ -8,11 +8,11 @@ use gpui::{App, Entity};
 use lapis_model::{Song, SongId, Track};
 use lapis_ui::{IconName, Menu, TrackRow};
 
-use super::{SongList, row};
+use super::SongList;
 use crate::account::{self, Act};
-use crate::dialogs;
 use crate::services::services;
 use crate::song_actions::{Pick, like};
+use crate::{dialogs, song_marks};
 
 /// Starts what a menu is about.
 pub type Start = Rc<dyn Fn(&mut App)>;
@@ -43,7 +43,7 @@ pub struct Drawn<'a> {
 impl Drawn<'_> {
     /// The artists, each leading to their page if they have one.
     pub fn artists(&self, row: TrackRow) -> TrackRow {
-        row::artists(row, self.song)
+        row.artists(song_marks::artists(&self.song.artists))
     }
 
     /// The heart of the song this is in the catalogue.

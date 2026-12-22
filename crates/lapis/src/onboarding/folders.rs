@@ -11,11 +11,12 @@ use gpui::{
     white, with_effect,
 };
 use gpui_base::transition;
-use lapis_files::{Folder, FolderId, LibraryState, Scan};
+use lapis_files::{Folder, LibraryState, Scan};
+use lapis_model::FolderId;
 use lapis_model::{Artwork, ErrorKind, FileId};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, ToastTone, format,
-    motion, tipped, toast,
+    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, format, motion,
+    tipped, toast,
 };
 
 use super::{Place, Tour, text, title};
@@ -174,9 +175,7 @@ impl Tour {
                     ErrorKind::Refused => {
                         Toast::new(format!("「{name}」的歌在「下载」里")).icon(IconName::Folder)
                     }
-                    _ => Toast::new(format!("没能加上「{name}」"))
-                        .description(words::trouble(&error))
-                        .tone(ToastTone::Error),
+                    _ => words::failed(format!("没能加上「{name}」"), &error),
                 };
                 cx.update(|cx| toast(cx, said));
             })

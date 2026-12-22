@@ -3306,11 +3306,11 @@ dependencies = [
  "image",
  "jiff",
  "lapis-api",
- "lapis-audio",
  "lapis-devtools",
  "lapis-disk",
  "lapis-experiments",
  "lapis-files",
+ "lapis-fixtures",
  "lapis-licenses",
  "lapis-model",
  "lapis-player",
@@ -3339,6 +3339,7 @@ dependencies = [
  "bytes",
  "chacha20",
  "flate2",
+ "futures-lite",
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
@@ -3347,6 +3348,7 @@ dependencies = [
  "hyper",
  "hyper-tls",
  "hyper-util",
+ "jiff",
  "lapis-device",
  "lapis-disk",
  "lapis-model",
@@ -3365,7 +3367,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-service",
- "windows-sys 0.101.0",
  "zstd",
 ]
 
@@ -3467,6 +3468,24 @@ dependencies = [
  "tempfile",
  "trash",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lapis-fixtures"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "blocking",
+ "bytes",
+ "fastrand",
+ "futures-lite",
+ "image",
+ "lapis-api",
+ "lapis-audio",
+ "lapis-disk",
+ "lapis-model",
+ "lapis-store",
+ "log",
 ]
 
 [[package]]

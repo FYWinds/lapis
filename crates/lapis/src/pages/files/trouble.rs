@@ -18,6 +18,7 @@ use super::{more_line, name_of, shown, tile, two_lines};
 use crate::artwork;
 use crate::outside::reveal;
 use crate::services::services;
+use crate::words;
 
 const SIDE: f32 = 40.;
 /// Of each kind only so many show at first.
@@ -300,7 +301,7 @@ fn ignore(songs: &[Arc<LocalSong>], cx: &mut App) {
                     }),
                 );
             }
-            Err(error) => super::complain("没能去掉", &error, cx),
+            Err(error) => toast(cx, words::failed("没能去掉", &error)),
         });
     })
     .detach();

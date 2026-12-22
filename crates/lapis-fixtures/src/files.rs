@@ -1,10 +1,5 @@
 //! Files to keep, and a made-up cloud drive.
 
-#![cfg_attr(
-    not(feature = "devtools"),
-    allow(dead_code, reason = "only the development panel has them all")
-)]
-
 use std::{ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
@@ -43,7 +38,6 @@ pub enum Traffic {
 
 impl Traffic {
     /// Identifier and name of each, for the development panel.
-    #[cfg(feature = "devtools")]
     pub const ALL: [(Self, &str, &str); 11] = [
         (Self::Usual, "usual", "平常"),
         (Self::Mixed, "mixed", "下载有几种失败"),
@@ -207,7 +201,7 @@ fn file(number: u64, now: i64) -> CloudFile {
         matched,
         name: name.into(),
         bitrate,
-        added_at: now - number as i64 * 9 * 3_600_000,
+        added_at: Some(now - number as i64 * 9 * 3_600_000),
     }
 }
 
@@ -326,7 +320,7 @@ impl Drive {
             name: name.into(),
             size,
             bitrate: upload.bitrate,
-            added_at: now,
+            added_at: Some(now),
         };
         self.files.retain(|other| other.song.id != file.song.id);
         self.files.insert(0, file.clone());

@@ -14,7 +14,7 @@ use std::{
 };
 
 use futures_lite::future::block_on;
-use lapis_model::{Error, ErrorKind, FileId, Result};
+use lapis_model::{Error, ErrorKind, FileId, FolderId, Result};
 use lapis_store::{Database, Opened, Preferences, rusqlite};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     LibraryOptions,
     scan::{self, Found, Job, Listing, Stamp, What},
-    song::{CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong},
+    song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong},
     state::{Folder, LibraryState, Scan, Songs},
 };
 use crate::{

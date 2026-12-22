@@ -321,14 +321,14 @@ pub(super) fn talk(
         artwork => artwork,
     };
     let cover = episodes::art(artwork, px(32.), window, cx);
-    let playing = crate::listened::is_playing(episode.id, cx);
+    let playing = episodes::playing(episode.id, cx);
     let (id, of) = (episode.id, podcast.id);
     let source = episodes::source(podcast.id, &podcast.title);
     let group = episodes::Group::new([episode.clone()], source);
     let (played, opened) = (group.clone(), episode.clone());
     let about = episode.description.clone().unwrap_or_default();
     let long = (!episode.duration.is_zero()).then(|| length(episode.duration));
-    let ago = (episode.published_at > 0).then(|| calendar.ago(episode.published_at));
+    let ago = episode.published_at.map(|at| calendar.ago(at));
     let note: Vec<String> = long.into_iter().chain(ago).collect();
     let note = note.join(" · ");
     let theme = cx.theme();
@@ -361,7 +361,7 @@ pub(super) fn talk(
                 .child(div().truncate().text_color(theme.text_tertiary).child(note)),
         )
         .child(
-            PlayButton::new("talk-play", 34., move |_, _, cx| played.toggle(0, cx))
+            PlayButton::new("talk-play", 34., move |_, _, cx| played.play(0, cx))
                 .still()
                 .plain()
                 .playing(playing == Some(true)),

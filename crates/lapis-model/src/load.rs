@@ -37,6 +37,14 @@ impl<T> Load<T> {
         }
     }
 
+    /// What was there last time, while it is asked for again.
+    pub fn kept(value: T) -> Self {
+        Self {
+            value: Some(value),
+            phase: Phase::Loading,
+        }
+    }
+
     pub fn value(&self) -> Option<&T> {
         self.value.as_ref()
     }

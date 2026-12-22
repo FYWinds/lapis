@@ -6,7 +6,7 @@ use serde_json::value::RawValue;
 
 use super::{
     access::{Privilege, access, embedded},
-    json::{List, first, lax, loose, text},
+    json::{List, first, lax, loose, moment, text},
     pictures::picture,
 };
 use crate::client::Client;
@@ -35,7 +35,7 @@ pub struct SongRecord {
     pub cd: Option<Arc<str>>,
     #[serde(default, deserialize_with = "loose")]
     pub no: u32,
-    #[serde(default, deserialize_with = "loose")]
+    #[serde(default, deserialize_with = "moment")]
     pub publish_time: Option<i64>,
     /// The number of its video.
     #[serde(default, deserialize_with = "loose")]
@@ -84,7 +84,7 @@ pub struct AlbumOfSong {
     #[serde(default, deserialize_with = "loose")]
     pub pic: u64,
     /// Only here in the older form.
-    #[serde(default, deserialize_with = "loose", rename = "publishTime")]
+    #[serde(default, deserialize_with = "moment", rename = "publishTime")]
     publish_time: Option<i64>,
 }
 
@@ -167,10 +167,7 @@ impl SongRecord {
             duration: Duration::from_millis(self.dt.max(self.duration)),
             disc: disc(self.cd.or(self.disc).as_deref()),
             number: self.no,
-            released_at: self
-                .publish_time
-                .or(album.publish_time)
-                .filter(|&at| at > 0),
+            released_at: self.publish_time.or(album.publish_time),
             in_cloud,
             access,
         }
@@ -241,7 +238,7 @@ impl Client {
 
         let is_member = {
             let mut state = self.state();
-            state.known.note(privileges.values());
+            state.catalogue.note(privileges.values());
             state.is_member()
         };
         records
@@ -310,12 +307,12 @@ mod tests {
     fn what_a_downloaded_file_says_is_kept() {
         let record: SongRecord = serde_json::from_str(
             r#"{"id":1,"alia":["a","b"],"tns":["t"],"mv":9,"fee":8,"cd":"01",
-                "al":{"id":3,"pic":109951166563869559}}"#,
+                "al":{"id":3,"pic":100000000000000003}}"#,
         )
         .expect("a record");
         let label = record.label();
         assert_eq!((label.aliases.len(), label.translations.len()), (2, 1));
-        assert_eq!(label.artwork, 109951166563869559);
+        assert_eq!(label.artwork, 100000000000000003);
         assert_eq!((label.video, label.fee, &*label.disc), (9, 8, "01"));
     }
 
