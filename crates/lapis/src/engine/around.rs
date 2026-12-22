@@ -6,57 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use lapis_api::{Api, Proxy, SignerConfig, SigningStatus};
+use lapis_api::SigningStatus;
 use lapis_disk::Watch;
 use lapis_model::Answer;
 use lapis_store::settings as stored;
 
 use super::{Engine, lock, settings};
-
-/// What the service has beside its content.
-pub trait Connection: Send + Sync {
-    fn try_proxy(&self, proxy: Proxy) -> Answer<()>;
-    /// Signs out as well. Changes nothing if it fails.
-    fn set_random_device(&self, random: bool) -> Answer<()>;
-    fn signing(&self) -> SigningStatus;
-    fn watch_signing(&self) -> Watch;
-    fn retry_signing(&self) -> Answer<SigningStatus>;
-    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus>;
-}
-
-macro_rules! connection {
-    ($service:ty) => {
-        impl Connection for $service {
-            fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
-                Self::try_proxy(self, proxy)
-            }
-
-            fn set_random_device(&self, random: bool) -> Answer<()> {
-                Self::set_random_device(self, random)
-            }
-
-            fn signing(&self) -> SigningStatus {
-                Self::signing(self)
-            }
-
-            fn watch_signing(&self) -> Watch {
-                Self::watch_signing(self)
-            }
-
-            fn retry_signing(&self) -> Answer<SigningStatus> {
-                Self::retry_signing(self)
-            }
-
-            fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
-                Self::set_signer(self, signer)
-            }
-        }
-    };
-}
-
-connection!(Api);
-#[cfg(any(test, feature = "devtools"))]
-connection!(lapis_fixtures::FakeBackend);
 
 /// Whether this names a server, or needs none.
 pub fn is_proxy(proxy: &stored::Proxy) -> bool {

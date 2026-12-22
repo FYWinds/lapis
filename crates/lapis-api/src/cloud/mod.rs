@@ -245,6 +245,7 @@ impl Client {
                     );
                 }
                 Err(error) => {
+                    log::warn!("{} files were not deleted: {error}", batch.len());
                     left.extend_from_slice(batch);
                     failure.get_or_insert(error);
                 }

@@ -6,9 +6,10 @@ mod membership;
 
 use std::{sync::Arc, time::Duration};
 
+use futures_util::stream;
 use lapis_model::{
     Account, Accounts, Answer, DeviceKey, Devices, Error, ErrorKind, LoginCode, LoginStep,
-    Membership, Result, SessionEnd,
+    Membership, Result, SessionEnds,
 };
 use serde::Deserialize;
 use tokio::time::timeout;
@@ -64,10 +65,12 @@ impl Accounts for Api {
         })
     }
 
-    fn session_ended(&self) -> Answer<SessionEnd> {
+    fn session_ends(&self) -> SessionEnds {
         // Not on the runtime: see `Ending::next`.
-        let client = self.client.clone();
-        Box::pin(async move { client.ending.next().await })
+        Box::pin(stream::unfold(self.client.clone(), async |client| {
+            let end = client.ending.next().await?;
+            Some((end, client))
+        }))
     }
 
     fn devices(&self) -> Answer<Devices> {

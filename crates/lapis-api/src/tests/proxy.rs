@@ -17,7 +17,7 @@ use super::{
     server::{Listener, Service},
     tuning,
 };
-use crate::{Api, Proxy, ProxyProtocol, ProxyServer, client::Tuning};
+use crate::{Api, Connection, Proxy, ProxyProtocol, ProxyServer, client::Tuning};
 
 const USER: &str = "somebody";
 const PASSWORD: &str = "p:@/ss";

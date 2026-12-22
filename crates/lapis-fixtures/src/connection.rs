@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use lapis_api::{Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
+use lapis_api::{Connection, Proxy, SignerConfig, SignerKind, SigningStatus, SigningTrouble};
 use lapis_disk::{Signal, Watch};
 use lapis_model::{Answer, Error, ErrorKind};
 
@@ -116,13 +116,12 @@ impl Signing {
     }
 }
 
-/// The same that the client of the real service has beside the content.
-impl FakeBackend {
-    pub fn try_proxy(&self, _: Proxy) -> Answer<()> {
+impl Connection for FakeBackend {
+    fn try_proxy(&self, _: Proxy) -> Answer<()> {
         self.trials().try_proxy()
     }
 
-    pub fn set_random_device(&self, _: bool) -> Answer<()> {
+    fn set_random_device(&self, _: bool) -> Answer<()> {
         let taken = self.trials().take_device();
         if taken.is_ok() && self.me().is_some() {
             self.set_scene(Scene::SignedOut);
@@ -130,20 +129,20 @@ impl FakeBackend {
         Box::pin(future::ready(taken))
     }
 
-    pub fn signing(&self) -> SigningStatus {
+    fn signing(&self) -> SigningStatus {
         let status = self.signer().state().status;
         status.unwrap_or(SigningStatus::NotSetUp)
     }
 
-    pub fn watch_signing(&self) -> Watch {
+    fn watch_signing(&self) -> Watch {
         self.signer().changed.watch()
     }
 
-    pub fn retry_signing(&self) -> Answer<SigningStatus> {
+    fn retry_signing(&self) -> Answer<SigningStatus> {
         self.signer().connect()
     }
 
-    pub fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
+    fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
         let signing = self.signer();
         signing.state().config = Some(signer);
         signing.connect()

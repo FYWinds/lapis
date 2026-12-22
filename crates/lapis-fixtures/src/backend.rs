@@ -19,9 +19,9 @@ use lapis_model::{
     PlayEvent, PlayReport, Playability, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind,
     PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary,
     Podcasts, Quality, RankedSong, RankingSpan, Reactions, Recommendations, Reporting, Result,
-    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup,
-    Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading,
-    UserId, UserProfile,
+    Roamed, Search, SearchOverview, SearchQuery, SessionEnd, SessionEnds, Social, Song, SongId,
+    SongTagGroup, Sound, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry, Upload, UploadStep,
+    Uploading, UserId, UserProfile,
 };
 
 use super::{
@@ -605,8 +605,8 @@ impl Accounts for FakeBackend {
         })
     }
 
-    fn session_ended(&self) -> Answer<SessionEnd> {
-        self.state().ends.next()
+    fn session_ends(&self) -> SessionEnds {
+        self.state().ends.all()
     }
 
     fn devices(&self) -> Answer<Devices> {

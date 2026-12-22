@@ -3347,6 +3347,7 @@ dependencies = [
  "hyper",
  "hyper-tls",
  "hyper-util",
+ "jiff",
  "lapis-device",
  "lapis-disk",
  "lapis-model",
@@ -3365,7 +3366,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "tower-service",
- "windows-sys 0.101.0",
  "zstd",
 ]
 
