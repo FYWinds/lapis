@@ -20,14 +20,17 @@ use crate::desktop::autostart::{self, Autostart};
 use crate::engine::is_proxy;
 use crate::onboarding;
 use crate::services::services;
+use crate::text::{common, settings_system as text};
 
 /// Without a key for so long, what was typed counts.
 const TYPED: Duration = Duration::from_millis(700);
 
-const MODES: [(ProxyMode, &str); 3] = [
-    (ProxyMode::System, "跟随系统"),
-    (ProxyMode::None, "不用"),
-    (ProxyMode::Custom, "自己填"),
+type Says = fn() -> &'static str;
+
+const MODES: [(ProxyMode, Says); 3] = [
+    (ProxyMode::System, common::follow_system),
+    (ProxyMode::None, text::proxy_none),
+    (ProxyMode::Custom, text::proxy_custom),
 ];
 const PROTOCOLS: [(ProxyProtocol, &str); 2] = [
     (ProxyProtocol::Http, "HTTP"),
@@ -140,7 +143,7 @@ impl Content {
         }
         // It is of another machine, or of somebody else on this one.
         let lost = if now.password.is_unreadable() {
-            "以前填的读不出来，要重新填"
+            text::proxy_password_unreadable()
         } else {
             ""
         };
@@ -214,13 +217,13 @@ impl Content {
             ..proxy.clone()
         };
         self.proxy.bad_host = if proxy.host.is_none() {
-            Some("填一个地址")
+            Some(text::proxy_host_missing())
         } else if is_proxy(&with_port) {
             None
         } else {
-            Some("只填主机名或 IP，不带 http://")
+            Some(text::proxy_host_bad())
         };
-        self.proxy.bad_port = proxy.port.is_none().then_some("1 到 65535");
+        self.proxy.bad_port = proxy.port.is_none().then(text::proxy_port_bad);
         self.proxy.trial = match services(cx).engine.try_proxy(&proxy) {
             None => Trial::None,
             Some(answer) => {
@@ -234,9 +237,9 @@ impl Content {
                             Err(error) => {
                                 log::warn!("the proxy does not work: {error}");
                                 Trial::Fails(match error.kind {
-                                    ErrorKind::Denied => "代理不认这个用户名和密码",
-                                    ErrorKind::Refused => "这样的代理用不了",
-                                    _ => "连不上，看看地址和端口对不对",
+                                    ErrorKind::Denied => text::proxy_denied(),
+                                    ErrorKind::Refused => text::proxy_refused(),
+                                    _ => text::proxy_unreachable(),
                                 })
                             }
                         };
@@ -280,10 +283,8 @@ impl Form {
             return None;
         }
         Some(match (self.known.mode, &self.known.host, self.known.port) {
-            (ProxyMode::Custom, Some(host), Some(port)) => {
-                format!("填好之前还在用 {host}:{port}")
-            }
-            _ => "填好地址和端口后才会用上".to_owned(),
+            (ProxyMode::Custom, Some(host), Some(port)) => text::proxy_meanwhile(host, port),
+            _ => text::proxy_incomplete().to_owned(),
         })
     }
 
@@ -305,10 +306,10 @@ impl Form {
             Trial::None => said(None, self.meanwhile(cx).unwrap_or_default().into())
                 .text_color(theme.text_tertiary)
                 .into_any_element(),
-            Trial::Running { .. } => busy("正在试", cx).flex_1().into_any_element(),
+            Trial::Running { .. } => busy(text::proxy_trying(), cx).flex_1().into_any_element(),
             Trial::Works(took) => said(
                 Some((IconName::CircleCheck, theme.success)),
-                format!("能连上，{} 毫秒", took.as_millis()).into(),
+                text::proxy_works(took.as_millis()).into(),
             )
             .into_any_element(),
             Trial::Fails(why) => said(Some((IconName::CircleAlert, theme.danger)), (*why).into())
@@ -357,20 +358,24 @@ fn form(this: &Entity<Content>, cx: &App) -> impl IntoElement + use<> {
         .child(line().child(protocols))
         .child(
             line()
-                .child(named("地址", host, cx).flex_1().min_w_0())
-                .child(named("端口", port, cx).flex_none().w(px(120.))),
+                .child(named(text::proxy_host(), host, cx).flex_1().min_w_0())
+                .child(named(text::proxy_port(), port, cx).flex_none().w(px(120.))),
         )
         .child(
             line()
-                .child(named("用户名（可不填）", user, cx).flex_1().min_w_0())
-                .child(named("密码（可不填）", password, cx).flex_1().min_w_0()),
+                .child(named(text::proxy_user(), user, cx).flex_1().min_w_0())
+                .child(
+                    named(text::proxy_password(), password, cx)
+                        .flex_1()
+                        .min_w_0(),
+                ),
         )
         .child(
             line()
                 .items_center()
                 .min_h(px(28.))
                 .child(form.status(cx))
-                .child(button("try-proxy", "试一下", move |_, cx| {
+                .child(button("try-proxy", text::proxy_try(), move |_, cx| {
                     attempt.update(cx, |this, cx| this.try_it(cx));
                 })),
         )
@@ -396,23 +401,25 @@ impl Content {
             self.proxy.known.mode
         };
         let choose = this.clone();
-        let modes = Item::row("proxy", "代理", move |_, _| {
+        let modes = Item::row("proxy", text::proxy(), move |_, _| {
             let chosen = MODES.iter().position(|it| it.0 == mode);
             Segmented::new("proxy", chosen.unwrap_or(usize::MAX))
                 .snug()
-                .items(MODES.map(|it| it.1))
+                .items(MODES.map(|it| it.1()))
                 .on_change(move |index, _, cx| {
                     choose.update(cx, |this, cx| this.choose(MODES[index].0, cx));
                 })
         })
-        .words("网络 HTTP SOCKS5 proxy")
+        .words(text::proxy_words())
         .of(setting!(proxy.mode));
-        let group = Group::titled("网络").item(modes);
+        let group = Group::titled(text::network()).item(modes);
         if !is_open {
             return group;
         }
-        let mut item = Item::block("proxy-form", "代理地址", move |_, cx| form(&this, cx))
-            .words("端口 HTTP SOCKS5");
+        let mut item = Item::block("proxy-form", text::proxy_form(), move |_, cx| {
+            form(&this, cx)
+        })
+        .words(text::proxy_form_words());
         item.settings.extend(details());
         group.item(item)
     }
@@ -420,31 +427,31 @@ impl Content {
 
 /// What is done in another way than by the client of the service.
 fn differences() -> Group {
-    let compress = Item::switch("compress", "压缩服务器的回答", setting!(service.compress))
-        .hint("少下载八九成，网慢时差别很大。每个请求会多带一个官方没有的标记")
-        .words("流量 省流 弱网 gzip 压缩 请求头");
+    let compress = Item::switch("compress", text::compress(), setting!(service.compress))
+        .hint(text::compress_hint())
+        .words(text::compress_words());
     let pictures = Item::switch(
         "small-pictures",
-        "图片用更小的格式",
+        text::small_pictures(),
         setting!(service.small_pictures),
     )
-    .hint("封面要 WebP，大的能小到十分之一")
-    .words("流量 省流 弱网 封面 WebP");
+    .hint(text::small_pictures_hint())
+    .words(text::small_pictures_words());
     let playlists = Item::switch(
         "keep-playlists",
-        "提前存好歌单",
+        text::keep_playlists(),
         setting!(service.keep_playlists),
     )
-    .hint("启动后在后台存好喜欢的、自己建的和钉在侧栏的歌单，没有网络也能打开")
-    .words("缓存 离线 预取 后台");
+    .hint(text::keep_playlists_hint())
+    .words(text::keep_playlists_words());
     let recent = Item::switch(
         "trust-recent",
-        "刚取过的不再重取",
+        text::trust_recent(),
         setting!(service.trust_recent),
     )
-    .hint("首页一小时内、歌曲信息七天内先用存着的，手动刷新照样重取")
-    .words("缓存 刷新 首页");
-    Group::titled("和官方客户端不同的做法")
+    .hint(text::trust_recent_hint())
+    .words(text::trust_recent_words());
+    Group::titled(text::differences())
         .item(compress)
         .item(pictures)
         .item(playlists)
@@ -454,54 +461,63 @@ fn differences() -> Group {
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let now = parts::now(cx).system.clone();
-        let autostart = Item::switch("autostart", "开机时启动", setting!(system.autostart))
+        let autostart = Item::switch("autostart", text::autostart(), setting!(system.autostart))
             .hint(if autostart::is_turned_off(cx) {
-                "在任务管理器里被关掉了，在这里打开就恢复"
+                text::autostart_turned_off()
             } else {
                 ""
             })
-            .words("自启动 开机启动");
+            .words(text::autostart_words());
         let hidden = Item::switch(
             "start-hidden",
-            "启动后先待在托盘",
+            text::start_hidden(),
             setting!(system.start_hidden),
         )
-        .words("开机 最小化 后台")
+        .words(text::start_hidden_words())
         .dim(!now.autostart);
         let close_button = Item::segments(
             "close-button",
-            "点关闭按钮时",
+            text::close_button(),
             setting!(system.close_button),
-            &[(CloseButton::Hide, "缩到托盘"), (CloseButton::Quit, "退出")],
+            &[
+                (CloseButton::Hide, text::close_button_to_tray()),
+                (CloseButton::Quit, common::quit()),
+            ],
         )
-        .words("最小化 后台");
+        .words(text::close_button_words());
 
-        let songs = Item::switch("notify-song", "换歌时", setting!(system.notify_song))
-            .hint("窗口在前面时不弹")
-            .words("通知 弹窗 提醒");
+        let songs = Item::switch(
+            "notify-song",
+            text::notify_song(),
+            setting!(system.notify_song),
+        )
+        .hint(text::notify_song_hint())
+        .words(text::notify_song_words());
         let downloads = Item::switch(
             "notify-download",
-            "下载完成时",
+            text::notify_download(),
             setting!(system.notify_download),
         )
-        .words("通知 提醒");
+        .words(text::notify_download_words());
 
-        let onboarding = Item::row("onboarding", "重新走一遍首次启动", |_, _| {
-            button("onboarding", "开始", |_, cx| onboarding::open_again(cx))
+        let onboarding = Item::row("onboarding", text::onboarding(), |_, _| {
+            button("onboarding", text::onboarding_start(), |_, cx| {
+                onboarding::open_again(cx)
+            })
         })
-        .hint("现在的设置会保留，改了哪样才变哪样")
-        .words("向导 引导 新手 欢迎");
-        let everything = Item::row("reset-all", "所有设置", |_, _| {
-            button("reset-all", "全部恢复默认", |_, cx| reset_all(cx))
+        .hint(text::onboarding_hint())
+        .words(text::onboarding_words());
+        let everything = Item::row("reset-all", text::everything(), |_, _| {
+            button("reset-all", text::everything_reset(), |_, cx| reset_all(cx))
         })
-        .hint("不动账号、签名服务和下载的歌")
-        .words("重置 初始化");
+        .hint(text::everything_hint())
+        .words(text::everything_words());
         vec![
-            Group::titled("启动和关闭")
+            Group::titled(text::start_and_close())
                 .item(autostart)
                 .item(hidden)
                 .item(close_button),
-            Group::titled("通知").item(songs).item(downloads),
+            Group::titled(text::notices()).item(songs).item(downloads),
             self.network(cx),
             differences(),
             Group::new().item(onboarding).item(everything),

@@ -27,6 +27,7 @@ use crate::services::services;
 use crate::shell::account::{avatar, membership};
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, settings_account as text};
 use crate::{login, words};
 
 /// How long a device takes to go.
@@ -164,7 +165,7 @@ impl Content {
                     devices.list.retain(|it| it.key != device.key);
                     this.known_at = days::stamp();
                 }
-                let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
+                let gone = Toast::new(text::device_removed(name(&device)));
                 toast(cx, gone);
                 cx.notify();
             });
@@ -177,18 +178,18 @@ impl Content {
         let seen = seen.map(|at| Calendar::now().ago(at));
         let (is_refreshing, is_stale) = (self.is_refreshing, self.is_stale);
         let said = match (is_refreshing, is_stale, seen) {
-            (true, ..) => "正在更新".to_owned(),
-            (false, true, Some(seen)) => format!("没更新成功，上次是{seen}"),
-            (false, true, None) => "没更新成功".to_owned(),
-            (false, false, Some(seen)) => format!("{seen}更新"),
-            (false, false, None) => "还没有更新过".to_owned(),
+            (true, ..) => text::updating().to_owned(),
+            (false, true, Some(seen)) => text::not_updated_since(seen),
+            (false, true, None) => text::not_updated().to_owned(),
+            (false, false, Some(seen)) => text::updated(seen),
+            (false, false, None) => text::never_updated().to_owned(),
         };
         let said = match account.membership {
-            Membership::None => format!("没有开会员　{said}"),
+            Membership::None => format!("{}　{said}", text::no_membership()),
             _ => said,
         };
         let (account, this) = (account.clone(), cx.weak_entity());
-        Item::block("account", "账号", move |window, cx| {
+        Item::block("account", text::me(), move |window, cx| {
             let user = account.user;
             let picture = avatar(&user, 52., window, cx);
             let theme = cx.theme();
@@ -196,7 +197,7 @@ impl Content {
             let again = IconButton::new("account-refresh", IconName::RefreshCw)
                 .size(px(26.))
                 .icon_size(px(13.))
-                .tooltip("刷新")
+                .tooltip(text::refresh())
                 .disabled(is_refreshing)
                 .on_click(move |_, _, cx| {
                     let _ = this.update(cx, |this, cx| this.refresh(cx));
@@ -239,13 +240,15 @@ impl Content {
                                 .child(again),
                         ),
                 )
-                .child(button("my-page", "我的主页", move |_, cx| {
+                .child(button("my-page", text::my_page(), move |_, cx| {
                     close(cx);
                     navigator::go(Route::Person(me), cx);
                 }))
-                .child(button("sign-out", "退出登录", |_, cx| login::leave(cx)))
+                .child(button("sign-out", common::sign_out(), |_, cx| {
+                    login::leave(cx)
+                }))
         })
-        .words("登录 退出 会员 切换")
+        .words(text::me_words())
     }
 
     fn devices(&self, cx: &mut Context<Self>) -> Group {
@@ -256,12 +259,12 @@ impl Content {
                 let _ = this.update(cx, |this, cx| this.ask_for_devices(cx));
             }
         };
-        let group = Group::titled("登录的设备");
-        let words = "踢下线 移除 手机 电脑";
+        let group = Group::titled(text::devices());
+        let words = text::devices_words();
         let is_asking = self.devices.is_loading();
         let Some(known) = self.devices.value() else {
             let error = self.devices.error().cloned();
-            let item = Item::block("devices", "登录的设备", move |_, cx| match error {
+            let item = Item::block("devices", text::devices(), move |_, cx| match error {
                 Some(error) => failure(&error, load).into_any_element(),
                 None if is_asking => waiting(cx),
                 None => offer(load, cx),
@@ -269,14 +272,18 @@ impl Content {
             return group.item(item.flush().words(words));
         };
         let tools = if is_asking {
-            busy("正在更新", cx).into_any_element()
+            busy(text::updating(), cx).into_any_element()
         } else {
             let theme = cx.theme();
             let (said, color, label) = if self.devices.error().is_some() {
-                ("没更新成功".to_owned(), theme.danger, "重试")
+                (
+                    text::not_updated().to_owned(),
+                    theme.danger,
+                    common::retry(),
+                )
             } else {
                 let ago = Calendar::now().ago(self.known_at);
-                (format!("{ago}更新"), theme.text_tertiary, "刷新")
+                (text::updated(ago), theme.text_tertiary, text::refresh())
             };
             div()
                 .flex_none()
@@ -298,7 +305,7 @@ impl Content {
                 .into_any_element()
         };
         let count = known.list.len();
-        let note = format!("{count} 台，最多 {} 台", known.limit);
+        let note = text::devices_count(count, known.limit);
         let is_full = count >= known.limit as usize;
         let rows: Vec<_> = known
             .list
@@ -319,7 +326,7 @@ impl Content {
             })
             .collect();
         let height = self.row.clone();
-        let item = Item::block("devices", "登录的设备", move |window, cx| {
+        let item = Item::block("devices", text::devices(), move |window, cx| {
             let rows: Vec<_> = rows
                 .into_iter()
                 .enumerate()
@@ -340,7 +347,7 @@ impl Content {
                         .text_size(theme.text_small)
                         .text_color(theme.text_secondary)
                         .child(sign)
-                        .child("已经满了，再登录一台会自动移除最久没用的那台"),
+                        .child(text::devices_full()),
                 )
             })
         });
@@ -353,7 +360,7 @@ impl Content {
 
 fn name(device: &Device) -> SharedString {
     if device.name.trim().is_empty() {
-        "没有名字的设备".into()
+        text::unnamed_device().into()
     } else {
         device.name.clone().into()
     }
@@ -361,9 +368,9 @@ fn name(device: &Device) -> SharedString {
 
 fn refusal(error: &Error) -> SharedString {
     if error.kind == ErrorKind::Verification {
-        return "移除它要短信验证，这里做不了，请在手机上的网易云音乐里移除".into();
+        return text::remove_by_phone().into();
     }
-    format!("没能移除：{}", words::trouble(error)).into()
+    text::not_removed(words::trouble(error)).into()
 }
 
 /// Before anybody has asked.
@@ -382,19 +389,19 @@ fn offer(load: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement
                 .min_w_0()
                 .text_size(theme.text_small)
                 .text_color(theme.text_secondary)
-                .child("这个账号在哪些电脑和手机上登录着，不用的可以移除"),
+                .child(text::devices_about()),
         )
-        .child(button("devices-load", "查看登录的设备", load))
+        .child(button("devices-load", text::devices_see(), load))
         .into_any_element()
 }
 
 fn failure(error: &Error, load: impl Fn(&mut Window, &mut App) + 'static) -> Message {
     let (icon, title) = match error.kind {
-        ErrorKind::Offline => (IconName::WifiOff, "没有网络"),
-        _ => (IconName::CircleAlert, "没能加载出来"),
+        ErrorKind::Offline => (IconName::WifiOff, common::no_network()),
+        _ => (IconName::CircleAlert, common::not_loaded()),
     };
     let message = Message::new(icon, title).action(
-        Button::new("devices-again", "重试")
+        Button::new("devices-again", common::retry())
             .icon(IconName::RotateCw)
             .on_click(move |_, window, cx| load(window, cx)),
     );
@@ -463,7 +470,7 @@ impl Row {
     fn about(&self) -> String {
         let device = &self.device;
         let when = if device.current {
-            Some("正在使用".to_owned())
+            Some(text::in_use().to_owned())
         } else {
             device.last_active.map(|at| Calendar::now().ago(at))
         };
@@ -497,16 +504,19 @@ impl Row {
         };
         let key = SharedString::from(self.device.key.0.clone());
         let end = if self.device.current {
-            Badge::new("这台").into_any_element()
+            Badge::new(text::this_device()).into_any_element()
         } else if self.is_removing {
-            busy("正在移除", cx).into_any_element()
+            busy(text::removing(), cx).into_any_element()
         } else {
             let (device, this) = (self.device.clone(), this.clone());
-            Button::new(ElementId::Name(format!("remove-{key}").into()), "移除")
-                .small()
-                .disabled(self.is_locked)
-                .on_click(move |_, _, cx| confirm(&device, &this, cx))
-                .into_any_element()
+            Button::new(
+                ElementId::Name(format!("remove-{key}").into()),
+                common::remove(),
+            )
+            .small()
+            .disabled(self.is_locked)
+            .on_click(move |_, _, cx| confirm(&device, &this, cx))
+            .into_any_element()
         };
         let measured = height.clone();
         let row = div()
@@ -559,9 +569,9 @@ impl Row {
 fn confirm(device: &Device, this: &WeakEntity<Content>, cx: &mut App) {
     let (this, device) = (this.clone(), device.clone());
     let question = Question {
-        title: format!("移除「{}」？", name(&device)).into(),
-        text: "它会退出登录，要用时得重新登录。".into(),
-        yes: "移除".into(),
+        title: text::remove_ask(name(&device)).into(),
+        text: text::remove_ask_text().into(),
+        yes: common::remove().into(),
         is_danger: true,
         then: Rc::new(move |cx| {
             let device = device.clone();
@@ -591,16 +601,16 @@ impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let account = services(cx).library.read(cx).user().cloned();
         let Some(account) = account else {
-            let sign_in = Item::block("account", "账号", |_, _| {
-                Message::new(IconName::CircleUser, "登录后才能看到")
-                    .text("登录后能查看和移除登录的设备")
+            let sign_in = Item::block("account", text::me(), |_, _| {
+                Message::new(IconName::CircleUser, text::sign_in_first())
+                    .text(text::sign_in_first_hint())
                     .action(
-                        Button::new("settings-sign-in", "登录")
+                        Button::new("settings-sign-in", common::sign_in())
                             .variant(ButtonVariant::Primary)
                             .on_click(|_, _, cx| login::open(cx)),
                     )
             });
-            return vec![Group::new().item(sign_in.words("登录 退出 会员 设备"))];
+            return vec![Group::new().item(sign_in.words(text::me_words_signed_out()))];
         };
         vec![Group::new().item(self.me(&account, cx)), self.devices(cx)]
     }

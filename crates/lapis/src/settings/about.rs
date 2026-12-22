@@ -23,6 +23,7 @@ use crate::app::outside;
 use crate::app::updates::{Release, Stage, updates};
 use crate::seams;
 use crate::services::services;
+use crate::text::{common, settings, settings_about as text};
 
 /// The height of a project in the list.
 const ROW: f32 = 44.;
@@ -46,7 +47,7 @@ pub struct Content {
 
 impl Content {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("找一个项目"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(text::find_project()));
         Self {
             is_on_page: false,
             page: None,
@@ -126,9 +127,7 @@ impl Content {
             };
             match list {
                 None => div().h(px(120.)).into_any_element(),
-                Some(list) if list.shown.is_empty() => {
-                    said(format!("没有找到「{}」", query.trim()))
-                }
+                Some(list) if list.shown.is_empty() => said(settings::nothing_found(query.trim())),
                 Some(list) => list.draw(cx),
             }
         });
@@ -158,12 +157,11 @@ impl Page {
     fn text(&self, project: usize) -> SharedString {
         let project = &self.licenses.projects[project];
         let text = self.licenses.text_of(project).unwrap_or_else(|| {
-            let address = project.address.as_deref();
-            let address = address.map_or_else(String::new, |it| format!("源代码在 {it}。"));
-            format!(
-                "它发布的包里没有附许可证全文，只写着按 {} 许可。{address}",
-                terms(&project.license)
-            )
+            let license = terms(&project.license);
+            match project.address.as_deref() {
+                Some(address) => text::no_license_text_source(license, address),
+                None => text::no_license_text(license),
+            }
         });
         text.into()
     }
@@ -171,7 +169,9 @@ impl Page {
 
 /// `MIT OR Apache-2.0` for reading.
 fn terms(license: &str) -> String {
-    license.replace(" OR ", " 或 ").replace(" AND ", " 和 ")
+    license
+        .replace(" OR ", text::or())
+        .replace(" AND ", text::and())
 }
 
 #[derive(Clone)]
@@ -257,9 +257,9 @@ impl List {
         let theme = cx.theme();
         let hover = theme.hover;
         let part = match project.part {
-            Part::Library => "程序库",
-            Part::Icons => "图标",
-            Part::Code => "移植的代码",
+            Part::Library => text::library(),
+            Part::Icons => text::icons(),
+            Part::Code => text::code(),
         };
         let this = self.this.clone();
         let small = |width: f32, color: Hsla| {
@@ -339,25 +339,22 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
         |label: &'static str| button("check-updates", label, |_, cx| check(cx)).into_any_element();
     let quiet = theme.text_tertiary;
     let end = match stage {
-        Stage::Unasked => vec![again("检查更新")],
-        Stage::Asking => vec![busy("正在检查", cx).into_any_element()],
+        Stage::Unasked => vec![again(text::check())],
+        Stage::Asking => vec![busy(text::checking(), cx).into_any_element()],
         Stage::Nowhere => vec![
-            said("更新的发布地址还没有定".into(), quiet),
-            again("检查更新"),
+            said(text::no_releases().into(), quiet),
+            again(text::check()),
         ],
-        Stage::Newest => vec![
-            said(format!("{ago}检查过，是最新的"), quiet),
-            again("检查更新"),
-        ],
+        Stage::Newest => vec![said(text::newest(ago), quiet), again(text::check())],
         Stage::Failed => vec![
-            said(format!("{ago}没连上更新服务器"), theme.danger),
-            again("重试"),
+            said(text::not_checked(ago), theme.danger),
+            again(common::retry()),
         ],
         Stage::New(_) | Stage::Loading(..) | Stage::Ready(_) => Vec::new(),
     };
     let news = match stage {
         Stage::New(release) => {
-            let load = Button::new("load-update", "下载更新")
+            let load = Button::new("load-update", text::load())
                 .small()
                 .variant(ButtonVariant::Primary)
                 .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.load(cx)));
@@ -372,7 +369,7 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
             Some((release, percent.into_any_element(), Some(*part)))
         }
         Stage::Ready(release) => {
-            let restart = Button::new("restart", "重新打开并更新")
+            let restart = Button::new("restart", text::restart())
                 .small()
                 .variant(ButtonVariant::Primary)
                 .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.restart(cx)));
@@ -417,9 +414,10 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
                             div()
                                 .text_size(theme.text_small)
                                 .text_color(quiet)
-                                .child(concat!(
+                                .child(format!(
+                                    "{}　{}",
                                     env!("CARGO_PKG_VERSION"),
-                                    "　和网易云音乐官方没有关系的第三方客户端"
+                                    text::unofficial()
                                 )),
                         ),
                 )
@@ -495,45 +493,45 @@ impl Shows for Content {
         let now = updates(cx);
         let now = now.read(cx);
         let (stage, asked_at) = (now.stage().clone(), now.asked_at());
-        let version = Item::block("version", "版本", move |_, cx| {
+        let version = Item::block("version", text::version(), move |_, cx| {
             version(&stage, asked_at, cx)
         })
-        .words("更新 升级 新版本");
+        .words(text::version_words());
         let checks = Item::switch(
             "check-updates",
-            "自动检查更新",
+            text::auto_check(),
             setting!(system.check_updates),
         )
         .hint(if seams::has_releases(cx) {
-            "每次启动时检查一次"
+            text::auto_check_hint()
         } else {
-            "发布地址定下来以后，每次启动时检查一次"
+            text::auto_check_hint_no_releases()
         })
-        .words("升级 版本");
+        .words(text::auto_check_words());
 
         let this = cx.weak_entity();
-        let licenses = Item::row("licenses", "开源许可", move |_, _| {
-            button("licenses", "查看", move |window, cx| {
+        let licenses = Item::row("licenses", text::licenses(), move |_, _| {
+            button("licenses", common::see(), move |window, cx| {
                 let _ = this.update(cx, |this, cx| this.open_page(window, cx));
             })
         })
-        .hint(format!("用到的 {} 个开源项目", lapis_licenses::COUNT))
-        .words("许可证 第三方 版权 license");
-        let source = Item::row("source", "源代码", |_, _| {
-            button("source", "打开", |_, cx| {
+        .hint(text::licenses_hint(lapis_licenses::COUNT))
+        .words(text::licenses_words());
+        let source = Item::row("source", text::source(), |_, _| {
+            button("source", common::open(), |_, cx| {
                 outside::open_page(env!("CARGO_PKG_REPOSITORY"), cx);
             })
             .icon(IconName::ExternalLink)
         })
         .hint(env!("CARGO_PKG_LICENSE"))
-        .words("github 仓库 开源");
-        let logs = Item::row("logs", "日志文件", |_, _| {
-            button("logs", "打开文件夹", |_, cx| {
+        .words(text::source_words());
+        let logs = Item::row("logs", text::logs(), |_, _| {
+            button("logs", text::logs_open(), |_, cx| {
                 outside::open_folder(services(cx).engine.dir().join("logs"), cx);
             })
         })
-        .hint("报告问题时附上")
-        .words("反馈 问题 bug");
+        .hint(text::logs_hint())
+        .words(text::logs_words());
         vec![
             Group::new().item(version).item(checks),
             Group::new().item(licenses).item(source).item(logs),
@@ -541,7 +539,7 @@ impl Shows for Content {
     }
 
     fn inner_page(&self) -> Option<&'static str> {
-        self.is_on_page.then_some("开源许可")
+        self.is_on_page.then(text::licenses)
     }
 
     fn leave_inner_page(&mut self, cx: &mut Context<Self>) {
@@ -553,6 +551,6 @@ impl Shows for Content {
 
     fn news(&self, cx: &App) -> Option<(Hsla, &'static str)> {
         let has_news = updates(cx).read(cx).has_news();
-        has_news.then(|| (cx.theme().accent, "有新版本"))
+        has_news.then(|| (cx.theme().accent, text::new_version()))
     }
 }

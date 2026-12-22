@@ -51,6 +51,7 @@ use self::put_back::{reset_all, usual};
 use self::search::Hit;
 use crate::services::services;
 use crate::shell::{installed, navigator};
+use crate::text::{common, settings as text};
 
 static META: ComponentMeta = component_meta!("Settings");
 
@@ -72,7 +73,7 @@ fn room(window: &Window) -> f32 {
 const LIT: Duration = Duration::from_millis(2_600);
 
 macro_rules! sections {
-    ($($variant:ident: $module:ident, $id:literal, $name:literal, $icon:ident;)*) => {
+    ($($variant:ident: $module:ident, $id:literal, $name:path, $icon:ident;)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum Section {
             $($variant,)*
@@ -83,7 +84,7 @@ macro_rules! sections {
 
             pub fn name(self) -> &'static str {
                 match self {
-                    $(Self::$variant => $name,)*
+                    $(Self::$variant => $name(),)*
                 }
             }
 
@@ -117,18 +118,18 @@ macro_rules! sections {
 }
 
 sections! {
-    Look: look, "look", "外观", Palette;
-    Player: player, "player", "播放页", Disc;
-    Desktop: desktop, "desktop", "桌面歌词", Captions;
-    Sound: sound, "sound", "声音", Headphones;
-    Equalizer: equalizer, "equalizer", "均衡器", Sliders;
-    Storage: storage, "storage", "下载和缓存", HardDrive;
-    Keys: keys, "keys", "快捷键", Keyboard;
-    System: system, "system", "系统", Monitor;
-    Privacy: privacy, "privacy", "隐私", Shield;
-    Account: account, "account", "账号", CircleUser;
-    Signing: signing, "signing", "签名服务", Plug;
-    About: about, "about", "关于", Info;
+    Look: look, "look", text::section_look, Palette;
+    Player: player, "player", text::section_player, Disc;
+    Desktop: desktop, "desktop", text::section_desktop, Captions;
+    Sound: sound, "sound", text::section_sound, Headphones;
+    Equalizer: equalizer, "equalizer", text::section_equalizer, Sliders;
+    Storage: storage, "storage", text::section_storage, HardDrive;
+    Keys: keys, "keys", text::section_keys, Keyboard;
+    System: system, "system", text::section_system, Monitor;
+    Privacy: privacy, "privacy", text::section_privacy, Shield;
+    Account: account, "account", text::section_account, CircleUser;
+    Signing: signing, "signing", text::section_signing, Plug;
+    About: about, "about", text::section_about, Info;
 }
 
 impl Section {
@@ -320,7 +321,7 @@ pub struct SettingsLayer {
 impl SettingsLayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         installed::set(cx);
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(text::find()));
         let settings = services(cx).settings.clone();
         Self {
             is_open: false,
@@ -486,7 +487,7 @@ impl SettingsLayer {
                     .text_center()
                     .text_size(theme.text_small)
                     .text_color(theme.text_tertiary)
-                    .child(format!("没有找到「{}」", self.typed(cx).trim()))
+                    .child(text::nothing_found(self.typed(cx).trim()))
                     .into_any_element(),
             ]
         } else {
@@ -605,7 +606,7 @@ impl SettingsLayer {
         let back = inner.map(|_| {
             IconButton::new("settings-back", IconName::ArrowLeft)
                 .icon_size(px(18.))
-                .tooltip("返回")
+                .tooltip(text::back())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.leave_inner_pages(cx);
                     this.scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -613,12 +614,12 @@ impl SettingsLayer {
                 }))
         });
         let reset = (is_changed && inner.is_none()).then(|| {
-            Button::new("settings-reset", "恢复默认")
+            Button::new("settings-reset", common::reset())
                 .small()
                 .variant(ButtonVariant::Ghost)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     if let Some((_, back)) = this.put_back(|it| it == section, window, cx) {
-                        back.offer(format!("「{}」已恢复默认", section.name()), cx);
+                        back.offer(text::section_reset(section.name()), cx);
                     }
                 }))
         });
@@ -649,7 +650,7 @@ impl SettingsLayer {
             .child(
                 IconButton::new("settings-close", IconName::X)
                     .icon_size(px(17.))
-                    .tooltip("关闭")
+                    .tooltip(common::close())
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
             )
     }
@@ -715,7 +716,7 @@ impl Render for SettingsLayer {
         }
         let this = cx.entity();
         let (closing, escaping) = (cx.weak_entity(), cx.weak_entity());
-        let overlay = Overlay::new("settings", self.is_open, "设置")
+        let overlay = Overlay::new("settings", self.is_open, common::settings())
             .size(WIDTH, HEIGHT)
             .on_close(move |_, cx| {
                 let _ = closing.update(cx, |this, cx| this.close(cx));

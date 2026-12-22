@@ -9,6 +9,7 @@ use lapis_ui::{IconName, Toast, toast};
 
 use super::item::Setting;
 use super::{Section, SettingsLayer, parts, with_layer};
+use crate::text::{common, settings as text};
 
 /// What they are in the beginning.
 pub fn usual() -> &'static Settings {
@@ -34,7 +35,7 @@ impl PutBack {
     pub fn offer(self, words: String, cx: &mut App) {
         let undone = Toast::new(words)
             .icon(IconName::Undo)
-            .action("撤销", move |_, cx| {
+            .action(common::undo(), move |_, cx| {
                 self.take_from(&self.before.clone(), cx)
             });
         toast(cx, undone);
@@ -47,9 +48,9 @@ pub fn reset_all(cx: &mut App) {
     with_layer(cx, |this, window, cx| {
         let put_back = this.put_back(|it| it != Section::Signing, window, cx);
         match put_back {
-            Some((count, back)) => back.offer(format!("{count} 项设置已恢复默认"), cx),
+            Some((count, back)) => back.offer(text::items_reset(count), cx),
             None => {
-                toast(cx, Toast::new("已经都是默认的"));
+                toast(cx, Toast::new(text::nothing_to_reset()));
             }
         }
     });
