@@ -125,7 +125,7 @@ impl DailyPage {
     }
 
     fn show(&mut self, songs: Vec<DailySong>, cx: &mut Context<Self>) {
-        let known = songs.iter().map(|daily| daily.song.clone()).collect();
+        let known = songs.iter().map(|daily| daily.song.clone());
         let store = services(cx).songs.clone();
         store.update(cx, |store, cx| store.add(known, cx));
         let entries: Arc<[Entry]> = songs.iter().map(Self::entry).collect();

@@ -47,8 +47,10 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     World { backend, _dir: dir }
 }
 
+const STEP: Duration = Duration::from_millis(5);
+
 /// Goes on until something is so. The made-up service takes its time, on
-/// threads the test knows nothing of.
+/// threads the test knows nothing of; the timers of the test keep up with it.
 #[track_caller]
 pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
     let begun = Instant::now();
@@ -61,6 +63,7 @@ pub fn until(cx: &mut TestAppContext, what: &str, is: impl Fn(&App) -> bool) {
             begun.elapsed() < Duration::from_secs(20),
             "never came: {what}"
         );
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(STEP);
+        cx.executor().advance_clock(STEP);
     }
 }
