@@ -224,20 +224,17 @@ impl Listened {
         .detach();
     }
 
-    /// Everything that was listened to of a podcast, the latest first; `None`
-    /// until that is known.
-    pub fn of_podcast(&self, podcast: PodcastId, cx: &App) -> Option<Vec<EpisodeProgress>> {
+    /// Those of a podcast that were left in the middle, in any order; `None`
+    /// until that is known. Goes through everything that is known.
+    pub fn begun_of(&self, podcast: PodcastId, cx: &App) -> Option<Vec<EpisodeProgress>> {
         if !self.podcasts.contains(&podcast) {
             return None;
         }
-        let of_it = |progress: &EpisodeProgress| progress.podcast == podcast;
-        let mut all: Vec<_> = (self.known.values().flatten())
-            .filter(|&progress| of_it(progress) && !self.is_current(progress.episode))
-            .copied()
-            .chain(self.now(cx).filter(of_it))
-            .collect();
-        all.sort_by_key(|progress| std::cmp::Reverse(progress.at));
-        Some(all)
+        let known = (self.known.values().flatten().copied())
+            .filter(|progress| !self.is_current(progress.episode))
+            .chain(self.now(cx));
+        let begun = known.filter(|progress| progress.podcast == podcast && is_begun(progress));
+        Some(begun.collect())
     }
 
     pub fn is_current(&self, id: EpisodeId) -> bool {
