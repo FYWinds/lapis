@@ -47,7 +47,7 @@ pub use load::{Load, Phase};
 pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
 pub use page::{Cursor, Page};
 pub use playback::{
-    AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Media, MediaRequest, Origin,
+    AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, Label, Media, MediaRequest, Origin,
     Pick, Picks, PlayEnd, PlayEvent, PlayMode, PlayReport, PlayState, Playback, Purpose, Roamed,
     Scene, Track, Trial,
 };
