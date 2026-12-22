@@ -633,6 +633,7 @@ pub struct TrackRow {
     alias: Option<SharedString>,
     artists: LinkText,
     guests: LinkText,
+    note: Option<SharedString>,
     album: LinkText,
     /// Stands under the title instead of the artists.
     under: Option<AnyElement>,
@@ -643,7 +644,7 @@ pub struct TrackRow {
     released: SharedString,
     device: Option<(IconName, SharedString)>,
     size: SharedString,
-    format: Option<SharedString>,
+    format: Option<(Badge, Option<SharedString>)>,
     duration: SharedString,
     marks: Vec<(Badge, Option<SharedString>)>,
     cloud: bool,
@@ -685,6 +686,7 @@ impl TrackRow {
             alias: None,
             artists: LinkText::new("artists"),
             guests: LinkText::new("guests"),
+            note: None,
             album: LinkText::new("album"),
             under: None,
             plays: SharedString::default(),
@@ -885,7 +887,20 @@ impl TrackRow {
 
     /// How large its file is, in words, and of what kind.
     pub fn file(mut self, size: impl Into<SharedString>, format: impl Into<SharedString>) -> Self {
-        (self.size, self.format) = (size.into(), Some(format.into()));
+        self.size = size.into();
+        self.format.get_or_insert_with(|| (Badge::new(format), None));
+        self
+    }
+
+    /// Another mark in place of the kind of file, and a word about it.
+    pub fn file_mark(mut self, mark: Badge, tip: Option<impl Into<SharedString>>) -> Self {
+        self.format = Some((mark, tip.map(Into::into)));
+        self
+    }
+
+    /// Dimmed where the artists stand, after them if there are any.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -1104,7 +1119,10 @@ impl TrackRow {
                 .into_any_element(),
             TrackColumn::Size => quiet(self.size.clone()),
             TrackColumn::Format => div()
-                .children(self.format.take().map(Badge::new))
+                .children(self.format.take().map(|(mark, tip)| match tip {
+                    Some(tip) => tipped("format", tip, mark).into_any_element(),
+                    None => mark.into_any_element(),
+                }))
                 .into_any_element(),
             TrackColumn::Duration => quiet(self.duration.clone()),
             TrackColumn::Like => self.heart(window, cx),
@@ -1331,6 +1349,14 @@ impl TrackRow {
                 None => mark.into_any_element(),
             })
             .collect();
+        let note = self.note.take().map(|note| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(note)
+        });
         let artists = |cell: gpui::Div| {
             cell.child(
                 div()
@@ -1343,6 +1369,7 @@ impl TrackRow {
                     })
                     .child(self.artists.clone()),
             )
+            .children(note)
         };
         let line = || div().min_w_0().flex().items_center();
         let first = line().gap(px(6.)).child(title).children(alias);
