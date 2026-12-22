@@ -170,6 +170,8 @@ struct Status {
     devices: Vec<Device>,
     current: Option<Place>,
     next: Option<Place>,
+    /// Where a track is to go, until the thread has come to it.
+    sought: Option<(TrackId, Duration)>,
 }
 
 /// Where a track is or will start.
@@ -189,6 +191,12 @@ impl Status {
             at,
             duration: place.duration,
         };
+        if let (Some((track, to)), Some(current)) = (self.sought, &self.current)
+            && track == current.track
+        {
+            let to = current.duration.map_or(to, |duration| to.min(duration));
+            return Some(place(current, to));
+        }
         self.current
             .iter()
             .chain(&self.next)
@@ -268,6 +276,7 @@ impl Engine {
                     lost_chosen: false,
                     current: None,
                     next: None,
+                    sought: None,
                     leaving: Vec::new(),
                     playing: false,
                     equalizer: Equalizer::default(),
@@ -328,10 +337,9 @@ impl Engine {
 
     /// Goes to a position in the current track.
     pub fn seek(&self, to: Duration) {
-        // It is there for whoever asks before the thread has come to it.
-        if let Some(current) = &mut lock(&self.status).current {
-            current.at = current.duration.map_or(to, |duration| to.min(duration));
-            current.serial = None;
+        {
+            let mut status = lock(&self.status);
+            status.sought = status.current.map(|current| (current.track, to));
         }
         self.send(Message::Seek(to));
     }
@@ -490,6 +498,8 @@ struct Control {
     lost_chosen: bool,
     current: Option<Loaded>,
     next: Option<Loaded>,
+    /// The last seek that was obeyed.
+    sought: Option<Duration>,
     /// Tracks that are still fading out.
     leaving: Vec<Loaded>,
     playing: bool,
@@ -547,7 +557,10 @@ impl Control {
             Message::Pause => self.pause(),
             Message::Resume => self.resume(),
             Message::Stop => self.stop(),
-            Message::Seek(to) => self.seek(to),
+            Message::Seek(to) => {
+                self.seek(to);
+                self.sought = Some(to);
+            }
             Message::Equalizer(equalizer) => {
                 self.equalizer = equalizer;
                 self.command(Command::Equalizer(equalizer));
@@ -1251,6 +1264,12 @@ impl Control {
             let mut status = lock(&self.status);
             status.current = self.current.as_ref().map(Loaded::place);
             status.next = self.next.as_ref().map(Loaded::place);
+            // There may have been another one since.
+            if let Some(done) = self.sought.take()
+                && status.sought.is_some_and(|(_, to)| to == done)
+            {
+                status.sought = None;
+            }
         }
         let state = match &self.current {
             None => State::Stopped,
