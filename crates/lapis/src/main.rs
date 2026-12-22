@@ -11,6 +11,8 @@ mod dialogs;
 mod engine;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod introduction;
 mod keys;
 mod library;
 mod login;
@@ -39,9 +41,9 @@ mod song_marks;
 mod song_rows;
 mod songs;
 mod tag_picker;
-mod thumbs;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod things;
+mod thumbs;
 mod top_bar;
 mod track_menu;
 mod words;
