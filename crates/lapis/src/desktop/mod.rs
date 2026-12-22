@@ -23,7 +23,10 @@ use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px
 use lapis_model::{Artwork, PlayState, SongId};
 use lapis_store::{CacheKey, Settings, settings::CloseButton};
 use lapis_ui::IconName;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
+use windows::Win32::{
+    Foundation::RECT,
+    UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON},
+};
 
 use self::{
     hotkeys::Hotkeys,
@@ -303,9 +306,30 @@ pub fn show_main(cx: &App) {
         let handle = desktop.handle;
         cx.spawn(async move |cx| {
             handle.show(to_front);
+            #[cfg(feature = "devtools")]
+            if !to_front {
+                handle.raise();
+            }
             cx.update(tell_player);
         })
         .detach();
+    }
+}
+
+/// Where the mini player is on the desktop, while it is there.
+#[derive(Default)]
+struct MiniPlace(Option<RECT>);
+
+impl Global for MiniPlace {}
+
+fn mini_place(cx: &App) -> Option<RECT> {
+    cx.try_global::<MiniPlace>()?.0
+}
+
+fn set_mini_place(place: Option<RECT>, cx: &mut App) {
+    if mini_place(cx) != place {
+        cx.set_global(MiniPlace(place));
+        cx.defer(lyrics::surroundings_changed);
     }
 }
 
@@ -338,7 +362,7 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
         Event::System(SystemEvent::Look) => refresh(cx),
         Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
-        Event::System(SystemEvent::Screens) => lyrics::screens_changed(cx),
+        Event::System(SystemEvent::Screens) => lyrics::surroundings_changed(cx),
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),

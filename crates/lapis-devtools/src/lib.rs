@@ -16,6 +16,7 @@ mod remote;
 mod state;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -75,8 +76,8 @@ pub(crate) struct DevTools {
     pub(crate) picker_open: bool,
     pub(crate) choices: Vec<Choice>,
     frames: frame_log::FrameLog,
-    /// How often the main window was drawn.
-    drawn: u64,
+    /// How often each window was drawn.
+    drawn: HashMap<AnyWindowHandle, u64>,
     pub(crate) report: Option<Report>,
 }
 
@@ -126,7 +127,7 @@ pub fn init(cx: &mut App, info: AppInfo) {
         picker_open: false,
         choices: Vec::new(),
         frames: frame_log::FrameLog::default(),
-        drawn: 0,
+        drawn: HashMap::new(),
         report: None,
     });
 
@@ -301,19 +302,29 @@ pub fn watches_components(cx: &App) -> bool {
 /// Call at the start of the render of a window's root view.
 pub fn begin_frame(window: &Window, cx: &mut App) {
     ComponentFrame::begin(window, cx);
+    count_frame(window, cx);
     let dev = cx.global_mut::<DevTools>();
-    if dev.main_window != Some(window.window_handle()) {
-        return;
-    }
-    dev.drawn += 1;
-    if dev.state.flag(FLAG_FRAME_LOG) {
+    let is_main = dev.main_window == Some(window.window_handle());
+    if is_main && dev.state.flag(FLAG_FRAME_LOG) {
         dev.frames.frame();
     }
 }
 
-/// How often the main window was drawn so far.
-pub fn drawn(cx: &App) -> u64 {
-    cx.global::<DevTools>().drawn
+/// Call when a window without components to look at is drawn.
+pub fn count_frame(window: &Window, cx: &mut App) {
+    let drawn = &mut cx.global_mut::<DevTools>().drawn;
+    *drawn.entry(window.window_handle()).or_default() += 1;
+}
+
+/// How often the main window was drawn so far, and those with a name.
+pub fn drawn(cx: &App) -> String {
+    let dev = cx.global::<DevTools>();
+    let of = |window: &AnyWindowHandle| dev.drawn.get(window).copied().unwrap_or(0);
+    let main = dev.main_window.as_ref().map_or(0, of).to_string();
+    let named = dev.windows.iter();
+    named.fold(main, |all, (name, window)| {
+        format!("{all} {name}={}", of(window))
+    })
 }
 
 /// What the development tools draw over the main window, if anything.

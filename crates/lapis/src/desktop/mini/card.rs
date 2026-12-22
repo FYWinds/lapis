@@ -1180,6 +1180,8 @@ fn still(is_idle: bool, button: impl IntoElement) -> Div {
 
 impl Render for Mini {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "devtools")]
+        lapis_devtools::count_frame(window, cx);
         if self.morph.is_some() {
             if self.come(cx) < 1. {
                 window.request_animation_frame();
