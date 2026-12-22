@@ -1,8 +1,9 @@
 //! What is said about things that do not work.
 
 use gpui::SharedString;
-use lapis_model::{AlbumKind, Block, DeviceKind, Error, ErrorKind};
+use lapis_model::{AlbumKind, AlbumSummary, Block, DeviceKind, Error, ErrorKind};
 use lapis_player::queue::Refused;
+use lapis_ui::format::Calendar;
 use lapis_ui::{IconName, Toast, ToastTone};
 
 /// What something was played on. This is a computer, too, so nothing about
@@ -68,11 +69,20 @@ pub fn trouble(error: &Error) -> SharedString {
 }
 
 /// What kind of album it is, in a word.
-pub fn album_kind(kind: &AlbumKind) -> &str {
+pub fn album_kind(kind: Option<&AlbumKind>) -> &str {
     match kind {
-        AlbumKind::Album => "专辑",
-        AlbumKind::Ep => "EP",
-        AlbumKind::Single => "单曲",
-        AlbumKind::Other(name) => name,
+        Some(AlbumKind::Ep) => "EP",
+        Some(AlbumKind::Single) => "单曲",
+        Some(AlbumKind::Other(name)) => name,
+        Some(AlbumKind::Album) | None => "专辑",
+    }
+}
+
+/// `2024 · EP`, for the card of an album whose artist goes without saying.
+pub fn year_and_kind(album: &AlbumSummary, calendar: &Calendar) -> String {
+    let kind = album_kind(album.kind.as_ref());
+    match album.released_at {
+        Some(at) => format!("{} · {kind}", calendar.day(at).year()),
+        None => kind.to_owned(),
     }
 }

@@ -30,6 +30,8 @@ pub enum Route {
     Chart(PlaylistId),
     Album(AlbumId),
     Artist(ArtistId),
+    /// The same page, showing the albums.
+    ArtistAlbums(ArtistId),
     Podcast(PodcastId),
     /// The same page with only what costs nothing, from the first one on.
     FreeEpisodes(PodcastId),
@@ -75,6 +77,7 @@ impl Route {
             | Self::PodcastChart
             | Self::EpisodeChart => Some(Self::Podcasts),
             Self::Downloads | Self::LocalPart(_) => Some(Self::Local),
+            Self::ArtistAlbums(id) => Some(Self::Artist(id)),
             _ => None,
         }
     }
@@ -107,6 +110,7 @@ impl Route {
             Self::Chart(id) => format!("chart/{id}"),
             Self::Album(id) => format!("album/{id}"),
             Self::Artist(id) => format!("artist/{id}"),
+            Self::ArtistAlbums(id) => format!("artist-albums/{id}"),
             Self::Podcast(id) => format!("podcast/{id}"),
             Self::FreeEpisodes(id) => format!("free-episodes/{id}"),
             Self::PodcastCategory(number) => format!("podcast-category/{}", number.0),
@@ -137,6 +141,7 @@ impl Route {
             "chart" => Self::Chart(PlaylistId(number)),
             "album" => Self::Album(AlbumId(number)),
             "artist" => Self::Artist(ArtistId(number)),
+            "artist-albums" => Self::ArtistAlbums(ArtistId(number)),
             "podcast" => Self::Podcast(PodcastId(number)),
             "free-episodes" => Self::FreeEpisodes(PodcastId(number)),
             "podcast-category" if number > 0 => Self::PodcastCategory(CategoryNumber(number)),

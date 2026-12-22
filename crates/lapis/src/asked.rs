@@ -2,7 +2,7 @@
 //! asked for by itself, shows what was kept from last time until the answer is
 //! there, and can fail and be asked for again without the others.
 
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
@@ -13,13 +13,16 @@ use lapis_model::{Answer, Backend, Error, ErrorKind, Load, Playlist, PlaylistId,
 use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::network::Back;
 use crate::services::services;
 
 type Ask<T> = Rc<dyn Fn(&Arc<dyn Backend>) -> Answer<T>>;
 
+type Kept<T> = Pin<Box<dyn Future<Output = Result<Option<Cached<T>>>>>>;
+
 /// Where answers are kept between runs.
 struct Shelf<T> {
-    read: Box<dyn Fn(Profile) -> Reply<Option<Cached<T>>>>,
+    read: Box<dyn Fn(Profile) -> Kept<T>>,
     write: Box<dyn Fn(Profile, T) -> Reply<()>>,
 }
 
@@ -94,21 +97,69 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
         let key = Rc::new(key);
         let read = key.clone();
         let shelf = Shelf {
-            read: Box::new(move |profile| profile.cached(read())),
+            read: Box::new(move |profile| Box::pin(profile.cached(read()))),
             write: Box::new(move |profile, value| profile.cache(key(), value)),
         };
         Self::build(Some(shelf), fresh_since, ask, cx)
     }
 }
 
-impl Asked<Playlist> {
+/// For what is large and drawn as a whole: it is passed on without a copy.
+impl<T: Clone + Send + Sync + 'static> Asked<Arc<T>> {
+    pub fn shared(
+        key: impl Fn() -> CacheKey<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self
+    where
+        T: Serialize + DeserializeOwned,
+    {
+        let key = Rc::new(key);
+        let write = key.clone();
+        Self::shelved(
+            move |profile| profile.cached(key()),
+            move |profile, value| profile.cache(write(), value),
+            ask,
+            cx,
+        )
+    }
+
+    fn shelved(
+        read: impl Fn(Profile) -> Reply<Option<Cached<T>>> + 'static,
+        write: impl Fn(Profile, T) -> Reply<()> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let share = |kept: Cached<T>| Cached {
+            value: Arc::new(kept.value),
+            saved_at: kept.saved_at,
+        };
+        let shelf = Shelf {
+            read: Box::new(move |profile| {
+                let kept = read(profile);
+                Box::pin(async move { Ok(kept.await?.map(share)) })
+            }),
+            write: Box::new(move |profile, value: Arc<T>| {
+                write(profile, Arc::unwrap_or_clone(value))
+            }),
+        };
+        let ask = move |it: &Arc<dyn Backend>| -> Answer<Arc<T>> {
+            let answer = ask(it);
+            Box::pin(async move { answer.await.map(Arc::new) })
+        };
+        Self::build(Some(shelf), i64::MIN, ask, cx)
+    }
+}
+
+impl Asked<Arc<Playlist>> {
     /// Playlists are kept where each can be found by itself.
     pub fn playlist(id: PlaylistId, cx: &mut Context<Self>) -> Self {
-        let shelf = Shelf {
-            read: Box::new(move |profile: Profile| profile.cached_playlist(id)),
-            write: Box::new(|profile: Profile, value| profile.cache_playlist(value)),
-        };
-        Self::build(Some(shelf), i64::MIN, move |it| it.playlist(id), cx)
+        Self::shelved(
+            move |profile| profile.cached_playlist(id),
+            |profile, playlist| profile.cache_playlist(playlist),
+            move |it| it.playlist(id),
+            cx,
+        )
     }
 }
 
@@ -136,9 +187,9 @@ impl<T: Clone + Send + 'static> Asked<T> {
             asking: Task::ready(()),
         };
         let network = services(cx).network.clone();
-        cx.observe(&network, |this, network, cx| {
-            let is_missing = (this.load.error()).is_some_and(|it| it.kind == ErrorKind::Offline);
-            if is_missing && !network.read(cx).is_offline() {
+        cx.subscribe(&network, |this, _, _: &Back, cx| {
+            let error = this.load.error();
+            if error.is_some_and(|error| error.kind == ErrorKind::Offline) {
                 this.again(cx);
             }
         })
@@ -275,7 +326,7 @@ mod tests {
 mod window_tests {
     use std::cell::{Cell, RefCell};
 
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::{App, AppContext as _, TestAppContext};
     use lapis_model::SongId;
 
     use super::*;
@@ -322,5 +373,38 @@ mod window_tests {
         let gone = ErrorKind::NotFound;
         assert_eq!(again(Some(gone)), (None, Some(gone)));
         assert_eq!(*stale.borrow(), [server]);
+    }
+
+    #[gpui::test]
+    fn a_network_that_comes_and_goes_is_not_asked_all_the_time(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let asks = Rc::new(Cell::new(0));
+        let counted = asks.clone();
+        let asked = cx.new(|cx| {
+            let ask = move |_: &Arc<dyn Backend>| -> Answer<u32> {
+                counted.set(counted.get() + 1);
+                Box::pin(std::future::ready(Err(Error::new(ErrorKind::Offline, ""))))
+            };
+            Asked::fleeting(ask, cx)
+        });
+        let offline = |cx: &App| services(cx).network.read(cx).is_offline();
+        for _ in 0..5 {
+            cx.update(|cx| {
+                services(cx)
+                    .engine
+                    .heard(&Error::new(ErrorKind::Offline, ""))
+            });
+            made_up::until(cx, "no network", offline);
+            // Something else gets through.
+            let other = cx.update(|cx| {
+                services(cx).ask(|_| -> Answer<()> { Box::pin(std::future::ready(Ok(()))) })
+            });
+            cx.foreground_executor()
+                .spawn(async move { drop(other.await) })
+                .detach();
+            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
+            cx.run_until_parked();
+        }
+        assert!(asks.get() <= 2, "asked {} times", asks.get());
     }
 }

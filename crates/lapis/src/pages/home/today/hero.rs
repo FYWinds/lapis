@@ -782,8 +782,7 @@ fn start_at(choice: &Choice, id: SongId, cx: &mut App) {
 }
 
 fn pending(body: Div, sizes: &Sizes, cx: &App) -> AnyElement {
-    let bar =
-        |wide: gpui::DefiniteLength, high: f32| Skeleton::new().w(wide).h(px(high)).rounded_full();
+    let bar = |wide: gpui::DefiniteLength, high: f32| Skeleton::bar(wide, px(high));
     let button = |wide: f32| Skeleton::new().w(px(wide)).h(px(32.)).rounded(px(8.));
     let words = div()
         .flex_1()

@@ -139,12 +139,7 @@ fn head() -> gpui::Div {
 }
 
 fn loading(cx: &App) -> impl IntoElement + use<> {
-    let bar = |part: f32, height: f32| {
-        Skeleton::new()
-            .w(relative(part))
-            .h(px(height))
-            .rounded_full()
-    };
+    let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
     let words = div().flex_1().flex().flex_col().gap(px(9.));
     let words = words.child(bar(0.38, 13.)).child(bar(0.26, 8.));
     let cover = Skeleton::new().flex_none().size(px(COVER)).rounded(px(6.));
@@ -253,12 +248,7 @@ fn ranked(row: SongRow, chart: &Thing, entry: &ChartEntry) -> SongRow {
         .moved(moved(entry.rank, entry.last_rank))
         .end("")
         .on_play(move |_, _, cx| {
-            let playback = services(cx).playback.read(cx);
-            if playback.track() == Some(Track::Song(song)) {
-                playback.toggle(cx);
-            } else {
-                things::play_from(&chart, song, cx);
-            }
+            things::press(&chart, song, cx);
         })
 }
 

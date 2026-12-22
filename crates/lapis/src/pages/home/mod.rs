@@ -61,17 +61,6 @@ impl HomePage {
         })
         .detach();
         cx.observe(&data, |_, _, cx| cx.notify()).detach();
-        if let Some(navigator) = navigator::installed(cx) {
-            let mut was_here = true;
-            cx.observe(&navigator, move |this: &mut Self, navigator, cx| {
-                let is_here = navigator.read(cx).current().scroll == this.scroll;
-                if is_here && !was_here {
-                    this.come_back(cx);
-                }
-                was_here = is_here;
-            })
-            .detach();
-        }
         let which = settings.read(cx).appearance.home;
         let scroll = PageScroll::new();
         Self {
@@ -154,6 +143,10 @@ impl HomePage {
 impl Page for HomePage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        this.update(cx, |this, cx| this.come_back(cx));
     }
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {

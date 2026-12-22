@@ -1,0 +1,174 @@
+//! What was found as lists of rows, and playing from the first of them.
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui::Context;
+use lapis_model::Song;
+use lapis_player::queue::Candidate;
+use lapis_ui::TrackColumn;
+
+use super::{SONGS, SearchPage, source};
+use crate::episodes as podcast_episodes;
+use crate::search::Term;
+use crate::search::hits;
+use crate::services::services;
+use crate::song_list::Entry;
+use crate::song_list::ListSpec;
+
+impl SearchPage {
+    pub(super) fn list_songs(&mut self, term: Term, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        let songs = &found.songs.read(cx).items;
+        if songs.len() == found.song_list.len(cx) {
+            return;
+        }
+        let songs: Vec<_> = songs.iter().cloned().map(Arc::new).collect();
+        let entries = songs.iter().cloned().map(Entry::from).collect();
+        let shared = services(cx).songs.clone();
+        shared.update(cx, |shared, cx| shared.add(songs, cx));
+        let spec = |_: &mut Context<Self>| {
+            let mut spec = ListSpec::new(source(term));
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Index, Cover, Title, Album, Like, Duration]
+            });
+            spec.sortable = false;
+            spec
+        };
+        found.song_list.show(entries, spec, cx);
+    }
+
+    pub(super) fn list_lyrics(&mut self, term: Term, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        let lyrics = &found.lyrics.read(cx).items;
+        if lyrics.len() == found.lyric_list.len(cx) {
+            return;
+        }
+        let corrected = (found.overview.value()).and_then(|it| it.corrected.as_ref());
+        let words = corrected.map_or_else(|| term.words(), |it| it.words.clone());
+        let songs: Vec<_> = (lyrics.iter())
+            .map(|found| Arc::new(found.song.clone()))
+            .collect();
+        let entries = lyrics.iter().zip(&songs).map(|(found, song)| Entry {
+            line: Some((found.line.clone().into(), hits(&found.line, &words))),
+            ..Entry::from(song.clone())
+        });
+        let entries = entries.collect();
+        let shared = services(cx).songs.clone();
+        shared.update(cx, |shared, cx| shared.add(songs, cx));
+        let spec = |_: &mut Context<Self>| {
+            let mut spec = ListSpec::new(source(term));
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Cover, Title, Artists, Like, Duration]
+            });
+            spec.sortable = false;
+            spec
+        };
+        found.lyric_list.show(entries, spec, cx);
+    }
+
+    pub(super) fn list_episodes(&mut self, term: Term, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        let episodes = &found.episodes.read(cx).items;
+        if episodes.len() == found.episode_list.len(cx) {
+            return;
+        }
+        found.episode_kind.add(episodes);
+        let entries = (episodes.iter())
+            .map(|episode| podcast_episodes::entry(episode, cx))
+            .collect();
+        let kind = found.episode_kind.clone();
+        let spec = |_: &mut Context<Self>| {
+            let mut spec = ListSpec::new(source(term));
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Cover, Title, Heard, Plays, Published, Duration]
+            });
+            spec.labels = vec![(TrackColumn::Title, "节目".into())];
+            spec.noun = ("节目", "期");
+            spec.kind = Some(Rc::new(kind));
+            spec.sortable = false;
+            spec
+        };
+        found.episode_list.show(entries, spec, cx);
+    }
+
+    /// The first few of the songs among the rest.
+    pub(super) fn list_first_songs(&mut self, term: Term, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        let Some(overview) = found.overview.value() else {
+            return;
+        };
+        let songs = overview.songs.items.iter().take(SONGS);
+        let songs: Vec<_> = songs.cloned().map(Arc::new).collect();
+        if songs.is_empty() || found.first_songs.songs().is_some() {
+            return;
+        }
+        let entries = songs.iter().cloned().map(Entry::from).collect();
+        let shared = services(cx).songs.clone();
+        shared.update(cx, |shared, cx| shared.add(songs, cx));
+        let spec = |cx: &mut Context<Self>| {
+            let page = cx.weak_entity();
+            let mut spec = ListSpec::new(source(term));
+            spec.columns = Rc::new(|_, _| {
+                use TrackColumn::*;
+                vec![Cover, Title, Album, Like, Duration]
+            });
+            spec.headless = true;
+            spec.sortable = false;
+            spec.play_from = Some(Rc::new(move |row, cx| {
+                let _ = page.update(cx, |page, cx| page.start_from(term, row, cx));
+            }));
+            spec
+        };
+        found.first_songs.show(entries, spec, cx);
+    }
+
+    /// The first songs go on with the other ones that were found.
+    fn start_from(&mut self, term: Term, row: usize, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        found.starts = Some(row);
+        let songs = found.songs.clone();
+        if songs.read(cx).is_pending() {
+            return songs.update(cx, |songs, cx| songs.more(cx));
+        }
+        self.start(term, cx);
+    }
+
+    pub(super) fn start(&mut self, term: Term, cx: &mut Context<Self>) {
+        let Some(found) = self.found.get_mut(&term) else {
+            return;
+        };
+        let songs = found.songs.read(cx);
+        if songs.is_pending() {
+            return;
+        }
+        let Some((row, overview)) = found.starts.take().zip(found.overview.value()) else {
+            return;
+        };
+        let first: Vec<&Song> = overview.songs.items.iter().take(SONGS).collect();
+        let others = songs.items.iter();
+        let others = others.filter(|song| first.iter().all(|it| it.id != song.id));
+        let list: Vec<Candidate> = (first.iter().copied().chain(others))
+            .map(Candidate::from)
+            .collect();
+        let playback = services(cx).playback.clone();
+        // Not while the page is held: the player looks at it.
+        cx.defer(move |cx| {
+            playback.update(cx, |playback, cx| {
+                playback.play_list(list, Some(row), source(term), cx);
+            });
+        });
+    }
+}

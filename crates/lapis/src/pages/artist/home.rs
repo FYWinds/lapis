@@ -1,0 +1,144 @@
+//! What an artist is known for: the first songs and albums, and who is like
+//! them.
+
+use gpui::{App, Context, Window, div, prelude::*, px};
+use lapis_model::Artist;
+use lapis_ui::{Card, CardShape, LinkText, Section, Shelf, format::Calendar, metrics, page_width};
+
+use super::super::part::Stand;
+use super::{ArtistPage, HOT, TWO_COLUMNS, Tab, failed, pending_shelf};
+use crate::cards;
+use crate::song_marks;
+use crate::words;
+
+/// Albums of so many days are marked as new.
+const FRESH: i32 = 45;
+/// Albums on the shelf.
+const SHELF: usize = 14;
+/// How wide a page is from which something else is beside the songs, from
+/// which that is wider, and from which there are two columns of songs.
+const BESIDE: f32 = 640.;
+const ROOMY: f32 = 860.;
+
+impl ArtistPage {
+    pub(super) fn home(
+        &mut self,
+        artist: &Artist,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let page = page_width(window, cx).as_f32();
+        let calendar = Calendar::now();
+        let to = |tab: Tab, cx: &mut Context<Self>| {
+            let this = cx.entity();
+            move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.turn_to(tab, cx))
+        };
+        let hot = self.hot.clone().map(|hot| {
+            let columns = if page >= TWO_COLUMNS { 2 } else { 1 };
+            let rows: Vec<_> = (0..hot.picks.len().min(HOT * columns))
+                .map(|at| {
+                    let song = &hot.picks[at].song;
+                    let row = hot.row(at, window, cx).rank(at as u32 + 1);
+                    // The artist goes without saying, the others do not.
+                    if song.artists.len() > 1 {
+                        row
+                    } else {
+                        row.artists(song_marks::album(LinkText::new("album"), &song.album))
+                    }
+                })
+                .collect();
+            let mut rows = rows.into_iter();
+            let columns: Vec<_> = (0..columns)
+                .map(|_| {
+                    let column: Vec<_> = rows.by_ref().take(HOT).collect();
+                    div().flex_1().min_w_0().children(column)
+                })
+                .collect();
+            let songs = div()
+                .mx(px(metrics::GUTTER - 6.))
+                .flex()
+                .gap(px(20.))
+                .children(columns);
+            let section = Section::new("hot", "热门歌曲").child(songs);
+            if artist.song_count as usize > HOT {
+                section.more("查看全部", to(Tab::Songs, cx))
+            } else {
+                section
+            }
+        });
+
+        let albums = self.albums.read(cx);
+        let is_failed = albums.error().is_some() && albums.items.is_empty();
+        let (is_pending, all) = (albums.is_pending(), albums.items.clone());
+        let beside = if page >= ROOMY { 308. } else { 256. };
+        let latest =
+            (page >= BESIDE && (is_pending || !all.is_empty())).then(|| {
+                let width = px(beside - metrics::GUTTER);
+                let card = match all.first() {
+                    Some(album) => {
+                        let kind = words::album_kind(album.kind.as_ref());
+                        let details = match album.released_at {
+                            Some(at) => format!("{} · {kind}", calendar.date(at)),
+                            None => kind.to_string(),
+                        };
+                        let card = cards::album(album, CardShape::Square, width, window, cx);
+                        let card = card.details(details);
+                        let is_new = album
+                            .released_at
+                            .is_some_and(|at| calendar.days_since(at) < FRESH);
+                        if is_new { card.badge("新") } else { card }
+                    }
+                    None => Card::loading(CardShape::Square, width, 0),
+                };
+                // The section has the margin of a page, of which there is none
+                // between two columns.
+                div().flex_none().w(px(beside)).child(
+                    div().ml(px(-metrics::GUTTER)).child(
+                        Section::new("latest", "最新发行")
+                            .child(div().px(px(metrics::GUTTER)).child(card)),
+                    ),
+                )
+            });
+        let top = div()
+            .flex()
+            .items_start()
+            .child(div().flex_1().min_w_0().children(hot))
+            .children(latest);
+
+        let more_albums = if is_failed {
+            let failed = failed("专辑", "albums", &self.albums);
+            Some(Section::new("albums", "专辑").child(failed))
+        } else if is_pending {
+            Some(Section::new("albums", "专辑").child(pending_shelf(CardShape::Square)))
+        } else if all.len() > 1 {
+            let shown: Vec<_> = all.into_iter().take(SHELF).collect();
+            let shelf = Shelf::new("albums", shown.len(), move |at, width, window, cx| {
+                let album = &shown[at];
+                cards::album(album, CardShape::Square, width, window, cx)
+                    .details(words::year_and_kind(album, &Calendar::now()))
+                    .into_any_element()
+            });
+            Some(
+                Section::new("albums", "专辑")
+                    .more("查看全部", to(Tab::Albums, cx))
+                    .child(shelf),
+            )
+        } else {
+            None
+        };
+
+        let similar = Stand::of(&self.similar, cx).map(|similar| {
+            let count = similar.len();
+            let shelf = Shelf::new("similar", count, move |at, width, window, cx| {
+                cards::artist(&similar[at], width, window, cx).into_any_element()
+            });
+            let shelf = shelf.shape(CardShape::Round);
+            (count > 0).then(|| shelf.into_any_element())
+        });
+        let loading =
+            |_: &mut Window, _: &mut App| pending_shelf(CardShape::Round).into_any_element();
+        let title = "相似歌手";
+        let similar = similar.draw("similar", title, title, loading, window, cx);
+        div().child(top).children(more_albums).children(similar)
+    }
+}

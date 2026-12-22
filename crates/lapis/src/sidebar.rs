@@ -667,7 +667,7 @@ impl Sidebar {
                 .items_center()
                 .gap(px(10.))
                 .child(Skeleton::new().size(px(17.)).rounded(px(5.)))
-                .child(Skeleton::new().w(px(width)).h(px(9.)).rounded_full())
+                .child(Skeleton::bar(px(width), px(9.)))
         });
         let block = div().mt(px(38.)).children(rows);
         Some(block.into_any_element())

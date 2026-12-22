@@ -66,16 +66,6 @@ impl DailyPage {
             .detach();
         // Whether they were saved, and the playlist is still there.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        if let Some(navigator) = navigator::installed(cx) {
-            cx.observe(&navigator, |this, navigator, cx| {
-                // Whoever comes back finds the songs of the new day.
-                let is_here = navigator.read(cx).current().scroll == this.scroll;
-                if is_here && this.day != days::day() {
-                    this.begin(cx);
-                }
-            })
-            .detach();
-        }
         let scroll = PageScroll::new();
         let mut this = Self {
             day: days::day(),
@@ -443,7 +433,7 @@ impl DailyPage {
                         .h(px(17.))
                         .flex()
                         .items_center()
-                        .child(Skeleton::new().w(px(130.)).h(px(9.)).rounded_full()),
+                        .child(Skeleton::bar(px(130.), px(9.))),
                 )
                 .child(
                     div()
@@ -535,6 +525,14 @@ fn narrow(window: &Window, cx: &App) -> bool {
 impl Page for DailyPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        this.update(cx, |this, cx| {
+            if this.day != days::day() {
+                this.begin(cx);
+            }
+        });
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {

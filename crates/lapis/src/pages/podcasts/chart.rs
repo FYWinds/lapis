@@ -27,7 +27,8 @@ use crate::services::services;
 static META: ComponentMeta = component_meta!("PodcastChartPage");
 
 const TITLE: &str = "播客榜单";
-const TABS: [&str; 2] = ["高分必听", "今日最热"];
+const BEST: &str = "高分必听";
+const HOTTEST: &str = "今日最热";
 const ROW: f32 = 64.;
 const PENDING: usize = 8;
 /// The title and the tabs.
@@ -57,7 +58,7 @@ impl ChartPage {
         let episodes = cx.new(parts::top_episodes);
         cx.observe(&episodes, |this, episodes, cx| {
             let all = episodes.read(cx).value().into_iter().flatten();
-            this.hottest = Group::new(all.cloned().map(Arc::new), episodes::mixed(TABS[1]));
+            this.hottest = Group::new(all.cloned().map(Arc::new), episodes::mixed(HOTTEST));
             cx.notify();
         })
         .detach();
@@ -76,7 +77,7 @@ impl ChartPage {
             podcasts,
             episodes,
             best: Rc::new([]),
-            hottest: Group::new([], episodes::mixed(TABS[1])),
+            hottest: Group::new([], episodes::mixed(HOTTEST)),
             shows_episodes,
             turned: None,
             scroll: PageScroll::new(),
@@ -219,11 +220,11 @@ impl Page for ChartPage {
 impl Render for ChartPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        let tabs = Tabs::new("tabs", usize::from(self.shows_episodes))
-            .items(TABS)
+        let tabs = Tabs::new("tabs", self.shows_episodes)
+            .items([(false, BEST), (true, HOTTEST)])
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(index == 1, cx));
+            .on_change(move |episodes, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(episodes, cx));
             });
         let body = self.body(window, cx);
         let page = PageFrame::new("podcast-chart", &self.scroll)

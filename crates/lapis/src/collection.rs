@@ -391,7 +391,7 @@ pub fn seen(piece: Piece, cx: &mut App) {
 pub fn opened(route: Route, cx: &mut App) {
     match route {
         Route::Playlist(id) => seen(Piece::Playlist(id), cx),
-        Route::Artist(id) => seen(Piece::Artist(id), cx),
+        Route::Artist(id) | Route::ArtistAlbums(id) => seen(Piece::Artist(id), cx),
         // That page says itself what is new, and notes that it was seen.
         Route::Podcast(id) => {
             let collection = services(cx).collection.clone();

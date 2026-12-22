@@ -755,7 +755,7 @@ impl Comments {
         ];
         div().children(WIDTHS.map(|widths| {
             let bars = widths.into_iter().filter(|width| *width > 0.);
-            let bar = |width| Skeleton::new().h(px(10.)).w(relative(width)).rounded_full();
+            let bar = |width| Skeleton::bar(relative(width), px(10.));
             div()
                 .flex()
                 .gap(px(10.))

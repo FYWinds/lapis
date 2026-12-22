@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, Global, IntoElement,
-    Render, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, Render,
+    SharedString, Window, div, prelude::*, px,
 };
 use gpui_base::Easing;
 use gpui_base::input::InputState;
@@ -31,7 +31,6 @@ use super::listing::Listing;
 use crate::asked::{Answered, Asked};
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
-use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::copy_link;
 use crate::song_list::{Entry, ListSpec};
@@ -89,24 +88,6 @@ pub struct PersonPage {
     scroll: PageScroll,
 }
 
-/// Who was signed in last, whose page is still their own after they left.
-struct Me(UserId);
-
-impl Global for Me {}
-
-fn is_signed_in_as(id: UserId, cx: &App) -> bool {
-    let library = services(cx).library.read(cx);
-    library.user().is_some_and(|me| me.user.id == id)
-}
-
-fn is_own(id: UserId, cx: &mut App) -> bool {
-    if is_signed_in_as(id, cx) {
-        cx.set_global(Me(id));
-        return true;
-    }
-    !account::is_signed_in(cx) && cx.try_global::<Me>().is_some_and(|me| me.0 == id)
-}
-
 impl PersonPage {
     pub fn new(id: UserId, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (playback, collection, library) = {
@@ -121,15 +102,6 @@ impl PersonPage {
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        let back = |this: &mut Self, cx: &mut Context<Self>| {
-            // Whom one stopped following is gone from the list by then.
-            if this.is_mine
-                && let Some(follows) = &this.follows
-            {
-                follows.update(cx, |follows, cx| follows.again(cx));
-            }
-        };
-        common::on_return(Route::Person(id), back, cx);
         let profile =
             cx.new(|cx| Asked::new(move || CacheKey::user(id), move |it| it.user(id), cx));
         cx.observe(&profile, |_, _, cx| cx.notify()).detach();
@@ -145,7 +117,7 @@ impl PersonPage {
         cx.observe(&find, |_, _, cx| cx.notify()).detach();
         Self {
             id,
-            is_mine: is_own(id, cx),
+            is_mine: library.read(cx).is_own(id),
             profile,
             playlists,
             follows: None,
@@ -221,15 +193,16 @@ impl PersonPage {
             return;
         };
         let most = songs.iter().map(|it| it.play_count).max();
-        let entries: Arc<[Entry]> = (songs.iter())
-            .map(|ranked| Entry {
-                plays: Some(ranked.play_count),
-                ..Entry::from(Arc::new(ranked.song.clone()))
-            })
+        let known: Vec<_> = (songs.iter())
+            .map(|ranked| Arc::new(ranked.song.clone()))
             .collect();
-        let songs: Vec<_> = songs.iter().map(|ranked| ranked.song.clone()).collect();
+        let entries = songs.iter().zip(&known).map(|(ranked, song)| Entry {
+            plays: Some(ranked.play_count),
+            ..Entry::from(song.clone())
+        });
+        let entries = entries.collect();
         let shared = services(cx).songs.clone();
-        shared.update(cx, |shared, cx| shared.add(songs, cx));
+        shared.update(cx, |shared, cx| shared.add(known, cx));
         let origin = Origin::Ranking(self.id, span);
         let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(Source {
@@ -370,16 +343,15 @@ impl PersonPage {
     }
 
     fn tabs(&self, follows: Option<u64>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = TABS.iter().position(|(tab, _)| *tab == self.tab);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(TABS.map(|(_, label)| label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         if let Some(follows) = follows.filter(|count| *count > 0) {
-            row = row.count(2, thousands(follows as usize));
+            row = row.count(Tab::Follows, thousands(follows as usize));
         }
         let has_people = (self.follows.as_ref())
             .and_then(|it| it.read(cx).value())
@@ -651,7 +623,7 @@ impl PersonPage {
 const HEADER: f32 = 250.;
 
 fn numbers_pending() -> impl IntoElement {
-    let bar = |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
+    let bar = |width: f32, height: f32| Skeleton::bar(px(width), px(height));
     let number = move || {
         div()
             .w(px(72.))
@@ -673,6 +645,14 @@ fn numbers_pending() -> impl IntoElement {
 impl Page for PersonPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        let this = this.read(cx);
+        // Whom one stopped following is gone from the list by then.
+        if let Some(follows) = this.follows.clone().filter(|_| this.is_mine) {
+            follows.update(cx, |follows, cx| follows.again(cx));
+        }
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -711,7 +691,7 @@ impl Page for PersonPage {
 impl Render for PersonPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("person", self.id.0), &self.scroll);
-        if self.is_mine && !is_signed_in_as(self.id, cx) {
+        if self.is_mine && !account::is_signed_in(cx) {
             let page = frame.child(common::signed_out(common::SYNCED));
             return ComponentUse::new(&META).tag(page);
         }

@@ -11,7 +11,7 @@ use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Tabs");
 
-type ChangeHandler = Rc<dyn Fn(usize, &mut Window, &mut App) + 'static>;
+type ChangeHandler<T> = Rc<dyn Fn(T, &mut Window, &mut App) + 'static>;
 
 /// Where the tabs were laid out in the last frame, relative to the row.
 #[derive(Default)]
@@ -22,33 +22,37 @@ struct Measured {
 }
 
 /// A row of text tabs. A line under the chosen one slides to its new place.
-/// The owner holds the index and passes it back in.
+/// Each stands for a value; the owner holds the chosen one and passes it back
+/// in.
 #[derive(IntoElement)]
-pub struct Tabs {
+pub struct Tabs<T: Copy + PartialEq + 'static> {
     id: ElementId,
-    items: Vec<SharedString>,
-    /// Behind the labels: how much is in a tab.
-    counts: Vec<(usize, SharedString)>,
-    /// Which have something one has not seen.
-    fresh: Vec<usize>,
+    items: Vec<Item<T>>,
     tight: bool,
-    selected: usize,
+    current: T,
     divider: bool,
     tools: Option<AnyElement>,
-    on_change: Option<ChangeHandler>,
+    on_change: Option<ChangeHandler<T>>,
     usage: ComponentUse,
 }
 
-impl Tabs {
+struct Item<T> {
+    value: T,
+    label: SharedString,
+    /// How much is in it.
+    count: Option<SharedString>,
+    /// It has something one has not seen.
+    is_fresh: bool,
+}
+
+impl<T: Copy + PartialEq + 'static> Tabs<T> {
     #[track_caller]
-    pub fn new(id: impl Into<ElementId>, selected: usize) -> Self {
+    pub fn new(id: impl Into<ElementId>, current: T) -> Self {
         Self {
             id: id.into(),
             items: Vec::new(),
-            counts: Vec::new(),
-            fresh: Vec::new(),
             tight: false,
-            selected,
+            current,
             divider: false,
             tools: None,
             on_change: None,
@@ -56,21 +60,34 @@ impl Tabs {
         }
     }
 
-    pub fn items(mut self, items: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
-        self.items = items.into_iter().map(Into::into).collect();
+    pub fn items(mut self, items: impl IntoIterator<Item = (T, impl Into<SharedString>)>) -> Self {
+        let items = items.into_iter().map(|(value, label)| Item {
+            value,
+            label: label.into(),
+            count: None,
+            is_fresh: false,
+        });
+        self.items = items.collect();
         self
     }
 
-    /// Says behind the label of the tab at `index` how much is in it.
-    pub fn count(mut self, index: usize, count: impl Into<SharedString>) -> Self {
-        self.counts.push((index, count.into()));
+    fn change(mut self, tab: T, change: impl FnOnce(&mut Item<T>)) -> Self {
+        if let Some(item) = self.items.iter_mut().find(|item| item.value == tab) {
+            change(item);
+        }
         self
     }
 
-    /// Marks the tab at `index` with a dot: there is something new in it.
-    pub fn fresh(mut self, index: usize) -> Self {
-        self.fresh.push(index);
-        self
+    /// Says behind the label of a tab how much is in it. After
+    /// [`items`](Self::items).
+    pub fn count(self, tab: T, count: impl Into<SharedString>) -> Self {
+        self.change(tab, |item| item.count = Some(count.into()))
+    }
+
+    /// Marks a tab with a dot: there is something new in it. After
+    /// [`items`](Self::items).
+    pub fn fresh(self, tab: T) -> Self {
+        self.change(tab, |item| item.is_fresh = true)
     }
 
     /// For many tabs in little room: they stand closer, and where that is not
@@ -92,18 +109,20 @@ impl Tabs {
         self
     }
 
-    /// Called with the index of the tab that was clicked or reached with the
-    /// arrow keys.
-    pub fn on_change(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+    /// Called with the tab that was clicked or reached with the arrow keys.
+    pub fn on_change(mut self, handler: impl Fn(T, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));
         self
     }
 }
 
-impl RenderOnce for Tabs {
+impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let count = self.items.len();
-        let selected = self.selected;
+        let values: Rc<[T]> = self.items.iter().map(|item| item.value).collect();
+        let selected = values.iter().position(|value| *value == self.current);
+        // None of them is chosen only by mistake.
+        let selected = selected.unwrap_or(0);
         let measured = window
             .use_keyed_state((self.id.clone(), "measured"), cx, |_, _| {
                 Rc::new(RefCell::new(Measured::default()))
@@ -160,22 +179,19 @@ impl RenderOnce for Tabs {
 
         let theme = cx.theme();
         let (text, text_secondary, accent) = (theme.text, theme.text_secondary, theme.accent);
-        let tabs = self.items.iter().enumerate().map(|(index, label)| {
+        let tabs = self.items.iter().enumerate().map(|(index, item)| {
+            let (value, label) = (item.value, &item.label);
             let chosen = index == selected;
             let on_change = self.on_change.clone();
             let measured = measured.clone();
-            let amount = self
-                .counts
-                .iter()
-                .find(|(at, _)| *at == index)
-                .map(|(_, amount)| {
-                    div()
-                        .ml(px(6.))
-                        .text_size(theme.text_caption)
-                        .text_color(theme.text_tertiary)
-                        .child(amount.clone())
-                });
-            let fresh = self.fresh.contains(&index).then(|| {
+            let amount = item.count.clone().map(|amount| {
+                div()
+                    .ml(px(6.))
+                    .text_size(theme.text_caption)
+                    .text_color(theme.text_tertiary)
+                    .child(amount)
+            });
+            let fresh = item.is_fresh.then(|| {
                 div()
                     .absolute()
                     .top(px(-1.))
@@ -223,7 +239,7 @@ impl RenderOnce for Tabs {
                 .focus_visible(move |style| style.border_color(accent))
                 .on_click(move |_, window, cx| {
                     if !chosen && let Some(on_change) = &on_change {
-                        on_change(index, window, cx);
+                        on_change(value, window, cx);
                     }
                 })
                 .child(
@@ -272,7 +288,7 @@ impl RenderOnce for Tabs {
                 if let Some(on_change) = &on_key
                     && let Some(next) = step(event, selected, count, cx)
                 {
-                    on_change(next, window, cx);
+                    on_change(values[next], window, cx);
                 }
             })
             .child(
@@ -327,9 +343,13 @@ impl RenderOnce for Tabs {
             .children(self.tools);
 
         let items = self.items;
+        let names = || {
+            let names: Vec<_> = items.iter().map(|item| &*item.label).collect();
+            names.join(" / ").into()
+        };
         self.usage
             .props(|| format!("selected={selected}"))
-            .text(|| items.join(" / ").into())
+            .text(names)
             .tag(control)
     }
 }

@@ -230,12 +230,7 @@ pub(crate) fn place(rank: u32, cx: &App) -> gpui::Div {
 /// are.
 pub(crate) fn waiting(row: gpui::Div, side: Pixels, index: usize) -> gpui::Div {
     let part = |offset: usize| 0.36 + 0.09 * ((index * 2 + offset) % 5) as f32;
-    let bar = |part: f32, height: f32| {
-        Skeleton::new()
-            .w(relative(part))
-            .h(px(height))
-            .rounded_full()
-    };
+    let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
     let words = div()
         .flex_1()
         .flex()

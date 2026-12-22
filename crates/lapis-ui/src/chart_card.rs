@@ -133,7 +133,7 @@ impl RenderOnce for ChartCard {
                 .bg(ground)
         };
         if self.is_loading {
-            let bar = |part: f32| Skeleton::new().w(relative(part)).h(px(9.)).rounded_full();
+            let bar = |part: f32| Skeleton::bar(relative(part), px(9.));
             let words = div()
                 .flex_1()
                 .flex()
@@ -179,7 +179,7 @@ impl RenderOnce for ChartCard {
             let part = [0.8, 0.62, 0.7][at];
             // As high as a line of text.
             let line = div().h(theme.text_small * 1.4).flex().items_center();
-            line.child(Skeleton::new().w(relative(part)).h(px(9.)).rounded_full())
+            line.child(Skeleton::bar(relative(part), px(9.)))
         });
         let songs = self.songs.into_iter().enumerate();
         let songs = songs.map(|(index, (title, by))| {

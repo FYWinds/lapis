@@ -565,8 +565,7 @@ impl Spines {
         const COUNT: usize = 30;
         let layout = Layout::of(page_width(window, cx).as_f32(), COUNT);
         let theme = cx.theme();
-        let bar =
-            |part: f32, high: f32| Skeleton::new().w(relative(part)).h(px(high)).rounded_full();
+        let bar = |part: f32, high: f32| Skeleton::bar(relative(part), px(high));
         let first = div()
             .flex_none()
             .w(px(layout.wide))

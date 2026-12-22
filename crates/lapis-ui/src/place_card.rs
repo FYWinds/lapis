@@ -193,12 +193,7 @@ impl RenderOnce for PlaceCard {
                 }
             });
         if self.loading {
-            let bar = |part: f32, height: f32| {
-                Skeleton::new()
-                    .w(relative(part))
-                    .h(px(height))
-                    .rounded_full()
-            };
+            let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
             let words = div()
                 .flex()
                 .flex_col()

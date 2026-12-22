@@ -244,6 +244,16 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
     );
 }
 
+/// What a press on a song in it does: that one plays, or is paused.
+pub fn press(thing: &Thing, song: SongId, cx: &mut App) {
+    let playback = services(cx).playback.read(cx);
+    if playback.track() == Some(Track::Song(song)) {
+        playback.toggle(cx);
+    } else {
+        play_from(thing, song, cx);
+    }
+}
+
 /// Plays it from one of its songs on.
 pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
     play_at(thing, Track::Song(song), None, cx);

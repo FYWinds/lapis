@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, App, Div, IntoElement, RenderOnce, StyleRefinement, Window, div,
-    prelude::*, pulsating_between,
+    Animation, AnimationExt as _, App, Div, IntoElement, Length, RenderOnce, StyleRefinement,
+    Window, div, prelude::*, pulsating_between,
 };
 
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta};
@@ -24,6 +24,12 @@ impl Skeleton {
             base: div(),
             usage: ComponentUse::new(&META),
         }
+    }
+
+    /// In place of a line of text.
+    #[track_caller]
+    pub fn bar(width: impl Clone + Into<Length>, height: impl Clone + Into<Length>) -> Self {
+        Self::new().w(width).h(height).rounded_full()
     }
 }
 

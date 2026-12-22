@@ -18,7 +18,9 @@ use lapis_ui::{
 
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
+use crate::network::Back;
 use crate::pages::common;
+use crate::playback::Turned;
 use crate::roaming::{self, Way};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
@@ -137,16 +139,13 @@ impl RoamPage {
                 services.network.clone(),
             )
         };
-        cx.observe(&playback, |this, _, cx| this.look(cx)).detach();
+        cx.subscribe(&playback, |this, _, _: &Turned, cx| this.look(cx))
+            .detach();
         cx.observe(&songs, |this, _, cx| this.look(cx)).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
-        cx.observe(&network, |_, network, cx| {
-            if !network.read(cx).is_offline() {
-                roaming::prepare(cx);
-            }
-            cx.notify();
-        })
-        .detach();
+        cx.observe(&network, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&network, |_, _, _: &Back, cx| roaming::prepare(cx))
+            .detach();
         roaming::prepare(cx);
         let mut this = Self {
             song: None,
@@ -629,12 +628,7 @@ impl Render for RoamPage {
                         lie.effect(side, (1., 0.5), 1.),
                     ))
                 };
-                let bar = |part: f32, height: f32| {
-                    Skeleton::new()
-                        .w(relative(part))
-                        .h(px(height))
-                        .rounded_full()
-                };
+                let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
                 let card = div()
                     .relative()
                     .flex_none()

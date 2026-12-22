@@ -93,19 +93,23 @@ pub struct Item {
     pub about: LinkText,
     pub artwork: Artwork,
     pub seed: u64,
-    pub lines: Rc<[Line]>,
-    /// The only one there is to be told about.
-    pub now: Option<Arc<Song>>,
+    pub body: Body,
     /// Of the button that plays it, unless that says something else.
     pub label: &'static str,
     pub more: SharedString,
     pub route: Route,
     pub play: Play,
     pub thing: Option<Thing>,
-    /// What it is about is not known yet, so it has no colours either.
-    pub is_coming: bool,
-    /// Its lines are.
-    pub waits: bool,
+}
+
+#[derive(Clone)]
+pub enum Body {
+    /// The only one there is to be told about. While it is on its way there are
+    /// no colours either.
+    Now(Option<Arc<Song>>),
+    Lines(Rc<[Line]>),
+    /// Its lines are on their way.
+    Waits,
 }
 
 fn facts(parts: impl IntoIterator<Item = String>) -> LinkText {
@@ -126,6 +130,14 @@ fn song_line(song: &Song) -> Line {
         by: song_marks::artists(&song.artists),
         end: End::Text(clock(song.duration).into()),
         blocked,
+    }
+}
+
+fn body(waits: bool, lines: impl Into<Rc<[Line]>>) -> Body {
+    if waits {
+        Body::Waits
+    } else {
+        Body::Lines(lines.into())
     }
 }
 
@@ -196,8 +208,7 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
         about,
         artwork,
         seed,
-        lines,
-        now: None,
+        body: Body::Lines(lines),
         label: "播放",
         more: format!("全部 {count} 首").into(),
         route: Route::Daily,
@@ -208,8 +219,6 @@ fn daily(data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<Item> {
             artwork: Artwork::None,
             summary: things::Summary::Unknown,
         }),
-        is_coming: false,
-        waits: false,
     })
 }
 
@@ -238,8 +247,7 @@ fn roam(cx: &App) -> Item {
             .map(|song| song.album.artwork.clone())
             .unwrap_or_default(),
         seed: song.as_ref().map_or(3, |song| artwork::seed(&song.album)),
-        lines: Rc::new([]),
-        now: song,
+        body: Body::Now(song),
         label: if begun {
             "继续漫游"
         } else {
@@ -249,8 +257,6 @@ fn roam(cx: &App) -> Item {
         route: Route::Roam,
         play: Play::Roam,
         thing: None,
-        is_coming,
-        waits: false,
     }
 }
 
@@ -263,11 +269,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     let mut about = song_marks::credits(LinkText::new("about"), &album.artists);
     let mut lines = Vec::new();
     if let Some(whole) = &whole {
-        let what = whole
-            .summary
-            .kind
-            .as_ref()
-            .map_or("专辑", words::album_kind);
+        let what = words::album_kind(whole.summary.kind.as_ref());
         kind = match what.chars().next() {
             Some(first) if first.is_ascii() => format!("新 {what}"),
             _ => format!("新{what}"),
@@ -293,15 +295,12 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         about,
         artwork: album.artwork.clone(),
         seed: album.id.0,
-        lines: lines.into(),
-        now: None,
+        body: body(waits, lines),
         label: "播放",
         more: "查看专辑".into(),
         route: Route::Album(album.id),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
-        is_coming: false,
-        waits,
     })
 }
 
@@ -355,15 +354,12 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
         about,
         artwork: thing.artwork.clone(),
         seed: id.0,
-        lines: lines.into(),
-        now: None,
+        body: body(waits, lines),
         label: "播放",
         more: "查看歌单".into(),
         route: Route::Playlist(id),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
-        is_coming: false,
-        waits,
     })
 }
 
@@ -396,15 +392,12 @@ fn chart(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
         about,
         artwork: chart.artwork.clone(),
         seed: chart.id.0,
-        lines: lines.into(),
-        now: None,
+        body: body(waits, lines),
         label: "播放",
         more: "查看榜单".into(),
         route: thing.kind.route(),
         play: Play::Thing(thing.clone()),
         thing: Some(thing),
-        is_coming: false,
-        waits,
     })
 }
 
@@ -464,7 +457,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         blocked: (episodes::price(episode).zip(episodes::blocked(episode, cx)))
             .map(|(word, why)| (word.into(), why.into())),
     });
-    let lines = lines.collect();
+    let lines: Vec<_> = lines.collect();
     if !episode.duration.is_zero() {
         about = about.text(format!(" · {}", length(episode.duration)));
     }
@@ -484,8 +477,7 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         about,
         artwork: thing.artwork.clone(),
         seed: id.0,
-        lines,
-        now: None,
+        body: body(waits, lines),
         label: if heard.is_some() {
             "继续听"
         } else {
@@ -495,8 +487,6 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
         route,
         play: Play::Episodes(episodes::Group::new(queue, thing.source())),
         thing: Some(thing),
-        is_coming: false,
-        waits,
     })
 }
 
@@ -515,15 +505,12 @@ fn downloads(data: &HomeData) -> Option<Item> {
         ]),
         artwork: first.album.artwork.clone(),
         seed: artwork::seed(&first.album),
-        lines: songs().take(12).map(song_line).collect(),
-        now: None,
+        body: Body::Lines(songs().take(12).map(song_line).collect()),
         label: "播放",
         more: "查看下载".into(),
         route: Route::Downloads,
         play: Play::Group(group.clone()),
         thing: None,
-        is_coming: false,
-        waits: false,
     })
 }
 
@@ -547,15 +534,12 @@ fn local(data: &HomeData, cx: &App) -> Option<Item> {
         ]),
         artwork: Artwork::File(first),
         seed: first.0,
-        lines: lines.collect(),
-        now: None,
+        body: Body::Lines(lines.collect()),
         label: "播放",
         more: "查看本地音乐".into(),
         route: Route::Local,
         play: Play::Group(group.clone()),
         thing: None,
-        is_coming: false,
-        waits: false,
     })
 }
 
@@ -595,9 +579,27 @@ impl Play {
 }
 
 impl Item {
+    pub fn now(&self) -> Option<&Arc<Song>> {
+        match &self.body {
+            Body::Now(song) => song.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn lines(&self) -> &[Line] {
+        match &self.body {
+            Body::Lines(lines) => lines,
+            _ => &[],
+        }
+    }
+
+    pub fn is_coming(&self) -> bool {
+        matches!(self.body, Body::Now(None))
+    }
+
     /// What a press on one of its lines does.
     pub fn press(&self, at: usize, cx: &mut App) {
-        let Some(line) = self.lines.get(at) else {
+        let Some(line) = self.lines().get(at) else {
             return;
         };
         if services(cx).playback.read(cx).track() == Some(line.track) {

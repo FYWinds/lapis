@@ -243,12 +243,7 @@ impl Local {
                 header = header.fact(format!("{}扫描过", Calendar::now().ago(at)));
             }
         } else {
-            header = header.line(
-                lapis_ui::Skeleton::new()
-                    .w(px(220.))
-                    .h(px(10.))
-                    .rounded_full(),
-            );
+            header = header.line(lapis_ui::Skeleton::bar(px(220.), px(10.)));
         }
         let is_empty = songs.is_empty();
         let list = Some(&self.list);
@@ -287,19 +282,17 @@ impl Local {
         if trouble > 0 || self.tab == Tab::Trouble {
             tabs.push((Tab::Trouble, "需要处理", trouble));
         }
-        let selected = tabs.iter().position(|(tab, ..)| *tab == self.tab);
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(tabs.iter().map(|(_, name, _)| *name))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(tabs.iter().map(|(tab, name, _)| (*tab, *name)))
             .divider(true);
-        for (at, (_, _, count)) in tabs.iter().enumerate() {
-            if *count > 0 {
-                row = row.count(at, thousands(*count));
+        for (tab, _, count) in tabs {
+            if count > 0 {
+                row = row.count(tab, thousands(count));
             }
         }
         let this = cx.entity();
-        let order: Vec<Tab> = tabs.into_iter().map(|(tab, ..)| tab).collect();
-        let row = row.on_change(move |index, _, cx| {
-            this.update(cx, |this, cx| this.turn_to(order[index], cx));
+        let row = row.on_change(move |tab, _, cx| {
+            this.update(cx, |this, cx| this.turn_to(tab, cx));
         });
         let is_grouped = matches!(self.tab, Tab::Albums | Tab::Artists);
         if !is_grouped && self.tab != Tab::Songs {

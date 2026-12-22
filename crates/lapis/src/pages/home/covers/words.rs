@@ -12,7 +12,7 @@ use lapis_ui::{
     IconName, Levels, Menu, Moved, Skeleton, at_most, metrics, motion, text_width, tipped,
 };
 
-use super::super::item::{End, Item, Line, Play, Slot};
+use super::super::item::{Body, End, Item, Line, Play, Slot};
 use super::Covers;
 use super::sizes::Sizes;
 use crate::account;
@@ -51,7 +51,7 @@ impl Covers {
         // Where a line breaks something stays empty at its end.
         let lines = if wide.as_f32() <= sizes.text { 1. } else { 2. };
         let line = (size.as_f32() * line).round();
-        let has_about = item.now.is_none();
+        let has_about = item.now().is_none();
         let used = sizes.drop
             + 17.
             + 10.
@@ -62,7 +62,7 @@ impl Covers {
         let playing = item.playing(cx);
         let label = match playing {
             Some(true) => "暂停",
-            Some(false) if item.now.is_none() => "继续播放",
+            Some(false) if item.now().is_none() => "继续播放",
             _ => item.label,
         };
         let icon = if playing == Some(true) {
@@ -152,17 +152,17 @@ impl Covers {
             .child(open)
             .children(keep)
             .child(more);
-        let rest = match &item.now {
+        let rest = match item.now() {
             Some(song) => self.now(item, song, sizes, window, cx),
             None => {
                 let room = sizes.words() - used - sizes.above_list;
                 let rows = (room / sizes.row).floor().max(0.) as usize;
-                let rows: Vec<_> = if item.waits {
+                let rows: Vec<_> = if matches!(item.body, Body::Waits) {
                     waiting_rows(rows, sizes)
                         .map(|row| row.px(px(8.)).into_any_element())
                         .collect()
                 } else {
-                    (0..rows.min(item.lines.len()))
+                    (0..rows.min(item.lines().len()))
                         .map(|at| row(item, at, sizes, cx))
                         .collect()
                 };
@@ -273,7 +273,7 @@ pub(super) fn tertiary(cx: &App) -> gpui::Hsla {
 /// Where songs will be.
 pub(super) fn waiting_rows(count: usize, sizes: &Sizes) -> impl Iterator<Item = Div> {
     let row = sizes.row;
-    let bar = |width: f32| Skeleton::new().w(px(width)).h(px(9.)).rounded_full();
+    let bar = |width: f32| Skeleton::bar(px(width), px(9.));
     let widths = [120., 84., 150., 96., 132., 70., 110., 90.];
     widths.into_iter().cycle().take(count).map(move |width| {
         div()
@@ -294,7 +294,7 @@ fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
         by,
         end,
         blocked,
-    } = item.lines[at].clone();
+    } = item.lines()[at].clone();
     let theme = cx.theme();
     let playback = services(cx).playback.read(cx);
     let playing = (playback.track() == Some(track)).then(|| playback.is_playing());

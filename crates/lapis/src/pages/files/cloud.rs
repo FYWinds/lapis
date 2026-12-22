@@ -30,6 +30,7 @@ use super::transfers::{Transfers, UploadCarrier, uploads};
 use super::{Meter, PlaceButton, choose_paths, name_of};
 use crate::dialogs::{self, Question};
 use crate::navigator::{self, Headline, Page};
+use crate::network::Back;
 use crate::outside::Wanted;
 use crate::pages::common::{self, come};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
@@ -244,13 +245,16 @@ impl CloudPage {
             cx.notify();
         })
         .detach();
-        cx.observe(&network, |this, network, cx| {
+        cx.observe(&network, |this, _, cx| {
             this.transfers.update(cx, |it, cx| it.renew(cx));
-            let failed = this.files.error().map(|error| error.kind);
-            if !network.read(cx).is_offline() && failed == Some(ErrorKind::Offline) {
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&network, |this, _, _: &Back, cx| {
+            let error = this.files.error();
+            if error.is_some_and(|error| error.kind == ErrorKind::Offline) {
                 this.load(cx);
             }
-            cx.notify();
         })
         .detach();
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("在云盘里找"));
@@ -700,19 +704,18 @@ impl CloudPage {
         let files = self.files.value().map_or(0, Vec::len);
         let count = self.total.unwrap_or(files).max(files);
         let unmatched = self.unmatched.read(cx).len();
-        let mut row = Tabs::new("tabs", usize::from(self.tab == Tab::Unmatched))
-            .items(["全部", "没匹配上"])
+        let mut row = Tabs::new("tabs", self.tab)
+            .items([(Tab::All, "全部"), (Tab::Unmatched, "没匹配上")])
             .divider(true);
         if count > 0 {
-            row = row.count(0, thousands(count));
+            row = row.count(Tab::All, thousands(count));
         }
         // Before all of them are there nobody knows.
         if unmatched > 0 && self.is_whole() {
-            row = row.count(1, thousands(unmatched));
+            row = row.count(Tab::Unmatched, thousands(unmatched));
         }
         let this = cx.entity();
-        row.on_change(move |index, _, cx| {
-            let tab = [Tab::All, Tab::Unmatched][index];
+        row.on_change(move |tab, _, cx| {
             this.update(cx, |this, cx| this.turn_to(tab, cx));
         })
         .tools(FindField::new("find", &self.find))

@@ -554,8 +554,7 @@ pub(super) fn failed(head: Head, retry: Retry, frame: &Frame, cx: &App) -> Drawn
 
 /// What stands there while nothing is known.
 pub(super) fn pending(shape: Shape, frame: &Frame) -> Drawn {
-    let bar =
-        |wide: gpui::DefiniteLength, high: f32| Skeleton::new().w(wide).h(px(high)).rounded_full();
+    let bar = |wide: gpui::DefiniteLength, high: f32| Skeleton::bar(wide, px(high));
     let head = || {
         div()
             .flex_none()

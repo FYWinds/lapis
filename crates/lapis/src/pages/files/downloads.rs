@@ -371,19 +371,17 @@ impl Downloads {
             let shelf = self.shelf.read(cx);
             (shelf.downloaded().len(), shelf.episodes().len())
         };
-        let selected = usize::from(self.tab == Tab::Episodes);
-        let mut row = Tabs::new("tabs", selected)
-            .items(["歌曲", "播客"])
+        let mut row = Tabs::new("tabs", self.tab)
+            .items([(Tab::Songs, "歌曲"), (Tab::Episodes, "播客")])
             .divider(true);
         if songs > 0 {
-            row = row.count(0, thousands(songs));
+            row = row.count(Tab::Songs, thousands(songs));
         }
         if episodes > 0 {
-            row = row.count(1, thousands(episodes));
+            row = row.count(Tab::Episodes, thousands(episodes));
         }
         let this = cx.entity();
-        row.on_change(move |index, _, cx| {
-            let tab = [Tab::Songs, Tab::Episodes][index];
+        row.on_change(move |tab, _, cx| {
             this.update(cx, |this, cx| this.turn_to(tab, cx));
         })
         .tools(FindField::new("find", &self.find))

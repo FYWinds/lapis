@@ -12,8 +12,8 @@ use gpui::{
 };
 use lapis_files::JobState;
 use lapis_model::{
-    Album, AlbumId, AlbumKind, AlbumSummary, ArtistId, ArtistRef, Artwork, Load, Origin, Phase,
-    Playability, Scene, Song, Thread, Track,
+    Album, AlbumId, AlbumSummary, ArtistId, ArtistRef, Artwork, Origin, Phase, Playability, Scene,
+    Song, Thread, Track,
 };
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -24,11 +24,10 @@ use lapis_ui::{
     Tabs, Toast, TrackColumn, TrackRow, TrackTable, component_meta, metrics, page_width, toast,
 };
 
-use super::artist;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
-use crate::asked::or_kept;
+use crate::asked::Asked;
 use crate::comments::Comments;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
@@ -36,7 +35,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
 use crate::things::{self, Thing};
-use crate::{artwork, cards, collection, navigator, song_actions, song_marks};
+use crate::{artwork, cards, collection, navigator, song_actions, song_marks, words};
 
 static META: ComponentMeta = component_meta!("AlbumPage");
 
@@ -46,7 +45,6 @@ const PENDING: usize = 12;
 const OTHERS: usize = 12;
 /// How often a download that goes on is looked at.
 const LOOK: Duration = Duration::from_millis(300);
-const TABS: [&str; 3] = ["歌曲", "评论", "详情"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -55,7 +53,11 @@ enum Tab {
     Details,
 }
 
-const ORDER: [Tab; 3] = [Tab::Songs, Tab::Comments, Tab::Details];
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Songs, "歌曲"),
+    (Tab::Comments, "评论"),
+    (Tab::Details, "详情"),
+];
 
 /// How much of the album is on this machine.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,7 +70,9 @@ enum Saved {
 
 pub struct AlbumPage {
     id: AlbumId,
-    album: Load<Arc<Album>>,
+    asked: Entity<Asked<Arc<Album>>>,
+    /// What is shown of it.
+    album: Option<Arc<Album>>,
     listing: Listing,
     comments: Option<Entity<Comments>>,
     tab: Tab,
@@ -78,30 +82,10 @@ pub struct AlbumPage {
     others: Vec<AlbumSummary>,
     saved: Saved,
     scroll: PageScroll,
-    asking: Task<()>,
     /// Asking about the first artist.
     about: Option<(ArtistId, [Task<()>; 2])>,
     looking: Option<Task<()>>,
     _following: Task<()>,
-}
-
-/// What an album is, in a word.
-pub fn kind(kind: Option<&AlbumKind>) -> SharedString {
-    match kind {
-        Some(AlbumKind::Ep) => "EP".into(),
-        Some(AlbumKind::Single) => "单曲".into(),
-        Some(AlbumKind::Other(kind)) => kind.clone().into(),
-        Some(AlbumKind::Album) | None => "专辑".into(),
-    }
-}
-
-/// `2024 · EP`, for the card of an album whose artist goes without saying.
-pub fn year_and_kind(album: &AlbumSummary, calendar: &Calendar) -> String {
-    let kind = kind(album.kind.as_ref());
-    match album.released_at {
-        Some(at) => format!("{} · {kind}", calendar.day(at).year()),
-        None => kind.to_string(),
-    }
 }
 
 fn length<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Duration {
@@ -109,7 +93,7 @@ fn length<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Duration {
 }
 
 /// The songs with the number each has on its disc, and the disc as its group.
-fn entries(songs: &[Song]) -> Arc<[Entry]> {
+fn entries(songs: &[Arc<Song>]) -> Arc<[Entry]> {
     let (mut disc, mut place) = (None, 0);
     songs
         .iter()
@@ -124,7 +108,7 @@ fn entries(songs: &[Song]) -> Arc<[Entry]> {
                 // Not every song is told its number.
                 number: Some(if song.number > 0 { song.number } else { place }),
                 group: song.disc,
-                ..Entry::from(Arc::new(song.clone()))
+                ..Entry::from(song.clone())
             }
         })
         .collect()
@@ -149,9 +133,15 @@ impl AlbumPage {
         let following = cx.spawn(async move |this, cx| {
             while downloads.changed().await && this.update(cx, Self::look_at_files).is_ok() {}
         });
-        let mut this = Self {
+        let key = move || CacheKey::album(id);
+        Self {
             id,
-            album: Load::default(),
+            asked: common::ask(
+                |cx| Asked::shared(key, move |it| it.album(id), cx),
+                Self::look,
+                cx,
+            ),
+            album: None,
             listing: Listing::new(&scroll).searched("在专辑里找", window, cx),
             comments: None,
             tab: Tab::Songs,
@@ -160,65 +150,38 @@ impl AlbumPage {
             others: Vec::new(),
             saved: Saved::No,
             scroll,
-            asking: Task::ready(()),
             about: None,
             looking: None,
             _following: following,
-        };
-        this.load(cx);
-        this
+        }
     }
 
     // Getting it.
 
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.album.begin();
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let before = self.album.take();
+        self.album = self.asked.read(cx).value().cloned();
+        match self.album.clone() {
+            Some(album) => self.show(&album, before.as_ref(), cx),
+            // It is gone.
+            None => self.listing.clear(),
+        }
         cx.notify();
-        let services = services(cx);
-        let profile = services.engine.profile();
-        let kept = (self.album.value().is_none()).then(|| profile.cached(CacheKey::album(self.id)));
-        let answer = services.ask(|it| it.album(self.id));
-        let id = self.id;
-        self.asking = cx.spawn(async move |this, cx| {
-            let answer = or_kept(kept, answer, |kept| {
-                let album = kept.value;
-                let _ = this.update(cx, |this, cx| {
-                    this.show(album, cx);
-                    this.album.begin();
-                });
-            });
-            let answer = answer.await;
-            if let Ok(album) = &answer {
-                drop(profile.cache(CacheKey::album(id), album.clone()));
-            }
-            let _ = this.update(cx, |this, cx| {
-                match answer {
-                    Ok(album) => this.show(album, cx),
-                    Err(error) => {
-                        if error.is_gone() {
-                            this.album.clear();
-                            this.listing.clear();
-                        } else if this.album.value().is_some() {
-                            common::stale(&error, cx);
-                        }
-                        this.album.finish(Err(error));
-                    }
-                }
-                cx.notify();
-            });
-        });
     }
 
-    fn show(&mut self, album: Album, cx: &mut Context<Self>) {
-        let songs = services(cx).songs.clone();
-        songs.update(cx, |songs, cx| songs.add(album.songs.clone(), cx));
-        let is_same = (self.album.value())
-            .is_some_and(|before| before.songs == album.songs && before.bought == album.bought);
+    fn show(&mut self, album: &Arc<Album>, before: Option<&Arc<Album>>, cx: &mut Context<Self>) {
+        if before.is_some_and(|before| Arc::ptr_eq(before, album)) {
+            return;
+        }
+        let songs: Vec<_> = album.songs.iter().cloned().map(Arc::new).collect();
+        let shared = services(cx).songs.clone();
+        shared.update(cx, |shared, cx| shared.add(songs.clone(), cx));
+        let is_same = before.is_some_and(|it| it.songs == album.songs && it.bought == album.bought);
         if !is_same {
             // Other songs may need other columns.
             self.listing.clear();
-            let hosted = |cx: &mut Context<Self>| Self::spec(&album, cx);
-            self.listing.show(entries(&album.songs), hosted, cx);
+            let spec = |cx: &mut Context<Self>| Self::spec(album, cx);
+            self.listing.show(entries(&songs), spec, cx);
         }
         if album.stats.is_none() && account::is_signed_in(cx) {
             // Whether it was saved can be told from everything that was.
@@ -226,9 +189,7 @@ impl AlbumPage {
             collection.update(cx, |it, cx| it.want::<AlbumSummary>(cx));
         }
         self.ask_about_artist(&album.summary.artists, cx);
-        self.album = Load::ready(Arc::new(album));
         self.look_at_files(cx);
-        cx.notify();
     }
 
     /// The picture beside the name of the first artist, and what else they
@@ -313,7 +274,7 @@ impl AlbumPage {
     }
 
     fn look_at_files(&mut self, cx: &mut Context<Self>) {
-        let Some(album) = self.album.value() else {
+        let Some(album) = &self.album else {
             return;
         };
         let downloads = services(cx).engine.downloads();
@@ -362,7 +323,7 @@ impl AlbumPage {
     }
 
     fn download(&mut self, cx: &mut Context<Self>) {
-        let Some(album) = self.album.value() else {
+        let Some(album) = &self.album else {
             return;
         };
         match self.saved {
@@ -439,7 +400,7 @@ impl AlbumPage {
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
             .cover(cover)
-            .kind(kind(summary.kind.as_ref()))
+            .kind(words::album_kind(summary.kind.as_ref()).to_owned())
             .introduction(album.description.clone());
         if let [first, others @ ..] = &*summary.artists {
             let id = first.id;
@@ -527,14 +488,13 @@ impl AlbumPage {
     }
 
     fn tab_row(&self, album: &Album, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = ORDER.iter().position(|tab| *tab == self.tab);
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
+        let mut row = Tabs::new("tabs", self.tab)
             .items(TABS)
-            .count(0, thousands(album.songs.len()))
+            .count(Tab::Songs, thousands(album.songs.len()))
             .divider(true)
             .on_change({
                 let this = cx.entity();
-                move |index, _, cx| this.update(cx, |this, cx| this.turn_to(ORDER[index], cx))
+                move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         // Once they are there they know better.
         let comments = (self.comments.as_ref())
@@ -542,7 +502,7 @@ impl AlbumPage {
             .or(album.stats.map(|stats| stats.comment_count))
             .unwrap_or(0);
         if comments > 0 {
-            row = row.count(1, format::count(comments));
+            row = row.count(Tab::Comments, format::count(comments));
         }
         if let Some(find) = self.listing.find_field() {
             row = row.tools(find);
@@ -552,7 +512,7 @@ impl AlbumPage {
 
     /// What stands before the songs of a disc.
     fn disc(&self, group: Group, cx: &App) -> AnyElement {
-        let songs = self.album.value().map_or(&[][..], |album| &album.songs);
+        let songs = self.album.as_ref().map_or(&[][..], |album| &album.songs);
         let songs = songs.get(group.row..group.row + group.count).unwrap_or(&[]);
         let plays = |song: &Song| song.access.play == Playability::Playable;
         let first = group.row + songs.iter().position(plays).unwrap_or(0);
@@ -604,7 +564,7 @@ impl AlbumPage {
         let text = album.description.clone();
         let mut facts = Facts::new(Some(text.map_or("没有介绍。".into(), SharedString::from)))
             .fact("歌手", song_marks::artists(&summary.artists))
-            .fact("类型", kind(summary.kind.as_ref()));
+            .fact("类型", words::album_kind(summary.kind.as_ref()).to_owned());
         if let Some(at) = summary.released_at {
             facts = facts.fact("发行", Calendar::now().day_in_words(at));
         }
@@ -639,11 +599,13 @@ impl AlbumPage {
         let shelf = Shelf::new("others", others.len(), move |index, width, window, cx| {
             let album = &others[index];
             cards::album(album, CardShape::Square, width, window, cx)
-                .details(year_and_kind(album, &Calendar::now()))
+                .details(words::year_and_kind(album, &Calendar::now()))
                 .into_any_element()
         });
         let section = Section::new("more-of", format!("{}的其他专辑", artist.name))
-            .more("查看全部", move |_, cx| artist::go_to_albums(id, cx))
+            .more("查看全部", move |_, cx| {
+                navigator::go(Route::ArtistAlbums(id), cx)
+            })
             .child(shelf);
         Some(div().pt(px(26.)).child(section))
     }
@@ -675,7 +637,7 @@ impl Page for AlbumPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let summary = this.read(cx).album.value()?.summary.clone();
+        let summary = this.read(cx).album.as_ref()?.summary.clone();
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
@@ -693,7 +655,7 @@ impl Page for AlbumPage {
 impl Render for AlbumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = PageFrame::new(("album", self.id.0), &self.scroll);
-        let album = self.album.value().cloned();
+        let album = self.album.clone();
         let page = match (album, self.listing.songs().cloned()) {
             (Some(album), Some(songs)) => {
                 let summary = &album.summary;
@@ -711,19 +673,22 @@ impl Render for AlbumPage {
                     self.listing.frame(frame, window, cx)
                 }
             }
-            _ => match self.album.phase() {
+            _ => match self.asked.read(cx).load().phase() {
                 Phase::Failed(error) => {
                     let gone =
                         Message::new(IconName::Disc, "找不到这张专辑").text("它可能已经下架了");
-                    let this = cx.entity().downgrade();
+                    let asked = self.asked.clone();
                     let retry = move |_: &mut Window, cx: &mut App| {
-                        let _ = this.update(cx, |this, cx| this.load(cx));
+                        asked.update(cx, |asked, cx| asked.again(cx));
                     };
                     frame.child(common::trouble(error, gone, retry))
                 }
                 _ => frame
                     .child(PageHeader::loading(window, cx))
-                    .child(common::section().child(Tabs::new("tabs", 0).items(TABS).divider(true)))
+                    .child(
+                        common::section()
+                            .child(Tabs::new("tabs", Tab::Songs).items(TABS).divider(true)),
+                    )
                     .child(
                         TrackTable::new("pending", PENDING, &self.scroll, |index, _, _| {
                             TrackRow::loading(index, index)

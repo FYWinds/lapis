@@ -32,7 +32,7 @@ use crate::services::services;
 use crate::song_list::sort_by_name;
 use crate::song_marks::names;
 use crate::things::{self, Thing};
-use crate::{account, cards, collection, episodes};
+use crate::{account, cards, collection, episodes, words};
 
 static META: ComponentMeta = component_meta!("CollectionPage");
 
@@ -248,7 +248,7 @@ impl Item {
 struct Going {
     items: HashSet<u64>,
     since: Instant,
-    _then: Task<()>,
+    then: Task<()>,
 }
 
 struct Sliding {
@@ -386,10 +386,24 @@ impl CollectionPage {
     }
 
     fn has_news(tab: Tab, cx: &App) -> bool {
-        let collection = services(cx).collection.read(cx);
-        let items = Self::load(tab, cx).0.unwrap_or_default();
-        let mut pieces = items.iter().filter_map(Item::piece);
-        pieces.any(|piece| collection.news(piece).is_some())
+        fn any<T>(items: &Load<Vec<T>>, is_new: impl Fn(&T) -> bool) -> bool {
+            items.value().is_some_and(|items| items.iter().any(is_new))
+        }
+        let services = services(cx);
+        let collection = services.collection.read(cx);
+        let is_new = |piece: Piece| collection.news(piece).is_some();
+        match tab {
+            Tab::Albums => false,
+            Tab::Artists => any(collection.shelf().items(), |it: &ArtistSummary| {
+                is_new(Piece::Artist(it.id))
+            }),
+            Tab::Playlists => any(services.library.read(cx).playlists(), |it| {
+                it.kind == PlaylistKind::Subscribed && is_new(Piece::Playlist(it.id))
+            }),
+            Tab::Podcasts => any(collection.shelf().items(), |it: &PodcastSummary| {
+                is_new(Piece::Podcast(it.id))
+            }),
+        }
     }
 
     fn order(&self, tab: Tab) -> Order {
@@ -482,7 +496,7 @@ impl CollectionPage {
                 going: Some(Going {
                     items: gone,
                     since: Instant::now(),
-                    _then: then,
+                    then,
                 }),
                 ..before
             });
@@ -527,7 +541,7 @@ impl CollectionPage {
         if let Some(going) = before.going.take() {
             // This is the end of that task, which must not be dropped while it
             // runs.
-            going._then.detach();
+            going.then.detach();
         }
         self.slide(before, items.into(), true);
         cx.notify();
@@ -654,18 +668,18 @@ impl CollectionPage {
 
     fn tabs(&self, has_tools: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", self.tab as usize)
-            .items(TABS.map(Tab::label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS.map(|tab| (tab, tab.label())))
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index], cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
-        for (index, tab) in TABS.into_iter().enumerate() {
+        for (tab, is_fresh) in TABS.into_iter().zip(self.fresh) {
             if let Some(count) = Self::count(tab, cx).filter(|count| *count > 0) {
-                row = row.count(index, thousands(count));
+                row = row.count(tab, thousands(count));
             }
-            if self.fresh[index] {
-                row = row.fresh(index);
+            if is_fresh {
+                row = row.fresh(tab);
             }
         }
         if has_tools {
@@ -717,7 +731,7 @@ impl CollectionPage {
                     let thing = Thing::from(album);
                     cards::album(album, CardShape::Square, width, window, cx)
                         .details(details)
-                        .corner(None, super::album::kind(album.kind.as_ref()))
+                        .corner(None, words::album_kind(album.kind.as_ref()).to_owned())
                         .on_open(move |_, _, cx| {
                             collection::seen(piece, cx);
                             navigator::go(Route::Album(id), cx);

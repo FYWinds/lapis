@@ -14,7 +14,7 @@ use lapis_ui::{
 
 use super::super::below::set_source;
 use super::super::data::{HomeData, chart_entry, ranked};
-use super::super::going::Left;
+use super::super::going::{Left, What};
 use super::rows::SEED;
 use crate::artwork;
 use crate::cards;
@@ -69,7 +69,7 @@ fn chart_frame(cx: &App) -> Div {
 }
 
 pub(super) fn chart_loading(at: usize, cx: &App) -> AnyElement {
-    let bar = |part: f32, high: f32| Skeleton::new().w(relative(part)).h(px(high)).rounded_full();
+    let bar = |part: f32, high: f32| Skeleton::bar(relative(part), px(high));
     let cover = Skeleton::new().flex_none().size(px(44.)).rounded(px(6.));
     let words = div()
         .flex_1()
@@ -104,7 +104,7 @@ pub(super) fn chart_loading(at: usize, cx: &App) -> AnyElement {
 /// The name of a song that is still to come.
 fn line_bar(at: usize) -> Skeleton {
     let part = 0.42 + 0.11 * (at * 2 % 4) as f32;
-    Skeleton::new().w(relative(part)).h(px(9.)).rounded_full()
+    Skeleton::bar(relative(part), px(9.))
 }
 
 /// A chart with its first places, each of which plays.
@@ -181,12 +181,7 @@ pub(super) fn chart_column(
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .on_click(move |_, _, cx| {
-                    let playback = services(cx).playback.read(cx);
-                    if playback.track() == Some(Track::Song(id)) {
-                        playback.toggle(cx);
-                    } else {
-                        things::play_from(&from, id, cx);
-                    }
+                    things::press(&from, id, cx);
                 })
                 .child(
                     div()
@@ -287,7 +282,7 @@ fn talk_frame(cx: &App) -> Div {
 }
 
 pub(super) fn talk_loading(cx: &App) -> AnyElement {
-    let bar = |part: f32, high: f32| Skeleton::new().w(relative(part)).h(px(high)).rounded_full();
+    let bar = |part: f32, high: f32| Skeleton::bar(relative(part), px(high));
     talk_frame(cx)
         .gap(px(12.))
         .child(bar(0.86, 13.))
@@ -440,20 +435,20 @@ pub(super) fn resume_card(
     let played = left.clone();
     let play = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| played.toggle(cx);
     let from_menu = left.clone();
-    if let Some(thing) = left.thing() {
-        let what = match thing.kind {
-            Kind::Album(_) => "专辑",
-            Kind::Chart(_) => "榜单",
-            _ => "歌单",
-        };
-        return cards::of(thing.clone(), shape, width, window, cx)
-            .details(format!("{what} · {}", calendar.ago(left.at)))
-            .playing(left.playing(cx))
-            .on_play(play)
-            .into_any_element();
-    }
-    let Some(episode) = left.episode().cloned() else {
-        return div().into_any_element();
+    let episode = match &left.what {
+        What::Episode(episode) => episode.clone(),
+        What::List { thing, .. } => {
+            let what = match thing.kind {
+                Kind::Album(_) => "专辑",
+                Kind::Chart(_) => "榜单",
+                _ => "歌单",
+            };
+            return cards::of(thing.clone(), shape, width, window, cx)
+                .details(format!("{what} · {}", calendar.ago(left.at)))
+                .playing(left.playing(cx))
+                .on_play(play)
+                .into_any_element();
+        }
     };
     let side = Card::cover_size(shape, width);
     let cover = episodes::art(&episode.artwork, side, window, cx);

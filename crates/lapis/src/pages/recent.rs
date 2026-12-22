@@ -22,6 +22,7 @@ use lapis_ui::{
 
 use super::common;
 use super::listing::{self, Listing};
+use super::part;
 use super::search::Episodes;
 use crate::asked::{Answered, Asked};
 use crate::navigator::{self, Headline, Page};
@@ -169,13 +170,6 @@ impl RecentPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
-        let back = |this: &mut Self, cx: &mut Context<Self>| {
-            this.again(cx);
-            // It may be another day by now.
-            this.list_songs(cx);
-            this.list_episodes(cx);
-        };
-        common::on_return(Route::Recent, back, cx);
         let scroll = PageScroll::new();
         let mut episode_list = Listing::new(&scroll);
         episode_list.set_shown(false, cx);
@@ -239,12 +233,14 @@ impl RecentPage {
             Range::Today => 1,
             Range::Week => WEEK,
         };
-        let songs: Vec<Song> = all.iter().map(|played| played.item.clone()).collect();
-        let entries: Arc<[Entry]> = (all.iter())
-            .filter(|played| calendar.days_since(played.at) < days)
-            .map(|played| Entry {
+        let songs: Vec<_> = (all.iter())
+            .map(|played| Arc::new(played.item.clone()))
+            .collect();
+        let entries = (all.iter().zip(&songs))
+            .filter(|(played, _)| calendar.days_since(played.at) < days)
+            .map(|(played, song)| Entry {
                 group: day(played.at, &calendar),
-                ..Entry::from(Arc::new(played.item.clone())).played(played.at, played.device)
+                ..Entry::from(song.clone()).played(played.at, played.device)
             })
             .collect();
         let shared = services(cx).songs.clone();
@@ -330,13 +326,12 @@ impl RecentPage {
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = TABS.iter().position(|(tab, _)| *tab == self.tab);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(TABS.map(|(_, label)| label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         let counts = [
             self.songs.read(cx).value().map(Vec::len),
@@ -344,9 +339,9 @@ impl RecentPage {
             self.albums.read(cx).value().map(Vec::len),
             self.podcasts.read(cx).value().map(Vec::len),
         ];
-        for (index, count) in counts.into_iter().enumerate() {
+        for ((tab, _), count) in TABS.into_iter().zip(counts) {
             if let Some(count) = count.filter(|count| *count > 0) {
-                row = row.count(index, thousands(count));
+                row = row.count(tab, thousands(count));
             }
         }
         if self.tab == Tab::Songs && self.has_songs(cx) {
@@ -502,12 +497,10 @@ impl RecentPage {
                     && self.episode_list.songs().is_none()
                 {
                     let records = self.episodes.clone();
-                    Some(heard.child(common::part_failed(
-                        "节目没能加载出来",
-                        move |_, cx| {
-                            records.update(cx, |records, cx| records.again(cx));
-                        },
-                    )))
+                    let failed = part::failed("节目", "episodes-failed", move |cx| {
+                        records.update(cx, |records, cx| records.again(cx));
+                    });
+                    Some(heard.child(div().px(px(metrics::GUTTER)).child(failed)))
                 } else {
                     let list = self.episode_list.songs().cloned();
                     let list = list.filter(|list| !list.read(cx).is_empty());
@@ -536,6 +529,15 @@ impl RecentPage {
 impl Page for RecentPage {
     fn scroll(&self) -> &PageScroll {
         &self.scroll
+    }
+
+    fn returned(this: &Entity<Self>, cx: &mut App) {
+        this.update(cx, |this, cx| {
+            this.again(cx);
+            // It may be another day by now.
+            this.list_songs(cx);
+            this.list_episodes(cx);
+        });
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
