@@ -33,9 +33,8 @@ pub struct Island {
     _watching: [Subscription; 2],
 }
 
-fn change(cx: &App, change: impl FnOnce(&mut Lyrics)) {
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| change(&mut settings.lyrics));
+fn change(cx: &mut App, change: impl FnOnce(&mut Lyrics)) {
+    crate::settings::change(cx, |settings| change(&mut settings.lyrics));
 }
 
 /// How far a point is from the nearest edge.

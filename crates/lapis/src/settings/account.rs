@@ -9,7 +9,7 @@ use gpui::{
     Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
 };
 use lapis_model::{
-    Account, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Membership, UserId,
+    Account, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Load, Membership, UserId,
 };
 use lapis_ui::format::Calendar;
 use lapis_ui::{
@@ -32,21 +32,13 @@ const GOES: Duration = Duration::from_millis(300);
 /// How often it is looked whether "3 minutes ago" is still true.
 const TICK: Duration = Duration::from_secs(20);
 
-/// The devices, as far as they were asked for.
-#[derive(Default)]
-struct List {
-    known: Option<Devices>,
-    at: i64,
-    is_asking: bool,
-    /// What the last question ended with, if not with a list.
-    error: Option<Error>,
-}
-
 pub struct Content {
     user: Option<UserId>,
     is_refreshing: bool,
     is_stale: bool,
-    list: List,
+    devices: Load<Devices>,
+    /// When they were as they are shown.
+    known_at: i64,
     asking: Task<()>,
     /// The device that is being signed out.
     removing: Option<DeviceKey>,
@@ -67,7 +59,8 @@ impl Content {
             user,
             is_refreshing: false,
             is_stale: false,
-            list: List::default(),
+            devices: Load::default(),
+            known_at: 0,
             asking: Task::ready(()),
             removing: None,
             going: None,
@@ -89,7 +82,7 @@ impl Content {
     fn forget(&mut self) {
         self.is_refreshing = false;
         self.is_stale = false;
-        self.list = List::default();
+        self.devices.clear();
         self.asking = Task::ready(());
         self.removing = None;
         self.going = None;
@@ -115,24 +108,17 @@ impl Content {
 
     fn ask_for_devices(&mut self, cx: &mut Context<Self>) {
         let answer = services(cx).ask(|it| it.devices());
-        self.list.is_asking = true;
+        self.devices.begin();
         self.refused = None;
         cx.notify();
         self.asking = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.list.is_asking = false;
-                match answer {
-                    Ok(devices) => {
-                        this.list.known = Some(devices);
-                        this.list.at = days::stamp();
-                        this.list.error = None;
-                    }
-                    Err(error) => {
-                        log::warn!("the devices of the account cannot be had: {error}");
-                        this.list.error = Some(error);
-                    }
+                match &answer {
+                    Ok(_) => this.known_at = days::stamp(),
+                    Err(error) => log::warn!("the devices of the account cannot be had: {error}"),
                 }
+                this.devices.finish(answer);
                 cx.notify();
             });
         });
@@ -172,9 +158,9 @@ impl Content {
             cx.background_executor().timer(goes).await;
             let _ = this.update(cx, |this, cx| {
                 this.going = None;
-                if let Some(devices) = &mut this.list.known {
+                if let Some(devices) = this.devices.value_mut() {
                     devices.list.retain(|it| it.key != device.key);
-                    this.list.at = days::stamp();
+                    this.known_at = days::stamp();
                 }
                 let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
                 toast(cx, gone);
@@ -261,7 +247,6 @@ impl Content {
     }
 
     fn devices(&self, cx: &mut Context<Self>) -> Group {
-        let list = &self.list;
         let this = cx.weak_entity();
         let load = {
             let this = this.clone();
@@ -271,25 +256,24 @@ impl Content {
         };
         let group = Group::titled("登录的设备");
         let words = "踢下线 移除 手机 电脑";
-        let Some(known) = &list.known else {
-            let (is_asking, error) = (list.is_asking, list.error.clone());
-            let item = Item::block("devices", "登录的设备", move |_, cx| {
-                match error.filter(|_| !is_asking) {
-                    Some(error) => failure(&error, load).into_any_element(),
-                    None if is_asking => waiting(cx),
-                    None => offer(load, cx),
-                }
+        let is_asking = self.devices.is_loading();
+        let Some(known) = self.devices.value() else {
+            let error = self.devices.error().cloned();
+            let item = Item::block("devices", "登录的设备", move |_, cx| match error {
+                Some(error) => failure(&error, load).into_any_element(),
+                None if is_asking => waiting(cx),
+                None => offer(load, cx),
             });
             return group.item(item.flush().words(words));
         };
-        let tools = if list.is_asking {
+        let tools = if is_asking {
             busy("正在更新", cx).into_any_element()
         } else {
             let theme = cx.theme();
-            let (said, color, label) = if list.error.is_some() {
+            let (said, color, label) = if self.devices.error().is_some() {
                 ("没更新成功".to_owned(), theme.danger, "重试")
             } else {
-                let ago = Calendar::now().ago(list.at);
+                let ago = Calendar::now().ago(self.known_at);
                 (format!("{ago}更新"), theme.text_tertiary, "刷新")
             };
             div()

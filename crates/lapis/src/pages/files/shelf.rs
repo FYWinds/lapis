@@ -38,7 +38,7 @@ struct Asked {
 /// Songs without a name, on their way through the service.
 struct Naming {
     songs: Vec<FileId>,
-    _asking: Task<()>,
+    asking: Task<()>,
 }
 
 pub struct Shelf {
@@ -423,7 +423,7 @@ impl Shelf {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(naming) = this.naming.take() {
-                    naming._asking.detach();
+                    naming.asking.detach();
                 }
                 let said = match answer {
                     Ok(known) if known == count => Toast::new(format!("匹配上 {known} 个")),
@@ -441,7 +441,7 @@ impl Shelf {
         });
         self.naming = Some(Naming {
             songs: songs.iter().map(|song| song.id).collect(),
-            _asking: asking,
+            asking,
         });
         cx.notify();
     }

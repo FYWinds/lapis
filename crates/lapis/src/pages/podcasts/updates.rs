@@ -23,6 +23,7 @@ use super::super::common::{come, trouble};
 use super::super::pieces::{Pieces, at_end, end_row};
 use super::parts;
 use crate::episodes::{self, Group};
+use crate::listened::Heard;
 use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -62,7 +63,6 @@ pub struct UpdatesPage {
     days: Rc<[(usize, SharedString)]>,
     /// When it was chosen what is shown.
     turned: Option<Instant>,
-    version: u64,
     scroll: PageScroll,
 }
 
@@ -81,7 +81,8 @@ impl UpdatesPage {
         let collection = services.collection.clone();
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
-        cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
+        cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
+            .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         if account::is_signed_in(cx) {
             // Some may have been subscribed to elsewhere.
@@ -108,7 +109,6 @@ impl UpdatesPage {
             shown: Group::new([], episodes::mixed(NAME)),
             days: Rc::new([]),
             turned: None,
-            version: 0,
             scroll: PageScroll::new(),
         }
     }
@@ -147,19 +147,12 @@ impl UpdatesPage {
         cx.notify();
     }
 
-    fn heard(&mut self, cx: &mut Context<Self>) {
-        let listened = services(cx).listened.read(cx);
-        let version = listened.version();
-        if version != self.version {
-            self.version = version;
-            if self.unheard {
-                return self.sort_out(cx);
-            }
-            return cx.notify();
-        }
-        let mut shown = self.shown.episodes.iter();
-        if shown.any(|episode| listened.is_current(episode.id)) {
-            cx.notify();
+    fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
+        match heard {
+            Heard::Changed if self.unheard => self.sort_out(cx),
+            Heard::Changed => cx.notify(),
+            Heard::Further { episode, .. } if self.shown.has(*episode) => cx.notify(),
+            Heard::Further { .. } => {}
         }
     }
 

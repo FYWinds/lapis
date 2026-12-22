@@ -528,9 +528,7 @@ pub fn accent(scheme: ColorScheme) -> Hsla {
     rgb(scheme.accent).into()
 }
 
-/// How wide a picture is when there are three beside each other in the
-/// dialog, which is a little less wide in a small window.
+/// How wide a picture is when there are three beside each other in a card.
 pub fn card_width(window: &Window) -> f32 {
-    let dialog = (window.viewport_size().width.as_f32() - 96.).min(960.);
-    (dialog - 2. - 208. - 56. - 32. - 2. * 14.) / 3.
+    (super::room(window) - 2. * 16. - 2. * 14.) / 3.
 }

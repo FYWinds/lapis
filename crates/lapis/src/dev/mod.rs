@@ -132,8 +132,7 @@ fn setting<T: Copy + PartialEq + 'static>(
         },
         move |value, cx| {
             if has_services(cx) {
-                let preferences = services(cx).engine.preferences();
-                preferences.update(|settings| *place(settings) = value);
+                crate::settings::change(cx, |settings| *place(settings) = value);
             }
         },
     );

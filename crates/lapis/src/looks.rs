@@ -56,7 +56,7 @@ impl Global for Applied {}
 
 /// Has everything look as the user has chosen.
 pub fn apply(cx: &mut App) {
-    let looks = of(&services(cx).engine.preferences().get().appearance);
+    let looks = of(&services(cx).settings.read(cx).appearance);
     // Most changes of the settings are none of the looks.
     if cx.try_global::<Applied>().is_some_and(|it| it.0 == looks) {
         return;
@@ -78,8 +78,5 @@ pub fn set_mode(mode: AppearanceMode, cx: &mut App) {
         AppearanceMode::Dark => Theme::Dark,
         AppearanceMode::Light => Theme::Light,
     };
-    let preferences = services(cx).engine.preferences();
-    preferences.update(|settings| settings.appearance.theme = theme);
-    // The menu is drawn again before anybody is told of the change.
-    apply(cx);
+    settings::change(cx, |settings| settings.appearance.theme = theme);
 }

@@ -1,5 +1,7 @@
 //! The controls of the settings. What is changed with them counts at once.
 
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Corners, Div, Effect, Entity, FontWeight,
     IntoElement, SharedString, Stateful, Subscription, Window, div, prelude::*, px, with_effect,
@@ -14,16 +16,25 @@ use super::item::{Field, Item};
 use crate::services::services;
 
 /// Changes the settings. Who goes by them hears of it.
-pub fn change(cx: &App, change: impl FnOnce(&mut Settings)) {
-    services(cx).engine.preferences().update(change);
+pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    let preferences = services(cx).engine.preferences();
+    preferences.update(change);
+    let now = preferences.get();
+    // Not once somebody is told that they are others: until then whatever is
+    // drawn would show what was before.
+    services(cx).settings.clone().update(cx, |settings, cx| {
+        if *settings != now {
+            *settings = now;
+            cx.notify();
+        }
+    });
 }
 
-/// As they are now. What the interface was told may be a moment older.
-pub fn now(cx: &App) -> std::sync::Arc<Settings> {
-    services(cx).engine.preferences().get()
+pub fn now(cx: &App) -> Arc<Settings> {
+    services(cx).settings.read(cx).clone()
 }
 
-fn set<T>(cx: &App, field: Field<T>, value: T) {
+fn set<T>(cx: &mut App, field: Field<T>, value: T) {
     change(cx, |settings| (field.set)(settings, value));
 }
 
@@ -263,11 +274,8 @@ pub fn pictures_that<T: Copy + PartialEq + 'static>(
         .into_iter()
         .enumerate()
         .map(|(index, picture)| {
-            let handle = window
-                .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(true);
+            let handle =
+                focus::focus_of(&gpui::ElementId::from((id, index)), window, cx).tab_stop(true);
             let chosen = picture.value == now;
             let theme = cx.theme();
             let ring = lapis_ui::focus_ring(&handle, theme.radius_md, window, cx);
@@ -382,11 +390,8 @@ pub fn dots<T: Copy + PartialEq + 'static>(
         .into_iter()
         .enumerate()
         .map(|(index, (value, name, color))| {
-            let handle = window
-                .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
-                .read(cx)
-                .clone()
-                .tab_stop(true);
+            let handle =
+                focus::focus_of(&gpui::ElementId::from((id, index)), window, cx).tab_stop(true);
             let focused = lapis_ui::focus_ring(&handle, px(14.), window, cx);
             let theme = cx.theme();
             let dot = div()

@@ -150,6 +150,14 @@ enum Step {
 }
 
 impl Step {
+    const ALL: [Self; 5] = [
+        Self::Welcome,
+        Self::Login,
+        Self::Look,
+        Self::Record,
+        Self::Local,
+    ];
+
     /// Those that have a name at the top.
     const NAMED: [(Self, &str); 4] = [
         (Self::Login, "登录"),
@@ -159,23 +167,12 @@ impl Step {
     ];
 
     fn before(self) -> Self {
-        match self {
-            Self::Welcome | Self::Login => Self::Welcome,
-            Self::Look => Self::Login,
-            Self::Record => Self::Look,
-            Self::Local => Self::Record,
-        }
+        Self::ALL[(self as usize).saturating_sub(1)]
     }
 
     /// `None` after the last one.
     fn next(self) -> Option<Self> {
-        match self {
-            Self::Welcome => Some(Self::Login),
-            Self::Login => Some(Self::Look),
-            Self::Look => Some(Self::Record),
-            Self::Record => Some(Self::Local),
-            Self::Local => None,
-        }
+        Self::ALL.get(self as usize + 1).copied()
     }
 }
 
@@ -560,11 +557,12 @@ impl Tour {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let handle = window
-            .use_keyed_state(("step-focus", step as usize), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone()
-            .tab_stop(true);
+        let handle = focus::focus_of(
+            &gpui::ElementId::from(("step-focus", step as usize)),
+            window,
+            cx,
+        )
+        .tab_stop(true);
         let ring = focus_ring(&handle, px(14.), window, cx);
         let is_now = step == self.step;
         let is_done = (step as usize) < self.step as usize;

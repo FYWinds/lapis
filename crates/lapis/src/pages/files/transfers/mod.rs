@@ -1,33 +1,32 @@
 //! What is on its way down or up: a block over the list, gone when there is
 //! nothing.
 
+mod downloads;
+mod uploads;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FontWeight, IntoElement, Pixels, Render,
     SharedString, Task, Window, canvas, div, prelude::*, px,
 };
-use lapis_files::{
-    DownloadsState, Failure, FailureKind, Item, JobId, JobState, Progress, TransferState,
-    UploadFailureKind, UploadId, UploadsState,
-};
-use lapis_model::{Artwork, Song};
+use lapis_files::{Failure, Progress, TransferState};
+use lapis_model::Artwork;
 use lapis_ui::format::{self, size, thousands};
 use lapis_ui::{
     ActiveTheme, Button, Cover, DropdownMenu, Icon, IconButton, IconName, ListHeader, Menu,
     MenuItem, ProgressBar, Toast, metrics, motion, toast,
 };
 
-use super::shelf::guess_size;
-use super::{disk_of, download_folder, more_line, name_of, rows, tile};
+use super::{more_line, tile};
+use crate::artwork;
 use crate::services::services;
-use crate::song_marks::names;
-use crate::{artwork, login};
+
+pub use self::downloads::{DownloadCarrier, choose_folder};
+pub use self::uploads::{UploadCarrier, uploads};
 
 const ROW: f32 = 54.;
 const HEAD: f32 = 40.;
@@ -203,28 +202,25 @@ impl Transfers {
             self.rows.push(Row { line, gone: None });
             self.rows.extend(after.into_iter().flatten());
         }
-        self.keep_time(cx);
         cx.notify();
     }
 
+    /// Looks again how far they are after a while. Called when it is drawn: a
+    /// page nobody sees does not have to know.
     fn keep_time(&mut self, cx: &mut Context<Self>) {
         let moves = |row: &Row| matches!(row.line.state, LineState::Running) && row.gone.is_none();
-        if !self.rows.iter().any(moves) {
-            self.ticking = None;
-        } else if self.ticking.is_none() {
-            self.ticking = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(TICK).await;
-                    let told = this.update(cx, |this, cx| {
-                        this.progress = this.carrier.progress(cx);
-                        cx.notify();
-                    });
-                    if told.is_err() {
-                        return;
-                    }
-                }
-            }));
+        if self.ticking.is_some() || !self.rows.iter().any(moves) {
+            return;
         }
+        self.ticking = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TICK).await;
+            let _ = this.update(cx, |this, cx| {
+                // The end of this very task.
+                this.ticking.take().into_iter().for_each(Task::detach);
+                this.progress = this.carrier.progress(cx);
+                cx.notify();
+            });
+        }));
     }
 
     fn lines(&self) -> impl Iterator<Item = &Line> {
@@ -273,8 +269,7 @@ impl Transfers {
 
     fn fold(&mut self, cx: &mut Context<Self>) {
         let folded = !Self::is_folded(cx);
-        let preferences = services(cx).engine.preferences();
-        preferences.update(|settings| settings.remembered.transfers_folded = folded);
+        crate::settings::change(cx, |settings| settings.remembered.transfers_folded = folded);
         self.folded = Some(Instant::now());
         cx.notify();
     }
@@ -782,6 +777,7 @@ impl Render for Transfers {
         if self.rows.is_empty() {
             return div();
         }
+        self.keep_time(cx);
         let narrow = ListHeader::is_narrow(window, cx);
         // The last ones are on their way out, and the frame goes with them.
         let last = self.rows.iter().all(|row| row.gone.is_some());
@@ -829,348 +825,5 @@ impl Render for Transfers {
         }
         let height = (6. + HEAD + 8. + ROW) * left;
         block.h(px(height)).py_0().overflow_hidden().opacity(left)
-    }
-}
-
-// ---- Downloads ----
-
-pub struct DownloadCarrier;
-
-/// Has the user choose another folder for the downloads.
-pub fn choose_folder(cx: &mut App) {
-    let chosen = download_folder::choose(cx);
-    cx.spawn(async move |cx| {
-        if let Err(why) = chosen.await {
-            cx.update(|cx| toast(cx, rows::failed_toast("不能下载到这里", why)));
-        }
-    })
-    .detach();
-}
-
-/// Why a download did not work, in words.
-pub fn download_trouble(failure: &Failure, item: &Item, folder: &Path) -> SharedString {
-    let notice = failure.notice.clone().map(SharedString::from);
-    match failure.kind {
-        FailureKind::Network => "网络断开了".into(),
-        FailureKind::Service => notice.unwrap_or_else(|| "服务器没有给出文件".into()),
-        FailureKind::SignedOut => "登录后才能下载".into(),
-        FailureKind::NotOffered => match item {
-            Item::Song(_) => "这首歌不提供下载".into(),
-            Item::Cloud(_) => "云盘里没有这个文件了".into(),
-            Item::Episode(_) => "这一期不提供下载".into(),
-        },
-        FailureKind::Limit => "这个月的下载次数用完了".into(),
-        FailureKind::Damaged => "收到的文件不完整".into(),
-        FailureKind::DiskFull => format!("{}空间不够", disk_of(folder)).into(),
-        FailureKind::NoPermission => "没有权限写入下载文件夹".into(),
-        FailureKind::NoFolder => "下载文件夹不见了".into(),
-        FailureKind::InUse => "文件正被别的程序占用".into(),
-        FailureKind::Disk => format!("{}写不进去", disk_of(folder)).into(),
-    }
-}
-
-fn is_about_folder(kind: FailureKind) -> bool {
-    matches!(
-        kind,
-        FailureKind::DiskFull | FailureKind::NoPermission | FailureKind::NoFolder
-    )
-}
-
-/// Why no download goes on, and what helps.
-fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
-    let waits = |job: &Arc<lapis_files::Job>| job.state.goes_on();
-    let has_failed = |kind: FailureKind| {
-        let failed = |job: &Arc<lapis_files::Job>| matches!(&job.state, JobState::Failed(it) if it.kind == kind);
-        state.jobs.iter().any(failed)
-    };
-    let stopped = state.stopped.as_ref().map(|failure| failure.kind);
-    if !state.jobs.iter().any(waits) && !stopped.is_some_and(has_failed) {
-        return None;
-    }
-    let choose = || Some(Fix::new("换个文件夹", choose_folder));
-    let folder = &state.folder;
-    let (icon, title, fix) = match stopped {
-        _ if services(cx).network.read(cx).is_offline() || state.held => (
-            IconName::WifiOff,
-            "网络断开了，连上以后自动继续".into(),
-            None,
-        ),
-        Some(FailureKind::Network) => (
-            IconName::WifiOff,
-            "网络断开了，连上以后自动继续".into(),
-            None,
-        ),
-        Some(FailureKind::SignedOut) => (
-            IconName::CircleUser,
-            "登录后继续下载".into(),
-            Some(Fix::new("登录", login::open)),
-        ),
-        Some(FailureKind::Limit) => (
-            IconName::TriangleAlert,
-            "这个月的下载次数用完了，下载先停下".into(),
-            Some(Fix::new("再试一次", |cx| {
-                services(cx).engine.downloads().retry_all();
-                services(cx).engine.downloads().resume_all();
-            })),
-        ),
-        Some(FailureKind::DiskFull) => (
-            IconName::TriangleAlert,
-            format!("{}快满了，下载先停下", disk_of(folder)).into(),
-            choose(),
-        ),
-        Some(FailureKind::NoPermission) => (
-            IconName::Lock,
-            "没有权限写入下载文件夹，下载先停下".into(),
-            choose(),
-        ),
-        Some(FailureKind::NoFolder) => (
-            IconName::FolderSearch,
-            "下载文件夹不见了，下载先停下".into(),
-            choose(),
-        ),
-        Some(_) => (IconName::TriangleAlert, "下载先停下了".into(), None),
-        None => return None,
-    };
-    Some(Stuck { icon, title, fix })
-}
-
-fn picture(song: &Song) -> (Artwork, u64) {
-    (song.album.artwork.clone(), artwork::seed(&song.album))
-}
-
-impl Carrier for DownloadCarrier {
-    fn words(&self, cx: &App) -> (&'static str, &'static str, IconName) {
-        let state = services(cx).engine.downloads().state();
-        let is_episode = |job: &Arc<lapis_files::Job>| matches!(*job.item, Item::Episode(_));
-        let has_songs = state.jobs.iter().any(|job| !is_episode(job));
-        let unit = if has_songs { "首" } else { "期" };
-        ("下载", unit, IconName::Download)
-    }
-
-    fn lines(&self, cx: &App) -> Vec<Line> {
-        let state = services(cx).engine.downloads().state();
-        let is_stuck = downloads_stuck(&state, cx).is_some();
-        let line = |job: &Arc<lapis_files::Job>| {
-            let (about, picture) = match &*job.item {
-                Item::Song(song) => (names(&song.artists), picture(song)),
-                Item::Cloud(file) => (names(&file.song.artists), picture(&file.song)),
-                Item::Episode(episode) => (
-                    episode.podcast.title.clone().into(),
-                    (crate::episodes::picture(episode).clone(), episode.id.0),
-                ),
-            };
-            let size = match &*job.item {
-                Item::Cloud(file) => file.size,
-                _ => guess_size(job.quality, job.item.duration()),
-            };
-            Line {
-                id: job.id.0,
-                title: job.item.title().clone().into(),
-                about,
-                picture: Some(picture),
-                size,
-                state: LineState::of(&job.state, |failure| LineState::Failed {
-                    why: download_trouble(failure, &job.item, &state.folder),
-                    can_retry: failure.kind.can_retry(),
-                    // The heading has the same button.
-                    fix: (is_about_folder(failure.kind) && !is_stuck)
-                        .then(|| Fix::new("换个文件夹", choose_folder)),
-                }),
-            }
-        };
-        state.jobs.iter().map(line).collect()
-    }
-
-    fn stuck(&self, cx: &App) -> Option<Stuck> {
-        downloads_stuck(&services(cx).engine.downloads().state(), cx)
-    }
-
-    fn progress(&self, cx: &App) -> HashMap<u64, Progress> {
-        let progress = services(cx).engine.downloads().progress();
-        progress.into_iter().map(|(id, it)| (id.0, it)).collect()
-    }
-
-    fn pause(&self, id: Option<u64>, cx: &mut App) {
-        let downloads = services(cx).engine.downloads();
-        match id {
-            Some(id) => downloads.pause(vec![JobId(id)]),
-            None => downloads.pause_all(),
-        }
-    }
-
-    fn resume(&self, id: Option<u64>, cx: &mut App) {
-        let downloads = services(cx).engine.downloads();
-        match id {
-            Some(id) => downloads.resume(vec![JobId(id)]),
-            None => downloads.resume_all(),
-        }
-    }
-
-    fn first(&self, id: u64, cx: &mut App) {
-        services(cx).engine.downloads().load_first(JobId(id));
-    }
-
-    fn retry_failed(&self, cx: &mut App) {
-        services(cx).engine.downloads().retry_all();
-    }
-
-    fn cancel(&self, ids: Vec<u64>, cx: &mut App) {
-        let ids = ids.into_iter().map(JobId).collect();
-        services(cx).engine.downloads().cancel(ids);
-    }
-
-    fn restore(&self, ids: Vec<u64>, cx: &mut App) {
-        let ids = ids.into_iter().map(JobId).collect();
-        services(cx).engine.downloads().restore_jobs(ids);
-    }
-}
-
-// ---- Uploads ----
-
-/// Shows the largest files of the drive.
-pub struct UploadCarrier {
-    pub make_room: Act,
-}
-
-pub fn uploads(cx: &App) -> Option<Arc<UploadsState>> {
-    services(cx).engine.uploads(|uploads| uploads.state())
-}
-
-fn upload_trouble(failure: &Failure<UploadFailureKind>, path: &Path) -> SharedString {
-    let notice = failure.notice.clone().map(SharedString::from);
-    match failure.kind {
-        UploadFailureKind::Network => "网络断开了".into(),
-        UploadFailureKind::Service => notice.unwrap_or_else(|| "服务器没有收下，等会儿再试".into()),
-        UploadFailureKind::SignedOut => "登录后才能上传".into(),
-        UploadFailureKind::Verification => {
-            notice.unwrap_or_else(|| "网易云要先确认是你本人，用官方客户端登录一次再试".into())
-        }
-        UploadFailureKind::NotSupported => {
-            let kind = path.extension().unwrap_or_default().to_string_lossy();
-            match kind.is_empty() {
-                true => "不支持这种文件".into(),
-                false => format!("不支持 {}", kind.to_uppercase()).into(),
-            }
-        }
-        UploadFailureKind::TooLarge => "文件太大，云盘不收".into(),
-        UploadFailureKind::DriveFull => "云盘空间不够".into(),
-        UploadFailureKind::Refused => notice.unwrap_or_else(|| "云盘不收这个文件".into()),
-        UploadFailureKind::NoFile => "文件不见了".into(),
-        UploadFailureKind::Disk => "这个文件读不出来".into(),
-    }
-}
-
-impl UploadCarrier {
-    fn with<T>(cx: &App, act: impl FnOnce(&lapis_files::Uploads) -> T) -> Option<T> {
-        services(cx).engine.uploads(act)
-    }
-}
-
-impl Carrier for UploadCarrier {
-    fn words(&self, _: &App) -> (&'static str, &'static str, IconName) {
-        ("上传", "个", IconName::Upload)
-    }
-
-    fn lines(&self, cx: &App) -> Vec<Line> {
-        let Some(state) = uploads(cx) else {
-            return Vec::new();
-        };
-        let line = |job: &Arc<lapis_files::UploadJob>| Line {
-            id: job.id.0,
-            title: name_of(&job.path).into(),
-            about: SharedString::default(),
-            picture: None,
-            size: job.size,
-            state: LineState::of(&job.state, |failure| LineState::Failed {
-                why: upload_trouble(failure, &job.path),
-                can_retry: failure.kind.can_retry(),
-                fix: (failure.kind == UploadFailureKind::DriveFull).then(|| Fix {
-                    label: "腾出空间",
-                    run: self.make_room.clone(),
-                }),
-            }),
-        };
-        state.jobs.iter().map(line).collect()
-    }
-
-    fn stuck(&self, cx: &App) -> Option<Stuck> {
-        let state = uploads(cx)?;
-        let waits = |job: &Arc<lapis_files::UploadJob>| job.state.goes_on();
-        if !state.jobs.iter().any(waits) {
-            return None;
-        }
-        let stopped = state.stopped.as_ref();
-        let (icon, title, fix) = match stopped.map(|failure| failure.kind) {
-            _ if services(cx).network.read(cx).is_offline() || state.held => (
-                IconName::WifiOff,
-                "网络断开了，连上以后自动继续".into(),
-                None,
-            ),
-            None => return None,
-            Some(UploadFailureKind::Network) => (
-                IconName::WifiOff,
-                "网络断开了，连上以后自动继续".into(),
-                None,
-            ),
-            Some(UploadFailureKind::DriveFull) => (
-                IconName::Cloud,
-                "云盘满了，上传先停下".into(),
-                Some(Fix {
-                    label: "从大到小看",
-                    run: self.make_room.clone(),
-                }),
-            ),
-            Some(UploadFailureKind::SignedOut) => (
-                IconName::CircleUser,
-                "登录后继续上传".into(),
-                Some(Fix::new("登录", login::open)),
-            ),
-            Some(UploadFailureKind::Verification) => (
-                IconName::Lock,
-                "网易云要先确认是你本人，上传先停下".into(),
-                Some(Fix::new("再试一次", |cx| {
-                    Self::with(cx, lapis_files::Uploads::resume_all);
-                })),
-            ),
-            Some(_) => (IconName::TriangleAlert, "上传先停下了".into(), None),
-        };
-        Some(Stuck { icon, title, fix })
-    }
-
-    fn progress(&self, cx: &App) -> HashMap<u64, Progress> {
-        let progress = Self::with(cx, |uploads| uploads.progress()).unwrap_or_default();
-        progress.into_iter().map(|(id, it)| (id.0, it)).collect()
-    }
-
-    fn pause(&self, id: Option<u64>, cx: &mut App) {
-        Self::with(cx, |uploads| match id {
-            Some(id) => uploads.pause(vec![UploadId(id)]),
-            None => uploads.pause_all(),
-        });
-    }
-
-    fn resume(&self, id: Option<u64>, cx: &mut App) {
-        Self::with(cx, |uploads| match id {
-            Some(id) => uploads.resume(vec![UploadId(id)]),
-            None => uploads.resume_all(),
-        });
-    }
-
-    fn first(&self, id: u64, cx: &mut App) {
-        Self::with(cx, |uploads| uploads.upload_first(UploadId(id)));
-    }
-
-    fn retry_failed(&self, cx: &mut App) {
-        Self::with(cx, |uploads| uploads.retry_all());
-    }
-
-    fn cancel(&self, ids: Vec<u64>, cx: &mut App) {
-        let ids = ids.into_iter().map(UploadId).collect();
-        Self::with(cx, |uploads| uploads.cancel(ids));
-    }
-
-    fn restore(&self, ids: Vec<u64>, cx: &mut App) {
-        let ids = ids.into_iter().map(UploadId).collect();
-        Self::with(cx, |uploads| uploads.restore_jobs(ids));
     }
 }

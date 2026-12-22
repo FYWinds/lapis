@@ -504,15 +504,7 @@ impl PlaylistPage {
             .introduction(playlist.description.clone())
             .fact(format!("{} 首", thousands(count)));
         if let Some(owner) = &summary.owner {
-            let (id, picture) = (owner.id, px(20.));
-            let picture = artwork::cover(&owner.avatar, id.0, picture, window, cx);
-            let picture = match picture {
-                lapis_ui::CoverArt::Picture(picture) => Some(picture.into()),
-                _ => None,
-            };
-            header = header.owner(owner.name.clone(), picture, move |_, _, cx| {
-                navigator::go(Route::Person(id), cx);
-            });
+            header = common::owner(header, owner, window, cx);
         }
         // It was made together with the account, which says nothing.
         if summary.kind != PlaylistKind::Liked {

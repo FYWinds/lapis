@@ -86,6 +86,12 @@ impl Content {
             }
         })
         .detach();
+        let settings = services(cx).settings.clone();
+        cx.observe(&settings, |this, settings, cx| {
+            this.songs.go(drawn(settings.read(cx)), cx);
+            cx.notify();
+        })
+        .detach();
         // What may be chosen depends on the membership.
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
@@ -205,7 +211,6 @@ impl Shows for Content {
             .hint("每首歌听起来差不多响，不用来回调音量")
             .words("音量平衡 标准化 忽大忽小");
 
-        self.songs.go(drawn(&settings), cx);
         let is_on = fades.seconds > 0;
         let songs = self.songs;
         let drawing = Item::block("fade-drawing", "", move |window, cx| {

@@ -280,8 +280,7 @@ impl Shows for Content {
         let now = settings.desktop_lyrics.clone();
         let lyrics = now.clone();
         let previewed = Item::block("desktop-preview", "", move |window, cx| {
-            let room = super::art::card_width(window) * 3. + 2. * 14. + 32.;
-            preview(&lyrics, room, window, cx)
+            preview(&lyrics, super::room(window), window, cx)
         })
         .flush()
         .silent();

@@ -23,6 +23,7 @@ use super::blend::Blend;
 use super::eq_plot;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, change, switch};
+use crate::services::services;
 
 const NAMES: [&str; BANDS] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
@@ -117,6 +118,17 @@ pub struct Content {
 
 impl Content {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let settings = services(cx).settings.clone();
+        cx.observe(&settings, |this, settings, cx| {
+            let gains = settings.read(cx).equalizer.gains.0;
+            if this.held.is_some() {
+                this.shown.jump(gains);
+            } else {
+                this.shown.go(gains, cx);
+            }
+            cx.notify();
+        })
+        .detach();
         Self {
             shown: Blend::new(parts::now(cx).equalizer.gains.0, TURNS),
             held: None,
@@ -589,11 +601,6 @@ impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let equalizer = parts::now(cx).equalizer.clone();
         let chosen = preset(&equalizer);
-        if self.held.is_some() {
-            self.shown.jump(equalizer.gains.0);
-        } else {
-            self.shown.go(equalizer.gains.0, cx);
-        }
 
         let highest = equalizer.gains.0.iter().copied().fold(0., f32::max);
         let is_on = equalizer.enabled;

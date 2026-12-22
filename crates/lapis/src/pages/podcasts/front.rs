@@ -26,6 +26,7 @@ use super::super::part::{Stand, failed};
 use super::parts;
 use crate::asked::{Answered, Asked};
 use crate::episodes::{self, Group};
+use crate::listened::Heard;
 use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::route::{CategoryNumber, Route};
@@ -70,7 +71,6 @@ pub struct FrontPage {
     another: Option<Subscription>,
     /// The subscriptions the news are of.
     subscribed: Option<Vec<u64>>,
-    version: Option<u64>,
     scroll: PageScroll,
 }
 
@@ -155,7 +155,8 @@ impl FrontPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&network, |_, _, cx| cx.notify()).detach();
-        cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
+        cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
+            .detach();
         cx.observe(&collection, |this, _, cx| this.collected(cx))
             .detach();
         if updates.is_some() {
@@ -181,31 +182,26 @@ impl FrontPage {
             hottest: None,
             another: None,
             subscribed: None,
-            version: None,
             scroll: PageScroll::new(),
         };
-        this.heard(cx);
+        this.heard(&Heard::Changed, cx);
         this.collected(cx);
         this
     }
 
     /// Something was heard, here or elsewhere.
-    fn heard(&mut self, cx: &mut Context<Self>) {
-        let listened = services(cx).listened.read(cx);
-        let version = Some(listened.version());
-        if version != self.version {
-            self.version = version;
-            let going = listened.unfinished(cx).unwrap_or_default();
-            self.going = (!going.is_empty()).then(|| Group::new(going, episodes::mixed("接着听")));
+    fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
+        let Heard::Further { episode, .. } = heard else {
+            let going = services(cx).listened.read(cx).unfinished(cx);
+            let going = going.filter(|going| !going.is_empty());
+            self.going = going.map(|going| Group::new(going, episodes::mixed("接着听")));
             return cx.notify();
-        }
-        // One second more of the one that plays.
+        };
         let shows = |group: &Option<Group>, most: usize| {
-            let group = group.as_ref();
-            group.is_some_and(|group| {
-                let shown = group.episodes.iter().take(most);
-                shown.into_iter().any(|it| listened.is_current(it.id))
-            })
+            let mut shown = group
+                .iter()
+                .flat_map(|group| group.episodes.iter().take(most));
+            shown.any(|it| it.id == *episode)
         };
         if shows(&self.going, 1 + MORE) || shows(&self.news, NEWS) {
             cx.notify();

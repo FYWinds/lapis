@@ -352,6 +352,10 @@ impl Group {
         }
     }
 
+    pub fn has(&self, id: EpisodeId) -> bool {
+        self.episodes.iter().any(|episode| episode.id == id)
+    }
+
     /// Plays them from this one on, or pauses it.
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);

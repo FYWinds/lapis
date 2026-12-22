@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Context, Task};
+use gpui::{App, Context, EventEmitter, Task};
 use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
@@ -49,10 +49,20 @@ pub struct Listened {
     looking: Option<Task<()>>,
     /// What the service says about episodes that have to be paid for.
     playable: HashMap<EpisodeId, Right>,
-    /// Goes up with everything that is not just a second more of the current
-    /// episode.
-    version: u64,
 }
+
+/// What pages are told.
+pub enum Heard {
+    /// More may be another way than how far the current episode has come.
+    Changed,
+    /// The current one has come a little further.
+    Further {
+        episode: EpisodeId,
+        podcast: Option<PodcastId>,
+    },
+}
+
+impl EventEmitter<Heard> for Listened {}
 
 fn is_begun(progress: &EpisodeProgress) -> bool {
     !progress.finished && progress.position >= EpisodeProgress::BEGUN
@@ -123,26 +133,27 @@ impl Listened {
             let current = current.as_ref();
             current.map(|it| (it.episode, it.podcast.is_some() && it.length.is_some()))
         };
-        if what(&before) != what(&self.current) {
-            self.version += 1;
+        let is_other = what(&before) != what(&self.current);
+        let before = before.filter(|before| !self.is_current(before.episode));
+        if let Some(before) = &before {
+            let progress = progress_of(before).filter(|it| it.finished || is_begun(it));
+            if let Some(progress) = progress {
+                self.known.insert(before.episode, Some(progress));
+            }
+            self.look_for_unfinished(cx);
         }
-        if self.current.is_some() {
-            cx.notify();
+        match &self.current {
+            _ if is_other => cx.emit(Heard::Changed),
+            Some(current) => cx.emit(Heard::Further {
+                episode: current.episode,
+                podcast: current.podcast,
+            }),
+            None => {}
         }
-        let Some(before) = before.filter(|before| !self.is_current(before.episode)) else {
-            return;
-        };
-        if let Some(progress) = progress_of(&before).filter(|it| it.finished || is_begun(it)) {
-            self.version += 1;
-            self.known.insert(before.episode, Some(progress));
-        }
-        self.look_for_unfinished(cx);
-        cx.notify();
     }
 
     fn know(&mut self, id: EpisodeId, progress: Option<EpisodeProgress>, cx: &App) {
         let start = progress.filter(is_begun).map(|it| it.resume_at());
-        self.version += 1;
         self.known.insert(id, progress);
         if self.current.as_ref().is_none_or(|it| it.episode != id) {
             let player = services(cx).engine.player();
@@ -180,7 +191,7 @@ impl Listened {
                         this.know(id, found.get(&id).copied(), cx);
                     }
                 }
-                cx.notify();
+                cx.emit(Heard::Changed);
             });
         })
         .detach();
@@ -212,8 +223,7 @@ impl Listened {
                 }
                 // Without an answer it goes on as if nothing was.
                 this.podcasts.insert(podcast);
-                this.version += 1;
-                cx.notify();
+                cx.emit(Heard::Changed);
             });
         })
         .detach();
@@ -234,17 +244,6 @@ impl Listened {
 
     pub fn is_current(&self, id: EpisodeId) -> bool {
         self.current.as_ref().is_some_and(|it| it.episode == id)
-    }
-
-    /// The one the current episode is of.
-    pub fn current_podcast(&self) -> Option<PodcastId> {
-        self.current.as_ref()?.podcast
-    }
-
-    /// Another one whenever there may be more to draw than how far the current
-    /// episode has come.
-    pub fn version(&self) -> u64 {
-        self.version
     }
 
     /// Of the current episode, at this moment.
@@ -322,7 +321,7 @@ impl Listened {
             self.know(episode.id, now, cx);
         }
         self.look_for_unfinished(cx);
-        cx.notify();
+        cx.emit(Heard::Changed);
         before
     }
 
@@ -343,7 +342,7 @@ impl Listened {
             self.know(id, was, cx);
         }
         self.look_for_unfinished(cx);
-        cx.notify();
+        cx.emit(Heard::Changed);
     }
 
     /// What was left in the middle, the latest first; `None` until that is
@@ -399,8 +398,7 @@ impl Listened {
                     episodes.extend(given.map(Arc::new));
                 }
                 this.unfinished = Some(episodes);
-                this.version += 1;
-                cx.notify();
+                cx.emit(Heard::Changed);
             });
         }));
     }
@@ -435,8 +433,7 @@ impl Listened {
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(can) => {
                     this.playable.insert(id, Right::Known(can));
-                    this.version += 1;
-                    cx.notify();
+                    cx.emit(Heard::Changed);
                 }
                 Err(error) => {
                     log::warn!("nobody knows whether it can be heard: {error}");
@@ -449,13 +446,10 @@ impl Listened {
 
     /// Somebody else is signed in.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        *self = Self {
-            version: self.version + 1,
-            ..Self::default()
-        };
+        *self = Self::default();
         self.look(cx);
         self.look_for_unfinished(cx);
-        cx.notify();
+        cx.emit(Heard::Changed);
     }
 }
 

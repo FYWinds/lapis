@@ -137,8 +137,7 @@ fn wanted(cx: &App) -> Vec<(Action, Shortcut)> {
     if !seams::takes_hotkeys() {
         return Vec::new();
     }
-    let settings = services(cx).engine.preferences().get();
-    let shortcuts = &settings.shortcuts;
+    let shortcuts = &services(cx).settings.read(cx).shortcuts;
     if !shortcuts.global_enabled {
         return Vec::new();
     }

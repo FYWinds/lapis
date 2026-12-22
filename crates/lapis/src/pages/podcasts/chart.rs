@@ -19,6 +19,7 @@ use super::super::common::{come, section, trouble};
 use super::parts;
 use crate::asked::Asked;
 use crate::episodes::{self, Group};
+use crate::listened::Heard;
 use crate::navigator::{Headline, Page};
 use crate::playback::Turned;
 use crate::services::services;
@@ -41,7 +42,6 @@ pub struct ChartPage {
     hottest: Group,
     shows_episodes: bool,
     turned: Option<Instant>,
-    version: u64,
     scroll: PageScroll,
 }
 
@@ -67,7 +67,8 @@ impl ChartPage {
         cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
             .detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
-        cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
+        cx.subscribe(&listened, |this, _, heard, cx| this.heard(heard, cx))
+            .detach();
         if crate::account::is_signed_in(cx) {
             collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
         }
@@ -78,20 +79,18 @@ impl ChartPage {
             hottest: Group::new([], episodes::mixed(TABS[1])),
             shows_episodes,
             turned: None,
-            version: 0,
             scroll: PageScroll::new(),
         }
     }
 
-    fn heard(&mut self, cx: &mut Context<Self>) {
-        let listened = services(cx).listened.read(cx);
-        let version = listened.version();
-        let mut shown = self.hottest.episodes.iter();
-        let is_new = version != self.version;
-        if self.shows_episodes && (is_new || shown.any(|it| listened.is_current(it.id))) {
+    fn heard(&mut self, heard: &Heard, cx: &mut Context<Self>) {
+        let is_shown = match heard {
+            Heard::Changed => true,
+            Heard::Further { episode, .. } => self.hottest.has(*episode),
+        };
+        if self.shows_episodes && is_shown {
             cx.notify();
         }
-        self.version = version;
     }
 
     fn turn_to(&mut self, shows_episodes: bool, cx: &mut Context<Self>) {

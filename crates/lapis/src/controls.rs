@@ -114,9 +114,8 @@ pub fn volume_slider<V: 'static>(
     };
     let moves = cx.observe(&slider, |_, slider, cx| {
         let percent = slider.read(cx).value().end().round() as u8;
-        let preferences = services(cx).engine.preferences();
-        if preferences.get().remembered.volume != percent {
-            preferences.update(|settings| {
+        if services(cx).settings.read(cx).remembered.volume != percent {
+            settings::change(cx, |settings| {
                 settings.remembered.volume = percent;
                 settings.remembered.muted = false;
             });
@@ -199,10 +198,7 @@ impl Controls {
             &fit.region,
             is_muted,
             |muted, _, cx| {
-                let preferences = services(cx).engine.preferences();
-                if preferences.get().remembered.muted != muted {
-                    preferences.update(|settings| settings.remembered.muted = muted);
-                }
+                settings::change(cx, |settings| settings.remembered.muted = muted);
             },
         )
         .size(fit.button)
@@ -515,16 +511,14 @@ pub fn queue_button(
 
 /// Where the sound comes out, and what is done to it on the way.
 fn sound_menu(cx: &App) -> Menu {
-    // It is built anew right after a choice, before anybody was told of that.
-    let settings = services(cx).engine.preferences().get();
+    let settings = services(cx).settings.read(cx).clone();
     let chosen = settings.sound.output.as_ref().map(|output| &output.id);
     let menu = Menu::new().label("输出设备").item(
         MenuItem::new("跟随系统默认")
             .chosen(chosen.is_none())
             .stays()
             .on_select(|_, cx| {
-                let preferences = services(cx).engine.preferences();
-                preferences.update(|settings| settings.sound.output = None);
+                crate::settings::change(cx, |settings| settings.sound.output = None);
             }),
     );
     let devices = &services(cx).playback.read(cx).snapshot().devices;
@@ -539,8 +533,7 @@ fn sound_menu(cx: &App) -> Menu {
                         id: id.clone(),
                         name: name.clone(),
                     };
-                    let preferences = services(cx).engine.preferences();
-                    preferences.update(|settings| settings.sound.output = Some(output));
+                    crate::settings::change(cx, |settings| settings.sound.output = Some(output));
                 }),
         )
     });
@@ -551,17 +544,15 @@ fn sound_menu(cx: &App) -> Menu {
             MenuItem::new("响度均衡")
                 .switch(normalize)
                 .on_select(move |_, cx| {
-                    let preferences = services(cx).engine.preferences();
-                    preferences.update(|settings| settings.sound.normalize = !normalize);
+                    crate::settings::change(cx, |settings| settings.sound.normalize = !normalize);
                 }),
         )
         .item(
             MenuItem::new("淡入淡出")
                 .switch(fades)
                 .on_select(move |_, cx| {
-                    let preferences = services(cx).engine.preferences();
                     let seconds = if fades { 0 } else { FADE };
-                    preferences.update(|settings| settings.crossfade.seconds = seconds);
+                    settings::change(cx, |settings| settings.crossfade.seconds = seconds);
                 }),
         )
         .item(

@@ -11,7 +11,7 @@ use super::{
     machine::{Pretend, pretend},
     setting,
 };
-use crate::{desktop::mini, services::services};
+use crate::desktop::mini;
 
 pub fn offer(cx: &mut App) {
     deeds(
@@ -152,8 +152,7 @@ pub fn offer(cx: &mut App) {
         &PLACES,
         |place, cx| {
             let place = place.map(|(x, y, length)| LyricsPlace { x, y, length });
-            let preferences = services(cx).engine.preferences();
-            preferences.update(|settings| {
+            crate::settings::change(cx, |settings| {
                 settings.remembered.horizontal_lyrics = place.clone();
                 settings.remembered.vertical_lyrics = place;
             });
