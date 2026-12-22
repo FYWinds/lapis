@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, IntoElement, SharedString, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement,
+    SharedString, Task, Window, div, prelude::*, px,
 };
 use lapis_files::{DownloadId, Failure, FailureKind, Item, MoveState, Space};
 use lapis_model::Playability;
@@ -20,6 +20,7 @@ use lapis_ui::{
 };
 
 use super::groups::{self, DOWNLOADS, LOCAL};
+use super::halves::Cross;
 use super::local::{Half, file_columns, found_elsewhere, pending};
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
@@ -67,6 +68,8 @@ pub struct Downloads {
     moving: Option<Task<()>>,
     is_shown: bool,
 }
+
+impl EventEmitter<Cross> for Downloads {}
 
 fn spec(tab: Tab) -> ListSpec {
     let source = groups::source(DOWNLOADS);
@@ -613,7 +616,7 @@ impl Downloads {
         let elsewhere = (self.tab == Tab::Songs).then(|| {
             let words = self.find.read(cx).value();
             let open = cx.listener(move |_, _: &ClickEvent, _, cx| {
-                super::halves::cross(Route::Local, words.clone(), cx);
+                cx.emit(Cross(words.clone()));
             });
             found_elsewhere(LOCAL, self.elsewhere, open, cx)
         });

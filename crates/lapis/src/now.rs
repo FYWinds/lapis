@@ -17,7 +17,7 @@ use lapis_ui::{
 };
 
 use crate::pages::files;
-use crate::playback::{MODES, QUALITIES, no_heartbeat};
+use crate::playback::{QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::search::Term;
 use crate::services::services;
@@ -421,7 +421,7 @@ pub fn mode_menu(cx: &App) -> Menu {
             .item(item("单曲循环", IconName::RepeatOne, true));
     }
     let chosen = services(cx).playback.read(cx).mode();
-    MODES.into_iter().fold(Menu::new(), |menu, mode| {
+    PlayMode::ALL.into_iter().fold(Menu::new(), |menu, mode| {
         let why = match mode {
             PlayMode::Heartbeat => no_heartbeat(cx),
             _ => None,

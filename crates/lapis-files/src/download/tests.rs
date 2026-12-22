@@ -863,6 +863,29 @@ fn being_stopped_in_the_last_moment_makes_no_second_file() {
 }
 
 #[test]
+fn a_file_that_could_not_be_written_down_is_not_lost() {
+    let mut home = Home::new();
+    home.sell(1);
+    let run = |home: &Home, sql: &'static str| {
+        let database = home.downloads().worker.ask(|hub| hub.database().clone());
+        let database = block_on(database).unwrap();
+        block_on(database.run(move |file| file.execute_batch(sql))).unwrap();
+    };
+    run(
+        &home,
+        "CREATE TRIGGER refuse BEFORE INSERT ON download_files
+         BEGIN SELECT RAISE(ABORT, 'as the test wants it'); END",
+    );
+    home.add([1]);
+    home.done(1);
+    run(&home, "DROP TRIGGER refuse");
+    home.open();
+    let state = home.downloads().state();
+    assert_eq!((state.jobs.len(), state.files().len()), (0, 1));
+    assert_eq!(home.files().len(), 1);
+}
+
+#[test]
 fn episodes_and_cloud_files_are_downloaded_too() {
     let home = Home::new();
     let host = UserRef {

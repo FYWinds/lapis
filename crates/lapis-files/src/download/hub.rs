@@ -533,17 +533,29 @@ impl Hub {
 
     /// A download is done.
     fn keep(self: &Rc<Self>, id: JobId, row: &Row, file: Downloaded) {
-        self.lists().entries.retain(|entry| entry.id != id);
-        self.forget(JOBS, vec![id.0]);
-        if let Some(old) = row.replaces {
-            self.lists().files.edit().retain(|file| file.id != old);
-            self.forget(FILES, vec![old.0]);
+        let old = row.replaces;
+        let (new, written) = (file.id, record(&file));
+        {
+            let mut lists = self.lists();
+            lists.entries.retain(|entry| entry.id != id);
+            let files = lists.files.edit();
+            files.retain(|file| Some(file.id) != old);
+            files.push(Arc::new(file));
         }
-        let file = Arc::new(file);
-        self.save_files(std::slice::from_ref(&file));
-        let id = file.id;
-        self.lists().files.edit().push(file);
-        self.take_along(id);
+        // All or nothing: without the file, the last step of the job is what
+        // tells about it after a restart.
+        self.write(move |file| {
+            let change = file.transaction()?;
+            if let Some(written) = written {
+                records::put(&change, FILES, new.0, &written)?;
+            }
+            if let Some(old) = old {
+                records::delete(&change, FILES, old.0)?;
+            }
+            records::delete(&change, JOBS, id.0)?;
+            change.commit()
+        });
+        self.take_along(new);
     }
 
     /// Ends the transfer of a download; what has come stays. False if it is

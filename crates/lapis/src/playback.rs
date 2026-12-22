@@ -24,14 +24,6 @@ use crate::{
     words,
 };
 
-/// In the order the button goes through them.
-pub const MODES: [PlayMode; 5] = [
-    PlayMode::Sequence,
-    PlayMode::LoopAll,
-    PlayMode::LoopOne,
-    PlayMode::Shuffle,
-    PlayMode::Heartbeat,
-];
 /// The ones that need less of a membership first.
 pub const QUALITIES: [Quality; 10] = [
     Quality::Standard,
@@ -466,10 +458,11 @@ impl Playback {
     /// The one after the current mode, without one that cannot be used now.
     pub fn next_mode(&self, cx: &gpui::App) -> PlayMode {
         let mode = self.mode();
-        let at = MODES.iter().position(|&other| other == mode).unwrap_or(0);
-        let next = MODES[(at + 1) % MODES.len()];
+        let modes = PlayMode::ALL;
+        let at = modes.iter().position(|&other| other == mode).unwrap_or(0);
+        let next = modes[(at + 1) % modes.len()];
         if next == PlayMode::Heartbeat && no_heartbeat(cx).is_some() {
-            MODES[0]
+            modes[0]
         } else {
             next
         }
@@ -577,25 +570,13 @@ impl Playback {
         source: Source,
         cx: &mut Context<Self>,
     ) {
-        let services = services(cx);
-        let origin = source.origin;
-        if let Err(why) = services.engine.player().play(list, start, source) {
+        if let Err(why) = services(cx).engine.player().play(list, start, source) {
             let words = match (why, start) {
                 // What is wrong with the first says little about the rest.
                 (Refused::Blocked(_), None) => "这里没有能播放的歌",
                 _ => words::refused(why),
             };
-            return toast(cx, Toast::new(words));
-        }
-        if let Origin::Playlist(id) = origin {
-            let counted = services.backend().count_playlist_play(id);
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = counted.await {
-                        log::debug!("a play was not counted: {error}");
-                    }
-                })
-                .detach();
+            toast(cx, Toast::new(words));
         }
     }
 

@@ -28,7 +28,7 @@ use self::{
     report::{Hearing, Window},
     roam::Disliked,
 };
-use super::{Fade, Heard, Left, Position, Setback, Settings, Shared, Snapshot, Timer};
+use super::{Fade, Heard, Paused, Position, Setback, Settings, Shared, Snapshot, Timer};
 use crate::{
     Listener, LocalFiles,
     cache::length,
@@ -211,8 +211,7 @@ impl Core {
         fetcher: Fetcher,
         engine: Engine,
         listener: Option<Listener>,
-        mut queue: Queue,
-        from: Duration,
+        Paused { mut queue, at }: Paused,
         mut settings: Settings,
         (reports, unreported): (Sender<PlayReport>, Receiver<PlayReport>),
     ) -> Self {
@@ -221,7 +220,7 @@ impl Core {
         engine.set_equalizer(settings.equalizer);
         engine.set_normalization(settings.normalize.then_some(LOUDNESS));
         engine.select_device(settings.device.clone());
-        queue.expire_roam(clock.wall());
+        Arc::make_mut(&mut queue).expire_roam(clock.wall());
         Self {
             me,
             executor,
@@ -231,7 +230,7 @@ impl Core {
             engine,
             engine_state: State::Stopped,
             output: None,
-            queue: Arc::new(queue),
+            queue,
             settings,
             listener,
             details: HashMap::new(),
@@ -240,7 +239,7 @@ impl Core {
             next: None,
             switch: None,
             held: None,
-            from,
+            from: at,
             paused: true,
             failed: None,
             skip: None,
@@ -429,15 +428,14 @@ impl Core {
         self.plan();
     }
 
-    pub fn add(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source, next: bool) {
+    pub fn add(&mut self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
         let (details, files) = (&self.details, &self.fetcher.files);
         let tracks = tracks.into_iter();
         let tracks = tracks.map(|track| judged(details, files, track));
         let queue = Arc::make_mut(&mut self.queue);
-        let step = match (next, self.settings.adding) {
-            (true, Adding::Next) => queue.play_next(tracks, source),
-            (true, Adding::Line) => queue.line_up(tracks, source),
-            (false, _) => queue.play_last(tracks, source),
+        let step = match self.settings.adding {
+            Adding::Next => queue.play_next(tracks, source),
+            Adding::Line => queue.line_up(tracks, source),
         };
         self.obey(step, true);
         self.plan();
@@ -480,25 +478,21 @@ impl Core {
         self.plan();
     }
 
-    pub fn switch_account(
-        &mut self,
-        listener: Option<Listener>,
-        mut queue: Queue,
-        from: Duration,
-    ) -> Left {
+    pub fn switch_account(&mut self, listener: Option<Listener>, new: Paused) -> Paused {
         self.drop_reports();
         self.hearing = None;
-        let left = Left {
+        let left = Paused {
             queue: self.queue.clone(),
             at: self.at(),
         };
         self.close();
-        queue.expire_roam(self.clock.wall());
-        self.queue = Arc::new(queue);
+        self.queue = new.queue;
+        let now = self.clock.wall();
+        self.queue().expire_roam(now);
         self.listener = listener;
         self.details.clear();
         self.fetcher.recent.clear();
-        self.from = from;
+        self.from = new.at;
         self.paused = true;
         self.failed = None;
         self.timer = None;
