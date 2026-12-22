@@ -29,6 +29,7 @@ use crate::services::services;
 use crate::shell::navigator::{self, HEADLINE_COVER, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, Moves, SongList};
+use crate::text::{common, files_local};
 
 static META: ComponentMeta = component_meta!("LocalPartPage");
 
@@ -129,17 +130,17 @@ impl PartPage {
 
     fn title(&self) -> SharedString {
         let title = self.opened.as_ref().map(|opened| opened.title.clone());
-        title.unwrap_or_else(|| "找不到了".into())
+        title.unwrap_or_else(|| files_local::lost_title().into())
     }
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
-        let kind = match self.part {
-            LocalPart::Album(_) => "专辑",
-            LocalPart::Artist(_) => "歌手",
-            LocalPart::Folder(_) => "文件夹",
+        let above = match self.part {
+            LocalPart::Album(_) => files_local::one_album(),
+            LocalPart::Artist(_) => files_local::one_artist(),
+            LocalPart::Folder(_) => files_local::one_folder(),
         };
-        let header = PageHeader::new("header", &self.scroll, self.title())
-            .small(format!("本地音乐里的{kind}"), |_, _, cx| back(cx));
+        let header =
+            PageHeader::new("header", &self.scroll, self.title()).small(above, |_, _, cx| back(cx));
         let Some(opened) = &self.opened else {
             return header.bare();
         };
@@ -158,12 +159,11 @@ impl PartPage {
         let count = songs.len();
         let whole = self.whole.as_ref().and_then(|it| it.read(cx).value());
         header = match whole.map(|album| album.songs.len()) {
-            Some(whole) if whole > count => header.fact(format!(
-                "有其中 {} 首，专辑共 {} 首",
+            Some(whole) if whole > count => header.fact(files_local::part_of_album(
                 thousands(count),
-                thousands(whole)
+                thousands(whole),
             )),
-            _ => header.fact(format!("{} 首", thousands(count))),
+            _ => header.fact(common::songs(thousands(count))),
         };
         let bytes: u64 = songs.iter().map(|song| song.size).sum();
         let list = self.list.as_ref();
@@ -177,8 +177,8 @@ impl PartPage {
             .action(shuffle_button(list, cx).disabled(is_silent));
         if let Some(route) = opened.page.and_then(page_of) {
             let label = match self.part {
-                LocalPart::Artist(_) => "歌手页",
-                _ => "完整专辑",
+                LocalPart::Artist(_) => files_local::artist_page(),
+                _ => files_local::whole_album(),
             };
             header = header.action(
                 Button::new("whole", label).on_click(move |_, _, cx| navigator::go(route, cx)),
@@ -186,7 +186,7 @@ impl PartPage {
         }
         if let Some(path) = opened.path.clone() {
             header = header.action(
-                Button::new("explore", "在资源管理器里打开")
+                Button::new("explore", common::show_in_folder())
                     .icon(IconName::FolderOpen)
                     .on_click(move |_, _, cx| open_folder(path.to_path_buf(), cx)),
             );
@@ -254,9 +254,10 @@ impl Render for PartPage {
                 frame
             }
             _ => frame.child(
-                Message::new(IconName::Inbox, "它已经不在本地音乐里")
+                Message::new(IconName::Inbox, files_local::gone())
                     .action(
-                        Button::new("back-to-local", "回到本地音乐").on_click(|_, _, cx| back(cx)),
+                        Button::new("back-to-local", files_local::gone_back())
+                            .on_click(|_, _, cx| back(cx)),
                     )
                     .below(px(150.)),
             ),

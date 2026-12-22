@@ -12,6 +12,7 @@ use super::{dialogs, shown};
 use crate::app::outside::{self, Wanted};
 use crate::services::services;
 use crate::settings;
+use crate::text::{common, files_downloads};
 
 /// A folder the user has chosen, while they are asked about the files.
 #[derive(Clone)]
@@ -24,14 +25,14 @@ pub struct Choice {
 
 /// Has the user choose, and says why it cannot be that one.
 pub fn choose(cx: &App) -> Task<Result<(), SharedString>> {
-    let chosen = outside::choose(Wanted::Folder, "用这个文件夹", cx);
+    let chosen = outside::choose(Wanted::Folder, files_downloads::choose_folder_use(), cx);
     cx.spawn(async move |cx| {
         let Some(folder) = chosen.await.pop() else {
             return Ok(());
         };
-        let refused = |why: &str| Err(format!("{}：{why}", shown(&folder)).into());
+        let refused = |why: &str| Err(files_downloads::refused_folder(shown(&folder), why).into());
         if folder.parent().is_none() {
-            return refused("不能直接放在盘的最外层，在里面选一个文件夹");
+            return refused(files_downloads::root_of_disk());
         }
         if let Err(failure) = check_folder(folder.clone()).await {
             log::warn!("a folder is no good for downloads: {}", failure.detail);
@@ -64,12 +65,12 @@ pub fn go(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
     let before = services(cx).engine.download_folder();
     let place = shown(&folder);
     let said = match files.len() {
-        0 => format!("以后下载到 {place}"),
-        count => format!("正在把 {} 首搬到 {place}", thousands(count)),
+        0 => files_downloads::from_now_on(place),
+        count => files_downloads::moving_to(thousands(count), place),
     };
     switch(folder, files.clone(), cx);
     let said = Toast::new(said).icon(IconName::Folder);
-    let said = said.action("撤销", move |_, cx| {
+    let said = said.action(common::undo(), move |_, cx| {
         switch(before.clone(), files.clone(), cx);
     });
     toast(cx, said);
@@ -123,7 +124,7 @@ pub fn follow_moves(cx: &App) {
                 }
                 downloads.cancel_move();
                 if moving.moved > 0 {
-                    let said = Toast::new(format!("搬好了 {} 首", thousands(moving.moved)));
+                    let said = Toast::new(files_downloads::moved(thousands(moving.moved)));
                     toast(cx, said.icon(IconName::CircleCheck));
                 }
             });
@@ -135,12 +136,12 @@ pub fn follow_moves(cx: &App) {
 /// What is wrong with the folder, or with a file on its way there.
 pub fn trouble(failure: &Failure) -> &'static str {
     match failure.kind {
-        FailureKind::NoFolder => "找不到这个文件夹，它所在的盘可能没有连接",
-        FailureKind::NoPermission => "这里不让写入",
-        FailureKind::DiskFull => "盘上的空间不够",
-        FailureKind::InUse => "正被别的程序打开着，关掉它再试",
-        FailureKind::Damaged => "搬过去的和原来的对不上",
-        _ => "这个盘读写时出了问题",
+        FailureKind::NoFolder => files_downloads::folder_not_found(),
+        FailureKind::NoPermission => files_downloads::no_permission(),
+        FailureKind::DiskFull => files_downloads::disk_full(),
+        FailureKind::InUse => files_downloads::in_use(),
+        FailureKind::Damaged => files_downloads::damaged(),
+        _ => files_downloads::disk_trouble(),
     }
 }
 

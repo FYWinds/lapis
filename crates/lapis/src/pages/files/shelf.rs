@@ -17,6 +17,7 @@ use crate::data::days;
 use crate::playing::now::quality_name;
 use crate::services::services;
 use crate::song_list::{Entry, File, Moves};
+use crate::text::{files, files_local, files_matching};
 use crate::words;
 
 /// A song that is still the same need not be made again.
@@ -93,7 +94,7 @@ pub fn format_name(format: Format) -> &'static str {
         Format::Wma => "WMA",
         Format::Amr => "AMR",
         Format::Midi => "MIDI",
-        Format::Other => "其他",
+        Format::Other => files::other_format(),
     }
 }
 
@@ -331,7 +332,7 @@ impl Shelf {
     pub fn stop_scan(&mut self, cx: &mut Context<Self>) {
         self.asked = None;
         services(cx).engine.local().stop_scan();
-        toast(cx, Toast::new("扫描停下了，已经找到的歌留着"));
+        toast(cx, Toast::new(files_local::scan_stopped()));
     }
 
     fn heard_of_scan(&mut self, cx: &mut Context<Self>) {
@@ -351,9 +352,9 @@ impl Shelf {
         let new = songs.len() - songs.partition_point(|song| song.id <= asked.last);
         let new = new.max(songs.len().saturating_sub(asked.count));
         let said = match (asked.first, new) {
-            (_, 0) => "扫描完了，没有新的歌".to_owned(),
-            (true, new) => format!("扫描完了，找到 {} 首", thousands(new)),
-            (false, new) => format!("扫描完了，多了 {} 首", thousands(new)),
+            (_, 0) => files_local::scan_nothing_new().to_owned(),
+            (true, new) => files_local::scan_found(thousands(new)),
+            (false, new) => files_local::scan_added(thousands(new)),
         };
         self.asked = None;
         toast(cx, Toast::new(said).icon(IconName::Check));
@@ -369,10 +370,10 @@ impl Shelf {
         let around = (self.local.folders.iter()).find(|folder| new.starts_with(key(&folder.path)));
         if let Some(folder) = around {
             let said = if key(&folder.path) == new {
-                format!("「{name}」已经加过了")
+                files_local::already_added(name)
             } else {
                 let outer = super::name_of(&folder.path);
-                format!("「{name}」在「{outer}」里，已经加过了")
+                files_local::inside_added(name, outer)
             };
             return toast(cx, Toast::new(said).icon(IconName::Folder));
         }
@@ -386,13 +387,15 @@ impl Shelf {
             let _ = this.update(cx, |this, cx| {
                 this.asked = before;
                 let said = match error.kind {
-                    ErrorKind::Refused => Toast::new("这是下载文件夹，它的歌在「下载」里")
+                    ErrorKind::Refused => Toast::new(files_local::is_downloads())
                         .icon(IconName::Download)
-                        .action("去看看", |_, cx| super::go_to_downloads(cx)),
+                        .action(files_local::is_downloads_see(), |_, cx| {
+                            super::go_to_downloads(cx);
+                        }),
                     ErrorKind::Duplicate => {
-                        Toast::new(format!("「{name}」已经加过了")).icon(IconName::Folder)
+                        Toast::new(files_local::already_added(name)).icon(IconName::Folder)
                     }
-                    _ => words::failed("没能添加这个文件夹", &error),
+                    _ => words::failed(files_local::not_added(), &error),
                 };
                 toast(cx, said);
             });
@@ -427,13 +430,10 @@ impl Shelf {
                     naming.asking.detach();
                 }
                 let said = match answer {
-                    Ok(known) if known == count => Toast::new(format!("匹配上 {known} 个")),
-                    Ok(known) => Toast::new(format!(
-                        "匹配上 {known} 个，还有 {} 个要你来选",
-                        count - known
-                    )),
+                    Ok(known) if known == count => Toast::new(files_matching::all_matched(known)),
+                    Ok(known) => Toast::new(files_matching::some_matched(known, count - known)),
                     Err(error) => {
-                        return toast(cx, words::failed("没能匹配", &error));
+                        return toast(cx, words::failed(files_matching::not_matched(), &error));
                     }
                 };
                 toast(cx, said.icon(IconName::Check));

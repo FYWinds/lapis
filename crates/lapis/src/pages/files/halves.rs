@@ -16,13 +16,13 @@ use lapis_ui::{
 
 use super::downloads::Downloads;
 use super::drop::{DropZone, Offer};
-use super::groups::{DOWNLOADS, LOCAL};
 use super::local::Local;
 use super::shelf::shelf;
 use crate::pages::listing::headline;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::Route;
 use crate::song_list::{Entry, count_found};
+use crate::text::{common, files, files_downloads, files_local};
 
 static META: ComponentMeta = component_meta!("FilesPage");
 
@@ -128,11 +128,7 @@ impl Render for Elsewhere {
             .hover(move |style| style.bg(pressed).text_color(text))
             .on_click(cx.listener(|this, _, _, cx| cx.emit(Cross(this.words.clone()))))
             .child(icon(IconName::Search))
-            .child(format!(
-                "「{}」里也有 {} 首",
-                self.name,
-                thousands(self.count)
-            ))
+            .child(files::found_elsewhere(self.name, thousands(self.count)))
             .child(icon(IconName::ChevronRight));
         div()
             .px(px(metrics::GUTTER))
@@ -198,19 +194,19 @@ fn cross(
 fn offer(dragged: &super::drop::Dragged) -> Offer {
     if dragged.iter().any(|(_, is_folder)| *is_folder) {
         let title = match dragged.len() {
-            1 => "松手，添加这个文件夹",
-            _ => "松手，添加这些文件夹",
+            1 => files_local::drop_folder(),
+            _ => files_local::drop_folders(),
         };
         Offer {
             icon: IconName::FolderPlus,
             title: title.into(),
-            text: "文件留在原来的地方".into(),
+            text: files_local::drop_text().into(),
         }
     } else {
         Offer {
             icon: IconName::Folder,
-            title: "只能放文件夹".into(),
-            text: "把放歌的文件夹拖进来，里面的歌会出现在这里".into(),
+            title: files_local::only_folders().into(),
+            text: files_local::only_folders_text().into(),
         }
     }
 }
@@ -220,7 +216,10 @@ fn dropped(dragged: super::drop::Dragged, cx: &mut App) {
         .filter_map(|(path, is_folder)| is_folder.then_some(path))
         .collect();
     if folders.is_empty() {
-        return toast(cx, Toast::new("只能放文件夹").icon(IconName::Folder));
+        return toast(
+            cx,
+            Toast::new(files_local::only_folders()).icon(IconName::Folder),
+        );
     }
     shelf(cx).update(cx, |shelf, cx| {
         for folder in folders {
@@ -237,9 +236,13 @@ impl Page for HalvesPage {
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
         let this = this.read(cx);
         let (title, sign, list) = match this.half {
-            Half::Local => (LOCAL, IconName::HardDrive, &this.local.read(cx).list),
+            Half::Local => (
+                common::local_music(),
+                IconName::HardDrive,
+                &this.local.read(cx).list,
+            ),
             Half::Downloads => (
-                DOWNLOADS,
+                files_downloads::title(),
                 IconName::Download,
                 this.downloads.read(cx).list(),
             ),

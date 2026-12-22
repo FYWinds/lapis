@@ -18,6 +18,7 @@ use lapis_ui::{
 use super::{name_of, shelf};
 use crate::data::artwork;
 use crate::services::services;
+use crate::text::{common, files_matching};
 use crate::things::song_marks::names;
 use crate::words;
 
@@ -47,8 +48,8 @@ pub fn difference(one: Duration, other: Duration) -> Option<String> {
     }
     let seconds = gap.as_secs();
     Some(match seconds {
-        0..60 => format!("差 {seconds} 秒"),
-        _ => format!("差 {} 分钟", (seconds + 30) / 60),
+        0..60 => files_matching::seconds_off(seconds),
+        _ => files_matching::minutes_off((seconds + 30) / 60),
     })
 }
 
@@ -61,7 +62,7 @@ impl Matching {
             format!("{} {artist}", file.tags.title)
         };
         let field = cx.new(|cx| {
-            let mut field = InputState::new(window, cx).placeholder("歌名、歌手");
+            let mut field = InputState::new(window, cx).placeholder(files_matching::field());
             field.set_value(words, window, cx);
             field
         });
@@ -139,15 +140,15 @@ impl Matching {
             .map(|it| it.online.clone());
         let said = match &online {
             Online::Song(song) => {
-                Toast::new(format!("匹配到《{}》", song.title)).icon(IconName::Check)
+                Toast::new(files_matching::matched(&song.title)).icon(IconName::Check)
             }
-            _ => Toast::new("记住了，以后不再自动匹配它").icon(IconName::X),
+            _ => Toast::new(files_matching::remembered()).icon(IconName::X),
         };
         if before.as_ref() == Some(&online) {
             return;
         }
         services(cx).engine.local().set_online(vec![(id, online)]);
-        let said = said.action("撤销", move |_, cx| {
+        let said = said.action(common::undo(), move |_, cx| {
             let before = before.clone().unwrap_or_default();
             services(cx).engine.local().set_online(vec![(id, before)]);
         });
@@ -180,7 +181,7 @@ impl Matching {
                         .size(px(12.))
                         .color(theme.success),
                 )
-                .child("时长一样"),
+                .child(files_matching::same_length()),
         });
         let dot = div()
             .flex_none()
@@ -230,7 +231,7 @@ impl Matching {
                     .gap(px(8.))
                     .text_size(theme.text_small)
                     .text_color(quiet)
-                    .children(is_current.then_some("现在的"))
+                    .children(is_current.then(files_matching::current))
                     .children(gap),
             )
             .child(dot)
@@ -264,13 +265,14 @@ impl Matching {
                     this.look_for(words, Duration::ZERO, cx);
                 });
                 list.child(
-                    Message::new(IconName::CircleAlert, "没能搜到")
+                    Message::new(IconName::CircleAlert, files_matching::not_searched())
                         .text(words::trouble(error))
-                        .action(Button::new("again", "重试").on_click(retry)),
+                        .action(Button::new("again", common::retry()).on_click(retry)),
                 )
             }
             Phase::Ready if songs.is_empty() => {
-                list.child(Message::new(IconName::Search, "没有找到").text("换个词试试"))
+                let message = Message::new(IconName::Search, common::nothing_found());
+                list.child(message.text(common::try_other_words()))
             }
             Phase::Ready => {
                 let rows: Vec<_> = (songs.iter().enumerate())
@@ -331,20 +333,20 @@ impl Render for Matching {
             .child(SearchField::new("song", &self.field))
             .child(found);
         Dialog::new("match-file", self.is_open)
-            .title("这个文件是哪首歌")
+            .title(files_matching::title())
             .width(px(520.))
             .child(body)
             .begin_with(&self.field, cx)
             .button(
-                Button::new("none", "都不是")
+                Button::new("none", files_matching::none())
                     .on_click(cx.listener(|this, _, _, cx| this.decide(Online::Nothing, cx))),
             )
             .button(
-                Button::new("cancel", "取消")
+                Button::new("cancel", common::cancel())
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .button(
-                Button::new("take", "就是这首")
+                Button::new("take", files_matching::take())
                     .variant(ButtonVariant::Primary)
                     .disabled(self.chosen().is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.take_chosen(cx))),

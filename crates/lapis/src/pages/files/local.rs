@@ -19,7 +19,7 @@ use lapis_ui::{
 };
 
 use super::folders::{self, Covers};
-use super::groups::{self, GroupKind, LOCAL};
+use super::groups::{self, GroupKind};
 use super::halves::{Elsewhere, View};
 use super::list::{self, LIBRARY};
 use super::name_of;
@@ -32,6 +32,7 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{SongList, sort_by_name};
+use crate::text::{common, files_downloads, files_local};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -51,11 +52,17 @@ enum GroupOrder {
     Songs,
 }
 
-const ORDERS: [(GroupOrder, &str); 3] = [
-    (GroupOrder::Added, "最近加入"),
-    (GroupOrder::Name, "名字"),
-    (GroupOrder::Songs, "歌最多"),
-];
+const ORDERS: [GroupOrder; 3] = [GroupOrder::Added, GroupOrder::Name, GroupOrder::Songs];
+
+impl GroupOrder {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Added => files_local::latest_first(),
+            Self::Name => common::name(),
+            Self::Songs => files_local::most_songs(),
+        }
+    }
+}
 
 /// Groups in the order that is asked for, kept until something is different.
 struct Sorted {
@@ -109,7 +116,7 @@ impl Local {
             .detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&network, |_, _, cx| cx.notify()).detach();
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在本地音乐里找"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(files_local::find()));
         cx.observe(&find, |this, find, cx| {
             let words = find.read(cx).value();
             this.list
@@ -127,7 +134,7 @@ impl Local {
             tab: Tab::Songs,
             turned: None,
             find,
-            elsewhere: cx.new(|_| Elsewhere::new(groups::DOWNLOADS)),
+            elsewhere: cx.new(|_| Elsewhere::new(files_downloads::title())),
             order: GroupOrder::Added,
             sorted: None,
             covers: folders::covers(&state),
@@ -195,8 +202,8 @@ impl Local {
             .gap(px(8.))
             .text_color(theme.text_secondary)
             .child(Spinner::new(px(14.), theme.accent))
-            .child(format!("正在扫描「{folder}」"))
-            .child(format!("已有 {} 首", thousands(count)))
+            .child(files_local::scanning(folder))
+            .child(files_local::scanning_found(thousands(count)))
             .child(
                 div()
                     .id("stop-scan")
@@ -204,7 +211,7 @@ impl Local {
                     .text_color(text)
                     .hover(|style| style.underline())
                     .on_click(|_, _, cx| shelf(cx).update(cx, |shelf, cx| shelf.stop_scan(cx)))
-                    .child("停下"),
+                    .child(files_local::scanning_stop()),
             )
     }
 
@@ -213,9 +220,12 @@ impl Local {
         let state = shelf.local().clone();
         let is_ready = shelf.is_ready();
         let pending = shelf.pending();
-        let count = (pending > 0).then(|| (thousands(pending).into(), "还没下载完".into()));
-        let header = ListHeader::new("header", &self.scroll, LOCAL).other(
-            groups::DOWNLOADS,
+        let count = (pending > 0).then(|| {
+            let pending = thousands(pending).into();
+            (pending, files_local::pending().into())
+        });
+        let header = ListHeader::new("header", &self.scroll, common::local_music()).other(
+            files_downloads::title(),
             false,
             count,
             |_, _, cx| navigator::go(Route::Downloads, cx),
@@ -230,7 +240,7 @@ impl Local {
             let name = folder.map_or_else(String::new, |folder| name_of(&folder.path));
             header = header.line(self.scanning(name.into(), songs.len(), cx));
         } else if is_ready {
-            header = header.fact(format!("{} 首", thousands(songs.len())));
+            header = header.fact(common::songs(thousands(songs.len())));
             let here = state.folders.iter().filter(|folder| folder.here);
             let (time, bytes) = here.fold((std::time::Duration::ZERO, 0), |(time, bytes), it| {
                 (time + it.duration, bytes + it.size)
@@ -240,7 +250,7 @@ impl Local {
             }
             let scanned = state.folders.iter().filter_map(|folder| folder.scanned_at);
             if let Some(at) = scanned.max() {
-                header = header.fact(format!("{}扫描过", Calendar::now().ago(at)));
+                header = header.fact(files_local::scanned(Calendar::now().ago(at)));
             }
         } else {
             header = header.line(lapis_ui::Skeleton::bar(px(220.), px(10.)));
@@ -251,13 +261,13 @@ impl Local {
             .action(play_button(list, cx).disabled(is_empty))
             .action(shuffle_button(list, cx).disabled(is_empty))
             .action(
-                Button::new("add-folder", "添加文件夹")
+                Button::new("add-folder", common::add_folder())
                     .icon(IconName::FolderPlus)
                     .on_click(|_, _, cx| folders::choose(cx)),
             )
             .action(
                 IconButton::new("rescan", IconName::RefreshCw)
-                    .tooltip("重新扫描")
+                    .tooltip(files_local::rescan())
                     .disabled(state.scan.is_some())
                     .on_click(|_, _, cx| {
                         shelf_scan(cx);
@@ -273,14 +283,14 @@ impl Local {
         let shelf = self.shelf.read(cx);
         let state = shelf.local();
         let mut tabs = vec![
-            (Tab::Songs, "歌曲", state.songs.all().len()),
-            (Tab::Albums, "专辑", 0),
-            (Tab::Artists, "歌手", 0),
-            (Tab::Folders, "文件夹", state.folders.len()),
+            (Tab::Songs, common::song(), state.songs.all().len()),
+            (Tab::Albums, common::album(), 0),
+            (Tab::Artists, common::artist(), 0),
+            (Tab::Folders, files_local::folders(), state.folders.len()),
         ];
         let trouble = self.trouble.count();
         if trouble > 0 || self.tab == Tab::Trouble {
-            tabs.push((Tab::Trouble, "需要处理", trouble));
+            tabs.push((Tab::Trouble, files_local::trouble(), trouble));
         }
         let mut row = Tabs::new("tabs", self.tab)
             .items(tabs.iter().map(|(tab, name, _)| (*tab, *name)))
@@ -299,13 +309,13 @@ impl Local {
             return row;
         }
         let sort = is_grouped.then(|| {
-            let at = ORDERS.iter().position(|(order, _)| *order == self.order);
+            let at = ORDERS.iter().position(|order| *order == self.order);
             let this = cx.entity();
             Select::new("order", at.unwrap_or(0))
-                .options(ORDERS.map(|(_, name)| SelectOption::new(name)))
+                .options(ORDERS.map(|order| SelectOption::new(order.name())))
                 .on_change(move |index, _, cx| {
                     this.update(cx, |this, cx| {
-                        this.order = ORDERS[index].0;
+                        this.order = ORDERS[index];
                         cx.notify();
                     });
                 })
@@ -367,13 +377,13 @@ impl Local {
         if groups.is_empty() {
             if self.find.read(cx).value().trim().is_empty() {
                 let (icon, title) = match kind {
-                    GroupKind::Album => (IconName::Album, "还没有专辑"),
-                    GroupKind::Artist => (IconName::MicVocal, "还没有歌手"),
+                    GroupKind::Album => (IconName::Album, files_local::no_albums()),
+                    GroupKind::Artist => (IconName::MicVocal, files_local::no_artists()),
                 };
                 return Message::new(icon, title).into_any_element();
             }
-            return Message::new(IconName::Search, "没有找到")
-                .text("换个词试试")
+            return Message::new(IconName::Search, common::nothing_found())
+                .text(common::try_other_words())
                 .into_any_element();
         }
         let shape = match kind {
@@ -395,14 +405,14 @@ impl Local {
         if self.list.read(cx).is_empty() {
             let is_scanning = self.shelf.read(cx).local().scan.is_some();
             if is_scanning {
-                return Message::new(IconName::FolderSearch, "正在找")
-                    .text("找到的歌会一首首出现在这里")
+                return Message::new(IconName::FolderSearch, files_local::looking())
+                    .text(files_local::looking_text())
                     .into_any_element();
             }
-            return Message::new(IconName::FolderSearch, "文件夹里没有歌")
-                .text("往里面放几首，或者换一个文件夹")
+            return Message::new(IconName::FolderSearch, files_local::no_songs())
+                .text(files_local::no_songs_text())
                 .action(
-                    Button::new("folders", "看看文件夹")
+                    Button::new("folders", files_local::no_songs_to_folders())
                         .icon(IconName::Folder)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.turn_to(Tab::Folders, cx);
@@ -426,10 +436,10 @@ impl Local {
         let is_bare = state.loaded && state.folders.is_empty();
         let header = self.header(is_bare, cx);
         if is_bare {
-            let message = Message::new(IconName::FolderPlus, "把电脑里的歌放进来")
-                .text("选一个文件夹，里面的歌会出现在这里。文件留在原来的地方")
+            let message = Message::new(IconName::FolderPlus, files_local::no_folders())
+                .text(files_local::no_folders_text())
                 .action(
-                    Button::new("add-first", "添加文件夹")
+                    Button::new("add-first", common::add_folder())
                         .icon(IconName::FolderPlus)
                         .variant(ButtonVariant::Primary)
                         .on_click(|_, _, cx| folders::choose(cx)),
@@ -498,11 +508,9 @@ fn forgetful(state: &lapis_files::LibraryState, cx: &App) -> Option<AnyElement> 
     let said = match state.opened {
         Opened::AsLeft => return None,
         // Which folders there are is written down elsewhere.
-        Opened::Replaced(_) if state.scan.is_some() => {
-            "本地音乐的记录打不开，正在重新扫描。你的文件没有变"
-        }
-        Opened::Replaced(_) => "本地音乐的记录打不开，已经重新扫描了一遍。你的文件没有变",
-        Opened::InMemory(_) => "本地音乐的记录打不开，这次的改动关掉以后不会记住。你的文件没有变",
+        Opened::Replaced(_) if state.scan.is_some() => files_local::lost_scanning(),
+        Opened::Replaced(_) => files_local::lost_scanned(),
+        Opened::InMemory(_) => files_local::lost_for_now(),
     };
     let theme = cx.theme();
     Some(

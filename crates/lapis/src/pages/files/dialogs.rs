@@ -19,6 +19,7 @@ use super::matching::Matching;
 use super::shown;
 use crate::app::outside::reveal;
 use crate::shell::navigator;
+use crate::text::{common, files, files_downloads};
 
 type Then = Rc<dyn Fn(bool, &mut App)>;
 
@@ -136,7 +137,7 @@ impl FileDialogs {
         let has_files = removal.bytes > 0;
         let choice = has_files.then(|| {
             Checkbox::new("files", removal.files)
-                .label(format!("把文件也放进回收站（{}）", size(removal.bytes)))
+                .label(files::recycle_too(size(removal.bytes)))
                 .on_change(toggle)
         });
         let body = div().flex().flex_col().gap(px(12.)).children(choice).child(
@@ -151,7 +152,7 @@ impl FileDialogs {
             .width(px(420.))
             .child(body)
             .button(
-                Button::new("cancel", "取消")
+                Button::new("cancel", common::cancel())
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .button(
@@ -188,10 +189,11 @@ impl FileDialogs {
         });
         let body = div().flex().flex_col().gap(px(10.)).children(rows);
         let place = facts.path.clone().map(|path| {
-            Button::new("reveal", "在资源管理器里打开").on_click(move |_, _, cx| reveal(&path, cx))
+            Button::new("reveal", common::show_in_folder())
+                .on_click(move |_, _, cx| reveal(&path, cx))
         });
         let dialog = Dialog::new("file-facts", self.is_open)
-            .title("文件信息")
+            .title(common::file_info())
             .width(px(460.))
             .child(body);
         let dialog = match place {
@@ -199,7 +201,8 @@ impl FileDialogs {
             None => dialog,
         };
         dialog.button(
-            Button::new("close", "好").on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            Button::new("close", files::facts_close())
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         )
     }
 
@@ -220,7 +223,7 @@ impl FileDialogs {
             .child(div().min_w_0().child(shown(&choice.folder)));
         let this = cx.entity();
         let along = Checkbox::new("take-along", choice.takes_along)
-            .label(format!("把下载好的 {} 首也搬过去", choice.files.len()))
+            .label(files_downloads::choose_folder_along(choice.files.len()))
             .on_change(move |on, _, cx| {
                 this.update(cx, |this, cx| {
                     if let Some(Which::Folder(choice)) = &mut this.which {
@@ -230,16 +233,16 @@ impl FileDialogs {
                 });
             });
         Dialog::new("download-folder", self.is_open)
-            .title("下载到哪里")
+            .title(files_downloads::choose_folder())
             .width(px(440.))
             .child(place)
             .child(div().mt(px(14.)).child(along))
             .button(
-                Button::new("folder-no", "取消")
+                Button::new("folder-no", common::cancel())
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
             .button(
-                Button::new("folder-yes", "用这个文件夹")
+                Button::new("folder-yes", files_downloads::choose_folder_use())
                     .variant(ButtonVariant::Primary)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.close(cx);

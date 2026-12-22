@@ -24,6 +24,7 @@ use crate::data::artwork;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, files_local};
 
 /// The pictures of a few albums that are in each folder.
 pub type Covers = HashMap<FolderId, Vec<(Artwork, u64)>>;
@@ -53,13 +54,18 @@ pub fn covers(state: &LibraryState) -> Covers {
 
 /// Asks for a folder, and takes it into the library.
 pub fn choose(cx: &mut App) {
-    choose_paths(Wanted::Folder, "选择文件夹", cx, |paths, cx| {
-        shelf(cx).update(cx, |shelf, cx| {
-            for path in paths {
-                shelf.add_folder(path, cx);
-            }
-        });
-    });
+    choose_paths(
+        Wanted::Folder,
+        files_local::choose_folder(),
+        cx,
+        |paths, cx| {
+            shelf(cx).update(cx, |shelf, cx| {
+                for path in paths {
+                    shelf.add_folder(path, cx);
+                }
+            });
+        },
+    );
 }
 
 fn menu(folder: &Folder, cx: &mut App) -> Menu {
@@ -67,13 +73,13 @@ fn menu(folder: &Folder, cx: &mut App) -> Menu {
     let (id, path, gone) = (folder.id, folder.path.clone(), folder.path.clone());
     Menu::new()
         .item(
-            MenuItem::new("在资源管理器里打开")
+            MenuItem::new(common::show_in_folder())
                 .icon(IconName::FolderOpen)
                 .disabled(!folder.here)
                 .on_select(move |_, cx| open_folder(path.to_path_buf(), cx)),
         )
         .item(
-            MenuItem::new("重新扫描")
+            MenuItem::new(files_local::rescan())
                 .icon(IconName::RefreshCw)
                 .disabled(!folder.here || is_scanning)
                 .on_select(move |_, cx| {
@@ -82,7 +88,7 @@ fn menu(folder: &Folder, cx: &mut App) -> Menu {
         )
         .separator()
         .item(
-            MenuItem::new("不再使用这个文件夹")
+            MenuItem::new(files_local::stop_using())
                 .icon(IconName::X)
                 .danger()
                 .on_select(move |_, cx| leave_folder(id, &gone, cx)),
@@ -123,14 +129,14 @@ fn mosaic(pictures: &[(Artwork, u64)], window: &mut Window, cx: &mut App) -> Any
 
 fn words(folder: &Folder, is_scanning: bool) -> String {
     if !folder.here {
-        return "磁盘没有连接，连上以后歌会回来".to_owned();
+        return files_local::disconnected().to_owned();
     }
     match folder.songs {
-        0 if is_scanning => "正在扫描".to_owned(),
-        0 => "里面没有歌".to_owned(),
+        0 if is_scanning => files_local::folder_scanning().to_owned(),
+        0 => files_local::folder_empty().to_owned(),
         songs => format!(
-            "{} 首 · {} · {}",
-            thousands(songs as usize),
+            "{} · {} · {}",
+            common::songs(thousands(songs as usize)),
             length(folder.duration),
             size(folder.size)
         ),
@@ -206,8 +212,8 @@ fn card(
         || ContextMenu::is_open(("folder-menu", id.0), window, cx);
     let play = is_open_to.then(|| {
         let (icon, tip) = match playing {
-            Some(true) => (IconName::PauseFilled, "暂停"),
-            _ => (IconName::PlayFilled, "播放"),
+            Some(true) => (IconName::PauseFilled, common::pause()),
+            _ => (IconName::PlayFilled, common::play()),
         };
         IconButton::new("play", icon)
             .tooltip(tip)
@@ -220,7 +226,7 @@ fn card(
     let (dropped, pressed) = (folder.clone(), folder.clone());
     let more = DropdownMenu::new(
         ("folder-menu", id.0),
-        IconButton::new("more", IconName::Ellipsis).tooltip("更多"),
+        IconButton::new("more", IconName::Ellipsis).tooltip(common::more()),
         move |_, cx| menu(&dropped, cx),
     );
     let buttons = div()
@@ -271,9 +277,9 @@ pub fn view(library: &Shelf, covers: &Covers, window: &mut Window, cx: &mut App)
         .on_click(|_, _, cx| choose(cx))
         .child(tile(IconName::FolderPlus, px(SIDE), cx))
         .child(lines(
-            "添加文件夹".into(),
+            common::add_folder().into(),
             [
-                ("也可以把文件夹拖进来".into(), true),
+                (files_local::drag_folder().into(), true),
                 (SharedString::default(), true),
             ],
             false,
@@ -306,7 +312,7 @@ pub fn view(library: &Shelf, covers: &Covers, window: &mut Window, cx: &mut App)
                 .text_color(soft)
                 .child(place.clone()),
         )
-        .child(div().flex_none().child("里的歌在「下载」里"))
+        .child(div().flex_none().child(files_local::in_downloads()))
         .child(icon(IconName::ChevronRight, 14.));
     div()
         .child(

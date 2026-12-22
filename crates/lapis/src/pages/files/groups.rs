@@ -17,6 +17,7 @@ use crate::data::artwork;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, files_downloads, files_local};
 use crate::things::song_actions;
 
 /// A number for a key, the same in every run.
@@ -43,8 +44,8 @@ impl GroupKind {
     pub fn title(self, group: &Group) -> SharedString {
         match self {
             _ if !group.name.is_empty() => group.name.clone().into(),
-            Self::Album => "未知专辑".into(),
-            Self::Artist => "未知歌手".into(),
+            Self::Album => files_local::unknown_album().into(),
+            Self::Artist => files_local::unknown_artist().into(),
         }
     }
 }
@@ -58,15 +59,12 @@ fn source(origin: Origin, name: impl Into<Arc<str>>) -> Source {
     }
 }
 
-pub const LOCAL: &str = "本地音乐";
-pub const DOWNLOADS: &str = "下载";
-
 pub fn local_source() -> Source {
-    source(Origin::Local, LOCAL)
+    source(Origin::Local, common::local_music())
 }
 
 pub fn downloads_source() -> Source {
-    source(Origin::Downloads, DOWNLOADS)
+    source(Origin::Downloads, files_downloads::title())
 }
 
 pub fn part_source(part: LocalPart, title: &SharedString) -> Source {
@@ -130,12 +128,12 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     };
     let menu = Menu::new()
         .item(
-            MenuItem::new("播放")
+            MenuItem::new(common::play())
                 .icon(IconName::Play)
                 .on_select(play(false)),
         )
         .item(
-            MenuItem::new("随机播放")
+            MenuItem::new(common::shuffle())
                 .icon(IconName::Shuffle)
                 .on_select(play(true)),
         )
@@ -144,8 +142,8 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     let menu = match group.page.and_then(page_of) {
         Some(route) => {
             let (icon, label) = match kind {
-                GroupKind::Album => (IconName::Album, "查看完整专辑"),
-                GroupKind::Artist => (IconName::MicVocal, "查看歌手"),
+                GroupKind::Album => (IconName::Album, files_local::see_whole_album()),
+                GroupKind::Artist => (IconName::MicVocal, files_local::see_artist()),
             };
             menu.item(
                 MenuItem::new(label)
@@ -160,7 +158,7 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     };
     let path = first.path.clone();
     menu.item(
-        MenuItem::new("在资源管理器里打开")
+        MenuItem::new(common::show_in_folder())
             .icon(IconName::FolderOpen)
             .on_select(move |_, cx| crate::app::outside::reveal(&path, cx)),
     )
@@ -188,9 +186,11 @@ pub fn card(
         GroupKind::Artist => CardShape::Round,
     };
     let title = kind.title(group);
-    let count = format!("{} 首", thousands(group.songs.len()));
+    let count = common::songs(thousands(group.songs.len()));
     let details = match kind {
-        GroupKind::Album if group.artist.is_empty() => format!("未知歌手 · {count}"),
+        GroupKind::Album if group.artist.is_empty() => {
+            format!("{} · {count}", files_local::unknown_artist())
+        }
         GroupKind::Album => format!("{} · {count}", group.artist),
         GroupKind::Artist => count,
     };
