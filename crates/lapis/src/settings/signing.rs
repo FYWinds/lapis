@@ -22,6 +22,7 @@ use super::parts::{self, button};
 use crate::app::outside::{self, Wanted};
 use crate::data::days;
 use crate::services::services;
+use crate::text::{common, settings_signing as text};
 
 /// When somebody was found who signs, and how long that took if the user waited
 /// for it.
@@ -234,7 +235,7 @@ impl Content {
     fn choose_file(&mut self, cx: &mut Context<Self>) {
         self.is_file_bad = false;
         cx.notify();
-        let chosen = outside::choose(Wanted::File, "使用", cx);
+        let chosen = outside::choose(Wanted::File, text::extension_use(), cx);
         self.choosing = cx.spawn(async move |this, cx| {
             let Some(path) = chosen.await.pop() else {
                 return;
@@ -263,16 +264,16 @@ impl Content {
             return Card {
                 icon: None,
                 color: quiet,
-                title: "正在连接".into(),
+                title: text::connecting().into(),
                 words: String::new(),
-                button: Some(("再试一次", false)),
+                button: Some((common::try_again(), false)),
             };
         }
         if is_changed {
             let (title, label) = if has_url {
-                ("改了还没连接", "连接")
+                (text::changed(), text::changed_connect())
             } else {
-                ("地址清空了，还没有生效", "不再使用")
+                (text::cleared(), text::cleared_stop())
             };
             return Card {
                 icon: Some(IconName::Plug),
@@ -286,24 +287,24 @@ impl Content {
         match self.status {
             SigningStatus::Working(kind) => {
                 let words = match self.found {
-                    None => "启动时连上的".to_owned(),
-                    Some(Found { at, took: None }) => format!("{}连上的", ago(at)),
+                    None => text::connected_at_start().to_owned(),
+                    Some(Found { at, took: None }) => text::connected_at(ago(at)),
                     Some(Found {
                         at,
                         took: Some(took),
-                    }) => format!("{}连上的，用了 {} 毫秒", ago(at), took.as_millis()),
+                    }) => text::connected_at_took(ago(at), took.as_millis()),
                 };
                 let is_library = kind == SignerKind::Library;
                 Card {
                     icon: Some(IconName::CircleCheck),
                     color: theme.success,
                     title: if is_library {
-                        "正在用本机扩展".into()
+                        text::library_works().into()
                     } else {
-                        "已连接".into()
+                        text::connected().into()
                     },
                     words: if is_library { String::new() } else { words },
-                    button: (!is_library).then_some(("再试一次", true)),
+                    button: (!is_library).then_some((common::try_again(), true)),
                 }
             }
             SigningStatus::Degraded {
@@ -314,39 +315,44 @@ impl Content {
                 let since = jiff::Timestamp::try_from(since).unwrap_or_default();
                 let ago = ago(since.as_millisecond());
                 let next = if probing {
-                    "过几分钟会自己再试"
+                    text::tries_again()
                 } else {
-                    "再试一次能连上就换回来"
+                    text::try_yourself()
                 };
-                // What was tried and found, and what helps.
-                let (title, found, next) = match trouble {
-                    SigningTrouble::Unreachable => ("连不上", "", next),
-                    SigningTrouble::WrongToken => ("令牌不对", "，服务器不认这个令牌", "改好再连"),
+                let (title, words) = match trouble {
+                    SigningTrouble::Unreachable => {
+                        (text::unreachable(), text::unreachable_tried(ago, next))
+                    }
+                    SigningTrouble::WrongToken => {
+                        (text::wrong_token(), text::wrong_token_tried(ago))
+                    }
                     SigningTrouble::Unsuitable if self.saved.extension.is_some() => {
-                        ("用不了", "，这个文件不是签名扩展", "换一个再试")
+                        (text::unsuitable(), text::unsuitable_tried_file(ago))
                     }
                     SigningTrouble::Unsuitable => {
-                        ("用不了", "，这个地址不是签名服务，或者没有加密", "改好再连")
+                        (text::unsuitable(), text::unsuitable_tried_url(ago))
                     }
-                    SigningTrouble::Failed => ("断开了", "，用着的时候出了错", next),
+                    SigningTrouble::Failed => {
+                        (text::broken_off(), text::broken_off_tried(ago, next))
+                    }
                     SigningTrouble::NoKey | SigningTrouble::Paused | SigningTrouble::TurnedDown => {
-                        ("暂时用不上", "，网易云现在不收签名", next)
+                        (text::not_taken(), text::not_taken_tried(ago, next))
                     }
                 };
                 Card {
                     icon: Some(IconName::TriangleAlert),
                     color: theme.gold,
-                    title: format!("{title}，正在用备用方式").into(),
-                    words: format!("{ago}试过{found}。登录、播放都不受影响，{next}"),
-                    button: Some(("再试一次", true)),
+                    title: title.into(),
+                    words,
+                    button: Some((common::try_again(), true)),
                 }
             }
             SigningStatus::NotSetUp | SigningStatus::Connecting => Card {
                 icon: Some(IconName::Unplug),
                 color: quiet,
-                title: "还没有设置，正在用备用方式".into(),
-                words: "登录、播放都不受影响".to_owned(),
-                button: Some(("再试一次", false)),
+                title: text::not_set_up().into(),
+                words: text::not_set_up_hint().to_owned(),
+                button: Some((common::try_again(), false)),
             },
         }
     }
@@ -456,31 +462,31 @@ fn field(
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let (card, this) = (self.card(cx), cx.weak_entity());
-        let state = Item::block("signing-state", "连接状态", move |_, cx| {
+        let state = Item::block("signing-state", text::state(), move |_, cx| {
             card.draw(this, cx)
         })
-        .words("签名 连接 状态 断开");
+        .words(text::state_words());
 
         let (input, is_bad) = (self.url.clone(), self.is_url_bad);
-        let url = Item::block("signing-url", "服务地址", move |_, cx| {
+        let url = Item::block("signing-url", text::url(), move |_, cx| {
             let input = TextField::new("signing-url", &input)
                 .icon(IconName::Server)
                 .clears()
-                .error(is_bad.then_some("要以 http:// 或 https:// 开头"));
-            let note = "它能看到你搜索和播放了什么，只填自己信得过的";
-            field("服务地址", input, (!is_bad).then(|| note.into()), cx)
+                .error(is_bad.then(text::url_bad));
+            let note = (!is_bad).then(|| text::url_note().into());
+            field(text::url(), input, note, cx)
         })
-        .words("签名服务 网址")
+        .words(text::url_words())
         .of(setting!(signing.url));
 
         let (input, is_shown) = (self.token.clone(), self.is_token_shown);
         let is_lost = self.saved.token.is_unreadable() && !self.is_token_changed(cx);
         let this = cx.weak_entity();
-        let token = Item::block("signing-token", "访问令牌", move |_, cx| {
+        let token = Item::block("signing-token", text::token(), move |_, cx| {
             let (icon, tip) = if is_shown {
-                (IconName::EyeOff, "藏起来")
+                (IconName::EyeOff, text::token_hide())
             } else {
-                (IconName::Eye, "显示")
+                (IconName::Eye, text::token_show())
             };
             let see = IconButton::new("signing-see", icon)
                 .icon_size(px(16.))
@@ -496,24 +502,28 @@ impl Shows for Content {
                 });
             let input = TextField::new("signing-token", &input)
                 .icon(IconName::Key)
-                .error(is_lost.then_some("存着的令牌在这台电脑上读不出来，要重新填一次"));
+                .error(is_lost.then(text::token_unreadable));
             let line = div()
                 .flex()
                 .gap(px(6.))
                 .child(div().flex_1().min_w_0().child(input))
                 .child(see);
-            field("访问令牌", line, None, cx)
+            field(text::token(), line, None, cx)
         })
-        .words("签名服务 密码 token")
+        .words(text::token_words())
         .of(setting!(signing.token));
 
         let file = self.saved.extension.clone();
         let has_file = file.is_some();
         let this = cx.weak_entity();
-        let extension = Item::row("signing-extension", "本机扩展", move |_, _| {
+        let extension = Item::row("signing-extension", text::extension(), move |_, _| {
             let choose = {
                 let this = this.clone();
-                let label = if has_file { "更换" } else { "选择文件" };
+                let label = if has_file {
+                    text::extension_change()
+                } else {
+                    text::extension_choose()
+                };
                 button("signing-file", label, move |_, cx| {
                     let _ = this.update(cx, |this, cx| this.choose_file(cx));
                 })
@@ -521,7 +531,7 @@ impl Shows for Content {
             let drop = IconButton::new("signing-no-file", IconName::X)
                 .size(px(28.))
                 .icon_size(px(14.))
-                .tooltip("去掉")
+                .tooltip(text::extension_drop())
                 .on_click(move |_, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.is_file_bad = false;
@@ -542,10 +552,10 @@ impl Shows for Content {
         })
         .hint(match &file {
             Some(file) => file.display().to_string(),
-            None => "有扩展文件的话，不用填上面的地址".to_owned(),
+            None => text::extension_hint().to_owned(),
         })
-        .bad(self.is_file_bad.then_some("要选一个 .dll 文件"))
-        .words("签名服务 插件 文件");
+        .bad(self.is_file_bad.then(text::extension_bad))
+        .words(text::extension_words());
 
         vec![
             Group::new().item(state),
@@ -561,7 +571,7 @@ impl Shows for Content {
 
     fn news(&self, cx: &App) -> Option<(Hsla, &'static str)> {
         let is_down = matches!(self.status, SigningStatus::Degraded { .. });
-        (is_down && !self.is_asking).then(|| (cx.theme().gold, "连不上"))
+        (is_down && !self.is_asking).then(|| (cx.theme().gold, text::down()))
     }
 }
 

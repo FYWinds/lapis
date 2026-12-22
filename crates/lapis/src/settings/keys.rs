@@ -13,6 +13,7 @@ use super::item::{Group, Item, Setting, setting};
 use super::parts::{self};
 use crate::app::keys::{Pressed, caps, pressed, written};
 use crate::desktop::hotkeys;
+use crate::text::{common, settings_keys as text};
 
 /// How wide the keys are, in the window and everywhere.
 const COLUMN: f32 = 148.;
@@ -111,22 +112,18 @@ impl Content {
             // Between the two of one action nothing is lost.
             Ok(Some((loser, from))) if loser != action => {
                 let Some(shortcut) = shortcut else { return };
-                let words = format!(
-                    "{} 原来是「{}」的，已经让出来",
-                    written(&shortcut),
-                    name(loser)
-                );
-                let undone =
-                    Toast::new(words)
-                        .icon(IconName::Keyboard)
-                        .action("撤销", move |_, cx| {
-                            parts::change(cx, |settings| {
-                                // Both of them had these before.
-                                let shortcuts = &mut settings.shortcuts;
-                                let _ = shortcuts.set(loser, from, Some(shortcut.clone()));
-                                let _ = shortcuts.set(action, reach, had.clone());
-                            });
+                let words = text::moved(written(&shortcut), name(loser));
+                let undone = Toast::new(words).icon(IconName::Keyboard).action(
+                    common::undo(),
+                    move |_, cx| {
+                        parts::change(cx, |settings| {
+                            // Both of them had these before.
+                            let shortcuts = &mut settings.shortcuts;
+                            let _ = shortcuts.set(loser, from, Some(shortcut.clone()));
+                            let _ = shortcuts.set(action, reach, had.clone());
                         });
+                    },
+                );
                 toast(cx, undone);
             }
             Ok(_) | Err(NoShortcut::NotThere) => {}
@@ -136,9 +133,9 @@ impl Content {
     /// What is wrong with the shortcuts of an action.
     fn trouble(&self, action: Action, cx: &App) -> Option<&'static str> {
         if self.refused == Some(action) {
-            Some("全局的要带上 Ctrl、Alt 或 Win")
+            Some(text::needs_modifier())
         } else if hotkeys::taken(cx).contains(&action) {
-            Some("全局的这个被别的程序占用了，换一个")
+            Some(text::taken())
         } else {
             None
         }
@@ -165,7 +162,7 @@ impl Content {
         })
         .low()
         .bad(self.trouble(action, cx))
-        .words("快捷键 热键")
+        .words(text::row_words())
         .of(Pair(action))
     }
 }
@@ -177,19 +174,15 @@ impl Shows for Content {
             .item(
                 Item::switch(
                     "global-keys",
-                    "全局快捷键",
+                    text::global(),
                     setting!(shortcuts.global_enabled),
                 )
-                .hint("lapis 在后台时也有效")
-                .words("后台 热键"),
+                .hint(text::global_hint())
+                .words(text::global_words()),
             )
             .item(
-                Item::switch(
-                    "media-keys",
-                    "键盘上的媒体键",
-                    setting!(shortcuts.media_keys),
-                )
-                .words("耳机 播放键"),
+                Item::switch("media-keys", text::media(), setting!(shortcuts.media_keys))
+                    .words(text::media_words()),
             );
         let table = Group::new().head(head(cx));
         let table = Action::ALL.into_iter().fold(table, |table, action| {
@@ -238,9 +231,9 @@ fn head(cx: &App) -> Div {
         .gap(px(8.))
         .text_size(theme.text_small)
         .text_color(theme.text_tertiary)
-        .child(div().flex_1().child("点一下再按新的组合，退格清空"))
-        .child(column("应用内"))
-        .child(column("全局"))
+        .child(div().flex_1().child(text::how()))
+        .child(column(text::in_app()))
+        .child(column(text::everywhere()))
         .child(end().left_0())
         .child(end().right_0())
 }
@@ -291,7 +284,7 @@ impl Cell {
                 .map(|(_, name)| cap(name, cx))
                 .collect();
             if held.is_empty() {
-                vec![words("按下新的组合键")]
+                vec![words(text::press())]
             } else {
                 held.push(cap("…", cx));
                 held
@@ -299,7 +292,7 @@ impl Cell {
         } else if let Some(shortcut) = &self.shortcut {
             caps(shortcut).into_iter().map(|key| cap(key, cx)).collect()
         } else {
-            vec![words("未设置")]
+            vec![words(text::not_set())]
         };
         let lit = theme.ink(0.07);
         let id = SharedString::from(format!("{}-{}", id(action), reach as usize));
@@ -391,7 +384,7 @@ impl Setting for Pair {
 }
 
 macro_rules! actions {
-    ($($action:ident $id:literal $name:literal;)*) => {
+    ($($action:ident $id:literal $name:path;)*) => {
         fn id(action: Action) -> &'static str {
             match action {
                 $(Action::$action => $id,)*
@@ -400,27 +393,27 @@ macro_rules! actions {
 
         fn name(action: Action) -> &'static str {
             match action {
-                $(Action::$action => $name,)*
+                $(Action::$action => $name(),)*
             }
         }
     };
 }
 
 actions! {
-    PlayPause "key-play" "播放、暂停";
-    Previous "key-previous" "上一首";
-    Next "key-next" "下一首";
-    VolumeUp "key-louder" "音量加";
-    VolumeDown "key-quieter" "音量减";
-    Like "key-like" "喜欢这首";
-    DesktopLyrics "key-lyrics" "桌面歌词";
-    ToggleWindow "key-window" "显示、隐藏窗口";
-    NowPlaying "key-player" "打开播放页";
-    Queue "key-queue" "播放队列";
-    Search "key-search" "搜索";
-    Back "key-back" "后退";
-    Forward "key-forward" "前进";
-    Settings "key-settings" "设置";
+    PlayPause "key-play" text::play_pause;
+    Previous "key-previous" common::previous;
+    Next "key-next" common::next;
+    VolumeUp "key-louder" text::louder;
+    VolumeDown "key-quieter" text::quieter;
+    Like "key-like" text::like;
+    DesktopLyrics "key-lyrics" text::lyrics;
+    ToggleWindow "key-window" text::window;
+    NowPlaying "key-player" text::player;
+    Queue "key-queue" common::queue;
+    Search "key-search" common::search;
+    Back "key-back" text::back;
+    Forward "key-forward" text::forward;
+    Settings "key-settings" common::settings;
 }
 
 fn both(settings: &Settings, action: Action) -> [Option<&Shortcut>; 2] {

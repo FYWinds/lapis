@@ -11,6 +11,7 @@ use lapis_ui::{ActiveTheme, IconButton, IconName, focus, motion};
 use super::item::{Form, Group, Item};
 use super::put_back::usual;
 use super::{Jump, LIT, SettingsLayer, parts};
+use crate::text::common;
 
 impl SettingsLayer {
     pub(super) fn group(
@@ -217,7 +218,7 @@ impl SettingsLayer {
         )
         .size(px(28.))
         .icon_size(px(14.))
-        .tooltip("恢复默认")
+        .tooltip(common::reset())
         .on_click(move |_, window, cx| match &undo {
             Some(undo) => undo(window, cx),
             None => parts::change(cx, |now| {
