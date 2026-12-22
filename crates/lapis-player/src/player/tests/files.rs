@@ -186,6 +186,7 @@ fn what_was_downloaded_plays_from_there() {
             1 | 4 => Some(Playability::Blocked(Block::DownloadOnly)),
             _ => None,
         },
+        podcast: None,
     });
     rig.player.play(list, Some(0), source()).unwrap();
     rig.until_playing();

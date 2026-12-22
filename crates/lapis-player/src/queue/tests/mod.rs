@@ -1,10 +1,11 @@
+mod line;
 mod list;
 mod modes;
 mod random;
 mod roaming;
 mod saving;
 
-use lapis_model::{EpisodeId, Origin, PlaylistId};
+use lapis_model::{EpisodeId, Origin, PlaylistId, PodcastId};
 
 use super::*;
 use crate::testing::number as id;
@@ -27,6 +28,7 @@ fn judged(id: u64, play: Playability) -> Candidate {
     Candidate {
         track: song(id),
         play: Some(play),
+        podcast: None,
     }
 }
 

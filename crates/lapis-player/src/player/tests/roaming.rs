@@ -210,7 +210,7 @@ fn another_kind_of_roaming_is_another_try() {
     rig.answer(picks(1..=3));
     rig.player.start_roam(vec![]);
     rig.until_song(1);
-    rig.player.clear_upcoming();
+    rig.player.clear(Section::List);
     rig.answer(failure(ErrorKind::Offline));
     rig.player.next();
     rig.until_failed(ErrorKind::Offline);

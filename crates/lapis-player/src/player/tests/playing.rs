@@ -173,16 +173,47 @@ fn changing_what_comes_next_drops_what_was_loaded_for_it() {
     rig.until_next_is(2);
     rig.player.play_next([SongId(5).into()], source());
     rig.until_next_is(5);
-    rig.player.remove([track(5)]);
-    rig.player.move_upcoming(track(3), 0);
+    rig.player.remove(Section::List, [track(5)]);
+    rig.player
+        .move_upcoming(Section::List, track(3), Section::List, 0);
     rig.until_next_is(3);
-    rig.player.clear_upcoming();
+    rig.player.clear(Section::List);
     assert_eq!(rig.player.shared.core().next_in_engine(), None);
     rig.player.play_last([SongId(4).into()], source());
     rig.until_next_is(4);
     rig.desk.allow(Duration::from_secs(60));
     rig.until_state(PlayState::Paused);
     assert_eq!(songs(&rig.desk.heard()), [1, 4]);
+}
+
+#[test]
+fn songs_in_line_are_loaded_ahead_and_play_before_the_list() {
+    let rig = Rig::with_songs(1..=5);
+    rig.player.set_mode(PlayMode::Sequence);
+    rig.play(1..=2);
+    rig.until_next_is(2);
+    // Added the other way, it stays where it is.
+    rig.player.play_next([SongId(3).into()], source());
+    rig.until_next_is(3);
+    rig.player.set_adding(Adding::Line);
+    rig.player.play_next([SongId(5).into()], source());
+    rig.until_next_is(5);
+    rig.player.play_next([SongId(4).into()], source());
+    rig.player
+        .move_upcoming(Section::Line, track(4), Section::Line, 0);
+    rig.until_next_is(4);
+    rig.player.set_mode(PlayMode::LoopOne);
+    rig.until_next_is(1);
+    rig.player.set_mode(PlayMode::Sequence);
+    rig.until_next_is(4);
+    rig.player.clear(Section::Line);
+    rig.until_next_is(3);
+    rig.player
+        .play_next([4, 5].map(|id| SongId(id).into()), source());
+    rig.until_next_is(4);
+    rig.desk.allow(Duration::from_secs(60));
+    rig.until_state(PlayState::Paused);
+    assert_eq!(songs(&rig.desk.heard()), [1, 4, 5, 3, 2]);
 }
 
 #[test]
@@ -367,7 +398,7 @@ fn episodes_play_from_where_they_were_left() {
     // Beginning anew is the caller's to say.
     rig.desk.forbid();
     rig.player.set_start(episode(1), None);
-    rig.player.jump(episode(1));
+    rig.player.jump(Section::List, episode(1));
     assert_eq!(rig.player.position().at, Duration::ZERO);
 }
 

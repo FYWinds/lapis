@@ -102,7 +102,7 @@ impl Run {
             }
             56..60 => {
                 let track = self.any();
-                let _ = self.queue.jump(track);
+                let _ = self.queue.jump(Section::List, track);
             }
             60..65 => {
                 let tracks = self.some(4);
@@ -128,7 +128,7 @@ impl Run {
             }
             65..68 => {
                 let tracks = [self.any(), self.any()];
-                self.queue.remove(tracks);
+                self.queue.remove(Section::List, tracks);
                 if !roaming {
                     for track in tracks {
                         if Some(track) != current {
@@ -139,7 +139,8 @@ impl Run {
             }
             68..73 => {
                 let (track, to) = (self.any(), self.rng.usize(..12));
-                self.queue.move_upcoming(track, to);
+                self.queue
+                    .move_upcoming(Section::List, track, Section::List, to);
                 assert_eq!(self.queue.track(), current);
             }
             73..75 => {
@@ -190,7 +191,7 @@ impl Run {
             }
             // Rarely, or there would never be much in the queue.
             92 if self.rng.u8(..5) == 0 => {
-                self.queue.clear_upcoming();
+                self.queue.clear(Section::List);
                 if !roaming {
                     self.list = current.into_iter().collect();
                 }

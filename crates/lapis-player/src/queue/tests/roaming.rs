@@ -52,7 +52,7 @@ fn there_is_no_way_back_and_nothing_to_see_ahead() {
     assert_eq!(now(&queue), 2);
     assert!(upcoming(&queue).is_empty());
     assert_eq!((queue.preceding(), queue.previous()), (None, Step::Stay));
-    assert_eq!(queue.jump(song(3)), Step::Stay);
+    assert_eq!(queue.jump(Section::List, song(3)), Step::Stay);
     assert_eq!(queue.start_heartbeat(candidates([2])), None);
     // Only for getting it ready.
     assert_eq!(queue.following(), Some(song(3)));
@@ -265,7 +265,7 @@ fn a_song_can_be_put_in_between() {
 #[test]
 fn dropping_what_comes_keeps_the_current_song() {
     let mut queue = roaming();
-    queue.clear_upcoming();
+    queue.clear(Section::List);
     assert_eq!((now(&queue), queue.next(0)), (1, Step::Restock(None)));
     assert_eq!(queue.restock(picks(21..=23), 0), play(21));
 }
@@ -291,7 +291,7 @@ fn old_choices_of_the_service_expire() {
 fn a_change_of_account_leaves_nothing_but_the_mode() {
     let mut queue = roaming();
     queue.set_mode(PlayMode::Shuffle);
-    queue.clear();
+    queue.reset();
     assert_eq!((queue.current(), queue.is_roaming()), (None, false));
     assert_eq!(queue.roam().current(), None);
     assert_eq!(queue.mode(), PlayMode::Shuffle);
