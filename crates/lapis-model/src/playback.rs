@@ -172,6 +172,8 @@ pub struct Label {
     pub sealed: bool,
     pub aliases: Arc<[Arc<str>]>,
     pub translations: Arc<[Arc<str>]>,
+    /// The disc as the service writes it, such as `01` or `1/2`.
+    pub disc: Arc<str>,
     /// The picture's number; its address is with the song.
     pub artwork: u64,
     /// Zero without a video.
