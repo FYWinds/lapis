@@ -48,7 +48,7 @@ pub(crate) fn init(cx: &mut App) {
                 "backspace",
             ],
         ),
-        (INPUT, &["space", "delete", "shift-space"]),
+        (INPUT, &["space", "shift-space"]),
     ];
     for (context, keys) in keys {
         cx.bind_keys(

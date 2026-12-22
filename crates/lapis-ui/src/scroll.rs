@@ -343,6 +343,13 @@ impl PageScroll {
         self.0.stuck.set(stuck);
     }
 
+    /// Goes to a place at once, for other content than what was there.
+    pub fn jump(&self, offset: Pixels) {
+        self.0.glide.set(None);
+        self.0.rows.set(None);
+        self.set(offset.as_f32().max(0.));
+    }
+
     /// Back up to a place, if the page is scrolled past it.
     pub fn rest_at(&self, offset: Pixels) {
         if self.offset() > offset {

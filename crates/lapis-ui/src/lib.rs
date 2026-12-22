@@ -97,7 +97,10 @@ pub use experiments::{ActiveExperiments, ExperimentsExt};
 pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
-pub use floating::{FloatLayer, FloatRegion, TipAnchor, close as close_menu, open_menu};
+pub use floating::{
+    FloatLayer, FloatRegion, TipAnchor, close as close_menu, has_suggestions, open_menu,
+    open_suggestions,
+};
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use heard_mark::HeardMark;
