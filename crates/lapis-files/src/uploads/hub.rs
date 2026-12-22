@@ -2,20 +2,19 @@
 
 use std::{
     cell::{RefCell, RefMut},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
+    rc::{Rc, Weak},
     sync::{Arc, Mutex, PoisonError},
 };
 
-use async_channel::Receiver;
 use async_executor::{LocalExecutor, Task};
 use async_io::Timer;
 use blocking::unblock;
 use futures_lite::StreamExt;
 use lapis_model::{Cloud, CloudFile, CloudSpace, ErrorKind, FileTags, Upload, UploadStep, UserId};
-use lapis_store::{Opened, Reply, rusqlite};
+use lapis_store::{Database, Opened, rusqlite};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -30,7 +29,7 @@ use crate::{
     signal::Shown,
     tags::{self, FileInfo},
     transfers::{Meter, Pace},
-    worker::{self, Hub as _, Work},
+    worker::{self, Hub as _},
 };
 
 const JOBS: &str = "upload_jobs";
@@ -39,6 +38,8 @@ const JOBS: &str = "upload_jobs";
 const OUTAGES: u32 = 3;
 /// How many files the service may be busy with before no more are sent.
 const PROCESSING: usize = 4;
+/// More than any drive has, for a list that does not end.
+const PAGES: usize = 5000;
 
 pub(super) type ProgressMap = Arc<Mutex<HashMap<UploadId, Progress>>>;
 
@@ -52,7 +53,8 @@ fn key(path: &Path, size: u64) -> Key {
     (name.to_string_lossy().to_lowercase(), size)
 }
 
-/// What is written down about an upload.
+/// What is written down about an upload. Records of older versions have to stay
+/// readable: whatever is added here needs a default.
 #[derive(Clone, Serialize, Deserialize)]
 struct Row {
     account: UserId,
@@ -119,7 +121,6 @@ struct Lists {
     /// Not known, or no longer.
     drive: Option<Drive>,
     looking: Option<Task<()>>,
-    rewritten: bool,
     opened: Option<Opened>,
 }
 
@@ -129,8 +130,7 @@ impl Lists {
     }
 
     fn next_id(&mut self) -> UploadId {
-        self.last_id = (self.last_id + 1).max(paths::now().max(0) as u64);
-        UploadId(self.last_id)
+        UploadId(paths::next_id(&mut self.last_id))
     }
 
     fn forget_drive(&mut self) {
@@ -147,7 +147,7 @@ pub(super) struct Hub {
     lists: RefCell<Lists>,
     shown: Arc<Shown<UploadsState>>,
     progress: ProgressMap,
-    executor: Rc<LocalExecutor<'static>>,
+    executor: Weak<LocalExecutor<'static>>,
 }
 
 fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Records> {
@@ -155,16 +155,27 @@ fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Records> {
 }
 
 impl worker::Hub for Hub {
-    fn executor(&self) -> &LocalExecutor<'static> {
-        &self.executor
+    fn executor(&self) -> Rc<LocalExecutor<'static>> {
+        self.executor.upgrade().expect("this runs on it")
     }
 
-    async fn run(self: Rc<Self>, inbox: Receiver<Work<Self>>) {
+    fn database(&self) -> &Database {
+        &self.config.database
+    }
+
+    async fn open(self: &Rc<Self>) {
         self.load().await;
         self.show();
-        while let Ok(work) = inbox.recv().await {
-            work(&self);
-        }
+    }
+
+    async fn write_all(self: &Rc<Self>) {
+        self.save(&self.which(None, |_| true));
+        let opened = self.config.database.opened().await.ok();
+        self.lists().opened = opened;
+        self.show();
+    }
+
+    async fn close(self: &Rc<Self>) {
         let running = self.which(None, |state| {
             matches!(state, UploadState::Running | UploadState::Processing)
         });
@@ -180,7 +191,7 @@ impl Hub {
         pace: Pace,
         shown: Arc<Shown<UploadsState>>,
         progress: ProgressMap,
-        executor: Rc<LocalExecutor<'static>>,
+        executor: &Rc<LocalExecutor<'static>>,
     ) -> Rc<Self> {
         Rc::new(Self {
             at_once: RefCell::new(config.at_once),
@@ -189,7 +200,7 @@ impl Hub {
             lists: RefCell::default(),
             shown,
             progress,
-            executor,
+            executor: Rc::downgrade(executor),
         })
     }
 
@@ -221,29 +232,19 @@ impl Hub {
     }
 
     fn write(
-        self: &Rc<Self>,
+        &self,
         work: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<()> + Send + 'static,
     ) {
-        let reply = self.config.database.run(work);
-        self.spawn(|hub| hub.watch_write(reply));
+        // Whoever has the database tells what went wrong.
+        drop(self.config.database.run(work));
     }
 
-    /// When writing fails, the records may have been damaged and started anew.
-    async fn watch_write(self: Rc<Self>, reply: Reply<()>) {
-        if reply.await.is_ok() || std::mem::replace(&mut self.lists().rewritten, true) {
-            return;
-        }
-        self.save(&self.which(None, |_| true));
-        let opened = self.config.database.opened().await.ok();
-        self.lists().opened = opened;
-        self.show();
-    }
-
-    fn save(self: &Rc<Self>, ids: &[UploadId]) {
+    fn save(&self, ids: &[UploadId]) {
         if ids.is_empty() {
             return;
         }
-        let rows: Vec<_> = {
+        let ids: HashSet<_> = ids.iter().collect();
+        let rows: Records = {
             let lists = self.lists();
             let entries = lists.entries.iter().filter(|entry| ids.contains(&entry.id));
             let rows = entries
@@ -259,8 +260,17 @@ impl Hub {
         });
     }
 
-    fn forget(self: &Rc<Self>, id: UploadId) {
-        self.write(move |file| records::delete(file, JOBS, id.0));
+    fn forget(&self, ids: Vec<UploadId>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.write(move |file| {
+            let change = file.transaction()?;
+            for id in ids {
+                records::delete(&change, JOBS, id.0)?;
+            }
+            change.commit()
+        });
     }
 
     // What is shown.
@@ -298,7 +308,7 @@ impl Hub {
         self.skip_known();
         while let Some(id) = self.next() {
             let hub = self.clone();
-            let task = self.executor.spawn(async move {
+            let task = self.executor().spawn(async move {
                 let result = send(&hub, id).await;
                 hub.finish(id, result);
             });
@@ -313,20 +323,28 @@ impl Hub {
     }
 
     /// Takes off the list what is in the drive already.
-    fn skip_known(self: &Rc<Self>) {
-        let known: Vec<_> = {
-            let lists = self.lists();
+    fn skip_known(&self) {
+        let ids: Vec<_> = {
+            let mut guard = self.lists();
+            let lists = &mut *guard;
             let Some(drive) = &lists.drive else {
                 return;
             };
-            let waiting = lists.entries.iter().filter(|entry| is_waiting(entry));
-            waiting
-                .filter_map(|entry| Some((entry.id, drive.files.get(&entry.key())?.clone())))
-                .collect()
+            let is_known =
+                |entry: &mut Entry| is_waiting(entry) && drive.files.contains_key(&entry.key());
+            let known: Vec<_> = lists.entries.extract_if(.., is_known).collect();
+            let done = known.iter().map(|entry| {
+                Arc::new(Uploaded {
+                    id: entry.id,
+                    path: entry.row.path.clone(),
+                    file: drive.files[&entry.key()].clone(),
+                    already: true,
+                })
+            });
+            lists.finished.extend(done);
+            known.iter().map(|entry| entry.id).collect()
         };
-        for (id, file) in known {
-            self.keep(id, file, true);
-        }
+        self.forget(ids);
     }
 
     fn next(self: &Rc<Self>) -> Option<UploadId> {
@@ -336,7 +354,7 @@ impl Hub {
         }
         let Some(drive) = &lists.drive else {
             if lists.looking.is_none() {
-                lists.looking = Some(self.executor.spawn(self.clone().look()));
+                lists.looking = Some(self.executor().spawn(self.clone().look()));
             }
             return None;
         };
@@ -452,7 +470,7 @@ impl Hub {
                     lists.looking = None;
                 }
                 drop(lists);
-                self.keep(id, file, false);
+                self.keep(id, file);
             }
             Err(failure) => {
                 log::warn!("an upload failed: {:?}: {}", failure.kind, failure.detail);
@@ -480,7 +498,7 @@ impl Hub {
     }
 
     /// A file is in the drive.
-    fn keep(self: &Rc<Self>, id: UploadId, file: CloudFile, already: bool) {
+    fn keep(&self, id: UploadId, file: CloudFile) {
         let mut lists = self.lists();
         let Some(at) = lists.entries.iter().position(|entry| entry.id == id) else {
             return;
@@ -490,24 +508,23 @@ impl Hub {
             id,
             path: entry.row.path,
             file,
-            already,
+            already: false,
         }));
         drop(lists);
-        self.forget(id);
+        self.forget(vec![id]);
     }
 
     /// Ends transfers. The service knows how far they came.
-    fn stop(self: &Rc<Self>, ids: &[UploadId], state: &UploadState) {
-        for id in ids {
-            let task = {
-                let mut lists = self.lists();
-                lists.entry(*id).and_then(|entry| {
-                    entry.row.state = state.clone();
-                    entry.running.take()
-                })
-            };
-            drop(task);
+    fn stop(&self, ids: &[UploadId], state: &UploadState) {
+        let wanted: HashSet<_> = ids.iter().collect();
+        let mut tasks = Vec::new();
+        for entry in &mut self.lists().entries {
+            if wanted.contains(&entry.id) {
+                entry.row.state = state.clone();
+                tasks.extend(entry.running.take());
+            }
         }
+        drop(tasks);
         self.save(ids);
     }
 
@@ -521,7 +538,7 @@ impl Hub {
                 .entries
                 .iter()
                 .map(|entry| paths::key(&entry.row.path));
-            let mut there: std::collections::HashSet<_> = paths.collect();
+            let mut there: HashSet<_> = paths.collect();
             let last = lists.entries.iter().map(|entry| entry.row.place).max();
             let mut place = last.map_or(0, |last| last + 1);
             for file in files {
@@ -582,8 +599,9 @@ impl Hub {
         // Whatever it was, the user thinks that it is better now.
         lists.stopped = None;
         lists.forget_drive();
-        for id in ids {
-            if let Some(entry) = lists.entry(*id) {
+        let wanted: HashSet<_> = ids.iter().collect();
+        for entry in &mut lists.entries {
+            if wanted.contains(&entry.id) {
                 entry.row.state = UploadState::Waiting;
                 entry.outages = 0;
             }
@@ -598,6 +616,7 @@ impl Hub {
         ids: Option<Vec<UploadId>>,
         fits: impl Fn(&UploadState) -> bool,
     ) -> Vec<UploadId> {
+        let ids: Option<HashSet<_>> = ids.map(|ids| ids.into_iter().collect());
         let lists = self.lists();
         let wanted = lists.entries.iter().filter(|entry| {
             fits(&entry.row.state) && ids.as_ref().is_none_or(|ids| ids.contains(&entry.id))
@@ -628,17 +647,22 @@ impl Hub {
     }
 
     pub fn cancel(self: &Rc<Self>, ids: Option<Vec<UploadId>>) {
-        for id in self.which(ids, |_| true) {
-            let mut lists = self.lists();
-            let at = lists.entries.iter().position(|entry| entry.id == id);
-            let entry = at.map(|at| lists.entries.remove(at));
-            if let Some(entry) = entry {
-                lists.cancelled.insert(id, entry.row);
-                drop(lists);
-                drop(entry.running);
-                self.forget(id);
+        let wanted: HashSet<_> = self.which(ids, |_| true).into_iter().collect();
+        let (mut gone, mut tasks) = (Vec::new(), Vec::new());
+        {
+            let mut guard = self.lists();
+            let lists = &mut *guard;
+            let entries = lists
+                .entries
+                .extract_if(.., |entry| wanted.contains(&entry.id));
+            for entry in entries {
+                gone.push(entry.id);
+                tasks.extend(entry.running);
+                lists.cancelled.insert(entry.id, entry.row);
             }
         }
+        drop(tasks);
+        self.forget(gone);
         self.pump();
     }
 
@@ -700,7 +724,7 @@ fn fits(space: CloudSpace, size: u64) -> bool {
 async fn read_drive(cloud: &dyn Cloud) -> Outcome<Drive> {
     let mut files = HashMap::new();
     let mut from = None;
-    loop {
+    for _ in 0..PAGES {
         let found = cloud.cloud_files(from).await?;
         for file in found.page.items {
             files.insert(key(Path::new(&*file.name), file.size), file);
@@ -711,6 +735,10 @@ async fn read_drive(cloud: &dyn Cloud) -> Outcome<Drive> {
             return Ok(Drive { files, space });
         }
     }
+    Err(Failure::new(
+        Kind::Service,
+        "the list of the drive has no end",
+    ))
 }
 
 async fn send(hub: &Rc<Hub>, id: UploadId) -> Outcome<CloudFile> {

@@ -1,9 +1,4 @@
-use std::{
-    collections::HashMap,
-    path::Path,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use lapis_model::{FileId, Origin};
 use lapis_store::Opened;
@@ -54,17 +49,18 @@ pub struct Scan {
 pub struct Songs {
     all: Vec<Arc<LocalSong>>,
     unplayable: Vec<Arc<LocalSong>>,
-    albums: OnceLock<Arc<[Group]>>,
-    artists: OnceLock<Arc<[Group]>>,
+    albums: Arc<[Group]>,
+    artists: Arc<[Group]>,
 }
 
 impl Songs {
     /// Both in the order of their ids.
     pub(super) fn new(all: Vec<Arc<LocalSong>>, unplayable: Vec<Arc<LocalSong>>) -> Self {
         Self {
+            albums: albums(&all),
+            artists: artists(&all),
             all,
             unplayable,
-            ..Self::default()
         }
     }
 
@@ -105,15 +101,13 @@ impl Songs {
         &self.unplayable
     }
 
-    // Groups are put together when they are first asked for.
-
     pub fn albums(&self) -> Arc<[Group]> {
-        self.albums.get_or_init(|| albums(&self.all)).clone()
+        self.albums.clone()
     }
 
     /// A song of several artists is with each of them.
     pub fn artists(&self) -> Arc<[Group]> {
-        self.artists.get_or_init(|| artists(&self.all)).clone()
+        self.artists.clone()
     }
 }
 

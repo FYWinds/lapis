@@ -41,6 +41,8 @@ pub use download::{
     check_folder,
 };
 pub use label::{LabelError, NewTags, label};
+/// Tells when the state of one of them is another one.
+pub use lapis_disk::Watch;
 pub use library::{
     CuePart, FileState, Folder, FolderId, Group, GroupOrder, Library, LibraryOptions, LibraryState,
     LocalSong, LocalSound, MatchedBy, Online, OnlineSong, SCHEMA as LIBRARY_SCHEMA, Scan,
@@ -48,7 +50,6 @@ pub use library::{
 };
 pub use ncm::{AudioFile, AudioReader};
 pub use note::{FileFacts, Note, NoteKind, NotedSong, nominal_bitrate};
-pub use signal::Watch;
 pub use tags::{FileInfo, Format, Problem, Tags, cover, read};
 pub use transfers::{Failure, Progress};
 pub use uploads::{

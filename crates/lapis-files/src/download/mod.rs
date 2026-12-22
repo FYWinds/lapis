@@ -15,6 +15,7 @@ use std::{
 
 use blocking::unblock;
 use bytes::Bytes;
+use lapis_disk::Watch;
 use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Track};
 use lapis_store::{
     Database, Opened, Schema,
@@ -23,10 +24,10 @@ use lapis_store::{
 
 pub use job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState};
 
-use self::hub::{Hub, ProgressMap};
+use self::hub::{Hub, ProgressMap, Shelf};
 use crate::{
     Failure, Progress, paths,
-    signal::{Shown, Watch},
+    signal::Shown,
     transfers::Pace,
     worker::{Hub as _, Worker},
 };
@@ -99,8 +100,7 @@ pub struct DownloadsState {
     pub opened: Opened,
     /// In the order they are loaded in.
     pub jobs: Arc<[Arc<Job>]>,
-    /// What is done, the last one at the end.
-    pub files: Arc<[Arc<Downloaded>]>,
+    shelf: Shelf,
     /// Why nothing goes on although there is something waiting. It is over when
     /// the user goes on with anything, or takes another folder; when it is the
     /// network, it also ends by itself.
@@ -111,11 +111,15 @@ pub struct DownloadsState {
 }
 
 impl DownloadsState {
+    /// What is done, the last one at the end.
+    pub fn files(&self) -> &Arc<[Arc<Downloaded>]> {
+        &self.shelf.files
+    }
+
     /// The file of a song or an episode, if it is there: then it can be played
-    /// without the network.
+    /// without the network. Can be asked for every row of a long list.
     pub fn file_of(&self, track: Track) -> Option<&Arc<Downloaded>> {
-        let mut files = self.files.iter();
-        files.find(|file| !file.missing && file.item.track() == track)
+        self.shelf.files.get(*self.shelf.places.get(&track)?)
     }
 }
 
@@ -163,7 +167,7 @@ impl Downloads {
             loaded: false,
             opened: Opened::AsLeft,
             jobs: Arc::default(),
-            files: Arc::default(),
+            shelf: Shelf::default(),
             stopped: None,
             held: false,
             folder: config.settings.folder.clone(),
@@ -267,7 +271,7 @@ impl Downloads {
     }
 
     /// Takes files off the list. With `recycle` they go into the recycle bin,
-    /// with their lyrics. Answers with the ones that could not go, which are
+    /// with the lyrics that came with them. Answers with the ones that could not go, which are
     /// still on the list.
     pub fn remove(
         &self,
@@ -279,10 +283,11 @@ impl Downloads {
     }
 
     /// Takes back [`Downloads::remove`]. The files come out of the recycle bin.
-    /// Works until the next start.
-    pub fn restore(&self, files: Vec<DownloadId>) -> Answer<()> {
+    /// Answers with the ones that did not, which are missing then. Works until
+    /// the next start.
+    pub fn restore(&self, files: Vec<DownloadId>) -> Answer<Vec<(DownloadId, Error)>> {
         self.worker
-            .ask_async(async move |hub| hub.restore(files).await)
+            .ask_async(async move |hub| Ok(hub.restore(files).await))
     }
 
     /// Looks which files are still there. That also happens at the start.
@@ -292,7 +297,7 @@ impl Downloads {
 
     pub fn space(&self) -> Answer<Space> {
         let state = self.state();
-        let files = state.files.iter().filter(|file| !file.missing);
+        let files = state.files().iter().filter(|file| !file.missing);
         let used = files.map(|file| file.size).sum();
         let folder = state.folder.clone();
         Box::pin(async move {
@@ -308,9 +313,11 @@ impl Downloads {
 pub fn check_folder(folder: impl Into<PathBuf>) -> impl Future<Output = Result<(), Failure>> {
     let folder = folder.into();
     unblock(move || {
-        let parts = transfer::prepare(&folder)?;
-        // Not if there is something in it.
-        let _ = std::fs::remove_dir(parts);
+        let is_used = transfer::has_parts_dir(&folder);
+        transfer::prepare(&folder)?;
+        if !is_used {
+            transfer::remove_parts_dir(&folder);
+        }
         Ok(())
     })
 }

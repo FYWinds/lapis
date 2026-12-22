@@ -1,6 +1,7 @@
 //! Paths as Windows compares them, and moving files about.
 
 use std::{
+    collections::HashMap,
     fs, io,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
@@ -22,6 +23,17 @@ pub(crate) fn millis(time: SystemTime) -> i64 {
         Ok(after) => after.as_millis() as i64,
         Err(before) => -(before.duration().as_millis() as i64),
     }
+}
+
+/// An id that was never given before, also not by another process that works
+/// with the same records.
+pub(crate) fn next_id(last: &mut u64) -> u64 {
+    /// The time goes above these bits, which are different everywhere.
+    const RANDOM: u32 = 20;
+    let time = now().max(0) as u64;
+    let new = time << RANDOM | fastrand::u64(..1 << RANDOM);
+    *last = new.max(*last + 1);
+    *last
 }
 
 /// The same for all ways to write the case of a path.
@@ -108,17 +120,20 @@ pub(crate) fn recycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
 }
 
 /// Takes files out of the recycle bin again, the one that was put there last if
-/// there are several.
-pub(crate) fn unrecycle(paths: &[PathBuf]) -> Result<(), Error> {
-    let wanted: Vec<_> = paths.iter().filter(|path| !path.exists()).collect();
-    if wanted.is_empty() {
-        return Ok(());
+/// there are several, and says which ones did not come, and why.
+pub(crate) fn unrecycle(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+    let (mut wanted, mut failed) = (Vec::new(), Vec::new());
+    for path in paths.into_iter().filter(|path| !path.exists()) {
+        // Its directory may have become empty and been removed.
+        match path.parent().map_or(Ok(()), fs::create_dir_all) {
+            Ok(()) => wanted.push(path),
+            Err(error) => failed.push((path, storage(error))),
+        }
     }
-    for dir in wanted.iter().filter_map(|path| path.parent()) {
-        // It may have become empty and been removed.
-        fs::create_dir_all(dir).map_err(storage)?;
+    if !wanted.is_empty() {
+        failed.extend(bin::take(wanted));
     }
-    bin::take(&wanted)
+    failed
 }
 
 fn not_in_the_bin() -> Error {
@@ -132,18 +147,29 @@ mod real_bin {
         trash::delete(path).map_err(storage)
     }
 
-    pub fn take(paths: &[&PathBuf]) -> Result<(), Error> {
-        let mut items = trash::os_limited::list().map_err(storage)?;
-        items.sort_by_key(|item| std::cmp::Reverse(item.time_deleted));
-        let mut found = Vec::new();
-        for path in paths {
-            let path = key(path);
-            let at = items
-                .iter()
-                .position(|item| key(&item.original_path()) == path);
-            found.push(items.remove(at.ok_or_else(not_in_the_bin)?));
-        }
-        trash::os_limited::restore_all(found).map_err(storage)
+    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+        let mut items = match trash::os_limited::list() {
+            Ok(items) => items,
+            Err(error) => {
+                let error = storage(error);
+                return paths
+                    .into_iter()
+                    .map(|path| (path, error.clone()))
+                    .collect();
+            }
+        };
+        items.sort_by_key(|item| item.time_deleted);
+        let mut last: HashMap<_, _> = items
+            .into_iter()
+            .map(|item| (key(&item.original_path()), item))
+            .collect();
+        let take = |path: PathBuf| {
+            let item = last.remove(&key(&path)).ok_or_else(not_in_the_bin);
+            // One by one: a failure ends the whole call.
+            let taken = item.and_then(|i| trash::os_limited::restore_all([i]).map_err(storage));
+            taken.err().map(|error| (path, error))
+        };
+        paths.into_iter().filter_map(take).collect()
     }
 }
 
@@ -153,10 +179,7 @@ use real_bin as bin;
 /// Tests must not fill the recycle bin of whoever runs them.
 #[cfg(test)]
 mod bin {
-    use std::{
-        collections::HashMap,
-        sync::{LazyLock, Mutex},
-    };
+    use std::sync::{LazyLock, Mutex};
 
     use super::*;
 
@@ -169,12 +192,15 @@ mod bin {
         Ok(())
     }
 
-    pub fn take(paths: &[&PathBuf]) -> Result<(), Error> {
-        for path in paths {
-            let bytes = FILES.lock().unwrap().remove(&key(path));
-            fs::write(path, bytes.ok_or_else(not_in_the_bin)?).map_err(storage)?;
-        }
-        Ok(())
+    pub fn take(paths: Vec<PathBuf>) -> Vec<(PathBuf, Error)> {
+        let take = |path: PathBuf| {
+            let bytes = FILES.lock().unwrap().remove(&key(&path));
+            let taken = bytes
+                .ok_or_else(not_in_the_bin)
+                .and_then(|bytes| fs::write(&path, bytes).map_err(storage));
+            taken.err().map(|error| (path, error))
+        };
+        paths.into_iter().filter_map(take).collect()
     }
 }
 
@@ -212,9 +238,33 @@ mod tests {
         fs::write(&path, "content").unwrap();
         real_bin::put(&path).unwrap();
         assert!(!path.exists());
-        real_bin::take(&[&path]).unwrap();
+        let other = dir.path().join("other");
+        let failed = real_bin::take(vec![other.clone(), path.clone()]);
         assert_eq!(fs::read(&path).unwrap(), b"content");
-        assert!(real_bin::take(&[&dir.path().join("other")]).is_err());
+        assert_eq!((failed.len(), &failed[0].0), (1, &other));
+    }
+
+    #[test]
+    fn what_is_in_the_bin_comes_back_without_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = ["a", "b", "c"].map(|name| dir.path().join(name));
+        fs::write(&files[0], "a").unwrap();
+        fs::write(&files[2], "c").unwrap();
+        assert!(recycle(files.to_vec()).is_empty());
+        let failed = unrecycle(files.to_vec());
+        assert!(files[0].exists() && files[2].exists());
+        assert_eq!((failed.len(), &failed[0].0), (1, &files[1]));
+        assert_eq!(failed[0].1.kind, ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn ids_only_grow() {
+        let mut last = u64::MAX >> 1;
+        assert_eq!(next_id(&mut last), (u64::MAX >> 1) + 1);
+        let (mut one, mut other) = (0, 0);
+        let first = next_id(&mut one);
+        assert!(next_id(&mut one) > first && i64::try_from(first).is_ok());
+        assert_ne!(next_id(&mut one), next_id(&mut other));
     }
 
     #[test]

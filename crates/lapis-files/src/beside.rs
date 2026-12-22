@@ -86,10 +86,12 @@ fn find_lyrics(path: &Path) -> io::Result<Option<LyricSheet>> {
 }
 
 /// Reads the text of an `.lrc` file. When there are two lines for the same
-/// moment, the second is the translation of the first.
+/// moment, the second is the translation of the first. Text without any times is
+/// taken as it is.
 pub fn parse_lyrics(text: &str) -> LyricSheet {
     let mut credits = Vec::new();
     let mut lines: BTreeMap<Duration, Vec<Arc<str>>> = BTreeMap::new();
+    let mut untimed: Vec<&str> = Vec::new();
     // Positive makes everything earlier.
     let mut offset = 0;
     for line in text.lines().map(str::trim) {
@@ -113,27 +115,52 @@ pub fn parse_lyrics(text: &str) -> LyricSheet {
             }
             rest = after.trim_start();
         }
-        if !rest.is_empty() {
+        if rest.is_empty() {
+            continue;
+        }
+        if times.is_empty() {
+            if !rest.starts_with('[') {
+                untimed.push(rest);
+            }
+        } else {
+            // One text, however often it is sung.
+            let text: Arc<str> = rest.into();
             for time in times {
-                lines.entry(time).or_default().push(rest.into());
+                lines.entry(time).or_default().push(text.clone());
             }
         }
     }
+    let line = |start, text, translation| LyricLine {
+        start,
+        end: None,
+        text,
+        words: Arc::default(),
+        translation,
+        romanization: None,
+    };
+    if lines.is_empty() {
+        let lines = untimed.into_iter();
+        return LyricSheet {
+            credits: credits.into(),
+            timed: false,
+            lines: lines
+                .map(|text| line(Duration::ZERO, text.into(), None))
+                .collect(),
+        };
+    }
     let by = Duration::from_millis(i64::unsigned_abs(offset));
-    let lines = lines.into_iter().map(|(time, mut texts)| LyricLine {
-        start: match offset > 0 {
+    let lines = lines.into_iter().map(|(time, mut texts)| {
+        let start = match offset > 0 {
             true => time.saturating_sub(by),
             false => time + by,
-        },
-        end: None,
-        translation: (texts.len() > 1).then(|| texts.swap_remove(1)),
-        text: texts.swap_remove(0),
-        words: Arc::default(),
-        romanization: None,
+        };
+        let translation = (texts.len() > 1).then(|| texts.swap_remove(1));
+        line(start, texts.swap_remove(0), translation)
     });
     LyricSheet {
-        lines: lines.collect(),
         credits: credits.into(),
+        timed: true,
+        lines: lines.collect(),
     }
 }
 
@@ -197,6 +224,28 @@ mod tests {
         ] {
             assert!(parse_lyrics(text).lines.is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn text_without_times_is_shown_as_it_is() {
+        let sheet = parse_lyrics("[ti:title]\none\n\n[remark]\ntwo\n");
+        assert!(!sheet.timed);
+        let lines: Vec<_> = sheet.lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(lines, ["one", "two"]);
+        // With times on others, it is not sung.
+        let sheet = parse_lyrics("one\n[00:01]two");
+        assert!(sheet.timed);
+        assert_eq!(sheet.lines.len(), 1);
+    }
+
+    #[test]
+    fn a_small_file_does_not_become_large() {
+        let marks: String = (0..50_000).map(|n| format!("[{n}:0]")).collect();
+        let sheet = parse_lyrics(&format!("{marks}{}", "长".repeat(200_000)));
+        assert_eq!(sheet.lines.len(), 50_000);
+        // All of them are the same text in the memory.
+        let mut lines = sheet.lines.iter();
+        assert!(lines.all(|line| Arc::ptr_eq(&line.text, &sheet.lines[0].text)));
     }
 
     #[test]

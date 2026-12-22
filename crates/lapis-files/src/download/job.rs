@@ -36,9 +36,9 @@ impl Item {
         self
     }
 
-    pub(super) fn is_same(&self, other: &Self) -> bool {
-        self.track() == other.track()
-            && matches!(self, Self::Cloud(_)) == matches!(other, Self::Cloud(_))
+    /// The same for the same file, and whether it is one of the user's own.
+    pub(super) fn key(&self) -> (Track, bool) {
+        (self.track(), matches!(self, Self::Cloud(_)))
     }
 
     pub(super) fn duration(&self) -> Duration {
@@ -178,6 +178,9 @@ pub struct Downloaded {
     pub finished_at: i64,
     /// The sound is right, but its tags could not be written.
     pub untagged: bool,
+    /// The lyrics beside it were written with it.
+    #[serde(default)]
+    pub lyrics: bool,
     /// Somebody took the file away.
     #[serde(skip)]
     pub missing: bool,

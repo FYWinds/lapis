@@ -1,4 +1,4 @@
-use lapis_model::{Access, EpisodeId, PodcastCategoryId, PodcastId, PodcastRef, UserId, UserRef};
+use lapis_model::{Access, EpisodeId, PodcastId, PodcastRef, UserId, UserRef};
 
 use super::*;
 
@@ -153,7 +153,7 @@ fn an_episode_has_a_note_too() {
         brand: "牌子".into(),
         serial: 4,
         podcast_description: "说明".into(),
-        category: PodcastCategoryId(9),
+        category: 9,
         category_name: "分类".into(),
         podcast_fee: 0,
         podcast_fee_scope: 1,

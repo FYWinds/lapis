@@ -50,9 +50,12 @@ impl Home {
         self.library = None;
         let database = Database::open(self.dir.path().join("test.db"), [SCHEMA]);
         let preferences = Arc::new(Preferences::open(self.dir.path()));
-        let settle = Duration::from_millis(50);
+        let pace = Pace {
+            settle: Duration::from_millis(50),
+            gap: Duration::from_millis(1),
+        };
         self.library
-            .insert(Library::build(database, preferences, options, settle))
+            .insert(Library::build(database, preferences, options, pace))
     }
 }
 
@@ -533,6 +536,98 @@ fn the_service_knows_some_songs() {
     service.change(|shop| shop.offline = true);
     let failed = block_on(library.identify(catalog, state.songs.all())).unwrap_err();
     assert_eq!(failed.kind, ErrorKind::Offline);
+}
+
+#[test]
+fn the_service_is_left_alone_when_it_does_not_answer() {
+    let mut home = Home::new();
+    for n in 0..BATCH * 5 {
+        home.put(&format!("{n}.flac"), &testing::flac(40));
+    }
+    let music = home.music();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let state = library.settled();
+    let service = Service::new();
+    let broken = || Error::new(ErrorKind::Server, "broken");
+    // One failure is only about its own songs.
+    service.change(|shop| {
+        shop.fail_identify.push_back(broken());
+        shop.known.insert("240".into(), song(1, "240"));
+    });
+    let known = library.identify(Arc::new(service.clone()), state.songs.all());
+    assert_eq!(block_on(known), Ok(1));
+    assert_eq!(service.change(|shop| shop.identified.len()), 5);
+    service.change(|shop| {
+        shop.identified.clear();
+        shop.fail_identify.extend([broken(), broken(), broken()]);
+    });
+    let known = library.identify(Arc::new(service.clone()), state.songs.all());
+    assert!(block_on(known).is_err());
+    assert_eq!(service.change(|shop| shop.identified.len()), 3);
+}
+
+#[test]
+fn a_new_database_gets_everything_again() {
+    let mut home = Home::new();
+    home.put_song("a.mp3", &named("甲"));
+    let music = home.music();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let id = library.settled().songs.all()[0].id;
+    library.set_online(vec![(id, Online::Nothing)]);
+    let database = block_on(library.ask(|core| Ok(core.database().clone()))).unwrap();
+    testing::damage(&database);
+    drop(database);
+    let library = home.open(quiet());
+    let song = library.settled().songs.all()[0].clone();
+    assert_eq!((song.id, &song.online), (id, &Online::Nothing));
+}
+
+#[test]
+fn records_that_are_not_understood_stay() {
+    let mut home = Home::new();
+    home.put_song("a.mp3", &named("甲"));
+    let music = home.music();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let id = library.settled().songs.all()[0].id.0 as i64;
+    home.library = None;
+    let file = home.dir.path().join("test.db");
+    let record = |change: Option<&str>| {
+        let database = Database::open(&file, [SCHEMA]);
+        let change = change.map(str::to_owned);
+        block_on(database.run(move |file| {
+            if let Some(record) = change {
+                let change = "UPDATE library_files SET record = ? WHERE id = ?";
+                file.execute(change, (record, id))?;
+            }
+            let record = "SELECT record FROM library_files WHERE id = ?";
+            file.query_row(record, [id], |row| row.get::<_, String>(0))
+        }))
+        .unwrap()
+    };
+    let known = record(None);
+    // As a later version might write it.
+    let later = known.replace("\"Unknown\"", "{\"Later\":1}");
+    assert_ne!(later, known);
+    record(Some(&later));
+    // The file is read anew meanwhile.
+    let state = home.open(quiet()).scanned();
+    assert_eq!(titles(&state), ["甲"]);
+    assert_ne!(state.songs.all()[0].id.0 as i64, id);
+    home.library = None;
+    assert_eq!(record(None), later);
+    // It is there again once it is understood, and only once.
+    record(Some(&known));
+    let state = home.open(quiet()).settled();
+    let ids: Vec<_> = state
+        .songs
+        .all()
+        .iter()
+        .map(|song| song.id.0 as i64)
+        .collect();
+    assert_eq!(ids, [id]);
 }
 
 #[test]

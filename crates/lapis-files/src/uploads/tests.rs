@@ -9,6 +9,7 @@ use super::*;
 use crate::{
     label::{NewTags, label},
     testing::{self, PATIENCE, Service, cloud_file},
+    worker::Hub as _,
 };
 
 const QUICK: Pace = Pace {
@@ -364,4 +365,20 @@ fn nothing_is_sent_while_it_is_held() {
     assert_eq!(home.sent().len(), 1);
     home.uploads().hold(false);
     home.done(1);
+}
+
+#[test]
+fn a_new_database_gets_everything_again() {
+    let mut home = Home::new();
+    let file = home.put("a.mp3", 100);
+    home.stop_at("a.mp3", 50);
+    let jobs = home.add(&[&file]).jobs;
+    home.sent_up_to(jobs[0], 50);
+    let database = home.uploads().worker.ask(|hub| hub.database().clone());
+    testing::damage(&block_on(database).unwrap());
+    home.until("the news", |state| {
+        matches!(state.opened, Opened::Replaced(_))
+    });
+    home.open();
+    assert_eq!(home.uploads().state().jobs[0].id, jobs[0]);
 }

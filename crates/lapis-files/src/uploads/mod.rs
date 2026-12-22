@@ -11,17 +11,13 @@ use std::{
 };
 
 use blocking::unblock;
+use lapis_disk::Watch;
 use lapis_model::{Answer, Cloud, CloudFile, Error, ErrorKind, UserId};
 use lapis_store::{Database, Opened, Schema};
 use serde::{Deserialize, Serialize};
 
 use self::hub::{Hub, ProgressMap};
-use crate::{
-    Failure, Progress,
-    signal::{Shown, Watch},
-    transfers::Pace,
-    worker::Worker,
-};
+use crate::{Failure, Progress, signal::Shown, transfers::Pace, worker::Worker};
 
 /// The tables of [`Uploads`].
 pub const SCHEMA: Schema = Schema {

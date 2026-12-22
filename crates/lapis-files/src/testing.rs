@@ -15,8 +15,8 @@ use lapis_model::{
     Access, Album, AlbumId, AlbumRef, AlbumSummary, Answer, Artist, ArtistId, ArtistRef, Artwork,
     AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor,
     DislikeReason, Download, EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media,
-    MediaRequest, Page, Picks, PlayReport, Playback, Playlist, PlaylistId, PodcastCategoryId,
-    Purpose, Quality, Result, Roamed, Song, SongId, Track, Trial, Upload, UploadStep, Uploading,
+    MediaRequest, Page, Picks, PlayReport, Playback, Playlist, PlaylistId, Purpose, Quality,
+    Result, Roamed, Song, SongId, Track, Trial, Upload, UploadStep, Uploading,
 };
 use md5::{Digest, Md5};
 
@@ -96,6 +96,18 @@ pub fn m4a(seconds: u32) -> Vec<u8> {
     [make(head + 8), atom(b"mdat", &[&sound])].concat()
 }
 
+/// What becomes of a database when a page of it turns out to be damaged.
+pub fn damage(database: &lapis_store::Database) {
+    use lapis_store::rusqlite::{Error, ffi};
+    let before = database.generation();
+    let found = database.run(|_| {
+        let corrupt = ffi::Error::new(ffi::SQLITE_CORRUPT);
+        Err::<(), _>(Error::SqliteFailure(corrupt, None))
+    });
+    assert!(futures_lite::future::block_on(found).is_err());
+    assert!(futures_lite::future::block_on(database.replaced(before)));
+}
+
 // The service.
 
 /// Long enough for a busy machine. Only waited for when a test fails.
@@ -148,6 +160,8 @@ pub struct Shop {
     pub offline: bool,
     /// Digests that are not the ones of the file, once for each.
     pub digests: HashMap<Track, VecDeque<Option<String>>>,
+    /// Sizes that are not the ones of the file.
+    pub sizes: HashMap<Track, u64>,
     pub labels: HashMap<Track, Label>,
     pub trial: bool,
     pub lyrics: HashMap<SongId, String>,
@@ -162,6 +176,10 @@ pub struct Shop {
     /// The upload stops here until that is changed; at the size of the file the
     /// service has all of it and does not get done.
     pub stop_uploads: HashMap<Arc<str>, u64>,
+    /// Fail in this order, before anything works.
+    pub fail_identify: VecDeque<Error>,
+    /// How many songs it was asked about at a time.
+    pub identified: Vec<usize>,
     addresses: Vec<Arc<[u8]>>,
     wakers: Vec<Waker>,
 }
@@ -191,13 +209,14 @@ impl Shop {
         }
         let file = self.files.get(&track).ok_or(error(ErrorKind::NotFound))?;
         self.addresses.push(file.clone());
+        let size_told = self.sizes.get(&track).copied();
         let digest = self.digests.get_mut(&track).and_then(VecDeque::pop_front);
         Ok(Media {
             track,
             url: self.addresses.len().to_string().into(),
             quality,
             container: None,
-            size: file.len() as u64,
+            size: size_told.unwrap_or(file.len() as u64),
             bitrate: 128_000,
             gain: Some(-1.5),
             peak: Some(0.5),
@@ -343,7 +362,7 @@ impl Playback for Service {
                     brand: "牌子".into(),
                     serial: 4,
                     podcast_description: "说明".into(),
-                    category: PodcastCategoryId(9),
+                    category: 9,
                     category_name: "分类".into(),
                     podcast_fee: 0,
                     podcast_fee_scope: 0,
@@ -421,6 +440,10 @@ impl Catalog for Service {
         self.answer(|shop| {
             if shop.offline {
                 return Err(error(ErrorKind::Offline));
+            }
+            shop.identified.push(files.len());
+            if let Some(error) = shop.fail_identify.pop_front() {
+                return Err(error);
             }
             let known = files
                 .iter()

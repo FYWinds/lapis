@@ -18,7 +18,9 @@ use std::{
     time::Duration,
 };
 
+use async_io::Timer;
 use blocking::unblock;
+use lapis_disk::Watch;
 use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result, SongId};
 use lapis_store::{Database, Opened, Preferences, Schema};
 
@@ -32,11 +34,7 @@ use self::{
     core::{Core, Message},
     scan::Stamp,
 };
-use crate::{
-    ncm::AudioFile,
-    paths,
-    signal::{Shown, Watch},
-};
+use crate::{ncm::AudioFile, paths, signal::Shown, tags};
 
 /// The tables of [`Library`].
 pub const SCHEMA: Schema = Schema {
@@ -59,8 +57,19 @@ pub const SCHEMA: Schema = Schema {
 /// How long a file has to be left alone before it is read: whoever writes it
 /// should be done.
 const SETTLE: Duration = Duration::from_secs(3);
+/// Until the service is asked about more songs.
+const GAP: Duration = Duration::from_secs(1);
 /// How many songs the service is asked about at once.
 const BATCH: usize = 50;
+/// Answers that fail in a row before it is left alone.
+const FAILURES: u32 = 3;
+
+/// Waiting times, shorter in tests.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    settle: Duration,
+    gap: Duration,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryOptions {
@@ -109,6 +118,7 @@ pub struct LocalSound {
 /// something came of it.
 pub struct Library {
     shown: Arc<Shown<LibraryState>>,
+    gap: Duration,
     inbox: Sender<Message>,
     thread: Option<JoinHandle<()>>,
 }
@@ -122,14 +132,18 @@ impl Library {
         preferences: Arc<Preferences>,
         options: LibraryOptions,
     ) -> Self {
-        Self::build(database, preferences, options, SETTLE)
+        let pace = Pace {
+            settle: SETTLE,
+            gap: GAP,
+        };
+        Self::build(database, preferences, options, pace)
     }
 
     fn build(
         database: Database,
         preferences: Arc<Preferences>,
         options: LibraryOptions,
-        settle: Duration,
+        pace: Pace,
     ) -> Self {
         let shown = Arc::new(Shown::new(LibraryState {
             loaded: false,
@@ -144,7 +158,7 @@ impl Library {
             preferences,
             shown.clone(),
             options,
-            settle,
+            pace.settle,
             inbox.clone(),
         );
         let thread = thread::Builder::new()
@@ -153,6 +167,7 @@ impl Library {
             .expect("a thread");
         Self {
             shown,
+            gap: pace.gap,
             inbox,
             thread: Some(thread),
         }
@@ -235,22 +250,28 @@ impl Library {
     }
 
     /// Takes back [`Library::remove`]. The files come out of the recycle bin.
-    pub fn restore(&self, songs: Vec<FileId>) -> Answer<()> {
+    /// Answers with the ones that did not, whose songs are missing then.
+    pub fn restore(&self, songs: Vec<FileId>) -> Answer<Vec<(FileId, Error)>> {
         let ids = songs.clone();
         let files = self.ask(move |core| {
-            let files = ids.iter().filter_map(|id| core.file_of(*id));
+            let files = ids.iter().filter_map(|id| Some((*id, core.file_of(*id)?)));
             Ok(files.collect::<Vec<_>>())
         });
         let inbox = self.inbox.clone();
         run(async move {
             let files = files.await?;
-            // One that was missing before is not in there.
-            let result = unblock(move || paths::unrecycle(&files)).await;
-            let _ = inbox.send(Message::Do(Box::new(move |core| core.unhide(&songs))));
-            result.or_else(|error| match error.kind {
-                ErrorKind::NotFound => Ok(()),
-                _ => Err(error),
+            let failed = unblock(move || {
+                let paths = files.iter().map(|(_, path)| path.clone()).collect();
+                let failed = paths::unrecycle(paths).into_iter();
+                let failed = failed.filter_map(|(path, error)| {
+                    let (id, _) = files.iter().find(|(_, other)| *other == path)?;
+                    Some((*id, error))
+                });
+                failed.collect()
             })
+            .await;
+            let _ = inbox.send(Message::Do(Box::new(move |core| core.unhide(&songs))));
+            Ok(failed)
         })
     }
 
@@ -266,7 +287,7 @@ impl Library {
                     size: meta.len(),
                     modified: meta.modified().map_or(0, paths::millis),
                 };
-                let info = scan::read_info(&path)?;
+                let info = tags::read(&path)?;
                 Ok::<_, std::io::Error>((path, stamp, info))
             })
             .await
@@ -329,26 +350,35 @@ impl Library {
 
     /// Asks the service which songs these are, a few at a time; the answers show
     /// as they come. Answers with how many it knew. When the answer is dropped,
-    /// what was not asked yet is left out.
+    /// what was not asked yet is left out. Ends early, with an error, if the
+    /// service fails to answer several times in a row.
     ///
     /// Leaves alone what the user or the files themselves say.
     pub fn identify(&self, catalog: Arc<dyn Catalog>, songs: &[Arc<LocalSong>]) -> Answer<usize> {
         let unknown = songs.iter().filter(|song| song.online == Online::Unknown);
         let songs: Vec<_> = unknown.map(|song| (song.id, song.file_tags())).collect();
-        let inbox = self.inbox.clone();
+        let (inbox, gap) = (self.inbox.clone(), self.gap);
         Box::pin(async move {
-            let (mut known, mut failed) = (0, None);
-            for songs in songs.chunks(BATCH) {
+            let (mut known, mut failed, mut in_a_row) = (0, None, 0);
+            for (batch, songs) in songs.chunks(BATCH).enumerate() {
+                if batch > 0 {
+                    Timer::after(gap).await;
+                }
                 let tags = songs.iter().map(|(_, tags)| tags.clone()).collect();
                 let found = match catalog.identify(tags).await {
                     Ok(found) => found,
-                    // The next ones may work, unless nothing does.
-                    Err(error) if error.kind == ErrorKind::Server => {
+                    // It may only be about these songs.
+                    Err(error) if matches!(error.kind, ErrorKind::Server | ErrorKind::Protocol) => {
+                        in_a_row += 1;
+                        if in_a_row == FAILURES {
+                            return Err(error);
+                        }
                         failed = Some(error);
                         continue;
                     }
                     Err(error) => return Err(error),
                 };
+                in_a_row = 0;
                 let ids = songs.iter().map(|(id, _)| *id);
                 let answers: Vec<_> = ids
                     .zip(found)

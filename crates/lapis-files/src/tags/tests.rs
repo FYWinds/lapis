@@ -171,6 +171,31 @@ fn a_tag_in_front_of_the_wrong_kind_of_file_is_read() {
 }
 
 #[test]
+fn sound_far_behind_the_tag_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = put(&dir, "bare", &testing::mp3(61));
+    let path = dir.path().join("a.mp3");
+    let tags = NewTags {
+        title: "歌",
+        ..NewTags::default()
+    };
+    label(&bare, &path, &tags).unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    let sound = bytes.windows(2).position(|w| w == [0xFF, 0xFB]).unwrap();
+    bytes.splice(sound..sound, [0; 5000]);
+    fs::write(&path, bytes).unwrap();
+    let info = read(&path).unwrap();
+    assert_eq!((info.format, info.problem), (Format::Mp3, None));
+    assert_eq!(
+        (&*info.tags.title, info.duration.unwrap().as_secs()),
+        ("歌", 60)
+    );
+    // The name alone makes no song.
+    let path = put(&dir, "b.mp3", &[b'x'; 5000]);
+    assert_eq!(read(&path).unwrap().problem, Some(Problem::Damaged));
+}
+
+#[test]
 fn what_one_tag_lacks_another_has() {
     let dir = tempfile::tempdir().unwrap();
     let path = put(&dir, "a.mp3", &testing::mp3(61));

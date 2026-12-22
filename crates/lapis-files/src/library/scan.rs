@@ -3,7 +3,6 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    panic::{self, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -23,10 +22,6 @@ use crate::{
     tags::{self, FileInfo, Problem, Tags},
 };
 
-/// Kinds of files that are music, whether or not they play.
-const EXTENSIONS: [&str; 13] = [
-    "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "amr", "mid", "midi", "ncm",
-];
 const SHEET: &str = "cue";
 
 /// Files are read this many at a time: more helps no disk.
@@ -197,8 +192,7 @@ fn take(
 ) {
     let extension = path.extension().and_then(|extension| extension.to_str());
     let wanted = extension.is_some_and(|extension| {
-        let is = |other: &&str| extension.eq_ignore_ascii_case(other);
-        is(&SHEET) || EXTENSIONS.iter().any(is)
+        extension.eq_ignore_ascii_case(SHEET) || tags::is_music(extension)
     });
     // It is written down as text.
     if !wanted || !meta.is_file() || path.to_str().is_none() {
@@ -219,20 +213,11 @@ fn read(path: &Path) -> Option<Vec<Content>> {
     let contents = if is_sheet {
         read_sheet(path)
     } else {
-        read_info(path).map(|info| vec![Content::Song { info, cue: None }])
+        tags::read(path).map(|info| vec![Content::Song { info, cue: None }])
     };
     contents
         .inspect_err(|error| log::warn!("a file cannot be read: {error}"))
         .ok()
-}
-
-/// The files are what they are, and the parsers of all these formats are not
-/// ours. One file must not end the scan of all others.
-pub(super) fn read_info(path: &Path) -> io::Result<FileInfo> {
-    panic::catch_unwind(AssertUnwindSafe(|| tags::read(path))).unwrap_or_else(|_| {
-        log::error!("reading a file failed badly");
-        Ok(FileInfo::damaged(path))
-    })
 }
 
 fn read_sheet(path: &Path) -> io::Result<Vec<Content>> {
@@ -246,7 +231,7 @@ fn read_sheet(path: &Path) -> io::Result<Vec<Content>> {
     for track in &sheet.tracks {
         let found = audio.entry(&track.file).or_insert_with(|| {
             let file = CueSheet::find_audio(path, &track.file)?;
-            let info = read_info(&file).ok()?;
+            let info = tags::read(&file).ok()?;
             Some((file.into(), info))
         });
         let Some((file, whole)) = found else {

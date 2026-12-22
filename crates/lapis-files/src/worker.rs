@@ -7,23 +7,64 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use async_executor::LocalExecutor;
-use futures_lite::future::block_on;
+use futures_lite::future::{self, block_on};
 use lapis_model::{Answer, Result};
+use lapis_store::Database;
 
 use crate::paths;
 
-pub(crate) type Work<H> = Box<dyn FnOnce(&Rc<H>) + Send>;
+type Work<H> = Box<dyn FnOnce(&Rc<H>) + Send>;
 
 /// What lives on the thread and does the work.
 pub(crate) trait Hub: Sized + 'static {
-    fn executor(&self) -> &LocalExecutor<'static>;
+    /// The hub must not own it: what waits in there owns the hub.
+    fn executor(&self) -> Rc<LocalExecutor<'static>>;
 
-    /// Works until the other end of `inbox` is closed.
-    async fn run(self: Rc<Self>, inbox: Receiver<Work<Self>>);
+    fn database(&self) -> &Database;
+
+    async fn open(self: &Rc<Self>);
+
+    /// The database is another file now. Nothing of what was written before is
+    /// in it.
+    async fn write_all(self: &Rc<Self>);
+
+    /// Puts everything away.
+    async fn close(self: &Rc<Self>);
 
     fn spawn<F: Future<Output = ()> + 'static>(self: &Rc<Self>, work: impl FnOnce(Rc<Self>) -> F) {
         self.executor().spawn(work(self.clone())).detach();
     }
+}
+
+enum News<H> {
+    Work(Work<H>),
+    /// Of the database.
+    Replaced,
+    Closed,
+}
+
+async fn run<H: Hub>(hub: &Rc<H>, inbox: Receiver<Work<H>>) {
+    let database = hub.database();
+    let mut generation = database.generation();
+    hub.open().await;
+    loop {
+        let work = async { inbox.recv().await.map_or(News::Closed, News::Work) };
+        let replaced = async {
+            match database.replaced(generation).await {
+                true => News::Replaced,
+                false => future::pending().await,
+            }
+        };
+        match future::or(work, replaced).await {
+            News::Work(work) => work(hub),
+            News::Replaced => {
+                generation = database.generation();
+                hub.write_all().await;
+            }
+            News::Closed => break,
+        }
+    }
+    hub.close().await;
 }
 
 pub(crate) struct Worker<H> {
@@ -35,13 +76,13 @@ pub(crate) struct Worker<H> {
 impl<H: Hub> Worker<H> {
     pub fn start(
         name: &str,
-        hub: impl FnOnce(Rc<LocalExecutor<'static>>) -> Rc<H> + Send + 'static,
+        hub: impl FnOnce(&Rc<LocalExecutor<'static>>) -> Rc<H> + Send + 'static,
     ) -> Self {
         let (inbox, work) = async_channel::unbounded();
         let run = move || {
             let executor = Rc::new(LocalExecutor::new());
-            let hub = hub(executor.clone());
-            block_on(executor.run(hub.run(work)));
+            let hub = hub(&executor);
+            block_on(executor.run(run(&hub, work)));
         };
         let thread = thread::Builder::new().name(name.into()).spawn(run);
         Self {

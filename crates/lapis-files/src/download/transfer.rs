@@ -3,9 +3,12 @@
 use std::{
     fs::{self, File},
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    ops::Range,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -14,9 +17,10 @@ use blocking::unblock;
 use futures_lite::{StreamExt, future};
 use lapis_model::{Artwork, AudioRequest, Container, Download, ErrorKind, Media, Purpose, Song};
 use md5::{Digest, Md5};
+use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE;
 
 use super::{
-    hub::Hub,
+    hub::{self, Hub},
     job::{DownloadId, Downloaded, FailureKind, Item, JobId},
     naming::{self, Names},
 };
@@ -26,7 +30,7 @@ use crate::{
     ncm,
     note::{FileFacts, Note, nominal_bitrate},
     paths,
-    tags::{Format, joined},
+    tags::{self, Format, joined},
 };
 
 /// What is not finished is in here, so that nobody takes it for a song.
@@ -41,6 +45,8 @@ const ADDRESSES: u32 = 3;
 const MARGIN: Duration = Duration::from_secs(60);
 /// The disk should not be filled to the last byte.
 const SPARE: u64 = 32 << 20;
+/// No song is longer than this, so the service must be wrong.
+const LARGEST: u64 = 1 << 40;
 /// Covers and lyrics are not worth more.
 const EXTRAS: Duration = Duration::from_secs(30);
 
@@ -49,29 +55,80 @@ type Outcome<T> = Result<T, Failure>;
 pub(super) async fn run(hub: &Rc<Hub>, id: JobId) -> Outcome<Downloaded> {
     let folder = hub.settings().folder;
     // Before the service is asked, which may count.
-    let parts = {
+    let (parts, lock) = {
         let folder = folder.clone();
-        unblock(move || prepare(&folder)).await?
+        unblock(move || {
+            let parts = prepare(&folder)?;
+            let lock = lock(&parts.join(format!("{}.lock", id.0)))?;
+            Ok::<_, Failure>((parts, lock))
+        })
+        .await?
     };
     let part = parts.join(format!("{}.part", id.0));
-    move_part(hub, id, &part).await?;
+    let result = async {
+        move_part(hub, id, &part).await?;
+        let download = load_all(hub, id, &part).await?;
+        finish(hub, id, &folder, &parts, part.clone(), download).await
+    };
+    let result = result.await;
+    let failed = result.is_err();
+    unblock(move || {
+        if failed {
+            remove_copies(&part);
+        }
+        drop(lock);
+    })
+    .await;
+    result
+}
 
+/// As long as this is open, no other process works with the same download. They
+/// would write into the same file.
+fn lock(path: &Path) -> Outcome<File> {
+    const SHARING_VIOLATION: i32 = 32;
+    /// This process may not be done yet with letting go of it.
+    const TRIES: u32 = 20;
+    const PAUSE: Duration = Duration::from_millis(50);
+    let mut options = File::options();
+    let options = options
+        .write(true)
+        .create(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+    for _ in 0..TRIES {
+        match options.open(path) {
+            Ok(file) => return Ok(file),
+            Err(error)
+                if error.kind() == io::ErrorKind::PermissionDenied
+                    || error.raw_os_error() == Some(SHARING_VIOLATION) =>
+            {
+                thread::sleep(PAUSE);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let detail = "another process is loading this";
+    Err(Failure::new(FailureKind::Disk, detail))
+}
+
+/// Loads the file until it is the one that was promised.
+async fn load_all(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<Download> {
     let mut broken = 0;
     let mut started_over = false;
-    let download = loop {
+    loop {
         let download = address(hub, id).await?;
         let media = &download.media;
         let known = describe(hub, id, media)?;
-        let missing = media.size - known;
-        // Another copy is made for the tags.
-        let needed = missing + media.size + SPARE;
-        let dir = parts.clone();
+        // One more copy is made for the tags, and another one to seal it.
+        let copies = 1 + u64::from(download.label.sealed);
+        let needed = media.size - known + copies * media.size + SPARE;
+        let dir = part.to_path_buf();
         let (free, _) = unblock(move || paths::disk_space(&dir)).await?;
         if free < needed {
             let detail = format!("{needed} bytes are needed and {free} are free");
             return Err(Failure::new(FailureKind::DiskFull, detail));
         }
-        match load(hub, id, media, &part).await {
+        match load(hub, id, media, part).await {
             Ok(()) => {}
             Err(Trouble::Expired(got)) => {
                 forget_address(hub, id);
@@ -85,12 +142,12 @@ pub(super) async fn run(hub: &Rc<Hub>, id: JobId) -> Outcome<Downloaded> {
             Err(Trouble::Failed(failure)) => return Err(failure),
         }
         let Some(expected) = media.md5.clone() else {
-            break download;
+            return Ok(download);
         };
-        let file = part.clone();
+        let file = part.to_path_buf();
         let digest = unblock(move || digest(&file)).await?;
         if digest.eq_ignore_ascii_case(&expected) {
-            break download;
+            return Ok(download);
         }
         start_over(hub, id);
         // What came in several pieces may have been put together wrong.
@@ -98,8 +155,7 @@ pub(super) async fn run(hub: &Rc<Hub>, id: JobId) -> Outcome<Downloaded> {
             let detail = "the file is not the one that was promised";
             return Err(Failure::new(FailureKind::Damaged, detail));
         }
-    };
-    finish(hub, id, &folder, &parts, part, download).await
+    }
 }
 
 /// Makes sure that files can be written in the folder, and returns where the
@@ -142,6 +198,9 @@ async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
                 Ok::<_, io::Error>(())
             });
             remove_part(&old);
+            if let Some(dir) = old.parent() {
+                let _ = fs::remove_dir(dir);
+            }
             moved
         });
         if moved.await.is_err() {
@@ -152,11 +211,36 @@ async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
     Ok(())
 }
 
-/// Removes an unfinished file, and its directory with the last of them.
-pub(super) fn remove_part(part: &Path) {
+/// Removes an unfinished file and what was made of it.
+fn remove_part(part: &Path) {
     let _ = fs::remove_file(part);
-    if let Some(dir) = part.parent() {
-        let _ = fs::remove_dir(dir);
+    remove_copies(part);
+}
+
+/// The same for a download that was cancelled. It may have been taken back since
+/// and have begun again.
+pub(super) fn discard(part: &Path) {
+    if let Ok(_lock) = lock(&part.with_extension("lock")) {
+        remove_part(part);
+    }
+}
+
+pub(super) fn has_parts_dir(folder: &Path) -> bool {
+    folder.join(PARTS).is_dir()
+}
+
+/// The directory of the unfinished files goes, too, if there are none. Not while
+/// others may be about to use it.
+pub(super) fn remove_parts_dir(folder: &Path) {
+    let _ = fs::remove_dir(folder.join(PARTS));
+}
+
+/// The file on its way to its final form, before and after it is sealed.
+const COPIES: [&str; 2] = ["inside", "new"];
+
+fn remove_copies(part: &Path) {
+    for copy in COPIES {
+        let _ = fs::remove_file(part.with_extension(copy));
     }
 }
 
@@ -197,8 +281,9 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
         let detail = "only an excerpt is offered";
         return Err(Failure::new(FailureKind::NotOffered, detail));
     }
-    if download.media.size == 0 {
-        return Err(Failure::new(FailureKind::Service, "an empty file"));
+    if !(1..=LARGEST).contains(&download.media.size) {
+        let detail = format!("a file of {} bytes", download.media.size);
+        return Err(Failure::new(FailureKind::Service, detail));
     }
     if let Some(entry) = hub.lists().entry(id) {
         entry.address = Some((download.clone(), Instant::now()));
@@ -370,7 +455,6 @@ async fn finish(
     };
     let cancelled = |hub: &Rc<Hub>| hub.lists().entry(id).is_none_or(|entry| entry.cancelled);
     if cancelled(hub) {
-        unblock(move || remove_part(&ready)).await;
         return Err(gone());
     }
 
@@ -379,7 +463,10 @@ async fn finish(
         // It keeps the name that the user gave it, as far as that is known.
         (Item::Cloud(file), _) => Path::new(&*file.name)
             .extension()
-            .map_or_else(String::new, |e| e.to_string_lossy().into_owned()),
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| tags::is_music(extension))
+            .unwrap_or_default()
+            .to_owned(),
         _ => String::new(),
     };
     let extension = match &*extension {
@@ -395,13 +482,6 @@ async fn finish(
         done.sealed,
         &extension,
     );
-    if let Some(old) = replaces.and_then(|old: DownloadId| hub.file(old)) {
-        // Only now: until here something could go wrong.
-        let old = super::hub::with_lyrics(vec![old.path.to_path_buf()]);
-        for (_, error) in unblock(move || paths::recycle(old)).await {
-            log::warn!("the old file stays beside the new one: {error}");
-        }
-    }
     let media = &download.media;
     let mut file = Downloaded {
         id: hub.new_download_id(),
@@ -416,12 +496,60 @@ async fn finish(
         peak: media.peak,
         finished_at: paths::now(),
         untagged: done.untagged,
+        lyrics: false,
         missing: false,
     };
-    let mut number = 0;
-    let to = loop {
-        let to = naming::numbered(&path, number, &extension);
-        number += 1;
+    let place = Place {
+        path: &path,
+        extension: &extension,
+    };
+    let taken = settle(hub, id, &mut file, &done.path, &place, 0..u32::MAX).await?;
+    let taken = taken.ok_or_else(|| Failure::new(FailureKind::Disk, "no name is free"))?;
+    if let Some(old) = replaces.and_then(|old: DownloadId| hub.file(old)) {
+        // Only now: until here something could go wrong.
+        for (_, error) in unblock(move || paths::recycle(hub::all_paths(&[old]))).await {
+            log::warn!("the old file stays beside the new one: {error}");
+        }
+        let now = file.path.clone();
+        // Its name may be free now.
+        let better = settle(hub, id, &mut file, &now, &place, 0..taken).await;
+        if !matches!(better, Ok(Some(_))) {
+            file.path = now;
+        }
+    }
+    let to = file.path.clone();
+    file.lyrics = unblock(move || {
+        let text = lyrics?;
+        // One that is there already may be the user's own.
+        let written = write_new(&ready, &to.with_extension("lrc"), text.as_bytes());
+        written
+            .inspect_err(|error| log::warn!("no lyrics beside the song: {error}"))
+            .ok()
+    })
+    .await
+    .is_some();
+    unblock(move || remove_part(&part)).await;
+    Ok(file)
+}
+
+struct Place<'a> {
+    /// Without the extension.
+    path: &'a Path,
+    extension: &'a str,
+}
+
+/// Moves a finished file to the first name that is free, of those with these
+/// numbers. `None` if there is none.
+async fn settle(
+    hub: &Rc<Hub>,
+    id: JobId,
+    file: &mut Downloaded,
+    from: &Path,
+    place: &Place<'_>,
+    numbers: Range<u32>,
+) -> Outcome<Option<u32>> {
+    for number in numbers {
+        let to = naming::numbered(place.path, number, place.extension);
         let taken = {
             let to = to.clone();
             unblock(move || {
@@ -443,25 +571,14 @@ async fn finish(
         }
         hub.save(id);
         let _ = hub.config.database.flush().await;
-        let (from, target) = (done.path.clone(), to.clone());
-        match unblock(move || paths::move_new(&from, &target)).await {
-            Ok(()) => break to,
+        let from = from.to_path_buf();
+        match unblock(move || paths::move_new(&from, &to)).await {
+            Ok(()) => return Ok(Some(number)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(error.into()),
         }
-    };
-    unblock(move || {
-        if let Some(text) = lyrics {
-            // One that is there already may be the user's own.
-            let written = write_new(&ready, &to.with_extension("lrc"), text.as_bytes());
-            if let Err(error) = written {
-                log::warn!("no lyrics beside the song: {error}");
-            }
-        }
-        remove_part(&part);
-    })
-    .await;
-    Ok(file)
+    }
+    Ok(None)
 }
 
 fn write_new(temporary: &Path, to: &Path, content: &[u8]) -> io::Result<()> {
@@ -614,6 +731,7 @@ fn dress(
         Some(Container::Mp3) => Format::Mp3,
         Some(Container::M4a) => Format::M4a,
         Some(Container::Flac) => Format::Flac,
+        Some(Container::Wav) => Format::Wav,
         Some(Container::Other) | None => Format::Other,
     });
     let digest = media
@@ -723,6 +841,17 @@ fn dress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_belongs_to_one_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("1.lock");
+        let first = lock(&path).unwrap();
+        assert_eq!(lock(&path).unwrap_err().kind, FailureKind::Disk);
+        drop(first);
+        assert!(!path.exists());
+        lock(&path).unwrap();
+    }
 
     #[test]
     fn covers_are_asked_for_in_the_size_of_the_screen() {

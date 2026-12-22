@@ -131,7 +131,7 @@ impl Note {
             radio_id: episode.podcast.id.to_string(),
             radio_name: &episode.podcast.title,
             radio_desc: &more.podcast_description,
-            radio_category_id: more.category.0,
+            radio_category_id: more.category,
             radio_category: &more.category_name,
             radio_fee_type: more.podcast_fee,
             radio_fee_scope: more.podcast_fee_scope,

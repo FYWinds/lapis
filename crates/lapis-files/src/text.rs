@@ -1,8 +1,8 @@
 //! Text as Windows and old files have it.
 
 use windows_sys::Win32::Globalization::{
-    GetACP, LCMAP_SORTKEY, LCMapStringEx, MB_ERR_INVALID_CHARS, MultiByteToWideChar,
-    NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
+    GetACP, IsDBCSLeadByteEx, LCMAP_SORTKEY, LCMapStringEx, MB_ERR_INVALID_CHARS,
+    MultiByteToWideChar, NORM_IGNORECASE, SORT_DIGITSASNUMBERS,
 };
 use windows_sys::w;
 
@@ -26,7 +26,58 @@ fn decode_unmarked(bytes: &[u8], code_page: u32) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.into();
     }
-    from_code_page(bytes, code_page).unwrap_or_else(|| latin1(bytes))
+    damaged_utf8(bytes)
+        .or_else(|| from_code_page(bytes, code_page))
+        .or_else(|| damaged_code_page(bytes, code_page))
+        .unwrap_or_else(|| latin1(bytes))
+}
+
+/// Tags of a fixed length are cut anywhere, and one wrong byte says nothing
+/// about the rest. With more of them, it is some other encoding.
+fn is_mostly_right(right: usize, wrong: usize) -> bool {
+    right > 0 && right >= wrong * 10
+}
+
+fn damaged_utf8(bytes: &[u8]) -> Option<String> {
+    let (mut right, mut wrong) = (0, 0);
+    let mut text = String::with_capacity(bytes.len());
+    let mut chunks = bytes.utf8_chunks().peekable();
+    while let Some(chunk) = chunks.next() {
+        right += chunk.valid().chars().filter(|c| !c.is_ascii()).count();
+        text.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() && chunks.peek().is_some() {
+            wrong += 1;
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    is_mostly_right(right, wrong).then_some(text)
+}
+
+fn damaged_code_page(bytes: &[u8], code_page: u32) -> Option<String> {
+    let (mut right, mut wrong) = (0, 0);
+    let mut text = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let [first, after @ ..] = rest {
+        rest = after;
+        if first.is_ascii() {
+            text.push(char::from(*first));
+            continue;
+        }
+        let pair = after.first().and_then(|second| {
+            // SAFETY: only looks into a table.
+            let leads = unsafe { IsDBCSLeadByteEx(code_page, *first) } != 0;
+            from_code_page(&[*first, *second], code_page).filter(|_| leads)
+        });
+        if let Some(pair) = pair {
+            right += 1;
+            text.push_str(&pair);
+            rest = &after[1..];
+        } else if !after.is_empty() {
+            wrong += 1;
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+    }
+    is_mostly_right(right, wrong).then_some(text)
 }
 
 /// Old programs wrote whatever the computer used and called it Latin-1.
@@ -143,6 +194,28 @@ mod tests {
         assert_eq!(decode(&[0xFE, 0xFF, 0x6D, 0x4B]), "测");
         assert_eq!(decode_unmarked(&[0xB2, 0xE2, 0xCA, 0xD4], GBK), "测试");
         assert_eq!(decode_unmarked(&[b'a', 0xE9], UTF_8), "aé");
+    }
+
+    #[test]
+    fn a_wrong_byte_does_not_spoil_the_rest() {
+        let test = [0xB2, 0xE2, 0xCA, 0xD4];
+        // Cut in the middle of the last one, as old tags are.
+        let cut = [&test[..], &[0xB2]].concat();
+        assert_eq!(decode_unmarked(&cut, GBK), "测试");
+        assert_eq!(mend_from(&latin1(&cut), GBK), "测试");
+        assert_eq!(decode_unmarked(&"测试".as_bytes()[..5], GBK), "测");
+        let long = [&test.repeat(5)[..], b"\xFF\n", &test].concat();
+        let text = format!("{}\u{FFFD}\n测试", "测试".repeat(5));
+        assert_eq!(decode_unmarked(&long, GBK), text);
+        let long = [
+            text.replace('\u{FFFD}', "").as_bytes(),
+            b"\xFF",
+            "测".as_bytes(),
+        ]
+        .concat();
+        assert!(decode_unmarked(&long, GBK).ends_with("测试\u{FFFD}测"));
+        // This is no Chinese at all.
+        assert_eq!(decode_unmarked(b"caf\xE9, \xFCber", GBK), "café, über");
     }
 
     #[test]

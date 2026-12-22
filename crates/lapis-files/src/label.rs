@@ -7,7 +7,7 @@
 use std::{
     borrow::Cow,
     fmt,
-    fs::{File, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
 };
@@ -22,7 +22,10 @@ use lofty::{
     tag::{Accessor, TagExt},
 };
 
-use crate::{ncm::read_full, tags::Format};
+use crate::{
+    ncm::read_full,
+    tags::{Format, guarded},
+};
 
 /// What to write into a file. Empty texts and zeros leave what is there.
 #[derive(Debug, Clone, Copy, Default)]
@@ -60,11 +63,17 @@ impl fmt::Display for LabelError {
 impl std::error::Error for LabelError {}
 
 /// Makes a copy of a file with these tags. False if it is of a kind that gets
-/// none; then there is no copy.
+/// none; then there is no copy, and neither after a failure.
 ///
 /// Uses the disk while the caller waits.
 pub fn label(from: &Path, to: &Path, tags: &NewTags) -> Result<bool, LabelError> {
-    try_label(from, to, tags).map_err(LabelError)
+    let result = guarded(|| try_label(from, to, tags));
+    let result = result.unwrap_or_else(|| Err("the parser failed badly".into()));
+    if result.is_err() {
+        // It is half of a file, if anything.
+        let _ = fs::remove_file(to);
+    }
+    result.map_err(LabelError)
 }
 
 fn try_label(from: &Path, to: &Path, tags: &NewTags) -> Result<bool, Error> {

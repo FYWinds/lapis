@@ -3,6 +3,7 @@
 use std::{
     borrow::Cow,
     io::{self, BufReader, Cursor, Read, Seek},
+    panic::{self, AssertUnwindSafe},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -24,6 +25,16 @@ use lofty::{
 use serde::{Deserialize, Serialize};
 
 use crate::{ncm::AudioFile, note::Note, text};
+
+/// Kinds of files that are music, whether or not they play.
+const EXTENSIONS: [&str; 13] = [
+    "mp3", "flac", "m4a", "aac", "wav", "ogg", "opus", "ape", "wma", "amr", "mid", "midi", "ncm",
+];
+
+pub(crate) fn is_music(extension: &str) -> bool {
+    let mut all = EXTENSIONS.iter();
+    all.any(|other| extension.eq_ignore_ascii_case(other))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -203,6 +214,21 @@ impl FileInfo {
 ///
 /// Reads from the disk while the caller waits.
 pub fn read(path: &Path) -> io::Result<FileInfo> {
+    guarded(|| try_read(path)).unwrap_or_else(|| Ok(FileInfo::damaged(path)))
+}
+
+/// The files are what they are, and the parsers of all these formats are not
+/// ours. One file must not end what goes on with all others. `None` if a parser
+/// failed badly.
+pub(crate) fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let result = panic::catch_unwind(AssertUnwindSafe(work));
+    if result.is_err() {
+        log::error!("a parser failed badly");
+    }
+    result.ok()
+}
+
+fn try_read(path: &Path) -> io::Result<FileInfo> {
     let damaged = |format| FileInfo {
         format,
         ..FileInfo::damaged(path)
@@ -213,7 +239,7 @@ pub fn read(path: &Path) -> io::Result<FileInfo> {
         Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(damaged(claimed)),
         Err(error) => return Err(error),
     };
-    let kind = probe(&file)?;
+    let kind = probe(&file, claimed)?;
     let format = match kind {
         Some(kind) => Format::of_type(kind),
         None => claimed,
@@ -307,9 +333,15 @@ pub(crate) fn joined(names: &[Arc<str>]) -> String {
     names.join("/")
 }
 
-fn probe(file: &AudioFile) -> io::Result<Option<FileType>> {
+/// There may be more in front of the sound than the search looks through. Then
+/// it is what its name says, if it is anything.
+fn probe(file: &AudioFile, claimed: Format) -> io::Result<Option<FileType>> {
     let probe = Probe::new(BufReader::new(file.reader())).guess_file_type()?;
-    Ok(probe.file_type())
+    Ok(probe.file_type().or(match claimed {
+        Format::Mp3 => Some(FileType::Mpeg),
+        Format::Aac => Some(FileType::Aac),
+        _ => None,
+    }))
 }
 
 struct Found {
@@ -484,11 +516,15 @@ impl Collected {
 
 /// The picture inside a file. Reads from the disk while the caller waits.
 pub fn cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    guarded(|| try_cover(path)).unwrap_or(Ok(None))
+}
+
+fn try_cover(path: &Path) -> io::Result<Option<Vec<u8>>> {
     let file = AudioFile::open(path)?;
     if let Some(cover) = file.ncm().map(|ncm| ncm.cover()).transpose()?.flatten() {
         return Ok(Some(cover));
     }
-    let Some(kind) = probe(&file)? else {
+    let Some(kind) = probe(&file, Format::of_extension(path))? else {
         return Ok(None);
     };
     if let Some(tag) = file.misplaced_tag()?.and_then(|tag| parse_tag(tag, true)) {

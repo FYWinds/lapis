@@ -14,6 +14,10 @@ use crate::{tags::Format, text};
 
 /// Longer than any real one.
 const LIMIT: u64 = 2 * 1024 * 1024;
+/// What is beyond is not read. Each track gets a copy of the texts of the whole
+/// sheet, so a small sheet could otherwise fill the memory.
+const TRACKS: usize = 1000;
+const TEXT: usize = 1000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CueSheet {
@@ -50,6 +54,10 @@ impl CueSheet {
         let mut file = String::new();
         let mut current: Option<Open> = None;
         for line in text.trim_start_matches('\u{FEFF}').lines() {
+            if sheet.tracks.len() == TRACKS {
+                current = None;
+                break;
+            }
             let line = line.trim();
             let (command, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
             let rest = rest.trim();
@@ -127,7 +135,7 @@ impl CueSheet {
     ///
     /// Looks at the disk while the caller waits.
     pub fn find_audio(sheet: &Path, file: &str) -> Option<PathBuf> {
-        let named = sheet.with_file_name(file);
+        let named = place(sheet, file);
         if named.is_file() {
             return Some(named);
         }
@@ -139,6 +147,20 @@ impl CueSheet {
             others.find(|other| other.is_file())
         })
     }
+}
+
+/// Where a sheet says that its audio is. It can only be named from where the
+/// sheet is: other places are those of another computer, or of somebody who
+/// wants this one to connect to theirs.
+fn place(sheet: &Path, file: &str) -> PathBuf {
+    let is_elsewhere = file.starts_with(['/', '\\']) || file.contains(':');
+    if is_elsewhere {
+        let name = file.rsplit(['/', '\\', ':']).next().unwrap_or_default();
+        return sheet.with_file_name(name);
+    }
+    let named = sheet.with_file_name(file);
+    // The same file has the same path, whatever way leads to it.
+    std::path::absolute(&named).unwrap_or(named)
 }
 
 /// What a whole disc is kept as, the likeliest first.
@@ -168,15 +190,19 @@ fn quoted(text: &str) -> Option<&str> {
 }
 
 fn unquoted(text: &str) -> &str {
-    quoted(text).unwrap_or(text).trim()
+    short(quoted(text).unwrap_or(text).trim())
+}
+
+fn short(text: &str) -> &str {
+    &text[..text.floor_char_boundary(TEXT)]
 }
 
 /// Without quotes, the last word is the kind of the file.
 fn file_name(text: &str) -> &str {
-    quoted(text).unwrap_or_else(|| {
+    short(quoted(text).unwrap_or_else(|| {
         let name = text.rsplit_once(char::is_whitespace);
         name.map_or(text, |(name, _)| name.trim_end())
-    })
+    }))
 }
 
 /// Minutes, seconds and frames, 75 of them in a second.
@@ -239,6 +265,43 @@ mod tests {
         ] {
             assert!(CueSheet::parse(text).tracks.is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_sheet_does_not_lead_to_other_computers() {
+        // Nothing here looks whether these are there.
+        let sheet = Path::new(r"D:\music\disc\a.cue");
+        for (file, expected) in [
+            (r"\\203.0.113.5\s\a.wav", r"D:\music\disc\a.wav"),
+            ("//203.0.113.5/s/a.wav", r"D:\music\disc\a.wav"),
+            (r"\/203.0.113.5\s/a.wav", r"D:\music\disc\a.wav"),
+            (r"\\?\UNC\203.0.113.5\s\a.wav", r"D:\music\disc\a.wav"),
+            (r"\\.\pipe\a", r"D:\music\disc\a"),
+            (r"C:\old\a.wav", r"D:\music\disc\a.wav"),
+            ("C:a.wav", r"D:\music\disc\a.wav"),
+            ("a.wav:hidden", r"D:\music\disc\hidden"),
+            (r"\a.wav", r"D:\music\disc\a.wav"),
+            ("sub/a.wav", r"D:\music\disc\sub\a.wav"),
+            (r"..\disc\.\a.wav", r"D:\music\disc\a.wav"),
+            (r"..\..\..\..\203.0.113.5\a.wav", r"D:\203.0.113.5\a.wav"),
+        ] {
+            assert_eq!(place(sheet, file), Path::new(expected), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_small_sheet_does_not_become_large() {
+        let long = "长".repeat(300_000);
+        let mut text = format!("PERFORMER \"{long}\"\nTITLE \"{long}\"\nFILE \"{long}\" WAVE\n");
+        text.push_str(&"TRACK 01 AUDIO\nINDEX 01 00:00:00\n".repeat(30_000));
+        let sheet = CueSheet::parse(&text);
+        assert_eq!(sheet.tracks.len(), TRACKS);
+        let texts = sheet
+            .tracks
+            .iter()
+            .map(|track| track.title.len() + track.performer.len() + track.file.len());
+        assert!(texts.sum::<usize>() <= 3 * TEXT * TRACKS);
+        assert!(sheet.title.len() <= TEXT);
     }
 
     #[test]

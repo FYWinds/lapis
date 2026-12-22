@@ -114,7 +114,7 @@ impl Home {
     #[track_caller]
     fn done(&self, count: usize) -> Arc<DownloadsState> {
         self.until("the files", |state| {
-            state.files.len() == count && state.jobs.is_empty()
+            state.files().len() == count && state.jobs.is_empty()
         })
     }
 
@@ -185,7 +185,7 @@ fn a_song_arrives_with_everything_that_belongs_to_it() {
     home.add([1]);
     let state = home.done(1);
     assert_eq!(home.files(), ["歌手 - 歌1.lrc", "歌手 - 歌1.mp3"]);
-    let file = &state.files[0];
+    let file = &state.files()[0];
     let bytes = fs::read(&file.path).unwrap();
     assert_eq!(file.size, bytes.len() as u64);
     assert_eq!(
@@ -233,8 +233,8 @@ fn what_the_service_keeps_sealed_stays_sealed() {
     home.add([1]);
     let state = home.done(1);
     assert_eq!(home.files(), [r"VipSongsDownload\群星\专辑\歌手 - 歌1.ncm"]);
-    assert!(state.files[0].sealed && state.files[0].format == tags::Format::Mp3);
-    let file = NcmFile::open(&state.files[0].path).unwrap();
+    assert!(state.files()[0].sealed && state.files()[0].format == tags::Format::Mp3);
+    let file = NcmFile::open(&state.files()[0].path).unwrap();
     assert_eq!(file.cover().unwrap().unwrap(), COVER);
     let note = Note::parse(file.note().unwrap()).unwrap();
     assert!(
@@ -323,7 +323,7 @@ fn a_download_can_pause() {
         state_of(state, jobs[0]) == Some(JobState::Paused)
     });
     // The other one goes on.
-    home.until("the other file", |state| state.files.len() == 1);
+    home.until("the other file", |state| state.files().len() == 1);
     home.service.change(|shop| shop.stop_at.clear());
     thread::sleep(Duration::from_millis(30));
     assert_eq!(home.downloads().progress()[&jobs[0]].done, 100_000);
@@ -362,7 +362,7 @@ fn a_download_goes_on_after_a_restart() {
         assert_eq!(shop.ranges(track(1))[1].start, 100_000);
     });
     home.open();
-    assert_eq!(home.downloads().state().files.len(), 1);
+    assert_eq!(home.downloads().state().files().len(), 1);
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn a_file_that_is_not_right_is_not_kept() {
     let failure = home.failed(job);
     assert_eq!(failure.kind, FailureKind::Damaged);
     assert!(home.files().iter().all(|file| file.starts_with(".lapis")));
-    assert!(home.downloads().state().files.is_empty());
+    assert!(home.downloads().state().files().is_empty());
 
     // What was put together from two pieces gets a second chance.
     home.sell(2);
@@ -443,7 +443,7 @@ fn a_file_that_is_not_right_is_not_kept() {
     home.open();
     home.service.change(|shop| shop.stop_at.clear());
     home.downloads().resume(vec![job]);
-    home.until("the file", |state| state.files.len() == 1);
+    home.until("the file", |state| state.files().len() == 1);
     home.service.change(|shop| {
         let starts: Vec<_> = shop
             .ranges(track(2))
@@ -470,7 +470,7 @@ fn files_of_the_user_are_not_replaced() {
     home.add_items(vec![Item::Song(song(1, "歌")), Item::Song(song(2, "歌"))]);
     let state = home.done(2);
     let mut names: Vec<_> = state
-        .files
+        .files()
         .iter()
         .map(|file| file.path.file_name().unwrap().to_str().unwrap())
         .collect();
@@ -520,7 +520,7 @@ fn only_a_few_are_loaded_at_once() {
     home.done(6);
     // One after the other, in the order of the list.
     let order = home.downloads().state();
-    let order: Vec<_> = order.files.iter().map(|file| file.item.track()).collect();
+    let order: Vec<_> = order.files().iter().map(|file| file.item.track()).collect();
     assert_eq!(order, [6, 1, 2, 3, 4, 5].map(track));
 }
 
@@ -554,17 +554,17 @@ fn failures_are_told_apart() {
     home.service
         .change(|shop| assert_eq!(shop.asked(track(4)), 0));
     home.downloads().resume_all();
-    home.until("the waiting one", |state| state.files.len() == 1);
+    home.until("the waiting one", |state| state.files().len() == 1);
     home.downloads().retry_all();
     home.until("the others", |state| {
-        state.files.len() == 3 && state.jobs.len() == 1
+        state.files().len() == 3 && state.jobs.len() == 1
     });
 
     let job = fail(5, Error::new(ErrorKind::SignedOut, "x"));
     let state = home.until("the stop", |state| state.stopped.is_some());
     assert_eq!(state_of(&state, job), Some(JobState::Waiting));
     home.downloads().hold(false);
-    home.until("the file", |state| state.files.len() == 4);
+    home.until("the file", |state| state.files().len() == 4);
 
     home.service.change(|shop| shop.trial = true);
     home.sell(6);
@@ -578,9 +578,12 @@ fn everything_waits_for_the_network() {
     home.sell(2);
     home.service.change(|shop| shop.offline = true);
     let jobs = home.add([1, 2]);
-    let state = home.until("the stop", |state| state.stopped.is_some());
+    // Both had begun.
+    let state = home.until("the stop", |state| {
+        let mut jobs = jobs.iter().map(|job| state_of(state, *job));
+        state.stopped.is_some() && jobs.all(|state| state == Some(JobState::Waiting))
+    });
     assert_eq!(state.stopped.as_ref().unwrap().kind, FailureKind::Network);
-    assert_eq!(state_of(&state, jobs[1]), Some(JobState::Waiting));
     home.service.change(|shop| shop.offline = false);
     home.done(2);
 
@@ -641,7 +644,7 @@ fn another_folder_takes_along_what_was_loaded() {
     home.service.change(|shop| shop.stop_at.clear());
     home.downloads().resume_all();
     let state = home.done(1);
-    assert!(state.files[0].path.starts_with(&home.settings.folder));
+    assert!(state.files()[0].path.starts_with(&home.settings.folder));
     assert!(!old.join(".lapis").exists());
     home.service
         .change(|shop| assert_eq!(shop.ranges(track(1))[1].start, 100_000));
@@ -677,7 +680,7 @@ fn files_can_be_removed_and_loaded_again() {
     home.service
         .change(|shop| shop.lyrics.insert(SongId(1), "[00:01]x".into()));
     home.add([1]);
-    let file = home.done(1).files[0].clone();
+    let file = home.done(1).files()[0].clone();
 
     // Another quality takes the place of the file.
     let jobs = block_on(
@@ -687,28 +690,96 @@ fn files_can_be_removed_and_loaded_again() {
     .unwrap();
     assert_eq!(jobs.len(), 1);
     let state = home.until("the new file", |state| {
-        state.jobs.is_empty() && state.files.iter().all(|new| new.id != file.id)
+        state.jobs.is_empty() && state.files().iter().all(|new| new.id != file.id)
     });
-    assert_eq!(state.files.len(), 1);
-    let file = state.files[0].clone();
+    assert_eq!(state.files().len(), 1);
+    let file = state.files()[0].clone();
     assert_eq!(file.quality, Quality::Lossless);
     assert_eq!(home.files(), ["歌手 - 歌1.lrc", "歌手 - 歌1.mp3"]);
 
     let kept = block_on(home.downloads().remove(vec![file.id], true)).unwrap();
     assert!(kept.is_empty() && home.files().is_empty());
-    assert!(home.downloads().state().files.is_empty());
-    block_on(home.downloads().restore(vec![file.id])).unwrap();
+    assert!(home.downloads().state().files().is_empty());
+    let failed = block_on(home.downloads().restore(vec![file.id])).unwrap();
+    assert!(failed.is_empty());
     assert_eq!(home.files().len(), 2);
-    assert_eq!(home.downloads().state().files.len(), 1);
+    assert_eq!(home.downloads().state().files().len(), 1);
 
     // Taken away by somebody else.
     fs::remove_file(&file.path).unwrap();
     home.open();
-    home.until("the loss", |state| state.files[0].missing);
+    home.until("the loss", |state| state.files()[0].missing);
     assert_eq!(home.add([1]).len(), 1);
     home.until("the new file", |state| {
-        state.jobs.is_empty() && state.files.len() == 1 && !state.files[0].missing
+        state.jobs.is_empty() && state.files().len() == 1 && !state.files()[0].missing
     });
+}
+
+#[test]
+fn lyrics_of_the_user_stay_where_they_are() {
+    let home = Home::new();
+    (1..=2).for_each(|id| drop(home.sell(id)));
+    home.service.change(|shop| {
+        for id in 1..=2 {
+            shop.lyrics.insert(SongId(id), "[00:01]x".into());
+        }
+    });
+    fs::create_dir_all(&home.settings.folder).unwrap();
+    let mine = home.settings.folder.join("歌手 - 歌1.lrc");
+    fs::write(&mine, "mine").unwrap();
+    home.add([1, 2]);
+    let state = home.done(2);
+    assert_eq!(state.file_of(track(2)).unwrap().item.track(), track(2));
+    assert!(state.file_of(track(3)).is_none());
+    let ids: Vec<_> = state.files().iter().map(|file| file.id).collect();
+    block_on(home.downloads().remove(ids.clone(), true)).unwrap();
+    assert_eq!(home.files(), ["歌手 - 歌1.lrc"]);
+    assert_eq!(fs::read(&mine).unwrap(), b"mine");
+
+    // One that went another way does not keep the others in the bin.
+    let lost = state.file_of(track(1)).unwrap();
+    paths::unrecycle(vec![lost.path.to_path_buf()]);
+    fs::remove_file(&lost.path).unwrap();
+    let failed = block_on(home.downloads().restore(ids)).unwrap();
+    assert_eq!((failed.len(), failed[0].0), (1, lost.id));
+    home.until("the loss", |state| {
+        state.file_of(track(1)).is_none() && state.file_of(track(2)).is_some()
+    });
+    let mut files = home.files();
+    files.retain(|name| name.contains('2'));
+    assert_eq!(files, ["歌手 - 歌2.lrc", "歌手 - 歌2.mp3"]);
+}
+
+#[test]
+fn nonsense_from_the_service_is_no_full_disk() {
+    let home = Home::new();
+    home.sell(1);
+    home.service
+        .change(|shop| shop.sizes.insert(track(1), u64::MAX));
+    let job = home.add([1])[0];
+    assert_eq!(home.failed(job).kind, FailureKind::Service);
+    assert!(home.downloads().state().stopped.is_none());
+}
+
+#[test]
+fn a_new_database_gets_everything_again() {
+    let mut home = Home::new();
+    home.sell(1);
+    home.sell(2);
+    home.add([1]);
+    let file = home.done(1).files()[0].id;
+    home.service
+        .change(|shop| shop.stop_at.insert(track(2), 10_000));
+    let job = home.add([2])[0];
+    home.stopped_at(job, 10_000);
+    let database = home.downloads().worker.ask(|hub| hub.database().clone());
+    testing::damage(&block_on(database).unwrap());
+    home.until("the news", |state| {
+        matches!(state.opened, Opened::Replaced(_))
+    });
+    home.open();
+    let state = home.downloads().state();
+    assert_eq!((state.jobs[0].id, state.files()[0].id), (job, file));
 }
 
 #[test]
@@ -716,7 +787,7 @@ fn being_stopped_in_the_last_moment_makes_no_second_file() {
     let mut home = Home::new();
     home.sell(1);
     home.add([1]);
-    let file = (*home.done(1).files[0]).clone();
+    let file = (*home.done(1).files()[0]).clone();
     home.downloads = None;
     // As if the power had failed right after the file got its name.
     let row = serde_json::json!({
@@ -740,7 +811,7 @@ fn being_stopped_in_the_last_moment_makes_no_second_file() {
         home.open();
         let state = home.downloads().state();
         assert!(state.jobs.is_empty());
-        assert_eq!(*state.files[0], file);
+        assert_eq!(*state.files()[0], file);
     }
 }
 
@@ -793,12 +864,15 @@ fn episodes_and_cloud_files_are_downloaded_too() {
     home.add_items(vec![
         Item::Episode(episode),
         Item::Cloud(cloud(1, true, "a.MP3")),
-        Item::Cloud(cloud(2, false, "b.mp3")),
+        // Not everything after a point is an extension.
+        Item::Cloud(cloud(2, false, "01. Why Me?")),
     ]);
     let state = home.done(3);
+    let unnamed = home.files().iter().any(|name| name.ends_with("云 (1).mp3"));
+    assert!(unnamed || home.files().iter().any(|name| name.ends_with("云.mp3")));
     let find = |track| {
         state
-            .files
+            .files()
             .iter()
             .find(|file| file.item.track() == track)
             .unwrap()
@@ -861,7 +935,7 @@ fn write_samples() {
         }
     });
     home.add(1..=5);
-    for file in &*home.done(5).files {
+    for file in home.done(5).files().iter() {
         println!("{}", file.path.display());
     }
 }

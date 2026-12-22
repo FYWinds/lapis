@@ -71,7 +71,9 @@ pub(super) enum Content {
     Sheet,
 }
 
-/// What is written down about a file or a song in a sheet.
+/// What is written down about a file or a song in a sheet. Records of older
+/// versions have to stay readable: whatever is added here, or to what is in
+/// here, needs a default.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Row {
     folder: FolderId,
@@ -181,6 +183,8 @@ pub(super) struct Core {
     to_scan: VecDeque<FolderId>,
     /// Songs that were not there before the scans that are going on.
     fresh: Vec<FileId>,
+    /// Of the database, when everything was in it.
+    generation: u64,
     watcher: Option<RecommendedWatcher>,
     changed: HashMap<PathBuf, bool>,
     /// When to read them, and when at the latest.
@@ -231,6 +235,7 @@ impl Core {
             scanning: None,
             to_scan: VecDeque::new(),
             fresh: Vec::new(),
+            generation: 0,
             watcher: None,
             changed: HashMap::new(),
             due: None,
@@ -251,7 +256,9 @@ impl Core {
         while !self.closed {
             let now = Instant::now();
             let shows = self.stale.map(|since| since + SHOW);
-            let due = self.due.map(|(quiet, latest)| quiet.min(latest));
+            // It has to wait for the end of the scan, which is a message.
+            let due = self.due.filter(|_| self.scanning.is_none());
+            let due = due.map(|(quiet, latest)| quiet.min(latest));
             let next = [shows, due, Some(self.look_at)].into_iter().flatten().min();
             let wait = next.map_or(LOOK, |next| next.saturating_duration_since(now));
             match messages.recv_timeout(wait) {
@@ -269,6 +276,7 @@ impl Core {
             }
             if self.look_at <= now {
                 self.look_at = now + LOOK;
+                self.save();
                 self.look_for_folders();
             }
             if self.stale.is_some_and(|since| since + SHOW <= now) {
@@ -276,6 +284,11 @@ impl Core {
                 self.show();
             }
         }
+    }
+
+    #[cfg(test)]
+    pub fn database(&self) -> &Database {
+        &self.database
     }
 
     /// Ends the thread.
@@ -346,17 +359,28 @@ impl Core {
         self.opened = opened;
         let (folders, files, last) = loaded.unwrap_or_default();
         self.last_id = last;
-        self.load_folders(folders);
+        self.generation = self.database.generation();
+        let unread = self.load_folders(folders);
         for (id, record) in files {
             self.last_id = self.last_id.max(id);
             let id = FileId(id);
-            let row = serde_json::from_str::<Row>(&record).ok().filter(|row| {
-                // What the user put away and is gone will not come back.
-                self.folders.contains_key(&row.folder) && !(row.hidden && row.missing)
-            });
-            match row {
-                Some(row) => self.put(id, row),
-                None => self.dead.push(id),
+            let row = match serde_json::from_str::<Row>(&record) {
+                Ok(row) if unread.contains(&row.folder) => continue,
+                Ok(row) => row,
+                Err(error) => {
+                    log::warn!("a song is not understood and left as it is: {error}");
+                    continue;
+                }
+            };
+            // What the user put away and is gone will not come back.
+            let is_over = !self.folders.contains_key(&row.folder) || row.hidden && row.missing;
+            // It was read anew while the first record was not understood.
+            let others = self.by_path.get(&paths::key(&row.path));
+            let mut others = others.into_iter().flatten();
+            if is_over || others.any(|other| self.entries[other].row.part == row.part) {
+                self.dead.push(id);
+            } else {
+                self.put(id, row);
             }
         }
         self.dirty.clear();
@@ -364,9 +388,12 @@ impl Core {
     }
 
     /// Which folders there are is a setting; here is what else is known.
-    fn load_folders(&mut self, folders: Records) {
-        // Some of them may not have been readable any more.
-        let damaged = self.preferences.backup().is_some();
+    /// Returns the ones whose record is not understood.
+    fn load_folders(&mut self, folders: Records) -> HashSet<FolderId> {
+        // Some of them may not have been readable any more, or not yet.
+        let damaged = self.preferences.backup().is_some() || self.preferences.unread().is_some();
+        let (mut unread, mut gone) = (HashSet::new(), Vec::new());
+        let mut known = HashSet::new();
         let mut listed = BTreeMap::new();
         for path in &self.preferences.get().library.folders {
             if let Ok(path) = paths::tidy(path)
@@ -378,10 +405,13 @@ impl Core {
         for (id, record) in folders {
             self.last_id = self.last_id.max(id);
             let Ok(mut row) = serde_json::from_str::<FolderRow>(&record) else {
+                unread.insert(FolderId(id));
                 continue;
             };
-            let is_listed = listed.remove(&paths::key(&row.path)).is_some();
-            if !is_listed && row.removed {
+            let key = paths::key(&row.path);
+            let is_listed = listed.remove(&key).is_some();
+            if !is_listed && row.removed || !known.insert(key) {
+                gone.push(id);
                 continue;
             }
             if !is_listed && damaged {
@@ -397,6 +427,13 @@ impl Core {
             self.folders
                 .insert(id, FolderEntry::new(FolderRow::new(path)));
         }
+        drop(self.database.run(move |file| {
+            for id in gone {
+                records::delete(file, "library_folders", id)?;
+            }
+            Ok(())
+        }));
+        unread
     }
 
     /// Puts a folder into the settings, or takes it out.
@@ -414,8 +451,7 @@ impl Core {
 
     /// Never the same twice, whatever happens to the records.
     fn next_id(&mut self) -> u64 {
-        self.last_id = (self.last_id + 1).max(paths::now().max(0) as u64);
-        self.last_id
+        paths::next_id(&mut self.last_id)
     }
 
     fn put(&mut self, id: FileId, row: Row) {
@@ -458,32 +494,37 @@ impl Core {
         // They are few.
         drop(self.database.run(move |file| {
             let change = file.transaction()?;
-            change.execute("DELETE FROM library_folders", [])?;
             for (id, record) in rows {
-                let row = (id as i64, record);
-                change.execute("INSERT INTO library_folders VALUES (?, ?)", row)?;
+                records::put(&change, "library_folders", id, &record)?;
             }
             change.commit()
         }));
     }
 
     fn save(&mut self) {
-        if self.try_save().is_ok() {
-            return;
-        }
-        // The records may have been damaged and started anew, without what was
-        // written before.
-        self.dirty = self.entries.keys().copied().collect();
-        self.save_folders();
-        if let Err(error) = self.try_save() {
+        // A second time if it turned out to be damaged only now.
+        for _ in 0..2 {
+            let generation = self.database.generation();
+            if generation != self.generation {
+                // There is another file, without what was written before.
+                self.generation = generation;
+                self.dirty = self.entries.keys().copied().collect();
+                self.save_folders();
+                self.opened = block_on(self.database.opened()).unwrap_or(Opened::AsLeft);
+                self.touch_scan();
+            }
+            let (dead, dirty) = (mem::take(&mut self.dead), mem::take(&mut self.dirty));
+            let Err(error) = self.try_save(&dead, &dirty) else {
+                return;
+            };
             log::error!("the library is not written down: {error}");
+            // The next time, then.
+            self.dead.extend(dead);
+            self.dirty.extend(dirty);
         }
-        self.opened = block_on(self.database.opened()).unwrap_or(Opened::AsLeft);
     }
 
-    fn try_save(&mut self) -> Result<()> {
-        let dead = mem::take(&mut self.dead);
-        let dirty = mem::take(&mut self.dirty);
+    fn try_save(&self, dead: &[FileId], dirty: &HashSet<FileId>) -> Result<()> {
         if dead.is_empty() && dirty.is_empty() {
             return Ok(());
         }
@@ -491,19 +532,17 @@ impl Core {
             .iter()
             .filter_map(|id| Some((id, self.entries.get(id)?)));
         let rows: Vec<_> = entries
-            .filter_map(|(id, entry)| Some((id.0 as i64, serde_json::to_string(&entry.row).ok()?)))
+            .filter_map(|(id, entry)| Some((id.0, serde_json::to_string(&entry.row).ok()?)))
             .collect();
         let last = self.last_id as i64;
+        let dead = dead.to_vec();
         block_on(self.database.run(move |file| {
             let change = file.transaction()?;
             // Ids of songs that are gone may still be known to others.
             change.execute("DELETE FROM library_ids", [])?;
             change.execute("INSERT INTO library_ids VALUES (?)", [last])?;
-            {
-                let mut delete = change.prepare("DELETE FROM library_files WHERE id = ?")?;
-                for id in dead {
-                    delete.execute([id.0 as i64])?;
-                }
+            for id in dead {
+                records::delete(&change, "library_files", id.0)?;
             }
             change.commit()
         }))?;
@@ -516,12 +555,8 @@ impl Core {
             }
             block_on(self.database.run(move |file| {
                 let change = file.transaction()?;
-                {
-                    let mut insert =
-                        change.prepare("INSERT OR REPLACE INTO library_files VALUES (?, ?)")?;
-                    for row in portion {
-                        insert.execute(row)?;
-                    }
+                for (id, record) in portion {
+                    records::put(&change, "library_files", id, &record)?;
                 }
                 change.commit()
             }))?;
