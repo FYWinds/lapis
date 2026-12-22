@@ -524,10 +524,10 @@ mod tests {
 
     #[test]
     fn marked_pieces_become_places_in_the_words() {
-        let at = |pieces: Value| hits("晴天 live", &pieces.to_string());
+        let at = |pieces: Value| hits("示例 live", &pieces.to_string());
         assert_eq!(
             at(json!([
-                {"text": "晴", "highLighted": true}, {"text": "天", "highLighted": true},
+                {"text": "示", "highLighted": true}, {"text": "例", "highLighted": true},
                 {"text": " li", "highLighted": false}, {"text": "ve", "highLighted": true},
             ])),
             [0..6, 9..11]
@@ -535,15 +535,15 @@ mod tests {
         // The rest has no marks.
         assert_eq!(
             at(json!([
-                {"text": "晴", "highLighted": true}, {"text": "天"},
+                {"text": "示", "highLighted": true}, {"text": "例"},
                 {"text": " ", "highLighted": true},
             ])),
             [0..3, 6..7]
         );
         let none: [Range<usize>; 0] = [];
-        assert_eq!(at(json!([{"text": "雨", "highLighted": true}])), none);
-        assert_eq!(at(json!([{"words": "晴"}])), none);
-        assert_eq!(hits("晴天", ""), none);
+        assert_eq!(at(json!([{"text": "别", "highLighted": true}])), none);
+        assert_eq!(at(json!([{"words": "示"}])), none);
+        assert_eq!(hits("示例", ""), none);
     }
 
     #[test]
