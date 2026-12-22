@@ -5,7 +5,7 @@
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_lite::future::or;
 use gpui::{Context, EventEmitter, Task};
@@ -18,6 +18,9 @@ use crate::services::services;
 type Ask<T> = Rc<dyn Fn(&Arc<dyn Backend>) -> Answer<T>>;
 
 type Kept<T> = Pin<Box<dyn Future<Output = Result<Option<Cached<T>>>>>>;
+
+/// Between two questions nobody pressed a button for.
+const REST: Duration = Duration::from_secs(15);
 
 /// Where answers are kept between runs.
 struct Shelf<T> {
@@ -34,6 +37,8 @@ pub struct Asked<T> {
     /// When there was an answer to a question somebody waited for.
     pub came: Option<Instant>,
     asking: Task<()>,
+    /// It has just asked by itself, and does not again before this is over.
+    resting: Option<Task<()>>,
 }
 
 /// An answer is there, which may be that there is none.
@@ -184,17 +189,34 @@ impl<T: Clone + Send + 'static> Asked<T> {
             load: Load::default(),
             came: None,
             asking: Task::ready(()),
+            resting: None,
         };
         let network = services(cx).network.clone();
-        cx.observe(&network, |this, network, cx| {
-            let is_missing = (this.load.error()).is_some_and(|it| it.kind == ErrorKind::Offline);
-            if is_missing && !network.read(cx).is_offline() {
-                this.again(cx);
-            }
-        })
-        .detach();
+        cx.observe(&network, |this, _, cx| this.reconnected(cx))
+            .detach();
         this.again(cx);
         this
+    }
+
+    /// Asks again for what could not be had without a network. Where only some
+    /// questions get through every answer looks like the network is back, and
+    /// all that failed would be asked for without an end.
+    fn reconnected(&mut self, cx: &mut Context<Self>) {
+        let is_missing = (self.load.error()).is_some_and(|it| it.kind == ErrorKind::Offline);
+        let is_offline = services(cx).network.read(cx).is_offline();
+        if !is_missing || is_offline || self.resting.is_some() {
+            return;
+        }
+        self.resting = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |this, cx| {
+                // This is the end of that task, which must not be dropped while
+                // it runs.
+                this.resting.take().into_iter().for_each(Task::detach);
+                this.reconnected(cx);
+            });
+        }));
+        self.again(cx);
     }
 
     pub fn load(&self) -> &Load<T> {
@@ -325,7 +347,7 @@ mod tests {
 mod window_tests {
     use std::cell::{Cell, RefCell};
 
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::{App, AppContext as _, TestAppContext};
     use lapis_model::SongId;
 
     use super::*;
@@ -372,5 +394,38 @@ mod window_tests {
         let gone = ErrorKind::NotFound;
         assert_eq!(again(Some(gone)), (None, Some(gone)));
         assert_eq!(*stale.borrow(), [server]);
+    }
+
+    #[gpui::test]
+    fn a_network_that_comes_and_goes_is_not_asked_all_the_time(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let asks = Rc::new(Cell::new(0));
+        let counted = asks.clone();
+        let asked = cx.new(|cx| {
+            let ask = move |_: &Arc<dyn Backend>| -> Answer<u32> {
+                counted.set(counted.get() + 1);
+                Box::pin(std::future::ready(Err(Error::new(ErrorKind::Offline, ""))))
+            };
+            Asked::fleeting(ask, cx)
+        });
+        let offline = |cx: &App| services(cx).network.read(cx).is_offline();
+        for _ in 0..5 {
+            cx.update(|cx| {
+                services(cx)
+                    .engine
+                    .heard(&Error::new(ErrorKind::Offline, ""))
+            });
+            made_up::until(cx, "no network", offline);
+            // Something else gets through.
+            let other = cx.update(|cx| {
+                services(cx).ask(|_| -> Answer<()> { Box::pin(std::future::ready(Ok(()))) })
+            });
+            cx.foreground_executor()
+                .spawn(async move { drop(other.await) })
+                .detach();
+            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
+            cx.run_until_parked();
+        }
+        assert!(asks.get() <= 2, "asked {} times", asks.get());
     }
 }
