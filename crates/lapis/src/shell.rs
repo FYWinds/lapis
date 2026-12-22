@@ -23,7 +23,7 @@ use crate::now::Now;
 use crate::now_bar::{self, NowBar};
 use crate::onboarding::Onboarding;
 use crate::playback::Turned;
-use crate::player::{self, PlayerPage};
+use crate::player::{self, PlayerPage, Sheet};
 use crate::route::Route;
 use crate::services::services;
 use crate::settings::{self, SettingsLayer};
@@ -265,6 +265,24 @@ impl Shell {
     }
 
     /// Jumps a little, further in a podcast.
+    /// To the page before or after; the full page is one to go back from.
+    fn go(&self, forward: bool, cx: &mut Context<Self>) {
+        let page = &self.player;
+        if page.read(cx).is_open() {
+            if !forward {
+                page.update(cx, PlayerPage::step_back);
+            }
+            return;
+        }
+        self.navigator.update(cx, |it, cx| {
+            if forward {
+                it.go_forward(cx);
+            } else {
+                it.go_back(cx);
+            }
+        });
+    }
+
     fn leap(&mut self, back: bool, cx: &mut Context<Self>) {
         let is_episode = services(cx).playback.read(cx).episode().is_some();
         let by = if is_episode {
@@ -329,13 +347,10 @@ impl Render for Shell {
             .text_color(theme.text)
             .text_size(theme.text_body)
             .font(theme.font())
-            .on_action(cx.listener(|this, _: &GoBack, _, cx| {
-                this.navigator.update(cx, |it, cx| it.go_back(cx));
-            }))
-            .on_action(cx.listener(|this, _: &GoForward, _, cx| {
-                this.navigator.update(cx, |it, cx| it.go_forward(cx));
-            }))
+            .on_action(cx.listener(|this, _: &GoBack, _, cx| this.go(false, cx)))
+            .on_action(cx.listener(|this, _: &GoForward, _, cx| this.go(true, cx)))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                player::leave(cx);
                 this.top_bar
                     .update(cx, |top_bar, cx| top_bar.focus_search(window, cx));
             }))
@@ -359,7 +374,12 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
-                this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
+                let page = &this.player;
+                if page.read(cx).is_open() {
+                    page.update(cx, |page, cx| page.toggle_sheet(Sheet::Queue, cx));
+                } else {
+                    this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
+                }
             }))
             .on_action(|_: &OpenSettings, _, cx| settings::open(cx))
             .on_action(cx.listener(|this, _: &LeapBack, _, cx| this.leap(true, cx)))
@@ -368,10 +388,7 @@ impl Render for Shell {
                 let MouseButton::Navigate(direction) = event.button else {
                     return;
                 };
-                this.navigator.update(cx, |it, cx| match direction {
-                    NavigationDirection::Back => it.go_back(cx),
-                    NavigationDirection::Forward => it.go_forward(cx),
-                });
+                this.go(direction == NavigationDirection::Forward, cx);
             }))
             .children(behind)
             .child(self.player.clone())
