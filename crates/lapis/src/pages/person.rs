@@ -193,15 +193,16 @@ impl PersonPage {
             return;
         };
         let most = songs.iter().map(|it| it.play_count).max();
-        let entries: Arc<[Entry]> = (songs.iter())
-            .map(|ranked| Entry {
-                plays: Some(ranked.play_count),
-                ..Entry::from(Arc::new(ranked.song.clone()))
-            })
+        let known: Vec<_> = (songs.iter())
+            .map(|ranked| Arc::new(ranked.song.clone()))
             .collect();
-        let songs: Vec<_> = songs.iter().map(|ranked| ranked.song.clone()).collect();
+        let entries = songs.iter().zip(&known).map(|(ranked, song)| Entry {
+            plays: Some(ranked.play_count),
+            ..Entry::from(song.clone())
+        });
+        let entries = entries.collect();
         let shared = services(cx).songs.clone();
-        shared.update(cx, |shared, cx| shared.add(songs, cx));
+        shared.update(cx, |shared, cx| shared.add(known, cx));
         let origin = Origin::Ranking(self.id, span);
         let spec = |_: &mut Context<Self>| {
             let mut spec = ListSpec::new(Source {

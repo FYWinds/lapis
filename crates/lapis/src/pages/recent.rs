@@ -233,12 +233,14 @@ impl RecentPage {
             Range::Today => 1,
             Range::Week => WEEK,
         };
-        let songs: Vec<Song> = all.iter().map(|played| played.item.clone()).collect();
-        let entries: Arc<[Entry]> = (all.iter())
-            .filter(|played| calendar.days_since(played.at) < days)
-            .map(|played| Entry {
+        let songs: Vec<_> = (all.iter())
+            .map(|played| Arc::new(played.item.clone()))
+            .collect();
+        let entries = (all.iter().zip(&songs))
+            .filter(|(played, _)| calendar.days_since(played.at) < days)
+            .map(|(played, song)| Entry {
                 group: day(played.at, &calendar),
-                ..Entry::from(Arc::new(played.item.clone())).played(played.at, played.device)
+                ..Entry::from(song.clone()).played(played.at, played.device)
             })
             .collect();
         let shared = services(cx).songs.clone();

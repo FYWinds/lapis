@@ -305,11 +305,8 @@ impl ArtistPage {
         let is_ordered = self.order != SongOrder::Hot && self.listing.songs().is_some();
         if self.listed != songs.items.len() && (is_whole || !is_ordered) {
             self.listed = songs.items.len();
-            let known = songs.items.clone();
-            let entries: Arc<[Entry]> = known
-                .iter()
-                .map(|song| Entry::from(Arc::new(song.clone())))
-                .collect();
+            let known: Vec<_> = songs.items.iter().cloned().map(Arc::new).collect();
+            let entries = known.iter().cloned().map(Entry::from).collect();
             let shared = services(cx).songs.clone();
             shared.update(cx, |songs, cx| songs.add(known, cx));
             let spec = self.spec(artist);

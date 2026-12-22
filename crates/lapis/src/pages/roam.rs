@@ -19,6 +19,7 @@ use lapis_ui::{
 use crate::account::{self, Act};
 use crate::navigator::{Headline, Page};
 use crate::pages::common;
+use crate::playback::Turned;
 use crate::roaming::{self, Way};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
@@ -137,7 +138,8 @@ impl RoamPage {
                 services.network.clone(),
             )
         };
-        cx.observe(&playback, |this, _, cx| this.look(cx)).detach();
+        cx.subscribe(&playback, |this, _, _: &Turned, cx| this.look(cx))
+            .detach();
         cx.observe(&songs, |this, _, cx| this.look(cx)).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         cx.observe(&network, |_, network, cx| {

@@ -61,8 +61,9 @@ impl From<Option<Arc<Song>>> for Details {
     }
 }
 
-/// Another song, or it plays instead of being paused. What rests on it need
-/// not follow every second that passes.
+/// Another song, the same one from elsewhere, or it plays instead of being
+/// paused; or roaming got somewhere. What rests on it need not follow every
+/// second that passes.
 pub struct Turned;
 
 /// Follows the player: it notifies when anything about it changes, and once a
@@ -235,6 +236,8 @@ impl Playback {
         let is_other = track(now) != track(&before);
         let (moves, moved) = (is_moving(&now.state), is_moving(&before.state));
         let turned = is_other || moves != moved;
+        let is_elsewhere =
+            now.queue.source() != before.queue.source() || now.queue.roam() != before.queue.roam();
         if (now.state == PlayState::Playing) != (before.state == PlayState::Playing) {
             self.tick(cx);
         }
@@ -264,7 +267,7 @@ impl Playback {
         if moves && std::mem::take(&mut self.is_new) {
             self.begin(cx);
         }
-        if turned {
+        if turned || is_elsewhere {
             cx.emit(Turned);
         }
         cx.notify();

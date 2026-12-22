@@ -93,7 +93,7 @@ fn length<'a>(songs: impl IntoIterator<Item = &'a Song>) -> Duration {
 }
 
 /// The songs with the number each has on its disc, and the disc as its group.
-fn entries(songs: &[Song]) -> Arc<[Entry]> {
+fn entries(songs: &[Arc<Song>]) -> Arc<[Entry]> {
     let (mut disc, mut place) = (None, 0);
     songs
         .iter()
@@ -108,7 +108,7 @@ fn entries(songs: &[Song]) -> Arc<[Entry]> {
                 // Not every song is told its number.
                 number: Some(if song.number > 0 { song.number } else { place }),
                 group: song.disc,
-                ..Entry::from(Arc::new(song.clone()))
+                ..Entry::from(song.clone())
             }
         })
         .collect()
@@ -173,14 +173,15 @@ impl AlbumPage {
         if before.is_some_and(|before| Arc::ptr_eq(before, album)) {
             return;
         }
-        let songs = services(cx).songs.clone();
-        songs.update(cx, |songs, cx| songs.add(album.songs.clone(), cx));
+        let songs: Vec<_> = album.songs.iter().cloned().map(Arc::new).collect();
+        let shared = services(cx).songs.clone();
+        shared.update(cx, |shared, cx| shared.add(songs.clone(), cx));
         let is_same = before.is_some_and(|it| it.songs == album.songs && it.bought == album.bought);
         if !is_same {
             // Other songs may need other columns.
             self.listing.clear();
             let spec = |cx: &mut Context<Self>| Self::spec(album, cx);
-            self.listing.show(entries(&album.songs), spec, cx);
+            self.listing.show(entries(&songs), spec, cx);
         }
         if album.stats.is_none() && account::is_signed_in(cx) {
             // Whether it was saved can be told from everything that was.

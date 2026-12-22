@@ -26,6 +26,7 @@ use super::below::Below;
 use super::data::HomeData;
 use super::item::{self, Item, Slot};
 use crate::account;
+use crate::playback::Turned;
 use crate::roaming;
 use crate::services::services;
 use crate::song_list::is_elsewhere;
@@ -78,7 +79,7 @@ impl Covers {
         let mut this = Self {
             _watching: vec![
                 cx.observe(&data, |this, _, cx| this.look(cx)),
-                cx.observe(&playback, |this, _, cx| {
+                cx.subscribe(&playback, |this, _, _: &Turned, cx| {
                     roaming::know(cx);
                     this.look(cx);
                 }),
