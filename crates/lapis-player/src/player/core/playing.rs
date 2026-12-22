@@ -103,20 +103,23 @@ impl Core {
     // The current track.
 
     pub(super) fn obey(&mut self, step: Step, by: By) {
-        if let Step::Restock(_) = step {
-            self.ask_for_songs();
-        }
         let track = match step {
-            Step::Play(track) | Step::Restock(Some(track)) => track,
-            Step::Restock(None) if self.queue.roam().is_exhausted() => {
-                // The song that was to be left goes on until there is another.
-                if by == By::User && self.is_audible() {
-                    return;
-                }
-                return self.wait_for_songs(by);
+            Step::Play(track) => track,
+            Step::PlayAndRestock(track) => {
+                self.ask_for_songs();
+                track
             }
-            Step::Restock(None) | Step::Stay => return,
-            Step::Stop(_) => {
+            Step::Restock => return self.ask_for_songs(),
+            Step::RunDry => {
+                self.ask_for_songs();
+                // The song that was to be left goes on until there is another.
+                if by == By::Itself || !self.is_audible() {
+                    self.wait_for_songs(by);
+                }
+                return;
+            }
+            Step::Stay => return,
+            Step::Stop => {
                 self.close();
                 self.from = Duration::ZERO;
                 self.paused = true;
@@ -377,7 +380,7 @@ impl Core {
         self.later(Errand::Skip, self.clock.sleep(SHOW_FAILURE), |core, ()| {
             // What is wrong stays to be seen.
             match core.queue().failed() {
-                Step::Stop(_) => {}
+                Step::Stop => {}
                 step => core.obey(step, By::Itself),
             }
         });

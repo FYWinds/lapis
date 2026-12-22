@@ -45,8 +45,8 @@ impl Core {
         let was_roaming = self.queue.is_roaming();
         let step = self.queue().restock(picks, now);
         match step {
-            Step::Restock(_) => self.ask_for_songs(),
-            Step::Stop(_) => {
+            Step::Restock => self.ask_for_songs(),
+            Step::Stop => {
                 let error = error.unwrap_or_else(nothing);
                 if let Now::OutOfSongs { failed } = &mut self.now {
                     // The failure is that of playing: there is nothing else to
