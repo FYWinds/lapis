@@ -1,9 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, HighlightStyle, InteractiveText, IntoElement, RenderOnce, SharedString,
-    StyledText, UnderlineStyle, Window, div, prelude::*, px,
+    App, ElementId, FontWeight, HighlightStyle, InteractiveText, IntoElement, Pixels, RenderOnce,
+    SharedString, StyledText, UnderlineStyle, Window, div, prelude::*, px,
 };
+
+use crate::measure::text_width;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -40,6 +42,12 @@ impl LinkText {
 
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
+    }
+
+    /// Of all of it on one line.
+    pub fn width(&self, size: Pixels, window: &Window, cx: &App) -> Pixels {
+        let text: String = self.parts.iter().map(|(text, _)| &**text).collect();
+        text_width(text, size, FontWeight::NORMAL, window, cx)
     }
 }
 
