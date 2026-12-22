@@ -69,6 +69,9 @@ pub struct SidePanel {
     place: FloatRegion,
     cover_place: FloatRegion,
     is_away: bool,
+    /// How much of the lyrics is seen: on the way, those of the full page are
+    /// in their place.
+    verses_seen: f32,
     _watching: [Subscription; 4],
 }
 
@@ -110,6 +113,7 @@ impl SidePanel {
             place: FloatRegion::new(),
             cover_place: FloatRegion::new(),
             is_away: false,
+            verses_seen: 1.,
             _watching: [
                 cx.subscribe(&playback, |this, _, _: &Turned, cx| {
                     this.ask(cx);
@@ -152,6 +156,10 @@ impl SidePanel {
         if std::mem::replace(&mut self.is_away, is_away) != is_away {
             cx.notify();
         }
+    }
+
+    pub fn set_verses_seen(&mut self, seen: f32) {
+        self.verses_seen = seen;
     }
 
     /// Where the current line is, if there are lyrics to be seen.
@@ -534,7 +542,12 @@ impl SidePanel {
             Tab::Lyrics => div()
                 .relative()
                 .size_full()
-                .child(self.verses.clone())
+                .child(
+                    div()
+                        .size_full()
+                        .opacity(self.verses_seen)
+                        .child(self.verses.clone()),
+                )
                 .child(
                     div()
                         .absolute()

@@ -269,7 +269,7 @@ impl SplitGround {
 /// The colour of the window under the page, which the play button takes.
 pub fn split_tone(palette: &Palette, appearance: Appearance) -> Rgb {
     match appearance {
-        Appearance::Dark => palette.main[1].mix(Rgb([0.03, 0.03, 0.05]), 0.2),
+        Appearance::Dark => palette.deep().mix(Rgb([0.03, 0.03, 0.05]), 0.2),
         Appearance::Light => palette.vibrant.mix(Rgb([0.98, 0.98, 0.99]), 0.8),
     }
 }
@@ -301,7 +301,7 @@ impl Render for SplitGround {
         let bright = palette.luminance();
         let (scrim, strength) = match appearance {
             Appearance::Dark => (
-                palette.main[1].mix(Rgb([0.024, 0.024, 0.04]), 0.6),
+                palette.deep().mix(Rgb([0.024, 0.024, 0.04]), 0.6),
                 0.48 + 0.38 * bright,
             ),
             Appearance::Light => (

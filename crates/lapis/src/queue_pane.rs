@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,8 +16,8 @@ use gpui_base::{Easing, transition};
 use lapis_model::{Episode, EpisodeId, SongId, Track};
 use lapis_player::queue::{Entry, Queue, Section};
 use lapis_ui::{
-    ActiveTheme, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName, QueueEntry,
-    QueueRow, format, motion,
+    ActiveTheme, BarButton, Carried, Carry, ContextMenu, Cover, GlassButton, Icon, IconName,
+    QueueEntry, QueueRow, format, motion,
 };
 
 use crate::navigator;
@@ -211,6 +212,8 @@ struct Glide {
     since: Instant,
 }
 
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub struct QueuePane {
     playback: Entity<Playback>,
     plan: Plan,
@@ -231,10 +234,18 @@ pub struct QueuePane {
     rolling: Option<(f32, Instant)>,
     lit: Option<Instant>,
     removing: Task<()>,
+    /// Closes what the queue is shown in, if it has no other way.
+    close: Option<Close>,
     _watching: [Subscription; 2],
 }
 
 impl QueuePane {
+    /// Gives it a button at the top for closing what it is shown in.
+    pub fn closed_by(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.close = Some(Rc::new(close));
+        self
+    }
+
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (playback, songs) = {
             let services = services(cx);
@@ -260,6 +271,7 @@ impl QueuePane {
             rolling: None,
             lit: None,
             removing: Task::ready(()),
+            close: None,
         }
     }
 
@@ -517,6 +529,16 @@ impl QueuePane {
                     })
                     .child(div().flex_1())
                     .children(clear)
+                    .children(self.close.clone().map(|close| {
+                        BarButton::new("close-queue", IconName::X)
+                            .size(px(28.))
+                            .icon_size(px(15.))
+                            .tooltip("关闭")
+                            .act(move |window, cx| {
+                                close(window, cx);
+                                None
+                            })
+                    }))
                     .into_any_element()
             }
             Line::Now => self.heading("正在播放".into(), None, cx),

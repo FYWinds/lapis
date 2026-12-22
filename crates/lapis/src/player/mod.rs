@@ -32,6 +32,7 @@ use crate::{
     now::{self, Now},
     now_bar::NowBar,
     playback::Playback,
+    queue_pane::QueuePane,
     services::services,
     side_panel::SidePanel,
 };
@@ -92,7 +93,7 @@ pub struct PlayerPage {
     stages: [Entity<Stage>; 3],
     lyrics: Entity<LyricsView>,
     island: Entity<Island>,
-    queue: Entity<crate::queue_pane::QueuePane>,
+    queue: Entity<QueuePane>,
     reactions: Option<(Track, Reactions)>,
     asking: gpui::Task<()>,
     /// The size of the window the lyrics were laid out in.
@@ -186,6 +187,7 @@ impl PlayerPage {
             let bakery = grounds.bakery.clone();
             cx.new(|cx| Stage::new(style, this, controls, bakery, plan, cx))
         });
+        let close = this.clone();
         cx.set_global(Installed(this));
         let mut watching = vec![
             cx.observe(&playback, |this, playback, cx| {
@@ -213,7 +215,11 @@ impl PlayerPage {
         Self {
             lyrics: cx.new(|cx| LyricsView::new(geometry.lyrics(style).metrics, cx)),
             island: cx.new(|cx| Island::new(false, cx)),
-            queue: cx.new(crate::queue_pane::QueuePane::new),
+            queue: cx.new(|cx| {
+                QueuePane::new(cx).closed_by(move |_, cx| {
+                    let _ = close.update(cx, Self::close_sheet);
+                })
+            }),
             bar,
             panel,
             playback,
@@ -281,12 +287,16 @@ impl PlayerPage {
             return false;
         }
         if self.sheet.target() == 1. {
-            self.sheet.go(0.);
-            cx.notify();
+            self.close_sheet(cx);
         } else {
             self.close(cx);
         }
         true
+    }
+
+    fn close_sheet(&mut self, cx: &mut Context<Self>) {
+        self.sheet.go(0.);
+        cx.notify();
     }
 
     pub fn toggle_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
@@ -310,7 +320,8 @@ impl PlayerPage {
         self.bar
             .update(cx, |bar, cx| bar.set_away(from == Some(From::Bar), cx));
         self.panel.update(cx, |panel, cx| {
-            panel.set_away(from == Some(From::Panel), cx)
+            panel.set_away(from == Some(From::Panel), cx);
+            panel.set_verses_seen(1.);
         });
     }
 
@@ -585,15 +596,21 @@ impl Render for PlayerPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let done = self.way.value();
         let is_travelling = self.way.is_moving();
+        if self.flying && !is_travelling {
+            self.flying = false;
+            // Whoever is told while a frame is drawn is not drawn again.
+            let this = cx.entity();
+            window.defer(cx, move |_, cx| {
+                this.update(cx, |this, cx| {
+                    if !this.way.is_moving() {
+                        this.set_flying(false, cx);
+                    }
+                });
+            });
+        }
         if done <= 0. && !is_travelling {
-            if self.flying {
-                self.set_flying(false, cx);
-            }
             self.sheet = Travel::at(0., SHEET);
             return div();
-        }
-        if self.flying && !is_travelling {
-            self.set_flying(false, cx);
         }
         self.grounds
             .bakery
@@ -885,6 +902,10 @@ impl Render for PlayerPage {
         };
         let shape = Rect::of(shape).toward(Rect::new(0., 0., whole.0, whole.1), done);
         let seen = (done / SHOWN).min(1.);
+        if self.from == From::Panel {
+            self.panel
+                .update(cx, |panel, _| panel.set_verses_seen(1. - seen));
+        }
         page.child(window_on(content, shape, corner * (1. - done), seen, whole))
             .children(flyer)
     }

@@ -225,6 +225,12 @@ impl Palette {
         sum / self.mesh.len() as f32
     }
 
+    /// A dark ground in the hue of the cover, whatever that is like.
+    pub fn deep(&self) -> Rgb {
+        let Hsla { h, s, .. } = self.vibrant.into();
+        hsla(h, s.min(0.45), 0.15, 1.).into()
+    }
+
     /// Part of the way from `self` to `other`.
     pub fn mix(self, other: Self, amount: f32) -> Self {
         let mut main = self.main;

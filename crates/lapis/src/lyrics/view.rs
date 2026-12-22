@@ -286,7 +286,7 @@ impl LyricsView {
         self.shown = self.lyrics.read(cx).sheet().cloned();
         (self.leaving, self.arrived) = (None, None);
         (self.layout, self.slide) = (None, None);
-        self.items.clear();
+        self.clear();
         self.snaps = true;
         self.scrolled = None;
         self.lay_out(at.size, window, cx);
@@ -348,6 +348,12 @@ impl LyricsView {
         self.build(window, cx);
     }
 
+    /// Nothing may point to an item that is no longer there.
+    fn clear(&mut self) {
+        self.items.clear();
+        (self.focus, self.moment, self.hover) = (None, None, None);
+    }
+
     fn build(&mut self, window: &Window, cx: &App) {
         let Some(layout) = self.layout.clone() else {
             return;
@@ -384,7 +390,7 @@ impl LyricsView {
         let small = (em * 0.36).max(12.);
 
         let Some(sheet) = self.shown.clone() else {
-            self.items.clear();
+            self.clear();
             return;
         };
         let line = |number: usize, line: &LyricLine| {
@@ -461,6 +467,7 @@ impl LyricsView {
             }
         } else {
             self.snaps = true;
+            self.hover = None;
         }
         self.items = items;
         self.focus = None;
@@ -615,9 +622,8 @@ impl LyricsView {
                 self.leaving = None;
                 self.shown = self.lyrics.read(cx).sheet().cloned();
                 self.arrived = Some(now);
-                self.items.clear();
+                self.clear();
                 self.scrolled = None;
-                self.hover = None;
                 // Is laid out before it is painted.
                 self.layout = None;
                 self.snaps = true;

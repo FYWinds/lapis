@@ -332,7 +332,17 @@ impl Stage {
 
     /// Who it is by and what it is from, or what is wrong with it.
     fn by(&self, words: &Words, cx: &App) -> Div {
-        let line = div().flex().min_w_0().max_w_full();
+        let ink = cx.theme().ink(0.68);
+        let is_large = self.style == PageStyle::Cover;
+        let line = div()
+            .flex()
+            .min_w_0()
+            .max_w_full()
+            .text_color(ink)
+            .when(is_large, |line| {
+                line.text_color(cx.theme().text)
+                    .font_weight(FontWeight::SEMIBOLD)
+            });
         if let Some(trouble) = now::trouble(cx) {
             return line.child(TroubleLine(trouble));
         }
@@ -345,6 +355,8 @@ impl Stage {
             div()
                 .flex()
                 .min_w_0()
+                .text_color(ink)
+                .font_weight(FontWeight::NORMAL)
                 .child(div().flex_none().px(px(5.)).opacity(0.6).child("·"))
                 .child(
                     div()
@@ -484,8 +496,7 @@ impl Stage {
                             .mt(px(4.))
                             .h(px(22.))
                             .line_height(px(22.))
-                            .text_size(px(font * 0.64))
-                            .text_color(theme.ink(0.68)),
+                            .text_size(px(font * 0.64)),
                     ),
             );
 
@@ -562,7 +573,7 @@ impl Stage {
         let hero = (alone > 0.).then(|| self.hero(now, &words, window, cx));
 
         let theme = cx.theme();
-        let (dim, dimmer) = (theme.ink(0.68), theme.ink(0.5));
+        let dim = theme.ink(0.5);
         let page = self.page.clone();
         let small_cover = small_cover.map(|cover| {
             let close = div()
@@ -625,7 +636,7 @@ impl Stage {
                     )
                     .children(mark),
             )
-            .child(self.by(&words.value, cx).text_color(dim));
+            .child(self.by(&words.value, cx));
         let bar = Rect::new(0., geometry.height - verses.bar, geometry.width, verses.bar);
         let disc = self.disc(54., ink, cx);
         let rule = div()
@@ -646,7 +657,7 @@ impl Stage {
                     .flex()
                     .items_center()
                     .gap(px(14.))
-                    .text_color(dimmer)
+                    .text_color(dim)
                     .child(elapsed.min_w(px(36.)))
                     .child(div().flex_1().child(self.seek(now, cx)))
                     .child(length.min_w(px(36.)).flex().justify_end()),
@@ -839,8 +850,7 @@ impl Stage {
                             .gap(px(10.))
                             .text_size(px(small))
                             .line_height(relative(1.5))
-                            .text_color(theme.ink(0.74))
-                            .child(self.by(&words.value, cx).font_weight(FontWeight::MEDIUM))
+                            .child(self.by(&words.value, cx))
                             .children(mark),
                     ),
             );
