@@ -1,11 +1,15 @@
 //! One row: what it says about its song, and what a click on it does.
 
+use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{App, ClickEvent, ElementId, Entity, SharedString, Window};
-use lapis_model::{Block, Playability, Quality, Song, Tag, Track};
+use gpui::{
+    App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, SharedString, StyledText,
+    Window,
+};
+use lapis_model::{ArtistId, Block, Playability, Quality, Song, Tag, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{Badge, BadgeTone, IconName, Menu, MenuItem, TrackRow, motion};
+use lapis_ui::{ActiveTheme, Badge, BadgeTone, IconName, Menu, MenuItem, TrackRow, motion};
 
 use super::{Drawn, FADE, SongList, Start};
 use crate::route::Route;
@@ -85,11 +89,25 @@ pub(super) fn draw(
             press.update(cx, |list, cx| list.pressed(entry, event, cx));
         })
         .menu(move |_, cx| self::menu(&menu, entry, cx));
+    let spec = &list.read(cx).spec;
+    if let Some(at) = song.and_then(|song| song.released_at) {
+        row = row.released(calendar.date(at));
+    }
     if let Some(at) = given.at {
-        row = row.added(calendar.ago(at));
+        row = row.added((spec.time)(calendar, at));
     }
     if let Some(plays) = given.plays {
         row = row.plays(count(plays.into()));
+    }
+    if let Some((plays, most)) = given.plays.zip(spec.most_plays) {
+        let part = plays as f32 / most.max(1) as f32;
+        row = row.times(format!("{plays} 次"), part);
+    }
+    if let Some(device) = given.device {
+        row = row.device(words::device(device));
+    }
+    if let Some((line, hits)) = given.line {
+        row = row.under(matched(line, hits, cx));
     }
     if let Some(file) = given.file {
         row = row.file(size(file.size), file.format);
@@ -110,16 +128,19 @@ fn of_song(
     cx: &mut App,
 ) -> TrackRow {
     let this = list.read(cx);
-    let (track, kind) = (this.entries[entry as usize].track, this.spec.kind.clone());
+    let given = &this.entries[entry as usize];
+    let (track, number, kind) = (given.track, given.number, this.spec.kind.clone());
+    let (is_free, hosts) = (this.spec.free, this.spec.hosts.clone());
     let id = id(this, entry);
     let cover = artwork::cover(
         &song.album.artwork,
         song.album.id.0,
-        TrackRow::cover_size(false, cx),
+        TrackRow::cover_size(this.spec.dense, cx),
         window,
         cx,
     );
     let mut row = TrackRow::new(id, at)
+        .number(number)
         .cover(cover)
         .title(song.title.clone())
         .alias(song.subtitle.clone())
@@ -134,8 +155,11 @@ fn of_song(
         })
     };
     if kind.is_none() {
-        row = artists(row, song);
-        for (mark, tip) in marks(song) {
+        row = match hosts {
+            Some(hosts) => guests(row, song, &hosts),
+            None => artists(row, song),
+        };
+        for (mark, tip) in marks(song, is_free) {
             row = row.mark(mark, tip);
         }
     }
@@ -175,6 +199,28 @@ fn of_song(
         }
     }
     row
+}
+
+/// A line of text in which what was looked for stands out.
+fn matched(line: SharedString, hits: Vec<Range<usize>>, cx: &App) -> StyledText {
+    let hit = HighlightStyle {
+        color: Some(cx.theme().text),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(line).with_highlights(hits.into_iter().map(|hit_at| (hit_at, hit)))
+}
+
+fn guests(row: TrackRow, song: &Song, hosts: &[ArtistId]) -> TrackRow {
+    let guests = song.artists.iter().filter(|it| !hosts.contains(&it.id));
+    guests.fold(row, |row, artist| {
+        let id = artist.id;
+        row.guest(artist.name.clone(), move |_, cx| {
+            if id.0 != 0 {
+                navigator::go(Route::Artist(id), cx);
+            }
+        })
+    })
 }
 
 pub(super) fn artists(row: TrackRow, song: &Song) -> TrackRow {
@@ -278,10 +324,11 @@ fn block(why: Block) -> &'static str {
 }
 
 /// What stops a song from playing first, then what it costs, then its quality,
-/// each with a word about it.
-fn marks(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+/// each with a word about it. `is_free`: nothing about what it costs.
+fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
     let access = &song.access;
     let blocked = match access.play {
+        Playability::Blocked(Block::Payment) if is_free => None,
         // The mark of the price says that already.
         Playability::Blocked(Block::Payment) if access.tag == Some(Tag::Paid) => None,
         Playability::Blocked(why) => {
@@ -291,7 +338,9 @@ fn marks(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
         Playability::Playable => None,
     };
     let is_blocked = access.play != Playability::Playable;
-    let tag = access.tag.and_then(|tag| {
+    let costs = |tag: &Tag| matches!(tag, Tag::Paid | Tag::Trial);
+    let tag = access.tag.filter(|tag| !(is_free && costs(tag)));
+    let tag = tag.and_then(|tag| {
         let (name, tone, tip) = match tag {
             Tag::Paid => ("专辑付费", BadgeTone::Accent, "买了这张专辑才能听完整的歌"),
             _ if is_blocked => return None,

@@ -102,20 +102,46 @@ impl Calendar {
             _ => {}
         }
         let (day, today) = (self.day(at), self.day(self.now));
-        let time = || {
-            let at = Timestamp::from_millisecond(at).unwrap_or_default();
-            let time = at.to_zoned_datetime(self.zone.clone()).time();
-            format!("{:02}:{:02}", time.hour(), time.minute())
-        };
         if day == today {
-            format!("今天 {}", time())
+            format!("今天 {}", self.time(at))
         } else if day.tomorrow().is_ok_and(|next| next == today) {
-            format!("昨天 {}", time())
+            format!("昨天 {}", self.time(at))
         } else if day.year() == today.year() {
             format!("{}月{}日", day.month() as u32, day.day())
         } else {
             format!("{}年{}月{}日", day.year(), day.month() as u32, day.day())
         }
+    }
+
+    /// For what stands under a heading that says the day: `12 分钟前`, `21:08`,
+    /// `周六 22:10`, `11 月 3 日`, `2024 年 11 月 3 日`.
+    pub fn within_day(&self, at: i64) -> String {
+        let day = self.day(at);
+        match self.days_since(at) {
+            ..=0 => self.ago(at),
+            1 => self.time(at),
+            2..7 => {
+                const NAMES: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+                let name = NAMES[day.weekday().to_monday_zero_offset() as usize];
+                format!("周{name} {}", self.time(at))
+            }
+            _ if day.year() == self.day(self.now).year() => {
+                format!("{} 月 {} 日", day.month(), day.day())
+            }
+            _ => format!("{} 年 {} 月 {} 日", day.year(), day.month(), day.day()),
+        }
+    }
+
+    /// How many midnights ago something was.
+    pub fn days_since(&self, at: i64) -> i32 {
+        let days = self.day(self.now) - self.day(at);
+        days.get_days()
+    }
+
+    fn time(&self, at: i64) -> String {
+        let at = Timestamp::from_millisecond(at).unwrap_or_default();
+        let time = at.to_zoned_datetime(self.zone.clone()).time();
+        format!("{:02}:{:02}", time.hour(), time.minute())
     }
 
     /// The day of a point in time; the epoch for one out of range.
@@ -199,5 +225,21 @@ mod tests {
         assert_eq!(ago(1440), "昨天");
         assert_eq!(ago(2880), "2 天前");
         assert_eq!(ago(43_200), "2026-11-23");
+    }
+
+    #[test]
+    fn under_a_day_only_the_rest_of_it_is_told() {
+        const HOUR: i64 = 3_600_000;
+        // Wednesday, the 23rd of December 2026, 04:26 in UTC.
+        let calendar = Calendar {
+            zone: TimeZone::UTC,
+            now: 1_798_000_000_000,
+        };
+        let told = |hours: i64| calendar.within_day(calendar.now - hours * HOUR);
+        assert_eq!(told(4), "4 小时前");
+        assert_eq!(told(5), "23:26");
+        assert_eq!(told(29), "周一 23:26");
+        assert_eq!(told(24 * 7), "12 月 16 日");
+        assert_eq!(told(24 * 365), "2025 年 12 月 23 日");
     }
 }

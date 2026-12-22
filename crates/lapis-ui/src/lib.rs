@@ -98,6 +98,7 @@ pub use player_bar::{
 pub use popover::{Popover, PopoverHandle};
 pub use queue_row::{QueueEntry, QueueRow};
 pub use room::PageRoom;
+pub use rows::Headings;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
 pub use seek_bar::{Progress, SeekBar};
 pub use segmented::Segmented;

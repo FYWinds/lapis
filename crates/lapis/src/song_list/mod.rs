@@ -25,18 +25,18 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::Easing;
-use lapis_model::{PlayMode, Playability, Song, SongId, Track};
+use lapis_model::{ArtistId, PlayMode, Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, IconName, ListGuide, Message, PageRoom, PageScroll, Picked, Place,
-    Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
+    ActiveTheme, Button, Headings, IconName, ListGuide, Message, PageRoom, PageScroll, Picked,
+    Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
 };
 
 use self::drag::Drag;
 pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, File, Sorting};
+pub use self::order::{Entry, File, Group, Headed, Sorting};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -66,11 +66,16 @@ const FARTHEST: f32 = 12.;
 const STATUS_GOES: Duration = Duration::from_millis(200);
 /// Pictures are asked for so many rows ahead.
 const AHEAD: usize = 6;
+/// The height of a heading between rows.
+const HEADING: f32 = 44.;
 
 type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
 type TakeOut = Rc<dyn Fn(WeakEntity<SongList>, Rc<Gone>, &mut App)>;
 type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
 type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
+type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
+type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
+type Wording = fn(&Calendar, i64) -> String;
 
 /// What makes the list of one page different from those of others.
 #[derive(Clone)]
@@ -92,6 +97,27 @@ pub struct ListSpec {
     pub batch: Vec<BatchAct>,
     /// What the rows are called, and what they are counted in.
     pub noun: (&'static str, &'static str),
+    /// One line to a row.
+    pub dense: bool,
+    /// The names of the columns are left out.
+    pub headless: bool,
+    /// A click on the name of a column puts the rows in order.
+    pub sortable: bool,
+    /// The page says already what its songs cost.
+    pub free: bool,
+    /// Whose songs they are, for a list where that goes without saying. Only
+    /// others are named then, in [their column](TrackColumn::Guests).
+    pub hosts: Option<Rc<[ArtistId]>>,
+    /// What stands before each group of rows.
+    pub headings: Option<(Headed, DrawHeading)>,
+    /// How the time of an entry is put.
+    pub time: Wording,
+    /// Takes over playing from a row, for a list that is only the beginning of
+    /// a longer one.
+    pub play_from: Option<PlayFrom>,
+    /// How often the most played one was, for the bars of
+    /// [that column](TrackColumn::Times).
+    pub most_plays: Option<u32>,
 }
 
 impl ListSpec {
@@ -119,6 +145,15 @@ impl ListSpec {
                 BatchAct::Download,
             ],
             noun: ("歌曲", "首"),
+            dense: false,
+            headless: false,
+            sortable: true,
+            free: false,
+            hosts: None,
+            headings: None,
+            time: Calendar::ago,
+            play_from: None,
+            most_plays: None,
         }
     }
 }
@@ -198,6 +233,7 @@ pub struct SongList {
     view: Rc<[u32]>,
     rows: Vec<u32>,
     places: Rc<[Place]>,
+    groups: Rc<[Group]>,
     sorting: Option<Sorting>,
     words: SharedString,
     within: Vec<Arc<HashSet<SongId>>>,
@@ -271,6 +307,7 @@ impl SongList {
             view: Rc::new([]),
             rows: Vec::new(),
             places: Rc::new([]),
+            groups: Rc::new([]),
             sorting: None,
             words: SharedString::default(),
             within: Vec::new(),
@@ -586,6 +623,14 @@ impl SongList {
         self.look_again(cx);
     }
 
+    /// The rows in another order, for a page that has its own choice of them.
+    pub fn put_in_order(&mut self, sorting: Option<Sorting>, cx: &mut Context<Self>) {
+        if self.sorting != sorting {
+            self.sorting = sorting;
+            self.look_again(cx);
+        }
+    }
+
     /// Only songs with this in their title, their album or an artist's name.
     pub fn look_for(&mut self, words: SharedString, cx: &mut Context<Self>) {
         if words != self.words {
@@ -633,6 +678,7 @@ impl SongList {
             sorting: self.sorting,
             words: self.words.clone(),
             within: self.within.clone(),
+            headings: self.spec.headings.as_ref().map(|(headed, _)| *headed),
         };
         if count <= AT_ONCE || (now && !self.needs_songs()) {
             self.arranging = None;
@@ -675,6 +721,7 @@ impl SongList {
         self.rows = rows;
         self.view = answer.view.into();
         self.places = answer.places.into();
+        self.groups = answer.groups.into();
         cx.notify();
     }
 
@@ -842,7 +889,15 @@ impl SongList {
             return toast(cx, Toast::new(words::blocked(why)).icon(IconName::Ban));
         }
         if let Some(row) = self.row_of(entry) {
-            self.start(&self.view, Some(row), cx);
+            self.play_from(row, cx);
+        }
+    }
+
+    /// Plays what is on screen from a row on.
+    pub fn play_from(&self, row: usize, cx: &mut App) {
+        match &self.spec.play_from {
+            Some(play_from) => play_from(row, cx),
+            None => self.start(&self.view, Some(row), cx),
         }
     }
 
@@ -1025,7 +1080,7 @@ impl SongList {
         songs.update(cx, |songs, cx| {
             songs.want(self.ids_of(&self.view[wanted]).into_iter(), cx);
         });
-        let size = TrackRow::cover_size(false, cx);
+        let size = TrackRow::cover_size(self.spec.dense, cx);
         let ahead = range.end..(range.end + AHEAD).min(count);
         let before = range.start.saturating_sub(AHEAD)..range.start;
         for row in ahead.chain(before) {
@@ -1104,13 +1159,20 @@ impl Render for SongList {
         let (rows, wanted, head) = (cx.entity(), cx.entity(), cx.entity());
         let calendar = Calendar::now();
         let columns = self.spec.columns.clone();
+        let is_picking = self.is_picking;
         let mut table = TrackTable::new("songs", count, &self.scroll, move |at, window, cx| {
             row::draw(&rows, at, &calendar, window, cx)
         })
-        .columns(move |width| columns(width, all))
+        .columns(move |width| {
+            let mut columns = columns(width, all);
+            // The boxes are where the numbers are.
+            if is_picking && !columns.contains(&TrackColumn::Index) {
+                columns.insert(0, TrackColumn::Index);
+            }
+            columns
+        })
         .labels(self.spec.labels.iter().cloned())
         .sorted(self.sorting.map(|sorting| (sorting.by, sorting.from_end)))
-        .on_sort(move |column, _, cx| head.update(cx, |this, cx| this.sort_by(column, cx)))
         .on_range(move |range, window, cx| {
             let list = wanted.clone();
             // Rows may be drawn while there are fewer already.
@@ -1122,6 +1184,25 @@ impl Render for SongList {
             cx.listener(|this, event, window, cx| this.key(event, window, cx)),
         )
         .gap(self.drag.as_ref().and_then(Drag::gap));
+        if self.spec.sortable {
+            table = table
+                .on_sort(move |column, _, cx| head.update(cx, |this, cx| this.sort_by(column, cx)));
+        }
+        if self.spec.dense {
+            table = table.dense();
+        }
+        if self.spec.headless {
+            table = table.headless();
+        }
+        if let Some((_, draw)) = self.spec.headings.clone()
+            && !self.groups.is_empty()
+        {
+            let groups = self.groups.clone();
+            let before: Rc<[usize]> = groups.iter().map(|group| group.row).collect();
+            table = table.headings(Headings::new(before, px(HEADING)), move |at, window, cx| {
+                draw(groups[at], window, cx)
+            });
+        }
         if self.is_picking {
             let all = cx.entity();
             table = table.picked(self.picked_all(), move |_, cx| {
@@ -1133,7 +1214,7 @@ impl Render for SongList {
             if left <= 0. {
                 self.slide = None;
             } else {
-                let height = TrackRow::height(false);
+                let height = TrackRow::height(self.spec.dense);
                 let from = slide.from.clone();
                 table = table.drifting(height * FARTHEST, move |row| {
                     height * from.get(row).copied().unwrap_or(0.) * left
