@@ -38,19 +38,19 @@ impl Library for Api {
     }
 
     fn set_liked(&self, song: SongId, liked: bool) -> Answer<()> {
-        self.run(move |client| client.set_liked(song, liked))
+        self.carry_out(move |client| client.set_liked(song, liked))
     }
 
     fn create_playlist(&self, playlist: NewPlaylist) -> Answer<PlaylistSummary> {
-        self.run(|client| client.create_playlist(playlist))
+        self.carry_out(|client| client.create_playlist(playlist))
     }
 
     fn edit_playlist(&self, id: PlaylistId, edit: PlaylistEdit) -> Answer<()> {
-        self.run(move |client| client.edit_playlist(id, edit))
+        self.carry_out(move |client| client.edit_playlist(id, edit))
     }
 
     fn delete_playlist(&self, id: PlaylistId) -> Answer<()> {
-        self.run(move |client| client.delete_playlist(id))
+        self.carry_out(move |client| client.delete_playlist(id))
     }
 
     fn playlist_tags(&self) -> Answer<Vec<TagGroup>> {
@@ -58,27 +58,27 @@ impl Library for Api {
     }
 
     fn add_to_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.add_to_playlist(id, songs))
+        self.carry_out(move |client| client.add_to_playlist(id, songs))
     }
 
     fn remove_from_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.remove_from_playlist(id, songs))
+        self.carry_out(move |client| client.remove_from_playlist(id, songs))
     }
 
     fn order_playlist(&self, id: PlaylistId, songs: Vec<SongId>) -> Answer<()> {
-        self.run(move |client| client.order_playlist(id, songs))
+        self.carry_out(move |client| client.order_playlist(id, songs))
     }
 
     fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()> {
-        self.run(move |client| client.set_playlist_subscribed(id, subscribed))
+        self.carry_out(move |client| client.set_playlist_subscribed(id, subscribed))
     }
 
     fn set_playlist_cover(&self, id: PlaylistId, picture: Bytes) -> Answer<Artwork> {
-        self.run(move |client| client.set_playlist_cover(id, picture))
+        self.carry_out(move |client| client.set_playlist_cover(id, picture))
     }
 
     fn publish_playlist(&self, id: PlaylistId) -> Answer<()> {
-        self.run(move |client| client.publish_playlist(id))
+        self.carry_out(move |client| client.publish_playlist(id))
     }
 
     fn saved_albums(&self, from: Option<Cursor>) -> Answer<Page<AlbumSummary>> {
@@ -86,7 +86,7 @@ impl Library for Api {
     }
 
     fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()> {
-        self.run(move |client| client.set_album_saved(id, saved))
+        self.carry_out(move |client| client.set_album_saved(id, saved))
     }
 
     fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>> {
@@ -94,7 +94,7 @@ impl Library for Api {
     }
 
     fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()> {
-        self.run(move |client| client.set_artist_followed(id, followed))
+        self.carry_out(move |client| client.set_artist_followed(id, followed))
     }
 
     fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>> {

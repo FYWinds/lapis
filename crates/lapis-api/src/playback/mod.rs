@@ -48,7 +48,7 @@ impl Recommendations for Api {
     }
 
     fn skip_roamed(&self, skipped: Roamed, listened: Duration) -> Answer<()> {
-        self.run(move |client| client.skip_roamed(skipped, listened))
+        self.carry_out(move |client| client.skip_roamed(skipped, listened))
     }
 
     fn dislike_reasons(&self, song: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
@@ -56,7 +56,7 @@ impl Recommendations for Api {
     }
 
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()> {
-        self.run(move |client| async move {
+        self.carry_out(move |client| async move {
             let alg = song.alg.as_deref();
             let done = client.dislike(MetIn::Roam, song.song, alg, &reason);
             done.await.map(drop)
@@ -69,25 +69,25 @@ impl Recommendations for Api {
         alg: Option<Arc<str>>,
         reason: DislikeReason,
     ) -> Answer<Option<DailySong>> {
-        self.run(move |client| client.dislike_daily(song, alg, reason))
+        self.carry_out(move |client| client.dislike_daily(song, alg, reason))
     }
 
     fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
-        self.run(move |client| client.undo_dislike(song, reason))
+        self.carry_out(move |client| client.undo_dislike(song, reason))
     }
 }
 
 impl Reporting for Api {
     fn report(&self, report: PlayReport) -> Answer<()> {
-        self.run(move |client| async move { client.report(&report) })
+        self.carry_out(move |client| async move { client.report(&report) })
     }
 
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()> {
-        self.run(move |client| client.count_playlist_play(id))
+        self.carry_out(move |client| client.count_playlist_play(id))
     }
 
     fn set_reporting(&self, on: bool) -> Answer<()> {
-        self.run(move |client| async move { client.set_reporting(on) })
+        self.carry_out(move |client| async move { client.set_reporting(on) })
     }
 }
 
