@@ -50,6 +50,7 @@ mod popover;
 mod progress_bar;
 mod queue_row;
 mod rim;
+mod ring;
 mod room;
 mod rows;
 mod scroll;
@@ -120,6 +121,7 @@ pub use player_bar::{
 pub use popover::{Popover, PopoverHandle};
 pub use progress_bar::ProgressBar;
 pub use queue_row::{QueueEntry, QueueRow};
+pub use ring::ProgressRing;
 pub use room::PageRoom;
 pub use rows::{Headings, Rows, RowsRoom};
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};

@@ -1,0 +1,336 @@
+//! Episodes of podcasts wherever they are listed: what one can do with them,
+//! what they look like in a row.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{App, Pixels, Window};
+use lapis_files::Item;
+use lapis_model::{
+    Artwork, Block, Episode, EpisodeMark, Origin, Playability, PodcastId, Scene, Song, Track,
+};
+use lapis_player::queue::{Candidate, Source};
+use lapis_ui::format::{Calendar, length};
+use lapis_ui::{Badge, CoverArt, EpisodeRow, IconName, LinkText, Menu, MenuItem, Toast, toast};
+
+use crate::listened::is_playing;
+use crate::route::Route;
+use crate::services::services;
+use crate::song_actions::{self, Pick, copy_link, next_words};
+use crate::song_list::{Entry, Start};
+use crate::{artwork, navigator};
+
+/// Where episodes of one podcast are played from.
+pub fn source(podcast: PodcastId, title: &Arc<str>) -> Source {
+    Source {
+        origin: Origin::Podcast(podcast),
+        name: title.clone(),
+        scene: Scene::Elsewhere,
+    }
+}
+
+/// The same for a list with episodes of several, known by its name.
+pub fn mixed(name: &str) -> Source {
+    Source {
+        origin: Origin::Other,
+        name: name.into(),
+        scene: Scene::Elsewhere,
+    }
+}
+
+/// Why it cannot be heard, if it cannot.
+pub fn blocked(episode: &Episode, cx: &App) -> Option<&'static str> {
+    if services(cx).listened.read(cx).can_play(episode, cx) {
+        return None;
+    }
+    Some(match episode.mark {
+        Some(EpisodeMark::Members) => "开通会员后才能听",
+        _ => "这一期要购买后才能听，lapis 里不能购买",
+    })
+}
+
+/// The same, and tells the user.
+pub fn stops(episode: &Episode, cx: &mut App) -> bool {
+    let why = blocked(episode, cx);
+    if let Some(why) = why {
+        toast(cx, Toast::new(why).icon(IconName::Ban));
+    }
+    why.is_some()
+}
+
+/// The word about money next to an episode, as long as there is one to be said.
+pub fn badge(episode: &Episode) -> Option<Badge> {
+    Some(Badge::new(match episode.mark? {
+        EpisodeMark::Paid => "付费",
+        EpisodeMark::Bought => "已购买",
+        EpisodeMark::LimitedFree => "限免",
+        EpisodeMark::Members => "会员",
+    }))
+}
+
+/// As a row of a [song list](crate::song_list::SongList).
+pub fn entry(episode: &Episode, cx: &App) -> Entry {
+    let mut entry = Entry::from(episode);
+    if blocked(episode, cx).is_some()
+        && let Some(song) = entry.song.as_mut()
+    {
+        let song: &mut Song = Arc::make_mut(song);
+        song.access.play = Playability::Blocked(Block::Payment);
+    }
+    entry
+}
+
+fn pick(episode: &Episode, cx: &App) -> Option<Pick> {
+    Some(Pick {
+        track: Track::Episode(episode.id),
+        song: entry(episode, cx).song?,
+        podcast: Some(episode.podcast.id),
+    })
+}
+
+fn picks(episodes: &[Arc<Episode>], cx: &App) -> Vec<Pick> {
+    let picks = episodes.iter().filter_map(|episode| pick(episode, cx));
+    picks.collect()
+}
+
+/// As the player takes it.
+pub fn candidate(episode: &Episode, cx: &App) -> Candidate {
+    let track = Track::Episode(episode.id);
+    pick(episode, cx).map_or_else(|| track.into(), |pick| pick.candidate())
+}
+
+/// Plays a list from one of its episodes on, or pauses that if it plays
+/// already. Says why if it cannot be heard.
+pub fn play(episodes: &[Arc<Episode>], at: usize, source: Source, cx: &mut App) {
+    let Some(episode) = episodes.get(at) else {
+        return;
+    };
+    let playback = services(cx).playback.clone();
+    if is_playing(episode.id, cx).is_some() {
+        return playback.read(cx).toggle(cx);
+    }
+    if stops(episode, cx) {
+        return;
+    }
+    let picks = picks(episodes, cx);
+    let list = picks.iter().map(Pick::candidate).collect();
+    playback.update(cx, |playback, cx| {
+        playback.play_list(list, Some(at), source, cx);
+    });
+}
+
+pub fn play_next(episodes: &[Arc<Episode>], source: Source, cx: &mut App) {
+    if let [episode] = episodes
+        && stops(episode, cx)
+    {
+        return;
+    }
+    song_actions::play_next(&picks(episodes, cx), source, cx);
+}
+
+pub fn download(episodes: &[Arc<Episode>], cx: &mut App) {
+    if let [episode] = episodes
+        && stops(episode, cx)
+    {
+        return;
+    }
+    let items: Vec<_> = (episodes.iter())
+        .filter(|episode| blocked(episode, cx).is_none())
+        .map(|episode| {
+            Item::Episode(Episode {
+                songs: Vec::new(),
+                ..(**episode).clone()
+            })
+        })
+        .collect();
+    let one = match episodes {
+        [episode] => Some(episode.title.clone()),
+        _ => None,
+    };
+    song_actions::download_items(items, one, ("期节目", "这些节目"), cx);
+}
+
+/// Says that episodes were heard to their end, or not at all, and offers to
+/// take it back. `who` stands before that.
+pub fn mark(episodes: &[Arc<Episode>], who: &str, finished: bool, cx: &mut App) {
+    let listened = services(cx).listened.clone();
+    let before = listened.update(cx, |listened, cx| listened.set(episodes, finished, cx));
+    if before.is_empty() {
+        return;
+    }
+    let done = if finished {
+        "标成听完了"
+    } else {
+        "标成没听过了"
+    };
+    let icon = if finished {
+        IconName::Check
+    } else {
+        IconName::Undo
+    };
+    let marked = Toast::new(format!("{who}{done}")).icon(icon);
+    toast(
+        cx,
+        marked.action("撤销", move |_, cx| {
+            listened.update(cx, |listened, cx| listened.restore(before.clone(), cx));
+        }),
+    );
+}
+
+fn who(episodes: &[Arc<Episode>]) -> String {
+    match episodes {
+        [one] => one
+            .number
+            .map_or_else(String::new, |number| format!("第 {number} 期")),
+        many => format!("{} 期", many.len()),
+    }
+}
+
+/// Changes how far episodes were heard: to nothing if all of them were heard
+/// to the end, else to that.
+pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
+    let listened = services(cx).listened.read(cx);
+    let others: Vec<_> = (episodes.iter())
+        .filter(|episode| !listened.is_current(episode.id))
+        .cloned()
+        .collect();
+    let all = !others.is_empty() && others.iter().all(|it| listened.is_finished(it.id, cx));
+    let item = if all {
+        MenuItem::new("标成没听过").icon(IconName::Undo)
+    } else {
+        MenuItem::new("标成听完").icon(IconName::Check)
+    };
+    item.disabled(others.is_empty())
+        .on_select(move |_, cx| mark(&others, &who(&others), !all, cx))
+}
+
+/// Of one episode or of several. `start` plays them.
+pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut App) -> Menu {
+    let is_blocked = episodes.iter().all(|it| blocked(it, cx).is_some());
+    let (icon, label) = next_words(cx);
+    let marking = marking(&episodes, cx);
+    let play = MenuItem::new("播放")
+        .icon(IconName::Play)
+        .disabled(is_blocked)
+        .on_select(move |_, cx| start(cx));
+    let next = MenuItem::new(label).icon(icon).disabled(is_blocked);
+    let load = MenuItem::new("下载")
+        .icon(IconName::Download)
+        .disabled(is_blocked);
+    let one = match &*episodes {
+        [one] => Some(one.clone()),
+        _ => None,
+    };
+    let (for_next, for_load) = (episodes.clone(), episodes);
+    let menu = Menu::new()
+        .item(play)
+        .item(next.on_select(move |_, cx| play_next(&for_next, source.clone(), cx)))
+        .separator()
+        .item(marking)
+        .item(load.on_select(move |_, cx| download(&for_load, cx)));
+    let Some(episode) = one else {
+        return menu;
+    };
+    let (id, podcast) = (episode.id, episode.podcast.id);
+    menu.separator()
+        .item(
+            MenuItem::new("查看这一期")
+                .icon(IconName::Info)
+                .on_select(move |_, cx| navigator::go(Route::Episode(id), cx)),
+        )
+        .item(open_podcast(podcast))
+        .item(share(&episode))
+}
+
+pub fn open_podcast(podcast: PodcastId) -> MenuItem {
+    MenuItem::new("查看播客")
+        .icon(IconName::Podcast)
+        .on_select(move |_, cx| navigator::go(Route::Podcast(podcast), cx))
+}
+
+pub fn share(episode: &Arc<Episode>) -> MenuItem {
+    let episode = episode.clone();
+    MenuItem::new("复制链接")
+        .icon(IconName::Link)
+        .on_select(move |_, cx| copy_link("program", episode.id.0, &episode.title, cx))
+}
+
+/// The picture of a podcast or an episode. One without has a sign in its place.
+pub fn art(artwork: &Artwork, size: Pixels, window: &mut Window, cx: &mut App) -> CoverArt {
+    if *artwork == Artwork::None {
+        return CoverArt::Sign(IconName::Podcast);
+    }
+    match artwork::cover(artwork, 0, size, window, cx) {
+        CoverArt::Seed(_) => CoverArt::Sign(IconName::Podcast),
+        art => art,
+    }
+}
+
+/// Episodes that stand together and play one after the other.
+#[derive(Clone)]
+pub struct Group {
+    pub episodes: Rc<[Arc<Episode>]>,
+    pub source: Source,
+}
+
+impl Group {
+    pub fn new(episodes: impl IntoIterator<Item = Arc<Episode>>, source: Source) -> Self {
+        Self {
+            episodes: episodes.into_iter().collect(),
+            source,
+        }
+    }
+
+    pub fn play(&self, at: usize, cx: &mut App) {
+        play(&self.episodes, at, self.source.clone(), cx);
+    }
+
+    /// One of them, with its podcast, its day and its length under the title.
+    pub fn row(
+        &self,
+        at: usize,
+        calendar: &Calendar,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> EpisodeRow {
+        let episode = &self.episodes[at];
+        let line = podcast_link(episode).text(format!(
+            " · {} · {}",
+            calendar.on_day(episode.published_at),
+            length(episode.duration)
+        ));
+        self.bare_row(at, window, cx)
+            .cover(art(&episode.artwork, EpisodeRow::cover_size(), window, cx))
+            .line(line)
+    }
+
+    /// The same without its cover and the line.
+    pub fn bare_row(&self, at: usize, _: &mut Window, cx: &mut App) -> EpisodeRow {
+        let episode = self.episodes[at].clone();
+        let id = episode.id;
+        let listened = services(cx).listened.clone();
+        listened.update(cx, |listened, cx| listened.want([id], cx));
+        let (play, for_menu) = (self.clone(), self.clone());
+        let why = blocked(&episode, cx);
+        EpisodeRow::new(("episode", id.0), episode.title.clone())
+            .mark(why.and_then(|_| badge(&episode)))
+            .blocked(why.map(Into::into))
+            .heard(listened.read(cx).mark(id, cx))
+            .playing(is_playing(id, cx))
+            .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
+            .on_play(move |_, _, cx| play.play(at, cx))
+            .menu(move |_, cx| {
+                let group = for_menu.clone();
+                let start: Start = Rc::new(move |cx| group.play(at, cx));
+                menu(vec![episode.clone()], for_menu.source.clone(), start, cx)
+            })
+    }
+}
+
+/// The name of its podcast, which leads there.
+pub fn podcast_link(episode: &Episode) -> LinkText {
+    let podcast = episode.podcast.id;
+    LinkText::new("podcast").link(episode.podcast.title.clone(), move |_, cx| {
+        navigator::go(Route::Podcast(podcast), cx);
+    })
+}
