@@ -48,6 +48,9 @@ fn unusual() -> Settings {
             view: MiniView::Queue,
             on_top: false,
         },
+        playback: Playback {
+            play_next: PlayNext::Line,
+        },
         sound: Sound {
             quality: Quality::Vivid,
             output: Some(Output {
