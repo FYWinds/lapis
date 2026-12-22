@@ -214,17 +214,17 @@ fn updates_go_on_from_the_time_of_the_last_one() {
 }
 
 #[test]
-fn charts_keep_their_order() {
+fn charts_are_in_the_order_of_their_ranks() {
     let bench = Bench::new();
     let podcasts = "/api/charts/voicelist";
     let reply = json!({"code": 200, "data": [
-        {"chartMetaVO": {"rank": 1}, "voicelistMetaVO": {"id": 2, "name": "b"}},
+        {"chartMetaVO": {"rank": 3}, "voicelistMetaVO": {"id": 2, "name": "b"}},
         {"chartMetaVO": {"rank": 2}, "voicelistMetaVO": null},
-        {"chartMetaVO": {"rank": 3}, "voicelistMetaVO": {"id": 1, "name": "a"}}]});
+        {"chartMetaVO": {"rank": 1}, "voicelistMetaVO": {"id": 1, "name": "a"}}]});
     bench.service.say(podcasts, Say::json(reply));
     let top = block_on(bench.api.top_podcasts()).expect("podcasts");
     let ids: Vec<u64> = top.iter().map(|podcast| podcast.id.0).collect();
-    assert_eq!(ids, [2, 1]);
+    assert_eq!(ids, [1, 2]);
     assert_eq!(
         bench.service.last(podcasts).business(),
         json!({"chartType": "7"})
@@ -245,11 +245,11 @@ fn charts_keep_their_order() {
 #[test]
 fn categories_lead_to_their_podcasts() {
     let bench = Bench::new();
-    let path = "/api/dj/radio/category/list";
+    let list = "/api/dj/radio/category/list";
     let reply = json!({"code": 200, "data": {"parentCategoryVoList": [
         {"id": "10", "name": "a", "subCategoryVO": [{"id": "11", "name": "b"}, {"id": "?"}]},
         {"id": 12, "name": "c", "subCategoryVO": null}]}});
-    bench.service.say(path, Say::json(reply));
+    bench.service.say(list, Say::json(reply));
     let categories = block_on(bench.api.podcast_categories()).expect("categories");
     assert_eq!(categories.len(), 2);
     assert_eq!(categories[0].parts.len(), 1);
@@ -259,16 +259,32 @@ fn categories_lead_to_their_podcasts() {
     let reply = json!({"code": 200, "data": {"page": {"cursor": "20", "more": true},
         "radioList": [{"id": "1", "name": "Podcast", "creatorName": "host"}]}});
     bench.service.say(path, Say::json(reply));
-    let category = PodcastCategoryId(10);
-    let first = block_on(bench.api.podcasts_in(category, None, None)).expect("podcasts");
-    let expected = json!({"cursor": "", "limit": "20", "parentId": "10"});
+    let ask = |category, part: Option<u64>, from| {
+        let part = part.map(PodcastCategoryId);
+        block_on(
+            bench
+                .api
+                .podcasts_in(PodcastCategoryId(category), part, from),
+        )
+    };
+    let first = ask(10, Some(13), None).expect("podcasts");
+    let expected = json!({"cursor": "", "limit": "20", "parentId": "10", "subId": "13"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert_eq!(first.items[0].id, PodcastId(1));
 
-    let part = Some(PodcastCategoryId(11));
-    let second = block_on(bench.api.podcasts_in(category, part, first.next)).expect("podcasts");
+    // All of them go by the name of the first part.
+    let listed = bench.service.count(list);
+    let first = ask(10, None, None).expect("podcasts");
+    assert_eq!(bench.service.last(path).params["subId"], "11");
+    let second = ask(10, None, first.next).expect("podcasts");
     let expected = json!({"cursor": "20", "limit": "20", "parentId": "10", "subId": "11"});
     assert_eq!(bench.service.last(path).business(), expected);
+    assert_eq!(bench.service.count(list), listed + 1);
     // The same place again would never end.
     assert_eq!(second.next, None);
+
+    for category in [12, 99] {
+        let error = ask(category, None, None).expect_err("no part to ask for");
+        assert_eq!(error.kind, ErrorKind::NotFound);
+    }
 }

@@ -57,9 +57,7 @@ pub struct PodcastRecord {
     pub radio_fee_type: i32,
     #[serde(default, deserialize_with = "loose")]
     pub fee_scope: i32,
-    #[serde(default, deserialize_with = "loose")]
-    pub buyed: bool,
-    /// Only when asked for by itself; then this one counts.
+    /// Only when asked for by itself; nothing else tells what is bought.
     #[serde(default, deserialize_with = "loose")]
     pub fee_info: Option<FeeInfo>,
     #[serde(default, deserialize_with = "loose")]
@@ -197,7 +195,7 @@ impl PodcastRecord {
         Podcast {
             host: self.dj.take().and_then(UserRecord::into_ref),
             subscribed: self.subed,
-            bought: self.buyed || self.fee_info.as_ref().is_some_and(|fee| fee.buyed),
+            bought: self.fee_info.as_ref().is_some_and(|fee| fee.buyed),
             comment_count: self.comment_count,
             summary: self.into_summary(),
         }
@@ -232,13 +230,19 @@ impl EpisodeRecord {
     }
 
     fn mark(&self) -> Option<EpisodeMark> {
-        Some(match self.icon.as_ref()?.kind.as_deref()? {
-            "FEE" => EpisodeMark::Paid,
-            "HAS_BOUGHT" => EpisodeMark::Bought,
-            "LIMITFREE" | "NEWUSERLIMITFREE" => EpisodeMark::LimitedFree,
-            "VOICE_BOOK_VIP" => EpisodeMark::Members,
-            _ => return None,
-        })
+        let icon = self.icon.as_ref().and_then(|icon| icon.kind.as_deref());
+        match icon {
+            Some("FEE") => Some(EpisodeMark::Paid),
+            Some("HAS_BOUGHT") => Some(EpisodeMark::Bought),
+            Some("LIMITFREE" | "NEWUSERLIMITFREE") => Some(EpisodeMark::LimitedFree),
+            Some("VOICE_BOOK_VIP") => Some(EpisodeMark::Members),
+            // Episodes that are not free often come without one.
+            _ => match self.radio.as_ref()?.fee() {
+                PodcastFee::Free => None,
+                PodcastFee::PerEpisode | PodcastFee::Whole => Some(EpisodeMark::Paid),
+                PodcastFee::Members => Some(EpisodeMark::Members),
+            },
+        }
     }
 
     /// Without its number, which not every endpoint tells. `songs` are its `songs`, taken out before.
@@ -353,6 +357,25 @@ mod tests {
         assert_eq!((&*read.podcast.title, read.play_count), ("p", 3));
         assert_eq!(read.duration.as_secs(), 9);
         assert_eq!(read.host.map(|host| host.id), Some(UserId(7)));
+    }
+
+    #[test]
+    fn an_episode_without_an_icon_is_marked_like_its_podcast() {
+        for (radio, icon, mark) in [
+            (r#""radioFeeType":0"#, "null", None),
+            (r#""radioFeeType":1"#, "null", Some(EpisodeMark::Paid)),
+            (r#""feeScope":1"#, "null", Some(EpisodeMark::Members)),
+            (
+                r#""radioFeeType":2"#,
+                r#""LIMITFREE""#,
+                Some(EpisodeMark::LimitedFree),
+            ),
+        ] {
+            let text = format!(
+                r#"{{"id":2,"buyed":true,"icon":{{"type":{icon}}},"radio":{{"id":1,{radio}}}}}"#
+            );
+            assert_eq!(episode(&text).into_episode(Vec::new()).mark, mark, "{text}");
+        }
     }
 
     #[test]

@@ -3,61 +3,482 @@
 use std::sync::Arc;
 
 use lapis_model::{
-    Answer, Comment, CommentId, CommentOrder, Comments, Cursor, Person, PlaylistKind,
-    PlaylistSummary, Reactions, Result, Social, Thread, Track, UserId, UserProfile,
+    Answer, Comment, CommentId, CommentOrder, Comments, Cursor, Error, ErrorKind, Membership, Page,
+    Person, PlaylistKind, PlaylistSummary, Quote, RankedSong, RankingSpan, Reactions, Result,
+    Social, Thread, Track, UserId, UserProfile,
 };
+use serde::Deserialize;
 
-use crate::{Api, client::Client, unfinished::unfinished};
+use crate::{
+    Api,
+    client::Client,
+    cookies,
+    params::Params,
+    records::{
+        json::{List, loose, number, text},
+        pages,
+        songs::EitherSong,
+        users::UserRecord,
+    },
+    transport::{Reply, Request},
+};
 
 impl Social for Api {
     fn comments(
         &self,
-        _thread: Thread,
-        _order: CommentOrder,
-        _from: Option<Cursor>,
+        thread: Thread,
+        order: CommentOrder,
+        from: Option<Cursor>,
     ) -> Answer<Comments> {
-        unfinished("comments")
+        self.run(
+            async move |client: Arc<Client>| match (order, from.as_ref()) {
+                (CommentOrder::Latest, from) => client.latest_comments(thread, from).await,
+                (CommentOrder::Hot, None) => client.first_hot_comments(thread).await,
+                (CommentOrder::Hot, Some(from)) => client.more_hot_comments(thread, from).await,
+            },
+        )
     }
 
-    fn add_comment(&self, _thread: Thread, _text: Arc<str>) -> Answer<Comment> {
-        unfinished("add_comment")
+    fn add_comment(&self, thread: Thread, text: Arc<str>) -> Answer<Comment> {
+        self.run(move |client| client.add_comment(thread, text))
     }
 
     fn reply_to_comment(
         &self,
-        _thread: Thread,
-        _comment: CommentId,
-        _text: Arc<str>,
+        thread: Thread,
+        comment: CommentId,
+        text: Arc<str>,
     ) -> Answer<Comment> {
-        unfinished("reply_to_comment")
+        self.run(move |client| client.reply_to_comment(thread, comment, text))
     }
 
-    fn set_comment_liked(&self, _thread: Thread, _comment: CommentId, _liked: bool) -> Answer<()> {
-        unfinished("set_comment_liked")
+    fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()> {
+        self.run(move |client| client.set_comment_liked(thread, comment, liked))
     }
 
-    fn reactions(&self, _track: Track) -> Answer<Reactions> {
-        unfinished("reactions")
+    fn reactions(&self, track: Track) -> Answer<Reactions> {
+        self.run(move |client| client.reactions(track))
     }
 
-    fn user(&self, _id: UserId) -> Answer<UserProfile> {
-        unfinished("user")
+    fn user(&self, id: UserId) -> Answer<UserProfile> {
+        self.run(move |client| client.user(id))
     }
 
     fn user_playlists(&self, id: UserId) -> Answer<Vec<PlaylistSummary>> {
         self.run(move |client| client.user_playlists(id))
     }
 
-    fn followed_users(&self, _id: UserId) -> Answer<Vec<Person>> {
-        unfinished("followed_users")
+    fn followed_users(&self, id: UserId) -> Answer<Vec<Person>> {
+        self.run(move |client| client.followed_users(id))
     }
 
-    fn set_user_followed(&self, _id: UserId, _followed: bool) -> Answer<()> {
-        unfinished("set_user_followed")
+    fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()> {
+        self.run(move |client| client.set_user_followed(id, followed))
+    }
+
+    fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>> {
+        self.run(move |client| client.listening_ranking(id, span))
     }
 }
 
+const COMMENTS_PER_PAGE: u32 = 60;
+const HOT_COMMENTS_PER_PAGE: u32 = 20;
+const FOLLOWED: u32 = 10_000;
+const RANKED: u32 = 120;
+
+const COMMENT_REFUSALS: [(i64, ErrorKind); 1] = [(480, ErrorKind::PhoneNeeded)];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentsReply {
+    #[serde(default)]
+    comments: List<CommentRecord>,
+    #[serde(default)]
+    hot_comments: List<CommentRecord>,
+    #[serde(default, deserialize_with = "loose")]
+    more: bool,
+    #[serde(default, deserialize_with = "loose")]
+    more_hot: bool,
+    #[serde(default, deserialize_with = "loose")]
+    has_more: bool,
+    #[serde(default, deserialize_with = "loose")]
+    total: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CommentRecord {
+    #[serde(deserialize_with = "number")]
+    comment_id: u64,
+    #[serde(default, deserialize_with = "loose")]
+    user: Option<UserRecord>,
+    #[serde(default, deserialize_with = "loose")]
+    content: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
+    time: i64,
+    #[serde(default, deserialize_with = "loose")]
+    liked_count: u64,
+    #[serde(default, deserialize_with = "loose")]
+    liked: bool,
+    #[serde(default, deserialize_with = "loose")]
+    be_replied: List<QuoteRecord>,
+    #[serde(default, deserialize_with = "loose")]
+    ip_location: Option<PlaceRecord>,
+}
+
+#[derive(Deserialize)]
+struct QuoteRecord {
+    #[serde(default, deserialize_with = "loose")]
+    user: Option<UserRecord>,
+    /// Missing once that comment was deleted.
+    #[serde(default, deserialize_with = "loose")]
+    content: Option<Arc<str>>,
+}
+
+#[derive(Deserialize)]
+struct PlaceRecord {
+    #[serde(default, deserialize_with = "loose")]
+    location: Option<Arc<str>>,
+}
+
+#[derive(Deserialize)]
+struct PostedReply {
+    comment: CommentRecord,
+}
+
+#[derive(Deserialize)]
+struct ReactionsReply {
+    #[serde(default)]
+    data: List<ReactionsRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReactionsRecord {
+    #[serde(default, deserialize_with = "loose")]
+    comment_count: u64,
+    #[serde(default, deserialize_with = "loose")]
+    liked_count: u64,
+    #[serde(default, deserialize_with = "loose")]
+    liked: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserReply {
+    profile: UserRecord,
+    #[serde(default, deserialize_with = "loose")]
+    level: u32,
+    #[serde(default, deserialize_with = "loose")]
+    listen_songs: u64,
+    #[serde(default, deserialize_with = "loose")]
+    create_time: i64,
+    #[serde(default, deserialize_with = "loose")]
+    people_can_see_my_play_record: bool,
+}
+
+#[derive(Deserialize)]
+struct FollowedReply {
+    #[serde(default)]
+    follow: List<UserRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RankingReply {
+    #[serde(default)]
+    week_data: List<RankedRecord>,
+    #[serde(default)]
+    all_data: List<RankedRecord>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RankedRecord {
+    song: EitherSong,
+    #[serde(default, deserialize_with = "loose")]
+    play_count: u32,
+}
+
+impl CommentRecord {
+    /// `None` without an author.
+    fn into_comment(self) -> Option<Comment> {
+        let user = self.user?;
+        let quote = self.be_replied.items.into_iter().find_map(|quote| {
+            Some(Quote {
+                author: quote.user?.into_ref()?,
+                text: quote.content.unwrap_or_default(),
+            })
+        });
+        Some(Comment {
+            id: CommentId(self.comment_id),
+            by_member: user.is_member(),
+            author: user.into_ref()?,
+            text: self.content.unwrap_or_default(),
+            posted_at: self.time,
+            place: text(self.ip_location.and_then(|place| place.location)),
+            like_count: self.liked_count,
+            liked: self.liked,
+            quote,
+        })
+    }
+}
+
+/// The comments and how many the service sent.
+fn readable(records: List<CommentRecord>, label: &str) -> Result<(Vec<Comment>, usize)> {
+    let received = records.items.len() + records.skipped;
+    let records = records.usable(label)?;
+    let comments = records
+        .into_iter()
+        .filter_map(CommentRecord::into_comment)
+        .collect();
+    Ok((comments, received))
+}
+
+/// How the service calls a thread of comments. What is liked besides comments
+/// goes by the same name.
+pub fn thread_name(thread: Thread) -> String {
+    match thread {
+        Thread::Song(id) => format!("R_SO_4_{id}"),
+        Thread::Album(id) => format!("R_AL_3_{id}"),
+        Thread::Playlist(id) => format!("A_PL_0_{id}"),
+        Thread::Episode(id) => format!("A_DJ_1_{id}"),
+        Thread::Podcast(id) => format!("A_DR_14_{id}"),
+    }
+}
+
+/// A place among the hot comments, together with the size of the thread: only
+/// the first piece is known to come with that.
+fn hot_place(offset: usize, count: u64) -> Cursor {
+    Cursor::new(format!("{offset}/{count}"))
+}
+
+fn read_hot_place(from: &Cursor) -> Result<(usize, u64)> {
+    let read = || {
+        let (offset, count) = from.as_str().split_once('/')?;
+        Some((offset.parse().ok()?, count.parse().ok()?))
+    };
+    read().ok_or_else(|| Error::new(ErrorKind::Protocol, "a cursor of another list"))
+}
+
 impl Client {
+    async fn latest_comments(
+        self: &Arc<Self>,
+        thread: Thread,
+        from: Option<&Cursor>,
+    ) -> Result<Comments> {
+        let offset = pages::offset(from)?;
+        let (label, reply) = self.thread(thread, offset).await?;
+        let (comments, received) = readable(reply.comments, label)?;
+        let total = u32::try_from(reply.total).ok();
+        Ok(Comments {
+            page: pages::page(comments, offset, received, reply.more, total),
+            count: reply.total,
+        })
+    }
+
+    async fn first_hot_comments(self: &Arc<Self>, thread: Thread) -> Result<Comments> {
+        let (label, reply) = self.thread(thread, 0).await?;
+        let (comments, received) = readable(reply.hot_comments, label)?;
+        let next = reply.more_hot && received > 0;
+        Ok(Comments {
+            page: Page {
+                items: comments,
+                total: None,
+                next: next.then(|| hot_place(received, reply.total)),
+            },
+            count: reply.total,
+        })
+    }
+
+    async fn thread(
+        self: &Arc<Self>,
+        thread: Thread,
+        offset: u32,
+    ) -> Result<(&'static str, CommentsReply)> {
+        let request = Request::below(
+            "/api/v1/resource/comments/",
+            thread_name(thread),
+            "/api/v1/resource/comments/*",
+            Params::default()
+                .with("limit", COMMENTS_PER_PAGE)
+                .with("offset", offset)
+                .with("beforeTime", 0)
+                .with("compareUserLocation", false)
+                .with("commentId", 0)
+                .with("composeConcert", false)
+                .with("markReplied", false)
+                .with("forceFlatComment", false)
+                .with("showInner", false),
+        );
+        Ok((request.label(), self.ask(&request).await?))
+    }
+
+    async fn more_hot_comments(
+        self: &Arc<Self>,
+        thread: Thread,
+        from: &Cursor,
+    ) -> Result<Comments> {
+        let (offset, count) = read_hot_place(from)?;
+        let request = Request::below(
+            "/api/v1/resource/hotcomments/",
+            thread_name(thread),
+            "/api/v1/resource/hotcomments/*",
+            Params::default()
+                .with("limit", HOT_COMMENTS_PER_PAGE)
+                .with("offset", offset)
+                .with("beforeTime", 0)
+                .with("compareUserLocation", false),
+        );
+        let reply: CommentsReply = self.ask(&request).await?;
+        let (comments, received) = readable(reply.hot_comments, request.label())?;
+        let next = reply.has_more && received > 0;
+        Ok(Comments {
+            page: Page {
+                items: comments,
+                total: None,
+                next: next.then(|| hot_place(offset + received, count)),
+            },
+            count,
+        })
+    }
+
+    async fn add_comment(self: Arc<Self>, thread: Thread, text: Arc<str>) -> Result<Comment> {
+        let request = Request::new(
+            "/api/resource/comments/add",
+            Params::default()
+                .with("threadId", thread_name(thread))
+                .with("content", &*text)
+                .with("resourceType", 0)
+                .with("resourceId", 0)
+                .with("expressionPicId", -1)
+                .with("bubbleId", -1),
+        );
+        let reply = self.change(request, &COMMENT_REFUSALS).await?;
+        self.posted(&reply, text)
+    }
+
+    async fn reply_to_comment(
+        self: Arc<Self>,
+        thread: Thread,
+        comment: CommentId,
+        text: Arc<str>,
+    ) -> Result<Comment> {
+        let request = Request::new(
+            "/api/v1/resource/comments/reply",
+            Params::default()
+                .with("threadId", thread_name(thread))
+                .with("commentId", comment.to_string())
+                .with("content", &*text)
+                .with("resourceType", 0)
+                .with("resourceId", 0),
+        );
+        let reply = self.change(request, &COMMENT_REFUSALS).await?;
+        self.posted(&reply, text)
+    }
+
+    /// The comment the account has just written; what the answer does not say
+    /// about it is known here.
+    fn posted(&self, reply: &Reply, text: Arc<str>) -> Result<Comment> {
+        let record = reply
+            .read::<PostedReply>()
+            // It was written. Any other kind would say that it was not.
+            .map_err(|error| Error::new(ErrorKind::Server, error.detail))?
+            .comment;
+        let state = self.state();
+        let account = state.signed_in()?;
+        let id = CommentId(record.comment_id);
+        let mut comment = record.into_comment().unwrap_or_else(|| Comment {
+            id,
+            author: account.user.clone(),
+            by_member: account.membership != Membership::None,
+            text: Arc::default(),
+            posted_at: 0,
+            place: None,
+            like_count: 0,
+            liked: false,
+            quote: None,
+        });
+        if comment.text.is_empty() {
+            comment.text = text;
+        }
+        if comment.posted_at == 0 {
+            comment.posted_at = cookies::now();
+        }
+        Ok(comment)
+    }
+
+    async fn set_comment_liked(
+        self: Arc<Self>,
+        thread: Thread,
+        comment: CommentId,
+        liked: bool,
+    ) -> Result<()> {
+        let path = if liked {
+            "/api/v1/comment/like"
+        } else {
+            "/api/v1/comment/unlike"
+        };
+        let params = Params::default()
+            .with("threadId", thread_name(thread))
+            .with("commentId", comment.to_string());
+        self.change(Request::new(path, params), &[]).await.map(drop)
+    }
+
+    async fn reactions(self: Arc<Self>, track: Track) -> Result<Reactions> {
+        let (kind, id) = match track {
+            Track::Song(id) => (4, id.0),
+            Track::Episode(id) => (1, id.0),
+        };
+        let request = Request::new(
+            "/api/resource/commentInfo/list",
+            Params::default()
+                .with("resourceIds", vec![id])
+                .with("resourceType", kind),
+        );
+        let reply: ReactionsReply = self.ask(&request).await?;
+        let records = reply.data.usable(request.label())?;
+        let record = records.into_iter().next().ok_or_else(|| {
+            let detail = format!("{}: no counts in the answer", request.label());
+            Error::new(ErrorKind::Protocol, detail)
+        })?;
+        Ok(Reactions {
+            comment_count: record.comment_count,
+            like_count: record.liked_count,
+            liked: record.liked,
+        })
+    }
+
+    async fn user(self: Arc<Self>, id: UserId) -> Result<UserProfile> {
+        let request = Request::below(
+            "/api/w/v1/user/detail/",
+            id,
+            "/api/w/v1/user/detail/*",
+            Params::default()
+                .with("all", true)
+                .with("userId", id.to_string()),
+        );
+        let reply: UserReply = self.ask(&request).await?;
+        let UserReply { profile, .. } = reply;
+        let is_member = profile.is_member();
+        // Accounts of the service itself have a date before all time.
+        let joined_at = profile.create_time.unwrap_or(reply.create_time).max(0);
+        let follow_count = profile.follows.unwrap_or_default();
+        let person = profile.into_person().ok_or_else(|| {
+            let detail = format!("{}: nobody in the answer", request.label());
+            Error::new(ErrorKind::Protocol, detail)
+        })?;
+        Ok(UserProfile {
+            person,
+            is_member,
+            level: reply.level,
+            joined_at,
+            follow_count,
+            listened_count: reply.listen_songs,
+            shows_ranking: reply.people_can_see_my_play_record,
+        })
+    }
+
     async fn user_playlists(self: Arc<Self>, id: UserId) -> Result<Vec<PlaylistSummary>> {
         let lists = self.playlists_of(id).await?;
         let state = self.state();
@@ -70,6 +491,82 @@ impl Client {
                 let kind = kind.copied().unwrap_or(PlaylistKind::Other);
                 list.into_summary(kind)
             })
+            .collect())
+    }
+
+    async fn followed_users(self: Arc<Self>, id: UserId) -> Result<Vec<Person>> {
+        let request = Request::below(
+            "/api/user/getfollows/",
+            id,
+            "/api/user/getfollows/*",
+            Params::default()
+                .with("getcounts", true)
+                .with("limit", FOLLOWED)
+                .with("offset", 0)
+                .with("total", true)
+                .with("order", true),
+        );
+        let reply: FollowedReply = self.ask(&request).await?;
+        let people = reply.follow.usable(request.label())?;
+        Ok(people
+            .into_iter()
+            .filter_map(UserRecord::into_person)
+            .collect())
+    }
+
+    async fn set_user_followed(self: Arc<Self>, id: UserId, followed: bool) -> Result<()> {
+        let request = if followed {
+            Request::below(
+                "/api/user/follow/",
+                id,
+                "/api/user/follow/*",
+                Params::default(),
+            )
+        } else {
+            Request::below(
+                "/api/user/delfollow/",
+                id,
+                "/api/user/delfollow/*",
+                Params::default(),
+            )
+        };
+        let known = [(315, ErrorKind::Denied), (320, ErrorKind::Limit)];
+        self.change(request, &known).await.map(drop)
+    }
+
+    async fn listening_ranking(
+        self: Arc<Self>,
+        id: UserId,
+        span: RankingSpan,
+    ) -> Result<Vec<RankedSong>> {
+        let kind = match span {
+            RankingSpan::Week => 1,
+            RankingSpan::AllTime => 0,
+        };
+        let request = Request::new(
+            "/api/v1/play/record",
+            Params::default()
+                .with("uid", id.to_string())
+                .with("type", kind)
+                .with("limit", RANKED)
+                .with("offset", 0)
+                .with("total", true),
+        );
+        let reply: RankingReply = self.ask(&request).await?;
+        let records = match span {
+            RankingSpan::Week => reply.week_data,
+            RankingSpan::AllTime => reply.all_data,
+        };
+        let (songs, counts): (Vec<_>, Vec<_>) = records
+            .usable(request.label())?
+            .into_iter()
+            .map(|record| (record.song, record.play_count))
+            .unzip();
+        Ok(self
+            .songs_from(songs, List::default())
+            .into_iter()
+            .zip(counts)
+            .map(|(song, play_count)| RankedSong { song, play_count })
             .collect())
     }
 }
