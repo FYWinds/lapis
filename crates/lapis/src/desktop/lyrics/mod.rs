@@ -4,7 +4,7 @@
 //! the pointer goes through both.
 
 mod hover;
-mod ink;
+pub mod ink;
 mod lines;
 mod place;
 #[cfg(feature = "devtools")]

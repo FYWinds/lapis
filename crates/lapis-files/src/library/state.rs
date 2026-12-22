@@ -5,10 +5,10 @@ use std::{
     time::Duration,
 };
 
-use lapis_model::{FileId, Origin};
+use lapis_model::{FileId, FolderId, Origin};
 use lapis_store::Opened;
 
-use super::song::{FileState, FolderId, LocalSong, in_album};
+use super::song::{FileState, LocalSong, in_album};
 use crate::{tags::joined, text};
 
 /// How the library is at a moment. Cheap to clone.

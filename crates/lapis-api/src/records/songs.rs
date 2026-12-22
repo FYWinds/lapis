@@ -241,7 +241,7 @@ impl Client {
 
         let is_member = {
             let mut state = self.state();
-            state.known.note(privileges.values());
+            state.catalogue.note(privileges.values());
             state.is_member()
         };
         records

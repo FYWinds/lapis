@@ -11,6 +11,7 @@ use gpui::{
     Task, Window, div, prelude::*, px,
 };
 use lapis_files::{Group, Songs, find_groups};
+use lapis_model::Origin;
 use lapis_store::Opened;
 use lapis_ui::format::{Calendar, length, size, thousands};
 use lapis_ui::{
@@ -142,7 +143,7 @@ impl Local {
         let shelf = shelf(cx);
         let entries = shelf.read(cx).songs().clone();
         let list =
-            cx.new(|cx| SongList::new(entries, spec(groups::source(LOCAL)), scroll.clone(), cx));
+            cx.new(|cx| SongList::new(entries, spec(groups::local_source()), scroll.clone(), cx));
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
         cx.observe(&shelf, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&shelf, Self::renewed).detach();
@@ -250,7 +251,7 @@ impl Local {
     }
 
     pub fn is_playing(&self, cx: &App) -> bool {
-        groups::playing(&groups::source(LOCAL), cx) == Some(true)
+        groups::playing(Origin::Local, cx) == Some(true)
     }
 
     fn start_picking(&mut self, cx: &mut Context<Self>) {

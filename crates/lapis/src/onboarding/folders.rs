@@ -11,7 +11,8 @@ use gpui::{
     white, with_effect,
 };
 use gpui_base::transition;
-use lapis_files::{Folder, FolderId, LibraryState, Scan};
+use lapis_files::{Folder, LibraryState, Scan};
+use lapis_model::FolderId;
 use lapis_model::{Artwork, ErrorKind, FileId};
 use lapis_ui::{
     ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, ToastTone, format,

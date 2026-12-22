@@ -75,7 +75,7 @@ impl Client {
         self: Arc<Self>,
         from: Option<Cursor>,
     ) -> Result<Page<AlbumSummary>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new(
             "/api/album/sublist",
@@ -103,7 +103,7 @@ impl Client {
         self: Arc<Self>,
         from: Option<Cursor>,
     ) -> Result<Page<ArtistSummary>> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let cursor = from.as_ref().map_or("0", Cursor::as_str);
         let page = Wanted {
             size: ARTISTS_PER_PAGE,

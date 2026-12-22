@@ -36,6 +36,7 @@ use super::spines::Spines;
 use crate::account;
 use crate::asked::Asked;
 use crate::navigator;
+use crate::pages::files;
 use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
@@ -328,7 +329,7 @@ impl Shelves {
                 title: "下载好的歌".into(),
                 note: note.into(),
                 route: Route::Downloads,
-                group: Group::new(songs, item::downloads_source()),
+                group: Group::new(songs, files::downloads_source()),
                 why: Vec::new(),
             };
         }

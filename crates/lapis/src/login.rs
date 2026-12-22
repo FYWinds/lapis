@@ -233,25 +233,15 @@ impl LoginLayer {
                 });
             })
     }
-}
 
-impl Render for LoginLayer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
+    fn content(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let close = IconButton::new("login-close", IconName::X)
             .size(px(28.))
             .icon_size(px(16.))
             .tooltip("关闭")
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)));
-        let label = self
-            .ended
-            .as_ref()
-            .map_or("登录".into(), |ended| ended.title.clone());
-        let overlay = Overlay::new("login", self.open, label)
-            .size(SIZE.0, SIZE.1)
-            .on_close(move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.close(cx));
-            })
+        div()
+            .size_full()
             // The first one Tab comes to.
             .child(div().absolute().right(px(11.)).top(px(11.)).child(close))
             .child(
@@ -273,7 +263,23 @@ impl Render for LoginLayer {
                             .child(self.code.clone()),
                     )
                     .child(self.foot(cx)),
-            );
+            )
+    }
+}
+
+impl Render for LoginLayer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (this, closing) = (cx.entity(), cx.weak_entity());
+        let label = self
+            .ended
+            .as_ref()
+            .map_or("登录".into(), |ended| ended.title.clone());
+        let overlay = Overlay::new("login", self.open, label)
+            .size(SIZE.0, SIZE.1)
+            .on_close(move |_, cx| {
+                let _ = closing.update(cx, |this, cx| this.close(cx));
+            })
+            .content(move |_, cx| this.update(cx, |this, cx| this.content(cx)));
         let root = div().child(overlay).child(self.sign_out(cx));
         let state = (self.open, self.code.read(cx).stage());
         ComponentUse::new(&META)

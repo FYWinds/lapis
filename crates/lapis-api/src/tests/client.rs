@@ -52,7 +52,7 @@ fn a_change_does_not_go_out_as_somebody_elses() {
     let bench = Bench::signed_in();
     let path = "/api/thing/change";
     bench.service.say(path, Say::json(json!({"code": 200})));
-    let change = |epoch: u64| {
+    let change = |epoch: crate::client::Epoch| {
         let request = Request::new(path, Params::default()).during(epoch);
         let answer = bench.api.run(async move |client: std::sync::Arc<_>| {
             let client: std::sync::Arc<crate::client::Client> = client;
@@ -60,7 +60,7 @@ fn a_change_does_not_go_out_as_somebody_elses() {
         });
         block_on(answer).map_err(|error| error.kind)
     };
-    let before = bench.api.client.state().epoch;
+    let before = bench.api.client.state().epoch();
     assert_eq!(change(before), Ok(()));
     block_on(bench.api.sign_out()).expect("signed out");
     bench.sign_in();
