@@ -35,7 +35,9 @@ pub use place::{FloatRegion, FloatRoom};
 pub(crate) use tip::tip_text;
 pub use tip::{TipAnchor, hide_tip, point_tip};
 pub(crate) use tip::{correct_tip, flash_tip, hover_tip, scrolled};
-pub(crate) use trigger::{ClickHandler, Opens, context_over, context_target, measured, opening};
+pub(crate) use trigger::{
+    ClickHandler, Opens, context_over, context_target, measured, measured_with_tip, opening,
+};
 
 /// How small a panel is when it starts to grow.
 const SEED: f32 = 0.55;
@@ -102,6 +104,8 @@ struct Floats {
     leaving: Option<Leaving>,
     tip: Option<tip::Tip>,
     tips: usize,
+    /// What has a tooltip and was last drawn under the pointer, and where.
+    under: Option<(GlobalElementId, Bounds<Pixels>)>,
     /// The view the layer was last drawn in, to draw only that again.
     view: Option<EntityId>,
 }
@@ -434,6 +438,8 @@ mod tests {
     #[derive(Default)]
     struct Page {
         drawn: usize,
+        /// How far the first thing on it has moved down.
+        lower: f32,
         /// Two rows of the same name on two shelves.
         rows: [Rc<Cell<bool>>; 2],
     }
@@ -444,6 +450,7 @@ mod tests {
             let shelves = self.rows.iter().cloned().enumerate();
             div()
                 .size_full()
+                .child(div().h(px(self.lower)))
                 .child(tipped("mark", "why", div().size(px(40.))))
                 .children(shelves.map(|(at, row)| div().id(("shelf", at)).child(Row(row))))
                 .child(FloatLayer::new())
@@ -489,6 +496,28 @@ mod tests {
             let after = window.read_with(&cx, |page, _| page.drawn).expect("open");
             assert!(after > before);
             over(window, 300., &mut cx);
+        }
+    }
+
+    #[gpui::test]
+    fn a_tip_goes_where_its_control_goes(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(cx, Looks::default()));
+        for way in [&[10., 20., 200.][..], &[200.]] {
+            let window = cx.add_window(|_, _| Page::default());
+            cx.run_until_parked();
+            let mut cx = over(window, 30., cx);
+            for &lower in way {
+                let moved = window.update(&mut cx, |page, _, cx| {
+                    page.lower = lower;
+                    cx.notify();
+                });
+                moved.expect("the window is there");
+                cx.run_until_parked();
+                let anchor = cx.update(|window, cx| tip::anchor(window, cx));
+                let is_under = lower <= 30.;
+                assert_eq!(anchor.map(|it| it.top()), is_under.then_some(px(lower)));
+                cx.executor().advance_clock(TIP_WAIT);
+            }
         }
     }
 
