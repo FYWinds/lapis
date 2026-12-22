@@ -4,6 +4,7 @@
 //! libraries put into their errors is cut here.
 
 use std::{
+    borrow::Cow,
     ffi::c_void,
     fmt::Write as _,
     fs::{self, File, OpenOptions},
@@ -51,7 +52,7 @@ const NAME: &str = "lapis.log";
 static CURRENT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 enum Message {
-    Line(Timestamp, Level, &'static str, String),
+    Line(Timestamp, Level, Cow<'static, str>, String),
     /// Everything before this is to be on the disk.
     Flush(mpsc::Sender<()>),
 }
@@ -112,7 +113,10 @@ impl Log for Logger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let from = record.module_path_static().unwrap_or("lapis");
+        // What gpui says about failed calls has a target only.
+        let from = record
+            .module_path_static()
+            .map_or_else(|| Cow::Owned(record.target().to_owned()), Cow::Borrowed);
         let text = clean(&record.args().to_string());
         #[cfg(debug_assertions)]
         eprintln!("{} {from}: {text}", record.level());
@@ -173,7 +177,7 @@ impl Writer {
                 self.write(Timestamp::now(), Level::Warn, module_path!(), &text);
             }
             match message {
-                Message::Line(at, level, from, text) => self.write(at, level, from, &text),
+                Message::Line(at, level, from, text) => self.write(at, level, &from, &text),
                 Message::Flush(done) => {
                     let _ = self.file.sync_data();
                     let _ = done.send(());
