@@ -26,6 +26,7 @@ use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator::{Headline, Page};
 use crate::shell::side_panel;
+use crate::text;
 use crate::things::song_actions::{self, Pick};
 use crate::things::song_marks;
 
@@ -204,21 +205,21 @@ impl RoamPage {
     }
 
     fn header(&self, has_song: bool, cx: &App) -> ListHeader {
-        let header = ListHeader::new("title", &self.scroll, "私人漫游");
+        let header = ListHeader::new("title", &self.scroll, text::common::roaming());
         if !has_song {
             return header;
         }
         let mood = Select::new("mood", usize::from(roaming::is_familiar(cx)))
-            .options(["什么都听", "和我喜欢的相近"].map(SelectOption::new))
+            .options([text::roam::anything(), text::roam::familiar()].map(SelectOption::new))
             .quiet()
             .on_change(|index, _, cx| {
                 if !roaming::set_familiar(index == 1, cx) {
                     return;
                 }
                 let said = if index == 1 {
-                    "接下来放和你喜欢的相近的歌"
+                    text::roam::familiar_next()
                 } else {
-                    "接下来什么都可能放"
+                    text::roam::anything_next()
                 };
                 toast(cx, Toast::new(said).icon(IconName::Radio));
             });
@@ -466,9 +467,9 @@ impl RoamPage {
         let (begun, waits) = (roam.has_begun(), roam.is_waiting() && !has_failed);
         if !Self::is_on(cx) {
             let label = if begun {
-                "继续漫游"
+                text::roam::go_on()
             } else {
-                "开始漫游"
+                text::roam::start()
             };
             let start = Button::new("start", label)
                 .icon(IconName::PlayFilled)
@@ -482,16 +483,17 @@ impl RoamPage {
         let reasons = self.reasons.as_ref().map(|(_, reasons)| reasons.clone());
         let dislike = DropdownMenu::new(
             "dislike",
-            LargeButton::new("dislike-button", IconName::ThumbsDown).tooltip("不喜欢"),
+            LargeButton::new("dislike-button", IconName::ThumbsDown)
+                .tooltip(text::common::dislike()),
             move |_, cx| match &reasons {
                 Some(reasons) => roaming::reasons_menu(reasons, roaming::dislike, cx),
                 None => Menu::new(),
             },
         );
         let (heart, tip) = if liked {
-            (IconName::HeartFilled, "取消喜欢")
+            (IconName::HeartFilled, text::common::unlike())
         } else {
-            (IconName::Heart, "喜欢")
+            (IconName::Heart, text::common::like())
         };
         let like = LargeButton::new("like", heart)
             .lit(liked)
@@ -499,7 +501,7 @@ impl RoamPage {
             .tooltip(tip)
             .on_click(cx.listener(move |this, _, _, cx| this.give(id, cx)));
         let next = LargeButton::new("next", IconName::SkipForwardFilled)
-            .label("下一首")
+            .label(text::common::next())
             .narrow(narrow)
             .waits(waits)
             .on_click(move |_, _, cx| {
@@ -511,15 +513,15 @@ impl RoamPage {
                 }
             });
         let keep = IconButton::new("keep", IconName::ListPlus)
-            .tooltip("收藏到歌单")
+            .tooltip(text::common::save_to_playlist())
             .locked(account::locked(Act::Keep, cx))
             .on_click(move |_, _, cx| dialogs::collect(vec![id], cx));
         let comments = IconButton::new("comments", IconName::MessageCircle)
-            .tooltip("评论")
+            .tooltip(text::common::comments())
             .on_click(|_, _, cx| side_panel::show_comments(cx));
         let more = DropdownMenu::new(
             "more",
-            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            IconButton::new("more-button", IconName::Ellipsis).tooltip(text::common::more()),
             crate::playing::track_menu::current,
         );
         row.child(dislike)
@@ -538,7 +540,7 @@ impl RoamPage {
     /// In place of a song, if there is a reason why there is none.
     fn message(&self, cx: &App) -> Option<Message> {
         if !account::is_signed_in(cx) {
-            return Some(common::signed_out("漫游从你听过、喜欢过的歌开始"));
+            return Some(common::signed_out(text::roam::signed_out()));
         }
         if self.song.is_some() {
             return None;
@@ -550,8 +552,8 @@ impl RoamPage {
         let error = roaming::failure(cx).or(offline)?;
         if error.kind == lapis_model::ErrorKind::NotFound {
             return Some(
-                Message::new(IconName::Radio, "暂时没有可以漫游的歌")
-                    .text("多听几首，或者过一会儿再来")
+                Message::new(IconName::Radio, text::roam::nothing())
+                    .text(text::roam::nothing_hint())
                     .page()
                     .action(common::retry(again)),
             );

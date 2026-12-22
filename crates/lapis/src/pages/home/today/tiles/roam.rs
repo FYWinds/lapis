@@ -15,6 +15,7 @@ use crate::pages::home::item::Play;
 use crate::playing::roaming;
 use crate::services::services;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 use crate::things::song_actions;
 
 fn tool(id: &'static str, icon: IconName, tip: &'static str, frame: &Frame) -> IconButton {
@@ -34,7 +35,7 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let song = roaming::song(cx).and_then(|id| services(cx).songs.read(cx).shown(id));
     let Some(song) = song else {
         if roaming::failure(cx).is_some() {
-            let head = Head::new("私人漫游", to);
+            let head = Head::new(common::roaming(), to);
             return failed(head, Rc::new(roaming::prepare), frame, cx);
         }
         return pending(Shape::One, frame);
@@ -47,9 +48,9 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let liked = services(cx).library.read(cx).is_liked(id);
     let accent = cx.theme().accent;
     let (heart, tip) = if liked {
-        (IconName::HeartFilled, "取消喜欢")
+        (IconName::HeartFilled, common::unlike())
     } else {
-        (IconName::Heart, "喜欢")
+        (IconName::Heart, common::like())
     };
     let like = tool("tile-like", heart, tip, frame)
         .when(liked, |button| button.color(accent))
@@ -57,22 +58,33 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let today = frame.today.clone();
     let no = DropdownMenu::new(
         "tile-dislike",
-        tool("dislike-button", IconName::ThumbsDown, "不喜欢", frame).disabled(waits),
+        tool(
+            "dislike-button",
+            IconName::ThumbsDown,
+            common::dislike(),
+            frame,
+        )
+        .disabled(waits),
         move |_, cx| match today.update(cx, |today, cx| today.reasons(id, cx)) {
             Ok(reasons) => roaming::reasons_menu(&reasons, roaming::dislike, cx),
             Err(_) => lapis_ui::Menu::new(),
         },
     );
-    let skip = tool("tile-skip", IconName::SkipForwardFilled, "跳过", frame)
-        .disabled(waits)
-        .on_click(|_, _, cx| services(cx).engine.player().next());
+    let skip = tool(
+        "tile-skip",
+        IconName::SkipForwardFilled,
+        text::skip(),
+        frame,
+    )
+    .disabled(waits)
+    .on_click(|_, _, cx| services(cx).engine.player().next());
     // Until it roams there is only play; these keep their places.
     let when_on = |button: AnyElement| div().when(!is_on, |it| it.invisible()).child(button);
     let artwork = (song.album.artwork.clone(), artwork::seed(&song.album));
     let play = Play::Roam;
     let body = match frame.size {
         Size::Large => {
-            let head = Head::new("私人漫游", to).playing(playing);
+            let head = Head::new(common::roaming(), to).playing(playing);
             let ratio = frame.w / frame.h;
             let is_low = ratio >= 1.2;
             let side = if is_low {
@@ -163,14 +175,18 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
                 about: about(&song, cx).into_any_element(),
                 foot: Some(foot.into_any_element()),
                 play: Some(play),
-                ..Wide::new(artwork, Head::new("私人漫游", to), song.title.clone())
+                ..Wide::new(
+                    artwork,
+                    Head::new(common::roaming(), to),
+                    song.title.clone(),
+                )
             }
             .draw(frame, window, cx)
         }
         Size::Small => Small {
             artwork,
             open: None,
-            name: "私人漫游".into(),
+            name: common::roaming().into(),
             to,
             about: song.title.clone().into(),
             lit: is_on,

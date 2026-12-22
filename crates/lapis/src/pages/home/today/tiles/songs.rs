@@ -27,6 +27,7 @@ use crate::pages::part::Stand;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, home_today as text};
 use crate::things;
 use crate::things::Kind;
 use crate::things::Summary;
@@ -84,12 +85,12 @@ impl Set {
 
 pub(super) fn daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let asked = frame.data.update(cx, |data, cx| data.daily(cx));
-    let head = Head::new("每日推荐", Some(Route::Daily));
+    let head = Head::new(common::daily(), Some(Route::Daily));
     let songs = match Stand::of(&asked, cx) {
         Stand::Coming => return pending(Shape::Songs, frame),
         Stand::Failed(retry) => return failed(head, retry, frame, cx),
         Stand::There(songs, _) if songs.is_empty() => {
-            let (icon, text) = (IconName::CalendarDays, "听几天歌，这里就有推荐了");
+            let (icon, text) = (IconName::CalendarDays, text::daily_none());
             return drawn(quiet(head, icon, text, None, frame, cx), None);
         }
         Stand::There(songs, _) => songs,
@@ -97,9 +98,9 @@ pub(super) fn daily(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let foot = songs[0].reason.clone().map(Into::into);
     let all = songs.iter().map(|daily| Arc::new(daily.song.clone()));
     Set {
-        title: "每日推荐",
+        title: common::daily(),
         route: Route::Daily,
-        count: format!("{} 首", songs.len()),
+        count: common::songs(songs.len()),
         group: Group::new(all, days::source()),
         foot: foot.or(Some("".into())),
     }
@@ -112,13 +113,16 @@ pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
     let head = |title: &'static str| Head::new(title, None);
     match Stand::of(&asked, cx) {
         Stand::Coming => return pending(Shape::Songs, frame),
-        Stand::Failed(retry) => return failed(head("新专辑"), retry, frame, cx),
+        Stand::Failed(retry) => return failed(head(text::new_albums()), retry, frame, cx),
         Stand::There(..) => {}
     }
     let albums = frame.data.read(cx).new_albums(cx);
     if albums.is_empty() {
-        let (icon, text) = (IconName::Disc, "最近没有新专辑");
-        return drawn(quiet(head("新专辑"), icon, text, None, frame, cx), None);
+        let (icon, text) = (IconName::Disc, text::new_albums_none());
+        return drawn(
+            quiet(head(text::new_albums()), icon, text, None, frame, cx),
+            None,
+        );
     }
     let count = albums.len();
     let at = frame.release % count;
@@ -127,8 +131,8 @@ pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
     let whole = whole.read(cx).value().cloned();
     let day = whole.as_ref().and_then(|album| album.summary.released_at);
     let title = match day {
-        Some(day) if days::of(day) == days::now().date() => "今天发行",
-        _ => "新专辑",
+        Some(day) if days::of(day) == days::now().date() => text::new_today(),
+        _ => text::new_albums(),
     };
     let today = frame.today.clone();
     let slot = frame.slot;
@@ -149,7 +153,7 @@ pub(super) fn releases(frame: &Frame, window: &mut Window, cx: &mut App) -> Draw
                 IconButton::new("next-release", IconName::ChevronRight)
                     .size(px(28.))
                     .icon_size(px(15.))
-                    .tooltip("下一张")
+                    .tooltip(text::new_albums_next())
                     .on_click(move |_, _, cx| {
                         let _ = today.update(cx, |today, cx| today.next_release(slot, cx));
                     }),
@@ -189,7 +193,7 @@ fn album(
     let artwork = (thing.artwork.clone(), seed);
     let facts = whole.as_ref().map(|album| {
         let kind = words::album_kind(album.summary.kind.as_ref());
-        format!("{kind} · {} 首", album.songs.len())
+        format!("{kind} · {}", common::songs(album.songs.len()))
     });
     let by = song_marks::artists(artists);
     let body = match frame.size {
@@ -281,7 +285,7 @@ fn plays_from(thing: &Thing, id: SongId, row: SongRow) -> SongRow {
 
 pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let data = frame.data.read(cx);
-    let title = playlist_title(id, data, cx).unwrap_or_else(|| "榜单".into());
+    let title = playlist_title(id, data, cx).unwrap_or_else(|| common::chart().into());
     let known = data.all_charts(cx).find(|chart| chart.id == id).cloned();
     let route = Route::Chart(id);
     let to = Some(route);
@@ -315,7 +319,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
         Some(chart_entry(rank, last, song))
     }) else {
         let head = Head::new(title, to);
-        let text = "这张榜还没有歌";
+        let text = text::chart_empty();
         return drawn(quiet(head, IconName::Trophy, text, None, frame, cx), None);
     };
     let artwork = (top.artwork.clone(), top.song.0);
@@ -333,9 +337,9 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
         }
         Size::Wide => {
             let story = match top.last_rank {
-                LastRank::New => Some("刚上榜就是第一".to_owned()),
-                LastRank::At(1) => Some("上一期也是第一".to_owned()),
-                LastRank::At(last) => Some(format!("从第 {last} 升上来")),
+                LastRank::New => Some(text::first_new().to_owned()),
+                LastRank::At(1) => Some(text::first_again().to_owned()),
+                LastRank::At(last) => Some(text::first_risen(last)),
                 LastRank::Unknown => None,
             };
             let foot = story.map(|story| {
@@ -358,7 +362,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
                 let (entry, rank) =
                     places.find(|(it, rank)| it.last_rank == LastRank::At(1) && *rank > 1)?;
                 let song = services(cx).songs.read(cx).song(entry.song)?;
-                Some(format!("原来的第一《{}》现在第 {rank}", song.title).into())
+                Some(text::first_before(&song.title, rank).into())
             });
             let by = match &first {
                 Some(song) if song.id == top.song => about(song, cx),
@@ -370,7 +374,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
                 open: to,
                 about: by.into_any_element(),
                 foot,
-                corner: Some("第 1"),
+                corner: Some(text::first_place()),
                 tip,
                 play: Some(play),
                 ..Wide::new(artwork, Head::new(title, to), top.title.clone())
@@ -378,7 +382,7 @@ pub(super) fn chart(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &mut
             .draw(frame, window, cx)
         }
         Size::Small => {
-            let about = format!("{title}第 1");
+            let about = text::first_of_chart(title);
             small(artwork, route, top.title.clone(), about, Some(&play), cx).draw(frame, window, cx)
         }
     };
@@ -391,7 +395,7 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
     let asked = frame.data.update(cx, |data, cx| data.playlist(id, cx));
     let title = playlist_title(id, frame.data.read(cx), cx);
     let head = |title: Option<Arc<str>>| {
-        let title = title.unwrap_or_else(|| "歌单".into());
+        let title = title.unwrap_or_else(|| common::playlist().into());
         Head::new(title, to)
     };
     let whole = match Stand::of(&asked, cx) {
@@ -407,19 +411,19 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
         summary: Summary::Unknown,
     };
     let is_empty = whole.entries.is_empty();
-    let count = format!("{} 首", thousands(whole.entries.len()));
+    let count = common::songs(thousands(whole.entries.len()));
     let play = Play::Thing(thing.clone());
     let playing = play.playing(cx).filter(|_| !is_empty);
     let artwork = (thing.artwork.clone(), id.0);
     let about = if is_empty {
-        "还没有歌".into()
+        text::no_songs().into()
     } else {
         count.clone()
     };
     let body = match frame.size {
         Size::Large => {
             if is_empty {
-                let (icon, text) = (IconName::ListMusic, "歌单还是空的");
+                let (icon, text) = (IconName::ListMusic, text::playlist_empty());
                 let head = head(Some(thing.title.clone()));
                 return drawn(quiet(head, icon, text, None, frame, cx), None);
             }
@@ -431,7 +435,7 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
         Size::Wide => {
             let foot = (!is_empty).then(|| {
                 let ago = Calendar::now().ago(whole.updated_at);
-                dim(format!("{ago}更新"), cx).into_any_element()
+                dim(text::updated(ago), cx).into_any_element()
             });
             Wide {
                 open: to,
@@ -439,7 +443,11 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
                 about: sub(cx).child(about).into_any_element(),
                 foot,
                 play: (!is_empty).then_some(play),
-                ..Wide::new(artwork, Head::new("歌单", None), thing.title.clone())
+                ..Wide::new(
+                    artwork,
+                    Head::new(common::playlist(), None),
+                    thing.title.clone(),
+                )
             }
             .draw(frame, window, cx)
         }
@@ -454,17 +462,17 @@ pub(super) fn playlist(id: PlaylistId, frame: &Frame, window: &mut Window, cx: &
 pub(super) fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let group = frame.data.read(cx).files();
     if group.picks.is_empty() {
-        let head = Head::new("本地音乐", Some(Route::Local));
-        let text = "还没有添加文件夹";
+        let head = Head::new(common::local_music(), Some(Route::Local));
+        let text = text::local_none();
         return drawn(
             quiet(head, IconName::HardDrive, text, None, frame, cx),
             None,
         );
     }
     Set {
-        title: "本地音乐",
+        title: common::local_music(),
         route: Route::Local,
-        count: format!("{} 首", thousands(group.picks.len())),
+        count: common::songs(thousands(group.picks.len())),
         group,
         foot: None,
     }
@@ -474,14 +482,14 @@ pub(super) fn local(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
 pub(super) fn downloads(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
     let group = frame.data.read(cx).downloads();
     if group.picks.is_empty() {
-        let head = Head::new("下载好的歌", Some(Route::Downloads));
-        let text = "还没有下载好的歌";
+        let head = Head::new(common::downloads(), Some(Route::Downloads));
+        let text = text::no_downloads();
         return drawn(quiet(head, IconName::Download, text, None, frame, cx), None);
     }
     Set {
-        title: "下载好的歌",
+        title: common::downloads(),
         route: Route::Downloads,
-        count: format!("{} 首", thousands(group.picks.len())),
+        count: common::songs(thousands(group.picks.len())),
         group,
         foot: None,
     }
@@ -505,7 +513,7 @@ pub(super) fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App
     };
     let route = Route::Album(id);
     let to = Some(route);
-    let count = format!("已下载 · {} 首", all.len());
+    let count = format!("{} · {}", text::downloaded(), common::songs(all.len()));
     let group = Group::new(all, source);
     let play = Play::Group(group.clone());
     let playing = play.playing(cx);
@@ -524,7 +532,7 @@ pub(super) fn kept(id: AlbumId, frame: &Frame, window: &mut Window, cx: &mut App
                 .into_any_element(),
             foot: Some(dim(count, cx).into_any_element()),
             play: Some(play),
-            ..Wide::new(artwork, Head::new("专辑", None), title)
+            ..Wide::new(artwork, Head::new(common::album(), None), title)
         }
         .draw(frame, window, cx),
         Size::Small => small(artwork, route, title, count, Some(&play), cx).draw(frame, window, cx),
