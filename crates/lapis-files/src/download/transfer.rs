@@ -184,10 +184,15 @@ pub(super) fn prepare(folder: &Path) -> Outcome<PathBuf> {
 
 /// Takes along what was loaded into another folder.
 async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
-    let old = {
+    let (old, done) = {
         let mut lists = hub.lists();
         let row = &mut lists.entry(id).ok_or_else(gone)?.row;
-        row.part.replace(part.into()).filter(|old| old != part)
+        match row.part.replace(part.into()).filter(|old| old != part) {
+            // Nothing is there before all of it is: this can be stopped, and
+            // the copy goes on for a while.
+            Some(old) => (Some(old), std::mem::take(&mut row.done)),
+            None => (None, row.done),
+        }
     };
     if let Some(old) = old {
         let part = part.to_path_buf();
@@ -203,8 +208,10 @@ async fn move_part(hub: &Rc<Hub>, id: JobId, part: &Path) -> Outcome<()> {
             }
             moved
         });
-        if moved.await.is_err() {
-            start_over(hub, id);
+        if moved.await.is_ok()
+            && let Some(entry) = hub.lists().entry(id)
+        {
+            entry.row.done = done;
         }
     }
     hub.save(id);
