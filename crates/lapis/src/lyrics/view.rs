@@ -1,0 +1,1243 @@
+//! The lines of the lyrics: they follow the singing, each on its own spring,
+//! and let themselves be scrolled and pressed.
+
+use std::{
+    ops::Range,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use gpui::{
+    AnyElement, App, Bounds, Context, CursorStyle, Effect, Entity, FontWeight, Hitbox,
+    HitboxBehavior, IntoElement, MouseMoveEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
+    Size, Subscription, Task, Window, canvas, div, fill, point, prelude::*, px, size,
+};
+use lapis_model::{LyricLine, LyricWord, Phase};
+use lapis_store::settings::{LyricAlignment, LyricFont, LyricSize};
+use lapis_ui::{
+    ActiveTheme, GlassButton, Icon, IconName, LyricFill, LyricPlace, LyricStyle, LyricText,
+    TimedWord, format, motion,
+};
+
+use super::{
+    CurrentLyrics, Gap, Moment, Sheet, Words, choices,
+    sheet::seconds,
+    spring::{Pull, Spring, approach},
+    states,
+};
+use crate::{playback::Playback, services::services};
+
+/// How far a singing line and a scrolled one swing, and how fast.
+const SINGING: Pull = Pull(150., 0.8);
+const SCROLLED: Pull = Pull(320., 1.);
+/// Every line starts so much later than the one above it, up to the ninth.
+const WAVE: f32 = 0.045;
+const RISE: f32 = 0.8;
+/// How fast lines change their looks, per second.
+const TURN: f32 = 9.;
+const SWAP: Duration = Duration::from_millis(160);
+const SLIDE: Duration = Duration::from_millis(460);
+/// Left alone for so long, it follows the singing again.
+const PATIENCE: Duration = Duration::from_secs(6);
+/// The least it waits once the pointer is gone.
+const LEFT: Duration = Duration::from_secs(3);
+/// Between two looks at the position further apart than this the user, and not
+/// the time, has moved it.
+const JUMP: f32 = 0.7;
+
+/// How a surface has the lines.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    /// The font size of a line, before the user's choice.
+    pub size: f32,
+    /// What a line's ground reaches beyond its text.
+    pub pad: f32,
+    /// Room beside the text for the time of a line.
+    pub gutter: f32,
+    pub left: f32,
+    pub right: f32,
+    /// The widest the text gets, in font sizes.
+    pub widest: f32,
+    /// Something covers so much of the top.
+    pub top: f32,
+    /// The strip along the bottom that belongs to the island.
+    pub zone: f32,
+    /// Where the current line stands, as a share of the height.
+    pub anchor: f32,
+}
+
+impl Metrics {
+    pub const PANEL: Self = Self {
+        size: 17.,
+        pad: 12.,
+        gutter: 46.,
+        left: 20.,
+        right: 20.,
+        widest: f32::INFINITY,
+        top: 0.,
+        zone: 52.,
+        anchor: 0.3,
+    };
+
+    /// The font size of a line, in the size the user has chosen.
+    pub fn em(&self, size: LyricSize) -> f32 {
+        self.size
+            * match size {
+                LyricSize::Small => 0.86,
+                LyricSize::Medium => 1.,
+                LyricSize::Large => 1.16,
+            }
+    }
+}
+
+enum Kind {
+    /// Who wrote it: the part and the names of each.
+    Credits(Vec<(LyricText, LyricText)>),
+    Line {
+        number: usize,
+        main: LyricText,
+        romanization: Option<LyricText>,
+        translation: Option<LyricText>,
+    },
+    Gap(Gap, LyricText),
+}
+
+struct Item {
+    kind: Kind,
+    height: f32,
+    /// Below the first one.
+    top: f32,
+    y: Spring,
+    /// Where it goes once `moves_at` has passed.
+    goal: f32,
+    moves_at: f32,
+    opacity: f32,
+    blur: f32,
+    scale: f32,
+    /// How much it is the one that is sung, from 0 to 1.
+    sung: f32,
+}
+
+impl Item {
+    fn new(kind: Kind, height: f32) -> Self {
+        Self {
+            kind,
+            height,
+            top: 0.,
+            y: Spring::at(0.),
+            goal: 0.,
+            moves_at: 0.,
+            opacity: 0.,
+            blur: 0.,
+            scale: 1.,
+            sung: 0.,
+        }
+    }
+}
+
+/// How an item is to look.
+struct Look {
+    opacity: f32,
+    blur: f32,
+    scale: f32,
+}
+
+/// What the lines are laid out for.
+#[derive(Clone, PartialEq)]
+struct Layout {
+    room: Size<Pixels>,
+    metrics: Metrics,
+    size: LyricSize,
+    font: LyricFont,
+    alignment: LyricAlignment,
+    word_by_word: bool,
+    translation: bool,
+    romanization: bool,
+}
+
+/// Where the eye is: the beginning of the current line, or its middle or end,
+/// by the alignment; in the window. And how large its text is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FocusPoint {
+    pub at: Point<Pixels>,
+    pub size: f32,
+}
+
+pub struct LyricsView {
+    lyrics: Entity<CurrentLyrics>,
+    playback: Entity<Playback>,
+    metrics: Metrics,
+    /// What is on screen, which may be on its way out.
+    shown: Option<Arc<Sheet>>,
+    leaving: Option<Instant>,
+    /// When this came to be on screen.
+    arrived: Option<Instant>,
+    layout: Option<Layout>,
+    /// Font size, left edge and width of the text.
+    em: f32,
+    column: Range<f32>,
+    items: Vec<Item>,
+    moment: Option<Moment>,
+    /// The item in the middle of the attention.
+    focus: Option<usize>,
+    /// Of the song, in seconds, when it was looked at last.
+    at: f32,
+    clock: Instant,
+    /// The whole time it has run, which the waves go by.
+    elapsed: f32,
+    breath: f32,
+    /// The next step goes there at once.
+    snaps: bool,
+    /// How far it is scrolled, while the user reads by themselves.
+    scrolled: Option<f32>,
+    touched: Instant,
+    hovered: bool,
+    hover: Option<usize>,
+    /// From where the text slides to its new alignment.
+    slide: Option<(f32, Instant)>,
+    origin: Point<Pixels>,
+    waking: Task<()>,
+    _watching: [Subscription; 3],
+}
+
+fn share(alignment: LyricAlignment) -> f32 {
+    match alignment {
+        LyricAlignment::Left => 0.,
+        LyricAlignment::Center => 0.5,
+        LyricAlignment::Right => 1.,
+    }
+}
+
+/// From 0 to 1 between the two, which may be the wrong way round.
+fn smooth(from: f32, to: f32, at: f32) -> f32 {
+    let part = ((at - from) / (to - from)).clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
+fn mix(from: f32, to: f32, part: f32) -> f32 {
+    from + (to - from) * part
+}
+
+/// Takes so much of the room that is left over.
+fn share_of(share: f32) -> gpui::Div {
+    let mut room = div().flex_basis(px(0.));
+    room.style().flex_grow = Some(share);
+    room
+}
+
+fn timed(words: &[LyricWord]) -> Vec<TimedWord> {
+    let mut at = 0;
+    words
+        .iter()
+        .map(|word| {
+            let text = at..at + word.text.len();
+            at = text.end;
+            TimedWord {
+                text,
+                start: seconds(word.start),
+                end: seconds(word.end),
+            }
+        })
+        .collect()
+}
+
+impl LyricsView {
+    pub fn new(metrics: Metrics, cx: &mut Context<Self>) -> Self {
+        let (lyrics, playback, settings) = {
+            let services = services(cx);
+            (
+                services.lyrics.clone(),
+                services.playback.clone(),
+                services.settings.clone(),
+            )
+        };
+        let shown = lyrics.read(cx).sheet().cloned();
+        Self {
+            _watching: [
+                cx.observe(&lyrics, |this, _, cx| this.follow(cx)),
+                cx.observe(&playback, |_, _, cx| cx.notify()),
+                cx.observe(&settings, |_, _, cx| cx.notify()),
+            ],
+            lyrics,
+            playback,
+            metrics,
+            shown,
+            leaving: None,
+            arrived: None,
+            layout: None,
+            em: metrics.size,
+            column: 0. ..0.,
+            items: Vec::new(),
+            moment: None,
+            focus: None,
+            at: 0.,
+            clock: Instant::now(),
+            elapsed: 0.,
+            breath: 0.,
+            snaps: true,
+            scrolled: None,
+            touched: Instant::now(),
+            hovered: false,
+            hover: None,
+            slide: None,
+            origin: Point::default(),
+            waking: Task::ready(()),
+        }
+    }
+
+    pub fn set_metrics(&mut self, metrics: Metrics) {
+        self.metrics = metrics;
+    }
+
+    /// Is there as if it had been all along, for who begins to show it.
+    pub fn settle(&mut self) {
+        self.snaps = true;
+        self.scrolled = None;
+    }
+
+    /// The same at a place it has not been drawn at yet, for who begins to show
+    /// it and has to know where the current line will be.
+    pub fn prepare(&mut self, at: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.origin = at.origin;
+        self.shown = self.lyrics.read(cx).sheet().cloned();
+        (self.leaving, self.arrived) = (None, None);
+        (self.layout, self.slide) = (None, None);
+        self.clear();
+        self.snaps = true;
+        self.scrolled = None;
+        self.lay_out(at.size, window, cx);
+        self.step(cx);
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let sheet = self.lyrics.read(cx).sheet();
+        let is_same = match (&self.shown, sheet) {
+            (Some(shown), Some(sheet)) => Arc::ptr_eq(shown, sheet),
+            (None, None) => true,
+            _ => false,
+        };
+        if !is_same && self.leaving.is_none() {
+            self.leaving = Some(Instant::now());
+        }
+        cx.notify();
+    }
+
+    fn font(&self, cx: &App) -> gpui::Font {
+        let mut font = cx.theme().font();
+        // The rest of the fallbacks stay for the scripts these do not have.
+        font.family = match choices(cx).font {
+            LyricFont::Interface => return font,
+            LyricFont::Song => "SimSun",
+            LyricFont::Kai => "KaiTi",
+            LyricFont::FangSong => "FangSong",
+            LyricFont::DengXian => "DengXian",
+        }
+        .into();
+        font
+    }
+
+    /// Lays the lines out, if anything they depend on has changed.
+    fn lay_out(&mut self, room: Size<Pixels>, window: &Window, cx: &App) {
+        let choices = choices(cx);
+        let layout = Layout {
+            room,
+            metrics: self.metrics,
+            size: choices.size,
+            font: choices.font,
+            alignment: choices.alignment,
+            word_by_word: choices.word_by_word,
+            translation: choices.translation,
+            romanization: choices.romanization,
+        };
+        if self.layout.as_ref() == Some(&layout) {
+            return;
+        }
+        if let Some(before) = &self.layout {
+            if before.alignment != layout.alignment {
+                self.slide = Some((self.align(), Instant::now()));
+            }
+            if before.room != layout.room || before.metrics != layout.metrics {
+                self.snaps = true;
+            }
+        }
+        self.layout = Some(layout);
+        self.build(window, cx);
+    }
+
+    /// Nothing may point to an item that is no longer there.
+    fn clear(&mut self) {
+        self.items.clear();
+        (self.focus, self.moment, self.hover) = (None, None, None);
+    }
+
+    fn build(&mut self, window: &Window, cx: &App) {
+        let Some(layout) = self.layout.clone() else {
+            return;
+        };
+        let metrics = layout.metrics;
+        let em = metrics.em(layout.size);
+        let share = share(layout.alignment);
+        let room = (layout.room.width.as_f32() - metrics.left - metrics.right).max(160.);
+        let width = room.min(em * metrics.widest);
+        let left = metrics.left + (room - width) * share;
+        self.em = em;
+        self.column = left..left + width;
+        let edge = (em * 0.3).max(6.);
+        let base = self.font(cx);
+        let wrap = px(self.inner(share).1);
+        let style = |size: f32, weight: f32, line_height: f32| {
+            let mut font = base.clone();
+            font.weight = FontWeight(weight);
+            LyricStyle {
+                font,
+                size: px(size),
+                line_height,
+                wrap: Some(wrap),
+                vertical: false,
+            }
+        };
+        let plain =
+            |text: &str, style: &LyricStyle| LyricText::new(text.trim(), &[], style, window);
+        let small = (em * 0.36).max(12.);
+
+        let Some(sheet) = self.shown.clone() else {
+            self.clear();
+            return;
+        };
+        let line = |number: usize, line: &LyricLine| {
+            let main = style(em, 700., 1.28);
+            let words = if layout.word_by_word {
+                timed(&line.words)
+            } else {
+                Vec::new()
+            };
+            let main = LyricText::new(&line.text, &words, &main, window);
+            let below = |text: Option<&Arc<str>>, shown: bool, style: LyricStyle| {
+                text.filter(|_| shown).map(|text| plain(text, &style))
+            };
+            let romanization = below(
+                line.romanization.as_ref(),
+                layout.romanization,
+                style((em * 0.44).max(12.), 400., 1.38),
+            );
+            let translation = below(
+                line.translation.as_ref(),
+                layout.translation,
+                style((em * 0.5).max(13.), 500., 1.38),
+            );
+            let extra: f32 = [&romanization, &translation]
+                .into_iter()
+                .flatten()
+                .map(|text| em * 0.12 + text.size().height.as_f32())
+                .sum();
+            let height = 2. * edge + main.size().height.as_f32() + extra;
+            let kind = Kind::Line {
+                number,
+                main,
+                romanization,
+                translation,
+            };
+            Item::new(kind, height)
+        };
+        let mut items = Vec::with_capacity(sheet.lines.len() + 4);
+        if !sheet.credits.is_empty() {
+            let names = style(small, 400., 1.75);
+            let credits: Vec<_> = sheet
+                .credits
+                .iter()
+                .map(|credit| (plain(&credit.role, &names), plain(&credit.names, &names)))
+                .collect();
+            let rows: f32 = (credits.iter())
+                .map(|(_, names)| names.size().height.as_f32())
+                .sum();
+            items.push(Item::new(Kind::Credits(credits), 2. * edge + rows));
+        }
+        let mut gaps = if sheet.timed {
+            sheet.gaps(self.length(cx))
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .peekable();
+        let gap = |gap: Gap| {
+            let name = plain(gap.name(), &style(small, 500., 1.28));
+            Item::new(Kind::Gap(gap, name), 0.)
+        };
+        for (number, words) in sheet.lines.iter().enumerate() {
+            items.extend(gaps.next_if(|gap| gap.before == number).map(gap));
+            items.push(line(number, words));
+        }
+        items.extend(gaps.map(gap));
+
+        // Lines that are still there go on from where they were.
+        if self.items.len() == items.len() {
+            for (new, old) in items.iter_mut().zip(&self.items) {
+                (new.y, new.goal, new.moves_at) = (old.y, old.goal, old.moves_at);
+                (new.opacity, new.blur) = (old.opacity, old.blur);
+                (new.scale, new.sung) = (old.scale, old.sung);
+            }
+        } else {
+            self.snaps = true;
+            self.hover = None;
+        }
+        self.items = items;
+        self.focus = None;
+        self.moment = None;
+    }
+
+    /// How long the song is, in seconds, or zero.
+    fn length(&self, cx: &App) -> f32 {
+        let playback = self.playback.read(cx);
+        let length = playback.position(cx).length;
+        let length = length.or_else(|| playback.song().map(|song| song.duration));
+        length.map_or(0., seconds)
+    }
+
+    /// Where text begins from the left of the view, and how long a row of it
+    /// may be, at an alignment.
+    fn inner(&self, share: f32) -> (f32, f32) {
+        let Metrics { pad, gutter, .. } = self.metrics;
+        // Room for the time is on the side away from the text, or on both.
+        let before = if share <= 0.5 {
+            mix(pad, gutter, share * 2.)
+        } else {
+            gutter
+        };
+        let after = if share <= 0.5 {
+            gutter
+        } else {
+            mix(gutter, pad, share * 2. - 1.)
+        };
+        let whole = self.column.end - self.column.start + 2. * pad;
+        (self.column.start - pad + before, whole - before - after)
+    }
+
+    /// Where rows begin at this moment, from 0 at the left to 1 at the right.
+    fn align(&self) -> f32 {
+        let to = self
+            .layout
+            .as_ref()
+            .map_or(0., |layout| share(layout.alignment));
+        match self.slide {
+            None => to,
+            Some((from, since)) => {
+                let done = since.elapsed().as_secs_f32() / motion::paced(SLIDE).as_secs_f32();
+                mix(from, to, motion::EMPHASIZED_OUT.sample(done.min(1.)))
+            }
+        }
+    }
+
+    fn anchor(&self) -> f32 {
+        let height = (self.layout.as_ref()).map_or(0., |layout| layout.room.height.as_f32());
+        let Metrics {
+            top, zone, anchor, ..
+        } = self.metrics;
+        top + (height - top - zone) * anchor
+    }
+
+    fn is_active(&self, item: &Item) -> bool {
+        match (&item.kind, self.moment) {
+            (Kind::Gap(gap, _), Some(Moment::Gap(now))) => gap.before == now.before,
+            (Kind::Gap(..), _) => false,
+            _ => true,
+        }
+    }
+
+    /// Stacks the items; only the gap one is in takes any room.
+    fn stack(&mut self) {
+        let sign = self.em * 1.28 + 2. * (self.em * 0.3).max(6.);
+        let mut top = 0.;
+        for at in 0..self.items.len() {
+            let is_active = self.is_active(&self.items[at]);
+            let item = &mut self.items[at];
+            if matches!(item.kind, Kind::Gap(..)) {
+                item.height = if is_active { sign } else { 0. };
+            }
+            item.top = top;
+            top += item.height;
+        }
+    }
+
+    fn item_of(&self, moment: Moment) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| match (&item.kind, moment) {
+                (Kind::Line { number, .. }, Moment::Line(line)) => *number == line,
+                (Kind::Line { number, .. }, Moment::Before) => *number == 0,
+                (Kind::Gap(gap, _), Moment::Gap(now)) => gap.before == now.before,
+                _ => false,
+            })
+    }
+
+    /// Sends the items to where they belong now.
+    fn aim(&mut self, wave: bool) {
+        let from = match (self.scrolled, self.focus) {
+            (Some(scrolled), _) => scrolled,
+            (None, Some(focus)) => self.items[focus].top,
+            (None, None) => return,
+        };
+        let base = self.anchor() - from;
+        let focus = self.focus.unwrap_or(0);
+        for (at, item) in self.items.iter_mut().enumerate() {
+            item.goal = base + item.top;
+            let later = at.saturating_sub(focus).min(9) as f32 * WAVE;
+            item.moves_at = if wave { self.elapsed + later } else { 0. };
+        }
+    }
+
+    fn look(&self, at: usize, distance: Option<usize>) -> Look {
+        let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
+        let plain = |opacity| Look {
+            opacity,
+            blur: 0.,
+            scale: 1.,
+        };
+        if !is_timed {
+            return plain(0.72);
+        }
+        let (Some(focus), Some(distance)) = (self.focus, distance) else {
+            return plain(0.);
+        };
+        let mut look = match distance {
+            0 if self.moment == Some(Moment::Before) => plain(0.6),
+            0 => plain(1.),
+            _ if self.scrolled.is_some() => plain(0.6),
+            _ => {
+                let nearest: f32 = if at < focus { 0.28 } else { 0.36 };
+                let far = distance as i32 - 1;
+                Look {
+                    opacity: (nearest * 0.82_f32.powi(far)).max(0.13),
+                    blur: distance.min(4) as f32 * 0.021 * self.em,
+                    scale: 0.95,
+                }
+            }
+        };
+        if self.hover == Some(at) {
+            look.opacity = look.opacity.max(0.72);
+            look.blur = 0.;
+        }
+        look
+    }
+
+    /// Goes on to this moment. Says whether anything is still moving.
+    fn step(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = Instant::now();
+        let real = (now - self.clock).as_secs_f32();
+        let dt = (real / motion::paced(Duration::from_secs(1)).as_secs_f32()).min(0.05);
+        self.clock = now;
+        self.elapsed += dt;
+        let mut moving = false;
+
+        if let Some(since) = self.leaving {
+            if since.elapsed() >= motion::paced(SWAP) || self.items.is_empty() {
+                self.leaving = None;
+                self.shown = self.lyrics.read(cx).sheet().cloned();
+                self.arrived = Some(now);
+                self.clear();
+                self.scrolled = None;
+                // Is laid out before it is painted.
+                self.layout = None;
+                self.snaps = true;
+            }
+            moving = true;
+        }
+        if self.arrived.is_some() {
+            moving = true;
+        }
+        if self
+            .slide
+            .is_some_and(|(_, since)| since.elapsed() >= motion::paced(SLIDE))
+        {
+            self.slide = None;
+        }
+        moving |= self.slide.is_some();
+        let Some(sheet) = self.shown.clone().filter(|_| !self.items.is_empty()) else {
+            return moving;
+        };
+
+        let position = self.playback.read(cx).position(cx);
+        let snapshot = self.playback.read(cx).snapshot();
+        let playing = snapshot.state == lapis_model::PlayState::Playing;
+        let speed = if playing { snapshot.speed } else { 0. };
+        let (at, length) = (seconds(position.at), self.length(cx));
+        // The song that is fading is not the one that plays.
+        if self.leaving.is_none() {
+            if (at - self.at - real * speed).abs() > JUMP {
+                self.snaps |= sheet.timed;
+                self.scrolled = self.scrolled.filter(|_| !sheet.timed);
+            }
+            self.at = at;
+        }
+        if playing {
+            self.breath += dt;
+        }
+
+        if !sheet.timed {
+            self.scrolled
+                .get_or_insert(self.anchor() - self.metrics.top - 8.);
+        } else if self.scrolled.is_some() && !self.hovered && self.touched.elapsed() >= PATIENCE {
+            self.follow_singing(cx);
+        }
+        let moment = sheet.moment(self.at, length);
+        let moment = sheet.timed.then_some(moment);
+        if moment != self.moment || self.focus.is_none() || self.snaps {
+            self.moment = moment;
+            // Whoever reads by themselves goes on looking at the same line when
+            // a gap comes or goes above it.
+            let read = self.scrolled.and_then(|scrolled| {
+                let is_there = |item: &Item| item.top + item.height > scrolled;
+                let at = self.items.iter().position(is_there)?;
+                Some((at, scrolled - self.items[at].top))
+            });
+            self.stack();
+            if let Some((at, into)) = read {
+                self.scrolled = Some(self.items[at].top + into);
+            }
+            self.focus = moment.and_then(|moment| self.item_of(moment));
+            self.aim(!self.snaps && self.scrolled.is_none());
+        }
+
+        let still = cx.reduce_motion();
+        let snaps = std::mem::take(&mut self.snaps);
+        let pull = if self.scrolled.is_some() {
+            SCROLLED
+        } else {
+            SINGING
+        };
+        // How many visible items away from the focus each one is.
+        let active: Vec<bool> = self.items.iter().map(|item| self.is_active(item)).collect();
+        let place = |at: usize| active[..at].iter().filter(|active| **active).count();
+        let focus_place = self.focus.map(place);
+        for at in 0..self.items.len() {
+            let distance = focus_place
+                .filter(|_| active[at])
+                .map(|focus| place(at).abs_diff(focus));
+            let look = self.look(at, distance);
+            let sung = f32::from(self.focus == Some(at) && self.moment != Some(Moment::Before));
+            let elapsed = self.elapsed;
+            let item = &mut self.items[at];
+            if snaps || still {
+                item.y = Spring::at(item.goal);
+                (item.opacity, item.blur, item.scale) = (look.opacity, look.blur, look.scale);
+                item.sung = sung;
+                continue;
+            }
+            if elapsed >= item.moves_at {
+                item.y.target = item.goal;
+            }
+            item.y.step(pull, dt);
+            moving |= !item.y.is_resting() || item.y.target != item.goal;
+            moving |= approach(&mut item.opacity, look.opacity, TURN, dt);
+            moving |= approach(&mut item.blur, look.blur, TURN, dt);
+            moving |= approach(&mut item.scale, look.scale, TURN, dt);
+            moving |= approach(&mut item.sung, sung, TURN, dt);
+        }
+
+        // What moves with the singing itself.
+        let mut next = None;
+        if playing {
+            next = sheet.next_change(self.at, length);
+            match (self.moment, self.focus.map(|focus| &self.items[focus].kind)) {
+                (Some(Moment::Gap(_)), _) => moving = true,
+                (Some(Moment::Line(_)), Some(Kind::Line { main, .. })) => {
+                    moving |= main.is_moving(self.at, RISE);
+                    let word = main.next_start(self.at);
+                    next = next.into_iter().chain(word).reduce(f32::min);
+                }
+                _ => {}
+            }
+        }
+        if !moving {
+            self.wake(next.map(|next| (next - self.at) / speed.max(0.1)), cx);
+        }
+        moving
+    }
+
+    /// Looks again when the next thing happens.
+    fn wake(&mut self, next: Option<f32>, cx: &mut Context<Self>) {
+        let next = next.map(|next| Duration::from_secs_f32(next.max(0.)));
+        let back = (self.scrolled.is_some() && !self.hovered)
+            .then(|| PATIENCE.saturating_sub(self.touched.elapsed()));
+        let Some(rest) = next.into_iter().chain(back).min() else {
+            self.waking = Task::ready(());
+            return;
+        };
+        self.waking = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(rest).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        });
+    }
+
+    /// Lets go of where the user has scrolled to.
+    fn follow_singing(&mut self, cx: &mut Context<Self>) {
+        if self.shown.as_ref().is_some_and(|sheet| sheet.timed) && self.scrolled.take().is_some() {
+            self.aim(false);
+            cx.notify();
+        }
+    }
+
+    fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        let Some(sheet) = self.shown.clone().filter(|_| !self.items.is_empty()) else {
+            return;
+        };
+        let by = match event.delta {
+            ScrollDelta::Lines(lines) => lines.y * 40.,
+            ScrollDelta::Pixels(pixels) => pixels.y.as_f32(),
+        };
+        let from = match (self.scrolled, self.focus) {
+            (Some(scrolled), _) => scrolled,
+            (None, Some(focus)) => self.items[focus].top,
+            (None, None) => 0.,
+        };
+        let (Some(last), anchor) = (self.items.last(), self.anchor()) else {
+            return;
+        };
+        let end = last.top + last.height;
+        let range = if sheet.timed {
+            // From where the song begins to where it ends.
+            let is_sung = |item: &&Item| !matches!(item.kind, Kind::Credits(_));
+            let first = self.items.iter().find(is_sung).map_or(0., |item| item.top);
+            let sung = |item: &&Item| matches!(item.kind, Kind::Line { .. });
+            let last = self.items.iter().rfind(sung).map_or(0., |item| item.top);
+            first..last.max(first)
+        } else {
+            let height = (self.layout.as_ref()).map_or(0., |it| it.room.height.as_f32());
+            let first = anchor - self.metrics.top - 8.;
+            first..(end + anchor + self.metrics.zone - height).max(first)
+        };
+        self.scrolled = Some((from - by).clamp(range.start, range.end));
+        self.touched = Instant::now();
+        self.aim(false);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn line_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let at = position - self.origin;
+        let (x, y) = (at.x.as_f32(), at.y.as_f32());
+        let pad = self.metrics.pad;
+        let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
+        if !is_timed || x < self.column.start - pad || x > self.column.end + pad {
+            return None;
+        }
+        self.items.iter().position(|item| {
+            let is_line = matches!(item.kind, Kind::Line { .. });
+            let (top, height) = (item.y.value, item.height);
+            is_line && y >= top && y < top + height && self.visible(item) > 0.3
+        })
+    }
+
+    fn press(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let line = self.line_at(position).map(|at| &self.items[at].kind);
+        let (Some(Kind::Line { number, .. }), Some(sheet)) = (line, &self.shown) else {
+            return;
+        };
+        let player = services(cx).engine.player();
+        player.seek(sheet.lines[*number].start);
+        player.resume();
+        self.follow_singing(cx);
+    }
+
+    /// How much of an item the edges of the view leave: it is gone before it
+    /// comes to the island.
+    fn visible(&self, item: &Item) -> f32 {
+        let Some(layout) = &self.layout else {
+            return 0.;
+        };
+        let Metrics { top, zone, .. } = self.metrics;
+        let bottom = layout.room.height.as_f32() - zone;
+        let (y, height) = (item.y.value, item.height);
+        smooth(top - height * 0.35, top + self.em * 1.5, y)
+            * smooth(bottom + height * 0.3, bottom - self.em * 1.6, y + height)
+    }
+
+    pub fn focus_point(&self) -> FocusPoint {
+        let align = self.align();
+        let (left, room) = self.inner(align);
+        let first = self.focus.map(|focus| &self.items[focus]);
+        let (y, inset, length) = match first {
+            Some(item) => {
+                let edge = (self.em * 0.3).max(6.);
+                let (inset, length) = match &item.kind {
+                    Kind::Line { main, .. } => {
+                        let place = LyricPlace {
+                            origin: Point::default(),
+                            room: px(room),
+                            align,
+                        };
+                        let inset = main.inset(0, &place).as_f32();
+                        (inset, main.length(0).as_f32())
+                    }
+                    _ => (room * align, 0.),
+                };
+                (item.y.value + edge, inset, length)
+            }
+            None => (self.anchor(), room * align, 0.),
+        };
+        FocusPoint {
+            at: self.origin + point(px(left + inset + length * align), px(y)),
+            size: self.em,
+        }
+    }
+
+    // Drawing.
+
+    fn paint(&self, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &App) {
+        let fade = match (self.leaving, self.arrived) {
+            (Some(since), _) => {
+                1. - since.elapsed().as_secs_f32() / motion::paced(SWAP).as_secs_f32()
+            }
+            (None, Some(since)) => {
+                since.elapsed().as_secs_f32() / motion::paced(SWAP).as_secs_f32()
+            }
+            (None, None) => 1.,
+        };
+        let height = bounds.size.height.as_f32();
+        for (at, item) in self.items.iter().enumerate() {
+            let y = item.y.value;
+            let opacity = item.opacity * self.visible(item) * fade.clamp(0., 1.);
+            if opacity < 0.004 || y > height || y + item.height < 0. {
+                continue;
+            }
+            self.paint_item(at, item, opacity, bounds, window, cx);
+        }
+        if self.hover.is_some() {
+            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        }
+    }
+
+    fn paint_item(
+        &self,
+        at: usize,
+        item: &Item,
+        opacity: f32,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        let theme = cx.theme();
+        let em = self.em;
+        let pad = self.metrics.pad;
+        let align = self.align();
+        let (left, room) = self.inner(align);
+        // Text snaps to whole pixels; the layer carries it the rest of the way.
+        let scale = window.scale_factor();
+        let whole = (item.y.value * scale).floor() / scale;
+        let rest = if item.y.is_resting() {
+            0.
+        } else {
+            item.y.value - whole
+        };
+        let width = self.column.end - self.column.start + 2. * pad;
+        let area = Bounds::new(
+            bounds.origin + point(px(self.column.start - pad), px(whole)),
+            size(px(width), px(item.height)),
+        );
+        let turning = px(pad + (width - 2. * pad) * align);
+        // Not quite solid: all lines go through a layer, so that the letters
+        // look the same on the way as when they stand.
+        let effect = Effect::new()
+            .opacity(opacity.min(0.999))
+            .blur(px(item.blur))
+            .scale(item.scale)
+            .origin(turning, gpui::relative(0.5))
+            .translate(point(px(0.), px(rest)));
+        let edge = (em * 0.3).max(6.);
+        let mut place = LyricPlace {
+            origin: bounds.origin + point(px(left), px(whole + edge)),
+            room: px(room),
+            align,
+        };
+        window.paint_effect(area, &effect, |window| {
+            if self.hover == Some(at) {
+                window.paint_quad(fill(area, theme.ink(0.07)).corner_radii(theme.radius_lg));
+            }
+            match &item.kind {
+                Kind::Line {
+                    main,
+                    romanization,
+                    translation,
+                    ..
+                } => {
+                    let has_words = main.next_start(-1.).is_some();
+                    if item.sung > 0. && has_words {
+                        let filled = LyricFill {
+                            lit: theme.text,
+                            unlit: theme.ink(mix(1., 0.4, item.sung)),
+                            soft: px(em * 0.5),
+                            sink: px(em * 0.045 * item.sung),
+                            rise: RISE,
+                        };
+                        main.paint_at(place, self.at, &filled, window);
+                    } else {
+                        main.paint(place, theme.text, window);
+                    }
+                    place.origin.y += main.size().height;
+                    let below = [
+                        (romanization, mix(0.6, 0.74, item.sung)),
+                        (translation, mix(0.68, 0.86, item.sung)),
+                    ];
+                    for (text, ink) in below {
+                        if let Some(text) = text {
+                            place.origin.y += px(em * 0.12);
+                            text.paint(place, theme.ink(ink), window);
+                            place.origin.y += text.size().height;
+                        }
+                    }
+                }
+                Kind::Credits(credits) => {
+                    let least = px((em * 0.36).max(12.) * 3.);
+                    let apart = px((em * 0.36).max(12.) * 0.4);
+                    for (role, names) in credits {
+                        let before = role.size().width.max(least) + apart;
+                        let whole = before + names.size().width;
+                        let inset = (place.room - whole).max(px(0.)) * align;
+                        let origin = place.origin + point(inset, px(0.));
+                        role.paint(origin, theme.ink(0.5), window);
+                        names.paint(origin + point(before, px(0.)), theme.ink(0.72), window);
+                        place.origin.y += names.size().height;
+                    }
+                }
+                Kind::Gap(gap, name) => self.paint_gap(gap, name, place, window, cx),
+            }
+        });
+    }
+
+    fn paint_gap(
+        &self,
+        gap: &Gap,
+        name: &LyricText,
+        place: LyricPlace,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        let theme = cx.theme();
+        let em = self.em;
+        let side = (em * 0.28).max(6.);
+        let apart = (em * 0.24).max(5.);
+        let beside = (em * 0.36).max(10.);
+        let dots = 3. * side + 2. * apart;
+        let whole = dots + beside + name.size().width.as_f32();
+        let inset = (place.room.as_f32() - whole).max(0.) * place.align;
+        let height = em * 1.28;
+        let area = Bounds::new(
+            place.origin + point(px(inset), px(0.)),
+            size(px(whole), px(height)),
+        );
+        let presence = gap.presence(self.at);
+        let breath = 1. + 0.09 * (self.breath * 2.4).sin();
+        let effect = Effect::new()
+            .scale((presence * breath).max(0.001))
+            .opacity(presence.min(0.999))
+            .origin(gpui::relative(place.align), gpui::relative(0.5));
+        let done = gap.done(self.at);
+        window.paint_effect(area, &effect, |window| {
+            for number in 0..3 {
+                let left = number as f32 * (side + apart);
+                let dot = Bounds::new(
+                    area.origin + point(px(left), px((height - side) / 2.)),
+                    size(px(side), px(side)),
+                );
+                let lit = (done * 3. - number as f32).clamp(0., 1.);
+                let round = px(side / 2.);
+                window.paint_quad(fill(dot, theme.ink(0.22)).corner_radii(round));
+                if lit > 0. {
+                    window.paint_quad(fill(dot, theme.text.opacity(lit)).corner_radii(round));
+                }
+            }
+            let below = (height - name.size().height.as_f32()) / 2.;
+            let origin = area.origin + point(px(dots + beside), px(below));
+            name.paint(origin, theme.ink(0.55), window);
+        });
+    }
+
+    /// The time of the line under the pointer.
+    fn time(&self, cx: &App) -> Option<AnyElement> {
+        let item = &self.items[self.hover?];
+        let (Kind::Line { number, .. }, Some(sheet)) = (&item.kind, &self.shown) else {
+            return None;
+        };
+        let theme = cx.theme();
+        let em = self.em;
+        let align = self.align();
+        let right = align > 0.75;
+        let pad = self.metrics.pad;
+        // The ground is as small as its line.
+        let reach = (self.column.end - self.column.start) * align.max(1. - align) + pad;
+        let inside = 10. - pad + reach * (1. - item.scale);
+        let room = self.layout.as_ref()?.room.width.as_f32();
+        let time = div()
+            .absolute()
+            .top(px(item.y.value + (em * 0.3).max(6.)))
+            .h(px(em * 1.28))
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .text_size(theme.text_caption)
+            .font_weight(FontWeight::MEDIUM)
+            .font_features(format::tabular())
+            .text_color(theme.ink(0.6))
+            .child(
+                Icon::new(IconName::PlayFilled)
+                    .size(px(9.))
+                    .color(theme.ink(0.6)),
+            )
+            .child(format::clock(sheet.lines[*number].start));
+        Some(
+            if right {
+                time.left(px(self.column.start + inside))
+            } else {
+                time.right(px(room - self.column.end + inside))
+            }
+            .into_any_element(),
+        )
+    }
+
+    /// The way back to the line that is sung.
+    fn way_back(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
+        let wanted = is_timed && self.scrolled.is_some() && !self.items.is_empty();
+        let ease = |on: bool| if on { 1. } else { 0. };
+        let shown = gpui_base::transition("way-back", ease(wanted), motion::fade(), window, cx);
+        let risen = gpui_base::transition("way-back-up", ease(wanted), motion::enter(), window, cx);
+        if shown <= 0. {
+            return None;
+        }
+        let is_above = match (self.focus, self.scrolled) {
+            (Some(focus), Some(scrolled)) => self.items[focus].top < scrolled - 2.,
+            _ => false,
+        };
+        let icon = if is_above {
+            IconName::ChevronUp
+        } else {
+            IconName::ChevronDown
+        };
+        let theme = cx.theme();
+        let align = self.align();
+        let button = GlassButton::new("way-back", px(16.))
+            .h(px(32.))
+            .pl(px(10.))
+            .pr(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(theme.text_small)
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.follow_singing(cx);
+            }))
+            .child(Icon::new(icon).size(px(15.)).color(theme.text))
+            .child("回到当前歌词");
+        let width = self.column.end - self.column.start;
+        let row = div()
+            .absolute()
+            .left(px(self.column.start))
+            .w(px(width))
+            .bottom(px(self.metrics.zone - 10. * (1. - risen)))
+            .opacity(shown)
+            .flex()
+            // Growing room on the left takes it from one side to the other.
+            .child(share_of(align))
+            .child(div().flex_none().occlude().child(button))
+            .child(share_of(1. - align));
+        Some(row.into_any_element())
+    }
+
+    fn state(&self, cx: &App) -> Option<AnyElement> {
+        if self.leaving.is_some() || self.shown.is_some() {
+            return None;
+        }
+        let lyrics = self.lyrics.read(cx);
+        let room = self.layout.as_ref()?.room.height.as_f32();
+        let place = states::Place {
+            left: self.column.start,
+            width: self.column.end - self.column.start,
+            align: self.align(),
+            em: self.em,
+            anchor: self.anchor(),
+            top: self.metrics.top,
+            bottom: room - self.metrics.zone,
+        };
+        match lyrics.load().phase() {
+            Phase::Failed(error) => Some(states::failure(place, error, cx)),
+            Phase::Loading => Some(states::pending(place, cx)),
+            _ => match lyrics.words()? {
+                Words::Written(_) => None,
+                _ => Some(states::lacking(place, lyrics.lack()?, cx)),
+            },
+        }
+    }
+}
+
+impl Render for LyricsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut moving = self.step(cx);
+        if self
+            .arrived
+            .is_some_and(|since| since.elapsed() >= motion::paced(SWAP))
+        {
+            self.arrived = None;
+        }
+        moving |= self.layout.is_none();
+        if moving {
+            window.request_animation_frame();
+        }
+        let view = cx.entity();
+        let (laid, watched) = (view.clone(), view.downgrade());
+        let lines = canvas(
+            move |bounds: Bounds<Pixels>, window, cx| {
+                laid.update(cx, |this, cx| {
+                    this.origin = bounds.origin;
+                    let before = this.layout.clone();
+                    this.lay_out(bounds.size, window, cx);
+                    if this.layout != before && (this.snaps || this.focus.is_none()) {
+                        this.step(cx);
+                        // What depends on it was rendered already.
+                        window.on_next_frame(|window, _| window.refresh());
+                    }
+                });
+                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+            },
+            move |bounds, hitbox: Hitbox, window, cx| {
+                window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                    // Nothing else holds it while it is painted.
+                    view.update(cx, |this, cx| this.paint(bounds, &hitbox, window, cx));
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if !phase.bubble() {
+                        return;
+                    }
+                    let is_inside = hitbox.is_hovered(window);
+                    let _ = watched.update(cx, |this, cx| {
+                        let hover = is_inside.then(|| this.line_at(event.position)).flatten();
+                        if this.hovered && !is_inside {
+                            let waited = PATIENCE.saturating_sub(LEFT);
+                            let earliest = Instant::now().checked_sub(waited);
+                            this.touched = this.touched.max(earliest.unwrap_or(this.touched));
+                        }
+                        if this.hover != hover || this.hovered != is_inside {
+                            (this.hover, this.hovered) = (hover, is_inside);
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .id("lyrics")
+            .relative()
+            .size_full()
+            .on_scroll(cx.listener(|this, event, _, cx| this.scroll(event, cx)))
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                this.press(event.position(), cx);
+            }))
+            .child(lines)
+            .children(self.time(cx))
+            .children(self.state(cx))
+            .children(self.way_back(window, cx))
+    }
+}

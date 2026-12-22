@@ -9,9 +9,14 @@ mod avatar;
 mod bar_button;
 mod button;
 mod capsule_button;
+mod card;
+mod card_grid;
 mod carry;
+mod chart_card;
 mod checkbox;
 mod chip;
+mod coast;
+mod columns;
 mod component;
 mod cover;
 mod dialog;
@@ -20,6 +25,7 @@ mod fading;
 mod field;
 mod find_field;
 mod floating;
+mod flow;
 pub mod focus;
 pub mod format;
 mod glass;
@@ -27,6 +33,8 @@ mod icon;
 mod initials;
 mod levels;
 mod links;
+mod lyric_text;
+mod measure;
 mod menu;
 mod message;
 pub mod metrics;
@@ -37,13 +45,16 @@ mod nav_item;
 mod overlay;
 mod page_header;
 mod palette;
+mod play_button;
 mod player_bar;
 mod popover;
 mod queue_row;
 mod rim;
 mod room;
 mod rows;
+mod scrim;
 mod scroll;
+mod section;
 mod seek_bar;
 mod segmented;
 mod select;
@@ -51,6 +62,7 @@ mod shelf;
 mod side_panel;
 mod skeleton;
 mod slides;
+mod song_row;
 mod spinner;
 mod swap;
 mod tabs;
@@ -59,6 +71,7 @@ mod theme;
 mod tip;
 mod toast;
 mod toggle;
+mod toned;
 mod track_row;
 mod unveil;
 mod window_controls;
@@ -66,12 +79,17 @@ mod window_controls;
 pub use ambient::{PageTint, Wash};
 pub use arc_light::ArcLight;
 pub use avatar::Avatar;
-pub use bar_button::{BarButton, LikeButton, Liking, QualityMark};
+pub use bar_button::{BarButton, Leap, LeapIcon, LikeButton, Liking, QualityMark};
 pub use button::{Button, ButtonVariant, IconButton};
 pub use capsule_button::CapsuleButton;
+pub use card::Card;
+pub use card_grid::CardGrid;
 pub use carry::{Carried, Carry};
+pub use chart_card::ChartCard;
 pub use checkbox::Checkbox;
 pub use chip::Chip;
+pub use coast::Coast;
+pub use columns::{CardShape, Columns, page_width};
 #[cfg(feature = "devtools")]
 pub use component::{ComponentFrame, ComponentTag, TaggedComponent};
 pub use component::{ComponentMeta, ComponentUse};
@@ -82,14 +100,18 @@ pub use fading::FadingEnd;
 pub use field::{SearchField, Slider, TextArea, TextField};
 pub use find_field::FindField;
 pub use floating::{
-    FloatLayer, FloatRegion, TipAnchor, close as close_menu, hide_tip, open_menu, point_tip,
+    FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, hide_tip, is_anything_open,
+    open_menu, point_tip,
 };
+pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
 pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
 pub use icon::{Assets, Icon, IconName};
 pub use initials::initial;
 pub use levels::Levels;
 pub use links::LinkText;
+pub use lyric_text::{LyricFill, LyricHalo, LyricPlace, LyricStyle, LyricText, TimedWord};
+pub use measure::text_width;
 pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};
@@ -97,22 +119,27 @@ pub use nav_item::NavItem;
 pub use overlay::Overlay;
 pub use page_header::PageHeader;
 pub use palette::{Palette, Rgb, Tone};
+pub use play_button::PlayButton;
 pub use player_bar::{
-    BarState, Link, Links, ModeButton, NowPlaying, PlayerBar, Trouble, TroubleLine, VolumeButton,
+    BarState, Link, Links, ModeButton, NowPlaying, PlayDisc, PlayerBar, Trouble, TroubleLine,
+    VolumeButton,
 };
 pub use popover::{Popover, PopoverHandle};
 pub use queue_row::{QueueEntry, QueueRow};
 pub use room::PageRoom;
+pub use scrim::Scrim;
 pub use scroll::{ListGuide, PageFrame, PageScroll, Place};
-pub use seek_bar::{Progress, SeekBar};
+pub use section::Section;
+pub use seek_bar::{Progress, SeekBar, SeekEdge, SeekLine};
 pub use segmented::Segmented;
 pub use select::{Select, SelectOption};
 pub use shelf::Shelf;
 pub use side_panel::{Mist, PanelEdge, PanelTabs};
 pub use skeleton::Skeleton;
 pub use slides::Slides;
+pub use song_row::{Move, Moved, SongRow};
 pub use spinner::Spinner;
-pub use swap::CoverSwap;
+pub use swap::{CoverSwap, Swapped, swap, swapped};
 pub use tabs::Tabs;
 pub use takeover::Takeover;
 pub use theme::{
@@ -122,6 +149,7 @@ pub use theme::{
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
+pub use toned::Toned;
 pub use track_row::{Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
@@ -141,7 +169,9 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
 /// the background, so the first frame does not wait for them.
 pub fn prepare_window(window: &gpui::Window, cx: &gpui::App) {
     ambient::prepare(window, cx);
+    flow::prepare(window, cx);
     rim::prepare(window, cx);
+    scrim::prepare(window, cx);
     seek_bar::prepare(window, cx);
     side_panel::prepare(window, cx);
 }

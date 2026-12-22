@@ -37,7 +37,9 @@ use lapis_files::{
     DOWNLOADS_SCHEMA, Downloads, DownloadsConfig, LIBRARY_SCHEMA, Library, LibraryOptions,
     UPLOADS_SCHEMA, Uploads, UploadsConfig,
 };
-use lapis_model::{Account, Answer, Backend, Error, ErrorKind, FileId, Result, Song, UserId};
+use lapis_model::{
+    Account, Answer, Backend, Error, ErrorKind, FileId, LyricSheet, Result, Song, UserId,
+};
 use lapis_player::{
     CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
 };
@@ -48,6 +50,7 @@ use crate::fixtures::{self, FakeBackend};
 
 pub use around::{Cached, Connection, is_proxy};
 pub use pictures::Pictures;
+pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
 
 use local::Files;
@@ -352,6 +355,7 @@ impl Engine {
             *lock(&engine.account) = Some(account);
         }
         engine.hold_transfers();
+        engine.recall_episodes().await;
         Ok((engine, told))
     }
 
@@ -416,6 +420,11 @@ impl Engine {
     /// The cover of a song in the music library of this machine.
     pub fn local_cover(&self, song: FileId) -> Answer<Option<Vec<u8>>> {
         self.local.cover(song)
+    }
+
+    /// The lyrics that lie beside a song on this machine.
+    pub fn local_lyrics(&self, song: FileId) -> Answer<Option<LyricSheet>> {
+        self.local.lyrics(song)
     }
 
     /// The records of who is signed in now. Not to be kept: it stays with that

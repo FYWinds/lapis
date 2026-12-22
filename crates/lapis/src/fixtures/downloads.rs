@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use lapis_model::{Answer, Download, Label, Lyrics, Media, SongId};
 
-use super::{backend::after, catalogue};
+use super::{backend::after, verses::Verses};
 
 pub fn download(media: Answer<Media>) -> Answer<Download> {
     Box::pin(async move {
@@ -18,7 +18,7 @@ pub fn download(media: Answer<Media>) -> Answer<Download> {
 
 pub fn lyric_text(song: SongId) -> Answer<Option<Arc<str>>> {
     after(100, move || {
-        let Lyrics::Written(sheet) = catalogue::lyrics(song) else {
+        let Some(Ok(Lyrics::Written(sheet))) = Verses::Usual.lyrics(song) else {
             return Ok(None);
         };
         let lines = sheet.lines.iter().map(|line| {

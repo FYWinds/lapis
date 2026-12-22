@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, RenderOnce, SharedString, Window, div,
+    AnyElement, App, Bounds, ElementId, IntoElement, RenderOnce, SharedString, Window, canvas, div,
     prelude::*,
 };
 
@@ -33,13 +33,20 @@ impl RenderOnce for Tipped {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let (id, text, at) = (self.id.clone(), self.text, bounds.clone());
+        let (same, now) = (id.clone(), text.clone());
+        let correct = canvas(
+            move |at, window, cx| floating::correct_tip(&same, at, &now, window, cx),
+            |_, (), _, _| {},
+        );
         let anchor = div()
             .id(self.id)
             .flex_none()
             .on_hover(move |hovered, window, cx| {
                 floating::hover_tip(&id, at.get(), &text, *hovered, window, cx);
             })
-            .child(self.child);
+            .relative()
+            .child(self.child)
+            .child(correct.absolute().inset_0());
         floating::measured(anchor, bounds)
     }
 }

@@ -90,6 +90,23 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
     toast(cx, Toast::new(said).icon(icon));
 }
 
+/// The same with everything that is in something of this name.
+#[allow(dead_code, reason = "the pages that need it are not built yet")]
+pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
+    let blocked = |it: &Candidate| matches!(it.play, Some(Playability::Blocked(_)));
+    if list.iter().all(blocked) {
+        return toast(cx, Toast::new("这里没有能播放的歌"));
+    }
+    services(cx).engine.player().play_next(list, source);
+    let said = if waits_in_line(cx) {
+        format!("已把「{title}」加到队列")
+    } else {
+        format!("接下来播放「{title}」")
+    };
+    let icon = next_words(cx).0;
+    toast(cx, Toast::new(said).icon(icon));
+}
+
 /// Downloads songs in the quality the user has chosen, and says how that went.
 pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
     let Some(first) = songs.first() else {
@@ -129,10 +146,16 @@ fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>
         .action("查看", |_, cx| navigator::go(Route::Local, cx))
 }
 
-/// Puts the address of something on the web into the clipboard.
-pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
+/// Puts the address of something on the web into the clipboard, for who says so
+/// by other means than [`copy_link`].
+pub fn put_link(kind: &str, id: u64, cx: &App) {
     let address = format!("https://music.163.com/{kind}?id={id}");
     cx.write_to_clipboard(ClipboardItem::new_string(address));
+}
+
+/// Puts the address of something on the web into the clipboard.
+pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
+    put_link(kind, id, cx);
     let copied = Toast::new(format!("已复制「{title}」的链接"));
     toast(cx, copied.icon(IconName::Link));
 }

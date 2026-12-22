@@ -18,8 +18,6 @@ pub enum Route {
     Charts,
     /// What was typed into the search field is in there.
     Search,
-    /// What plays, over the whole window.
-    NowPlaying,
     Playlist(PlaylistId),
     Album(AlbumId),
     Artist(ArtistId),
@@ -45,7 +43,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 13] = [
+    const PLACES: [(Self, &str); 12] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -57,7 +55,6 @@ impl Route {
         (Self::Roam, "roam"),
         (Self::Charts, "charts"),
         (Self::Search, "search"),
-        (Self::NowPlaying, "now-playing"),
         (Self::Gallery, "gallery"),
     ];
 

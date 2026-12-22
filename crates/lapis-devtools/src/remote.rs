@@ -1,4 +1,4 @@
-//! Works the main window from a script, for looking at states a person gets
+//! Works the windows from a script, for looking at states a person gets
 //! into with the pointer: hovering, dragging, the middle of an animation. The
 //! input goes into the window itself, so the pointer and the focus of whoever
 //! uses the computer stay where they are.
@@ -9,6 +9,8 @@
 //! milliseconds.
 //!
 //! ```text
+//! cursor X Y               where windows find the pointer when they look for it
+//!                          on the desktop, in physical pixels; `off` ends it
 //! move X Y                 with `ctrl` or `shift` after it, like all input
 //! down X Y [right]
 //! up X Y [right]
@@ -30,6 +32,8 @@
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
+//! on NAME                  the window that is worked from here on: `main`, or one
+//!                          that was given a name
 //! ```
 
 use std::fmt::Write as _;
@@ -73,11 +77,12 @@ pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
             // Renamed into place by whoever writes it, so it is complete.
             let _ = std::fs::remove_file(&script);
             let mut said = String::new();
+            let mut at = window;
             for line in text.lines().map(str::trim) {
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
-                if let Err(error) = run(line, &dir, window, &mut said, cx).await {
+                if let Err(error) = run(line, &dir, window, &mut at, &mut said, cx).await {
                     let _ = writeln!(said, "{line}: {error}");
                 }
             }
@@ -172,13 +177,22 @@ async fn send(
 async fn run(
     line: &str,
     dir: &Path,
-    window: AnyWindowHandle,
+    main: AnyWindowHandle,
+    at: &mut AnyWindowHandle,
     said: &mut String,
     cx: &mut AsyncApp,
 ) -> Outcome {
     let mut words = line.split_whitespace();
     let command = words.next().unwrap_or_default();
+    let window = *at;
     match command {
+        "cursor" => {
+            let at = match words.clone().next() {
+                Some("off") => None,
+                _ => Some((number(&mut words)? as i32, number(&mut words)? as i32)),
+            };
+            cx.update(|_| crate::CURSOR.set(at));
+        }
         "move" => {
             let at = place(&mut words)?;
             send(window, cx, [Manner::of(words).moved(at, false)]).await?;
@@ -342,6 +356,18 @@ async fn run(
             })
             .ok_or("no such choice")?;
         }
+        "on" => {
+            let name = words.next().ok_or("no name")?;
+            let named = cx.update(|cx| {
+                let windows = &cx.global::<DevTools>().windows;
+                let mut named = windows.iter().filter(|(own, _)| *own == name);
+                named.next_back().map(|(_, window)| *window)
+            });
+            *at = match name {
+                "main" => main,
+                _ => named.ok_or("no such window")?,
+            };
+        }
         "quit" => cx.update(|cx| cx.quit()),
         "exercise" => cx.update(crate::frame_log::exercise),
         "theme" => {
@@ -350,7 +376,7 @@ async fn run(
             cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
         }
         "say" => {
-            let report = window.update(cx, |_, window, cx| {
+            let report = main.update(cx, |_, window, cx| {
                 let report = cx.global_mut::<DevTools>().report.take()?;
                 let text = report(window, cx);
                 cx.global_mut::<DevTools>().report = Some(report);

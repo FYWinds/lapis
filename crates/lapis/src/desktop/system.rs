@@ -18,9 +18,9 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-                GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-                SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_HOTKEY, WM_NCCREATE,
-                WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
+                GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SPI_SETWORKAREA,
+                SetForegroundWindow, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
+                WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
             },
         },
     },
@@ -42,6 +42,8 @@ pub enum SystemEvent {
     Look,
     /// One of the shortcuts that work everywhere.
     Hotkey(Action),
+    /// A screen, or the part of it that the taskbar leaves, is another one now.
+    Screens,
 }
 
 pub struct SystemWindow {
@@ -212,6 +214,8 @@ impl State {
     fn handle(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         let low = |value: usize| (value & 0xffff) as u16;
         let event = match message {
+            WM_DISPLAYCHANGE => SystemEvent::Screens,
+            WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => SystemEvent::Screens,
             WM_SETTINGCHANGE => SystemEvent::Look,
             WM_HOTKEY => match Action::ALL.get(wparam.0) {
                 Some(action) => SystemEvent::Hotkey(*action),

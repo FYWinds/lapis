@@ -1,20 +1,28 @@
 //! What plays, for the interface.
 
-use std::{sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration, time::Instant};
 
-use gpui::{Context, EventEmitter, Task};
+use gpui::{App, Context, EventEmitter, Task};
 use lapis_files::Item;
 use lapis_model::{
     Episode, ErrorKind, Origin, PlayMode, PlayState, Playlist, PlaylistKind, PlaylistSummary,
     Quality, Scene, Song, SongId, Track,
 };
 use lapis_player::{
-    Position, Setback, SetbackKind, Snapshot,
+    Position, Setback, SetbackKind, Snapshot, Timer,
     queue::{Candidate, Refused, Source},
 };
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_store::EpisodeProgress;
+use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast};
 
-use crate::{engine::Engine, network, services::services, words};
+use crate::{
+    engine::{Engine, EpisodeSpot},
+    introduction::Chapters,
+    navigator, network,
+    route::Route,
+    services::services,
+    words,
+};
 
 /// In the order the button goes through them.
 pub const MODES: [PlayMode; 5] = [
@@ -56,6 +64,18 @@ pub struct Playback {
     song: Option<Arc<Song>>,
     /// The same for a podcast. One of the two is there at most.
     episode: Option<Arc<Episode>>,
+    /// The parts of that.
+    chapters: Option<Chapters>,
+    /// Another track is there that has not begun to play yet.
+    is_new: bool,
+    /// Where the current episode was last seen, and from where it went on.
+    spot: Option<EpisodeSpot>,
+    resumed: Option<Duration>,
+    /// The message about that.
+    said: Option<ShownToast>,
+    /// The user has said where this one is to begin.
+    placed: Option<Track>,
+    lost: bool,
     /// The mode the user chose, until the player has it.
     chosen: Option<PlayMode>,
     looking: Task<()>,
@@ -95,6 +115,16 @@ fn setback(setback: &Setback) -> Toast {
         .tone(ToastTone::Error)
 }
 
+/// Whether the timer has stopped it, and not the user the timer.
+fn is_time_up(before: &Snapshot, now: &Snapshot) -> bool {
+    match before.timer {
+        Some(_) if now.timer.is_some() => false,
+        Some(Timer::At(at)) => at <= Instant::now(),
+        Some(Timer::TrackEnd) => is_moving(&before.state) && now.state == PlayState::Paused,
+        None => false,
+    }
+}
+
 /// Why songs cannot be recommended from the ones the user likes.
 pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
     let services = services(cx);
@@ -116,6 +146,13 @@ impl Playback {
             snapshot: engine.player().snapshot(),
             song: None,
             episode: None,
+            chapters: None,
+            is_new: false,
+            spot: None,
+            resumed: None,
+            said: None,
+            placed: None,
+            lost: false,
             chosen: None,
             looking: Task::ready(()),
             ticking: Task::ready(()),
@@ -164,19 +201,92 @@ impl Playback {
             }
             _ => {}
         }
+        if is_time_up(&before, now) {
+            let stopped = Toast::new("时间到了，已停止播放");
+            toast(cx, stopped.icon(IconName::Timer));
+        }
         let track = |snapshot: &Snapshot| snapshot.queue.current().map(|entry| entry.track);
         let is_other = track(now) != track(&before);
-        let turned = is_other || is_moving(&now.state) != is_moving(&before.state);
+        let (moves, moved) = (is_moving(&now.state), is_moving(&before.state));
+        let turned = is_other || moves != moved;
         if (now.state == PlayState::Playing) != (before.state == PlayState::Playing) {
             self.tick(cx);
         }
         if is_other {
+            if let Some(said) = self.said.take() {
+                said.withdraw(cx);
+            }
+            if let Some(spot) = self.spot.take() {
+                let engine = &services(cx).engine;
+                engine.leave_episode(&spot, self.resumed);
+            }
+            self.is_new = true;
             self.look_up(cx);
+        } else if moved && !moves {
+            self.see_spot(cx);
+            if let Some(spot) = &self.spot {
+                services(cx).engine.keep_episode(spot);
+            }
+        }
+        if moves
+            && turned
+            && let Some(track @ Track::Episode(_)) = self.track()
+        {
+            // Should it be repeated, that is from its beginning.
+            services(cx).engine.player().set_start(track, None);
+        }
+        if moves && std::mem::take(&mut self.is_new) {
+            self.begin(cx);
         }
         if turned {
             cx.emit(Turned);
         }
         cx.notify();
+    }
+
+    /// Another track begins to play. An episode says so if that is not at its
+    /// beginning.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        let placed = self.placed.take();
+        self.resumed = None;
+        let Some(track @ Track::Episode(id)) = self.track() else {
+            return;
+        };
+        let at = services(cx).engine.player().position().at;
+        if at < EpisodeProgress::BEGUN {
+            return;
+        }
+        self.resumed = Some(at);
+        // Its page shows where it is.
+        if placed == Some(track) || navigator::is_at(Route::Episode(id), cx) {
+            return;
+        }
+        let resumed = Toast::new(format!("从 {} 接着听", format::clock(at)));
+        let again = move |_: &mut gpui::Window, cx: &mut App| {
+            let services = services(cx);
+            if services.playback.read(cx).track() == Some(track) {
+                services.engine.player().seek(Duration::ZERO);
+            }
+        };
+        self.said = Some(show_toast(
+            cx,
+            resumed.icon(IconName::History).action("从头播放", again),
+        ));
+    }
+
+    /// The next track to begin is one the user has chosen a place in.
+    pub fn place(&mut self, track: Track) {
+        self.placed = Some(track);
+    }
+
+    /// Remembers where the current episode is, for when it is no longer that.
+    fn see_spot(&mut self, cx: &App) {
+        let spot = services(cx).engine.episode_spot();
+        // The player may be further than what was heard of it.
+        let is_ours = |spot: &EpisodeSpot| self.track() == Some(Track::Episode(spot.episode));
+        if let Some(spot) = spot.filter(is_ours) {
+            self.spot = Some(spot);
+        }
     }
 
     /// Notifies whenever another second of the track begins.
@@ -190,7 +300,8 @@ impl Playback {
                     let rest =
                         Duration::from_secs(1) - Duration::from_nanos(at.subsec_nanos().into());
                     cx.background_executor().timer(rest).await;
-                    let told = this.update(cx, |_, cx| {
+                    let told = this.update(cx, |this, cx| {
+                        this.see_spot(cx);
                         if second.is_multiple_of(KEEP_EVERY) {
                             services(cx).engine.keep_position();
                         }
@@ -209,11 +320,12 @@ impl Playback {
     /// Finds out what the current song is called.
     pub fn look_up(&mut self, cx: &mut Context<Self>) {
         self.looking = Task::ready(());
+        self.lost = false;
         let track = self.snapshot.queue.current().map(|entry| entry.track);
         let everything = services(cx);
         let engine = &everything.engine;
         if !matches!(track, Some(Track::Episode(_))) {
-            self.episode = None;
+            self.set_episode(None);
         }
         let (track, id) = match track {
             Some(track @ Track::Song(id)) => (track, id),
@@ -229,7 +341,7 @@ impl Playback {
                     Item::Song(_) | Item::Cloud(_) => None,
                 });
                 if own.is_some() {
-                    self.episode = own;
+                    self.set_episode(own);
                     return;
                 }
                 let episode = everything.backend().episode(id);
@@ -237,7 +349,8 @@ impl Playback {
                     let episode = episode.await;
                     let _ = this.update(cx, |this, cx| {
                         network::heard(&episode, cx);
-                        this.episode = episode.ok().map(Arc::new);
+                        this.lost = episode.is_err();
+                        this.set_episode(episode.ok().map(Arc::new));
                         cx.emit(Turned);
                         cx.notify();
                     });
@@ -286,6 +399,23 @@ impl Playback {
                 drop(profile.cache_songs(vec![(*song).clone()]));
             });
         });
+    }
+
+    fn set_episode(&mut self, episode: Option<Arc<Episode>>) {
+        self.chapters = episode.as_deref().map(Chapters::of);
+        self.episode = episode;
+    }
+
+    /// The parts of the current episode.
+    pub fn chapters(&self) -> Option<&Chapters> {
+        // While the next one is on its way the old one is still there.
+        let is_it = self.episode.as_ref().map(|it| Track::Episode(it.id)) == self.track();
+        self.chapters.as_ref().filter(|_| is_it)
+    }
+
+    /// The current episode could not be loaded.
+    pub fn has_lost_episode(&self) -> bool {
+        self.lost
     }
 
     /// The current song, also of one from this machine.

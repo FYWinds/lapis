@@ -1,4 +1,5 @@
-//! The progress of what plays as a plain bar, for where there is room for one.
+//! The progress of what plays as a plain bar, for where there is room for one,
+//! and along the lower edge of something small.
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -8,9 +9,10 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Corners, CursorStyle, CustomShader, DispatchPhase, Element, ElementId, EntityId,
-    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, Rgba,
-    ShaderUniforms, Style, Window, point, px, relative, size,
+    ShaderUniforms, SharedString, Style, Window, canvas, div, fill, point, prelude::*, px,
+    relative, size,
 };
 use gpui_base::transition;
 
@@ -69,6 +71,10 @@ pub fn prepare(window: &Window, cx: &App) {
     window.prepare_shader(&SHADER, cx);
 }
 
+/// How thick a [`SeekEdge`] is, and how far above it still takes a press.
+const EDGE: f32 = 3.;
+const REACH: f32 = 9.;
+
 type SeekHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 /// Where a track is.
@@ -101,6 +107,16 @@ impl Progress {
 /// Where it is dragged to, from 0 to 1, by whatever shows the same progress.
 pub(crate) type Dragged = Rc<Cell<Option<f32>>>;
 
+/// What a moment of the track is called, for the tip that says its time.
+pub(crate) type Naming = Rc<dyn Fn(Duration) -> Option<SharedString>>;
+
+pub(crate) fn time_tip(at: Duration, naming: Option<&Naming>) -> SharedString {
+    match naming.and_then(|naming| naming(at)) {
+        Some(name) => format!("{}  {name}", format::clock(at)).into(),
+        None => format::clock(at).into(),
+    }
+}
+
 /// A bar that moves on by itself while the track plays, and seeks once it is
 /// let go.
 #[derive(IntoElement)]
@@ -108,6 +124,8 @@ pub struct SeekBar {
     id: ElementId,
     progress: Progress,
     dragged: Option<Dragged>,
+    ink: Option<Hsla>,
+    naming: Option<Naming>,
     on_seek: SeekHandler,
 }
 
@@ -121,12 +139,27 @@ impl SeekBar {
             id: id.into(),
             progress,
             dragged: None,
+            ink: None,
+            naming: None,
             on_seek: Rc::new(on_seek),
         }
     }
 
+    /// What is behind has colours of its own: the bar is drawn in the ink of the
+    /// text on it.
+    pub fn ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
+        self
+    }
+
     pub(crate) fn dragged(mut self, dragged: Dragged) -> Self {
         self.dragged = Some(dragged);
+        self
+    }
+
+    /// What a moment is called, for the tip that says its time.
+    pub fn naming(mut self, naming: impl Fn(Duration) -> Option<SharedString> + 'static) -> Self {
+        self.naming = Some(Rc::new(naming));
         self
     }
 }
@@ -150,10 +183,12 @@ impl RenderOnce for SeekBar {
         );
         SeekElement {
             id: self.id,
+            ink: self.ink,
             progress: self.progress,
             hot,
             near,
             dragged,
+            naming: self.naming,
             view: window.current_view(),
             on_seek: self.on_seek,
         }
@@ -162,10 +197,12 @@ impl RenderOnce for SeekBar {
 
 struct SeekElement {
     id: ElementId,
+    ink: Option<Hsla>,
     progress: Progress,
     hot: f32,
     near: Rc<Cell<bool>>,
     dragged: Dragged,
+    naming: Option<Naming>,
     view: EntityId,
     on_seek: SeekHandler,
 }
@@ -231,9 +268,13 @@ impl Element for SeekElement {
         let mut params = [[0.; 4]; gpui::SHADER_PARAMS];
         params[0] = [width, fraction * width, rate * width, window.scale_factor()];
         params[1][0] = self.hot;
-        params[2] = color(theme.track);
-        params[3] = color(theme.accent);
-        params[4] = color(theme.thumb);
+        let (track, filled, thumb) = match self.ink {
+            Some(ink) => (ink.opacity(0.18), ink, ink),
+            None => (theme.track, theme.accent, theme.thumb),
+        };
+        params[2] = color(track);
+        params[3] = color(filled);
+        params[4] = color(thumb);
         let uniforms = ShaderUniforms {
             params,
             time: 0.,
@@ -250,13 +291,14 @@ impl Element for SeekElement {
             ((position.x - bounds.left()).as_f32() / width.max(1.)).clamp(0., 1.)
         };
         let (id, length) = (self.id.clone(), self.progress.length);
+        let naming = self.naming.clone();
         let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
             let at = point(
                 bounds.left() + bounds.size.width * fraction,
                 bounds.top() + px(2.),
             );
-            let text = format::clock(length.mul_f32(fraction));
-            floating::point_tip(&id, at, text.into(), window, cx);
+            let text = time_tip(length.mul_f32(fraction), naming.as_ref());
+            floating::point_tip(&id, at, text, window, cx);
         });
         let (near, dragged, view) = (self.near.clone(), self.dragged.clone(), self.view);
         {
@@ -309,5 +351,173 @@ impl Element for SeekElement {
                 cx.notify(view);
             }
         });
+    }
+}
+
+/// A [`SeekBar`] between how far the track is and how long it is. Fills the
+/// width there is.
+#[derive(IntoElement)]
+pub struct SeekLine {
+    bar: SeekBar,
+    ink: Option<Hsla>,
+    widest: Option<Pixels>,
+}
+
+impl SeekLine {
+    pub fn new(bar: SeekBar) -> Self {
+        Self {
+            bar,
+            ink: None,
+            widest: None,
+        }
+    }
+
+    /// Of the times, instead of that of text on glass.
+    pub fn ink(mut self, color: Hsla) -> Self {
+        self.ink = Some(color);
+        self
+    }
+
+    /// The bar does not get any longer than this.
+    pub fn widest(mut self, width: Pixels) -> Self {
+        self.widest = Some(width);
+        self
+    }
+}
+
+impl RenderOnce for SeekLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let own = window
+            .use_keyed_state((self.bar.id.clone(), "line"), cx, |_, _| Dragged::default())
+            .read(cx)
+            .clone();
+        let dragged = self.bar.dragged.clone().unwrap_or(own);
+        let progress = self.bar.progress;
+        let at = dragged
+            .get()
+            .map_or(progress.at, |fraction| progress.length.mul_f32(fraction));
+        let theme = cx.theme();
+        let ink = self.ink.unwrap_or(theme.text_on_glass);
+        let time = |time: Duration| {
+            div()
+                .flex_none()
+                .min_w(px(28.))
+                .text_size(theme.text_caption)
+                .text_color(ink)
+                .font_features(format::tabular())
+                .child(format::clock(time))
+        };
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(time(at))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when_some(self.widest, |bar, widest| bar.max_w(widest))
+                    .child(self.bar.dragged(dragged)),
+            )
+            .child(time(progress.length).flex().justify_end())
+    }
+}
+
+/// The progress along the lower edge of something with round corners, which it
+/// follows. Put it last into that, which has to be `relative`. It says no time:
+/// there is no room for that.
+#[derive(IntoElement)]
+pub struct SeekEdge {
+    bar: SeekBar,
+    radius: Pixels,
+}
+
+impl SeekEdge {
+    pub fn new(bar: SeekBar, radius: Pixels) -> Self {
+        Self { bar, radius }
+    }
+}
+
+impl RenderOnce for SeekEdge {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let SeekBar {
+            id,
+            progress,
+            ink,
+            dragged,
+            on_seek,
+            ..
+        } = self.bar;
+        let own = window
+            .use_keyed_state(id, cx, |_, _| Dragged::default())
+            .read(cx)
+            .clone();
+        let dragged = dragged.unwrap_or(own);
+        let view = window.current_view();
+        let theme = cx.theme();
+        let (groove, done) = (theme.track, ink.unwrap_or(theme.accent));
+        let radius = self.radius;
+        canvas(
+            |bounds, window, _| {
+                let mut area = bounds;
+                area.origin.y = bounds.bottom() - px(REACH);
+                area.size.height = px(REACH);
+                window.insert_hitbox(area, HitboxBehavior::BlockMouseExceptScroll)
+            },
+            move |bounds, area: Hitbox, window, _| {
+                let width = bounds.size.width.as_f32();
+                let fraction = dragged.get().unwrap_or(progress.fraction());
+                // Only the lowest part of the whole shape is seen.
+                let part = |width: Pixels| {
+                    let height = px(EDGE);
+                    let mut part = bounds;
+                    part.origin.y = bounds.bottom() - height;
+                    part.size = size(width, height);
+                    gpui::ContentMask { bounds: part }
+                };
+                let shape = |color: Hsla| fill(bounds, color).corner_radii(radius);
+                for (width, color) in [
+                    (bounds.size.width, groove),
+                    (bounds.size.width * fraction, done),
+                ] {
+                    window.with_content_mask(Some(part(width)), |window| {
+                        window.paint_quad(shape(color));
+                    });
+                }
+                window.set_cursor_style(CursorStyle::PointingHand, &area);
+                let place = move |position: Point<Pixels>| {
+                    ((position.x - bounds.left()).as_f32() / width.max(1.)).clamp(0., 1.)
+                };
+                let (held, moved) = (dragged.clone(), dragged.clone());
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Left
+                        && area.is_hovered(window)
+                    {
+                        held.set(Some(place(event.position)));
+                        cx.stop_propagation();
+                        cx.notify(view);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && moved.get().is_some() {
+                        moved.set(Some(place(event.position)));
+                        cx.notify(view);
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture
+                        && event.button == MouseButton::Left
+                        && let Some(fraction) = dragged.take()
+                    {
+                        on_seek(fraction, window, cx);
+                        cx.notify(view);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 }

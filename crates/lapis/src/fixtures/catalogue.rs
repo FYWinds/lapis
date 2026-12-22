@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use lapis_model::{
     Access, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSummary, Artwork, Block,
-    DislikeAbout, DislikeReason, Episode, EpisodeId, LastRank, LyricLine, LyricSheet, Lyrics, Pick,
-    Picks, Playability, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef,
-    Quality, Reactions, Song, SongId, Tag, Thread, Track, TrackEntry, UserId, UserRef,
+    DislikeAbout, DislikeReason, Episode, EpisodeId, LastRank, Pick, Picks, Playability, Playlist,
+    PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef, Quality, Reactions, Song,
+    SongId, Tag, Thread, Track, TrackEntry, UserId, UserRef,
 };
 
 const HEADS: [&str; 24] = [
@@ -466,7 +466,7 @@ pub fn episode(id: EpisodeId) -> Episode {
     ];
     let dice = mix(id.0);
     let podcast = id.0 / 40;
-    Episode {
+    super::episodes::describe(Episode {
         id,
         title: TITLES[id.0 as usize % TITLES.len()].into(),
         artwork: picture(2_000 + podcast),
@@ -482,36 +482,7 @@ pub fn episode(id: EpisodeId) -> Episode {
         duration: Duration::from_secs(1_500 + dice % 2_400),
         description: None,
         songs: Vec::new(),
-    }
-}
-
-/// Most songs have words. Of the others some have none to have.
-pub fn lyrics(song: SongId) -> Lyrics {
-    match mix(song.0) % 11 {
-        0 => Lyrics::Missing,
-        1 => Lyrics::Instrumental,
-        _ => {
-            let line = |second: u64, text: &str| LyricLine {
-                start: Duration::from_secs(second),
-                end: None,
-                text: text.into(),
-                words: Arc::new([]),
-                translation: None,
-                romanization: None,
-            };
-            Lyrics::Written(LyricSheet {
-                credits: Arc::new([]),
-                timed: true,
-                lines: [
-                    line(12, "路灯一盏一盏往后退"),
-                    line(19, "收音机里换了一首慢的"),
-                    line(27, "谁把窗开了一条缝"),
-                    line(34, "夜就这样进来了"),
-                ]
-                .into(),
-            })
-        }
-    }
+    })
 }
 
 pub fn reactions(track: Track) -> Reactions {

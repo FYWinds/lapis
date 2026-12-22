@@ -3,11 +3,14 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
-use lapis_model::{
-    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, PlayMode, PlayState, Quality,
-    Song, SongId, Track,
+use gpui::{
+    AnyElement, App, Div, FontWeight, Hsla, IntoElement, SharedString, Window, div, prelude::*, px,
 };
+use lapis_model::{
+    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
+    Quality, Song, SongId, Track,
+};
+use lapis_player::queue::Queue;
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
     Palette, Progress, QualityMark, Trouble, format,
@@ -16,7 +19,7 @@ use lapis_ui::{
 use crate::playback::{MODES, QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::services::services;
-use crate::{account, artwork, navigator, words};
+use crate::{account, artwork, navigator, player, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -56,6 +59,15 @@ pub fn artists_text(song: &Song) -> SharedString {
             .collect::<Vec<_>>()
             .join(" / ")
             .into(),
+    }
+}
+
+/// Which one of its podcast an episode is, and from when.
+pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
+    let day = calendar.date(episode.published_at);
+    match episode.number {
+        Some(number) => format!("第 {number} 期 · {day}").into(),
+        None => day.into(),
     }
 }
 
@@ -207,6 +219,26 @@ impl Now {
             None => mark,
         }
     }
+}
+
+/// What the current track was started from: what kind of thing that is, what it
+/// is called, and its page. Not for what the user put into the queue.
+pub fn source(queue: &Queue) -> Option<(&'static str, SharedString, Option<Route>)> {
+    if queue.is_from_line() {
+        return None;
+    }
+    if queue.is_roaming() {
+        return Some(("", "私人漫游".into(), Some(Route::Roam)));
+    }
+    let source = queue.current()?.source?;
+    let (kind, route) = match source.origin {
+        Origin::Playlist(id) => ("歌单", Some(Route::Playlist(id))),
+        Origin::Album(id) => ("专辑", Some(Route::Album(id))),
+        Origin::Artist(id) => ("歌手", Some(Route::Artist(id))),
+        Origin::Podcast(id) => ("播客", Some(Route::Podcast(id))),
+        _ => ("", None),
+    };
+    Some((kind, source.name.clone().into(), route))
 }
 
 /// Likes a song or takes that back, and says which it was.
@@ -410,4 +442,35 @@ pub fn comments(count: Option<u64>) -> SharedString {
         None | Some(0) => SharedString::default(),
         Some(count) => format::count(count).into(),
     }
+}
+
+/// Where what plays was started from, with the way there.
+pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
+    let queue = &services(cx).playback.read(cx).snapshot().queue;
+    let line = div().flex().min_w_0();
+    if queue.is_from_line() {
+        return Some(line.child("你加到队列里的"));
+    }
+    let (kind, name, route) = source(queue)?;
+    let name = div()
+        .id(id)
+        .ml(px(6.))
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .child(name)
+        .when_some(route, |name, route| {
+            name.occlude()
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |_, _, cx| {
+                    player::leave(cx);
+                    navigator::show_playing(route, cx);
+                })
+        });
+    Some(
+        line.child(div().flex_none().child(format!("来自{kind}")))
+            .child(name),
+    )
 }

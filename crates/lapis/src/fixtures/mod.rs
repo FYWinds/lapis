@@ -8,6 +8,7 @@ mod catalogue;
 mod connection;
 mod devices;
 mod downloads;
+mod episodes;
 mod pictures;
 mod playlists;
 #[cfg(feature = "devtools")]
@@ -16,6 +17,7 @@ mod session;
 mod sound;
 mod talk;
 mod trials;
+mod verses;
 
 pub use backend::{FakeBackend, Scene};
 pub use catalogue::picks;
@@ -28,3 +30,5 @@ pub use pretend::{Releases, offer, offer_made_up, pretend};
 pub use session::{Phone, ways_to_end};
 #[cfg(feature = "devtools")]
 pub use trials::Way;
+#[cfg(feature = "devtools")]
+pub use verses::Verses;
