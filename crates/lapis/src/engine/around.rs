@@ -44,11 +44,14 @@ impl Engine {
         &self.ground.music
     }
 
-    /// How much is kept. The songs are brought within the limit of the settings
+    /// How much is kept. All of it is brought within the limits of the settings
     /// first, so that a new one shows at once.
     pub fn cached(&self) -> impl Future<Output = Cached> + Send + use<> {
-        let limit = settings::cache_limit(&self.preferences().get().cache);
+        let now = self.preferences().get();
+        let limit = settings::cache_limit(now.cache.limit_gb);
         let songs = self.player.set_cache_limit(limit);
+        let limit = settings::cache_limit(now.cache.pictures_gb);
+        self.pictures.set_limit(limit);
         let (pages, pictures) = (self.store.cache_size(), self.pictures.kept());
         async move {
             Cached {

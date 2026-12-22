@@ -409,7 +409,7 @@ impl AlbumPage {
             let id = first.id;
             let portrait = self.portrait.as_ref().and_then(|portrait| {
                 match artwork::cover(portrait, 0, px(20.), window, cx) {
-                    CoverArt::Picture(picture) => Some(picture.into()),
+                    CoverArt::Picture { image, .. } => Some(image.into()),
                     _ => None,
                 }
             });

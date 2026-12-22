@@ -109,6 +109,18 @@ struct Exchange {
     since: Option<Instant>,
 }
 
+impl Exchange {
+    fn turn_to(&mut self, art: CoverArt) {
+        if self.over.is(&art) {
+            // Maybe in a better size, which is nothing new to see.
+            self.over = art;
+        } else if !matches!(art, CoverArt::Loading) {
+            self.under = std::mem::replace(&mut self.over, art);
+            self.since = Some(Instant::now());
+        }
+    }
+}
+
 /// A cover that fades into the next one once that is there.
 #[derive(IntoElement)]
 pub struct CoverSwap {
@@ -136,14 +148,7 @@ impl RenderOnce for CoverSwap {
             over: self.art.clone(),
             since: None,
         });
-        state.update(cx, |state, _| {
-            let is_waiting = matches!(self.art, CoverArt::Loading);
-            if state.over.is(&self.art) || is_waiting {
-                return;
-            }
-            state.under = std::mem::replace(&mut state.over, self.art.clone());
-            state.since = Some(Instant::now());
-        });
+        state.update(cx, |state, _| state.turn_to(self.art));
         let (under, over, since) = {
             let state = state.read(cx);
             (state.under.clone(), state.over.clone(), state.since)
@@ -165,5 +170,36 @@ impl RenderOnce for CoverSwap {
                     .opacity(done)
                     .child(Cover::new(over, self.size).radius(self.radius)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui::RenderImage;
+
+    use super::*;
+
+    #[test]
+    fn a_sharper_picture_of_the_same_cover_does_not_fade_in() {
+        let image = || Arc::new(RenderImage::from_frames([]));
+        let art = |image: &Arc<RenderImage>, of| CoverArt::Picture {
+            image: image.clone(),
+            of,
+        };
+        let shows = |exchange: &Exchange, wanted: &Arc<RenderImage>| matches!(&exchange.over, CoverArt::Picture { image, .. } if Arc::ptr_eq(image, wanted));
+        let (small, large, next) = (image(), image(), image());
+        let mut exchange = Exchange {
+            under: art(&small, 1),
+            over: art(&small, 1),
+            since: None,
+        };
+        exchange.turn_to(art(&large, 1));
+        assert!(shows(&exchange, &large) && exchange.since.is_none());
+        exchange.turn_to(CoverArt::Loading);
+        assert!(shows(&exchange, &large) && exchange.since.is_none());
+        exchange.turn_to(art(&next, 2));
+        assert!(shows(&exchange, &next) && exchange.since.is_some());
     }
 }

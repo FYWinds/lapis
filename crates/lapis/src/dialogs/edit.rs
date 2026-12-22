@@ -288,7 +288,10 @@ impl EditPlaylist {
     fn cover(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let summary = &self.playlist.summary;
         let art = match &self.cover {
-            Some(cover) => CoverArt::Picture(cover.preview.clone()),
+            Some(cover) => CoverArt::Picture {
+                image: cover.preview.clone(),
+                of: 0,
+            },
             None => artwork::cover(&summary.artwork, summary.id.0, px(COVER), window, cx),
         };
         let theme = cx.theme();

@@ -58,9 +58,9 @@ pub fn signer(settings: &settings::Signing) -> SignerConfig {
     }
 }
 
-/// In bytes.
-pub fn cache_limit(settings: &settings::Cache) -> u64 {
-    match settings.limit_gb {
+/// In bytes. Zero gigabytes stand for no limit.
+pub fn cache_limit(gigabytes: u32) -> u64 {
+    match gigabytes {
         0 => u64::MAX,
         limit => u64::from(limit) * GIGABYTE,
     }
@@ -178,10 +178,12 @@ impl Engine {
         let mut work = Vec::new();
 
         self.follow_player(&player(&before), &player(&now));
-        if before.cache != now.cache {
+        let (limits, old) = (&now.cache, &before.cache);
+        if old.limit_gb != limits.limit_gb {
             // It happens whether or not anybody waits.
-            drop(self.player.set_cache_limit(cache_limit(&now.cache)));
+            drop(self.player.set_cache_limit(cache_limit(limits.limit_gb)));
         }
+        self.pictures.set_limit(cache_limit(limits.pictures_gb));
         if before.downloads != now.downloads {
             let settings = downloads(&now.downloads, &self.ground.music, applied.display_scale);
             if let Some(uploads) = &*lock(&self.uploads) {

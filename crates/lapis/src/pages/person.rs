@@ -679,7 +679,7 @@ impl Page for PersonPage {
         let user = this.read(cx).profile.read(cx).value()?.person.user.clone();
         let cover = artwork::cover(&user.avatar, user.id.0, px(HEADLINE_COVER), window, cx);
         let cover = match cover {
-            CoverArt::Picture(_) => cover,
+            CoverArt::Picture { .. } => cover,
             _ => CoverArt::Sign(IconName::User),
         };
         Some(Headline {
