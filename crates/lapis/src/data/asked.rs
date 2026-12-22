@@ -32,6 +32,7 @@ pub struct Asked<T> {
     /// What was kept before this is of no use any more, in milliseconds.
     fresh_since: i64,
     load: Load<T>,
+    is_old: bool,
     /// When there was an answer to a question somebody waited for.
     pub came: Option<Instant>,
     asking: Task<()>,
@@ -163,6 +164,32 @@ impl Asked<Arc<Playlist>> {
     }
 }
 
+impl Asked<Playlist> {
+    /// The same where no more than the first songs are shown. `ask` sees to it
+    /// that those come with it.
+    pub fn first_songs(
+        id: PlaylistId,
+        count: usize,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<Playlist> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let shelf = Shelf {
+            read: Box::new(move |profile| {
+                let kept = profile.cached_playlist(id);
+                Box::pin(async move {
+                    let mut kept = kept.await?;
+                    if let Some(kept) = &mut kept {
+                        kept.value.songs.truncate(count);
+                    }
+                    Ok(kept)
+                })
+            }),
+            write: Box::new(|profile, playlist| profile.cache_playlist(playlist)),
+        };
+        Self::build(Some(shelf), i64::MIN, ask, cx)
+    }
+}
+
 impl<T: Clone + Send + 'static> Asked<T> {
     /// For what is not kept.
     pub fn fleeting(
@@ -183,6 +210,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
             shelf,
             fresh_since,
             load: Load::default(),
+            is_old: false,
             came: None,
             asking: Task::ready(()),
         };
@@ -204,6 +232,11 @@ impl<T: Clone + Send + 'static> Asked<T> {
 
     pub fn value(&self) -> Option<&T> {
         self.load.value()
+    }
+
+    /// What is there is from last time, and may not be so any more.
+    pub fn is_old(&self) -> bool {
+        self.is_old
     }
 
     /// Changes what is shown and kept, when the user changed it at the service.
@@ -234,6 +267,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
                 }
                 let _ = this.update(cx, |this, cx| {
                     this.load = Load::kept(kept.value);
+                    this.is_old = true;
                     cx.emit(Answered);
                     cx.notify();
                 });
@@ -255,6 +289,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
     fn answered(&mut self, answer: Result<T>, profile: Profile, cx: &mut Context<Self>) {
         match &answer {
             Ok(value) => {
+                self.is_old = false;
                 self.keep(profile, value.clone());
                 if self.load.value().is_none() {
                     self.came = Some(Instant::now());

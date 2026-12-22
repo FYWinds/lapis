@@ -209,14 +209,12 @@ impl EpisodePage {
     fn look_around(&mut self, podcast: PodcastId, cx: &mut Context<Self>) {
         let (id, number) = (self.id, self.episode().and_then(|it| it.number));
         self.looking = Some(cx.spawn(async move |this, cx| {
-            let (kept, first, answer) = cx.update(|cx| {
+            let (profile, answer) = cx.update(|cx| {
                 let profile = services(cx).engine.profile();
-                (
-                    profile.cached(CacheKey::podcast(podcast)),
-                    profile.cached(CacheKey::podcast_episodes(podcast)),
-                    services(cx).ask(|it| it.podcast(podcast)),
-                )
+                (profile, services(cx).ask(|it| it.podcast(podcast)))
             });
+            let kept = profile.cached(CacheKey::podcast(podcast));
+            let first = profile.cached(CacheKey::podcast_episodes(podcast));
             if let Ok(Some(Cached { value, .. })) = kept.await {
                 let _ = this.update(cx, |this, cx| this.of(value, cx));
             }
@@ -226,6 +224,7 @@ impl EpisodePage {
             let mut total = 0;
             if let Ok(answer) = answer.await {
                 total = answer.summary.episode_count;
+                drop(profile.cache(CacheKey::podcast(podcast), answer.clone()));
                 let _ = this.update(cx, |this, cx| this.of(answer, cx));
             }
             // From the end it is nearer to.
@@ -238,7 +237,13 @@ impl EpisodePage {
                 let piece = cx
                     .update(|cx| services(cx).ask(|it| it.podcast_episodes(podcast, order, from)));
                 let Piece { items, next, .. } = match piece.await {
-                    Ok(piece) => piece,
+                    Ok(piece) => {
+                        if order == EpisodeOrder::Latest && all.is_empty() {
+                            let key = CacheKey::podcast_episodes(podcast);
+                            drop(profile.cache(key, piece.clone()));
+                        }
+                        piece
+                    }
                     Err(error) => {
                         log::warn!("nobody knows what is around an episode: {error}");
                         let _ = this.update(cx, |this, _| {

@@ -13,9 +13,11 @@ use gpui::{
 };
 use lapis_files::UploadFailureKind;
 use lapis_model::{
-    CloudFile, CloudFiles, CloudSpace, Cursor, ErrorKind, Load, Origin, Phase, Scene, SongId, Track,
+    CloudFile, CloudFiles, CloudSpace, Cursor, ErrorKind, Load, Origin, Page as Piece, Phase,
+    Scene, SongId, Track,
 };
 use lapis_player::queue::Source;
+use lapis_store::{CacheKey, Profile};
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, FindField, IconName,
@@ -30,10 +32,11 @@ use super::transfers::{Transfers, UploadCarrier, uploads};
 use super::{Meter, PlaceButton, choose_paths, name_of};
 use crate::app::network::Back;
 use crate::app::outside::Wanted;
+use crate::data::asked::or_kept;
 use crate::dialogs::{self, Question};
 use crate::pages::common::{self, come};
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
-use crate::pages::pieces::rest_failed;
+use crate::pages::pieces::{renewal_failed, rest_failed};
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::account;
@@ -46,6 +49,9 @@ use crate::things::song_actions::Pick;
 use crate::{login, words};
 
 static META: ComponentMeta = component_meta!("CloudPage");
+
+/// So many of the latest are kept for the next time: as many as come at once.
+const KEPT: usize = 200;
 
 /// Below this the drive counts as full, and as nearly full.
 const NOTHING: u64 = 5 * 1024 * 1024;
@@ -64,6 +70,8 @@ type Known = Rc<RefCell<HashMap<SongId, Arc<CloudFile>>>>;
 pub struct CloudPage {
     /// The latest first.
     files: Load<Vec<Arc<CloudFile>>>,
+    /// They are the first ones from last time, and there may be others by now.
+    is_old: bool,
     known: Known,
     space: Option<CloudSpace>,
     /// How many there are, before all of them were asked for.
@@ -278,6 +286,7 @@ impl CloudPage {
         cx.observe(&drop, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             files: Load::default(),
+            is_old: false,
             known,
             space: None,
             total: None,
@@ -317,13 +326,23 @@ impl CloudPage {
         self.piece.begin();
         let is_first = from.is_none();
         let answer = services(cx).ask(|it| it.cloud_files(from));
+        // Somebody else may be signed in when the answer is there.
+        let profile = services(cx).engine.profile();
+        let kept = (is_first && self.files.value().is_none())
+            .then(|| profile.cached(CacheKey::cloud_files()));
         self.asking = cx.spawn(async move |this, cx| {
+            let answer = or_kept(kept, answer, |kept| {
+                let _ = this.update(cx, |this, cx| this.show_kept(kept.value, cx));
+            });
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match answer {
                     Ok(answer) => {
                         this.piece = Load::ready(());
                         this.loaded(answer, is_first, cx);
+                        if is_first {
+                            this.keep(&profile);
+                        }
                     }
                     Err(error) => {
                         if is_first {
@@ -337,7 +356,36 @@ impl CloudPage {
         });
     }
 
+    fn show_kept(&mut self, kept: CloudFiles, cx: &mut Context<Self>) {
+        if kept.page.items.is_empty() {
+            // The page would say that the drive is empty.
+            return;
+        }
+        self.is_old = true;
+        self.space = Some(kept.space);
+        self.total = kept.page.total.map(|total| total as usize);
+        let files = kept.page.items.into_iter().map(Arc::new).collect();
+        self.show(files, Moves::Jump, cx);
+    }
+
+    /// Writes down the first of them as they are by now.
+    fn keep(&self, profile: &Profile) {
+        let (Some(files), Some(space)) = (self.files.value(), self.space) else {
+            return;
+        };
+        let items = files.iter().take(KEPT).map(|file| (**file).clone());
+        let page = Piece {
+            items: items.collect(),
+            total: self.total.map(|total| total as u32),
+            // It would lead nowhere the next time.
+            next: None,
+        };
+        // It is written whether or not anybody waits.
+        drop(profile.cache(CacheKey::cloud_files(), CloudFiles { page, space }));
+    }
+
     fn loaded(&mut self, answer: CloudFiles, is_first: bool, cx: &mut Context<Self>) {
+        self.is_old = false;
         let new = answer.page.items.into_iter().map(Arc::new);
         let mut files = match self.files.value_mut() {
             Some(files) if !is_first => std::mem::take(files),
@@ -369,7 +417,12 @@ impl CloudPage {
         self.all.update(cx, |list, cx| list.renew(all, moves, cx));
         self.unmatched
             .update(cx, |list, cx| list.renew(unmatched, moves, cx));
-        self.files = Load::ready(files);
+        match self.files.value_mut() {
+            // How asking for the others goes is still to be told.
+            Some(there) if self.is_old => *there = files,
+            _ if self.is_old => self.files = Load::kept(files),
+            _ => self.files = Load::ready(files),
+        }
         cx.notify();
     }
 
@@ -386,6 +439,9 @@ impl CloudPage {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.is_old {
+            return self.load(cx);
+        }
         self.piece = Load::ready(());
         self.go_on(cx);
     }
@@ -399,7 +455,7 @@ impl CloudPage {
     }
 
     fn is_whole(&self) -> bool {
-        self.next.is_none() && !self.piece.is_loading()
+        !self.is_old && self.next.is_none() && !self.piece.is_loading()
     }
 
     fn needs_all(&self, cx: &App) -> bool {
@@ -439,6 +495,7 @@ impl CloudPage {
                 *total = total.saturating_sub(gone_files.len());
             }
             self.show(files, Moves::Slide, cx);
+            self.keep(&services(cx).engine.profile());
         }
         let said = match (gone.len(), title) {
             (0, _) => None,
@@ -517,6 +574,7 @@ impl CloudPage {
         }
         if self.files.value().is_some() {
             self.show(files, Moves::Slide, cx);
+            self.keep(&services(cx).engine.profile());
         }
         match &*there {
             [] => {}
@@ -539,7 +597,8 @@ impl CloudPage {
     }
 
     fn choose(&mut self, cx: &mut Context<Self>) {
-        if self.room() < NOTHING {
+        // Room may have been made elsewhere since last time.
+        if !self.is_old && self.room() < NOTHING {
             let this = cx.entity().downgrade();
             let capacity = self.space.map_or(0, |space| space.capacity);
             return dialogs::ask(
@@ -755,7 +814,14 @@ impl CloudPage {
         }
         let failed = self.piece.error().map(|_| {
             let this = cx.entity();
-            rest_failed(move |_, cx| this.update(cx, |this, cx| this.retry(cx)))
+            let retry = move |_: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.retry(cx));
+            };
+            if self.is_old {
+                renewal_failed(retry)
+            } else {
+                rest_failed(retry)
+            }
         });
         let list = self.list().clone();
         if !list.read(cx).is_empty() {
@@ -911,7 +977,7 @@ impl Render for CloudPage {
 
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext};
     use lapis_fixtures::{Scene, Traffic};
 
     use super::*;
@@ -941,5 +1007,57 @@ mod tests {
         world.backend.set_scene(Scene::Usual);
         page.update(cx, CloudPage::retry);
         made_up::until(cx, "more of them", |cx| count(page.read(cx)) > first);
+    }
+
+    #[gpui::test]
+    fn the_first_files_are_there_without_the_network(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        world.backend.set_traffic(Traffic::LongDrive);
+        let window = cx.add_empty_window();
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| cx.new(|cx| CloudPage::new(window, cx)))
+        };
+        let first = open(window);
+        made_up::until(window, "the first files", |cx| {
+            first.read(cx).files.value().is_some()
+        });
+        let names = |page: &CloudPage| -> Vec<Arc<str>> {
+            let files = page.files.value().into_iter().flatten();
+            files.map(|file| file.name.clone()).collect()
+        };
+        let seen = first.read_with(window, |page, _| names(page));
+
+        world.backend.set_scene(Scene::Offline);
+        let second = open(window);
+        made_up::until(window, "the failure", |cx| {
+            second.read(cx).files.error().is_some()
+        });
+        second.read_with(window, |page, _| {
+            assert_eq!(names(page), seen);
+            assert!(page.space.is_some() && page.total > Some(seen.len()));
+            // There are more, and nobody knows whether these are still there.
+            assert!(page.is_old && !page.is_whole());
+        });
+
+        // What is deleted is gone the next time as well.
+        world.backend.set_scene(Scene::Usual);
+        let gone = second.read_with(window, |page, _| page.files.value().unwrap()[0].clone());
+        second.update(window, |page, cx| {
+            page.delete(std::slice::from_ref(&gone), cx)
+        });
+        made_up::until(window, "one less", |cx| {
+            names(second.read(cx)).len() < seen.len()
+        });
+        second.read_with(window, |page, _| assert!(page.is_old && !page.is_whole()));
+        world.backend.set_scene(Scene::Offline);
+        let third = open(window);
+        made_up::until(window, "the files", |cx| {
+            third.read(cx).files.error().is_some()
+        });
+        third.read_with(window, |page, _| assert_eq!(names(page), seen[1..]));
+
+        world.backend.set_scene(Scene::Usual);
+        third.update(window, CloudPage::retry);
+        made_up::until(window, "an answer", |cx| !third.read(cx).is_old);
     }
 }

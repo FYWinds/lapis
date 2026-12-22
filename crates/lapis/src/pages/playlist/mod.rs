@@ -9,13 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString,
     WeakEntity, Window, div, prelude::*, px,
 };
 use lapis_model::{
     ErrorKind, Phase, Playlist, PlaylistId, PlaylistKind, SongId, SongTagGroup, Thread,
 };
-use lapis_store::Pin;
+use lapis_store::{CacheKey, Pin};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu,
@@ -28,7 +28,7 @@ use self::often::Often;
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::comments::Comments;
-use crate::data::asked::Asked;
+use crate::data::asked::{Answered, Asked};
 use crate::data::library::{LibraryEvent, SongsChange};
 use crate::data::{arrangement, artwork};
 use crate::playing::playback::{self, Turned};
@@ -60,8 +60,7 @@ enum Tab {
 /// Which of the liked songs have a tag, of which one can pick several.
 struct TagFilter {
     picker: Entity<TagPicker>,
-    groups: Vec<SongTagGroup>,
-    _asking: Task<()>,
+    groups: Entity<Asked<Vec<SongTagGroup>>>,
 }
 
 pub struct PlaylistPage {
@@ -601,38 +600,48 @@ impl PlaylistPage {
         cx.subscribe(&picker, |this, _, _: &PickedTags, cx| this.tags_changed(cx))
             .detach();
         let entries = (self.playlist.as_ref()).map(|it| it.entries.clone());
-        let answer = services(cx).ask(|it| it.song_tags(entries.unwrap_or_default()));
-        let asking = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(filter) = &mut this.filter else {
-                    return;
-                };
-                match answer {
-                    Ok(groups) => {
-                        let names = groups.iter().map(|group| PickerGroup {
-                            name: group.name.clone(),
-                            tags: (group.tags.iter())
-                                .map(|tag| (tag.name.clone(), Some(tag.songs.len())))
-                                .collect(),
-                        });
-                        let names = names.collect();
-                        filter.picker.update(cx, |it, cx| it.set_groups(names, cx));
-                        filter.groups = groups;
-                    }
-                    Err(error) => {
-                        this.filter = None;
-                        toast(cx, words::failed("没能取到标签", &error));
-                    }
-                }
-            });
+        let entries = entries.unwrap_or_default();
+        let id = self.id;
+        let groups = cx.new(|cx| {
+            let key = move || CacheKey::song_tags(id);
+            Asked::new(key, move |it| it.song_tags(entries.clone()), cx)
         });
+        cx.subscribe(&groups, |this, groups, _: &Answered, cx| {
+            this.tags_came(&groups, cx);
+        })
+        .detach();
         self.filter = Some(TagFilter {
             picker: picker.clone(),
-            groups: Vec::new(),
-            _asking: asking,
+            groups,
         });
         picker
+    }
+
+    fn tags_came(&mut self, groups: &Entity<Asked<Vec<SongTagGroup>>>, cx: &mut Context<Self>) {
+        let Some(filter) = &self.filter else {
+            return;
+        };
+        let asked = groups.read(cx);
+        let Some(groups) = asked.value() else {
+            if let Some(error) = asked.load().error().cloned() {
+                self.filter = None;
+                toast(cx, words::failed("没能取到标签", &error));
+            }
+            return;
+        };
+        let names = groups.iter().map(|group| PickerGroup {
+            name: group.name.clone(),
+            tags: (group.tags.iter())
+                .map(|tag| (tag.name.clone(), Some(tag.songs.len())))
+                .collect(),
+        });
+        let names = names.collect();
+        let picker = filter.picker.clone();
+        picker.update(cx, |it, cx| it.set_groups(names, cx));
+        // One can have picked some of those from last time.
+        if !picker.read(cx).picked().is_empty() {
+            self.tags_changed(cx);
+        }
     }
 
     /// In one group any of the tags will do, of several groups each has to.
@@ -641,7 +650,8 @@ impl PlaylistPage {
             return;
         };
         let picked = filter.picker.read(cx).picked();
-        let within = filter.groups.iter().filter_map(|group| {
+        let groups = filter.groups.read(cx).value().into_iter().flatten();
+        let within = groups.filter_map(|group| {
             let tags = group.tags.iter().filter(|tag| picked.contains(&tag.name));
             let songs: HashSet<SongId> = tags.flat_map(|tag| tag.songs.iter().copied()).collect();
             let is_asked = group.tags.iter().any(|tag| picked.contains(&tag.name));

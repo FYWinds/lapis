@@ -4,15 +4,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    App, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render, SharedString,
+    Subscription, Window, div, prelude::*, px,
 };
 use lapis_model::{ArtistId, Artwork};
 use lapis_ui::format::thousands;
 use lapis_ui::{ActiveTheme, Cover, Shelf, metrics};
 
-use crate::data::artwork;
-use crate::services::services;
+use crate::data::asked::Asked;
+use crate::data::{artists, artwork};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{Knowledge, SongList};
@@ -32,9 +32,9 @@ pub struct Often {
     singers: Vec<Singer>,
     /// What was known of the songs when they were counted.
     counted: Option<Knowledge>,
-    /// The pictures of the artists, asked for one by one.
-    photos: HashMap<ArtistId, Option<Artwork>>,
-    asking: Vec<Task<()>>,
+    /// The pictures of the artists, asked for one by one. Without one a colour
+    /// stands in.
+    photos: HashMap<ArtistId, Entity<Asked<Artwork>>>,
     _watching: Subscription,
 }
 
@@ -46,7 +46,6 @@ impl Often {
             singers: Vec::new(),
             counted: None,
             photos: HashMap::new(),
-            asking: Vec::new(),
         };
         this.count(cx);
         this
@@ -89,21 +88,11 @@ impl Often {
 
     fn ask_for_photos(&mut self, cx: &mut Context<Self>) {
         for artist in &self.singers {
-            let id = artist.id;
-            if self.photos.contains_key(&id) {
-                continue;
-            }
-            self.photos.insert(id, None);
-            let answer = services(cx).ask(|it| it.artist(id));
-            self.asking.push(cx.spawn(async move |this, cx| {
-                // Without one a colour stands in.
-                if let Ok(artist) = answer.await {
-                    let _ = this.update(cx, |this, cx| {
-                        this.photos.insert(id, Some(artist.summary.artwork));
-                        cx.notify();
-                    });
-                }
-            }));
+            self.photos.entry(artist.id).or_insert_with(|| {
+                let photo = cx.new(|cx| artists::portrait(artist.id, cx));
+                cx.observe(&photo, |_, _, cx| cx.notify()).detach();
+                photo
+            });
         }
     }
 
@@ -121,7 +110,8 @@ impl Often {
         let shelf = Shelf::new("artists", singers.len(), move |index, width, window, cx| {
             let artist = &singers[index];
             let id = artist.id;
-            let photo = photos.get(&id).cloned().flatten().unwrap_or_default();
+            let photo = photos.get(&id).and_then(|photo| photo.read(cx).value());
+            let photo = photo.cloned().unwrap_or_default();
             let cover = artwork::cover(&photo, id.0, width, window, cx);
             let shade = div()
                 .absolute()

@@ -50,7 +50,7 @@ impl Choice {
 
 pub(super) struct Shown {
     pub albums: Rc<[AlbumSummary]>,
-    /// For how many albums and which choice this was worked out.
+    /// For which albums and which choice this was worked out.
     pub of: (usize, Choice),
 }
 
@@ -132,8 +132,9 @@ impl ArtistPage {
     /// The albums that were chosen, worked out again only when there are more
     /// or others are wanted.
     pub(super) fn chosen(&mut self, cx: &App) -> Rc<[AlbumSummary]> {
-        let all = &self.albums.read(cx).items;
-        let of = (all.len(), self.choice.clone());
+        let albums = self.albums.read(cx);
+        let all = &albums.items;
+        let of = (albums.revision(), self.choice.clone());
         if let Some(shown) = self.shown.as_ref().filter(|shown| shown.of == of) {
             return shown.albums.clone();
         }

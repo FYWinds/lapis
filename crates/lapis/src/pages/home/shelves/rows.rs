@@ -11,7 +11,7 @@ use lapis_ui::{
 };
 
 use super::super::below::set_source;
-use super::super::data::section;
+use super::super::data::{in_turn, section};
 use super::super::going::{self};
 use super::Shelves;
 use super::parts::{
@@ -335,7 +335,7 @@ impl Shelves {
             pending.shape(CardShape::Row).lift(18.).into_any_element()
         };
         let tags = self.data.update(cx, |data, cx| data.tags(cx));
-        let tags = match Stand::of(&tags, cx) {
+        let tags = match Stand::of(&tags, cx).map(|groups| in_turn(&groups)) {
             Stand::There(tags, _) if !tags.is_empty() => tags,
             stand => return Row::new(stand.map(|_| None), loading),
         };

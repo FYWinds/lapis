@@ -8,7 +8,7 @@ use gpui::{
     div, prelude::*, px,
 };
 use lapis_model::{PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary};
-use lapis_store::{Collected, CollectedState};
+use lapis_store::{CacheKey, Collected, CollectedState};
 use lapis_ui::{
     Button, ButtonVariant, Card, CardGrid, CardShape, Chip, ComponentMeta, ComponentUse, CoverArt,
     IconName, ListHeader, Message, PageFrame, PageScroll, Select, SelectOption, component_meta,
@@ -44,6 +44,8 @@ pub struct CategoryPage {
     part: Option<PodcastCategoryId>,
     podcasts: Entity<Pieces<PodcastSummary>>,
     count: usize,
+    /// Which of them it was last looked for news in.
+    looked_at: usize,
     /// How many new episodes there are of those the user subscribed to.
     news: HashMap<PodcastId, u32>,
     /// From which one on they were just added, and when.
@@ -71,6 +73,7 @@ impl CategoryPage {
             part: None,
             podcasts: Self::ask(number, None, cx),
             count: 0,
+            looked_at: 0,
             news: HashMap::new(),
             added: None,
             turned: None,
@@ -84,20 +87,26 @@ impl CategoryPage {
         cx: &mut Context<Self>,
     ) -> Entity<Pieces<PodcastSummary>> {
         let podcasts = cx.new(|cx| {
-            let mut pieces = Pieces::new(
+            let kept_as = part.clone();
+            let pieces = Pieces::new(
                 |podcast: &PodcastSummary| podcast.id.0,
                 move |from, cx: &App| {
                     services(cx).ask(|it| it.podcasts_in(number.id(), part.clone(), from))
                 },
             );
+            let key = move || CacheKey::podcasts_in(&number.id(), kept_as.as_ref());
+            let mut pieces = pieces.kept(key, cx);
             pieces.more(cx);
             pieces
         });
         cx.observe(&podcasts, |this, podcasts, cx| {
-            let count = podcasts.read(cx).items.len();
+            let podcasts = podcasts.read(cx);
+            let (count, revision) = (podcasts.items.len(), podcasts.revision());
             if count > this.count {
                 this.added = Some((this.count, Instant::now()));
-                this.count = count;
+            }
+            this.count = count;
+            if std::mem::replace(&mut this.looked_at, revision) != revision {
                 this.look_for_news(cx);
             }
             cx.notify();
@@ -140,6 +149,7 @@ impl CategoryPage {
         if self.part != part {
             self.podcasts = Self::ask(self.number, part.clone(), cx);
             (self.part, self.count, self.added) = (part, 0, None);
+            self.looked_at = 0;
             self.turned = Some(Instant::now());
             cx.notify();
         }

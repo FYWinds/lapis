@@ -1,6 +1,7 @@
 //! What is known of the account and of the service, kept for whoever shows it.
 
 pub mod arrangement;
+pub mod artists;
 pub mod artwork;
 pub mod asked;
 pub mod baking;

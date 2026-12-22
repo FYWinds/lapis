@@ -2,12 +2,14 @@
 //! of it, with the way to the whole in the catalogue.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, div,
     prelude::*, px,
 };
-use lapis_model::{LocalPart, Origin};
+use lapis_model::{Album, LocalPart, Origin};
+use lapis_store::CacheKey;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
     Button, ComponentMeta, ComponentUse, CoverArt, IconName, Message, PageFrame, PageHeader,
@@ -20,6 +22,7 @@ use super::shelf::{Renewed, Shelf, shelf};
 use super::shown;
 use crate::app::outside::open_folder;
 use crate::data::artwork;
+use crate::data::asked::Asked;
 use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -33,9 +36,9 @@ pub struct PartPage {
     part: LocalPart,
     opened: Option<Opened>,
     list: Option<Entity<SongList>>,
-    /// How many songs the album has in the catalogue.
-    whole: Option<usize>,
-    asking: Task<()>,
+    /// The album as it is in the catalogue. What is here can be listened to
+    /// without knowing.
+    whole: Option<Entity<Asked<Arc<Album>>>>,
     shows_playing: bool,
     scroll: PageScroll,
 }
@@ -52,7 +55,6 @@ impl PartPage {
             opened: opened(part, cx),
             list: None,
             whole: None,
-            asking: Task::ready(()),
             shows_playing: false,
             scroll: PageScroll::new(),
         };
@@ -68,7 +70,7 @@ impl PartPage {
         }
     }
 
-    fn entries(&self, cx: &mut Context<Self>) -> Option<std::sync::Arc<[Entry]>> {
+    fn entries(&self, cx: &mut Context<Self>) -> Option<Arc<[Entry]>> {
         let songs = self.opened.as_ref()?.songs.clone();
         let entries = shelf(cx).read(cx).entries_of(&songs);
         if !matches!(self.part, LocalPart::Album(_)) {
@@ -119,18 +121,10 @@ impl PartPage {
         let Some(Origin::Album(id)) = page else {
             return;
         };
-        if services(cx).network.read(cx).is_offline() {
-            return;
-        }
-        let answer = services(cx).ask(|it| it.album(id));
-        self.asking = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                // What is here can be listened to without knowing.
-                this.whole = answer.ok().map(|album| album.songs.len());
-                cx.notify();
-            });
-        });
+        let key = move || CacheKey::album(id);
+        let whole = cx.new(|cx| Asked::shared(key, move |it| it.album(id), cx));
+        cx.observe(&whole, |_, _, cx| cx.notify()).detach();
+        self.whole = Some(whole);
     }
 
     fn title(&self) -> SharedString {
@@ -162,7 +156,8 @@ impl PartPage {
             header = header.fact(opened.artist.clone());
         }
         let count = songs.len();
-        header = match self.whole {
+        let whole = self.whole.as_ref().and_then(|it| it.read(cx).value());
+        header = match whole.map(|album| album.songs.len()) {
             Some(whole) if whole > count => header.fact(format!(
                 "有其中 {} 首，专辑共 {} 首",
                 thousands(count),
