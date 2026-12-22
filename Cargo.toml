@@ -18,6 +18,7 @@ lapis-device = { path = "crates/lapis-device" }
 lapis-experiments = { path = "crates/lapis-experiments" }
 lapis-model = { path = "crates/lapis-model" }
 lapis-signer-api = { path = "crates/lapis-signer-api" }
+lapis-store = { path = "crates/lapis-store" }
 lapis-ui = { path = "crates/lapis-ui" }
 
 base64 = "0.23.1"
