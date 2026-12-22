@@ -328,6 +328,7 @@ impl FrontPage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .line_height(gpui::relative(1.4))
                     .line_clamp(2)
+                    .text_ellipsis()
                     .child(SharedString::from(episode.title.clone())),
             )
             .child(div().flex_1())
