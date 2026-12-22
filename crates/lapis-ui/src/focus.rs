@@ -48,7 +48,7 @@ pub(crate) fn init(cx: &mut App) {
                 "backspace",
             ],
         ),
-        (INPUT, &["space", "delete", "shift-space"]),
+        (INPUT, &["space", "shift-space"]),
     ];
     for (context, keys) in keys {
         cx.bind_keys(
@@ -59,7 +59,7 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 /// The focus of the control `id`, kept for as long as it is drawn.
-pub(crate) fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub fn focus_of(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
         .use_keyed_state((id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
         .read(cx)

@@ -8,7 +8,6 @@ use std::{
 
 use lapis_api::{Api, Proxy, SignerConfig, SigningStatus};
 use lapis_disk::Watch;
-use lapis_files::Library;
 use lapis_model::Answer;
 use lapis_store::settings as stored;
 
@@ -72,11 +71,6 @@ impl Cached {
 }
 
 impl Engine {
-    /// The music library of this machine.
-    pub fn local(&self) -> &Library {
-        &self.local
-    }
-
     /// Where downloads go.
     pub fn download_folder(&self) -> PathBuf {
         settings::download_folder(&self.preferences().get().downloads, &self.ground.music)

@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FontWeight, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, SharedString, Style, Window,
-    div, point, prelude::*, px, relative, size,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, RenderOnce, SharedString, Style,
+    Window, div, point, prelude::*, px, relative, size,
 };
 
 use crate::card::{DETAILS_LINE, TITLE_LINE};
@@ -17,6 +17,8 @@ static META: ComponentMeta = component_meta!("CardGrid");
 
 type Build = Rc<dyn Fn(usize, Pixels, &mut Window, &mut App) -> AnyElement>;
 type Titles = Rc<dyn Fn(usize) -> SharedString>;
+/// From which place a card comes, and how much of the way it still has.
+type Drift = (Rc<dyn Fn(usize) -> usize>, f32);
 
 /// Cards in columns that follow the width of the page. It is as wide as the
 /// page and begins at its margin.
@@ -28,6 +30,8 @@ pub struct CardGrid {
     titles: Option<Titles>,
     whole_rows: bool,
     most_rows: usize,
+    drift: Option<Drift>,
+    row: Option<(f32, f32)>,
     usage: ComponentUse,
 }
 
@@ -46,6 +50,8 @@ impl CardGrid {
             titles: None,
             whole_rows: false,
             most_rows: usize::MAX,
+            drift: None,
+            row: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -55,6 +61,21 @@ impl CardGrid {
     /// line under the name, in the page that scrolls.
     pub fn titles(mut self, title: impl Fn(usize) -> SharedString + 'static) -> Self {
         self.titles = Some(Rc::new(title));
+        self
+    }
+
+    /// All of them are so high, with so much between the rows. For what is no
+    /// card, but stands in the same columns.
+    pub fn rows_of(mut self, height: f32, between: f32) -> Self {
+        self.row = Some((height, between));
+        self
+    }
+
+    /// Cards on their way to the places they have now: `from` tells which one
+    /// each had before, `left` how much of the way is left, from 1 to 0. For a
+    /// grid that was told the [names](Self::titles).
+    pub fn drifting(mut self, from: impl Fn(usize) -> usize + 'static, left: f32) -> Self {
+        self.drift = (left > 0.).then(|| (Rc::new(from) as Rc<_>, left));
         self
     }
 
@@ -72,22 +93,25 @@ impl RenderOnce for CardGrid {
         if self.whole_rows {
             count -= count % columns.count;
         }
-        let gap = px(if self.shape == CardShape::Row {
-            8.
-        } else {
-            24.
+        let gap = px(match self.row {
+            Some((_, between)) => between,
+            None if self.shape == CardShape::Row => 8.,
+            None => 24.,
         });
         let grid = div().w_full().px(px(metrics::GUTTER));
         let grid = if let Some(titles) = self.titles {
             let ends = window.use_keyed_state("card-rows", cx, |_, _| RowEnds::default());
             let ends = ends.update(cx, |ends, cx| {
-                ends.of(self.shape, columns, count, gap, &titles, window, cx)
+                ends.of(
+                    self.shape, columns, count, gap, self.row, &titles, window, cx,
+                )
             });
             grid.child(TallGrid {
                 columns,
                 count,
                 gap,
                 ends,
+                drift: self.drift,
                 build: self.build,
             })
         } else {
@@ -122,6 +146,7 @@ impl RowEnds {
         columns: Columns,
         count: usize,
         gap: Pixels,
+        height: Option<(f32, f32)>,
         titles: &Titles,
         window: &Window,
         cx: &App,
@@ -150,8 +175,9 @@ impl RowEnds {
                 2.
             };
             let words = TITLE_LINE * lines + 2. + DETAILS_LINE;
-            end += match shape {
-                CardShape::Row => 72.,
+            end += match (shape, height) {
+                (_, Some((height, _))) => height,
+                (CardShape::Row, None) => 72.,
                 _ => columns.each.as_f32() + 9. + words,
             };
             let row = end;
@@ -169,7 +195,32 @@ struct TallGrid {
     count: usize,
     gap: Pixels,
     ends: Rc<Vec<f32>>,
+    drift: Option<Drift>,
     build: Build,
+}
+
+impl TallGrid {
+    /// Where a card is, from the corner of the grid. Below the last row it is
+    /// as if there were more of that.
+    fn place(&self, index: usize) -> Point<Pixels> {
+        let (row, column) = (index / self.columns.count, index % self.columns.count);
+        let gap = self.gap.as_f32();
+        let top = |row: usize| match row {
+            0 => 0.,
+            _ => self.ends[row - 1] + gap,
+        };
+        let last = self.ends.len().saturating_sub(1);
+        let top = if row <= last {
+            top(row)
+        } else {
+            let height = self.ends[last] - top(last) + gap;
+            top(last) + height * (row - last) as f32
+        };
+        point(
+            (self.columns.each + self.columns.gap) * column as f32,
+            px(top),
+        )
+    }
 }
 
 impl Element for TallGrid {
@@ -230,13 +281,16 @@ impl Element for TallGrid {
                     break;
                 }
                 let mut card = (self.build)(index, self.columns.each, window, cx);
-                let left = (self.columns.each + self.columns.gap) * column as f32;
+                let mut place = self.place(index);
+                if let Some((from, left)) = &self.drift {
+                    place += (self.place(from(index)) - place) * *left;
+                }
                 let room = size(
                     AvailableSpace::Definite(self.columns.each),
                     AvailableSpace::MinContent,
                 );
                 card.layout_as_root(room, window, cx);
-                card.prepaint_at(bounds.origin + point(left, px(top)), window, cx);
+                card.prepaint_at(bounds.origin + place, window, cx);
                 drawn.push(card);
             }
         }

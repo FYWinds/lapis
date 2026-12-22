@@ -1,0 +1,905 @@
+//! The cloud drive: the user's own files, kept by the service.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task,
+    Window, div, prelude::*, px,
+};
+use lapis_model::{
+    CloudFile, CloudFiles, CloudSpace, Cursor, ErrorKind, Load, Origin, Phase, Scene, SongId, Track,
+};
+use lapis_player::queue::Source;
+use lapis_ui::format::{length, size, thousands};
+use lapis_ui::{
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, FindField,
+    IconButton, IconName, InputState, ListHeader, MenuTrigger as _, Message, PageFrame, PageScroll,
+    Spinner, Tabs, Toast, ToastTone, TrackColumn, component_meta, metrics, toast,
+};
+
+use super::dialogs::{self, Question};
+use super::drop::{Dragged, DropZone, Offer};
+use super::local::{file_columns, pending};
+use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
+use super::transfers::{Transfers, UploadCarrier, uploads};
+use super::{Meter, PlaceButton, choose_paths, coming, complain, name_of};
+use crate::navigator::{self, Action, Headline, Page};
+use crate::outside::Wanted;
+use crate::playback::Turned;
+use crate::route::Route;
+use crate::services::services;
+use crate::song_actions::Pick;
+use crate::song_list::{
+    BatchAct, Entry, File, ListSpec, SongList, Sorting, TakingOut, TakingOutRun,
+};
+use crate::{account, login, network};
+
+static META: ComponentMeta = component_meta!("CloudPage");
+
+/// Below this the drive counts as full, and as nearly full.
+const NOTHING: u64 = 5 * 1024 * 1024;
+const LITTLE: u64 = 2 * 1024 * 1024 * 1024;
+/// So many rows before the last one that is there, more are asked for.
+const AHEAD: usize = 60;
+
+const SOUNDS: &str = "MP3、FLAC、WAV、M4A、OGG、APE";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    All,
+    Unmatched,
+}
+
+type Known = Rc<RefCell<HashMap<SongId, Arc<CloudFile>>>>;
+
+pub struct CloudPage {
+    /// The latest first.
+    files: Load<Vec<Arc<CloudFile>>>,
+    known: Known,
+    space: Option<CloudSpace>,
+    /// How many there are, before all of them were asked for.
+    total: Option<usize>,
+    next: Option<Cursor>,
+    asking: Task<()>,
+    is_asking: bool,
+    all: Entity<SongList>,
+    unmatched: Entity<SongList>,
+    transfers: Entity<Transfers>,
+    /// The uploads that were heard of when they were done.
+    finished: usize,
+    following: Option<Task<()>>,
+    tab: Tab,
+    turned: Option<Instant>,
+    find: Entity<InputState>,
+    drop: Entity<DropZone>,
+    shows_playing: bool,
+    scroll: PageScroll,
+}
+
+pub fn source() -> Source {
+    Source {
+        origin: Origin::Cloud,
+        name: "云盘".into(),
+        scene: Scene::Elsewhere,
+    }
+}
+
+fn entry(file: &CloudFile) -> Entry {
+    let format = cloud_format(&file.name);
+    let rank = format
+        .bytes()
+        .take(3)
+        .fold(0, |rank, byte| rank << 8 | u32::from(byte));
+    Entry {
+        song: Some(Arc::new(file.song.clone())),
+        at: Some(file.added_at),
+        file: Some(File {
+            size: file.size,
+            format: format.into(),
+            rank,
+        }),
+        ..Entry::new(Track::Song(file.song.id))
+    }
+}
+
+fn spec(tab: Tab, known: &Known, page: gpui::WeakEntity<CloudPage>) -> ListSpec {
+    let mut spec = ListSpec::new(source());
+    let files = known.clone();
+    let find: FindCloud = Rc::new(move |id, _| files.borrow().get(&id).cloned());
+    spec.kind = Some(Rc::new(CloudKind {
+        source: source(),
+        find,
+        unmatched: tab == Tab::Unmatched,
+    }));
+    spec.labels = vec![(TrackColumn::Added, "上传时间".into())];
+    spec.columns = match tab {
+        Tab::All => file_columns(720.),
+        Tab::Unmatched => Rc::new(|width, _| {
+            use TrackColumn::*;
+            let mut columns = vec![Index, Cover, Title];
+            if width >= px(560.) {
+                columns.push(Added);
+            }
+            columns.extend([Size, Format, Duration]);
+            columns
+        }),
+    };
+    spec.batch = vec![
+        BatchAct::Play,
+        BatchAct::Next,
+        BatchAct::Keep,
+        BatchAct::Own {
+            id: "download",
+            icon: IconName::Download,
+            label: "下载",
+            run: {
+                let known = known.clone();
+                Rc::new(move |picks, cx| {
+                    download_cloud(&files_of(&picks, &known), cx);
+                })
+            },
+        },
+    ];
+    spec.taking_out = Some(TakingOut {
+        icon: IconName::Trash,
+        label: "从云盘删除…",
+        short: "删除",
+        run: {
+            let known = known.clone();
+            TakingOutRun::Asks(Rc::new(move |picks: Vec<Pick>, cx| {
+                ask_to_delete(files_of(&picks, &known), page.clone(), cx);
+            }))
+        },
+    });
+    spec
+}
+
+fn files_of(picks: &[Pick], known: &Known) -> Vec<Arc<CloudFile>> {
+    let known = known.borrow();
+    let ids = picks.iter().filter_map(|pick| match pick.track {
+        Track::Song(id) => Some(id),
+        _ => None,
+    });
+    ids.filter_map(|id| known.get(&id).cloned()).collect()
+}
+
+fn ask_to_delete(files: Vec<Arc<CloudFile>>, page: gpui::WeakEntity<CloudPage>, cx: &mut App) {
+    let title = match &*files {
+        [] => return,
+        [one] => format!("从云盘删除《{}》？", one.song.title),
+        many => format!("从云盘删除 {} 首歌？", thousands(many.len())),
+    };
+    let bytes = files.iter().map(|file| file.size).sum();
+    let text = format!(
+        "腾出 {}。删掉后找不回来，电脑里的文件不受影响。",
+        size(bytes)
+    );
+    dialogs::ask(
+        Question {
+            title: title.into(),
+            text: text.into(),
+            ok: "删除",
+            danger: true,
+            then: Rc::new(move |cx| {
+                let _ = page.update(cx, |page, cx| page.delete(&files, cx));
+            }),
+        },
+        cx,
+    );
+}
+
+impl CloudPage {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let scroll = PageScroll::new();
+        let known = Known::default();
+        let this = cx.entity().downgrade();
+        let mut list = |tab| {
+            let spec = spec(tab, &known, this.clone());
+            let list = cx.new(|cx| SongList::new(Arc::new([]), spec, scroll.clone(), cx));
+            cx.observe(&list, |_, _, cx| cx.notify()).detach();
+            list
+        };
+        let (all, unmatched) = (list(Tab::All), list(Tab::Unmatched));
+        unmatched.update(cx, |list, cx| list.set_shown(false, cx));
+        let make_room = {
+            let this = this.clone();
+            Rc::new(move |cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.largest(cx));
+            })
+        };
+        let transfers = cx.new(|cx| Transfers::new(UploadCarrier { make_room }, cx));
+        cx.observe(&transfers, |_, _, cx| cx.notify()).detach();
+        let (playback, network, library) = {
+            let services = services(cx);
+            (
+                services.playback.clone(),
+                services.network.clone(),
+                services.library.clone(),
+            )
+        };
+        cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify())
+            .detach();
+        cx.observe(&library, |this, _, cx| {
+            this.follow_uploads(cx);
+            cx.notify();
+        })
+        .detach();
+        cx.observe(&network, |this, network, cx| {
+            this.transfers.update(cx, |it, cx| it.renew(cx));
+            let failed = this.files.error().map(|error| error.kind);
+            if !network.read(cx).is_offline() && failed == Some(ErrorKind::Offline) {
+                this.load(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在云盘里找"));
+        cx.observe(&find, |this, find, cx| {
+            let words = find.read(cx).value();
+            for list in [&this.all, &this.unmatched] {
+                list.update(cx, |list, cx| list.look_for(words.clone(), cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        let drop = {
+            let this = this.clone();
+            cx.new(|_| {
+                DropZone::new(offer, move |dragged, cx| {
+                    let _ = this.update(cx, |this, cx| this.dropped(dragged, cx));
+                })
+            })
+        };
+        cx.observe(&drop, |_, _, cx| cx.notify()).detach();
+        let mut this = Self {
+            files: Load::default(),
+            known,
+            space: None,
+            total: None,
+            next: None,
+            asking: Task::ready(()),
+            is_asking: false,
+            all,
+            unmatched,
+            transfers,
+            finished: uploads(cx).map_or(0, |state| state.finished.len()),
+            following: None,
+            tab: Tab::All,
+            turned: None,
+            find,
+            drop,
+            shows_playing: false,
+            scroll,
+        };
+        this.follow_uploads(cx);
+        if account::is_signed_in(cx) {
+            this.load(cx);
+        }
+        this
+    }
+
+    // What is in the drive.
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.files.begin();
+        self.next = None;
+        self.ask(None, cx);
+        cx.notify();
+    }
+
+    fn ask(&mut self, from: Option<Cursor>, cx: &mut Context<Self>) {
+        self.is_asking = true;
+        let is_first = from.is_none();
+        let answer = services(cx).backend().cloud_files(from);
+        self.asking = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                this.is_asking = false;
+                network::heard(&answer, cx);
+                match answer {
+                    Ok(answer) => this.loaded(answer, is_first, cx),
+                    Err(error) if is_first => this.files.finish(Err(error)),
+                    Err(error) => {
+                        // Asked for again when somebody gets there.
+                        complain("没能取到其余的文件", &error, cx);
+                        this.next = None;
+                    }
+                }
+                cx.notify();
+            });
+        });
+    }
+
+    fn loaded(&mut self, answer: CloudFiles, is_first: bool, cx: &mut Context<Self>) {
+        let new = answer.page.items.into_iter().map(Arc::new);
+        let mut files = match self.files.value_mut() {
+            Some(files) if !is_first => std::mem::take(files),
+            _ => Vec::new(),
+        };
+        // One that was uploaded meanwhile moved the rest along.
+        let mut there: HashSet<SongId> = files.iter().map(|file| file.song.id).collect();
+        files.extend(new.filter(|file| there.insert(file.song.id)));
+        self.space = Some(answer.space);
+        self.total = answer.page.total.map(|total| total as usize);
+        self.next = answer.page.next;
+        self.show(files, false, cx);
+        if std::mem::take(&mut self.shows_playing) {
+            self.all.read(cx).show_playing(cx);
+        }
+    }
+
+    fn show(&mut self, files: Vec<Arc<CloudFile>>, sliding: bool, cx: &mut Context<Self>) {
+        let songs = services(cx).songs.clone();
+        songs.update(cx, |songs, cx| {
+            songs.add(files.iter().map(|file| file.song.clone()).collect(), cx);
+        });
+        let ids = files.iter().map(|file| (file.song.id, file.clone()));
+        *self.known.borrow_mut() = ids.collect();
+        let all: Arc<[Entry]> = files.iter().map(|file| entry(file)).collect();
+        let unmatched = files.iter().filter(|file| !file.matched);
+        let unmatched: Arc<[Entry]> = unmatched.map(|file| entry(file)).collect();
+        self.all.update(cx, |list, cx| list.renew(all, sliding, cx));
+        self.unmatched
+            .update(cx, |list, cx| list.renew(unmatched, sliding, cx));
+        self.files = Load::ready(files);
+        cx.notify();
+    }
+
+    /// Asks for the next piece when one comes near its place, or for all of
+    /// them when the rows are to be in an order that depends on that.
+    fn go_on(&mut self, cx: &mut Context<Self>) {
+        if self.is_asking || self.next.is_none() {
+            return;
+        }
+        let list = self.list().read(cx);
+        let shown = self.scroll.first_row().unwrap_or(0) + self.scroll.rows_in_view();
+        let is_near = shown + AHEAD >= list.len();
+        if is_near || self.needs_all(cx) {
+            let next = self.next.take();
+            self.ask(next, cx);
+        }
+    }
+
+    fn needs_all(&self, cx: &App) -> bool {
+        self.tab == Tab::Unmatched || self.list().read(cx).is_arranged()
+    }
+
+    fn delete(&mut self, files: &[Arc<CloudFile>], cx: &mut Context<Self>) {
+        let ids: Vec<SongId> = files.iter().map(|file| file.song.id).collect();
+        let title = files.first().map(|file| file.song.title.clone());
+        let answer = services(cx).backend().delete_cloud_files(ids.clone());
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                network::heard(&answer, cx);
+                match answer {
+                    Ok(stays) => this.deleted(ids, &stays, title.as_deref(), cx),
+                    Err(error) => complain("没能从云盘删除", &error, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn deleted(
+        &mut self,
+        ids: Vec<SongId>,
+        stays: &[SongId],
+        title: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let gone: HashSet<SongId> = (ids.into_iter()).filter(|id| !stays.contains(id)).collect();
+        if let Some(files) = self.files.value() {
+            let (gone_files, files): (Vec<_>, Vec<_>) =
+                (files.iter().cloned()).partition(|file| gone.contains(&file.song.id));
+            let bytes: u64 = gone_files.iter().map(|file| file.size).sum();
+            if let Some(space) = &mut self.space {
+                space.used = space.used.saturating_sub(bytes);
+            }
+            if let Some(total) = &mut self.total {
+                *total = total.saturating_sub(gone_files.len());
+            }
+            self.show(files, true, cx);
+        }
+        let said = match (gone.len(), title) {
+            (0, _) => None,
+            (1, Some(title)) => Some(format!("已删除《{title}》")),
+            (count, _) => Some(format!("已删除 {} 首歌", thousands(count))),
+        };
+        let left = (!stays.is_empty())
+            .then(|| format!("有 {} 首没删掉，还在列表里", thousands(stays.len())));
+        toast(
+            cx,
+            match (said, left) {
+                (Some(said), Some(left)) => {
+                    Toast::new(said).description(left).tone(ToastTone::Error)
+                }
+                (None, Some(left)) => Toast::new(left).tone(ToastTone::Error),
+                (Some(said), None) => Toast::new(said).icon(IconName::Trash),
+                (None, None) => return,
+            },
+        );
+        // What waits for room can go on.
+        services(cx)
+            .engine
+            .uploads(|uploads| uploads.drive_changed());
+    }
+
+    // Uploads.
+
+    fn follow_uploads(&mut self, cx: &mut Context<Self>) {
+        if self.following.is_some() {
+            return;
+        }
+        let Some(mut watch) = services(cx).engine.watch_uploads() else {
+            return;
+        };
+        self.following = Some(cx.spawn(async move |this, cx| {
+            while watch.changed().await && this.update(cx, Self::uploads_changed).is_ok() {}
+        }));
+    }
+
+    fn uploads_changed(&mut self, cx: &mut Context<Self>) {
+        self.transfers.update(cx, |it, cx| it.renew(cx));
+        let Some(state) = uploads(cx) else {
+            return;
+        };
+        let new = state.finished.get(self.finished..).unwrap_or_default();
+        self.finished = state.finished.len();
+        if new.is_empty() {
+            return cx.notify();
+        }
+        let mut there: Vec<String> = Vec::new();
+        let mut files = self.files.value().cloned().unwrap_or_default();
+        for done in new {
+            let id = done.file.song.id;
+            let is_listed = files.iter().any(|file| file.song.id == id);
+            if done.already {
+                there.push(name_of(&done.path));
+            } else if let Some(space) = &mut self.space {
+                space.used += done.file.size;
+            }
+            if is_listed {
+                continue;
+            }
+            files.insert(0, Arc::new(done.file.clone()));
+            if let Some(total) = &mut self.total
+                && !done.already
+            {
+                *total += 1;
+            }
+        }
+        if self.files.value().is_some() {
+            self.show(files, true, cx);
+        }
+        match &*there {
+            [] => {}
+            [one] => toast(
+                cx,
+                Toast::new("云盘里已经有这个文件")
+                    .description(one.clone())
+                    .icon(IconName::Cloud),
+            ),
+            many => {
+                let said = format!("有 {} 个文件云盘里已经有了", many.len());
+                toast(cx, Toast::new(said).icon(IconName::Cloud));
+            }
+        }
+    }
+
+    fn room(&self) -> u64 {
+        let left = |space: CloudSpace| space.capacity.saturating_sub(space.used);
+        self.space.map_or(u64::MAX, left)
+    }
+
+    fn choose(&mut self, cx: &mut Context<Self>) {
+        if self.room() < NOTHING {
+            let this = cx.entity().downgrade();
+            let capacity = self.space.map_or(0, |space| space.capacity);
+            return dialogs::ask(
+                Question {
+                    title: "云盘满了".into(),
+                    text: format!("{} 都用完了，删掉一些才能再传。", capacity_words(capacity))
+                        .into(),
+                    ok: "从大到小看",
+                    danger: false,
+                    then: Rc::new(move |cx| {
+                        let _ = this.update(cx, |this, cx| this.largest(cx));
+                    }),
+                },
+                cx,
+            );
+        }
+        let this = cx.entity().downgrade();
+        choose_paths(Wanted::Files, "上传", cx, move |paths, cx| {
+            let _ = this.update(cx, |this, cx| this.send(paths, cx));
+        });
+    }
+
+    fn dropped(&mut self, dragged: Dragged, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = (dragged.into_iter())
+            .filter_map(|(path, is_folder)| (!is_folder).then_some(path))
+            .collect();
+        if files.is_empty() {
+            return toast(
+                cx,
+                Toast::new("只能放歌，不能放文件夹").icon(IconName::Folder),
+            );
+        }
+        self.send(files, cx);
+    }
+
+    fn send(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(answer) = services(cx).engine.uploads(|uploads| uploads.add(paths)) else {
+            return login::open(cx);
+        };
+        cx.spawn(async move |_, cx| {
+            let answer = answer.await;
+            cx.update(|cx| match answer {
+                Ok(added) if added.already > 0 => {
+                    let said = format!("有 {} 个已经在上传了", added.already);
+                    toast(cx, Toast::new(said).icon(IconName::CloudUpload));
+                }
+                Ok(_) => {}
+                Err(error) => complain("没能上传", &error, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Everything from the largest on, to pick what can go.
+    fn largest(&mut self, cx: &mut Context<Self>) {
+        self.turn_to(Tab::All, cx);
+        let largest = Sorting {
+            by: TrackColumn::Size,
+            from_end: true,
+        };
+        self.all.update(cx, |list, cx| {
+            list.put_in_order(Some(largest), cx);
+            list.start_picking(cx);
+        });
+        cx.notify();
+    }
+
+    // The page.
+
+    fn list(&self) -> &Entity<SongList> {
+        match self.tab {
+            Tab::All => &self.all,
+            Tab::Unmatched => &self.unmatched,
+        }
+    }
+
+    fn turn_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        self.turned = Some(Instant::now());
+        for (list, its) in [(&self.all, Tab::All), (&self.unmatched, Tab::Unmatched)] {
+            list.update(cx, |list, cx| list.set_shown(its == tab, cx));
+        }
+        cx.notify();
+    }
+
+    fn is_playing(&self, cx: &App) -> bool {
+        let playback = services(cx).playback.read(cx);
+        playback.is_from(Origin::Cloud) && playback.is_playing()
+    }
+
+    fn play_all(&self, cx: &mut Context<Self>) {
+        self.list().update(cx, |list, cx| list.play_all(cx));
+    }
+
+    fn meter(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let space = self.space?;
+        let left = self.room();
+        let is_low = left < LITTLE;
+        let big = match left {
+            _ if left < NOTHING => "满了".to_owned(),
+            _ if is_low => format!("只剩 {}", size(left)),
+            _ if space.used == 0 => "还没有用".to_owned(),
+            _ => size(space.used),
+        };
+        let has_files = self.files.value().is_some_and(|files| !files.is_empty());
+        let action = (is_low && has_files).then(|| {
+            PlaceButton::new("largest", IconName::ArrowUpDown, "从大到小看，删掉一些")
+                .on_click(cx.listener(|this, _, _, cx| this.largest(cx)))
+                .into_any_element()
+        });
+        let meter = Meter {
+            big: big.into(),
+            small: format!("共 {}", capacity_words(space.capacity)).into(),
+            used: (space.used as f64 / space.capacity.max(1) as f64) as f32,
+            other: 0.,
+            low: is_low.then_some(true),
+            action,
+        };
+        Some(meter.draw(window, cx).into_any_element())
+    }
+
+    fn header(&self, bare: bool, window: &Window, cx: &mut Context<Self>) -> ListHeader {
+        let header = ListHeader::new("header", &self.scroll, "云盘");
+        if bare {
+            return header;
+        }
+        let files = self.files.value();
+        let mut header = match files {
+            Some(files) => {
+                let count = self.total.unwrap_or(files.len()).max(files.len());
+                let header = header.fact(format!("{} 首", thousands(count)));
+                if files.is_empty() || self.next.is_some() || self.is_asking {
+                    header
+                } else {
+                    let time: Duration = files.iter().map(|file| file.song.duration).sum();
+                    header.fact(length(time))
+                }
+            }
+            None => {
+                let bar = lapis_ui::Skeleton::new().w(px(160.)).h(px(10.));
+                header.line(bar.rounded_full())
+            }
+        };
+        if let Some(meter) = self.meter(window, cx) {
+            header = header.aside(meter);
+        }
+        let is_empty = files.is_none_or(Vec::is_empty);
+        if files.is_some() && is_empty && self.transfers.read(cx).is_empty() {
+            return header;
+        }
+        let (label, icon) = if self.is_playing(cx) {
+            ("暂停", IconName::PauseFilled)
+        } else {
+            ("播放全部", IconName::PlayFilled)
+        };
+        header
+            .action(
+                Button::new("play-all", label)
+                    .icon(icon)
+                    .variant(ButtonVariant::Primary)
+                    .min_width(px(102.))
+                    .disabled(is_empty)
+                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
+            )
+            .action(
+                Button::new("shuffle-all", "随机播放")
+                    .icon(IconName::Shuffle)
+                    .disabled(is_empty)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.list().update(cx, |list, cx| list.play_shuffled(cx));
+                    })),
+            )
+            .action(
+                Button::new("upload", "上传")
+                    .icon(IconName::CloudUpload)
+                    .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+            )
+            .action(
+                IconButton::new("pick", IconName::ListChecks)
+                    .tooltip("多选")
+                    .disabled(is_empty)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.list().update(cx, |list, cx| {
+                            if list.is_picking() {
+                                list.drop_picks(cx);
+                            } else {
+                                list.start_picking(cx);
+                            }
+                        });
+                    })),
+            )
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let files = self.files.value().map_or(0, Vec::len);
+        let count = self.total.unwrap_or(files).max(files);
+        let unmatched = self.unmatched.read(cx).len();
+        let mut row = Tabs::new("tabs", usize::from(self.tab == Tab::Unmatched))
+            .items(["全部", "没匹配上"])
+            .divider(true);
+        if count > 0 {
+            row = row.count(0, thousands(count));
+        }
+        // Before all of them are there nobody knows.
+        if unmatched > 0 && self.next.is_none() && !self.is_asking {
+            row = row.count(1, thousands(unmatched));
+        }
+        let this = cx.entity();
+        row.on_change(move |index, _, cx| {
+            let tab = [Tab::All, Tab::Unmatched][index];
+            this.update(cx, |this, cx| this.turn_to(tab, cx));
+        })
+        .tools(FindField::new("find", &self.find))
+    }
+
+    /// The rest is on its way, and the order may change with it.
+    fn fetching(&self, cx: &App) -> Option<AnyElement> {
+        if !self.is_asking || !self.needs_all(cx) {
+            return None;
+        }
+        let there = self.files.value().map_or(0, Vec::len);
+        let all = self.total.unwrap_or(there).max(there);
+        let theme = cx.theme();
+        Some(
+            div()
+                .px(px(metrics::GUTTER))
+                .pb(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(Spinner::new(px(13.), theme.text_tertiary))
+                .child(format!(
+                    "正在取其余的文件，{} / {}",
+                    thousands(there),
+                    thousands(all)
+                ))
+                .into_any_element(),
+        )
+    }
+
+    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+        if self.files.value().is_none() {
+            return pending(&self.scroll, cx);
+        }
+        let list = self.list().clone();
+        if !list.read(cx).is_empty() {
+            return div()
+                .children(self.fetching(cx))
+                .child(list)
+                .into_any_element();
+        }
+        let message = match self.tab {
+            Tab::Unmatched if self.is_asking || self.next.is_some() => {
+                return pending(&self.scroll, cx);
+            }
+            Tab::Unmatched => Message::new(IconName::CircleCheck, "都匹配上了")
+                .text("新传的文件对不上线上的歌时，会放在这里"),
+            Tab::All => Message::new(IconName::Cloud, "传完的歌会出现在这里"),
+        };
+        message.into_any_element()
+    }
+}
+
+fn capacity_words(bytes: u64) -> String {
+    const GB: u64 = 1024 * 1024 * 1024;
+    if bytes >= GB && bytes.is_multiple_of(GB) {
+        format!("{} GB", bytes / GB)
+    } else {
+        size(bytes)
+    }
+}
+
+fn offer(dragged: &Dragged) -> Offer {
+    if dragged.iter().any(|(_, is_folder)| !is_folder) {
+        Offer {
+            icon: IconName::CloudUpload,
+            title: "松手上传".into(),
+            text: SOUNDS.into(),
+        }
+    } else {
+        Offer {
+            icon: IconName::Folder,
+            title: "只能放歌".into(),
+            text: "文件夹要打开，把里面的文件拖进来".into(),
+        }
+    }
+}
+
+impl Page for CloudPage {
+    fn scroll(&self) -> &PageScroll {
+        &self.scroll
+    }
+
+    fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
+        let page = this.clone();
+        let has_songs = !this.read(cx).all.read(cx).is_empty();
+        let play: Action = Rc::new(move |_, cx| {
+            page.update(cx, |page, cx| page.play_all(cx));
+        });
+        Some(Headline {
+            title: SharedString::from("云盘"),
+            cover: CoverArt::Sign(IconName::Cloud),
+            playing: this.read(cx).is_playing(cx),
+            play: has_songs.then_some(play),
+        })
+    }
+
+    fn show_playing(this: &Entity<Self>, cx: &mut App) {
+        this.update(cx, |this, cx| {
+            this.turn_to(Tab::All, cx);
+            if this.files.value().is_some() {
+                this.all.read(cx).show_playing(cx);
+            } else {
+                this.shows_playing = true;
+            }
+        });
+    }
+}
+
+impl Render for CloudPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = PageFrame::new("cloud", &self.scroll);
+        if !account::is_signed_in(cx) {
+            let message = Message::new(IconName::Cloud, "登录后使用云盘")
+                .text("把自己的歌传上去，换一台电脑也能听")
+                .action(
+                    Button::new("sign-in", "登录")
+                        .icon(IconName::User)
+                        .variant(ButtonVariant::Primary)
+                        .on_click(|_, _, cx| login::open(cx)),
+                );
+            return ComponentUse::new(&META).tag(frame.child(message.page()));
+        }
+        if let Phase::Failed(error) = self.files.phase()
+            && self.files.value().is_none()
+        {
+            let error = error.clone();
+            let this = cx.entity().downgrade();
+            let retry = move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.load(cx));
+            };
+            let message = if error.kind == ErrorKind::Offline {
+                Message::new(IconName::WifiOff, "没有网络")
+                    .text("云盘里的歌要联网才能听，下载好的和本地的还能放")
+                    .action(
+                        Button::new("local", "去本地与下载")
+                            .on_click(|_, _, cx| navigator::go(Route::Local, cx)),
+                    )
+                    .action(
+                        Button::new("retry", "重试")
+                            .icon(IconName::RotateCw)
+                            .on_click(move |_, window, cx| retry(window, cx)),
+                    )
+            } else {
+                crate::pages::failure(&error, retry)
+            };
+            let frame = frame
+                .child(self.header(true, window, cx))
+                .child(message.below(px(96.)));
+            return ComponentUse::new(&META).tag(frame);
+        }
+        self.go_on(cx);
+        let header = self.header(false, window, cx);
+        let is_empty =
+            self.files.value().is_some_and(Vec::is_empty) && self.transfers.read(cx).is_empty();
+        let mut frame = frame.child(header);
+        if is_empty {
+            let message = Message::new(IconName::CloudUpload, "云盘还是空的")
+                .text("把自己的歌拖进来，换一台电脑也能听")
+                .action(
+                    Button::new("choose", "选择文件")
+                        .icon(IconName::Plus)
+                        .variant(ButtonVariant::Primary)
+                        .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
+                );
+            frame = frame.child(message.below(px(130.)));
+        } else {
+            let content = coming(div().child(self.content(cx)), self.turned, window, cx);
+            frame = frame
+                .child(self.transfers.clone())
+                .child(
+                    div()
+                        .px(px(metrics::GUTTER))
+                        .pb(px(8.))
+                        .child(self.tabs(cx)),
+                )
+                .child(content);
+            let list = self.list().clone();
+            if !list.read(cx).is_empty() {
+                frame = frame.guide(list.read(cx).guide(cx));
+            }
+            for floating in SongList::above(&list, window, cx) {
+                frame = frame.above(floating);
+            }
+        }
+        let frame = frame.above(DropZone::layer(&self.drop, window, cx));
+        ComponentUse::new(&META).tag(frame)
+    }
+}

@@ -239,6 +239,8 @@ enum Body {
     Panel {
         build: PanelBuilder,
         radius: Pixels,
+        /// How much of the window's colour is mixed into its glass.
+        backing: f32,
     },
 }
 
@@ -283,7 +285,7 @@ struct Host {
 impl Global for Host {}
 
 /// Whether `owner` is what the open menu or panel belongs to.
-pub(crate) fn is_open(owner: &ElementId, cx: &App) -> bool {
+pub fn is_open(owner: &ElementId, cx: &App) -> bool {
     cx.try_global::<Host>()
         .and_then(|host| host.open.as_ref())
         .is_some_and(|open| open.owner == *owner)
@@ -313,6 +315,18 @@ fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_with(owner, anchoring, toggles, body, true, window, cx);
+}
+
+fn open_with(
+    owner: ElementId,
+    anchoring: Anchoring,
+    toggles: Option<MouseButton>,
+    body: Body,
+    takes_focus: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     close(window, cx);
     hide_tip(window, cx);
     let focus = cx.focus_handle();
@@ -333,7 +347,9 @@ fn open(
         generation: host.generation,
         _popup: popup,
     });
-    focus.focus(window, cx);
+    if takes_focus {
+        focus.focus(window, cx);
+    }
     // What opened it is drawn as pressed, wherever it is.
     window.refresh();
 }
@@ -358,6 +374,37 @@ pub fn open_menu(
     let body = menu_body(Rc::new(menu), true, window, cx);
     let anchoring = Anchoring::Pointer(at.bottom_left());
     open(id.into(), anchoring, None, body, window, cx);
+}
+
+/// Opens a panel below a field one types into. The field keeps the focus, and
+/// with it all keys; a press on it leaves the panel open. `content` must keep a
+/// press from moving the focus. `backing` is how much of the window's colour the
+/// glass has.
+pub fn open_suggestions<E: IntoElement>(
+    id: &ElementId,
+    field: Bounds<Pixels>,
+    (radius, backing): (Pixels, f32),
+    content: impl Fn(&mut Window, &mut App) -> E + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let body = Body::Panel {
+        build: Rc::new(move |window, cx| content(window, cx).into_any_element()),
+        radius,
+        backing,
+    };
+    let anchoring = Anchoring::Trigger {
+        trigger: field,
+        clear: field,
+        above: false,
+    };
+    let toggles = Some(MouseButton::Left);
+    open_with(id.clone(), anchoring, toggles, body, false, window, cx);
+}
+
+/// Whether that is what is open.
+pub fn has_suggestions(id: &ElementId, cx: &App) -> bool {
+    is_open(id, cx)
 }
 
 /// Closes whatever menu or panel is open.
@@ -440,6 +487,13 @@ fn settle(outcome: Outcome, window: &mut Window, cx: &mut App) {
             action(window, cx);
             rebuild_menu(window, cx);
         }
+    }
+}
+
+/// Builds the open menu again, for one that waits for what is to be in it.
+pub fn refresh_menu(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Host>() {
+        rebuild_menu(window, cx);
     }
 }
 
@@ -606,13 +660,13 @@ impl FloatLayer {
 /// belongs to it.
 fn made(
     content: impl IntoElement,
-    radius: Pixels,
+    (radius, backing): (Pixels, f32),
     room: Option<&FloatRoom>,
     theme: &crate::Theme,
 ) -> (gpui::Div, Effect) {
     let content = div().child(content);
     if room.is_none() {
-        return (content, Glass::small(radius).effect(theme));
+        return (content, Glass::small(radius).backing(backing).effect(theme));
     }
     let solid = content
         .rounded(radius)
@@ -628,6 +682,7 @@ struct Content {
     root: AnyElement,
     submenu: Option<OpenSubmenu>,
     radius: Pixels,
+    backing: f32,
     anchoring: Anchoring,
     generation: usize,
     focus: FocusHandle,
@@ -660,6 +715,7 @@ fn content(
 
     let (anchoring, generation, toggles) = (float.anchoring, float.generation, float.toggles);
     let focus = float.focus.clone();
+    let mut backing = 0.;
     let (root, submenu, radius) = match &float.body {
         Body::Menu { state, .. } => {
             let height = match room {
@@ -670,8 +726,13 @@ fn content(
             let (root, submenu) = menu_panel(state, !leaving, max_height, cx);
             (root, submenu, cx.theme().radius_lg)
         }
-        Body::Panel { build, radius } => {
+        Body::Panel {
+            build,
+            radius,
+            backing: mixed,
+        } => {
             let (build, radius) = (build.clone(), *radius);
+            backing = *mixed;
             (build(window, cx), None, radius)
         }
     };
@@ -679,6 +740,7 @@ fn content(
         root,
         submenu,
         radius,
+        backing,
         anchoring,
         generation,
         focus,
@@ -728,6 +790,7 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
 /// The open float.
 fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let content = content(false, room, window, cx)?;
+    let look = (content.radius, content.backing);
     let opened = cx.global::<Host>().open.as_ref()?.opened;
     let age = |since: Instant| {
         if cx.reduce_motion() {
@@ -747,7 +810,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
         // Keeps Tab from moving focus out of what is open.
         .focus_trap("float", &content.focus);
     let beside = Rc::new(Cell::new(Bounds::default()));
-    let (panel, effect) = made(panel, content.radius, room, cx.theme());
+    let (panel, effect) = made(panel, look, room, cx.theme());
     let growing = Growing {
         child: panel.id(("float", content.generation)).into_any_element(),
         anchoring: content.anchoring,
@@ -768,7 +831,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
     let submenu = content.submenu.map(|submenu| {
         let (opacity, scale) = grown(SUBMENU_SEED, submenu_age.unwrap_or(GROW));
         let panel = frame(submenu.panel, true, cx);
-        let (panel, effect) = made(panel, content.radius, room, cx.theme());
+        let (panel, effect) = made(panel, look, room, cx.theme());
         Growing {
             child: panel.into_any_element(),
             anchoring: Anchoring::Beside(submenu.item),
@@ -792,6 +855,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
         return None;
     }
     let content = content(true, room, window, cx)?;
+    let look = (content.radius, content.backing);
     let gone = |effect: Effect, opacity: f32, scale: f32| {
         let end = scale.min(0.9);
         effect
@@ -799,7 +863,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
             .scale(scale + (end - scale) * progress)
     };
     let root = frame(content.root, false, cx);
-    let (root, effect) = made(root, content.radius, room, cx.theme());
+    let (root, effect) = made(root, look, room, cx.theme());
     let root = Growing {
         child: root.id(("float", content.generation)).into_any_element(),
         anchoring: content.anchoring,
@@ -812,7 +876,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
     let submenu = content.submenu.map(|submenu| {
         let (opacity, scale) = grown(SUBMENU_SEED, since.duration_since(submenu.opened));
         let panel = frame(submenu.panel, false, cx);
-        let (panel, effect) = made(panel, content.radius, room, cx.theme());
+        let (panel, effect) = made(panel, look, room, cx.theme());
         Growing {
             child: panel.into_any_element(),
             anchoring: Anchoring::Beside(submenu.item),
@@ -1058,6 +1122,18 @@ pub fn hide_tip(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// What a tip was about has moved from under the pointer, or a moment later
+/// will have.
+pub(crate) fn scrolled(window: &mut Window, cx: &mut App) {
+    let has_tip = |host: &Host| {
+        let tip = host.tip.as_ref();
+        tip.is_some_and(|tip| !matches!(tip.state, TipState::Leaving(_)))
+    };
+    if cx.try_global::<Host>().is_some_and(has_tip) {
+        window.defer(cx, hide_tip);
+    }
+}
+
 fn draw_tip(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let window_id = window.window_handle().window_id();
     let tip = cx.try_global::<Host>()?.tip.as_ref()?;
@@ -1093,7 +1169,7 @@ fn draw_tip(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opti
             .text_color(theme.text)
             .whitespace_nowrap()
             .child(text);
-        let (words, effect) = made(words, radius, room, theme);
+        let (words, effect) = made(words, (radius, 0.), room, theme);
         Growing {
             child: words.into_any_element(),
             anchoring: Anchoring::Trigger {
@@ -1249,6 +1325,7 @@ pub(crate) fn opening(
                     Opens::Panel { build, radius } => Body::Panel {
                         build: build.clone(),
                         radius: *radius,
+                        backing: 0.,
                     },
                 };
                 let toggles = Some(MouseButton::Left);

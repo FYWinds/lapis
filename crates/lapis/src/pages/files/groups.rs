@@ -1,0 +1,267 @@
+//! The albums, the artists and the folders of the music on this machine: cards
+//! that play what is here, and lead to it.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use gpui::{AnyElement, App, Pixels, SharedString, Window, prelude::*};
+use lapis_files::{Group, LocalSong};
+use lapis_model::{Artwork, Origin, PlayMode, Scene};
+use lapis_player::queue::{Candidate, Source};
+use lapis_ui::format::thousands;
+use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem};
+
+use super::name_of;
+use super::shelf::shelf;
+use crate::route::{LocalPart, Route};
+use crate::services::services;
+use crate::{artwork, navigator, song_actions};
+
+/// A number for a key, the same in every run.
+pub fn key_of(key: &str) -> u64 {
+    key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupKind {
+    Album,
+    Artist,
+}
+
+impl GroupKind {
+    fn part(self, group: &Group) -> LocalPart {
+        match self {
+            Self::Album => LocalPart::Album(key_of(&group.key)),
+            Self::Artist => LocalPart::Artist(key_of(&group.key)),
+        }
+    }
+
+    pub fn title(self, group: &Group) -> SharedString {
+        match self {
+            _ if !group.name.is_empty() => group.name.clone().into(),
+            Self::Album => "未知专辑".into(),
+            Self::Artist => "未知歌手".into(),
+        }
+    }
+}
+
+/// Where songs of the library are played from, by the name of the list.
+pub fn source(name: impl Into<Arc<str>>) -> Source {
+    Source {
+        origin: Origin::Local,
+        name: name.into(),
+        scene: Scene::Elsewhere,
+    }
+}
+
+pub const LOCAL: &str = "本地音乐";
+pub const DOWNLOADS: &str = "下载";
+
+/// The page of the list something was played from.
+pub fn route_of(source: &Source, cx: &mut App) -> Route {
+    if &*source.name == DOWNLOADS {
+        return Route::Downloads;
+    }
+    if &*source.name == LOCAL {
+        return Route::Local;
+    }
+    let state = shelf(cx).read(cx).local().clone();
+    let find = |kind: GroupKind, groups: Arc<[Group]>| {
+        let is_it = |group: &&Group| *kind.title(group) == *source.name;
+        groups.iter().find(is_it).map(|group| kind.part(group))
+    };
+    let part = find(GroupKind::Album, state.songs.albums())
+        .or_else(|| find(GroupKind::Artist, state.songs.artists()))
+        .or_else(|| {
+            let is_it = |folder: &&lapis_files::Folder| name_of(&folder.path) == *source.name;
+            let folder = state.folders.iter().find(is_it);
+            folder.map(|folder| LocalPart::Folder(folder.id))
+        });
+    part.map_or(Route::Local, Route::LocalPart)
+}
+
+/// The page of a group in the catalogue.
+pub fn page_of(origin: Origin) -> Option<Route> {
+    match origin {
+        Origin::Album(id) => Some(Route::Album(id)),
+        Origin::Artist(id) => Some(Route::Artist(id)),
+        _ => None,
+    }
+}
+
+fn candidates(songs: &[Arc<LocalSong>], cx: &mut App) -> Vec<Candidate> {
+    let entries = shelf(cx).read(cx).entries_of(songs);
+    let candidate = |entry: &crate::song_list::Entry| {
+        Some(Candidate {
+            track: entry.track,
+            ..Candidate::from(&**entry.song.as_ref()?)
+        })
+    };
+    entries.iter().filter_map(candidate).collect()
+}
+
+/// Whether what plays is from this list, and `true` while it is not paused.
+pub fn playing(source: &Source, cx: &App) -> Option<bool> {
+    let playback = services(cx).playback.read(cx);
+    (playback.is_from_list(source)).then(|| playback.is_playing())
+}
+
+/// Plays them, or pauses and goes on if they are what plays.
+pub fn toggle(songs: &[Arc<LocalSong>], source: Source, cx: &mut App) {
+    let playback = services(cx).playback.clone();
+    if playback.read(cx).is_from_list(&source) {
+        return playback.read(cx).toggle(cx);
+    }
+    play_anew(songs, source, false, cx);
+}
+
+pub fn play_anew(songs: &[Arc<LocalSong>], source: Source, shuffled: bool, cx: &mut App) {
+    let list = candidates(songs, cx);
+    let playback = services(cx).playback.clone();
+    playback.update(cx, |playback, cx| {
+        if shuffled {
+            playback.choose_mode(PlayMode::Shuffle, true, cx);
+        }
+        playback.play_list(list, None, source, cx);
+    });
+}
+
+fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
+    let title = kind.title(group);
+    let play = |shuffled: bool| {
+        let (songs, source) = (group.songs.clone(), source(title.to_string()));
+        move |_: &mut Window, cx: &mut App| play_anew(&songs, source.clone(), shuffled, cx)
+    };
+    let (icon, label) = song_actions::next_words(cx);
+    let next = {
+        let (songs, title) = (group.songs.clone(), title.clone());
+        move |_: &mut Window, cx: &mut App| {
+            let list = candidates(&songs, cx);
+            song_actions::line_up(&title, list, source(title.to_string()), cx);
+        }
+    };
+    let menu = Menu::new()
+        .item(
+            MenuItem::new("播放")
+                .icon(IconName::Play)
+                .on_select(play(false)),
+        )
+        .item(
+            MenuItem::new("随机播放")
+                .icon(IconName::Shuffle)
+                .on_select(play(true)),
+        )
+        .item(MenuItem::new(label).icon(icon).on_select(next))
+        .separator();
+    let menu = match group.page.and_then(page_of) {
+        Some(route) => {
+            let (icon, label) = match kind {
+                GroupKind::Album => (IconName::Album, "查看完整专辑"),
+                GroupKind::Artist => (IconName::MicVocal, "查看歌手"),
+            };
+            menu.item(
+                MenuItem::new(label)
+                    .icon(icon)
+                    .on_select(move |_, cx| navigator::go(route, cx)),
+            )
+        }
+        None => menu,
+    };
+    let Some(first) = group.songs.first() else {
+        return menu;
+    };
+    let path = first.path.clone();
+    menu.item(
+        MenuItem::new("在资源管理器里打开")
+            .icon(IconName::FolderOpen)
+            .on_select(move |_, cx| crate::outside::reveal(&path, cx)),
+    )
+}
+
+/// The picture of the first song, and what colours it if it has none.
+pub fn picture(songs: &[Arc<LocalSong>]) -> (Artwork, u64) {
+    let Some(song) = songs.first() else {
+        return (Artwork::None, 0);
+    };
+    let album = song.song().album;
+    (album.artwork, album.id.0)
+}
+
+/// An album or an artist among many.
+pub fn card(
+    kind: GroupKind,
+    group: &Group,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let shape = match kind {
+        GroupKind::Album => CardShape::Square,
+        GroupKind::Artist => CardShape::Round,
+    };
+    let title = kind.title(group);
+    let count = format!("{} 首", thousands(group.songs.len()));
+    let details = match kind {
+        GroupKind::Album if group.artist.is_empty() => format!("未知歌手 · {count}"),
+        GroupKind::Album => format!("{} · {count}", group.artist),
+        GroupKind::Artist => count,
+    };
+    let (artwork, seed) = picture(&group.songs);
+    let side = Card::cover_size(shape, width);
+    let cover = artwork::cover(&artwork, seed, side, window, cx);
+    let list = source(title.to_string());
+    let part = kind.part(group);
+    let (songs, plays) = (group.songs.clone(), list.clone());
+    let group = group.clone();
+    Card::new(("group", key_of(&group.key)), shape, width, title)
+        .cover(cover)
+        .details(details)
+        .playing(playing(&list, cx))
+        .on_open(move |_, _, cx| navigator::go(Route::LocalPart(part), cx))
+        .on_play(move |_, _, cx| toggle(&songs, plays.clone(), cx))
+        .menu(move |_, cx| menu(kind, &group, cx))
+        .into_any_element()
+}
+
+/// What a page about one of them shows.
+pub struct Opened {
+    pub title: SharedString,
+    pub songs: Arc<[Arc<LocalSong>]>,
+    /// Its page in the catalogue.
+    pub page: Option<Origin>,
+    pub artist: SharedString,
+    pub path: Option<Arc<Path>>,
+}
+
+/// `None`: there is nothing left of it.
+pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
+    let state = shelf(cx).read(cx).local().clone();
+    let of = |kind: GroupKind, groups: Arc<[Group]>, key: u64| {
+        let group = groups.iter().find(|group| key_of(&group.key) == key)?;
+        Some(Opened {
+            title: kind.title(group),
+            songs: group.songs.clone(),
+            page: group.page,
+            artist: group.artist.clone().into(),
+            path: None,
+        })
+    };
+    match part {
+        LocalPart::Album(key) => of(GroupKind::Album, state.songs.albums(), key),
+        LocalPart::Artist(key) => of(GroupKind::Artist, state.songs.artists(), key),
+        LocalPart::Folder(id) => {
+            let folder = state.folders.iter().find(|folder| folder.id == id)?;
+            let mut songs = state.songs.of_folder(id);
+            songs.reverse();
+            Some(Opened {
+                title: name_of(&folder.path).into(),
+                songs: songs.into(),
+                page: None,
+                artist: SharedString::default(),
+                path: Some(folder.path.clone()),
+            })
+        }
+    }
+}

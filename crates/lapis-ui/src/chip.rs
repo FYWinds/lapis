@@ -4,7 +4,9 @@ use gpui::{
 };
 
 use crate::menu::MenuTrigger;
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName, component_meta,
+};
 
 static META: ComponentMeta = component_meta!("Chip");
 
@@ -17,6 +19,7 @@ pub struct Chip {
     label: SharedString,
     count: Option<SharedString>,
     before: Option<IconName>,
+    cover: Option<CoverArt>,
     chosen: bool,
     removable: bool,
     disabled: bool,
@@ -33,6 +36,7 @@ impl Chip {
             label: label.into(),
             count: None,
             before: None,
+            cover: None,
             chosen: false,
             removable: false,
             disabled: false,
@@ -44,6 +48,12 @@ impl Chip {
 
     pub fn icon(mut self, icon: IconName) -> Self {
         self.before = Some(icon);
+        self
+    }
+
+    /// Something that has a picture, which stands before its name.
+    pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
+        self.cover = Some(art.into());
         self
     }
 
@@ -94,11 +104,16 @@ impl RenderOnce for Chip {
         let theme = cx.theme();
         let (pressed, text, accent) = (theme.pressed, theme.text, theme.accent);
         let chosen = self.chosen;
+        let cover = (self.cover).map(|art| Cover::new(art, px(20.)).radius(px(10.)));
         let mut chip = gpui_base::Button::new(self.id)
             .flex_none()
             .h(px(28.))
             .px(px(12.))
             .gap(px(5.))
+            // A name of its own can be of any length.
+            .when(cover.is_some(), |chip| {
+                chip.pl(px(4.)).gap(px(7.)).max_w(px(200.))
+            })
             .rounded_full()
             .text_size(theme.text_small)
             .whitespace_nowrap()
@@ -124,7 +139,8 @@ impl RenderOnce for Chip {
                 }
             })
             .children(self.before.map(|icon| Icon::new(icon).size(px(13.))))
-            .child(self.label.clone())
+            .children(cover)
+            .child(gpui::div().min_w_0().truncate().child(self.label.clone()))
             .children(self.count.map(|count| {
                 gpui::div()
                     .text_size(theme.text_caption)

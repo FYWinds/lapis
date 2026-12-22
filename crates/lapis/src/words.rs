@@ -1,8 +1,20 @@
 //! What is said about things that do not work.
 
 use gpui::SharedString;
-use lapis_model::{Block, Error, ErrorKind};
+use lapis_model::{AlbumKind, Block, DeviceKind, Error, ErrorKind};
 use lapis_player::queue::Refused;
+use lapis_ui::IconName;
+
+/// What something was played on. This is a computer, too, so nothing about
+/// those.
+pub fn device(device: DeviceKind) -> Option<(IconName, SharedString)> {
+    match device {
+        DeviceKind::Phone => Some((IconName::Smartphone, "手机".into())),
+        DeviceKind::Tablet => Some((IconName::Tablet, "平板".into())),
+        DeviceKind::Car => Some((IconName::Car, "车机".into())),
+        DeviceKind::Computer | DeviceKind::Other => None,
+    }
+}
 
 /// Why a song does not play.
 pub fn blocked(why: Block) -> &'static str {
@@ -46,4 +58,14 @@ pub fn trouble(error: &Error) -> SharedString {
         ErrorKind::NoOutput => "没有可以播放声音的设备",
     }
     .into()
+}
+
+/// What kind of album it is, in a word.
+pub fn album_kind(kind: &AlbumKind) -> &str {
+    match kind {
+        AlbumKind::Album => "专辑",
+        AlbumKind::Ep => "EP",
+        AlbumKind::Single => "单曲",
+        AlbumKind::Other(name) => name,
+    }
 }

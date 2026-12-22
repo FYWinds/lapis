@@ -26,9 +26,11 @@
 //! shot NAME [X Y W H]      writes NAME.png
 //! carry X Y PATH           a file or folder of another program, still held
 //! drop X Y                 lets go of it
+//! leave                    or takes it away again
 //! burst NAME COUNT TIME [X Y W H]
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
+//! open PAGE                as it is saved, such as `playlist/2`
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
@@ -237,6 +239,10 @@ async fn run(
                 }
             }
         }
+        "leave" => {
+            let event = PlatformInput::FileDrop(FileDropEvent::Exited);
+            send(window, cx, [event]).await?;
+        }
         "wheel" | "pad" => {
             let position = place(&mut words)?;
             let way = number(&mut words)?;
@@ -367,6 +373,14 @@ async fn run(
                 "main" => main,
                 _ => named.ok_or("no such window")?,
             };
+        }
+        "open" => {
+            let page = words.next().ok_or("no page")?;
+            let open = cx.update(|cx| {
+                let open = cx.global::<DevTools>().open?;
+                open(page, cx).then_some(())
+            });
+            open.ok_or("no such page")?;
         }
         "quit" => cx.update(|cx| cx.quit()),
         "exercise" => cx.update(crate::frame_log::exercise),

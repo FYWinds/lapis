@@ -16,10 +16,12 @@ use lapis_ui::{
     Palette, Progress, QualityMark, Trouble, format,
 };
 
+use crate::pages::files;
 use crate::playback::{MODES, QUALITIES, no_heartbeat};
 use crate::route::Route;
+use crate::search::Term;
 use crate::services::services;
-use crate::{account, artwork, navigator, player, words};
+use crate::{account, artwork, navigator, player, things, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -221,24 +223,47 @@ impl Now {
     }
 }
 
-/// What the current track was started from: what kind of thing that is, what it
-/// is called, and its page. Not for what the user put into the queue.
-pub fn source(queue: &Queue) -> Option<(&'static str, SharedString, Option<Route>)> {
+/// What the current track was started from: what kind of thing that is, and
+/// what it is called. Not for what the user put into the queue.
+pub fn source(queue: &Queue) -> Option<(&'static str, SharedString)> {
     if queue.is_from_line() {
         return None;
     }
     if queue.is_roaming() {
-        return Some(("", "私人漫游".into(), Some(Route::Roam)));
+        return Some(("", "私人漫游".into()));
     }
     let source = queue.current()?.source?;
-    let (kind, route) = match source.origin {
-        Origin::Playlist(id) => ("歌单", Some(Route::Playlist(id))),
-        Origin::Album(id) => ("专辑", Some(Route::Album(id))),
-        Origin::Artist(id) => ("歌手", Some(Route::Artist(id))),
-        Origin::Podcast(id) => ("播客", Some(Route::Podcast(id))),
-        _ => ("", None),
+    let kind = match source.origin {
+        Origin::Playlist(_) => "歌单",
+        Origin::Album(_) => "专辑",
+        Origin::Artist(_) => "歌手",
+        Origin::Podcast(_) => "播客",
+        Origin::Search => return Some(("搜索", format!("「{}」", source.name).into())),
+        _ => "",
     };
-    Some((kind, source.name.clone().into(), route))
+    Some((kind, source.name.clone().into()))
+}
+
+/// The page of what the current track was started from.
+fn source_route(cx: &mut App) -> Option<Route> {
+    let queue = services(cx).playback.read(cx).snapshot().queue.clone();
+    if queue.is_roaming() {
+        return Some(Route::Roam);
+    }
+    let source = queue.current()?.source?;
+    match source.origin {
+        Origin::Local => Some(files::route_of(source, cx)),
+        Origin::Cloud => Some(Route::Cloud),
+        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
+        Origin::Album(id) => Some(Route::Album(id)),
+        Origin::Artist(id) => Some(Route::Artist(id)),
+        Origin::Podcast(id) => Some(Route::Podcast(id)),
+        Origin::Daily => Some(Route::Daily),
+        Origin::Roam => Some(Route::Roam),
+        Origin::Search => Some(Route::Search(Term::named(&source.name))),
+        Origin::Recent => Some(Route::Recent),
+        Origin::Other => None,
+    }
 }
 
 /// Likes a song or takes that back, and says which it was.
@@ -321,6 +346,17 @@ pub fn needs(quality: Quality) -> Membership {
         Quality::Standard | Quality::Higher | Quality::ExHigh => Membership::None,
         Quality::Lossless | Quality::HiRes | Quality::JyEffect => Membership::Vip,
         Quality::Dolby | Quality::JyMaster | Quality::Sky | Quality::Vivid => Membership::Svip,
+    }
+}
+
+/// What the account lacks to have songs in it, if it lacks something.
+pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
+    let needs = needs(quality);
+    match needs {
+        _ if needs <= membership(cx) => None,
+        Membership::None => None,
+        Membership::Vip => Some("VIP"),
+        Membership::Svip => Some("SVIP"),
     }
 }
 
@@ -451,7 +487,10 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     if queue.is_from_line() {
         return Some(line.child("你加到队列里的"));
     }
-    let (kind, name, route) = source(queue)?;
+    let (kind, name) = source(queue)?;
+    let leads = queue.is_roaming()
+        || (queue.current().and_then(|entry| entry.source))
+            .is_some_and(|source| source.origin != Origin::Other);
     let name = div()
         .id(id)
         .ml(px(6.))
@@ -460,13 +499,15 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink)
         .child(name)
-        .when_some(route, |name, route| {
+        .when(leads, |name| {
             name.occlude()
                 .cursor_pointer()
                 .hover(|style| style.underline())
-                .on_click(move |_, _, cx| {
-                    player::leave(cx);
-                    navigator::show_playing(route, cx);
+                .on_click(|_, _, cx| {
+                    if let Some(route) = source_route(cx) {
+                        player::leave(cx);
+                        navigator::show_playing(route, cx);
+                    }
                 })
         });
     Some(

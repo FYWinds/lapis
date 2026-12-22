@@ -3,21 +3,27 @@
 mod account;
 mod arrangement;
 mod artwork;
+mod asked;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
+mod collection;
 mod comments;
 mod controls;
+mod days;
 mod desktop;
 mod dialogs;
 mod engine;
 mod episode_view;
+mod episodes;
 #[cfg(any(test, feature = "devtools"))]
 mod fixtures;
 mod introduction;
 mod keys;
 mod library;
+mod listened;
 mod login;
 mod logs;
+#[allow(dead_code, reason = "comes with the full page")]
 mod lyrics;
 mod main_window;
 mod navigator;
@@ -27,10 +33,12 @@ mod now_bar;
 mod onboarding;
 mod outside;
 mod pages;
+mod people;
 mod playback;
 mod player;
 mod qr_code;
 mod queue_pane;
+mod roaming;
 mod route;
 mod search;
 mod services;
@@ -184,6 +192,7 @@ fn source() -> Source {
     }
     let dir = std::env::var_os("LAPIS_DEV_DIR").map(std::path::PathBuf::from);
     let backend = Arc::<fixtures::FakeBackend>::default();
+    fixtures::set_past(true);
     // For what is only seen before anything was kept.
     if let Ok(scene) = std::env::var("LAPIS_DEV_SCENE")
         && let Some((scene, ..)) = fixtures::Scene::ALL.iter().find(|it| it.1 == scene)
@@ -248,6 +257,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_looks(cx);
         offer_mini(cx);
         offer_sessions(backend, cx);
+        offer_listened(cx);
         offer_outputs(backend, cx);
         offer_trials(backend, cx);
         offer_first_start(cx);
@@ -257,7 +267,64 @@ fn offer_choices(source: &Source, cx: &mut App) {
     fixtures::offer(cx);
     desktop::lyrics::dev::offer(cx);
     lapis_devtools::set_report(cx, Box::new(report));
+    lapis_devtools::set_open(cx, |page, cx| {
+        let route = Route::from_id(page);
+        route.map(|route| navigator::go(route, cx)).is_some()
+    });
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "home",
+            title: "首页的样子",
+            note: "改的是设置里的那一项",
+            options: vec![("covers", "封面"), ("today", "今天"), ("shelves", "货架")],
+            current: Box::new(|cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let home = services::services(cx).settings.read(cx).appearance.home;
+                HOMES.iter().position(|it| *it == home).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| settings.appearance.home = HOMES[index]);
+                }
+            }),
+        },
+    );
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "hour",
+            title: "现在几点",
+            note: "首页的问候和推荐跟着它变，回到首页时才换",
+            options: vec![
+                ("clock", "看钟"),
+                ("8", "8:40"),
+                ("14", "14:40"),
+                ("21", "21:40"),
+                ("1", "1:40"),
+            ],
+            current: Box::new(|_| {
+                let hour = days::HOUR.load(std::sync::atomic::Ordering::Relaxed);
+                HOURS.iter().position(|it| *it == hour).unwrap_or(0)
+            }),
+            choose: Rc::new(|index, _| {
+                days::HOUR.store(HOURS[index], std::sync::atomic::Ordering::Relaxed);
+            }),
+        },
+    );
 }
+
+#[cfg(feature = "devtools")]
+const HOMES: [lapis_store::settings::Home; 3] = {
+    use lapis_store::settings::Home;
+    [Home::Cover, Home::Today, Home::Shelves]
+};
+
+#[cfg(feature = "devtools")]
+const HOURS: [i32; 5] = [i32::MAX, 8, 14, 21, 1];
 
 /// What a script that works the window wants to know about it.
 #[cfg(feature = "devtools")]
@@ -354,8 +421,8 @@ fn offer_tracks(cx: &mut App) {
                 };
                 match index {
                     1 => {
-                        let podcast = PodcastId(3);
-                        let episodes = (120..132).map(|id| Candidate {
+                        let podcast = PodcastId(1);
+                        let episodes = (10_117..=10_128).rev().map(|id| Candidate {
                             track: Track::Episode(EpisodeId(id)),
                             play: None,
                             podcast: Some(podcast),
@@ -363,7 +430,7 @@ fn offer_tracks(cx: &mut App) {
                         let _ = player.play(
                             episodes.collect::<Vec<_>>(),
                             Some(2),
-                            source(Origin::Podcast(podcast), "晚安电波"),
+                            source(Origin::Podcast(podcast), "末班车不等人"),
                         );
                     }
                     2 => player.start_roam(services.library.read(cx).liked().collect()),
@@ -391,6 +458,95 @@ fn offer_tracks(cx: &mut App) {
                     }
                     _ => {}
                 }
+            }),
+        },
+    );
+}
+
+/// How far the made-up episodes were heard.
+#[cfg(feature = "devtools")]
+fn offer_listened(cx: &mut App) {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use lapis_model::EpisodeId;
+    use lapis_store::EpisodeProgress;
+
+    /// Percent that was heard, the latest first.
+    const SAMPLES: [(u64, u32); 10] = [
+        (10_127, 42),
+        (30_296, 61),
+        (20_062, 18),
+        (91_261, 83),
+        (70_002, 50),
+        (10_123, 35),
+        (10_126, 100),
+        (10_125, 100),
+        (30_300, 100),
+        (20_063, 100),
+    ];
+    /// The podcasts the account subscribed to, and their latest episodes.
+    const LATEST: [(u64, u64); 8] = [
+        (1, 128),
+        (2, 64),
+        (3, 301),
+        (4, 212),
+        (5, 47),
+        (9, 1_265),
+        (10, 140),
+        (13, 19),
+    ];
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id: "heard",
+            title: "听过的播客",
+            note: "写进假数据的记录，点一下就写",
+            options: vec![
+                ("as-is", "照旧"),
+                ("some", "听到一半的几期"),
+                ("one", "只有一期听到一半"),
+                ("nothing", "都没听过"),
+                ("everything", "都听完了"),
+            ],
+            current: Box::new(|_| 0),
+            choose: Rc::new(|index, cx| {
+                if index == 0 || !services::are_installed(cx) {
+                    return;
+                }
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |since| since.as_millis() as i64);
+                let recent = LATEST.iter().flat_map(|&(podcast, last)| {
+                    let first = last.saturating_sub(40).max(1);
+                    (first..=last).map(move |number| (podcast * 10_000 + number, 0))
+                });
+                let recent = recent.filter(|(id, _)| SAMPLES.iter().all(|(it, _)| it != id));
+                let episode = |id| fixtures::episode(EpisodeId(id), now);
+                let states = SAMPLES.into_iter().chain(recent).zip(1..);
+                let states = states.filter_map(|((id, percent), hours)| {
+                    let percent = match index {
+                        1 => percent,
+                        2 if hours == 1 => percent,
+                        4 => 100,
+                        _ => 0,
+                    };
+                    let episode = episode(id)?;
+                    let progress = (percent > 0).then(|| EpisodeProgress {
+                        episode: episode.id,
+                        podcast: episode.podcast.id,
+                        position: episode.duration * percent / 100,
+                        duration: episode.duration,
+                        finished: percent == 100,
+                        at: now - Duration::from_secs(hours * 3_600).as_millis() as i64,
+                    });
+                    Some((episode.id, progress))
+                });
+                let states = states.collect();
+                let services = services::services(cx);
+                let kept = SAMPLES.iter().filter_map(|(id, _)| episode(*id));
+                drop(services.engine.profile().cache_episodes(kept.collect()));
+                let listened = services.listened.clone();
+                listened.update(cx, |listened, cx| listened.restore(states, cx));
             }),
         },
     );
@@ -679,7 +835,7 @@ fn offer_outputs(backend: &fixtures::FakeBackend, cx: &mut App) {
 #[cfg(feature = "devtools")]
 fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
     use engine::Change;
-    use fixtures::{Phone, Signer, ways_to_end};
+    use fixtures::{Phone, Signer, Traffic, ways_to_end};
     use lapis_devtools::Choice;
     use lapis_model::Membership;
     use lapis_store::settings::Motion;
@@ -697,6 +853,22 @@ fn offer_sessions(backend: &Arc<fixtures::FakeBackend>, cx: &mut App) {
                 Phone::ALL.iter().position(|it| it.0 == phone).unwrap_or(0)
             }),
             choose: Rc::new(move |index, _| then.set_phone(Phone::ALL[index].0)),
+        },
+    );
+    let (now, then) = (backend.clone(), backend.clone());
+    lapis_devtools::offer(
+        cx,
+        Choice {
+            id: "traffic",
+            title: "下载、上传和云盘",
+            note: "从下一次开始",
+            options: Traffic::ALL.map(|(_, id, name)| (id, name)).to_vec(),
+            current: Box::new(move |_| {
+                let traffic = now.traffic();
+                let mut all = Traffic::ALL.iter();
+                all.position(|it| it.0 == traffic).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, _| then.set_traffic(Traffic::ALL[index].0)),
         },
     );
     let (now, then) = (backend.clone(), backend.clone());

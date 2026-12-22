@@ -224,6 +224,9 @@ impl worker::Hub for Hub {
         for id in running {
             self.stop(id, &JobState::Paused);
         }
+        let cancelled: Vec<_> = self.lists().cancelled.keys().copied().collect();
+        let parts = self.give_up(&cancelled);
+        parts.iter().for_each(|part| transfer::discard(part));
         // Everything handed to the database before is done after this.
         let _ = self.config.database.flush().await;
         transfer::remove_parts_dir(&self.settings().folder);
@@ -594,10 +597,20 @@ impl Hub {
 
     pub fn add(self: &Rc<Self>, items: Vec<Item>, quality: Quality) -> Added {
         let mut added = Added::default();
+        let mut again = Vec::new();
         {
             let mut lists = self.lists();
+            if lists.entries.is_empty() {
+                // Nobody is left who would ask to try again.
+                lists.stopped = None;
+            }
             let entries = lists.entries.iter();
-            let mut coming: HashSet<_> = entries.map(|entry| entry.row.item.key()).collect();
+            let mut coming: HashMap<_, _> = entries
+                .map(|entry| {
+                    let stands = !matches!(entry.row.state, JobState::Waiting | JobState::Running);
+                    (entry.row.item.key(), stands.then_some(entry.id))
+                })
+                .collect();
             let files = lists.files.list.iter();
             // One whose file is gone is loaded again in its place.
             let here: HashMap<_, _> = files
@@ -607,8 +620,15 @@ impl Hub {
             for item in items {
                 let key = item.key();
                 let replaces = here.get(&key).copied();
-                if replaces == Some(None) || !coming.insert(key) {
+                if replaces == Some(None) {
                     added.already += 1;
+                    continue;
+                }
+                if let Some(stands) = coming.insert(key, None) {
+                    match stands {
+                        Some(id) => again.push(id),
+                        None => added.coming += 1,
+                    }
                     continue;
                 }
                 let (item, replaces) = (Arc::new(item.plain()), replaces.flatten());
@@ -619,7 +639,12 @@ impl Hub {
             }
         }
         self.save_all(&added.jobs);
-        self.pump();
+        if again.is_empty() {
+            self.pump();
+        } else {
+            self.wait_again(&again);
+        }
+        added.jobs.append(&mut again);
         added
     }
 
@@ -749,30 +774,50 @@ impl Hub {
         self.pump();
     }
 
-    /// Takes those off the list that nothing is done for at the moment.
-    fn drop_jobs(&self, ids: &[JobId]) {
+    /// Takes those off the list that nothing is done for at the moment. What
+    /// has come of them stays as long as the user may think better of it.
+    fn drop_jobs(self: &Rc<Self>, ids: &[JobId]) {
         let ids: HashSet<_> = ids.iter().collect();
-        let mut parts = Vec::new();
-        let gone: Vec<_> = {
-            let mut lists = self.lists();
+        let gone: Vec<JobId> = {
+            let mut guard = self.lists();
+            let lists = &mut *guard;
             let gone = |entry: &mut Entry| ids.contains(&entry.id) && entry.running.is_none();
-            let gone: Vec<_> = lists.entries.extract_if(.., gone).collect();
-            for entry in &gone {
-                let mut row = entry.row.clone();
+            let gone = lists.entries.extract_if(.., gone);
+            let gone = gone.map(|entry| {
+                lists.cancelled.insert(entry.id, entry.row);
+                entry.id
+            });
+            gone.collect()
+        };
+        self.forget(JOBS, gone.iter().map(|id| id.0).collect());
+        if gone.is_empty() {
+            return;
+        }
+        self.spawn(async move |hub| {
+            Timer::after(hub.pace.regret).await;
+            let parts = hub.give_up(&gone);
+            if !parts.is_empty() {
+                unblock(move || parts.iter().for_each(|part| transfer::discard(part))).await;
+            }
+        });
+    }
+
+    /// Those of them that are still cancelled begin again if they are taken
+    /// back. Answers with what had come of them.
+    fn give_up(&self, ids: &[JobId]) -> Vec<PathBuf> {
+        let mut lists = self.lists();
+        let mut parts = Vec::new();
+        for id in ids {
+            if let Some(row) = lists.cancelled.get_mut(id) {
                 parts.extend(row.part.take());
                 row.done = 0;
                 row.last_step = None;
-                lists.cancelled.insert(entry.id, row);
             }
-            gone.iter().map(|entry| entry.id.0).collect()
-        };
-        self.forget(JOBS, gone);
-        if !parts.is_empty() {
-            unblock(move || parts.iter().for_each(|part| transfer::discard(part))).detach();
         }
+        parts
     }
 
-    /// Takes back a cancellation. Those start from the beginning.
+    /// Takes back a cancellation.
     pub fn restore_jobs(self: &Rc<Self>, ids: Vec<JobId>) {
         {
             let mut lists = self.lists();

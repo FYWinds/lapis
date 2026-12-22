@@ -609,8 +609,8 @@ impl Mini {
             return line.child("你加到队列里的");
         }
         match now::source(queue) {
-            Some(("", name, _)) => line.child(name),
-            Some((kind, name, _)) => line.child(format!("来自{kind}")).child(
+            Some(("", name)) => line.child(name),
+            Some((kind, name)) => line.child(format!("来自{kind}")).child(
                 div()
                     .min_w_0()
                     .truncate()

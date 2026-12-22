@@ -121,15 +121,15 @@ fn everything_is_there_at_the_next_start() -> Outcome {
 fn an_episode_goes_on_where_it_was_left() -> Outcome {
     const LEFT: Duration = Duration::from_secs(120);
     let start = |engine: &Engine| -> std::result::Result<Duration, Box<dyn Error>> {
-        let podcast = PodcastId(3);
+        let podcast = PodcastId(1);
         let episode = Candidate {
-            track: Track::Episode(EpisodeId(122)),
+            track: Track::Episode(EpisodeId(10_122)),
             play: None,
             podcast: Some(podcast),
         };
         let source = List {
             origin: Origin::Podcast(podcast),
-            name: "晚安电波".into(),
+            name: "末班车不等人".into(),
             scene: Scene::Elsewhere,
         };
         engine

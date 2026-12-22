@@ -18,7 +18,7 @@ use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast
 use crate::{
     engine::{Engine, EpisodeSpot},
     introduction::Chapters,
-    navigator, network,
+    navigator, network, roaming,
     route::Route,
     services::services,
     words,
@@ -111,7 +111,11 @@ fn setback(setback: &Setback) -> Toast {
         SetbackKind::Dislike => "没能告诉服务器你不喜欢这首歌",
     };
     Toast::new(title)
-        .description(words::trouble(&setback.error))
+        .description(if setback.error.kind == ErrorKind::NotFound {
+            "暂时没有可以漫游的歌".into()
+        } else {
+            words::trouble(&setback.error)
+        })
         .tone(ToastTone::Error)
 }
 
@@ -187,13 +191,31 @@ impl Playback {
         if let Some(latest) = &now.setback
             && now.setback != before.setback
         {
-            toast(cx, setback(latest));
+            if latest.kind != SetbackKind::Roam || roaming::failed(latest.error.clone(), cx) {
+                toast(cx, setback(latest));
+            }
             if latest.kind == SetbackKind::Heartbeat && self.chosen.take().is_some() {
                 services(cx).engine.player().set_mode(PlayMode::LoopAll);
             }
         }
         if self.chosen == Some(now.queue.mode()) {
             self.chosen = None;
+        }
+        if let PlayState::Failed(error) = &now.state
+            && !matches!(before.state, PlayState::Failed(_))
+            && now.queue.is_roaming()
+            && now.queue.roam().is_waiting()
+        {
+            let failed = Toast::new("下一首没能加载出来").tone(ToastTone::Error);
+            let again = |_: &mut gpui::Window, cx: &mut gpui::App| {
+                services(cx).engine.player().resume();
+            };
+            toast(
+                cx,
+                failed
+                    .description(words::trouble(error))
+                    .action("重试", again),
+            );
         }
         match &now.state {
             PlayState::Failed(error) if error.kind == ErrorKind::Offline => {
@@ -501,6 +523,17 @@ impl Playback {
     pub fn is_from(&self, origin: Origin) -> bool {
         let source = self.snapshot.queue.source();
         source.is_some_and(|source| source.origin == origin)
+    }
+
+    /// The same for one of several that are from the same place, like an album
+    /// in the music library of this machine.
+    pub fn is_from_list(&self, list: &Source) -> bool {
+        let source = self.snapshot.queue.source();
+        source.is_some_and(|source| {
+            let is_told_apart =
+                matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
+            source.origin == list.origin && (!is_told_apart || source.name == list.name)
+        })
     }
 
     /// At this moment.

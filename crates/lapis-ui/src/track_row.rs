@@ -16,8 +16,8 @@ use crate::measure::text_width;
 use crate::rows::{Rows, StickyHead};
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, DropdownMenu,
-    ExperimentsExt, Glass, Icon, IconButton, IconName, Levels, LinkText, Menu, PageScroll,
-    Skeleton, component_meta, floating, metrics, motion, tipped,
+    ExperimentsExt, Glass, Headings, HeardMark, Icon, IconButton, IconName, Levels, LinkText, Menu,
+    Move, Moved, PageScroll, Skeleton, component_meta, floating, metrics, motion, tipped,
 };
 
 static META: ComponentMeta = component_meta!("TrackRow");
@@ -45,6 +45,7 @@ type RangeHandler = Box<dyn Fn(Range<usize>, &mut Window, &mut App)>;
 type SortHandler = Rc<dyn Fn(TrackColumn, &mut Window, &mut App)>;
 type PickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 type Drift = Box<dyn Fn(usize) -> Pixels>;
+type HeadingBuilder = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TrackColumn {
@@ -55,11 +56,29 @@ pub enum TrackColumn {
     /// The artists on their own. Without this column they stand under the
     /// title, unless rows are dense.
     Artists,
+    /// Only the artists that do not go without saying in this list.
+    Guests,
+    /// How it came to its place on a chart.
+    Move,
+    /// Why it is in the list. Where there is no room it follows the artists.
+    Reason,
     Album,
     Like,
+    /// How far it was heard, for episodes of podcasts.
+    Heard,
     /// How often it was played.
     Plays,
+    /// The same as a part of the most played one, with a bar.
+    Times,
     Added,
+    /// When it was last played.
+    Played,
+    /// When it came out.
+    Released,
+    /// The day it came out, which rows next to each other may share.
+    Published,
+    /// What it was played on.
+    Device,
     /// Of its file.
     Size,
     Format,
@@ -92,17 +111,38 @@ impl TrackColumn {
             // Takes what the others leave.
             Self::Title => fixed("歌名", 170., 0),
             Self::Like => fixed("", 28., 3),
+            Self::Heard => fixed("", 124., 5),
             Self::Duration => fixed("时长", 48., 0),
             Self::Plays => fixed("播放", 64., 8),
+            Self::Times => fixed("听了", 112., 0),
             Self::Added => fixed("添加时间", 88., 9),
+            Self::Played => fixed("播放时间", 96., 5),
+            Self::Released => fixed("发行", 82., 9),
+            Self::Published => fixed("发布", 92., 7),
+            Self::Device => fixed("设备", 60., 8),
             Self::Size => fixed("大小", 64., 5),
             Self::Format => fixed("格式", 48., 6),
+            Self::Move => fixed("升降", 40., 0),
+            Self::Reason => Spec {
+                label: "推荐理由",
+                least: 150.,
+                most: 230.,
+                share: 0.26,
+                drop: 5,
+            },
             Self::Artists => Spec {
                 label: "歌手",
                 least: 110.,
                 most: 190.,
                 share: 0.,
                 drop: 6,
+            },
+            Self::Guests => Spec {
+                label: "合作歌手",
+                least: 100.,
+                most: 170.,
+                share: 0.2,
+                drop: 8,
             },
             Self::Album => Spec {
                 label: "专辑",
@@ -117,17 +157,35 @@ impl TrackColumn {
     fn is_end_aligned(self) -> bool {
         matches!(
             self,
-            Self::Plays | Self::Added | Self::Size | Self::Duration
+            Self::Heard
+                | Self::Plays
+                | Self::Times
+                | Self::Added
+                | Self::Played
+                | Self::Released
+                | Self::Published
+                | Self::Size
+                | Self::Duration
         )
     }
 
     fn is_centred(self) -> bool {
-        matches!(self, Self::Index | Self::Like)
+        matches!(self, Self::Index | Self::Like | Self::Move)
     }
 
     /// Whether a list can be put in the order of it.
     fn is_sortable(self) -> bool {
-        !matches!(self, Self::Index | Self::Cover | Self::Like)
+        !matches!(
+            self,
+            Self::Index
+                | Self::Cover
+                | Self::Like
+                | Self::Guests
+                | Self::Reason
+                | Self::Heard
+                | Self::Device
+                | Self::Times
+        )
     }
 }
 
@@ -212,6 +270,8 @@ pub struct TrackTable {
     id: ElementId,
     count: usize,
     dense: bool,
+    headless: bool,
+    headings: Option<(Headings, HeadingBuilder)>,
     scroll: PageScroll,
     columns: Rc<dyn Fn(Pixels) -> Vec<TrackColumn>>,
     labels: Vec<(TrackColumn, SharedString)>,
@@ -239,6 +299,8 @@ impl TrackTable {
             id: id.into(),
             count,
             dense: false,
+            headless: false,
+            headings: None,
             scroll: scroll.clone(),
             columns: Rc::new(|_| {
                 use TrackColumn::*;
@@ -273,6 +335,23 @@ impl TrackTable {
     /// One line to a row, for lists where the picture matters little.
     pub fn dense(mut self) -> Self {
         self.dense = true;
+        self
+    }
+
+    /// Leaves out the names of the columns, for a few songs among other things.
+    pub fn headless(mut self) -> Self {
+        self.headless = true;
+        self
+    }
+
+    /// Stands something before some of the rows; `draw` makes the heading at an
+    /// index, in line with what is in the rows.
+    pub fn headings(
+        mut self,
+        headings: Headings,
+        draw: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.headings = Some((headings, Box::new(draw)));
         self
     }
 
@@ -339,6 +418,7 @@ impl RenderOnce for TrackTable {
         let dense = is_dense(self.dense, cx);
         let height = TrackRow::height(dense);
         let count = self.count;
+        let head_room = if self.headless { 0. } else { HEAD };
         let (row, on_range) = (self.row, self.on_range);
         let for_rows = self.columns.clone();
         let mut rows = Rows::new(
@@ -361,9 +441,19 @@ impl RenderOnce for TrackTable {
                     .collect()
             },
         )
-        .head(px(HEAD));
+        .head(px(head_room));
         if let Some((farthest, by)) = self.drift {
             rows = rows.drifting(farthest, by);
+        }
+        if let Some((headings, draw)) = self.headings {
+            rows = rows.headings(headings, move |which, window, cx| {
+                let heading = draw(which, window, cx);
+                div()
+                    .size_full()
+                    .px(px(PADDING))
+                    .child(heading)
+                    .into_any_element()
+            });
         }
         let head = Head {
             labels: self.labels,
@@ -372,15 +462,18 @@ impl RenderOnce for TrackTable {
             picked: self.picked,
         };
         let for_head = self.columns;
-        let head = StickyHead::new(
-            px(metrics::TOP_BAR),
-            px(HEAD),
-            &self.scroll,
-            move |stuck, width, _, cx| {
-                let columns = TrackColumns::fit(&for_head(width), dense, width);
-                head.draw(&columns, stuck, cx)
-            },
-        );
+        let scroll = self.scroll;
+        let head = (!self.headless).then(|| {
+            StickyHead::new(
+                px(metrics::TOP_BAR),
+                px(HEAD),
+                &scroll,
+                move |stuck, width, _, cx| {
+                    let columns = TrackColumns::fit(&for_head(width), dense, width);
+                    head.draw(&columns, stuck, cx)
+                },
+            )
+        });
         let gap = self.gap.map(|gap| {
             div()
                 .absolute()
@@ -395,8 +488,9 @@ impl RenderOnce for TrackTable {
             .id(self.id)
             .relative()
             .mx(px(metrics::GUTTER - metrics::LIST_OUTSET))
-            .pt(px(HEAD + HEAD_GAP))
-            .pb(px(12.))
+            .when(head.is_some(), |table| {
+                table.pt(px(HEAD + HEAD_GAP)).pb(px(12.))
+            })
             .when_some(self.keyboard, |table, (focus, on_key)| {
                 table
                     .track_focus(&focus)
@@ -405,7 +499,7 @@ impl RenderOnce for TrackTable {
             })
             .child(rows)
             .children(gap)
-            .child(head);
+            .children(head);
         self.usage
             .props(|| format!("rows={count} dense={dense}"))
             .tag(table)
@@ -553,7 +647,14 @@ struct Act {
     icon: IconName,
     tip: SharedString,
     locked: Option<SharedString>,
-    on_click: ClickHandler,
+    does: Does,
+}
+
+type BuildMenu = Box<dyn Fn(&mut Window, &mut App) -> Menu>;
+
+enum Does {
+    Click(ClickHandler),
+    Opens(BuildMenu),
 }
 
 /// One track in a list. It goes into a [`TrackTable`], which gives it its
@@ -562,17 +663,33 @@ struct Act {
 pub struct TrackRow {
     id: ElementId,
     index: usize,
+    /// Shown instead of its place.
+    number: Option<u32>,
+    leads: bool,
     content: Content,
     columns: Option<Rc<TrackColumns>>,
     cover: CoverArt,
     title: SharedString,
     alias: Option<SharedString>,
     artists: LinkText,
+    note: Option<SharedString>,
+    guests: LinkText,
     album: LinkText,
+    /// Stands under the title instead of the artists.
+    under: Option<AnyElement>,
     plays: SharedString,
+    moved: Option<Move>,
+    reason: Option<SharedString>,
+    /// How often it was played, and what part of the most that is.
+    times: (SharedString, f32),
     added: SharedString,
+    released: SharedString,
+    heard: Option<HeardMark>,
+    /// The day, and whether the row before has said it.
+    published: (SharedString, bool),
+    device: Option<(IconName, SharedString)>,
     size: SharedString,
-    format: Option<SharedString>,
+    format: Option<(Badge, Option<SharedString>)>,
     duration: SharedString,
     marks: Vec<(Badge, Option<SharedString>)>,
     cloud: bool,
@@ -586,6 +703,7 @@ pub struct TrackRow {
     popped: Option<Instant>,
     /// How far it is on its way out of the list.
     leaving: f32,
+    coming: f32,
     /// The current track, and whether it is moving.
     playing: Option<bool>,
     light: f32,
@@ -595,6 +713,7 @@ pub struct TrackRow {
     on_click: Option<ClickHandler>,
     on_play: Option<ClickHandler>,
     on_like: Option<(ClickHandler, Option<SharedString>)>,
+    on_title: Option<ClickHandler>,
     usage: ComponentUse,
 }
 
@@ -606,15 +725,27 @@ impl TrackRow {
         Self {
             id: id.into(),
             index,
+            number: None,
+            leads: false,
             content: Content::Track,
             columns: None,
             cover: CoverArt::default(),
             title: SharedString::default(),
             alias: None,
             artists: LinkText::new("artists"),
+            note: None,
+            guests: LinkText::new("guests"),
             album: LinkText::new("album"),
+            under: None,
             plays: SharedString::default(),
+            moved: None,
+            reason: None,
+            times: (SharedString::default(), 0.),
             added: SharedString::default(),
+            released: SharedString::default(),
+            heard: None,
+            published: (SharedString::default(), false),
+            device: None,
             size: SharedString::default(),
             format: None,
             duration: SharedString::default(),
@@ -629,6 +760,7 @@ impl TrackRow {
             liked: false,
             popped: None,
             leaving: 0.,
+            coming: 1.,
             playing: None,
             light: 0.,
             menu: None,
@@ -637,6 +769,7 @@ impl TrackRow {
             on_click: None,
             on_play: None,
             on_like: None,
+            on_title: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -691,6 +824,13 @@ impl TrackRow {
         self
     }
 
+    /// Which one it is where that is not the same as its place in the list: on
+    /// its disc.
+    pub fn number(mut self, number: Option<u32>) -> Self {
+        self.number = number;
+        self
+    }
+
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = art.into();
         self
@@ -734,6 +874,26 @@ impl TrackRow {
         self
     }
 
+    /// The same for those in the [column](TrackColumn::Guests) of their own.
+    pub fn guest(
+        mut self,
+        name: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        if !self.guests.is_empty() {
+            self.guests = self.guests.text(" / ");
+        }
+        self.guests = self.guests.link(name, open);
+        self
+    }
+
+    /// Puts something else under the title than the artists: the line of its
+    /// words that was looked for.
+    pub fn under(mut self, line: impl IntoElement) -> Self {
+        self.under = Some(line.into_any_element());
+        self
+    }
+
     pub fn album(mut self, album: impl Into<SharedString>) -> Self {
         self.album = LinkText::new("album").text(album);
         self
@@ -754,7 +914,50 @@ impl TrackRow {
         self
     }
 
-    /// When it was added, in words.
+    /// How often it was played, in words, and what part of the most played one
+    /// that is.
+    pub fn times(mut self, times: impl Into<SharedString>, part: f32) -> Self {
+        self.times = (times.into(), part.clamp(0., 1.));
+        self
+    }
+
+    /// Where it stood on the chart before. `None` where the chart does not say.
+    pub fn moved(mut self, moved: Option<Move>) -> Self {
+        self.moved = moved;
+        self
+    }
+
+    /// Why it is in the list, in words.
+    pub fn reason(mut self, reason: Option<SharedString>) -> Self {
+        self.reason = reason;
+        self
+    }
+
+    /// When it came out.
+    pub fn released(mut self, released: impl Into<SharedString>) -> Self {
+        self.released = released.into();
+        self
+    }
+
+    /// How far it was heard.
+    pub fn heard(mut self, heard: Option<HeardMark>) -> Self {
+        self.heard = heard;
+        self
+    }
+
+    /// The day it came out. `again`: like the row before, so it steps back.
+    pub fn published(mut self, day: impl Into<SharedString>, again: bool) -> Self {
+        self.published = (day.into(), again);
+        self
+    }
+
+    /// What it was played on.
+    pub fn device(mut self, device: Option<(IconName, SharedString)>) -> Self {
+        self.device = device;
+        self
+    }
+
+    /// When it was added or played, in words.
     pub fn added(mut self, added: impl Into<SharedString>) -> Self {
         self.added = added.into();
         self
@@ -762,7 +965,21 @@ impl TrackRow {
 
     /// How large its file is, in words, and of what kind.
     pub fn file(mut self, size: impl Into<SharedString>, format: impl Into<SharedString>) -> Self {
-        (self.size, self.format) = (size.into(), Some(format.into()));
+        self.size = size.into();
+        self.format
+            .get_or_insert_with(|| (Badge::new(format), None));
+        self
+    }
+
+    /// Another mark in place of the kind of file, and a word about it.
+    pub fn file_mark(mut self, mark: Badge, tip: Option<impl Into<SharedString>>) -> Self {
+        self.format = Some((mark, tip.map(Into::into)));
+        self
+    }
+
+    /// Dimmed where the artists stand, after them if there are any.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
         self
     }
 
@@ -802,6 +1019,12 @@ impl TrackRow {
         self
     }
 
+    /// Its number stands out.
+    pub fn leads(mut self, leads: bool) -> Self {
+        self.leads = leads;
+        self
+    }
+
     /// Has a box in place of its number, ticked or not.
     pub fn ticked(mut self, ticked: Option<bool>) -> Self {
         self.ticked = ticked;
@@ -822,6 +1045,12 @@ impl TrackRow {
     /// It is being taken out of the list, and has gone so much of the way.
     pub fn leaving(mut self, part: f32) -> Self {
         self.leaving = part;
+        self
+    }
+
+    /// What is in it takes the place of something else, and has come so far.
+    pub fn coming(mut self, part: f32) -> Self {
+        self.coming = part;
         self
     }
 
@@ -864,7 +1093,26 @@ impl TrackRow {
             icon,
             tip: tip.into(),
             locked,
-            on_click: Box::new(handler),
+            does: Does::Click(Box::new(handler)),
+        });
+        self
+    }
+
+    /// The same for one that opens a menu.
+    pub fn choice(
+        mut self,
+        name: &'static str,
+        icon: IconName,
+        tip: impl Into<SharedString>,
+        locked: Option<SharedString>,
+        menu: impl Fn(&mut Window, &mut App) -> Menu + 'static,
+    ) -> Self {
+        self.acts.push(Act {
+            name,
+            icon,
+            tip: tip.into(),
+            locked,
+            does: Does::Opens(Box::new(menu)),
         });
         self
     }
@@ -905,6 +1153,16 @@ impl TrackRow {
         self
     }
 
+    /// Makes the title a link. While rows are picked, or with a key that picks
+    /// them, a click on it is one on the row.
+    pub fn on_title(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_title = Some(Box::new(handler));
+        self
+    }
+
     fn cell(
         &mut self,
         (column, width): (TrackColumn, f32),
@@ -941,12 +1199,60 @@ impl TrackRow {
             TrackColumn::Cover => self.picture(columns, cx),
             TrackColumn::Title => self.name(columns, width, window, cx),
             TrackColumn::Artists => text(self.artists.clone()),
+            TrackColumn::Guests => text(self.guests.clone()),
+            TrackColumn::Move => div().children(self.moved.map(Moved)).into_any_element(),
+            TrackColumn::Reason => quiet(self.reason.clone().unwrap_or_default()),
             TrackColumn::Album => text(self.album.clone()),
             TrackColumn::Plays => quiet(self.plays.clone()),
-            TrackColumn::Added => quiet(self.added.clone()),
+            TrackColumn::Times => {
+                let (times, part) = self.times.clone();
+                let bar = div()
+                    .flex_none()
+                    .w(px(40.))
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(theme.ink(0.07))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(part))
+                            .min_w(px(4.))
+                            .rounded_full()
+                            .bg(theme.text_tertiary),
+                    );
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(quiet(times))
+                    .child(bar)
+                    .into_any_element()
+            }
+            TrackColumn::Added | TrackColumn::Played => quiet(self.added.clone()),
+            TrackColumn::Released => quiet(self.released.clone()),
+            TrackColumn::Heard => div().children(self.heard.take()).into_any_element(),
+            TrackColumn::Published => {
+                let (day, again) = self.published.clone();
+                div()
+                    .when(again, |cell| cell.opacity(0.45))
+                    .child(quiet(day))
+                    .into_any_element()
+            }
+            TrackColumn::Device => div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .children(self.device.take().into_iter().flat_map(|(icon, name)| {
+                    let icon = Icon::new(icon).size(px(13.)).color(theme.text_tertiary);
+                    [icon.into_any_element(), quiet(name)]
+                }))
+                .into_any_element(),
             TrackColumn::Size => quiet(self.size.clone()),
             TrackColumn::Format => div()
-                .children(self.format.take().map(Badge::new))
+                .children(self.format.take().map(|(mark, tip)| match tip {
+                    Some(tip) => tipped("format", tip, mark).into_any_element(),
+                    None => mark.into_any_element(),
+                }))
                 .into_any_element(),
             TrackColumn::Duration => quiet(self.duration.clone()),
             TrackColumn::Like => self.heart(window, cx),
@@ -1010,6 +1316,9 @@ impl TrackRow {
                 })
                 .into_any_element(),
             TrackColumn::Like => div().into_any_element(),
+            TrackColumn::Guests | TrackColumn::Device | TrackColumn::Move => {
+                div().into_any_element()
+            }
             TrackColumn::Album | TrackColumn::Artists => {
                 bar(part(5), 9.).rounded_full().into_any_element()
             }
@@ -1026,6 +1335,15 @@ impl TrackRow {
         }
     }
 
+    fn index_words(&self, padded: bool) -> String {
+        let number = self.number.unwrap_or(self.index as u32 + 1);
+        if padded {
+            format!("{number:02}")
+        } else {
+            number.to_string()
+        }
+    }
+
     /// The number, which turns into a play button under the pointer; the row
     /// that plays shows the moving bars instead.
     fn position(&mut self, cx: &App) -> AnyElement {
@@ -1036,11 +1354,17 @@ impl TrackRow {
         let theme = cx.theme();
         let still = match self.playing {
             Some(moving) => Levels::new(px(14.), theme.accent, moving).into_any_element(),
+            // The first places of a chart, among others.
+            None if self.leads => div()
+                .text_size(theme.text_section)
+                .font_weight(FontWeight::BOLD)
+                .child(self.index_words(false))
+                .into_any_element(),
             None => div()
                 .text_size(theme.text_small)
                 .text_color(theme.text_tertiary)
                 .whitespace_nowrap()
-                .child(format!("{:02}", self.index + 1))
+                .child(self.index_words(true))
                 .into_any_element(),
         };
         let Some(on_play) = self.on_play.take() else {
@@ -1178,6 +1502,21 @@ impl TrackRow {
             .text_color(ink)
             .when(!missing, |title| title.font_weight(FontWeight::MEDIUM))
             .child(self.title.clone());
+        let title = match self.on_title.take() {
+            Some(open) if self.ticked.is_none() => title
+                .id("title")
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |event, window, cx| {
+                    let modifiers = event.modifiers();
+                    if !modifiers.shift && !modifiers.secondary(cx) {
+                        cx.stop_propagation();
+                        open(event, window, cx);
+                    }
+                })
+                .into_any_element(),
+            _ => title.into_any_element(),
+        };
         let alias = self.alias.take().map(|alias| {
             // Gives way long before the title does.
             div()
@@ -1201,8 +1540,21 @@ impl TrackRow {
                 None => mark.into_any_element(),
             })
             .collect();
+        let reason = (self.reason.clone()).filter(|_| !columns.has(TrackColumn::Reason));
+        let note = self
+            .note
+            .take()
+            .or(reason.map(|why| format!("· {why}").into()));
+        let note = note.map(|note| {
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(note)
+        });
         let artists = |cell: gpui::Div| {
-            cell.child(
+            let artists = (!self.artists.is_empty()).then(|| {
                 div()
                     .min_w_0()
                     .flex_shrink(100.)
@@ -1212,16 +1564,40 @@ impl TrackRow {
                     } else {
                         theme.text_secondary
                     })
-                    .child(self.artists.clone()),
-            )
+                    .child(self.artists.clone())
+            });
+            cell.children(artists).children(note)
         };
         let line = || div().min_w_0().flex().items_center();
         let first = line().gap(px(6.)).child(title).children(alias);
         let text = if missing {
             first
+        } else if let Some(under) = self.under.take() {
+            let second = line().gap(px(5.));
+            let (first, second) = if one_line {
+                (first.children(marks).children(cloud), second)
+            } else {
+                (first, second.children(marks).children(cloud))
+            };
+            let under = div()
+                .min_w_0()
+                .truncate()
+                .text_color(if self.greyed {
+                    theme.text_tertiary
+                } else {
+                    theme.text_secondary
+                })
+                .child(under);
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .child(first)
+                .child(second.child(under))
         } else if one_line {
             let first = first.children(marks).children(cloud);
-            if is_alone || !artists_fit {
+            if is_alone || !artists_fit || self.artists.is_empty() {
                 first
             } else {
                 artists(first)
@@ -1248,7 +1624,7 @@ impl TrackRow {
     /// Whether the buttons are out, and if so whether all of them: with too
     /// little room only the one for the menu is, which has the others in it.
     fn buttons_out(&self, room: f32, cx: &App) -> Option<bool> {
-        let open = floating::is_open(&self.menu_id("more"), cx);
+        let open = self.has_open(cx);
         let some = !self.acts.is_empty() || self.menu.is_some();
         ((self.pointed || open) && some)
             .then(|| self.menu.is_none() || self.buttons_width(true) <= room)
@@ -1265,7 +1641,7 @@ impl TrackRow {
     fn buttons(&mut self, all: Option<bool>, cx: &App) -> Option<AnyElement> {
         let all = all?;
         let id = self.menu_id("more");
-        let open = floating::is_open(&id, cx);
+        let open = self.has_open(cx);
         let mut acts = std::mem::take(&mut self.acts);
         if !all {
             acts.clear();
@@ -1279,11 +1655,19 @@ impl TrackRow {
                 move |window, cx| menu(window, cx),
             )
         });
+        let owner = self.id.clone();
         let acts = acts.into_iter().map(|act| {
-            button(act.name, act.icon)
+            let button = button(act.name, act.icon)
                 .tooltip(act.tip)
-                .locked(act.locked)
-                .on_click(act.on_click)
+                .locked(act.locked);
+            match act.does {
+                Does::Click(on_click) => button.on_click(on_click).into_any_element(),
+                Does::Opens(menu) => {
+                    let id = ElementId::from((owner.clone(), act.name));
+                    DropdownMenu::new(id, button, move |window, cx| menu(window, cx))
+                        .into_any_element()
+                }
+            }
         });
         let buttons = div()
             .flex_none()
@@ -1297,6 +1681,17 @@ impl TrackRow {
             .children(acts)
             .children(more);
         Some(buttons.into_any_element())
+    }
+
+    /// Whether a menu of one of its buttons is open.
+    fn has_open(&self, cx: &App) -> bool {
+        let menus = self
+            .acts
+            .iter()
+            .filter(|act| matches!(act.does, Does::Opens(_)));
+        std::iter::once("more")
+            .chain(menus.map(|act| act.name))
+            .any(|name| floating::is_open(&self.menu_id(name), cx))
     }
 
     fn menu_id(&self, name: &'static str) -> ElementId {
@@ -1392,7 +1787,12 @@ impl RenderOnce for TrackRow {
                 }
             })
             .children(light)
-            .children(cells)
+            .children(cells.into_iter().map(|cell| {
+                cell.when(self.coming < 1., |cell| {
+                    let below = px(6. * (1. - self.coming));
+                    cell.relative().top(below).opacity(self.coming)
+                })
+            }))
             .children(ring);
         if let Some(on_press) = self.on_press.take() {
             row = row.on_mouse_down(MouseButton::Left, on_press);

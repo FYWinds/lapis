@@ -8,6 +8,7 @@
 mod batch;
 mod drag;
 mod keys;
+mod kind;
 mod order;
 mod row;
 
@@ -24,17 +25,19 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_base::Easing;
-use lapis_model::{PlayMode, Playability, Song, SongId, Track};
+use lapis_model::{ArtistId, PlayMode, Playability, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, IconName, ListGuide, Message, PageRoom, PageScroll, Picked, Place,
-    Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
+    ActiveTheme, Button, Headings, IconName, ListGuide, MenuItem, Message, PageRoom, PageScroll,
+    Picked, Place, Spinner, Toast, TrackColumn, TrackRow, TrackTable, metrics, motion, toast,
 };
 
 use self::drag::Drag;
+pub use self::keys::is_elsewhere;
+pub use self::kind::{BatchAct, Drawn, Kind, Start};
 use self::order::{Answer, Question};
-pub use self::order::{Entry, Sorting};
+pub use self::order::{Entry, File, Group, Headed, Sorting, count_found, sort_by_name};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::Pick;
@@ -64,10 +67,19 @@ const FARTHEST: f32 = 12.;
 const STATUS_GOES: Duration = Duration::from_millis(200);
 /// Pictures are asked for so many rows ahead.
 const AHEAD: usize = 6;
+/// The height of a heading between rows.
+const HEADING: f32 = 44.;
 
-type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
+pub type Columns = Rc<dyn Fn(Pixels, usize) -> Vec<TrackColumn>>;
 type TakeOut = Rc<dyn Fn(WeakEntity<SongList>, Rc<Gone>, &mut App)>;
 type Ordered = Rc<dyn Fn(WeakEntity<SongList>, Moved, &mut App)>;
+type Ask = Rc<dyn Fn(Vec<Pick>, &mut App)>;
+type DrawHeading = Rc<dyn Fn(Group, &mut Window, &mut App) -> AnyElement>;
+type PlayFrom = Rc<dyn Fn(usize, &mut App)>;
+type NearEnd = Rc<dyn Fn(&mut App)>;
+type Dress = Rc<dyn Fn(TrackRow, Track, &mut App) -> TrackRow>;
+type Also = Rc<dyn Fn(&[Pick], &mut App) -> Option<MenuItem>>;
+type Wording = fn(&Calendar, i64) -> String;
 
 /// What makes the list of one page different from those of others.
 #[derive(Clone)]
@@ -83,6 +95,43 @@ pub struct ListSpec {
     pub taking_out: Option<TakingOut>,
     /// Told when rows were dragged to other places. Without it they cannot be.
     pub on_order: Option<Ordered>,
+    /// For rows that are not just songs of the catalogue.
+    pub kind: Option<Rc<dyn Kind>>,
+    /// What the bar for several rows offers, besides taking them out.
+    pub batch: Vec<BatchAct>,
+    /// What the rows are called, and what they are counted in.
+    pub noun: (&'static str, &'static str),
+    /// One line to a row.
+    pub dense: bool,
+    /// The names of the columns are left out.
+    pub headless: bool,
+    /// A click on the name of a column puts the rows in order.
+    pub sortable: bool,
+    /// The page says already what its songs cost.
+    pub free: bool,
+    /// Whose songs they are, for a list where that goes without saying. Only
+    /// others are named then, in [their column](TrackColumn::Guests).
+    pub hosts: Option<Rc<[ArtistId]>>,
+    /// What stands before each group of rows.
+    pub headings: Option<(Headed, DrawHeading)>,
+    /// How the time of an entry is put.
+    pub time: Wording,
+    /// So many of the first songs stand somewhere else on the page, for as long
+    /// as the list is as it is by itself and nobody picks from it.
+    pub apart: usize,
+    /// What the rows say and offer besides, before what all rows offer.
+    pub dress: Option<Dress>,
+    /// One more thing in the menu of a row or of several.
+    pub also: Option<Also>,
+    /// Takes over playing from a row, for a list that is only the beginning of
+    /// a longer one.
+    pub play_from: Option<PlayFrom>,
+    /// How often the most played one was, for the bars of
+    /// [that column](TrackColumn::Times).
+    pub most_plays: Option<u32>,
+    /// Called when the last rows are about to be seen, for a list that comes
+    /// in pieces.
+    pub near_end: Option<NearEnd>,
 }
 
 impl ListSpec {
@@ -102,6 +151,27 @@ impl ListSpec {
             labels: Vec::new(),
             taking_out: None,
             on_order: None,
+            kind: None,
+            batch: vec![
+                BatchAct::Play,
+                BatchAct::Next,
+                BatchAct::Keep,
+                BatchAct::Download,
+            ],
+            noun: ("歌曲", "首"),
+            dense: false,
+            headless: false,
+            sortable: true,
+            free: false,
+            hosts: None,
+            headings: None,
+            time: Calendar::ago,
+            apart: 0,
+            dress: None,
+            also: None,
+            play_from: None,
+            most_plays: None,
+            near_end: None,
         }
     }
 }
@@ -112,9 +182,17 @@ pub struct TakingOut {
     /// What it is called in the menu of a row, and on the bar for several.
     pub label: &'static str,
     pub short: &'static str,
+    pub run: TakingOutRun,
+}
+
+#[derive(Clone)]
+pub enum TakingOutRun {
     /// Called once the rows are on their way out; it has to tell whoever keeps
     /// the list, and to [put them back](SongList::put_back) if that fails.
-    pub run: TakeOut,
+    AtOnce(TakeOut),
+    /// Called with what is to go. The rows stay until the list is
+    /// [renewed](SongList::renew) without them.
+    Asks(Ask),
 }
 
 /// Rows that were taken out of a list.
@@ -158,6 +236,19 @@ struct Slide {
     from: Vec<f32>,
 }
 
+/// The song of a row while another takes its place.
+struct Exchange {
+    entry: u32,
+    since: Instant,
+    /// The old one is gone.
+    is_new: bool,
+    _then: Task<()>,
+}
+
+/// How long the old one takes to go, and the new one to come.
+const GIVE_WAY: Duration = Duration::from_millis(120);
+const TAKE_PLACE: Duration = Duration::from_millis(360);
+
 struct Leaving {
     entries: HashSet<u32>,
     since: Instant,
@@ -173,13 +264,17 @@ pub struct SongList {
     view: Rc<[u32]>,
     rows: Vec<u32>,
     places: Rc<[Place]>,
+    groups: Rc<[Group]>,
     sorting: Option<Sorting>,
     words: SharedString,
     within: Vec<Arc<HashSet<SongId>>>,
+    is_apart: bool,
     spec: ListSpec,
     scroll: PageScroll,
 
     known: Knowledge,
+    /// How many there will be, while the list itself is still coming.
+    awaited: Option<usize>,
     /// Asking for the songs that are not on screen.
     filling: Vec<Task<()>>,
     /// Songs came that may belong elsewhere.
@@ -192,11 +287,19 @@ pub struct SongList {
     is_picking: bool,
     /// How many the bar speaks of, also while it goes.
     batched: usize,
+    /// The bar for several rows is this one's.
+    has_bar: bool,
     /// Where a range starts, and the row the keyboard is at.
     anchor: Option<u32>,
     cursor: Option<u32>,
     popped: Option<(u32, Instant)>,
     leaving: Option<Leaving>,
+    /// What is in one row gives way to something else, or just has.
+    exchange: Option<Exchange>,
+    /// The rows there will be once those that go have faded.
+    coming: Option<(Arc<[Entry]>, Task<()>)>,
+    /// An entry that is to stay where it is on screen, and the row it was in.
+    held: Option<(u32, usize)>,
     slide: Option<Slide>,
     drag: Option<Drag>,
     focus: FocusHandle,
@@ -242,12 +345,15 @@ impl SongList {
             view: Rc::new([]),
             rows: Vec::new(),
             places: Rc::new([]),
+            groups: Rc::new([]),
             sorting: None,
             words: SharedString::default(),
             within: Vec::new(),
+            is_apart: false,
             spec,
             scroll,
             known: Knowledge::default(),
+            awaited: None,
             filling: Vec::new(),
             is_stale: false,
             arranging: None,
@@ -255,10 +361,14 @@ impl SongList {
             picked: HashSet::new(),
             is_picking: false,
             batched: 0,
+            has_bar: false,
             anchor: None,
             cursor: None,
             popped: None,
             leaving: None,
+            exchange: None,
+            coming: None,
+            held: None,
             slide: None,
             drag: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -269,7 +379,7 @@ impl SongList {
                 cx.observe(&library, |_, _, cx| cx.notify()),
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 cx.on_release(|this, cx| {
-                    if this.is_batching() {
+                    if this.has_bar {
                         PageRoom::update(cx, |room| room.batch = false);
                     }
                 }),
@@ -304,11 +414,110 @@ impl SongList {
         }
     }
 
+    /// Other rows, for a list that others add to and take from. With `sliding`
+    /// those that go fade, and the rest move to their new places. While the
+    /// top of the list is out of sight, what one looks at stays where it is.
+    pub fn renew(&mut self, entries: Arc<[Entry]>, sliding: bool, cx: &mut Context<Self>) {
+        if let Some((coming, _)) = &mut self.coming {
+            *coming = entries;
+            return;
+        }
+        let at = index(&entries);
+        let goes = |entry: &u32| !at.contains_key(&self.entries[*entry as usize].track);
+        let going: HashSet<u32> = if sliding {
+            self.view.iter().copied().filter(goes).collect()
+        } else {
+            HashSet::new()
+        };
+        if going.is_empty() {
+            return self.take_in(entries, at, sliding, cx);
+        }
+        self.leaving = Some(Leaving {
+            entries: going,
+            since: Instant::now(),
+            then: Task::ready(()),
+        });
+        let faded = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FADE).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((entries, task)) = this.coming.take() {
+                    // This one, which must not be dropped while it runs.
+                    task.detach();
+                    let at = index(&entries);
+                    this.take_in(entries, at, true, cx);
+                }
+            });
+        });
+        self.coming = Some((entries, faded));
+        cx.notify();
+    }
+
+    fn take_in(
+        &mut self,
+        entries: Arc<[Entry]>,
+        at: HashMap<Track, u32>,
+        sliding: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let moved = |old: &u32| at.get(&self.entries[*old as usize].track).copied();
+        let picked: HashSet<u32> = self.picked.iter().filter_map(moved).collect();
+        // What the boxes were for was done.
+        self.is_picking &= self.picked.is_empty() || !picked.is_empty();
+        let anchor = self.anchor.as_ref().and_then(moved);
+        let cursor = self.cursor.as_ref().and_then(moved);
+        let first = self
+            .scroll
+            .first_row()
+            .filter(|_| !self.scroll.is_dragged());
+        let held = first.and_then(|first| {
+            let rows = self.view.iter().enumerate().skip(first);
+            rows.filter_map(|(row, entry)| Some((moved(entry)?, row)))
+                .next()
+        });
+        let mut rows = vec![NOWHERE; entries.len()];
+        for (old, &row) in (0..).zip(&self.rows) {
+            if let Some(new) = moved(&old) {
+                rows[new as usize] = row;
+            }
+        }
+        // Until the new rows are in order the old ones show.
+        self.view = self.view.iter().filter_map(moved).collect();
+        (self.picked, self.anchor, self.cursor) = (picked, anchor, cursor);
+        (self.popped, self.leaving, self.slide, self.drag) = (None, None, None, None);
+        self.rows = rows;
+        self.held = held;
+        self.order = (0..entries.len() as u32).collect();
+        self.entries = entries;
+        self.at = at;
+        self.picks_changed(cx);
+        self.count(cx);
+        self.arrange(sliding, false, cx);
+    }
+
+    /// More of the list itself is to come, up to so many. `None` once it is all
+    /// there.
+    pub fn await_more(&mut self, awaited: Option<usize>, cx: &mut Context<Self>) {
+        self.awaited = awaited;
+        self.refresh_status();
+        cx.notify();
+    }
+
     // What is in it.
+
+    /// Whether its rows are in another order than its own, or only some of
+    /// them show.
+    pub fn is_arranged(&self) -> bool {
+        self.sorting.is_some() || !self.words.trim().is_empty()
+    }
 
     /// How many songs there are, found or not.
     pub fn len(&self) -> usize {
         self.order.len()
+    }
+
+    /// Whether these are what it was given, in that order.
+    pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
+        self.entries.iter().map(|entry| entry.track).eq(tracks)
     }
 
     /// Whether nothing is left to show, also no row on its way out.
@@ -344,7 +553,8 @@ impl SongList {
 
     fn song<'a>(&'a self, entry: u32, cx: &'a App) -> Option<&'a Arc<Song>> {
         let entry = &self.entries[entry as usize];
-        if let Track::Song(id) = entry.track
+        if self.spec.kind.is_none()
+            && let Track::Song(id) = entry.track
             && let Some(song) = services(cx).songs.read(cx).song(id)
         {
             return Some(song);
@@ -358,8 +568,8 @@ impl SongList {
         for &entry in &*self.order {
             let entry = &self.entries[entry as usize];
             let looked_up = match entry.track {
-                Track::Song(id) => songs.get(id),
-                Track::Episode(_) | Track::File(_) => None,
+                Track::Song(id) if self.spec.kind.is_none() => songs.get(id),
+                _ => None,
             };
             let song = match (looked_up, &entry.song) {
                 (Some(Known::Song(song)), _) | (_, Some(song)) => song,
@@ -452,6 +662,9 @@ impl SongList {
     fn refresh_status(&mut self) {
         let status = if !self.needs_songs() {
             None
+        } else if let Some(all) = self.awaited {
+            let known = self.order.len();
+            Some(Status::Fetching { known, all })
         } else if self.known.missing > 0 {
             let all = self.order.len();
             let known = all - self.known.missing - self.known.failed;
@@ -474,6 +687,14 @@ impl SongList {
     pub fn sort_by(&mut self, column: TrackColumn, cx: &mut Context<Self>) {
         self.sorting = Sorting::next(self.sorting, column);
         self.look_again(cx);
+    }
+
+    /// The rows in another order, for a page that has its own choice of them.
+    pub fn put_in_order(&mut self, sorting: Option<Sorting>, cx: &mut Context<Self>) {
+        if self.sorting != sorting {
+            self.sorting = sorting;
+            self.look_again(cx);
+        }
     }
 
     /// Only songs with this in their title, their album or an artist's name.
@@ -505,10 +726,26 @@ impl SongList {
         self.sorting.is_none() && self.words.trim().is_empty() && self.within.is_empty()
     }
 
+    /// Whether the first ones [stand somewhere else](ListSpec::apart).
+    pub fn is_apart(&self) -> bool {
+        self.is_apart
+    }
+
+    /// What plays when the list does: what is on screen, and what belongs to
+    /// it but stands somewhere else.
+    fn playable(&self) -> &[u32] {
+        if self.is_apart {
+            &self.order
+        } else {
+            &self.view
+        }
+    }
+
     /// Works out what is on screen. `sliding`: rows go to their new places
     /// rather than being there. `now`: even if that holds up the interface.
     fn arrange(&mut self, sliding: bool, now: bool, cx: &mut Context<Self>) {
         self.is_stale = false;
+        self.is_apart = self.spec.apart > 0 && self.is_plain() && !self.is_picking;
         let count = self.order.len();
         let question = Question {
             entries: self.entries.clone(),
@@ -523,6 +760,8 @@ impl SongList {
             sorting: self.sorting,
             words: self.words.clone(),
             within: self.within.clone(),
+            headings: self.spec.headings.as_ref().map(|(headed, _)| *headed),
+            apart: if self.is_apart { self.spec.apart } else { 0 },
         };
         if count <= AT_ONCE || (now && !self.needs_songs()) {
             self.arranging = None;
@@ -542,13 +781,20 @@ impl SongList {
         for (&entry, row) in answer.view.iter().zip(0..) {
             rows[entry as usize] = row;
         }
+        // What came in above the row that is held moves the page along.
+        let shift = (self.held.take())
+            .filter(|(entry, _)| rows[*entry as usize] != NOWHERE)
+            .map_or(0., |(entry, row)| rows[entry as usize] as f32 - row as f32);
+        if shift != 0. {
+            self.scroll.shift_rows(shift);
+        }
         self.slide = sliding.then(|| {
             let came = |(&entry, row): (&u32, usize)| {
                 let old = self.rows.get(entry as usize).copied().unwrap_or(NOWHERE);
                 if old == NOWHERE {
                     return 0.;
                 }
-                (old as f32 - row as f32).clamp(-FARTHEST, FARTHEST)
+                (old as f32 + shift - row as f32).clamp(-FARTHEST, FARTHEST)
             };
             Slide {
                 since: Instant::now(),
@@ -558,6 +804,7 @@ impl SongList {
         self.rows = rows;
         self.view = answer.view.into();
         self.places = answer.places.into();
+        self.groups = answer.groups.into();
         cx.notify();
     }
 
@@ -572,6 +819,13 @@ impl SongList {
     fn take_out(&mut self, entries: HashSet<u32>, cx: &mut Context<Self>) {
         let Some(taking_out) = self.spec.taking_out.clone().filter(|_| !entries.is_empty()) else {
             return;
+        };
+        let run = match taking_out.run {
+            TakingOutRun::AtOnce(run) => run,
+            TakingOutRun::Asks(ask) => {
+                let picks = self.picks_of(&entries, cx);
+                return cx.defer(move |cx| ask(picks, cx));
+            }
         };
         let before = self.order.clone();
         let out: Vec<u32> = (self.view.iter().copied())
@@ -612,7 +866,38 @@ impl SongList {
         cx.notify();
         let this = cx.entity().downgrade();
         // The page looks into the list, which is being changed here.
-        cx.defer(move |cx| (taking_out.run)(this, gone, cx));
+        cx.defer(move |cx| run(this, gone, cx));
+    }
+
+    /// Puts something else into the row of a track. The row stays where it is.
+    pub fn exchange(&mut self, old: Track, new: Entry, cx: &mut Context<Self>) {
+        let Some(&entry) = self.at.get(&old) else {
+            return;
+        };
+        let then = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(motion::paced(GIVE_WAY))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let mut entries = this.entries.to_vec();
+                entries[entry as usize] = new;
+                this.entries = entries.into();
+                this.at = index(&this.entries);
+                if let Some(exchange) = &mut this.exchange {
+                    (exchange.is_new, exchange.since) = (true, Instant::now());
+                }
+                this.count(cx);
+                this.arrange(false, true, cx);
+                cx.notify();
+            });
+        });
+        self.exchange = Some(Exchange {
+            entry,
+            since: Instant::now(),
+            is_new: false,
+            _then: then,
+        });
+        cx.notify();
     }
 
     /// Rows that were taken out come back to where they were.
@@ -680,14 +965,18 @@ impl SongList {
     }
 
     fn candidate(&self, entry: u32, cx: &App) -> Candidate {
-        let track = self.entries[entry as usize].track;
-        match (track, self.song(entry, cx)) {
+        let Entry { track, podcast, .. } = self.entries[entry as usize];
+        let candidate = match (track, self.song(entry, cx)) {
             (Track::Song(id), None) => services(cx).songs.read(cx).candidate(id),
             (_, Some(song)) => Candidate {
                 track,
                 ..Candidate::from(&**song)
             },
             _ => track.into(),
+        };
+        Candidate {
+            podcast,
+            ..candidate
         }
     }
 
@@ -709,27 +998,45 @@ impl SongList {
         if playback.track() == Some(candidate.track) {
             return playback.toggle(cx);
         }
+        if let Some(kind) = self.spec.kind.clone()
+            && kind.stops(candidate.track, cx)
+        {
+            return;
+        }
         if let Some(Playability::Blocked(why)) = candidate.play {
             return toast(cx, Toast::new(words::blocked(why)).icon(IconName::Ban));
         }
         if let Some(row) = self.row_of(entry) {
-            self.start(&self.view, Some(row), cx);
+            self.play_from(row, cx);
+        } else if self.is_apart {
+            self.start(self.playable(), Some(entry as usize), cx);
+        }
+    }
+
+    /// Plays what is on screen from a row on.
+    pub fn play_from(&self, row: usize, cx: &mut App) {
+        match &self.spec.play_from {
+            Some(play_from) => play_from(row, cx),
+            None => {
+                let before = if self.is_apart { self.spec.apart } else { 0 };
+                self.start(self.playable(), Some(row + before), cx);
+            }
         }
     }
 
     /// Plays the list as a whole, or goes on with it.
     pub fn play_all(&self, cx: &mut App) {
         let playback = services(cx).playback.read(cx);
-        if playback.is_from(self.spec.source.origin) && playback.track().is_some() {
+        if playback.is_from_list(&self.spec.source) && playback.track().is_some() {
             playback.toggle(cx);
         } else {
-            self.start(&self.view, None, cx);
+            self.start(self.playable(), None, cx);
         }
     }
 
     /// Plays all of it from the start, whatever plays now.
     pub fn play_anew(&self, cx: &mut App) {
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
     }
 
     pub fn play_shuffled(&self, cx: &mut App) {
@@ -737,7 +1044,15 @@ impl SongList {
         playback.update(cx, |playback, cx| {
             playback.choose_mode(PlayMode::Shuffle, true, cx);
         });
-        self.start(&self.view, None, cx);
+        self.start(self.playable(), None, cx);
+    }
+
+    /// The same as a click on its row, for one that [has none
+    /// now](ListSpec::apart).
+    pub fn play_track(&self, track: Track, cx: &mut App) {
+        if let Some(&entry) = self.at.get(&track) {
+            self.play(entry, cx);
+        }
     }
 
     // Picking.
@@ -751,7 +1066,14 @@ impl SongList {
         if batch {
             self.batched = self.picked.len();
         }
-        cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
+        if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
+            self.arrange(false, true, cx);
+        }
+        // Others change their picks while they are not on screen.
+        if self.has_bar != batch {
+            self.has_bar = batch;
+            cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
+        }
         cx.notify();
     }
 
@@ -834,12 +1156,18 @@ impl SongList {
 
     /// What is picked, from the top down, as far as it is known.
     fn picks(&self, cx: &App) -> Vec<Pick> {
+        self.picks_of(&self.picked, cx)
+    }
+
+    fn picks_of(&self, entries: &HashSet<u32>, cx: &App) -> Vec<Pick> {
         (self.view.iter())
-            .filter(|entry| self.picked.contains(entry))
+            .filter(|entry| entries.contains(entry))
             .filter_map(|&entry| {
+                let given = &self.entries[entry as usize];
                 Some(Pick {
-                    track: self.entries[entry as usize].track,
+                    track: given.track,
                     song: self.song(entry, cx)?.clone(),
+                    podcast: given.podcast,
                 })
             })
             .collect()
@@ -892,13 +1220,18 @@ impl SongList {
         songs.update(cx, |songs, cx| {
             songs.want(self.ids_of(&self.view[wanted]).into_iter(), cx);
         });
-        let size = TrackRow::cover_size(false, cx);
+        let size = TrackRow::cover_size(self.spec.dense, cx);
         let ahead = range.end..(range.end + AHEAD).min(count);
         let before = range.start.saturating_sub(AHEAD)..range.start;
         for row in ahead.chain(before) {
             if let Some(song) = self.song(self.view[row], cx).cloned() {
                 artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
             }
+        }
+        if range.end + AHEAD >= count
+            && let Some(near_end) = self.spec.near_end.clone()
+        {
+            cx.defer(move |cx| near_end(cx));
         }
     }
 
@@ -945,7 +1278,8 @@ impl SongList {
     }
 
     fn nothing_found(&self) -> Message {
-        let is_looking = !self.words.is_empty() && self.known.missing > 0;
+        let is_partly = self.known.missing > 0 || self.awaited.is_some();
+        let is_looking = !self.words.is_empty() && is_partly;
         if is_looking {
             Message::new(IconName::Search, "还在找").text("有些歌的信息还没取到")
         } else {
@@ -971,13 +1305,20 @@ impl Render for SongList {
         let (rows, wanted, head) = (cx.entity(), cx.entity(), cx.entity());
         let calendar = Calendar::now();
         let columns = self.spec.columns.clone();
+        let is_picking = self.is_picking;
         let mut table = TrackTable::new("songs", count, &self.scroll, move |at, window, cx| {
             row::draw(&rows, at, &calendar, window, cx)
         })
-        .columns(move |width| columns(width, all))
+        .columns(move |width| {
+            let mut columns = columns(width, all);
+            // The boxes are where the numbers are.
+            if is_picking && !columns.contains(&TrackColumn::Index) {
+                columns.insert(0, TrackColumn::Index);
+            }
+            columns
+        })
         .labels(self.spec.labels.iter().cloned())
         .sorted(self.sorting.map(|sorting| (sorting.by, sorting.from_end)))
-        .on_sort(move |column, _, cx| head.update(cx, |this, cx| this.sort_by(column, cx)))
         .on_range(move |range, window, cx| {
             let list = wanted.clone();
             // Rows may be drawn while there are fewer already.
@@ -989,6 +1330,25 @@ impl Render for SongList {
             cx.listener(|this, event, window, cx| this.key(event, window, cx)),
         )
         .gap(self.drag.as_ref().and_then(Drag::gap));
+        if self.spec.sortable {
+            table = table
+                .on_sort(move |column, _, cx| head.update(cx, |this, cx| this.sort_by(column, cx)));
+        }
+        if self.spec.dense {
+            table = table.dense();
+        }
+        if self.spec.headless {
+            table = table.headless();
+        }
+        if let Some((_, draw)) = self.spec.headings.clone()
+            && !self.groups.is_empty()
+        {
+            let groups = self.groups.clone();
+            let before: Rc<[usize]> = groups.iter().map(|group| group.row).collect();
+            table = table.headings(Headings::new(before, px(HEADING)), move |at, window, cx| {
+                draw(groups[at], window, cx)
+            });
+        }
         if self.is_picking {
             let all = cx.entity();
             table = table.picked(self.picked_all(), move |_, cx| {
@@ -1000,7 +1360,7 @@ impl Render for SongList {
             if left <= 0. {
                 self.slide = None;
             } else {
-                let height = TrackRow::height(false);
+                let height = TrackRow::height(self.spec.dense);
                 let from = slide.from.clone();
                 table = table.drifting(height * FARTHEST, move |row| {
                     height * from.get(row).copied().unwrap_or(0.) * left

@@ -544,6 +544,8 @@ group! {
         podcast_speed: f32 = 1.0, within 0.5..=3.0;
         main_window: Option<MainWindow> = None;
         sidebar_width: f32 = 212.0, within 160.0..=400.0;
+        /// Of what is being downloaded or uploaded only the sum shows.
+        transfers_folded: bool = false;
         /// `None` for where it is before anybody moves it.
         horizontal_lyrics: Option<LyricsPlace> = None;
         vertical_lyrics: Option<LyricsPlace> = None;

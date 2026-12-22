@@ -115,18 +115,21 @@ impl Tone {
         let [lowest, span, most] = self.range(appearance);
         let [_, a, b] = oklab(color);
         let hue = b.atan2(a);
-        let target = lowest + span * lightness;
-        let mut chroma = a.hypot(b).min(most);
-        // Less colourful until it exists in sRGB.
-        for _ in 0..12 {
-            let linear = from_oklab([target, chroma * hue.cos(), chroma * hue.sin()]);
-            if chroma < 0.002 || linear.iter().all(|v| (-0.001..=1.001).contains(v)) {
-                return encode(linear);
-            }
-            chroma *= 0.85;
-        }
-        encode(from_oklab([target, 0., 0.]))
+        within_srgb(lowest + span * lightness, a.hypot(b).min(most), hue)
     }
+}
+
+/// The colour of this lightness and hue, as colourful as sRGB lets it be up to
+/// `chroma`.
+fn within_srgb(lightness: f32, mut chroma: f32, hue: f32) -> Rgb {
+    for _ in 0..12 {
+        let linear = from_oklab([lightness, chroma * hue.cos(), chroma * hue.sin()]);
+        if chroma < 0.002 || linear.iter().all(|v| (-0.001..=1.001).contains(v)) {
+            return encode(linear);
+        }
+        chroma *= 0.85;
+    }
+    encode(from_oklab([lightness, 0., 0.]))
 }
 
 /// The colours that stand for a cover.
@@ -151,6 +154,8 @@ pub(crate) const MESH_ROWS: usize = 3;
 
 /// Colours the pixels are sorted into.
 const COLORS: usize = 8;
+/// How many of them count for the light behind a page.
+const FIELD: usize = 6;
 
 struct Swatch {
     color: Rgb,
@@ -259,6 +264,54 @@ impl Palette {
             vibrant: self.vibrant.mix(other.vibrant, amount),
             mesh,
         }
+    }
+
+    /// Four colours for the light under a whole page: what lies under the
+    /// others, the brightest one, which stands where there are no words, and
+    /// two more. Text of the theme can be read on all of them.
+    pub fn field(&self, appearance: Appearance) -> [Rgb; 4] {
+        let is_light = appearance == Appearance::Light;
+        // The lightest shares are noise.
+        let heavy: [_; FIELD] = std::array::from_fn(|at| self.colors[at]);
+        let mut colors = heavy.map(|(color, share)| {
+            let [lightness, a, b] = oklab(color);
+            let (chroma, hue) = (a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.));
+            // Yellow made dark looks like mud, so it turns towards amber.
+            let mud = if is_light {
+                0.
+            } else {
+                (1. - (hue - 95.).abs() / 45.).clamp(0., 1.)
+            };
+            // The colourful ones count for more than there is of them.
+            let weight = share * (0.15 + chroma * 4.) * (1. - 0.35 * mud);
+            (
+                [lightness, chroma * (1. - 0.2 * mud), hue - 38. * mud],
+                weight,
+            )
+        });
+        colors.sort_by(|(_, a), (_, b)| b.total_cmp(a));
+        let last = colors.iter().rposition(|(_, weight)| *weight > 0.);
+        let last = last.unwrap_or(0);
+        let tone = |index: usize, lift: f32| {
+            let [lightness, chroma, hue] = colors[index.min(last)].0;
+            // Without a colour of its own a cover leaves the page clean: nearly
+            // white, or nearly black.
+            let grey = 1. - (chroma / 0.05).clamp(0., 1.);
+            let (lightness, chroma) = if is_light {
+                let lightness = 0.895 + 0.04 * lightness + lift + 0.045 * grey;
+                (lightness, (chroma * 0.55).min(0.062))
+            } else {
+                let lightness = 0.255 + 0.09 * lightness + lift - 0.035 * grey;
+                (lightness, (chroma * 0.85).min(0.115))
+            };
+            within_srgb(lightness.min(0.985), chroma, hue.to_radians())
+        };
+        let lifts = if is_light {
+            [0., 0.01, 0., 0.03]
+        } else {
+            [0., 0.12, 0.02, -0.01]
+        };
+        std::array::from_fn(|index| tone(index, lifts[index]))
     }
 }
 

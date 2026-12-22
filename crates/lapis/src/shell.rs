@@ -5,7 +5,7 @@ use gpui::{
     MouseButton, MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription,
     Window, div, prelude::*, px, with_effect,
 };
-use gpui_base::{Easing, spring};
+use gpui_base::{Easing, TextSelectionLayer, spring};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PLAYER_BAR, SIDEBAR, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ComponentMeta, ComponentUse, FloatLayer, PageRoom, PageTint, Palette, ToastLayer,
@@ -145,11 +145,14 @@ impl Shell {
         };
         if self.page.0 != turns {
             let (_, before) = std::mem::replace(&mut self.page, (turns, view.clone()));
-            // Through several pages at once only the last one is seen to come.
-            if self.leaving.is_none() {
-                self.leaving = Some((before, Instant::now()));
+            // A page can stay for something else to be on it.
+            if before != view {
+                // Through several pages at once only the last one is seen to come.
+                if self.leaving.is_none() {
+                    self.leaving = Some((before, Instant::now()));
+                }
+                self.arrived = None;
             }
-            self.arrived = None;
         }
         let shown = |view: AnyView, opacity: f32, below: f32, cx: &App| {
             let page = if draws_all(cx) || !still {
@@ -394,6 +397,7 @@ impl Render for Shell {
             .child(dialogs::layer(cx))
             .child(self.login.clone())
             .child(ToastLayer::new())
+            .child(TextSelectionLayer)
             .child(
                 div()
                     .absolute()

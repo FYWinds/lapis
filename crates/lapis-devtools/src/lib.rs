@@ -78,6 +78,7 @@ pub(crate) struct DevTools {
     /// How often the main window was drawn.
     drawn: u64,
     pub(crate) report: Option<Report>,
+    pub(crate) open: Option<fn(&str, &mut App) -> bool>,
 }
 
 impl Global for DevTools {}
@@ -128,6 +129,7 @@ pub fn init(cx: &mut App, info: AppInfo) {
         frames: frame_log::FrameLog::default(),
         drawn: 0,
         report: None,
+        open: None,
     });
 
     cx.bind_keys([
@@ -199,6 +201,11 @@ pub(crate) fn choose(cx: &mut App, choice: usize, option: usize) {
 /// how far a page is scrolled.
 pub fn set_report(cx: &mut App, report: Report) {
     cx.global_mut::<DevTools>().report = Some(report);
+}
+
+/// Lets a script open a page by what it is saved as.
+pub fn set_open(cx: &mut App, open: fn(&str, &mut App) -> bool) {
+    cx.global_mut::<DevTools>().open = Some(open);
 }
 
 /// The page that was open when the last run ended.

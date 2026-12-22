@@ -14,7 +14,7 @@ use lapis_model::Track;
 use lapis_store::settings::LyricAlignment;
 use lapis_ui::{ActiveTheme, Button, FadingEnd, IconName, Message, Skeleton, format, motion};
 
-use crate::introduction::{Introduction, play_from};
+use crate::introduction::Introduction;
 use crate::lyrics::Metrics;
 use crate::playback::Playback;
 use crate::services::services;
@@ -244,7 +244,7 @@ impl EpisodeView {
         let theme = cx.theme();
         let (hover, clear) = (theme.ink(0.07), theme.ink(0.7));
         let group = format!("time-{index}");
-        let episode = introduction.episode().clone();
+        let (among, at) = introduction.among().clone();
         let start = chapter.start;
         let pad = px(self.metrics.pad);
         div()
@@ -261,7 +261,7 @@ impl EpisodeView {
             .rounded(theme.radius_lg)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .on_click(move |_, _, cx| play_from(&episode, start, cx))
+            .on_click(move |_, _, cx| among.play_from(at, start, cx))
             .child(
                 div()
                     .flex_none()

@@ -11,12 +11,12 @@ use gpui::{
     Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use lapis_model::{Episode, Origin, Scene, Track};
-use lapis_player::queue::{Candidate, Source};
-use lapis_ui::{ActiveTheme, Toast, format, toast};
+use lapis_player::queue::Source;
+use lapis_ui::{ActiveTheme, format};
 
+use crate::episodes;
 use crate::services::services;
 use crate::song_rows::Group;
-use crate::words;
 
 /// Someone who was sent to a part is in it, not at the end of the one before.
 const SLACK: Duration = Duration::from_millis(10);
@@ -208,34 +208,6 @@ fn blocks(text: &str, length: Duration) -> Vec<Block> {
         .collect()
 }
 
-/// Plays an episode from a moment on, whatever plays now.
-pub fn play_from(episode: &Episode, at: Duration, cx: &mut App) {
-    let track = Track::Episode(episode.id);
-    let services = services(cx);
-    let playback = services.playback.clone();
-    let player = services.engine.player();
-    if playback.read(cx).track() == Some(track) {
-        player.seek(at);
-        return player.resume();
-    }
-    player.set_start(track, Some(at));
-    let podcast = &episode.podcast;
-    let candidate = Candidate {
-        track,
-        play: None,
-        podcast: Some(podcast.id),
-    };
-    let source = Source {
-        origin: Origin::Podcast(podcast.id),
-        name: podcast.title.clone(),
-        scene: Scene::Elsewhere,
-    };
-    match player.play([candidate], Some(0), source) {
-        Ok(_) => playback.update(cx, |playback, _| playback.place(track)),
-        Err(why) => toast(cx, Toast::new(words::refused(why))),
-    }
-}
-
 /// An introduction, taken apart once. Whoever shows it keeps it, and draws it
 /// again while the episode plays: the part that is heard is lit.
 pub struct Introduction {
@@ -243,6 +215,7 @@ pub struct Introduction {
     chapters: Chapters,
     blocks: Vec<Block>,
     songs: Option<Group>,
+    among: (episodes::Group, usize),
 }
 
 impl Introduction {
@@ -254,10 +227,12 @@ impl Introduction {
             name: episode.title.clone(),
             scene: Scene::Elsewhere,
         };
+        let podcast = episodes::source(episode.podcast.id, &episode.podcast.title);
         Self {
             chapters: Chapters::of(&episode),
             blocks: blocks(text, episode.duration),
             songs: (!episode.songs.is_empty()).then(|| Group::new(songs, source)),
+            among: (episodes::Group::new([episode.clone()], podcast), 0),
             episode,
         }
     }
@@ -268,6 +243,16 @@ impl Introduction {
 
     pub fn chapters(&self) -> &Chapters {
         &self.chapters
+    }
+
+    /// What plays when one goes to a time in it, and which of them it is:
+    /// nothing but itself unless [`Self::set_among`] was told more.
+    pub fn among(&self) -> &(episodes::Group, usize) {
+        &self.among
+    }
+
+    pub fn set_among(&mut self, group: episodes::Group, at: usize) {
+        self.among = (group, at);
     }
 
     /// The part that is heard now; `None` while something else plays.
@@ -316,7 +301,7 @@ impl Introduction {
         } else {
             (theme.text_tertiary, theme.text)
         };
-        let (episode, at) = (self.episode.clone(), mark.at);
+        let ((among, at), moment) = (self.among.clone(), mark.at);
         div()
             .id(("chapter", index))
             .mx(px(-8.))
@@ -330,7 +315,7 @@ impl Introduction {
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .active(move |style| style.bg(pressed))
-            .on_click(move |_, _, cx| play_from(&episode, at, cx))
+            .on_click(move |_, _, cx| among.play_from(at, moment, cx))
             .child(
                 div()
                     .flex_none()
@@ -394,10 +379,10 @@ impl Introduction {
         .absolute()
         .inset_0();
         let times: Vec<_> = links.iter().map(|(_, at)| *at).collect();
-        let (episode, places) = (self.episode.clone(), ranges.clone());
+        let ((among, at), places) = (self.among.clone(), ranges.clone());
         let text = InteractiveText::new(("text", index), styled)
             .on_click(ranges, move |index, _, cx| {
-                play_from(&episode, times[index], cx);
+                among.play_from(at, times[index], cx);
             })
             .on_hover(move |at, _, _, cx| {
                 let now = at.and_then(|at| places.iter().position(|range| range.contains(&at)));
@@ -420,7 +405,7 @@ impl Introduction {
     /// reach 8 beyond the text on both sides.
     pub fn songs(&self, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let songs = self.songs.as_ref()?;
-        let count = songs.songs.len();
+        let count = songs.picks.len();
         let rows: Vec<_> = (0..count).map(|at| songs.row(at, window, cx)).collect();
         let theme = cx.theme();
         let title = heading(cx)

@@ -6,6 +6,7 @@ use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Glob
 use gpui::{SharedString, Window};
 use lapis_ui::{CoverArt, PageScroll};
 
+use crate::collection;
 use crate::pages;
 use crate::route::Route;
 
@@ -22,9 +23,15 @@ pub trait Page: Render + Sized {
 
     /// Leads to what plays, if it is somewhere on this page.
     fn show_playing(_this: &Entity<Self>, _cx: &mut App) {}
+
+    /// Shows another place in itself, one it has a part for. That is not a new
+    /// page, so it does not get into the history.
+    fn turn_to(_this: &Entity<Self>, _route: Route, _cx: &mut App) -> bool {
+        false
+    }
 }
 
-type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct Headline {
     pub title: SharedString,
@@ -39,6 +46,7 @@ pub struct Headline {
 pub const HEADLINE_COVER: f32 = 26.;
 
 type HeadlineOf = Rc<dyn Fn(&mut Window, &mut App) -> Option<Headline>>;
+type TurnTo = Rc<dyn Fn(Route, &mut App) -> bool>;
 
 /// A page as the navigator keeps it.
 #[derive(Clone)]
@@ -48,6 +56,7 @@ pub struct OpenPage {
     pub scroll: PageScroll,
     pub headline: HeadlineOf,
     show_playing: Rc<dyn Fn(&mut App)>,
+    turn_to: TurnTo,
 }
 
 impl OpenPage {
@@ -60,7 +69,11 @@ impl OpenPage {
                 let page = page.clone();
                 move |window, cx| P::headline(&page, window, cx)
             }),
-            show_playing: Rc::new(move |cx| P::show_playing(&page, cx)),
+            show_playing: Rc::new({
+                let page = page.clone();
+                move |cx| P::show_playing(&page, cx)
+            }),
+            turn_to: Rc::new(move |route, cx| P::turn_to(&page, route, cx)),
         }
     }
 }
@@ -93,6 +106,11 @@ pub fn install(route: Route, window: &mut Window, cx: &mut App) -> Entity<Naviga
         turns: 0,
         backwards: false,
     });
+    cx.observe(&navigator, |navigator, cx| {
+        let route = navigator.read(cx).current.route;
+        collection::opened(route, cx);
+    })
+    .detach();
     cx.set_global(Installed(navigator.clone()));
     navigator
 }
@@ -102,6 +120,13 @@ pub fn go(route: Route, cx: &mut App) {
     with_window(cx, move |this, window, cx| {
         if route == this.current.route {
             return this.current.scroll.to_top();
+        }
+        let turn_to = this.current.turn_to.clone();
+        if turn_to(route, cx) {
+            this.current.route = route;
+            #[cfg(feature = "devtools")]
+            lapis_devtools::set_route(cx, &route.id());
+            return cx.notify();
         }
         let next = pages::open(route, window, cx);
         let left = std::mem::replace(&mut this.current, next);
@@ -189,6 +214,11 @@ impl Navigator {
 
     pub fn can_go_back(&self) -> bool {
         !self.back.is_empty()
+    }
+
+    /// Whether going back leads there.
+    pub fn comes_from(&self, route: Route) -> bool {
+        self.back.last().is_some_and(|page| page.route == route)
     }
 
     pub fn can_go_forward(&self) -> bool {

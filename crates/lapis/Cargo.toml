@@ -16,6 +16,7 @@ devtools = ["dep:lapis-audio", "dep:lapis-devtools", "lapis-ui/devtools", "gpui_
 async-channel = "2.5.0"
 async-lock = "3.5.0"
 blocking = "1.7.0"
+base64.workspace = true
 bytes = "1.12.2"
 dirs = "6.0.0"
 fastrand = "2.5.0"

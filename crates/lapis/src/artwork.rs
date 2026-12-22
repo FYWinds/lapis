@@ -11,8 +11,8 @@ use gpui::{
     App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Task, Window,
 };
 use image::imageops::FilterType;
-use lapis_model::{Answer, Artwork, Error, ErrorKind};
-use lapis_ui::{CoverArt, Palette};
+use lapis_model::{Answer, Artwork, Error, ErrorKind, FileId};
+use lapis_ui::{CoverArt, IconName, Palette};
 
 use crate::services::services;
 
@@ -106,6 +106,14 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     }
 }
 
+/// Gets the file of a picture that is not to be cut to a square.
+pub fn whole(artwork: &Artwork, cx: &App) -> Answer<Bytes> {
+    match artwork {
+        Artwork::Remote(address) => services(cx).engine.pictures().whole(address),
+        Artwork::None | Artwork::File(_) => file(artwork, u32::MAX, cx),
+    }
+}
+
 /// A picture for something that is not in the cache. It takes a while.
 pub fn picture(file: &[u8], pixels: u32) -> Option<Arc<RenderImage>> {
     Some(decode(file, pixels)?.picture)
@@ -190,6 +198,15 @@ impl ArtworkCache {
         if !waits {
             self.drawn.clear();
         }
+    }
+
+    /// These files are back, and may have the picture they could not give.
+    pub fn retry(&mut self, files: &[FileId]) {
+        self.slots
+            .retain(|(artwork, _), slot| match (artwork, slot) {
+                (Artwork::File(id), Slot::Failed(_)) => !files.contains(id),
+                _ => true,
+            });
     }
 
     /// Asks for what is wanted, the latest first, as far as there is room.
@@ -299,7 +316,8 @@ fn size_of(pixels: u32) -> usize {
 }
 
 /// The picture to draw `size` wide now. `seed` colours what stands in for one
-/// that does not exist. The view being drawn is drawn again when it arrives.
+/// that does not exist; with zero nobody knows what it belongs to, and that has
+/// no colour. The view being drawn is drawn again when it arrives.
 pub fn cover(
     artwork: &Artwork,
     seed: u64,
@@ -307,15 +325,20 @@ pub fn cover(
     window: &mut Window,
     cx: &mut App,
 ) -> CoverArt {
+    let without = if seed == 0 {
+        CoverArt::Sign(IconName::Disc)
+    } else {
+        CoverArt::Seed(seed)
+    };
     if *artwork == Artwork::None {
-        return CoverArt::Seed(seed);
+        return without;
     }
     let pixels = (size.as_f32() * window.scale_factor()).round() as u32;
     let view = window.current_view();
     let cache = services(cx).artwork.clone();
     cache
         .update(cx, |cache, cx| cache.get(artwork, pixels, view, cx))
-        .unwrap_or(CoverArt::Seed(seed))
+        .unwrap_or(without)
 }
 
 /// A picture that something else shows already, in the largest size there is of
@@ -334,7 +357,7 @@ pub fn held(artwork: &Artwork, cx: &App) -> Option<Arc<RenderImage>> {
 /// The colours of a picture, once it was drawn in any size.
 pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
     match artwork {
-        Artwork::None => Some(Palette::from_seed(seed)),
+        Artwork::None => (seed != 0).then(|| Palette::from_seed(seed)),
         _ => services(cx).artwork.read(cx).palettes.get(artwork).copied(),
     }
 }

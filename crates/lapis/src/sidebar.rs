@@ -18,7 +18,7 @@ use crate::now::text_button;
 use crate::pages::place;
 use crate::route::Route;
 use crate::services::services;
-use crate::{dialogs, login, settings, words};
+use crate::{dialogs, login, settings, things, words};
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
@@ -62,14 +62,26 @@ struct Entry {
 }
 
 impl Entry {
-    fn playlist(playlist: &PlaylistSummary) -> Self {
+    fn playlist(playlist: &PlaylistSummary, cx: &App) -> Self {
         Self {
             pin: Pin::Playlist(playlist.id),
-            route: Route::Playlist(playlist.id),
+            route: things::playlist_route(playlist.id, cx),
             icon: IconName::ListMusic,
             name: playlist.title.clone().into(),
             playlist: Some(playlist.clone()),
         }
+    }
+
+    /// Something that is only known by its name.
+    fn named(pin: Pin, route: Route, icon: IconName, cx: &App) -> Option<Self> {
+        let name = services(cx).arrangement.read(cx).name(pin)?.clone();
+        Some(Self {
+            pin,
+            route,
+            icon,
+            name,
+            playlist: None,
+        })
     }
 
     fn key(&self) -> ElementId {
@@ -136,10 +148,16 @@ fn entry(pin: Pin, cx: &App) -> Option<Entry> {
         Pin::Roam => Route::Roam,
         Pin::Charts => Route::Charts,
         Pin::Playlist(id) => {
-            let playlist = playlists(cx).iter().find(|playlist| playlist.id == id)?;
-            return Some(Entry::playlist(playlist));
+            let own = playlists(cx).iter().find(|playlist| playlist.id == id);
+            return match own {
+                Some(playlist) => Some(Entry::playlist(playlist, cx)),
+                None => Entry::named(pin, Route::Playlist(id), IconName::ListMusic, cx),
+            };
         }
-        Pin::Chart(_) | Pin::Album(_) | Pin::Artist(_) | Pin::Podcast(_) => return None,
+        Pin::Chart(id) => return Entry::named(pin, Route::Chart(id), IconName::Chart, cx),
+        Pin::Album(id) => return Entry::named(pin, Route::Album(id), IconName::Disc, cx),
+        Pin::Artist(id) => return Entry::named(pin, Route::Artist(id), IconName::MicVocal, cx),
+        Pin::Podcast(id) => return Entry::named(pin, Route::Podcast(id), IconName::Podcast, cx),
     };
     let (icon, name) = place(if pin == Pin::Liked {
         Route::Liked
@@ -226,7 +244,7 @@ impl Sidebar {
             let at = layout.playlists.iter().position(|&id| id == playlist.id);
             at.unwrap_or(usize::MAX)
         });
-        list.into_iter().map(Entry::playlist).collect()
+        list.into_iter().map(|it| Entry::playlist(it, cx)).collect()
     }
 
     fn entries(&self, list: List, cx: &App) -> Vec<Entry> {

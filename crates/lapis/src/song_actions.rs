@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, ClipboardItem};
 use lapis_files::Item;
-use lapis_model::{Playability, Song, SongId, Track};
+use lapis_model::{Playability, PodcastId, Song, SongId, Track};
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::settings::PlayNext;
 use lapis_ui::{IconName, Menu, MenuItem, Toast, ToastTone, toast};
@@ -21,24 +21,29 @@ use crate::{dialogs, navigator, words};
 pub struct Pick {
     pub track: Track,
     pub song: Arc<Song>,
+    /// Of an episode.
+    pub podcast: Option<PodcastId>,
 }
 
 impl Pick {
+    /// Its number in the catalogue, if it is there.
     pub fn id(&self) -> Option<SongId> {
         match self.track {
-            Track::Song(id) => Some(id),
-            Track::Episode(_) | Track::File(_) => None,
+            Track::Song(id) => (!self.song.is_only_in_cloud()).then_some(id),
+            Track::File(_) => (self.song.id.0 != 0).then_some(self.song.id),
+            Track::Episode(_) => None,
         }
     }
 
     pub fn candidate(&self) -> Candidate {
         Candidate {
             track: self.track,
+            podcast: self.podcast,
             ..Candidate::from(&*self.song)
         }
     }
 
-    fn is_playable(&self) -> bool {
+    pub fn is_playable(&self) -> bool {
         self.song.access.play == Playability::Playable
     }
 }
@@ -78,11 +83,17 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
         return;
     };
     let line = waits_in_line(cx);
+    let is_episode = |pick: &&Pick| matches!(pick.track, Track::Episode(_));
+    let unit = if playable.iter().all(is_episode) {
+        "期节目"
+    } else {
+        "首歌"
+    };
     let said = match (rest.len() + 1, line) {
         (1, true) => format!("已加到队列《{}》", first.song.title),
         (1, false) => format!("接下来播放《{}》", first.song.title),
-        (count, true) => format!("{count} 首歌已加到队列"),
-        (count, false) => format!("{count} 首歌接下来播放"),
+        (count, true) => format!("{count} {unit}已加到队列"),
+        (count, false) => format!("{count} {unit}接下来播放"),
     };
     let candidates: Vec<_> = playable.iter().map(|pick| pick.candidate()).collect();
     services(cx).engine.player().play_next(candidates, source);
@@ -117,33 +128,59 @@ pub fn download(songs: Vec<Arc<Song>>, cx: &mut App) {
         .iter()
         .map(|song| Item::Song((**song).clone()))
         .collect();
+    download_items(items, one, ("首歌", "这些歌"), cx);
+}
+
+/// The same with anything there is to download. `one` is its title if it is
+/// only one, `nouns` what several are counted in, and what they are together.
+pub fn download_items(
+    items: Vec<Item>,
+    one: Option<Arc<str>>,
+    nouns: (&'static str, &'static str),
+    cx: &mut App,
+) {
     let services = services(cx);
     let quality = services.settings.read(cx).downloads.quality;
     let added = services.engine.downloads().add(items, quality);
     cx.spawn(async move |cx| {
         let added = added.await;
-        cx.update(|cx| toast(cx, downloading(added, one.as_deref())));
+        cx.update(|cx| toast(cx, downloading(added, one.as_deref(), nouns)));
     })
     .detach();
 }
 
-fn downloading(added: lapis_model::Result<lapis_files::Added>, one: Option<&str>) -> Toast {
+fn downloading(
+    added: lapis_model::Result<lapis_files::Added>,
+    one: Option<&str>,
+    (unit, all): (&str, &str),
+) -> Toast {
     let toast = match (added, one) {
         (Err(error), _) => {
             return Toast::new("没能下载")
                 .description(words::trouble(&error))
                 .tone(ToastTone::Error);
         }
-        (Ok(added), Some(title)) if added.jobs.is_empty() => {
-            Toast::new(format!("《{title}》已经下载过了"))
-        }
-        (Ok(added), None) if added.jobs.is_empty() => Toast::new("这些歌都已经下载过了"),
+        (Ok(added), title) if added.jobs.is_empty() => Toast::new(match (title, added.coming) {
+            (Some(title), 0) => format!("《{title}》已经下载过了"),
+            (Some(title), _) => format!("《{title}》已经在下载了"),
+            (None, 0) => format!("{all}都已经下载过了"),
+            (None, _) => format!("{all}都已经在下载，或者下载过了"),
+        }),
         (Ok(_), Some(title)) => Toast::new(format!("开始下载《{title}》")),
-        (Ok(added), None) => Toast::new(format!("{} 首歌开始下载", added.jobs.len())),
+        (Ok(added), None) => {
+            let toast = Toast::new(format!("正在下载 {} {unit}", added.jobs.len()));
+            match added.already + added.coming {
+                0 => toast,
+                there if added.coming == 0 => {
+                    toast.description(format!("{there} {unit}已经下载过"))
+                }
+                there => toast.description(format!("{there} {unit}已经在下载，或者下载过")),
+            }
+        }
     };
     toast
         .icon(IconName::Download)
-        .action("查看", |_, cx| navigator::go(Route::Local, cx))
+        .action("查看", |_, cx| navigator::go(Route::Downloads, cx))
 }
 
 /// Puts the address of something on the web into the clipboard, for who says so
@@ -160,41 +197,25 @@ pub fn copy_link(kind: &str, id: u64, title: &str, cx: &mut App) {
     toast(cx, copied.icon(IconName::Link));
 }
 
-/// Keeping and downloading songs, and where one of them leads to.
-pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
+/// Puts what is in the catalogue of these into a playlist. `why_not` says what
+/// is wrong if none is.
+pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> MenuItem {
     let ids: Vec<SongId> = picks.iter().filter_map(Pick::id).collect();
-    let songs: Vec<_> = (picks.iter())
-        .filter(|pick| pick.is_playable() && pick.id().is_some())
-        .map(|pick| pick.song.clone())
-        .collect();
     let keep = MenuItem::new("收藏到歌单").icon(IconName::ListPlus);
-    let keep = if ids.is_empty() {
-        keep.disabled(true)
-    } else {
-        needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
-    };
-    let menu = menu.item(keep).item(
-        MenuItem::new("下载")
-            .icon(IconName::Download)
-            .disabled(songs.is_empty())
-            .on_select(move |_, cx| download(songs.clone(), cx)),
-    );
-    let [Pick { track, song }] = picks else {
-        return menu;
-    };
-    let menu = match *track {
-        Track::Song(id) => {
-            let title = song.title.clone();
-            menu.item(
-                MenuItem::new("复制链接")
-                    .icon(IconName::Link)
-                    .on_select(move |_, cx| copy_link("song", id.0, &title, cx)),
-            )
-        }
-        _ => menu,
-    };
+    if ids.is_empty() {
+        let keep = keep.disabled(true);
+        return match why_not {
+            Some(why) => keep.hint(why),
+            None => keep,
+        };
+    }
+    needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
+}
+
+/// The ways from a song to its album and to who made it.
+pub fn leads(menu: Menu, song: &Song) -> Menu {
     let album = song.album.id;
-    let menu = menu.separator().item(
+    let menu = menu.item(
         MenuItem::new("查看专辑")
             .icon(IconName::Album)
             .disabled(album.0 == 0)
@@ -218,6 +239,35 @@ pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
             )
         })),
     })
+}
+
+/// Keeping and downloading songs, and where one of them leads to.
+pub fn about(menu: Menu, picks: &[Pick], cx: &App) -> Menu {
+    let songs: Vec<_> = (picks.iter())
+        .filter(|pick| pick.is_playable() && matches!(pick.track, Track::Song(_)))
+        .map(|pick| pick.song.clone())
+        .collect();
+    let menu = menu.item(keep_item(picks, None, cx)).item(
+        MenuItem::new("下载")
+            .icon(IconName::Download)
+            .disabled(songs.is_empty())
+            .on_select(move |_, cx| download(songs.clone(), cx)),
+    );
+    let [Pick { track, song, .. }] = picks else {
+        return menu;
+    };
+    let menu = match *track {
+        Track::Song(id) => {
+            let title = song.title.clone();
+            menu.item(
+                MenuItem::new("复制链接")
+                    .icon(IconName::Link)
+                    .on_select(move |_, cx| copy_link("song", id.0, &title, cx)),
+            )
+        }
+        _ => menu,
+    };
+    leads(menu.separator(), song)
 }
 
 /// The menu of one song or of several. `play` starts them.

@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, ArtistSummary, Artwork, Block,
-    DislikeAbout, DislikeReason, Episode, EpisodeId, LastRank, Pick, Picks, Playability, Playlist,
-    PlaylistId, PlaylistKind, PlaylistSummary, PodcastId, PodcastRef, Quality, Reactions, Song,
-    SongId, Tag, Thread, Track, TrackEntry, UserId, UserRef,
+    Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, Block, DislikeAbout, DislikeReason,
+    EpisodeId, LastRank, Pick, Picks, Playability, Playlist, PlaylistId, PlaylistKind,
+    PlaylistSummary, Quality, Reactions, Song, SongId, Tag, Thread, Track, TrackEntry, UserId,
+    UserRef,
 };
 
 const HEADS: [&str; 24] = [
@@ -116,7 +116,7 @@ const ALBUM_TAILS: [&str; 14] = [
     "天线",
     "Hours",
 ];
-const ALBUMS: u64 = 420;
+pub const ALBUMS: u64 = 420;
 
 /// Songs start here; the ones from [`PLAIN`] on have covers of one colour.
 const FIRST: u64 = 100_000;
@@ -255,6 +255,9 @@ pub fn me() -> UserRef {
 
 /// A few of the numbers no longer have a song.
 pub fn song(id: SongId) -> Option<Song> {
+    if let Some(song) = super::albums::song(id) {
+        return Some(song);
+    }
     let number = id.0.checked_sub(FIRST)?;
     let dice = mix(number);
     if number % 211 == 17 && id.0 < PLAIN {
@@ -274,19 +277,21 @@ pub fn song(id: SongId) -> Option<Song> {
     let title: Arc<str> = if number % 97 == 40 {
         "一个长到一行放不下、需要在末尾截断并显示省略号的曲名（现场版，未删减）".into()
     } else {
-        format!("{}{}", pick(&HEADS, dice >> 3), pick(&TAILS, dice >> 11)).into()
+        self::title(dice).into()
     };
     let subtitle = match dice % 13 {
         0 => Some("Live at the Old Harbour".into()),
         1 => Some("电影《慢车》插曲".into()),
         _ => None,
     };
-    let artwork = match id.0.checked_sub(PLAIN) {
-        Some(plain) if plain.is_multiple_of(2) => picture("white"),
-        Some(_) => picture("black"),
-        None if album % 41 == 9 => Artwork::None,
-        None => picture(album),
-    };
+    let mut in_album = album_ref(album);
+    if let Some(plain) = id.0.checked_sub(PLAIN) {
+        in_album.artwork = picture(if plain.is_multiple_of(2) {
+            "white"
+        } else {
+            "black"
+        });
+    }
     let access = match dice % 29 {
         3 => Access {
             play: Playability::Blocked(Block::NoCopyright),
@@ -331,16 +336,7 @@ pub fn song(id: SongId) -> Option<Song> {
         title,
         subtitle,
         artists,
-        album: AlbumRef {
-            id: AlbumId(1 + album),
-            name: format!(
-                "{}{}",
-                pick(&ALBUM_HEADS, mix(album + 1)),
-                pick(&ALBUM_TAILS, album)
-            )
-            .into(),
-            artwork,
-        },
+        album: in_album,
         duration: Duration::from_secs(95 + (dice >> 30) % 260),
         disc: 1,
         number: 1 + (dice >> 50) as u32 % 12,
@@ -355,6 +351,42 @@ pub fn song(id: SongId) -> Option<Song> {
             ..access
         },
     })
+}
+
+/// `album` counts from zero.
+pub fn album_ref(album: u64) -> AlbumRef {
+    AlbumRef {
+        id: AlbumId(1 + album),
+        name: format!(
+            "{}{}",
+            pick(&ALBUM_HEADS, mix(album + 1)),
+            pick(&ALBUM_TAILS, album)
+        )
+        .into(),
+        artwork: if album % 41 == 9 {
+            Artwork::None
+        } else {
+            picture(album)
+        },
+    }
+}
+
+/// The artist of an album, both by their ids.
+pub fn album_artist(album: u64) -> u64 {
+    1 + mix(album - 1) % ARTISTS.len() as u64
+}
+
+pub fn artist_name(artist: u64) -> &'static str {
+    pick(&ARTISTS, artist - 1)
+}
+
+/// One song or another; a few numbers have none.
+pub fn some_song(dice: u64) -> Option<Song> {
+    song(SongId(FIRST + dice % SONGS))
+}
+
+pub fn title(dice: u64) -> String {
+    format!("{}{}", pick(&HEADS, dice >> 3), pick(&TAILS, dice >> 11))
 }
 
 fn summary(index: usize, outline: &Outline, count: usize) -> PlaylistSummary {
@@ -455,36 +487,6 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
     })
 }
 
-/// Every number has an episode, forty of each podcast.
-pub fn episode(id: EpisodeId) -> Episode {
-    const TITLES: [&str; 5] = [
-        "凌晨两点的便利店",
-        "搬家公司的人都在听什么",
-        "一盘没有标签的磁带",
-        "雨季里的调音师",
-        "最后一班渡轮，和船上的点唱机",
-    ];
-    let dice = mix(id.0);
-    let podcast = id.0 / 40;
-    super::episodes::describe(Episode {
-        id,
-        title: TITLES[id.0 as usize % TITLES.len()].into(),
-        artwork: picture(2_000 + podcast),
-        podcast: PodcastRef {
-            id: PodcastId(podcast),
-            title: "晚安电波".into(),
-        },
-        host: Some(somebody_else()),
-        play_count: dice % 90_000,
-        mark: None,
-        number: Some(1 + (id.0 % 40) as u32),
-        published_at: 1_780_000_000_000 - (id.0 % 40) as i64 * 7 * DAY,
-        duration: Duration::from_secs(1_500 + dice % 2_400),
-        description: None,
-        songs: Vec::new(),
-    })
-}
-
 pub fn reactions(track: Track) -> Reactions {
     let (Track::Song(SongId(number)) | Track::Episode(EpisodeId(number))) = track else {
         return Reactions {
@@ -517,28 +519,4 @@ pub fn reasons() -> Vec<DislikeReason> {
         reason("不喜欢这位歌手", DislikeAbout::Artist, "artist", true),
         reason("最近不想听到", DislikeAbout::Song, "later", false),
     ]
-}
-
-pub fn artist(id: ArtistId) -> Artist {
-    let name: Arc<str> = pick(&ARTISTS, id.0.saturating_sub(1)).into();
-    let artwork = if id.0.is_multiple_of(7) {
-        Artwork::None
-    } else {
-        picture(300 + id.0)
-    };
-    Artist {
-        summary: ArtistSummary {
-            id,
-            name,
-            subtitle: None,
-            artwork: artwork.clone(),
-            album_count: 12,
-        },
-        photo: artwork,
-        aliases: Arc::new([]),
-        introduction: None,
-        song_count: 96,
-        followed: false,
-        top_songs: Vec::new(),
-    }
 }

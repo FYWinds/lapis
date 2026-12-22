@@ -40,7 +40,8 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
     lists.all.push(this);
 }
 
-fn is_elsewhere(window: &Window) -> bool {
+/// Whether whoever has the focus has a use for keys of its own.
+pub fn is_elsewhere(window: &Window) -> bool {
     let stack = window.context_stack();
     (stack.iter()).any(|context| ELSEWHERE.iter().any(|name| context.contains(name)))
 }
@@ -140,7 +141,7 @@ impl SongList {
         cx.stop_propagation();
         self.cursor = Some(entry);
         let this = cx.entity();
-        let id = (row::id(entry), "context");
+        let id = (row::id(self, entry), "context");
         window.defer(cx, move |window, cx| {
             let menu = move |_: &mut Window, cx: &mut App| row::menu(&this, entry, cx);
             lapis_ui::open_menu(id, bounds, menu, window, cx);

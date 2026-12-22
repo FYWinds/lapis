@@ -11,8 +11,8 @@ use gpui::{
 use gpui_base::{Transition, transition};
 
 use crate::{
-    ActiveTheme, Avatar, ComponentMeta, ComponentUse, Cover, CoverArt, PageRoom, PageScroll,
-    Skeleton, component_meta, metrics, motion,
+    ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
+    LinkText, PageRoom, PageScroll, Skeleton, component_meta, metrics, motion,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -28,6 +28,12 @@ const INTRODUCTION: f32 = 640.;
 const LINE: f32 = 1.4;
 const OPEN_LINE: f32 = 1.6;
 
+/// The picture of a person, and in a page with little width.
+const PORTRAIT: f32 = 116.;
+const SMALL_PORTRAIT: f32 = 96.;
+/// A page area narrower than this has no room beside what is told of a person.
+const NO_ASIDE: f32 = 700.;
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// The introduction: folded to one line, unfolded by the user.
@@ -41,6 +47,8 @@ struct Introduction {
 
 struct Owner {
     name: SharedString,
+    /// Whether a letter stands in for a missing picture.
+    has_letter: bool,
     avatar: Option<gpui::ImageSource>,
     open: Option<ClickHandler>,
 }
@@ -52,13 +60,22 @@ pub struct PageHeader {
     id: ElementId,
     scroll: PageScroll,
     cover: CoverArt,
-    kind: SharedString,
+    kind: LinkText,
     title: SharedString,
     owner: Option<Owner>,
+    /// Who else made it.
+    others: Option<LinkText>,
     made: Option<SharedString>,
     introduction: Option<SharedString>,
     facts: Vec<SharedString>,
+    badges: Vec<Badge>,
     actions: Vec<AnyElement>,
+    small: bool,
+    bare: bool,
+    back: Option<AnyElement>,
+    portrait: Option<AnyElement>,
+    marks: Vec<AnyElement>,
+    aside: Option<AnyElement>,
     usage: ComponentUse,
 }
 
@@ -78,13 +95,21 @@ impl PageHeader {
             id: id.into(),
             scroll: scroll.clone(),
             cover: CoverArt::default(),
-            kind: SharedString::default(),
+            kind: LinkText::new("kind"),
             title: title.into(),
             owner: None,
+            others: None,
             made: None,
             introduction: None,
             facts: Vec::new(),
+            badges: Vec::new(),
             actions: Vec::new(),
+            small: false,
+            bare: false,
+            back: None,
+            portrait: None,
+            marks: Vec::new(),
+            aside: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -98,6 +123,78 @@ impl PageHeader {
         })
     }
 
+    /// For what is only a part of another page, with the way back to that. Its
+    /// cover is [this large](Self::small_cover_size).
+    pub fn small(
+        mut self,
+        back: impl Into<SharedString>,
+        open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> Self {
+        let theme = cx.theme();
+        let (hover, text) = (theme.hover, theme.text);
+        let ink = theme.text_secondary;
+        let back = div()
+            .id("back")
+            .h(px(24.))
+            .ml(px(-6.))
+            .pl(px(4.))
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .rounded(px(12.))
+            .text_size(theme.text_small)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(text))
+            .on_click(open)
+            .child(Icon::new(IconName::ChevronLeft).size(px(13.)))
+            .child(back.into());
+        self.small = true;
+        self.back = Some(div().flex().child(back).into_any_element());
+        self
+    }
+
+    pub fn small_cover_size(window: &Window, cx: &App) -> Pixels {
+        px(if is_narrow(window, cx) { 96. } else { 112. })
+    }
+
+    /// For a person: their picture, [this large](Self::portrait_size), in place
+    /// of a cover.
+    pub fn portrait(mut self, picture: impl IntoElement) -> Self {
+        self.portrait = Some(picture.into_any_element());
+        self
+    }
+
+    pub fn portrait_size(window: &Window, cx: &App) -> f32 {
+        if is_narrow(window, cx) {
+            SMALL_PORTRAIT
+        } else {
+            PORTRAIT
+        }
+    }
+
+    /// A mark behind the title, or before the numbers if that is so long that
+    /// it takes two lines.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.marks.push(mark.into_any_element());
+        self
+    }
+
+    /// At the right end, or below all else where there is no room for that.
+    pub fn aside(mut self, aside: impl IntoElement) -> Self {
+        self.aside = Some(aside.into_any_element());
+        self
+    }
+
+    /// It has no cover.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
     pub fn cover(mut self, art: impl Into<CoverArt>) -> Self {
         self.cover = art.into();
         self
@@ -105,7 +202,20 @@ impl PageHeader {
 
     /// What the page is about, in a word: `歌单`.
     pub fn kind(mut self, kind: impl Into<SharedString>) -> Self {
-        self.kind = kind.into();
+        self.kind = LinkText::new("kind").text(kind);
+        self
+    }
+
+    /// The same for a part of something else, with the way there.
+    pub fn part_of(
+        mut self,
+        what: impl Into<SharedString>,
+        open: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        if !self.kind.is_empty() {
+            self.kind = self.kind.text(" · ");
+        }
+        self.kind = self.kind.link(what, open);
         self
     }
 
@@ -118,9 +228,24 @@ impl PageHeader {
     ) -> Self {
         self.owner = Some(Owner {
             name: name.into(),
+            has_letter: true,
             avatar,
             open: Some(Box::new(open)),
         });
+        self
+    }
+
+    /// Nothing stands in for a picture of the owner that is not there.
+    pub fn without_letter(mut self) -> Self {
+        if let Some(owner) = &mut self.owner {
+            owner.has_letter = false;
+        }
+        self
+    }
+
+    /// After the owner: whoever else made it, each with a link of their own.
+    pub fn others(mut self, others: LinkText) -> Self {
+        self.others = (!others.is_empty()).then_some(others);
         self
     }
 
@@ -138,6 +263,12 @@ impl PageHeader {
     /// A number worth knowing, already in words.
     pub fn fact(mut self, fact: impl Into<SharedString>) -> Self {
         self.facts.push(fact.into());
+        self
+    }
+
+    /// A short mark under the numbers, such as what it costs.
+    pub fn badge(mut self, badge: Badge) -> Self {
+        self.badges.push(badge);
         self
     }
 
@@ -168,8 +299,54 @@ impl PageHeader {
                     .child(line(20., bar(120.)))
                     .child(line(18., Skeleton::new().w(relative(0.56))).max_w(px(INTRODUCTION)))
                     .child(line(17., bar(170.)))
-                    .child(actions().child(button()).child(button())),
+                    .child(actions(window, cx).child(button()).child(button())),
             )
+    }
+}
+
+impl PageHeader {
+    /// The header of a person while nothing is known yet.
+    pub fn loading_portrait(
+        aside: AnyElement,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let line = |height: f32, bar: Skeleton| {
+            div()
+                .h(px(height))
+                .flex()
+                .items_center()
+                .child(bar.h(px((height * 0.52).min(20.))).rounded_full())
+        };
+        let size = px(Self::portrait_size(window, cx));
+        let button = Skeleton::new().w(px(102.)).h(px(32.)).rounded(px(8.));
+        let head = frame(window, cx)
+            .items_center()
+            .child(Skeleton::new().flex_none().size(size).rounded_full())
+            .child(
+                column()
+                    .child(line(31., Skeleton::new().w(px(180.))))
+                    .child(line(18., Skeleton::new().w(px(220.))))
+                    .child(line(17., Skeleton::new().w(px(90.))))
+                    .child(actions(window, cx).child(button)),
+            );
+        beside(head, Some(aside), window, cx)
+    }
+}
+
+/// Puts something at the right end of a header, or below it.
+fn beside(header: gpui::Div, aside: Option<AnyElement>, window: &Window, cx: &App) -> gpui::Div {
+    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+    match aside {
+        Some(aside) if page < px(NO_ASIDE) => div().child(header.pb(px(10.))).child(
+            div()
+                .px(px(metrics::GUTTER))
+                .pb(px(22.))
+                .flex()
+                .child(aside),
+        ),
+        Some(aside) => header.child(div().flex_none().child(aside)),
+        None => header,
     }
 }
 
@@ -195,8 +372,13 @@ fn column() -> gpui::Div {
         .line_height(relative(LINE))
 }
 
-fn actions() -> gpui::Div {
-    div().pt(px(8.)).flex().items_center().gap(px(8.))
+fn actions(window: &Window, cx: &App) -> gpui::Div {
+    let row = div().pt(px(8.)).flex().items_center();
+    if is_narrow(window, cx) {
+        row.gap(px(4.))
+    } else {
+        row.flex_wrap().gap(px(8.))
+    }
 }
 
 /// Roughly how wide a title is, in Latin letters.
@@ -327,7 +509,11 @@ fn introduction(
 
 impl RenderOnce for PageHeader {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let size = Self::cover_size(window, cx);
+        let size = if self.small {
+            Self::small_cover_size(window, cx)
+        } else {
+            Self::cover_size(window, cx)
+        };
         let (open, introduction) = self
             .introduction
             .map(|text| introduction(&self.id, text, window, cx))
@@ -346,7 +532,16 @@ impl RenderOnce for PageHeader {
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
             .child(self.scroll.title_marker());
-        let title = if letters(&self.title) > 34 {
+        let is_long = letters(&self.title) > 34;
+        let mut marks = (!self.marks.is_empty()).then(|| {
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(self.marks)
+        });
+        let title = if is_long {
             title.child(
                 div()
                     .text_size(theme.text_of(21.))
@@ -357,10 +552,28 @@ impl RenderOnce for PageHeader {
         } else {
             title.child(
                 div()
-                    .text_size(theme.text_display)
+                    .text_size(if self.small || self.portrait.is_some() {
+                        px(24.)
+                    } else {
+                        theme.text_display
+                    })
                     .truncate()
                     .child(self.title.clone()),
             )
+        };
+        let title = match marks.take_if(|_| !is_long) {
+            // Long marks give way to the name.
+            Some(mut marks) => {
+                marks.style().flex_shrink = Some(1000.);
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(title.min_w_0())
+                    .child(marks)
+            }
+            None => title,
         };
         let text = theme.text;
         let by = (self.owner.is_some() || self.made.is_some()).then(|| {
@@ -371,8 +584,8 @@ impl RenderOnce for PageHeader {
                 .children(self.owner.map(|owner| {
                     let avatar = Avatar::new(px(20.)).name(owner.name.clone());
                     let avatar = match owner.avatar {
-                        Some(image) => avatar.image(image),
-                        None => avatar,
+                        Some(image) => Some(avatar.image(image)),
+                        None => owner.has_letter.then_some(avatar),
                     };
                     div()
                         .id("owner")
@@ -388,44 +601,76 @@ impl RenderOnce for PageHeader {
                                 .hover(move |style| style.text_color(text))
                                 .on_click(open)
                         })
-                        .child(avatar)
+                        .children(avatar)
                         .child(div().min_w_0().truncate().child(owner.name))
+                }))
+                .children(self.others.map(|others| {
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .gap(px(10.))
+                        .child(div().opacity(0.6).child("/"))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .text_color(theme.text_secondary)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(others),
+                        )
                 }))
                 .children(self.made.map(|made| div().flex_none().child(made)))
         });
         let facts = (!self.facts.is_empty()).then(|| {
-            small(div()).child(
-                self.facts
-                    .iter()
-                    .map(SharedString::as_ref)
-                    .collect::<Vec<_>>()
-                    .join("  ·  "),
-            )
+            let facts = self.facts.iter().map(SharedString::as_ref);
+            let facts = facts.collect::<Vec<_>>().join("  ·  ");
+            small(div())
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .children(marks)
+                .child(div().flex_none().child(facts))
+        });
+        let badges = (!self.badges.is_empty())
+            .then(|| div().flex().flex_wrap().gap(px(6.)).children(self.badges));
+        // That it is a person goes without saying.
+        let kind = self.portrait.is_none().then(|| {
+            div()
+                .text_size(theme.text_small)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.accent)
+                .child(self.kind)
+                .into_any_element()
         });
         let meta = column()
-            .child(
-                div()
-                    .text_size(theme.text_small)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.accent)
-                    .child(self.kind),
-            )
+            .children(self.back.or(kind))
             .child(title)
             .children(by)
             .children(introduction)
             .children(facts)
-            .child(actions().children(self.actions));
+            .children(badges)
+            .child(actions(window, cx).children(self.actions));
+        let has_cover = !self.bare && self.portrait.is_none();
         let header = frame
-            .id(self.id)
-            .when(open, |header| header.items_start())
-            .child(
+            .when(self.portrait.is_some(), Styled::items_center)
+            .when(open, Styled::items_start)
+            .when(has_cover, |header| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .rounded(theme.radius_lg)
+                        .shadow(theme.shadow_cover())
+                        .child(Cover::new(self.cover, size).radius(theme.radius_lg)),
+                )
+            })
+            .children(self.portrait.map(|portrait| {
                 div()
                     .flex_none()
-                    .rounded(theme.radius_lg)
+                    .rounded_full()
                     .shadow(theme.shadow_cover())
-                    .child(Cover::new(self.cover, size).radius(theme.radius_lg)),
-            )
+                    .child(portrait)
+            }))
             .child(meta);
+        let header = beside(header, self.aside, window, cx).id(self.id);
         let title = self.title;
         self.usage.text(|| title).tag(header)
     }

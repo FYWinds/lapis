@@ -171,6 +171,8 @@ pub struct Engine {
     kept: Mutex<Option<Arc<Queue>>>,
     offline: AtomicBool,
     applied: Mutex<Applied>,
+    /// Where the downloads are, which the music library leaves alone.
+    excluded: Mutex<Vec<PathBuf>>,
     notices: Sender<Notice>,
     store: Store,
     ground: Arc<Ground>,
@@ -195,11 +197,18 @@ fn listener(account: &Account) -> Listener {
 }
 
 /// What was downloaded is not the user's own music as well.
-fn library_options(downloads: &Path) -> LibraryOptions {
+fn library_options(downloads: Vec<PathBuf>) -> LibraryOptions {
     LibraryOptions {
-        excluded: vec![downloads.to_path_buf()],
+        excluded: downloads,
         ..LibraryOptions::default()
     }
+}
+
+/// Where downloads are, once their records are read.
+async fn download_folders(downloads: &Downloads) -> Vec<PathBuf> {
+    let mut watch = downloads.watch();
+    while !downloads.state().loaded && watch.changed().await {}
+    downloads.state().folders()
 }
 
 fn failed(error: impl std::fmt::Display) -> Error {
@@ -291,12 +300,6 @@ impl Engine {
         }
         let restored = Restored::from(&profile).await;
 
-        let folder = settings::download_folder(&settings.downloads, &ground.music);
-        let local = Arc::new(Library::open(
-            database.clone(),
-            ground.preferences.clone(),
-            library_options(&folder),
-        ));
         // Until there is a window, nobody knows on which screen.
         let display_scale = 1.0;
         let downloads = Arc::new(Downloads::open(DownloadsConfig {
@@ -307,6 +310,12 @@ impl Engine {
             pictures: pictures.fetch(),
             settings: settings::downloads(&settings.downloads, &ground.music, display_scale),
         }));
+        let excluded = download_folders(&downloads).await;
+        let local = Arc::new(Library::open(
+            database.clone(),
+            ground.preferences.clone(),
+            library_options(excluded.clone()),
+        ));
 
         let profile = Arc::new(Mutex::new(profile));
         let config = Config {
@@ -345,6 +354,7 @@ impl Engine {
                 backup,
                 display_scale,
             }),
+            excluded: Mutex::new(excluded),
             notices,
             store,
             ground,
@@ -410,6 +420,32 @@ impl Engine {
 
     pub fn downloads(&self) -> &Downloads {
         &self.downloads
+    }
+
+    /// Has the music library leave alone what the downloads are in now. To be
+    /// called when those tell about a change. Goes through all of them.
+    pub fn follow_downloads(&self) {
+        let folders = self.downloads.state().folders();
+        let mut excluded = lock(&self.excluded);
+        if *excluded != folders {
+            *excluded = folders.clone();
+            self.local.set_options(library_options(folders));
+        }
+    }
+
+    /// The uploads of who is signed in.
+    pub fn uploads<T>(&self, use_them: impl FnOnce(&Uploads) -> T) -> Option<T> {
+        lock(&self.uploads).as_ref().map(use_them)
+    }
+
+    /// Tells of changes to them, as long as nobody else signs in.
+    pub fn watch_uploads(&self) -> Option<Watch> {
+        self.uploads(Uploads::watch)
+    }
+
+    /// The music library of this machine.
+    pub fn local(&self) -> &Library {
+        &self.local
     }
 
     /// A song in the music library of this machine.

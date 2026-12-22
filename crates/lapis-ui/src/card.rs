@@ -37,6 +37,8 @@ pub struct Card {
     details: Option<LinkText>,
     corner: Option<(Option<IconName>, SharedString)>,
     badge: Option<SharedString>,
+    /// There is something new in it.
+    fresh: bool,
     /// What plays is from it; `true` while that is not paused.
     playing: Option<bool>,
     loading: Option<usize>,
@@ -63,6 +65,7 @@ impl Card {
             details: None,
             corner: None,
             badge: None,
+            fresh: false,
             playing: None,
             loading: None,
             on_open: None,
@@ -119,6 +122,13 @@ impl Card {
     /// The same, but it is to be seen: `新`.
     pub fn badge(mut self, text: impl Into<SharedString>) -> Self {
         self.badge = Some(text.into());
+        self
+    }
+
+    /// Puts a dot before the name: there is something new in it. For a round
+    /// picture, on whose corner nothing can be written.
+    pub fn fresh(mut self, fresh: bool) -> Self {
+        self.fresh = fresh;
         self
     }
 
@@ -346,6 +356,23 @@ impl RenderOnce for Card {
                 .into_any_element()
         } else {
             title.into_any_element()
+        };
+        let title = if self.fresh {
+            let dot = div()
+                .flex_none()
+                .size(px(6.))
+                .rounded_full()
+                .bg(theme.accent);
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.))
+                .child(dot)
+                .child(div().min_w_0().child(title))
+                .into_any_element()
+        } else {
+            title
         };
         let details = self.details.map(|details| {
             div()

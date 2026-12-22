@@ -1,0 +1,901 @@
+//! One episode: how it plays, what is in it, and what comes before and after.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, Task,
+    Window, canvas, div, prelude::*, px,
+};
+use lapis_model::{
+    Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, Load, Page as Piece, Phase, Podcast,
+    PodcastId, Result, Thread, UserId,
+};
+use lapis_store::{CacheKey, Cached};
+use lapis_ui::format::{Calendar, count, length};
+use lapis_ui::{
+    ActiveTheme, BarButton, Button, ButtonVariant, ChapterLine, ComponentMeta, ComponentUse, Cover,
+    CoverArt, DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message,
+    PageFrame, PageHeader, PageScroll, Part, Popover, Skeleton, Tabs, component_meta, metrics,
+    motion, page_width,
+};
+
+use super::super::common::{come, is_gone, section, stale, trouble};
+use super::parts;
+use crate::account::{self, Act};
+use crate::comments::Comments;
+use crate::controls::{Controls, sleep_menu, sleep_text};
+use crate::episodes::{self, Group};
+use crate::introduction::Introduction;
+use crate::listened::is_playing;
+use crate::navigator::{HEADLINE_COVER, Headline, Page};
+use crate::now_bar::{LEAP, leap};
+use crate::route::Route;
+use crate::services::services;
+use crate::song_actions::next_words;
+use crate::things::{self, Thing};
+use crate::{artwork, login, navigator, network, now};
+
+static META: ComponentMeta = component_meta!("EpisodePage");
+
+const TABS: [&str; 2] = ["介绍", "评论"];
+/// A longer introduction folds, to this; one that is only a little longer than
+/// that does not.
+const LONG: f32 = 520.;
+const FOLDED: f32 = 440.;
+const FADE: f32 = 90.;
+const UNFOLD: Duration = Duration::from_millis(320);
+/// From this width on more fits beside each other, and below this nothing does.
+const WIDE: f32 = 1_200.;
+const NARROW: f32 = 860.;
+/// "接着听" with its icon, which every episode says sooner or later.
+const PLAY: f32 = 89.;
+/// How many episodes stand around this one, with it, and how many of them come
+/// before it.
+const NEAR: usize = 5;
+const BEFORE: usize = 2;
+/// An episode further away than this many is not looked for in its podcast.
+const FAR: usize = 1_000;
+
+pub struct EpisodePage {
+    id: EpisodeId,
+    episode: Load<Introduction>,
+    parts: Rc<[Part]>,
+    podcast: Option<Podcast>,
+    /// Which one it is of, also when the episode itself is gone.
+    podcast_id: Option<PodcastId>,
+    /// A run of the podcast's episodes with this one in it, the latest first.
+    around: Option<(Group, usize)>,
+    asking: Task<()>,
+    looking: Option<Task<()>>,
+    comments: Option<Entity<Comments>>,
+    shows_comments: bool,
+    /// When the other tab was chosen.
+    turned: Option<Instant>,
+    /// How high the whole introduction is, once it was drawn.
+    height: Rc<Cell<Pixels>>,
+    is_open: bool,
+    /// When it was folded or unfolded.
+    folded: Option<Instant>,
+    version: u64,
+    had_timer: bool,
+    controls: Entity<Controls>,
+    scroll: PageScroll,
+}
+
+impl EpisodePage {
+    pub fn new(id: EpisodeId, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let services = services(cx);
+        let (playback, settings) = (services.playback.clone(), services.settings.clone());
+        let (listened, thumbs) = (services.listened.clone(), services.thumbs.clone());
+        let (collection, library) = (services.collection.clone(), services.library.clone());
+        cx.observe(&playback, |this, _, cx| this.played(cx))
+            .detach();
+        cx.observe(&listened, |this, _, cx| this.played(cx))
+            .detach();
+        cx.observe(&settings, |_, _, cx| cx.notify()).detach();
+        cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
+        cx.observe(&collection, |_, _, cx| cx.notify()).detach();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
+        listened.update(cx, |listened, cx| listened.want([id], cx));
+        thumbs.update(cx, |thumbs, cx| thumbs.want(id, cx));
+        let controls = cx.new(|cx| Controls::new(window, cx));
+        cx.observe(&controls, |_, _, cx| cx.notify()).detach();
+        let mut this = Self {
+            id,
+            episode: Load::default(),
+            parts: Rc::new([]),
+            podcast: None,
+            podcast_id: None,
+            around: None,
+            asking: Task::ready(()),
+            looking: None,
+            comments: None,
+            shows_comments: false,
+            turned: None,
+            height: Rc::default(),
+            is_open: false,
+            folded: None,
+            version: 0,
+            had_timer: false,
+            controls,
+            scroll: PageScroll::new(),
+        };
+        if let Some(known) = episodes::known(id, cx) {
+            this.show((*known).clone(), cx);
+        }
+        this.load(true, cx);
+        this
+    }
+
+    // Getting it.
+
+    /// Shows what was kept of it until the service has answered.
+    fn load(&mut self, is_first: bool, cx: &mut Context<Self>) {
+        self.episode.begin();
+        cx.notify();
+        let id = self.id;
+        let answer = services(cx).backend().episode(id);
+        let kept = is_first.then(|| services(cx).engine.profile().cached_episodes(vec![id]));
+        self.asking = cx.spawn(async move |this, cx| {
+            if let Some(kept) = kept
+                && let Some(episode) = kept.await.ok().and_then(|kept| kept.into_iter().next())
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.show(episode, cx);
+                    this.episode.begin();
+                });
+            }
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| this.loaded(answer, cx));
+        });
+    }
+
+    fn loaded(&mut self, answer: Result<Episode>, cx: &mut Context<Self>) {
+        network::heard(&answer, cx);
+        match answer {
+            Ok(episode) => {
+                let profile = services(cx).engine.profile();
+                drop(profile.cache_episodes(vec![episode.clone()]));
+                self.show(episode, cx);
+            }
+            Err(error) => {
+                if is_gone(&error) {
+                    // What is kept of it is of no use either.
+                    self.episode.clear();
+                } else if self.episode.value().is_some() {
+                    stale(&error, cx);
+                }
+                self.episode.finish(Err(error));
+            }
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, episode: Episode, cx: &mut Context<Self>) {
+        let podcast = episode.podcast.id;
+        let listened = services(cx).listened.clone();
+        listened.update(cx, |listened, cx| listened.want_rights(&episode, cx));
+        let mut introduction = Introduction::new(Arc::new(episode));
+        if let Some((group, at)) = self.around.clone() {
+            introduction.set_among(group, at);
+        }
+        let chapters = introduction.chapters();
+        self.parts = (chapters.iter())
+            .map(|chapter| Part {
+                at: chapter.start,
+                name: if chapters.is_cut() {
+                    chapter.name.clone()
+                } else {
+                    "".into()
+                },
+            })
+            .collect();
+        self.episode = Load::ready(introduction);
+        self.podcast_id = Some(podcast);
+        if self.looking.is_none() {
+            self.look_around(podcast, cx);
+        }
+        cx.notify();
+    }
+
+    /// Finds the podcast, and in it the episodes around this one.
+    fn look_around(&mut self, podcast: PodcastId, cx: &mut Context<Self>) {
+        let (id, number) = (self.id, self.episode().and_then(|it| it.number));
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let (kept, first, answer) = cx.update(|cx| {
+                let profile = services(cx).engine.profile();
+                (
+                    profile.cached(CacheKey::podcast(podcast)),
+                    profile.cached(CacheKey::podcast_episodes(podcast)),
+                    services(cx).backend().podcast(podcast),
+                )
+            });
+            if let Ok(Some(Cached { value, .. })) = kept.await {
+                let _ = this.update(cx, |this, cx| this.of(value, cx));
+            }
+            if let Ok(Some(Cached { value, .. })) = first.await {
+                let _ = this.update(cx, |this, cx| this.stand_in(value.items, cx));
+            }
+            let mut total = 0;
+            if let Ok(answer) = answer.await {
+                total = answer.summary.episode_count;
+                let _ = this.update(cx, |this, cx| this.of(answer, cx));
+            }
+            // From the end it is nearer to.
+            let order = match number {
+                Some(number) if number * 2 < total => EpisodeOrder::Earliest,
+                _ => EpisodeOrder::Latest,
+            };
+            let (mut all, mut from) = (Vec::new(), None);
+            loop {
+                let piece = cx.update(|cx| {
+                    let backend = services(cx).backend();
+                    backend.podcast_episodes(podcast, order, from)
+                });
+                let Ok(Piece { items, next, .. }) = piece.await else {
+                    return;
+                };
+                all.extend(items);
+                let place = all.iter().position(|episode| episode.id == id);
+                let is_enough = place.is_some_and(|at| at + NEAR <= all.len());
+                if is_enough || next.is_none() || all.len() >= FAR {
+                    break;
+                }
+                from = next;
+            }
+            if order == EpisodeOrder::Earliest {
+                all.reverse();
+            }
+            let _ = this.update(cx, |this, cx| this.stand_in(all, cx));
+        }));
+    }
+
+    fn of(&mut self, podcast: Podcast, cx: &mut Context<Self>) {
+        self.podcast = Some(podcast);
+        cx.notify();
+    }
+
+    fn stand_in(&mut self, episodes: Vec<Episode>, cx: &mut Context<Self>) {
+        let Some(at) = episodes.iter().position(|episode| episode.id == self.id) else {
+            return;
+        };
+        let source = episodes::source(episodes[at].podcast.id, &episodes[at].podcast.title);
+        let group = Group::new(episodes.into_iter().map(Arc::new), source);
+        if let Some(introduction) = self.episode.value_mut() {
+            introduction.set_among(group.clone(), at);
+        }
+        self.around = Some((group, at));
+        cx.notify();
+    }
+
+    fn episode(&self) -> Option<&Arc<Episode>> {
+        self.episode.value().map(Introduction::episode)
+    }
+
+    // Playing it.
+
+    /// Draws again only where it can have changed something here.
+    fn played(&mut self, cx: &mut Context<Self>) {
+        let services = services(cx);
+        let version = services.listened.read(cx).version();
+        let has_timer = services.playback.read(cx).snapshot().timer.is_some();
+        let is_current = is_playing(self.id, cx).is_some();
+        if version != self.version || is_current || has_timer || self.had_timer {
+            self.had_timer = has_timer;
+            self.version = version;
+            cx.notify();
+        }
+    }
+
+    fn play(&self, cx: &mut App) {
+        if let Some(introduction) = self.episode.value() {
+            let (group, at) = introduction.among().clone();
+            group.play(at, cx);
+        }
+    }
+
+    fn play_at(&self, moment: Duration, cx: &mut App) {
+        if let Some(introduction) = self.episode.value() {
+            let (group, at) = introduction.among().clone();
+            group.play_from(at, moment, cx);
+        }
+    }
+
+    /// Where it is, or was left.
+    fn at(&self, episode: &Episode, cx: &App) -> Duration {
+        let services = services(cx);
+        if is_playing(self.id, cx).is_some() {
+            return services.playback.read(cx).position(cx).at;
+        }
+        match services.listened.read(cx).of(self.id, cx) {
+            Some(progress) if progress.finished => episode.duration,
+            Some(progress) => progress.position,
+            None => Duration::ZERO,
+        }
+    }
+
+    // Choosing.
+
+    fn turn_to(&mut self, comments: bool, cx: &mut Context<Self>) {
+        if self.shows_comments != comments {
+            self.shows_comments = comments;
+            self.turned = Some(Instant::now());
+            cx.notify();
+        }
+    }
+
+    fn fold(&mut self, cx: &mut Context<Self>) {
+        self.is_open = !self.is_open;
+        self.folded = Some(Instant::now());
+        cx.notify();
+    }
+
+    // Drawing.
+
+    fn header(
+        &self,
+        episode: &Arc<Episode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> PageHeader {
+        let size = PageHeader::cover_size(window, cx);
+        let podcast = episode.podcast.id;
+        let mut header = PageHeader::new("header", &self.scroll, episode.title.clone())
+            .cover(episodes::art(&episode.artwork, size, window, cx))
+            .kind(match episode.number {
+                Some(number) => format!("第 {number} 期"),
+                None => "节目".to_owned(),
+            })
+            .part_of(episode.podcast.title.clone(), move |_, cx| {
+                navigator::go(Route::Podcast(podcast), cx);
+            })
+            .fact(Calendar::now().date(episode.published_at))
+            .fact(length(episode.duration))
+            .fact(format!("播放 {} 次", count(episode.play_count)));
+        if let Some(host) = &episode.host {
+            let id: UserId = host.id;
+            let picture = match artwork::cover(&host.avatar, id.0, px(20.), window, cx) {
+                CoverArt::Picture(picture) => Some(picture.into()),
+                _ => None,
+            };
+            header = header.owner(host.name.clone(), picture, move |_, _, cx| {
+                navigator::go(Route::Person(id), cx);
+            });
+        }
+        if episodes::blocked(episode, cx).is_some() {
+            return header;
+        }
+        if let Some(badge) = episodes::badge(episode) {
+            header = header.badge(badge);
+        }
+        // There are more of them than fit into one row of a narrow page.
+        header.action(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .children(self.buttons(episode, cx)),
+        )
+    }
+
+    fn buttons(&self, episode: &Arc<Episode>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (is_begun, is_finished) = {
+            let listened = services(cx).listened.read(cx);
+            (
+                listened.is_begun(self.id, cx),
+                listened.is_finished(self.id, cx),
+            )
+        };
+        let (icon, label) = match is_playing(self.id, cx) {
+            Some(true) => (IconName::PauseFilled, "暂停"),
+            _ if is_begun => (IconName::PlayFilled, "接着听"),
+            _ if is_finished => (IconName::PlayFilled, "再听一遍"),
+            _ => (IconName::PlayFilled, "播放"),
+        };
+        let play = Button::new("play", label)
+            .icon(icon)
+            .variant(ButtonVariant::Primary)
+            .min_width(px(PLAY))
+            .on_click(cx.listener(|this, _, _, cx| this.play(cx)));
+
+        let (is_liked, likes) = match services(cx).thumbs.read(cx).of(self.id) {
+            Some(known) => (known.liked, count(known.like_count)),
+            None => (false, String::new()),
+        };
+        let id = self.id;
+        let thumb = Button::new("thumb", likes)
+            .icon(IconName::ThumbsUp)
+            .variant(ButtonVariant::Ghost)
+            .round()
+            .lit(is_liked)
+            .tooltip(if is_liked { "取消点赞" } else { "点赞" })
+            .locked(account::locked(Act::Thumb, cx))
+            .on_click(move |_, _, cx| {
+                let thumbs = services(cx).thumbs.clone();
+                thumbs.update(cx, |thumbs, cx| thumbs.set(id, !is_liked, cx));
+            });
+
+        let to_load = episode.clone();
+        let load = IconButton::new("download", IconName::Download)
+            .tooltip("下载")
+            .on_click(move |_, _, cx| episodes::download(std::slice::from_ref(&to_load), cx));
+        let for_menu = episode.clone();
+        let more = DropdownMenu::new(
+            "more",
+            IconButton::new("more-button", IconName::Ellipsis).tooltip("更多"),
+            move |_, cx| more(&for_menu, cx),
+        );
+        vec![
+            play.into_any_element(),
+            self.leap(true, cx).into_any_element(),
+            self.leap(false, cx).into_any_element(),
+            self.speed(cx).into_any_element(),
+            sleep(cx).into_any_element(),
+            div().w(px(4.)).into_any_element(),
+            thumb.into_any_element(),
+            load.into_any_element(),
+            more.into_any_element(),
+        ]
+    }
+
+    /// Fifteen seconds back or on, while it is what plays.
+    fn leap(&self, back: bool, cx: &App) -> BarButton {
+        let (id, tip) = if back {
+            ("back", "快退 15 秒")
+        } else {
+            ("on", "快进 15 秒")
+        };
+        BarButton::leap(id, back)
+            .size(px(34.))
+            .icon_size(px(24.))
+            .color(cx.theme().text)
+            .tooltip(tip)
+            .disabled(is_playing(self.id, cx).is_none())
+            .act(move |_, cx| {
+                leap(LEAP, back, cx);
+                None
+            })
+    }
+
+    fn speed(&self, cx: &App) -> Popover {
+        let speed = services(cx).settings.read(cx).remembered.podcast_speed;
+        let button = Button::new("speed-button", now::speed_name(speed))
+            .round()
+            .min_width(px(52.))
+            .lit((speed - 1.).abs() > 0.001)
+            .tooltip("播放速度");
+        self.controls.read(cx).speed_popover("speed", button)
+    }
+
+    fn line(&self, episode: &Episode, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(why) = episodes::blocked(episode, cx) {
+            return div()
+                .px(px(metrics::GUTTER))
+                .pb(px(14.))
+                .child(unpaid(episode, why, cx).line())
+                .into_any_element();
+        }
+        let services = services(cx);
+        let is_current = is_playing(self.id, cx).is_some();
+        let speed = services.settings.read(cx).remembered.podcast_speed;
+        let is_finished = services.listened.read(cx).is_finished(self.id, cx);
+        let page = cx.entity().downgrade();
+        let line = ChapterLine::new(
+            "line",
+            self.at(episode, cx),
+            episode.duration,
+            self.parts.clone(),
+            move |to, _, cx| {
+                let page = page.clone();
+                // Not through `update`: the player reads the page.
+                cx.defer(move |cx| {
+                    let _ = page.update(cx, |page, cx| page.play_at(to, cx));
+                });
+            },
+        )
+        .speed(if is_current { speed } else { 1. })
+        .finished(is_finished && !is_current);
+        div()
+            .px(px(metrics::GUTTER))
+            .pb(px(14.))
+            .child(line)
+            .into_any_element()
+    }
+
+    fn tab_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity();
+        let row = Tabs::new("tabs", usize::from(self.shows_comments))
+            .items(TABS)
+            .on_change(move |index, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(index == 1, cx));
+            });
+        // Once they are there they know better.
+        let known = services(cx).thumbs.read(cx).of(self.id);
+        let comments = (self.comments.as_ref())
+            .and_then(|comments| comments.read(cx).count())
+            .or(known.map(|it| it.comment_count));
+        let row = match comments.filter(|count| *count > 0) {
+            Some(comments) => row.count(1, count(comments)),
+            None => row,
+        };
+        section().child(row.divider(true))
+    }
+
+    fn about(
+        &self,
+        introduction: &Introduction,
+        most: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let height = self.height.get();
+        let is_long = height > px(LONG);
+        let measured = self.height.clone();
+        let text = div()
+            .relative()
+            .flex_none()
+            .pt(px(8.))
+            .px(px(metrics::GUTTER))
+            .line_height(gpui::relative(1.75))
+            .text_color(cx.theme().text_secondary)
+            .child(introduction.text(window, cx))
+            .child(
+                canvas(
+                    move |bounds: Bounds<Pixels>, window, _| {
+                        if measured.replace(bounds.size.height) != bounds.size.height {
+                            // A redraw asked for while drawing is dropped.
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let come = self.folded.map_or(1., |at| {
+            motion::since(at, UNFOLD, motion::EMPHASIZED_OUT, window, cx)
+        });
+        let open = if self.is_open { come } else { 1. - come };
+        let text = if is_long && open < 1. {
+            let shown = px(FOLDED) + (height - px(FOLDED)) * open;
+            div()
+                .h(shown)
+                .overflow_hidden()
+                .child(FadingEnd::new(px(FADE * (1. - open)), text))
+        } else {
+            // What is not known to be long is not shown longer than that, so
+            // that nothing jumps when it is.
+            div()
+                .when(height == px(0.), |text| text.max_h(px(LONG)))
+                .overflow_hidden()
+                .child(text)
+        };
+        let (label, icon) = if self.is_open {
+            ("收起", IconName::ChevronUp)
+        } else {
+            ("展开全部", IconName::ChevronDown)
+        };
+        let unfold = is_long.then(|| {
+            div().flex().pt(px(8.)).px(px(metrics::GUTTER)).child(
+                Button::new("unfold", label)
+                    .icon_after(icon)
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
+            )
+        });
+        let songs = introduction.songs(window, cx);
+        div()
+            .max_w(most)
+            .child(text)
+            .children(unfold)
+            .children(songs.map(|songs| {
+                div()
+                    .px(px(metrics::GUTTER))
+                    .pt(px(6.))
+                    .pb(px(20.))
+                    .child(songs)
+            }))
+    }
+
+    fn beside(&self, is_below: bool, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let podcast = self.podcast.as_ref().map(|it| card(it, window, cx));
+        let near = self.around.as_ref().map(|(group, at)| {
+            let count = group.episodes.len();
+            let from = (at.saturating_sub(BEFORE)).min(count.saturating_sub(NEAR));
+            let calendar = Calendar::now();
+            let rows: Vec<_> = (from..count.min(from + NEAR))
+                .map(|row| {
+                    let episode = &group.episodes[row];
+                    let mut words = format!(
+                        "{} · {}",
+                        calendar.on_day(episode.published_at),
+                        length(episode.duration)
+                    );
+                    if let Some(number) = episode.number {
+                        words = format!("第 {number} 期 · {words}");
+                    }
+                    let heard = services(cx).listened.read(cx).mark(episode.id, cx);
+                    group
+                        .bare_row(row, window, cx)
+                        .height(px(54.))
+                        .padding(px(10.))
+                        .line(LinkText::new("line").text(words))
+                        .heard(heard.map(|heard| heard.width(px(28.)).wordless()))
+                        .here(row == *at)
+                })
+                .collect();
+            div()
+                .pt(px(20.))
+                .child(
+                    div()
+                        .pb(px(8.))
+                        .when(!is_below, |title| title.px(px(10.)))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child("前后几期"),
+                )
+                .child(
+                    div()
+                        .when(is_below, |rows| rows.mx(px(-10.)))
+                        .children(rows),
+                )
+        });
+        div().children(podcast).children(near)
+    }
+
+    fn content(
+        &mut self,
+        episode: &Arc<Episode>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let room = page_width(window, cx);
+        let is_below = room <= px(NARROW);
+        let (side, most) = if room >= px(WIDE) {
+            (px(380.), px(800.))
+        } else {
+            (px(300.), px(680.))
+        };
+        let main = if is_below { room } else { room - side - px(8.) };
+        let body = if self.shows_comments {
+            let thread = Thread::Episode(self.id);
+            parts::comments(&mut self.comments, thread, main, window, cx)
+        } else {
+            match self.episode.value() {
+                Some(introduction) => self.about(introduction, most, window, cx),
+                None => div(),
+            }
+        };
+        let main =
+            div()
+                .min_w_0()
+                .child(self.tab_row(cx))
+                .child(come(body, self.turned, window, cx));
+        let beside = self.beside(is_below, window, cx);
+        let content = if is_below {
+            div()
+                .child(main)
+                .child(beside.px(px(metrics::GUTTER)).pt(px(8.)).pb(px(20.)))
+        } else {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(main.flex_1())
+                .child(
+                    beside
+                        .flex_none()
+                        .w(side)
+                        .pt(px(14.))
+                        .pr(px(20.))
+                        .pb(px(20.)),
+                )
+        };
+        div().child(self.line(episode, cx)).child(content)
+    }
+
+    fn gone(&self) -> Message {
+        let message =
+            Message::new(IconName::Podcast, "这一期已经不在了").text("可能是主播把它撤下了");
+        match self.podcast_id {
+            Some(podcast) => message.action(
+                Button::new("others", "看看这个播客的其他节目")
+                    .on_click(move |_, _, cx| navigator::go(Route::Podcast(podcast), cx)),
+            ),
+            None => message.action(
+                Button::new("others", "看看别的播客")
+                    .on_click(|_, _, cx| navigator::go(Route::Podcasts, cx)),
+            ),
+        }
+    }
+}
+
+fn sleep(cx: &App) -> DropdownMenu {
+    let rest = sleep_text(cx);
+    let is_set = rest.is_some();
+    let button = Button::new("sleep-button", rest.unwrap_or_else(|| "定时".to_owned()))
+        .icon(IconName::Timer)
+        .round()
+        .lit(is_set)
+        .tooltip("定时关闭");
+    DropdownMenu::new("sleep", button, |_, cx| sleep_menu(cx))
+}
+
+fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
+    let (icon, label) = next_words(cx);
+    let source = episodes::source(episode.podcast.id, &episode.podcast.title);
+    let next = episode.clone();
+    Menu::new()
+        .item(episodes::marking(std::slice::from_ref(episode), cx))
+        .item(
+            MenuItem::new(label)
+                .icon(icon)
+                .disabled(is_playing(episode.id, cx).is_some())
+                .on_select(move |_, cx| {
+                    episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
+                }),
+        )
+        .separator()
+        .item(episodes::open_podcast(episode.podcast.id))
+        .item(episodes::share(episode))
+}
+
+/// What stands where the controls would be.
+fn unpaid(episode: &Episode, why: &'static str, cx: &App) -> Message {
+    let podcast = episode.podcast.id;
+    let is_for_members = episode.mark == Some(EpisodeMark::Members);
+    let message = if is_for_members {
+        Message::new(IconName::Lock, why)
+    } else {
+        Message::new(IconName::Lock, "这一期要付费")
+            .text("lapis 里不能购买；在别处买过的，登录后就能听")
+    };
+    let message = if account::is_signed_in(cx) {
+        message
+    } else {
+        message.action(Button::new("login", "登录").on_click(|_, _, cx| login::open(cx)))
+    };
+    if is_for_members {
+        return message;
+    }
+    message.action(
+        Button::new("free", "听免费的几期")
+            .on_click(move |_, _, cx| navigator::go(Route::FreeEpisodes(podcast), cx)),
+    )
+}
+
+/// The podcast it is of.
+fn card(podcast: &Podcast, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    let summary = &podcast.summary;
+    let id = summary.id;
+    let art = episodes::art(&summary.artwork, px(48.), window, cx);
+    let thing = Thing::from(summary);
+    let theme = cx.theme();
+    let (rest, hover) = (theme.ink(0.04), theme.ink(0.07));
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(gpui::SharedString::from(summary.title.clone())),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(format!(
+                    "{} 期 · {} 订阅",
+                    summary.episode_count,
+                    count(summary.subscriber_count)
+                )),
+        );
+    let card = div()
+        .id("podcast")
+        .p(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .rounded(theme.radius_lg)
+        .bg(rest)
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .child(Cover::new(art, px(48.)).radius(theme.radius_sm))
+        .child(words)
+        .child(parts::subscribe_within(
+            parts::subscribe(summary, podcast.subscribed, cx).small(),
+        ))
+        .on_click(move |_, _, cx| navigator::go(Route::Podcast(id), cx));
+    lapis_ui::ContextMenu::new("podcast-menu", card, move |_, cx| things::menu(&thing, cx))
+}
+
+impl Page for EpisodePage {
+    fn scroll(&self) -> &PageScroll {
+        &self.scroll
+    }
+
+    fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
+        let episode = this.read(cx).episode()?.clone();
+        let cover = episodes::art(&episode.artwork, px(HEADLINE_COVER), window, cx);
+        let can_play = episodes::blocked(&episode, cx).is_none();
+        let page = this.clone();
+        Some(Headline {
+            title: episode.title.clone().into(),
+            cover,
+            playing: is_playing(episode.id, cx) == Some(true),
+            play: can_play.then(|| {
+                let play: parts::Play = Rc::new(move |_, cx| {
+                    // Not through `update`: the player reads the page.
+                    let page = page.clone();
+                    cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));
+                });
+                play
+            }),
+        })
+    }
+}
+
+/// Bars where the line and the introduction will be.
+fn pending() -> impl IntoElement {
+    let bar = |part: f32| {
+        let bar = Skeleton::new().h(px(12.)).rounded(px(4.));
+        bar.w(gpui::relative(part))
+    };
+    let line = Skeleton::new().w_full().h(px(4.)).mt(px(8.));
+    div()
+        .child(div().h(px(52.)).px(px(metrics::GUTTER)).child(line))
+        .child(section().child(Tabs::new("tabs", 0).divider(true).items(TABS)))
+        .child(
+            div()
+                .max_w(px(680.))
+                .pt(px(12.))
+                .px(px(metrics::GUTTER))
+                .flex()
+                .flex_col()
+                .gap(px(14.))
+                .children([0.92, 0.84, 0.9, 0.4, 0.88, 0.95, 0.7, 0.86, 0.5].map(bar)),
+        )
+}
+
+impl Render for EpisodePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = PageFrame::new(("episode", self.id.0), &self.scroll);
+        let failed: Option<Error> = match self.episode.phase() {
+            Phase::Failed(error) => Some(error.clone()),
+            _ => None,
+        };
+        let page = match (self.episode().cloned(), failed) {
+            (Some(episode), _) => {
+                let tint = artwork::palette(&episode.artwork, episode.id.0, cx)
+                    .filter(|_| episode.artwork != lapis_model::Artwork::None)
+                    .map(|palette| palette.vibrant);
+                let header = self.header(&episode, window, cx);
+                frame
+                    .tint(tint)
+                    .child(header)
+                    .child(self.content(&episode, window, cx))
+            }
+            (None, Some(error)) if is_gone(&error) => frame.child(self.gone().page()),
+            (None, Some(error)) => {
+                let this = cx.entity().downgrade();
+                frame.child(trouble(&error, self.gone(), move |_, cx| {
+                    let _ = this.update(cx, |this, cx| this.load(false, cx));
+                }))
+            }
+            _ => frame
+                .child(PageHeader::loading(window, cx))
+                .child(pending()),
+        };
+        ComponentUse::new(&META).tag(page)
+    }
+}

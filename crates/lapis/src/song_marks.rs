@@ -34,7 +34,7 @@ pub fn names(artists: &[ArtistRef]) -> String {
 }
 
 /// What keeps a song from playing, in a word.
-fn block(why: Block) -> &'static str {
+pub fn block(why: Block) -> &'static str {
     match why {
         Block::NoCopyright => "无版权",
         Block::Region => "地区限制",
@@ -46,9 +46,9 @@ fn block(why: Block) -> &'static str {
 }
 
 /// What stops a song from playing first, then what it costs, then its quality,
-/// each with a word about it.
-pub fn marks(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
-    marks_without_quality(song).chain(quality(song))
+/// each with a word about it. `is_free`: nothing about what it costs.
+pub fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+    rights(song, is_free).chain(quality(song))
 }
 
 fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
@@ -63,8 +63,13 @@ fn quality(song: &Song) -> Option<(Badge, Option<SharedString>)> {
 
 /// The same for rows with little room.
 pub fn marks_without_quality(song: &Song) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+    rights(song, false)
+}
+
+fn rights(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
     let access = &song.access;
     let blocked = match access.play {
+        Playability::Blocked(Block::Payment) if is_free => None,
         // The mark of the price says that already.
         Playability::Blocked(Block::Payment) if access.tag == Some(Tag::Paid) => None,
         Playability::Blocked(why) => {
@@ -74,7 +79,9 @@ pub fn marks_without_quality(song: &Song) -> impl Iterator<Item = (Badge, Option
         Playability::Playable => None,
     };
     let is_blocked = access.play != Playability::Playable;
-    let tag = access.tag.and_then(|tag| {
+    let costs = |tag: &Tag| matches!(tag, Tag::Paid | Tag::Trial);
+    let tag = access.tag.filter(|tag| !(is_free && costs(tag)));
+    let tag = tag.and_then(|tag| {
         let (name, tone, tip) = match tag {
             Tag::Paid => ("专辑付费", BadgeTone::Accent, "买了这张专辑才能听完整的歌"),
             _ if is_blocked => return None,

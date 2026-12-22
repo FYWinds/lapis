@@ -23,7 +23,9 @@ pub struct Section {
     before: Option<AnyElement>,
     note: Option<SharedString>,
     tools: Vec<AnyElement>,
+    act: Option<(IconName, SharedString, Handler)>,
     more: Option<(SharedString, Handler)>,
+    left: f32,
     body: Vec<AnyElement>,
     usage: ComponentUse,
 }
@@ -37,7 +39,9 @@ impl Section {
             before: None,
             note: None,
             tools: Vec::new(),
+            act: None,
             more: None,
+            left: metrics::GUTTER,
             body: Vec::new(),
             usage: ComponentUse::new(&META),
         }
@@ -61,6 +65,23 @@ impl Section {
         self
     }
 
+    /// A quiet button before the way on: another batch.
+    pub fn act(
+        mut self,
+        icon: IconName,
+        label: impl Into<SharedString>,
+        act: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.act = Some((icon, label.into(), Rc::new(act)));
+        self
+    }
+
+    /// It stands right of another one, whose margin is enough for both.
+    pub fn beside(mut self) -> Self {
+        self.left = 0.;
+        self
+    }
+
     /// Where there is more of it. The heading leads there, too.
     pub fn more(
         mut self,
@@ -78,13 +99,64 @@ impl ParentElement for Section {
     }
 }
 
+/// A quiet button of words, as high as the heading beside it.
+fn pill(
+    id: ElementId,
+    face: impl IntoElement,
+    act: Handler,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Stateful<gpui::Div> {
+    let focus = focus_of(&id, window, cx);
+    let ring = focus_ring(&focus, px(13.), window, cx);
+    let theme = cx.theme();
+    let (hover, text) = (theme.hover, theme.text);
+    div()
+        .id(id)
+        .relative()
+        .track_focus(&focus)
+        .key_context(PRESSED)
+        .flex_none()
+        .h(px(26.))
+        .pl(px(10.))
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .rounded(px(13.))
+        .text_size(theme.text_small)
+        .text_color(theme.text_secondary)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover).text_color(text))
+        .on_click(move |_, window, cx| act(window, cx))
+        .child(face)
+        .children(ring)
+}
+
 impl RenderOnce for Section {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let more_id = ElementId::from((self.id.clone(), "more"));
-        let focus = focus_of(&more_id, window, cx);
-        let ring = focus_ring(&focus, px(13.), window, cx);
+        let act = self.act.map(|(icon, label, act)| {
+            let icon = Icon::new(icon).size(px(13.));
+            let face = div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(icon)
+                .child(label);
+            let id = ElementId::from((self.id.clone(), "act"));
+            // Its text ends where the button does.
+            pill(id, face, act, window, cx).pr(px(10.))
+        });
+        let more = self.more.as_ref().map(|(label, open)| {
+            let face = div()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(label.clone())
+                .child(Icon::new(IconName::ChevronRight).size(px(14.)));
+            let id = ElementId::from((self.id.clone(), "more"));
+            pill(id, face, open.clone(), window, cx).mr(px(-6.))
+        });
         let theme = cx.theme();
-        let (hover, text) = (theme.hover, theme.text);
         let open = self.more.as_ref().map(|(_, open)| open.clone());
         let heading = div()
             .id("heading")
@@ -99,30 +171,6 @@ impl RenderOnce for Section {
                     .on_click(move |_, window, cx| open(window, cx))
             })
             .child(self.title.clone());
-        let more = self.more.map(|(label, open)| {
-            div()
-                .id(more_id)
-                .relative()
-                .track_focus(&focus)
-                .key_context(PRESSED)
-                .flex_none()
-                .h(px(26.))
-                .pl(px(10.))
-                .pr(px(6.))
-                .mr(px(-6.))
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .rounded(px(13.))
-                .text_size(theme.text_small)
-                .text_color(theme.text_secondary)
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover).text_color(text))
-                .on_click(move |_, window, cx| open(window, cx))
-                .child(label)
-                .child(Icon::new(IconName::ChevronRight).size(px(14.)))
-                .children(ring)
-        });
         let note = self.note.map(|note| {
             div()
                 .flex_none()
@@ -134,7 +182,8 @@ impl RenderOnce for Section {
             .w_full()
             .min_h(px(28.))
             .mb(px(12.))
-            .px(px(metrics::GUTTER))
+            .pl(px(self.left))
+            .pr(px(metrics::GUTTER))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -143,6 +192,7 @@ impl RenderOnce for Section {
             .children(note)
             .child(div().flex_1())
             .children(self.tools)
+            .children(act)
             .children(more);
         let section = div()
             .id(self.id)

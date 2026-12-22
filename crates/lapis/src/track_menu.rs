@@ -49,7 +49,14 @@ fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> M
             );
     }
     match song_of(track, cx) {
-        Some(song) => song_actions::about(menu, &[Pick { track, song }], cx),
+        Some(song) => {
+            let pick = Pick {
+                track,
+                song,
+                podcast: None,
+            };
+            song_actions::about(menu, &[pick], cx)
+        }
         None => menu,
     }
 }

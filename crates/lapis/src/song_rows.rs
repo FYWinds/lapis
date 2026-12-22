@@ -4,8 +4,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, ElementId, Window};
+use lapis_files::LocalSong;
 use lapis_model::{LastRank, Playability, Song, Track};
-use lapis_player::queue::{Candidate, Source};
+use lapis_player::queue::Source;
 use lapis_ui::format::clock;
 use lapis_ui::{IconName, Move, SongRow, Toast, toast};
 
@@ -16,14 +17,32 @@ use crate::{artwork, song_marks, words};
 /// Songs that are played together, and what they are called.
 #[derive(Clone)]
 pub struct Group {
-    pub songs: Rc<[Arc<Song>]>,
+    pub picks: Rc<[Pick]>,
     pub source: Source,
 }
 
 impl Group {
     pub fn new(songs: impl IntoIterator<Item = Arc<Song>>, source: Source) -> Self {
+        let picks = songs.into_iter().map(|song| Pick {
+            track: Track::Song(song.id),
+            song,
+            podcast: None,
+        });
         Self {
-            songs: songs.into_iter().collect(),
+            picks: picks.collect(),
+            source,
+        }
+    }
+
+    /// The same with files of the music library.
+    pub fn of_files(files: &[Arc<LocalSong>], source: Source) -> Self {
+        let picks = files.iter().map(|file| Pick {
+            track: Track::File(file.id),
+            song: Arc::new(file.song()),
+            podcast: None,
+        });
+        Self {
+            picks: picks.collect(),
             source,
         }
     }
@@ -48,8 +67,9 @@ impl Group {
 
     /// Plays it from one of its songs on.
     pub fn play(&self, at: Option<usize>, cx: &mut App) {
-        let known: Vec<Song> = self.songs.iter().map(|song| (**song).clone()).collect();
-        let list = known.iter().map(Candidate::from).collect();
+        let known = (self.picks.iter()).filter(|pick| matches!(pick.track, Track::Song(_)));
+        let known: Vec<Song> = known.map(|pick| (*pick.song).clone()).collect();
+        let list = self.picks.iter().map(Pick::candidate).collect();
         let songs = services(cx).songs.clone();
         songs.update(cx, |songs, cx| songs.add(known, cx));
         let (playback, source) = (services(cx).playback.clone(), self.source.clone());
@@ -59,9 +79,9 @@ impl Group {
     /// What a click on one of them does: it plays with the others after it, or
     /// pauses if it is the one playing.
     pub fn press(&self, at: usize, cx: &mut App) {
-        let song = &self.songs[at];
+        let Pick { track, song, .. } = &self.picks[at];
         let playback = services(cx).playback.read(cx);
-        if playback.track() == Some(Track::Song(song.id)) {
+        if playback.track() == Some(*track) {
             return playback.toggle(cx);
         }
         if let Playability::Blocked(why) = song.access.play {
@@ -72,14 +92,9 @@ impl Group {
 
     /// The menu of one of them.
     pub fn menu(&self, at: usize, cx: &App) -> lapis_ui::Menu {
-        let song = self.songs[at].clone();
-        let pick = Pick {
-            track: Track::Song(song.id),
-            song,
-        };
         let group = self.clone();
         song_actions::menu(
-            vec![pick],
+            vec![self.picks[at].clone()],
             self.source.clone(),
             move |cx| group.play(Some(at), cx),
             cx,
@@ -88,12 +103,12 @@ impl Group {
 
     /// One of its rows.
     pub fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> SongRow {
-        let song = &self.songs[at];
+        let Pick { track, song, .. } = &self.picks[at];
         let id = ElementId::NamedInteger("song".into(), song.id.0);
         let size = SongRow::cover_size();
         let cover = artwork::cover(&song.album.artwork, song.album.id.0, size, window, cx);
         let playback = services(cx).playback.read(cx);
-        let is_current = playback.track() == Some(Track::Song(song.id));
+        let is_current = playback.track() == Some(*track);
         let playing = is_current.then(|| playback.is_playing());
         let blocked = match song.access.play {
             Playability::Blocked(why) => Some(words::blocked(why).into()),

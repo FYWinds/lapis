@@ -137,14 +137,29 @@ impl DownloadsState {
         let elsewhere = files.filter(|file| !file.missing && !file.is_in(&self.folder));
         elsewhere.map(|file| file.id).collect()
     }
+
+    /// Every folder with files of these: the one of today, and those used
+    /// before that still have some.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let mut folders = vec![self.folder.clone()];
+        for file in self.files().iter().filter(|file| !file.missing) {
+            if !folders.iter().any(|folder| folder == file.root()) {
+                folders.push(file.root().to_path_buf());
+            }
+        }
+        folders
+    }
 }
 
 /// What became of a list to download.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
+    /// The new ones, and those of the list that go on again.
     pub jobs: Vec<JobId>,
-    /// How many are downloaded or on their way already.
+    /// How many are here already.
     pub already: usize,
+    /// How many are on their way already.
+    pub coming: usize,
 }
 
 /// In bytes.
@@ -235,7 +250,7 @@ impl Downloads {
     // What is on its way.
 
     /// Puts songs at the end of the queue. What is here already or on its way
-    /// is left out.
+    /// is left out; what was paused or has failed goes on where it stands.
     pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
         self.worker.ask(move |hub| hub.add(items, quality))
     }
@@ -269,7 +284,8 @@ impl Downloads {
         self.worker.tell(move |hub| hub.first(job));
     }
 
-    /// Takes them off the list, with what has come so far.
+    /// Takes them off the list. What has come so far is thrown away a little
+    /// later, or when this is closed.
     pub fn cancel(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.cancel(Some(jobs)));
     }
@@ -278,8 +294,8 @@ impl Downloads {
         self.worker.tell(|hub| hub.cancel(None));
     }
 
-    /// Takes back a cancellation; those begin again. Works until the next
-    /// start.
+    /// Takes back a cancellation. Those go on where they were, unless that was
+    /// thrown away by now. Works until the next start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
         self.worker.tell(move |hub| hub.restore_jobs(jobs));
     }

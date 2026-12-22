@@ -624,7 +624,7 @@ impl Core {
             });
             gone.map(|(id, _)| *id).collect()
         };
-        let (mut all, mut unplayable) = (Vec::new(), Vec::new());
+        let (mut all, mut unplayable, mut away) = (Vec::new(), Vec::new(), Vec::new());
         for (id, entry) in &mut self.entries {
             let row = &entry.row;
             let Content::Song { info, cue } = &row.content else {
@@ -642,9 +642,15 @@ impl Core {
                 entry.song = None;
                 continue;
             }
+            let is_gone = gone.contains(id);
+            // Nobody misses what could not be played.
+            if info.problem.is_some() && (!folder.here || is_gone) {
+                entry.song = None;
+                continue;
+            }
             let state = if !folder.here {
                 FileState::Away
-            } else if gone.contains(id) {
+            } else if is_gone {
                 FileState::Missing
             } else if let Some(problem) = info.problem {
                 FileState::Unplayable(problem)
@@ -661,10 +667,10 @@ impl Core {
             match state {
                 FileState::Here | FileState::Missing => all.push(song.clone()),
                 FileState::Unplayable(_) => unplayable.push(song.clone()),
-                FileState::Away => {}
+                FileState::Away => away.push(song.clone()),
             }
         }
-        Songs::new(all, unplayable)
+        Songs::new(all, unplayable, away)
     }
 
     fn is_missing(&self, key: &str) -> bool {

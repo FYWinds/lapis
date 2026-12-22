@@ -19,6 +19,7 @@ use lapis_ui::{
 
 use crate::now;
 use crate::now_bar::{self, LEAP, leap, player, queue};
+use crate::roaming;
 use crate::services::services;
 use crate::settings::{self, Section};
 
@@ -363,7 +364,7 @@ impl Controls {
                     MenuItem::new(reason.label.clone())
                         .icon(icon)
                         .on_select(move |_, cx| {
-                            player(cx).dislike(reason.clone());
+                            roaming::dislike(reason.clone(), cx);
                         }),
                 )
             })

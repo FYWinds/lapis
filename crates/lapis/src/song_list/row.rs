@@ -1,25 +1,35 @@
 //! One row: what it says about its song, and what a click on it does.
 
+use std::ops::Range;
 use std::sync::Arc;
-use std::time::Instant;
 
-use gpui::{App, ClickEvent, ElementId, Entity, Window};
-use lapis_model::{Playability, Song, Track};
+use gpui::{
+    App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, SharedString, StyledText,
+    Window,
+};
+use lapis_model::{ArtistId, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{IconName, Menu, MenuItem, TrackRow, motion};
+use lapis_ui::{ActiveTheme, IconName, Menu, MenuItem, TrackRow, motion};
 
-use super::{FADE, SongList};
-use crate::account::{self, Act};
+use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::route::Route;
 use crate::services::services;
-use crate::song_actions::{self, like};
+use crate::song_actions;
 use crate::song_marks::marks;
 use crate::songs::Known;
-use crate::{artwork, dialogs, navigator, words};
+use crate::{artwork, navigator, words};
 
-/// The id of a row, which stays with the song.
-pub(super) fn id(entry: u32) -> ElementId {
-    ("track", entry as usize).into()
+/// The id of a row, which stays with the song. Where rows come and go by
+/// themselves the number of the entry does not.
+pub(super) fn id(list: &SongList, entry: u32) -> ElementId {
+    if list.spec.kind.is_none() {
+        return ("track", entry as usize).into();
+    }
+    match list.entries[entry as usize].track {
+        Track::Song(id) => ("song", id.0).into(),
+        Track::Episode(id) => ("episode", id.0).into(),
+        Track::File(id) => ("file", id.0).into(),
+    }
 }
 
 pub(super) fn draw(
@@ -35,6 +45,7 @@ pub(super) fn draw(
         return TrackRow::loading(("row", at), at);
     };
     let given = this.entries[entry as usize].clone();
+    let id = id(this, entry);
     let song = this.song(entry, cx).cloned();
     let scroll = this.scroll.clone();
     let selected = this.picked.contains(&entry);
@@ -42,6 +53,9 @@ pub(super) fn draw(
     let at_cursor = this.cursor.map_or(at == 0, |cursor| cursor == entry);
     let focused = at_cursor && this.focus.is_focused(window) && window.last_input_was_keyboard();
     let popped = (this.popped).and_then(|(popped, when)| (popped == entry).then_some(when));
+    let exchange = (this.exchange.as_ref())
+        .filter(|exchange| exchange.entry == entry)
+        .map(|exchange| (exchange.since, exchange.is_new));
     let gone = (this.leaving.as_ref())
         .filter(|leaving| leaving.entries.contains(&entry))
         .map(|leaving| leaving.since);
@@ -54,9 +68,9 @@ pub(super) fn draw(
                 Track::Episode(_) | Track::File(_) => None,
             };
             match known {
-                Some(Known::Gone) => TrackRow::missing(id(entry), at, "这首歌不在了"),
-                Some(Known::Failed) => TrackRow::missing(id(entry), at, "没能加载出来，点一下重试"),
-                _ => TrackRow::loading(id(entry), at),
+                Some(Known::Gone) => TrackRow::missing(id, at, "这首歌不在了"),
+                Some(Known::Failed) => TrackRow::missing(id, at, "没能加载出来，点一下重试"),
+                _ => TrackRow::loading(id, at),
             }
         }
     };
@@ -79,14 +93,35 @@ pub(super) fn draw(
             press.update(cx, |list, cx| list.pressed(entry, event, cx));
         })
         .menu(move |_, cx| self::menu(&menu, entry, cx));
+    let spec = &list.read(cx).spec;
+    if let Some(at) = song.and_then(|song| song.released_at) {
+        row = row.released(calendar.date(at));
+    }
     if let Some(at) = given.at {
-        row = row.added(calendar.ago(at));
+        row = row.added((spec.time)(calendar, at));
     }
     if let Some(plays) = given.plays {
         row = row.plays(count(plays.into()));
     }
+    if let Some((plays, most)) = given.plays.zip(spec.most_plays) {
+        let part = plays as f32 / most.max(1) as f32;
+        row = row.times(format!("{plays} 次"), part);
+    }
+    if let Some(device) = given.device {
+        row = row.device(words::device(device));
+    }
+    if let Some((line, hits)) = given.line {
+        row = row.under(matched(line, hits, cx));
+    }
     if let Some(file) = given.file {
         row = row.file(size(file.size), file.format);
+    }
+    if let Some((since, is_new)) = exchange {
+        row = row.coming(if is_new {
+            motion::since(since, TAKE_PLACE, motion::EMPHASIZED_OUT, window, cx)
+        } else {
+            1. - motion::since(since, GIVE_WAY, gpui_base::Easing::Linear, window, cx)
+        });
     }
     if let Some(since) = gone {
         let part = motion::since(since, FADE, gpui_base::Easing::Linear, window, cx);
@@ -103,29 +138,25 @@ fn of_song(
     window: &mut Window,
     cx: &mut App,
 ) -> TrackRow {
-    let track = list.read(cx).entries[entry as usize].track;
+    let this = list.read(cx);
+    let given = &this.entries[entry as usize];
+    let (track, number, kind) = (given.track, given.number, this.spec.kind.clone());
+    let (is_free, hosts) = (this.spec.free, this.spec.hosts.clone());
+    let id = id(this, entry);
     let cover = artwork::cover(
         &song.album.artwork,
         song.album.id.0,
-        TrackRow::cover_size(false, cx),
+        TrackRow::cover_size(this.spec.dense, cx),
         window,
         cx,
     );
-    let mut row = TrackRow::new(id(entry), at)
+    let mut row = TrackRow::new(id, at)
+        .number(number)
         .cover(cover)
         .title(song.title.clone())
         .alias(song.subtitle.clone())
         .duration(clock(song.duration))
         .in_cloud(song.in_cloud);
-    for artist in &*song.artists {
-        let (id, name) = (artist.id, artist.name.clone());
-        // Names of files on this machine lead nowhere.
-        row = if id.0 == 0 {
-            row.artist_text(name)
-        } else {
-            row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx))
-        };
-    }
     let album = song.album.id;
     row = if album.0 == 0 {
         row.album(song.album.name.clone())
@@ -134,38 +165,41 @@ fn of_song(
             navigator::go(Route::Album(album), cx);
         })
     };
-    for (mark, tip) in marks(song) {
-        row = row.mark(mark, tip);
+    if kind.is_none() {
+        row = match hosts {
+            Some(hosts) => guests(row, song, &hosts),
+            None => artists(row, song),
+        };
+        for (mark, tip) in marks(song, is_free) {
+            row = row.mark(mark, tip);
+        }
     }
     if let Playability::Blocked(why) = song.access.play {
         row = row.greyed(true).blocked(words::blocked(why));
     }
 
-    let services = services(cx);
-    let playback = services.playback.read(cx);
+    if let Some(dress) = list.read(cx).spec.dress.clone() {
+        row = dress(row, track, cx);
+    }
+    let playback = services(cx).playback.read(cx);
     if playback.track() == Some(track) {
         row = row.playing(playback.is_playing());
     }
     let play = list.clone();
     row = row.on_play(move |_, _, cx| play.update(cx, |list, cx| list.play(entry, cx)));
+    let drawn = Drawn {
+        list,
+        entry,
+        track,
+        song,
+    };
+    if let Some(kind) = kind {
+        return kind.dress(row, &drawn, cx);
+    }
 
     let plays = song.access.play == Playability::Playable;
     if let Track::Song(id) = track {
-        let liked = services.library.read(cx).is_liked(id);
-        let pop = list.clone();
-        row = row
-            .liked(liked)
-            .on_like(account::locked(Act::Like, cx), move |_, _, cx| {
-                pop.update(cx, |list, _| list.popped = Some((entry, Instant::now())));
-                like(id, !liked, cx);
-            })
-            .act(
-                "keep",
-                IconName::ListPlus,
-                "收藏到歌单",
-                account::locked(Act::Keep, cx),
-                move |_, _, cx| dialogs::collect(vec![id], cx),
-            );
+        row = drawn.keep(drawn.heart(row, id, cx), id, cx);
         if plays {
             let song = song.clone();
             row = row.act(
@@ -180,6 +214,40 @@ fn of_song(
     row
 }
 
+/// A line of text in which what was looked for stands out.
+fn matched(line: SharedString, hits: Vec<Range<usize>>, cx: &App) -> StyledText {
+    let hit = HighlightStyle {
+        color: Some(cx.theme().text),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..HighlightStyle::default()
+    };
+    StyledText::new(line).with_highlights(hits.into_iter().map(|hit_at| (hit_at, hit)))
+}
+
+fn guests(row: TrackRow, song: &Song, hosts: &[ArtistId]) -> TrackRow {
+    let guests = song.artists.iter().filter(|it| !hosts.contains(&it.id));
+    guests.fold(row, |row, artist| {
+        let id = artist.id;
+        row.guest(artist.name.clone(), move |_, cx| {
+            if id.0 != 0 {
+                navigator::go(Route::Artist(id), cx);
+            }
+        })
+    })
+}
+
+pub(super) fn artists(row: TrackRow, song: &Song) -> TrackRow {
+    song.artists.iter().fold(row, |row, artist| {
+        let (id, name) = (artist.id, artist.name.clone());
+        // Names of files on this machine lead nowhere.
+        if id.0 == 0 {
+            row.artist_text(name)
+        } else {
+            row.artist(name, move |_, cx| navigator::go(Route::Artist(id), cx))
+        }
+    })
+}
+
 /// The menu of a row, or of everything that is picked if it is among that.
 pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     list.update(cx, |list, cx| {
@@ -191,6 +259,7 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
     let picks = this.picks(cx);
     let source = this.spec.source.clone();
     let taking_out = this.spec.taking_out.clone();
+    let (kind, also) = (this.spec.kind.clone(), this.spec.also.clone());
     let one = this.picked.len() == 1;
     let menu = if picks.is_empty() {
         Menu::new()
@@ -205,7 +274,19 @@ pub(super) fn menu(list: &Entity<SongList>, entry: u32, cx: &mut App) -> Menu {
                 }
             });
         };
-        song_actions::menu(picks, source, play, cx).separator()
+        match kind {
+            Some(kind) => {
+                let start: Start = std::rc::Rc::new(play);
+                kind.menu(picks, start, cx)
+            }
+            None => song_actions::menu(picks, source, play, cx),
+        }
+        .separator()
+    };
+    let also = also.and_then(|also| also(&list.read(cx).picks(cx), cx));
+    let menu = match also {
+        Some(also) => menu.item(also).separator(),
+        None => menu,
     };
     let menu = match taking_out {
         Some(taking_out) => {

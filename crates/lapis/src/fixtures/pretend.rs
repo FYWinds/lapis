@@ -6,9 +6,9 @@ use std::{rc::Rc, sync::Arc};
 use gpui::{App, Global};
 use lapis_devtools::Choice;
 use lapis_files::Item;
-use lapis_model::{EpisodeId, SongId};
+use lapis_model::SongId;
 
-use super::{FakeBackend, catalogue, devices::Listing};
+use super::{FakeBackend, backend, catalogue, devices::Listing, podcasts};
 use crate::services;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -130,7 +130,7 @@ pub fn offer_made_up(backend: &Arc<FakeBackend>, cx: &mut App) {
                         songs.into_iter().map(Item::Song).collect()
                     }
                     2 => (120..150)
-                        .map(|id| Item::Episode(catalogue::episode(EpisodeId(id))))
+                        .map(|id| Item::Episode(podcasts::some_episode(id, backend::now())))
                         .collect(),
                     _ => return,
                 };

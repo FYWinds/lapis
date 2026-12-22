@@ -125,7 +125,7 @@ fn picture(art: &CoverArt, cx: &App) -> AnyElement {
             let palette = Palette::from_seed(*seed);
             (palette.main[0].into(), palette.main[1].into())
         }
-        CoverArt::Loading => {
+        CoverArt::Loading | CoverArt::Sign(_) => {
             let theme = cx.theme();
             (theme.ink(0.3), theme.ink(0.1))
         }

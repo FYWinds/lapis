@@ -1,7 +1,7 @@
 //! What leads out of the window: folders and web pages that open in other
 //! programs, and the dialog of the system for choosing a file.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, PathPromptOptions, Task};
 use lapis_ui::{Toast, ToastTone, toast};
@@ -37,6 +37,15 @@ pub fn open_folder(folder: PathBuf, cx: &App) {
     .detach();
 }
 
+/// Shows a file in the file manager.
+pub fn reveal(path: &Path, cx: &App) {
+    #[cfg(feature = "devtools")]
+    if pretend(cx).stays_inside {
+        return note(&path.to_string_lossy(), cx);
+    }
+    cx.reveal_path(path);
+}
+
 /// Opens a page in the browser.
 pub fn open_page(address: &str, cx: &App) {
     #[cfg(feature = "devtools")]
@@ -66,6 +75,7 @@ pub enum Wanted {
     Folder,
     Folders,
     File,
+    Files,
 }
 
 /// Has the user choose. `label` is on the button that does it. Nothing comes if
@@ -81,9 +91,9 @@ pub fn choose(wanted: Wanted, label: &'static str, cx: &App) -> Task<Vec<PathBuf
         });
     }
     let answer = cx.prompt_for_paths(PathPromptOptions {
-        files: wanted == Wanted::File,
-        directories: wanted != Wanted::File,
-        multiple: wanted == Wanted::Folders,
+        files: matches!(wanted, Wanted::File | Wanted::Files),
+        directories: matches!(wanted, Wanted::Folder | Wanted::Folders),
+        multiple: matches!(wanted, Wanted::Folders | Wanted::Files),
         prompt: Some(label.into()),
     });
     cx.spawn(async move |cx| match answer.await {

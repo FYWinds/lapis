@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, App, ElementId, FontWeight, IntoElement, KeyDownEvent, Pixels, RenderOnce,
-    SharedString, Window, canvas, div, prelude::*, px, transparent_black,
+    ScrollHandle, SharedString, Window, canvas, div, point, prelude::*, px, transparent_black,
 };
 use gpui_base::{LayoutDirection, Tab, spring};
 
@@ -29,6 +29,9 @@ pub struct Tabs {
     items: Vec<SharedString>,
     /// Behind the labels: how much is in a tab.
     counts: Vec<(usize, SharedString)>,
+    /// Which have something one has not seen.
+    fresh: Vec<usize>,
+    tight: bool,
     selected: usize,
     divider: bool,
     tools: Option<AnyElement>,
@@ -43,6 +46,8 @@ impl Tabs {
             id: id.into(),
             items: Vec::new(),
             counts: Vec::new(),
+            fresh: Vec::new(),
+            tight: false,
             selected,
             divider: false,
             tools: None,
@@ -59,6 +64,19 @@ impl Tabs {
     /// Says behind the label of the tab at `index` how much is in it.
     pub fn count(mut self, index: usize, count: impl Into<SharedString>) -> Self {
         self.counts.push((index, count.into()));
+        self
+    }
+
+    /// Marks the tab at `index` with a dot: there is something new in it.
+    pub fn fresh(mut self, index: usize) -> Self {
+        self.fresh.push(index);
+        self
+    }
+
+    /// For many tabs in little room: they stand closer, and where that is not
+    /// enough the row scrolls.
+    pub fn tight(mut self, tight: bool) -> Self {
+        self.tight = tight;
         self
     }
 
@@ -121,6 +139,25 @@ impl RenderOnce for Tabs {
             )
         });
 
+        let tight = self.tight;
+        let scroll = window.use_keyed_state((self.id.clone(), "scroll"), cx, |_, _| {
+            (ScrollHandle::new(), None::<usize>)
+        });
+        let shown = scroll.read(cx).0.clone();
+        if tight
+            && let Some((left, width)) = target
+            && scroll.read(cx).1 != Some(selected)
+            && shown.bounds().size.width > px(0.)
+        {
+            scroll.update(cx, |scroll, _| scroll.1 = Some(selected));
+            // All of the chosen one is to be seen.
+            let room = shown.bounds().size.width;
+            let at = -shown.offset().x;
+            let left = left.max(px(0.));
+            let to = at.min(left).max(left + width - room + px(4.)).max(px(0.));
+            shown.set_offset(point(-to, px(0.)));
+        }
+
         let theme = cx.theme();
         let (text, text_secondary, accent) = (theme.text, theme.text_secondary, theme.accent);
         let tabs = self.items.iter().enumerate().map(|(index, label)| {
@@ -138,6 +175,15 @@ impl RenderOnce for Tabs {
                         .text_color(theme.text_tertiary)
                         .child(amount.clone())
                 });
+            let fresh = self.fresh.contains(&index).then(|| {
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .right(px(-8.))
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(accent)
+            });
             let place = canvas(
                 move |bounds, window, _| {
                     let mut measured = measured.borrow_mut();
@@ -200,7 +246,8 @@ impl RenderOnce for Tabs {
                                 .justify_center()
                                 .when(chosen, |label| label.font_weight(FontWeight::MEDIUM))
                                 .child(label.clone()),
-                        ),
+                        )
+                        .children(fresh),
                 )
                 .children(amount)
                 .child(place)
@@ -213,7 +260,7 @@ impl RenderOnce for Tabs {
             .h_full()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(if tight { 6. } else { 10. }))
             .mx(px(-4.))
             .text_size(theme.text_emphasis)
             // Selection follows the arrow keys; the base list moves focus along.
@@ -241,7 +288,7 @@ impl RenderOnce for Tabs {
             .children(line.map(|(left, width)| {
                 div()
                     .absolute()
-                    .bottom(px(if self.divider { -1. } else { 0. }))
+                    .bottom(px(if self.divider && !tight { -1. } else { 0. }))
                     .left(left)
                     .w(width)
                     .h(px(2.))
@@ -258,7 +305,21 @@ impl RenderOnce for Tabs {
             .when(self.divider, |control| {
                 control.border_b_1().border_color(theme.divider)
             })
-            .child(row)
+            .child(if tight {
+                div()
+                    .id("scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .mx(px(-4.))
+                    .px(px(4.))
+                    .overflow_x_scroll()
+                    .track_scroll(&shown)
+                    .child(div().h_full().flex().child(row.flex_none()))
+                    .into_any_element()
+            } else {
+                row.into_any_element()
+            })
             .children(self.tools);
 
         let items = self.items;

@@ -563,6 +563,7 @@ impl SidePanel {
         )
     }
 
+    #[allow(dead_code, reason = "comes with the full page")]
     /// What people write about what plays. What one writes here is there on the
     /// full page as well.
     pub fn comments(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Comments> {
