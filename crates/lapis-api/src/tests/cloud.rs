@@ -328,6 +328,10 @@ fn a_file_goes_there_piece_by_piece() {
     assert_eq!((file.song.id, &*file.name), (SongId(44), "a b&c.MP3"));
     assert_eq!((file.size, file.bitrate), (size as u64, 320_000));
 
+    let version = uploads.bench.service.last("/api/pc/version").business();
+    let native = r#"{"version":"","bitArchitecture":64}"#;
+    assert_eq!(version["native"], native);
+
     let check = uploads.asked(CHECK);
     assert_eq!(check["header"]["os"], "pc");
     assert_eq!(check["header"]["requestId"].as_str().map(str::len), Some(8));

@@ -60,14 +60,33 @@ pub fn stops(episode: &Episode, cx: &mut App) -> bool {
     why.is_some()
 }
 
-/// The word about money next to an episode, as long as there is one to be said.
+/// The mark about money next to an episode, as long as there is one to be made.
 pub fn badge(episode: &Episode) -> Option<Badge> {
-    Some(Badge::new(match episode.mark? {
+    price(episode).map(Badge::new)
+}
+
+pub fn price(episode: &Episode) -> Option<&'static str> {
+    Some(match episode.mark? {
         EpisodeMark::Paid => "付费",
         EpisodeMark::Bought => "已购买",
         EpisodeMark::LimitedFree => "限免",
         EpisodeMark::Members => "会员",
-    }))
+    })
+}
+
+/// When it came out, where the service tells.
+pub fn day(episode: &Episode, calendar: &Calendar) -> Option<String> {
+    (episode.published_at > 0).then(|| calendar.on_day(episode.published_at))
+}
+
+/// The same with the year, for a column of them.
+pub fn date(episode: &Episode, calendar: &Calendar) -> Option<String> {
+    (episode.published_at > 0).then(|| calendar.date(episode.published_at))
+}
+
+/// How long it is, where the service tells.
+pub fn time(episode: &Episode) -> Option<String> {
+    (!episode.duration.is_zero()).then(|| length(episode.duration))
 }
 
 /// As a row of a [song list](crate::song_list::SongList).
@@ -260,15 +279,22 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     let Some(episode) = one else {
         return menu;
     };
-    let (for_page, podcast) = (episode.clone(), episode.podcast.id);
-    menu.separator()
-        .item(
-            MenuItem::new("查看这一期")
-                .icon(IconName::Info)
-                .on_select(move |_, cx| open(&for_page, cx)),
-        )
-        .item(open_podcast(podcast))
-        .item(share(&episode))
+    let for_page = episode.clone();
+    let menu = menu.separator().item(
+        MenuItem::new("查看这一期")
+            .icon(IconName::Info)
+            .on_select(move |_, cx| open(&for_page, cx)),
+    );
+    let menu = match podcast_of(&episode) {
+        Some(podcast) => menu.item(open_podcast(podcast)),
+        None => menu,
+    };
+    menu.item(share(&episode))
+}
+
+/// The podcast it is of. A list may tell no more than what that is called.
+pub fn podcast_of(episode: &Episode) -> Option<PodcastId> {
+    Some(episode.podcast.id).filter(|id| id.0 != 0)
 }
 
 pub fn open_podcast(podcast: PodcastId) -> MenuItem {
@@ -282,6 +308,14 @@ pub fn share(episode: &Arc<Episode>) -> MenuItem {
     MenuItem::new("复制链接")
         .icon(IconName::Link)
         .on_select(move |_, cx| copy_link("program", episode.id.0, &episode.title, cx))
+}
+
+/// What stands for an episode. Many have no picture but that of their podcast.
+pub fn picture(episode: &Episode) -> &Artwork {
+    match &episode.artwork {
+        Artwork::None => &episode.podcast.artwork,
+        own => own,
+    }
 }
 
 /// The picture of a podcast or an episode. One without has a sign in its place.
@@ -363,13 +397,10 @@ impl Group {
         cx: &mut App,
     ) -> EpisodeRow {
         let episode = &self.episodes[at];
-        let line = podcast_link(episode).text(format!(
-            " · {} · {}",
-            calendar.on_day(episode.published_at),
-            length(episode.duration)
-        ));
+        let words = day(episode, calendar).into_iter().chain(time(episode));
+        let line = line(episode, words);
         self.bare_row(at, window, cx)
-            .cover(art(&episode.artwork, EpisodeRow::cover_size(), window, cx))
+            .cover(art(picture(episode), EpisodeRow::cover_size(), window, cx))
             .line(line)
     }
 
@@ -394,17 +425,32 @@ impl Group {
 
 /// Whose it is and how long it takes, as far as that is known.
 pub fn of_podcast(episode: &Episode) -> String {
-    let podcast = &episode.podcast.title;
-    if episode.duration.is_zero() {
-        return podcast.to_string();
-    }
-    format!("{podcast} · {}", length(episode.duration))
+    let title = Some(episode.podcast.title.to_string()).filter(|title| !title.is_empty());
+    let words: Vec<_> = title.into_iter().chain(time(episode)).collect();
+    words.join(" · ")
 }
 
 /// The name of its podcast, which leads there.
 pub fn podcast_link(episode: &Episode) -> LinkText {
-    let podcast = episode.podcast.id;
-    LinkText::new("podcast").link(episode.podcast.title.clone(), move |_, cx| {
-        navigator::go(Route::Podcast(podcast), cx);
-    })
+    let (link, title) = (LinkText::new("podcast"), episode.podcast.title.clone());
+    match podcast_of(episode) {
+        _ if title.is_empty() => link,
+        Some(podcast) => link.link(title, move |_, cx| {
+            navigator::go(Route::Podcast(podcast), cx);
+        }),
+        None => link.text(title),
+    }
+}
+
+/// The same with some words after it.
+pub fn line(episode: &Episode, words: impl IntoIterator<Item = String>) -> LinkText {
+    let link = podcast_link(episode);
+    let words = words.into_iter().collect::<Vec<_>>().join(" · ");
+    if words.is_empty() {
+        link
+    } else if link.is_empty() {
+        link.text(words)
+    } else {
+        link.text(format!(" · {words}"))
+    }
 }

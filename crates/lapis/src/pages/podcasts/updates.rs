@@ -12,7 +12,7 @@ use gpui::{
 };
 use lapis_model::{Episode, Page as Piece, PodcastId, PodcastSummary};
 use lapis_store::{CacheKey, Cached};
-use lapis_ui::format::{Calendar, length};
+use lapis_ui::format::Calendar;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, Chip, ComponentMeta, ComponentUse, CoverArt,
     EpisodeRow, Headings, IconName, ListHeader, Message, PageFrame, PageScroll, Rows, Toast,
@@ -134,7 +134,7 @@ impl UpdatesPage {
         let calendar = Calendar::now();
         let mut days: Vec<(usize, SharedString)> = Vec::new();
         for (row, episode) in shown.episodes.iter().enumerate() {
-            let day = calendar.on_day(episode.published_at);
+            let day = episodes::day(episode, &calendar).unwrap_or_else(|| "更早".to_owned());
             if days.last().is_none_or(|(_, last)| *last != day) {
                 days.push((row, day.into()));
             }
@@ -173,7 +173,8 @@ impl UpdatesPage {
 
     /// Whether the last of them is older than what counts as lately.
     fn goes_far(&self, cx: &App) -> bool {
-        let last = self.all(cx).last();
+        let mut all = self.all(cx).iter().rev();
+        let last = all.find(|episode| episode.published_at > 0);
         last.is_some_and(|last| Calendar::now().days_since(last.published_at) > MONTH)
     }
 
@@ -407,10 +408,15 @@ fn row(
     if let Some(number) = episode.number {
         about.push(format!("第 {number} 期"));
     }
-    about.push(length(episode.duration));
+    about.extend(episodes::time(episode));
     about.extend(parts::first_line(episode).map(str::to_owned));
-    let line = episodes::podcast_link(episode).text(format!(" · {}", about.join(" · ")));
-    let cover = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+    let line = episodes::line(episode, about);
+    let cover = episodes::art(
+        episodes::picture(episode),
+        EpisodeRow::cover_size(),
+        window,
+        cx,
+    );
     let row = group.bare_row(at, window, cx).cover(cover).line(line);
     let left = (!is_narrow).then(|| {
         div()

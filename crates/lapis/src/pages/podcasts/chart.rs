@@ -108,16 +108,14 @@ impl ChartPage {
         let best = self.best.clone();
         self.rows(best.len(), move |at, window, cx| {
             let podcast = &best[at];
-            let about = podcast.description.as_deref().unwrap_or_default();
-            let about = about.lines().next().unwrap_or_default().to_owned();
-            let row = parts::chart_row(podcast, at as u32 + 1, about, window, cx);
+            let row = parts::chart_row(podcast, at as u32 + 1, parts::about(podcast), window, cx);
             let shelf = services(cx).collection.read(cx).shelf::<PodcastSummary>();
             let told = shelf.has(podcast.id.0).unwrap_or(false);
             let subscribe = parts::subscribe(podcast, told, cx)
                 .small()
                 .min_width(px(76.));
             let theme = cx.theme();
-            let subscribers = (!is_narrow).then(|| {
+            let subscribers = (!is_narrow && podcast.subscriber_count > 0).then(|| {
                 div()
                     .min_w(px(84.))
                     .text_right()

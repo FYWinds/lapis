@@ -111,7 +111,7 @@ impl From<&Episode> for Entry {
             album: AlbumRef {
                 id: AlbumId(0),
                 name: episode.podcast.title.clone(),
-                artwork: episode.artwork.clone(),
+                artwork: crate::episodes::picture(episode).clone(),
             },
             duration: episode.duration,
             disc: 0,
@@ -122,8 +122,9 @@ impl From<&Episode> for Entry {
         };
         Self {
             song: Some(Arc::new(song)),
-            at: Some(episode.published_at),
-            plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX)),
+            at: Some(episode.published_at).filter(|at| *at > 0),
+            plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX))
+                .filter(|plays| *plays > 0),
             podcast: Some(episode.podcast.id),
             ..Self::new(Track::Episode(episode.id))
         }

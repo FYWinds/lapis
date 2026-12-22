@@ -8,8 +8,7 @@ use gpui::{
     RenderOnce, SharedString, Size, Window, div, point, prelude::*, px, with_effect,
 };
 
-use crate::inert::inert;
-use crate::modal::{Handler, Shown, hold_focus, shown};
+use crate::modal::{Handler, Shown, hold_focus, parting, shown};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion, window_controls};
 
 type Escape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
@@ -142,28 +141,36 @@ impl RenderOnce for Overlay {
 
             // Above what is behind, so the window can still be moved and closed.
             let title_bar = window_controls::title_bar_overlay(window, cx);
-            let (close, escape) = (self.on_close, self.on_escape);
-            let modal = gpui_base::Dialog::new(cx)
-                .focus_handle(focus)
-                .accessibility_label(self.label.clone())
-                .on_open_change(move |open, _, window, cx| {
-                    let stays = |escape: &Escape| escape(window, cx);
-                    if open || escape.as_ref().is_some_and(stays) {
-                        return;
-                    }
-                    if let Some(close) = &close {
-                        close(window, cx);
-                    }
-                })
-                // Nothing in it is there for Enter to agree to.
-                .on_ok(|_, _, cx| {
-                    cx.propagate();
-                    false
-                })
-                .child(behind)
-                .children(title_bar)
-                .child(panel);
-            root = root.child(inert(modal, !open));
+            let parts = [
+                Some(behind.into_any_element()),
+                title_bar.map(IntoElement::into_any_element),
+                Some(panel.into_any_element()),
+            ];
+            let parts = parts.into_iter().flatten();
+            root = root.child(if open {
+                let (close, escape) = (self.on_close, self.on_escape);
+                gpui_base::Dialog::new(cx)
+                    .focus_handle(focus)
+                    .accessibility_label(self.label.clone())
+                    .on_open_change(move |open, _, window, cx| {
+                        let stays = |escape: &Escape| escape(window, cx);
+                        if open || escape.as_ref().is_some_and(stays) {
+                            return;
+                        }
+                        if let Some(close) = &close {
+                            close(window, cx);
+                        }
+                    })
+                    // Nothing in it is there for Enter to agree to.
+                    .on_ok(|_, _, cx| {
+                        cx.propagate();
+                        false
+                    })
+                    .children(parts)
+                    .into_any_element()
+            } else {
+                parting(parts, window)
+            });
         }
         let label = self.label;
         self.usage

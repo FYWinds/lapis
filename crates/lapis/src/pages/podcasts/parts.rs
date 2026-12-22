@@ -45,13 +45,27 @@ pub fn card(
     window: &mut Window,
     cx: &mut App,
 ) -> Card {
-    let about = podcast.description.clone().unwrap_or_default();
     let card = cards::podcast(podcast, None, fresh, CardShape::Square, width, window, cx);
-    let card = card.details(about);
+    let card = card.details(about(podcast));
     match podcast.fee {
         PodcastFee::Free => card,
         PodcastFee::PerEpisode | PodcastFee::Whole => card.badge("付费"),
         PodcastFee::Members => card.badge("会员"),
+    }
+}
+
+/// What a podcast is about, or else what there is to say of it.
+pub fn about(podcast: &PodcastSummary) -> String {
+    let text = podcast.description.as_deref().unwrap_or_default();
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty());
+    line.map_or_else(|| facts(podcast), str::to_owned)
+}
+
+pub fn facts(podcast: &PodcastSummary) -> String {
+    let count = format!("{} 期", podcast.episode_count);
+    match &podcast.category {
+        Some(category) => format!("{category} · {count}"),
+        None => count,
     }
 }
 

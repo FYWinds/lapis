@@ -452,11 +452,11 @@ impl Below {
                 content: HomeContent::Episodes(episodes),
                 ..
             }) if !episodes.is_empty() => {
-                let episodes: Vec<_> = episodes.into_iter().take(6).map(Arc::new).collect();
-                let count = episodes.len();
+                let episodes = episodes.into_iter().take(6).map(Arc::new);
+                let group = crate::episodes::Group::new(episodes, crate::episodes::mixed("播客"));
+                let count = group.episodes.len();
                 let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
-                    cards::episode(&episodes[at], CardShape::Row, width, window, cx)
-                        .into_any_element()
+                    cards::episode(&group, at, CardShape::Row, width, window, cx).into_any_element()
                 });
                 let data = self.data.clone();
                 let again = move |_: &mut Window, cx: &mut App| {

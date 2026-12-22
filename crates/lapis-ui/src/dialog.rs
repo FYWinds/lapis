@@ -9,8 +9,7 @@ use gpui_base::Scrollbar;
 use gpui_base::input::InputState;
 
 use crate::focus::focus_of;
-use crate::inert::inert;
-use crate::modal::{Handler, Shown, child_id, hold_focus, shown};
+use crate::modal::{Handler, Shown, child_id, hold_focus, parting, shown};
 use crate::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Glass, IconButton, IconName,
     component_meta, motion, window_controls,
@@ -248,28 +247,36 @@ impl RenderOnce for Dialog {
 
             // Above the scrim, so the window can still be moved and closed.
             let title_bar = window_controls::title_bar_overlay(window, cx);
-            let mut dialog = gpui_base::Dialog::new(cx)
-                .focus_handle(focus)
-                .accessibility_label(self.title.clone())
-                .on_open_change(move |open, _, window, cx| {
-                    if !open && let Some(close) = &close {
-                        close(window, cx);
-                    }
-                })
-                // Focused buttons keep Enter for themselves.
-                .on_ok(move |event, window, cx| {
-                    if let Some(confirm) = &confirm {
-                        confirm(event, window, cx);
-                    }
-                    false
-                })
-                .child(scrim)
-                .children(title_bar)
-                .child(panel);
-            if let Some(description) = self.description {
-                dialog = dialog.accessibility_description(description);
-            }
-            root = root.child(inert(dialog, !open));
+            let parts = [
+                Some(scrim.into_any_element()),
+                title_bar.map(IntoElement::into_any_element),
+                Some(panel.into_any_element()),
+            ];
+            let parts = parts.into_iter().flatten();
+            root = root.child(if open {
+                let mut dialog = gpui_base::Dialog::new(cx)
+                    .focus_handle(focus)
+                    .accessibility_label(self.title.clone())
+                    .on_open_change(move |open, _, window, cx| {
+                        if !open && let Some(close) = &close {
+                            close(window, cx);
+                        }
+                    })
+                    // Focused buttons keep Enter for themselves.
+                    .on_ok(move |event, window, cx| {
+                        if let Some(confirm) = &confirm {
+                            confirm(event, window, cx);
+                        }
+                        false
+                    })
+                    .children(parts);
+                if let Some(description) = self.description {
+                    dialog = dialog.accessibility_description(description);
+                }
+                dialog.into_any_element()
+            } else {
+                parting(parts, window)
+            });
         }
 
         self.usage
