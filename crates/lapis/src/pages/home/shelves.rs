@@ -40,6 +40,7 @@ use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
 use crate::services::services;
+use crate::song_marks;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Thing};
 use crate::{artwork, cards, days, dialogs, episodes, login};
@@ -1225,17 +1226,18 @@ impl Shelves {
             .pt(px(12.))
             .child(message)
             .into_any_element();
-        let mut albums: Vec<Thing> = Vec::new();
+        let mut albums: Vec<(Thing, String)> = Vec::new();
         for song in item::downloaded(cx) {
             let id = song.album.id;
             let kind = Kind::Album(id);
-            if id.0 != 0 && albums.iter().all(|album| album.kind != kind) {
-                albums.push(Thing {
+            if id.0 != 0 && albums.iter().all(|(album, _)| album.kind != kind) {
+                let album = Thing {
                     kind,
                     title: song.album.name.clone(),
                     artwork: song.album.artwork.clone(),
                     summary: things::Summary::Unknown,
-                });
+                };
+                albums.push((album, song_marks::names(&song.artists)));
             }
         }
         albums.truncate(12);
@@ -1245,7 +1247,10 @@ impl Shelves {
             let shelf = Shelf::new("kept", count, move |at, width, window, cx| {
                 let albums = albums.iter().skip(at * rows).take(rows);
                 let cards: Vec<_> = albums
-                    .map(|album| cards::of(album.clone(), CardShape::Row, width, window, cx))
+                    .map(|(album, by)| {
+                        let shape = CardShape::Row;
+                        cards::of(album.clone(), shape, width, window, cx).details(by.clone())
+                    })
                     .collect();
                 column(cards, 8.)
             });

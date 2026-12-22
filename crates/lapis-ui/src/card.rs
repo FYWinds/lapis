@@ -388,6 +388,7 @@ impl RenderOnce for Card {
         });
         let words = div()
             .min_w_0()
+            .when(is_row, |words| words.flex_1())
             .when(self.shape == CardShape::Round, |words| words.text_center())
             .child(title)
             .children(details);

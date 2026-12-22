@@ -761,6 +761,8 @@ impl Render for Today {
             };
             let shadow = hand.map(|_| theme.shadow_floating());
             let face = div()
+                // Tiles name their buttons alike.
+                .id(("tile", slot))
                 .group(tiles::GROUP)
                 .relative()
                 .w(bounds.size.width)

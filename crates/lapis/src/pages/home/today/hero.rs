@@ -241,9 +241,9 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
         });
         return Choices::There(all.collect());
     }
-    data.update(cx, |data, cx| {
+    let charts = data.update(cx, |data, cx| {
         data.section(HomeKind::Playlists, cx);
-        data.charts(cx);
+        data.charts(cx)
     });
     let cards = data.read(cx).cards(cx);
     if !cards.is_empty() {
@@ -267,7 +267,12 @@ pub fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Choices {
     }
     let groups = data.read(cx).groups(cx);
     let Some(chart) = groups.iter().flat_map(|group| &group.charts).next() else {
-        return Choices::Coming;
+        let load = charts.read(cx).load();
+        return if load.value().is_some() || load.error().is_some() {
+            Choices::Failed
+        } else {
+            Choices::Coming
+        };
     };
     things::know_chart(chart.id, cx);
     let title = "先听听大家在听什么".into();
@@ -692,23 +697,23 @@ impl Today {
             );
             let id = song.id;
             let (pressed, play) = (choice.clone(), choice.play.clone());
-            let target = div()
-                .id(("today-cover", id.0))
-                .size(px(side))
-                .when(!leaves, |target| {
-                    target
-                        .cursor_pointer()
-                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                            if *over {
-                                this.over = Some(id);
-                            } else if this.over == Some(id) {
-                                this.over = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(move |_, _, cx| start_at(&pressed, id, cx))
-                })
-                .child(face);
+            let target =
+                div()
+                    .id(("today-cover", id.0))
+                    .size(px(side * scale))
+                    .when(!leaves, |target| {
+                        target
+                            .cursor_pointer()
+                            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                if *over {
+                                    this.over = Some(id);
+                                } else if this.over == Some(id) {
+                                    this.over = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_click(move |_, _, cx| start_at(&pressed, id, cx))
+                    });
             let target = if is_front || leaves {
                 target.into_any_element()
             } else {
@@ -719,12 +724,15 @@ impl Today {
                 Play::Thing(thing) => things::song_menu(thing, id, cx),
                 _ => Menu::new(),
             };
-            // What can be pressed lies where it is seen.
-            cards.push(div().absolute().top_0().left_0().child(ContextMenu::new(
-                ("today-song", id.0),
-                target,
-                menu,
-            )));
+            // An effect leaves what can be pressed where it was laid out, so that
+            // is a part of its own, where the cover is seen.
+            let small = side * (1. - scale);
+            let target = div()
+                .absolute()
+                .top(px(small / 2.))
+                .left(px(at * step + small))
+                .child(ContextMenu::new(("today-song", id.0), target, menu));
+            cards.push(div().absolute().top_0().left_0().child(face).child(target));
         }
         if moving {
             window.request_animation_frame();

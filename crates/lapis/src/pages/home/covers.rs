@@ -923,11 +923,6 @@ impl Covers {
         } else {
             0.
         };
-        eprintln!(
-            "DBG {at} {away} {shade} {} {}",
-            self.over_next,
-            self.is_held()
-        );
         let shade = (shade > 0.).then(|| {
             div()
                 .absolute()
