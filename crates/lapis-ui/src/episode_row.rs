@@ -253,7 +253,7 @@ impl EpisodeRow {
 }
 
 impl RenderOnce for EpisodeRow {
-    fn render(mut self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = div()
             .relative()
             .w_full()
@@ -267,7 +267,7 @@ impl RenderOnce for EpisodeRow {
             return self.usage.tag(row.into_any_element());
         }
         let menu_id = ElementId::from((self.id.clone(), "context"));
-        let held = floating::is_open(&menu_id, cx);
+        let held = floating::is_open(&menu_id, window, cx);
         let rank = self.rank.map(|rank| place(rank, cx));
         let cover = self.cover.take().map(|art| self.picture(art, cx));
         let theme = cx.theme();

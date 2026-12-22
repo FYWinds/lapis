@@ -815,7 +815,7 @@ impl RenderOnce for ModeButton {
         let ring = focus::focus_ring(&handle, self.size / 2., window, cx);
         let theme = cx.theme();
         let menu_id = ElementId::from((self.id.clone(), "menu"));
-        let held = floating::is_open(&menu_id, cx);
+        let held = floating::is_open(&menu_id, window, cx);
         let (hover, pressed) = (theme.hover, theme.pressed);
         let ink = match (self.on, is_under) {
             (true, _) => theme.accent,
@@ -857,6 +857,7 @@ impl RenderOnce for ModeButton {
             floating::measured(button, bounds).into_any_element(),
             self.region,
             menu,
+            window,
         );
         let name = self.name;
         self.usage.text(|| name).tag(target)
