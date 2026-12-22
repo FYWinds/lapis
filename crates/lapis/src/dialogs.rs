@@ -3,6 +3,7 @@
 
 mod edit;
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -27,7 +28,7 @@ use crate::{artwork, navigator, words};
 /// How long the name of a playlist may be.
 const LONGEST_NAME: usize = 40;
 
-type Saved = std::rc::Rc<dyn Fn(PlaylistSummary, &mut App)>;
+type Saved = Rc<dyn Fn(PlaylistSummary, &mut App)>;
 
 enum Which {
     Collect {
@@ -44,10 +45,17 @@ enum Which {
         /// It is made for them, and this is told of it.
         saving: Option<Saved>,
     },
-    Delete {
-        id: PlaylistId,
-        title: Arc<str>,
-    },
+    Question(Question),
+}
+
+/// Something to be sure about before it is done.
+pub struct Question {
+    pub title: SharedString,
+    pub text: SharedString,
+    pub yes: SharedString,
+    /// Something is lost by it.
+    pub is_danger: bool,
+    pub then: Rc<dyn Fn(&mut App)>,
 }
 
 /// Draws whichever of them is open. What was in one stays there while it
@@ -127,7 +135,7 @@ pub fn save_as(
     cx: &mut App,
 ) {
     if account::locked(Act::Keep, cx).is_none() {
-        make_one(title, songs, Some(std::rc::Rc::new(saved)), cx);
+        make_one(title, songs, Some(Rc::new(saved)), cx);
     }
 }
 
@@ -166,9 +174,41 @@ fn make_one(title: &str, songs: Vec<SongId>, saving: Option<Saved>, cx: &mut App
     });
 }
 
+/// Asks before something is done that is not easily taken back.
+pub fn ask(question: Question, cx: &mut App) {
+    open(Which::Question(question), cx);
+}
+
 /// Asks before a playlist is deleted. If its page is open, one is led away.
 pub fn delete_playlist(id: PlaylistId, title: Arc<str>, cx: &mut App) {
-    open(Which::Delete { id, title }, cx);
+    let question = Question {
+        title: format!("删除「{title}」？").into(),
+        text: "歌单里的歌不会从别处消失，但这个歌单删掉后找不回来。".into(),
+        yes: "删除".into(),
+        is_danger: true,
+        then: Rc::new(move |cx| delete(id, title.clone(), cx)),
+    };
+    ask(question, cx);
+}
+
+fn delete(id: PlaylistId, title: Arc<str>, cx: &mut App) {
+    let library = services(cx).library.clone();
+    let answer = library.update(cx, |library, cx| library.delete_playlist(id, cx));
+    cx.spawn(async move |cx| {
+        let answer = answer.await;
+        cx.update(|cx| match answer {
+            Ok(()) => {
+                let said = Toast::new(format!("已删除「{title}」"));
+                toast(cx, said.icon(IconName::Trash));
+                navigator::replace(Route::Playlist(id), Route::Home, cx);
+            }
+            Err(error) => {
+                let failed = Toast::new("没能删除歌单").tone(ToastTone::Error);
+                toast(cx, failed.description(words::trouble(&error)));
+            }
+        });
+    })
+    .detach();
 }
 
 /// Subscribes to a playlist or gives that up, and says so.
@@ -380,31 +420,6 @@ impl Dialogs {
         .detach();
     }
 
-    fn deleted(&mut self, cx: &mut Context<Self>) {
-        let Some(Which::Delete { id, title }) = &self.which else {
-            return;
-        };
-        let (id, title) = (*id, title.clone());
-        self.close(cx);
-        let library = services(cx).library.clone();
-        let answer = library.update(cx, |library, cx| library.delete_playlist(id, cx));
-        cx.spawn(async move |_, cx| {
-            let answer = answer.await;
-            cx.update(|cx| match answer {
-                Ok(()) => {
-                    let said = Toast::new(format!("已删除「{title}」"));
-                    toast(cx, said.icon(IconName::Trash));
-                    navigator::replace(Route::Playlist(id), Route::Home, cx);
-                }
-                Err(error) => {
-                    let failed = Toast::new("没能删除歌单").tone(ToastTone::Error);
-                    toast(cx, failed.description(words::trouble(&error)));
-                }
-            });
-        })
-        .detach();
-    }
-
     /// The playlists to choose from, and the way to a new one.
     fn choices(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let library = services(cx).library.clone();
@@ -580,15 +595,19 @@ impl Render for Dialogs {
                         .on_close(close),
                 )
             }
-            Which::Delete { title, .. } => {
-                let this = cx.entity();
+            Which::Question(question) => {
+                let then = question.then.clone();
                 layer.child(
-                    ConfirmDialog::new("delete-playlist", is_open)
-                        .title(format!("删除「{title}」？"))
-                        .description("歌单里的歌不会从别处消失，但这个歌单删掉后找不回来。")
-                        .confirm_label("删除")
-                        .danger(true)
-                        .on_confirm(move |_, cx| this.update(cx, |this, cx| this.deleted(cx)))
+                    ConfirmDialog::new("question", is_open)
+                        .title(question.title.clone())
+                        .description(question.text.clone())
+                        .confirm_label(question.yes.clone())
+                        .danger(question.is_danger)
+                        // It may ask something else of this very layer.
+                        .on_confirm(move |_, cx| {
+                            let then = then.clone();
+                            cx.defer(move |cx| then(cx));
+                        })
                         .on_close(close),
                 )
             }

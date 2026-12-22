@@ -23,12 +23,12 @@ use lapis_ui::{
     Spinner, Tabs, Toast, ToastTone, TrackColumn, component_meta, metrics, toast,
 };
 
-use super::dialogs::{self, Question};
 use super::drop::{Dragged, DropZone, Offer};
 use super::local::{file_columns, pending};
 use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
 use super::transfers::{Transfers, UploadCarrier, uploads};
 use super::{Meter, PlaceButton, choose_paths, coming, complain, name_of};
+use crate::dialogs::{self, Question};
 use crate::navigator::{self, Action, Headline, Page};
 use crate::outside::Wanted;
 use crate::playback::Turned;
@@ -186,8 +186,8 @@ fn ask_to_delete(files: Vec<Arc<CloudFile>>, page: gpui::WeakEntity<CloudPage>, 
         Question {
             title: title.into(),
             text: text.into(),
-            ok: "删除",
-            danger: true,
+            yes: "删除".into(),
+            is_danger: true,
             then: Rc::new(move |cx| {
                 let _ = page.update(cx, |page, cx| page.delete(&files, cx));
             }),
@@ -513,8 +513,8 @@ impl CloudPage {
                     title: "云盘满了".into(),
                     text: format!("{} 都用完了，删掉一些才能再传。", capacity_words(capacity))
                         .into(),
-                    ok: "从大到小看",
-                    danger: false,
+                    yes: "从大到小看".into(),
+                    is_danger: false,
                     then: Rc::new(move |cx| {
                         let _ = this.update(cx, |this, cx| this.largest(cx));
                     }),

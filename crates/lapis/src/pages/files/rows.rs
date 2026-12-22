@@ -15,10 +15,11 @@ use lapis_ui::{
     toast,
 };
 
-use super::dialogs::{self, Facts, Question, Removal};
+use super::dialogs::{self, Facts, Removal};
 use super::shelf::{format_name, shelf};
 use super::{choose_paths, complain, matching, name_of, shown};
 use crate::account;
+use crate::dialogs::{Question, ask};
 use crate::episodes;
 use crate::now::{self, quality_name};
 use crate::outside::{Wanted, reveal};
@@ -123,12 +124,12 @@ async fn found_again(song: Arc<LocalSong>, path: PathBuf, cx: &mut gpui::AsyncAp
             clock(is),
             matching::difference(is, was).unwrap_or_default(),
         );
-        dialogs::ask(
+        ask(
             Question {
                 title: format!("还要用「{}」吗？", name_of(&path)).into(),
                 text: text.into(),
-                ok: "就用它",
-                danger: false,
+                yes: "就用它".into(),
+                is_danger: false,
                 then: Rc::new(move |cx| relocate(&song, path.clone(), cx)),
             },
             cx,

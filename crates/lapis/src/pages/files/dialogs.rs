@@ -12,9 +12,7 @@ use gpui::{
 use gpui_base::SelectableText;
 use lapis_files::LocalSong;
 use lapis_ui::format::size;
-use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Dialog, Icon, IconName,
-};
+use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, Dialog, Icon, IconName};
 
 use super::download_folder::{self, Choice};
 use super::matching::Matching;
@@ -22,7 +20,7 @@ use super::shown;
 use crate::navigator;
 use crate::outside::reveal;
 
-type Then<T> = Rc<dyn Fn(T, &mut App)>;
+type Then = Rc<dyn Fn(bool, &mut App)>;
 
 /// Taking something off a list, and whether its file goes with it.
 #[derive(Clone)]
@@ -36,16 +34,7 @@ pub struct Removal {
     pub keep: SharedString,
     pub drop: SharedString,
     pub ok: &'static str,
-    pub then: Then<bool>,
-}
-
-#[derive(Clone)]
-pub struct Question {
-    pub title: SharedString,
-    pub text: SharedString,
-    pub ok: &'static str,
-    pub danger: bool,
-    pub then: Rc<dyn Fn(&mut App)>,
+    pub then: Then,
 }
 
 /// What there is to know about a file.
@@ -58,7 +47,6 @@ pub struct Facts {
 
 enum Which {
     Removal(Removal),
-    Question(Question),
     Facts(Facts),
     Folder(Choice),
 }
@@ -101,10 +89,6 @@ fn open(which: Which, cx: &mut App) {
 
 pub fn remove(removal: Removal, cx: &mut App) {
     open(Which::Removal(removal), cx);
-}
-
-pub fn ask(question: Question, cx: &mut App) {
-    open(Which::Question(question), cx);
 }
 
 pub fn tell(facts: Facts, cx: &mut App) {
@@ -292,21 +276,6 @@ impl Render for FileDialogs {
             Some(Which::Folder(choice)) => {
                 let choice = choice.clone();
                 layer.child(self.folder(&choice, cx).on_close(close))
-            }
-            Some(Which::Question(question)) => {
-                let then = question.then.clone();
-                layer.child(
-                    ConfirmDialog::new("file-question", self.is_open)
-                        .title(question.title.clone())
-                        .description(question.text.clone())
-                        .confirm_label(question.ok)
-                        .danger(question.danger)
-                        .on_confirm(move |_, cx| {
-                            let then = then.clone();
-                            cx.defer(move |cx| then(cx));
-                        })
-                        .on_close(close),
-                )
             }
         }
     }
