@@ -1,14 +1,16 @@
-//! Pictures made of a cover once for each song: blurred so much that they can
-//! be small, and only be moved about afterwards.
+//! What is made of a cover for behind the full page. It is only moved about
+//! afterwards.
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
-use gpui::{ImageFrame, RenderImage};
+use gpui::RenderImage;
 use image::{
     Rgba, RgbaImage,
     imageops::{self, FilterType},
 };
 use lapis_ui::Palette;
+
+use crate::baking::{Baked, finished, tune};
 
 /// Behind the page with the cover beside the lyrics.
 const DRIFT: u32 = 160;
@@ -20,7 +22,7 @@ const AROUND: u32 = 26;
 const STRIP: u32 = 96;
 pub const STRIP_WIDTH: f32 = 5.;
 
-pub struct Baked {
+pub struct Backdrops {
     /// Two layers that drift against each other.
     pub drifts: [Arc<RenderImage>; 2],
     pub glow: Arc<RenderImage>,
@@ -28,13 +30,12 @@ pub struct Baked {
     pub strips: [Arc<RenderImage>; 2],
 }
 
-impl Baked {
-    pub fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
+impl Baked for Backdrops {
+    fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
         self.drifts.iter().chain([&self.glow]).chain(&self.strips)
     }
 
-    /// From the file of a cover.
-    pub fn of_file(file: &[u8]) -> Option<Self> {
+    fn of_file(file: &[u8]) -> Option<Self> {
         let picture = image::load_from_memory(file).ok()?.into_rgba8();
         let side = picture.width().min(picture.height());
         let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
@@ -42,8 +43,7 @@ impl Baked {
         Self::of(&imageops::resize(&*middle, 256, 256, FilterType::Triangle))
     }
 
-    /// For what has no cover: from the colours that stand in for one.
-    pub fn of_palette(palette: &Palette) -> Option<Self> {
+    fn of_palette(palette: Palette) -> Option<Self> {
         let [from, to, _] = palette.main;
         let picture = RgbaImage::from_fn(64, 64, |x, y| {
             let [r, g, b] = from.mix(to, (x + y) as f32 / 126.).0;
@@ -51,41 +51,21 @@ impl Baked {
         });
         Self::of(&picture)
     }
+}
 
+impl Backdrops {
     fn of(cover: &RgbaImage) -> Option<Self> {
         Some(Self {
             drifts: [
-                finish(drift(cover, 1.4, 0., 12., 1.5))?,
-                finish(drift(cover, 1.55, 0.8 * std::f32::consts::PI, 16., 1.7))?,
+                finished(drift(cover, 1.4, 0., 12., 1.5))?,
+                finished(drift(cover, 1.55, 0.8 * std::f32::consts::PI, 16., 1.7))?,
             ],
-            glow: finish(glow(cover))?,
+            glow: finished(glow(cover))?,
             strips: [
-                finish(strip(cover, 1.2, 0.8))?,
-                finish(strip(cover, 1.15, 1.04))?,
+                finished(strip(cover, 1.2, 0.8))?,
+                finished(strip(cover, 1.15, 1.04))?,
             ],
         })
-    }
-}
-
-fn finish(picture: RgbaImage) -> Option<Arc<RenderImage>> {
-    let (width, height) = picture.dimensions();
-    let mut pixels = picture.into_raw();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let frame = ImageFrame::from_bgra(width, height, pixels, Duration::ZERO).ok()?;
-    Some(Arc::new(RenderImage::from_frames([frame])))
-}
-
-/// More or less colourful, and lighter or darker.
-fn tune(picture: &mut RgbaImage, saturation: f32, brightness: f32) {
-    for pixel in picture.pixels_mut() {
-        let [r, g, b, a] = pixel.0;
-        let color = [r, g, b].map(f32::from);
-        let grey = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
-        let [r, g, b] =
-            color.map(|value| ((grey + (value - grey) * saturation) * brightness) as u8);
-        *pixel = Rgba([r, g, b, a]);
     }
 }
 

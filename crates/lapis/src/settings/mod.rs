@@ -32,9 +32,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, FontWeight, Global, IntoElement,
-    KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, div,
-    prelude::*, px, with_effect,
+    AnyElement, App, ClickEvent, Context, Entity, Focusable as _, FontWeight, IntoElement,
+    KeyDownEvent, Render, ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, with_effect,
 };
 use gpui_base::Scrollbar;
 use lapis_ui::{
@@ -49,8 +49,8 @@ pub use self::parts::{change, now};
 pub use self::player::style_name;
 use self::put_back::{reset_all, usual};
 use self::search::Hit;
-use crate::navigator;
 use crate::services::services;
+use crate::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Settings");
 
@@ -212,10 +212,6 @@ struct Held {
     _watching: Subscription,
 }
 
-struct Installed(WeakEntity<SettingsLayer>);
-
-impl Global for Installed {}
-
 /// Opens the settings where they were left.
 pub fn open(cx: &mut App) {
     with_layer(cx, |this, window, cx| this.open(None, window, cx));
@@ -230,9 +226,7 @@ pub fn open_at(section: Section, item: &'static str, cx: &mut App) {
 }
 
 pub fn close(cx: &mut App) {
-    if let Some(layer) = layer(cx) {
-        let _ = layer.update(cx, |this, cx| this.close(cx));
-    }
+    installed::with(cx, |this: &mut SettingsLayer, cx| this.close(cx));
 }
 
 /// Brings something in the section that is shown into view.
@@ -251,27 +245,21 @@ pub fn reveal(item: &'static str, cx: &mut App) {
 
 /// Whether what is changed now is changed in here.
 pub fn is_open(cx: &App) -> bool {
-    let layer = layer(cx).and_then(|layer| layer.upgrade());
+    let layer = installed::get::<SettingsLayer>(cx);
     layer.is_some_and(|layer| layer.read(cx).is_open)
 }
 
 /// A section shows something further in: that comes in from the top, like a
 /// section does.
 fn turned(cx: &mut App) {
-    if let Some(layer) = layer(cx) {
-        // The section is being changed.
-        cx.defer(move |cx| {
-            let _ = layer.update(cx, |this, cx| {
-                this.since = Some(Instant::now());
-                this.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                cx.notify();
-            });
+    // The section is being changed.
+    cx.defer(|cx| {
+        installed::with(cx, |this: &mut SettingsLayer, cx| {
+            this.since = Some(Instant::now());
+            this.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
         });
-    }
-}
-
-fn layer(cx: &App) -> Option<WeakEntity<SettingsLayer>> {
-    cx.try_global::<Installed>().map(|it| it.0.clone())
+    });
 }
 
 fn with_layer(
@@ -279,9 +267,7 @@ fn with_layer(
     then: impl FnOnce(&mut SettingsLayer, &mut Window, &mut Context<SettingsLayer>) + 'static,
 ) {
     navigator::in_window(cx, |window, cx| {
-        if let Some(layer) = layer(cx) {
-            let _ = layer.update(cx, |this, cx| then(this, window, cx));
-        }
+        installed::with(cx, |this, cx| then(this, window, cx));
     });
 }
 
@@ -319,7 +305,7 @@ pub struct SettingsLayer {
 
 impl SettingsLayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Installed(cx.weak_entity()));
+        installed::set(cx);
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置"));
         let settings = services(cx).settings.clone();
         Self {

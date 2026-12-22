@@ -138,7 +138,7 @@ impl Carrier for DownloadCarrier {
                 Item::Song(song) => (names(&song.artists), picture(song)),
                 Item::Cloud(file) => (names(&file.song.artists), picture(&file.song)),
                 Item::Episode(episode) => (
-                    episode.podcast.title.to_string(),
+                    episode.podcast.title.clone().into(),
                     (crate::episodes::picture(episode).clone(), episode.id.0),
                 ),
             };
@@ -149,7 +149,7 @@ impl Carrier for DownloadCarrier {
             Line {
                 id: job.id.0,
                 title: job.item.title().clone().into(),
-                about: about.into(),
+                about,
                 picture: Some(picture),
                 size,
                 state: LineState::of(&job.state, |failure| LineState::Failed {

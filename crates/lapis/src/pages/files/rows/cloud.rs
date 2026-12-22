@@ -49,15 +49,15 @@ fn cloud_facts(file: &CloudFile, cx: &mut App) {
     } else {
         "没有匹配".to_owned()
     };
-    let rows = vec![
+    let mut rows = vec![
         ("名字", file.name.clone().into()),
         ("位置", "云盘".into()),
         ("格式", format.into()),
         ("大小", size(file.size).into()),
         ("时长", clock(file.song.duration).into()),
-        ("上传时间", day(file.added_at)),
-        ("线上的歌", online.into()),
     ];
+    rows.extend(file.added_at.map(|at| ("上传时间", day(at))));
+    rows.push(("线上的歌", online.into()));
     dialogs::tell(Facts { rows, path: None }, cx);
 }
 

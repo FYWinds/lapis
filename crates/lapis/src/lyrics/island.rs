@@ -277,10 +277,9 @@ impl Render for Island {
         }
 
         let is_there = !parts.is_empty();
-        let amount = |on: bool| if on { 1. } else { 0. };
         let rise = Transition::new(RISE).easing(Easing::EaseOut);
         let near = self.near || self.focus.iter().any(|focus| focus.is_focused(window));
-        let clear = gpui_base::transition("island-near", amount(near), rise, window, cx);
+        let clear = gpui_base::transition("island-near", f32::from(near), rise, window, cx);
         let (height, inside) = if self.compact { (30., 2.) } else { (34., 3.) };
         let radius = px(height / 2.);
         let this = cx.entity().downgrade();

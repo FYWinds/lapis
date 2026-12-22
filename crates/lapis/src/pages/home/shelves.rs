@@ -1224,7 +1224,7 @@ impl Shelves {
             .pt(px(12.))
             .child(message)
             .into_any_element();
-        let mut albums: Vec<(Thing, String)> = Vec::new();
+        let mut albums: Vec<(Thing, SharedString)> = Vec::new();
         for song in item::downloaded(cx) {
             let Some(kind) = song.album.id.map(Kind::Album) else {
                 continue;
@@ -1386,7 +1386,6 @@ fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> AnyElement 
     let playing = is_current && playback.is_playing();
     let group = Group::new([song.clone()], set_source(&song.title));
     let (played, menu) = (group.clone(), group);
-    let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
     let play = div()
         .absolute()
         .right(px(10.))
@@ -1410,7 +1409,7 @@ fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> AnyElement 
         })
         .child(Cover::new(cover, side).radius(cx.theme().radius_lg))
         .child(play);
-    let card = tipped("seed-tip", names.join(" / "), card);
+    let card = tipped("seed-tip", song_marks::names(&song.artists), card);
     ContextMenu::new("seed-menu", card, move |_, cx| menu.menu(0, cx)).into_any_element()
 }
 
@@ -1817,7 +1816,7 @@ fn talk(
     let (played, opened) = (group.clone(), episode.clone());
     let about = episode.description.clone().unwrap_or_default();
     let long = (!episode.duration.is_zero()).then(|| length(episode.duration));
-    let ago = (episode.published_at > 0).then(|| calendar.ago(episode.published_at));
+    let ago = episode.published_at.map(|at| calendar.ago(at));
     let note: Vec<String> = long.into_iter().chain(ago).collect();
     let note = note.join(" · ");
     let theme = cx.theme();

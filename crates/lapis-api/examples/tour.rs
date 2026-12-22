@@ -99,6 +99,8 @@ cargo run -p lapis-api --features probe --example tour -- [options]
 
   --live            talk to the service; without it the steps are only listed
   --only <name>     only this step, all of its variants, and what they need
+  --misspelt <words>  something the service corrects; without it no search for
+                    corrected words
   --data <dir>      where the console example keeps the session
                     (default: %LOCALAPPDATA%\\lapis-console)
 
@@ -109,8 +111,8 @@ or the service suspicious, and any HTTP status but 200, ends the tour.";
 /// Between two requests.
 const PAUSE: Duration = Duration::from_millis(1200);
 
-const WORDS: &str = "周杰伦";
-const MISSPELT: &str = "周杰轮";
+/// Common enough to be found in every kind of thing.
+const WORDS: &str = "钢琴";
 /// Common enough to be in some title.
 const WORD: &str = "的";
 
@@ -122,6 +124,7 @@ const LYRICS_TRIED: usize = 5;
 struct Options {
     live: bool,
     only: Option<String>,
+    misspelt: Option<String>,
     data: Option<PathBuf>,
 }
 
@@ -137,6 +140,7 @@ struct Step {
 /// What later steps are called with.
 #[derive(Default)]
 struct Found {
+    misspelt: Option<String>,
     me: Option<UserId>,
     lists: Vec<PlaylistSummary>,
     playlist: Option<Playlist>,
@@ -395,7 +399,7 @@ impl Checked for Episode {
         });
         look.tally(items, "without a host", |episode| episode.host.is_none());
         look.tally(items, "from no time", |episode| {
-            is_no_time(episode.published_at)
+            episode.published_at.is_none_or(is_no_time)
         });
         look.note(items, "without their place", |episode| {
             episode.number.is_none()
@@ -515,7 +519,9 @@ impl Checked for CloudFile {
         look.tally(items, "without a file name", |file| file.name.is_empty());
         look.tally(items, "without a size", |file| file.size == 0);
         look.tally(items, "without a bit rate", |file| file.bitrate == 0);
-        look.tally(items, "added at no time", |file| is_no_time(file.added_at));
+        look.tally(items, "added at no time", |file| {
+            file.added_at.is_none_or(is_no_time)
+        });
         look.tally(items, "matched without an album", |file| {
             file.matched && file.song.album.id.is_none()
         });
@@ -840,7 +846,7 @@ fn steps() -> Vec<Step> {
                 device.kind == DeviceKind::Other
             });
             look.tally(&list, "used at no time", |device| {
-                is_no_time(device.last_active)
+                device.last_active.is_none_or(is_no_time)
             });
             look.note(&list, "without a place", |device| device.place.is_none());
             look
@@ -1133,8 +1139,9 @@ fn steps() -> Vec<Step> {
         }))
     });
     // The words are corrected, and then insisted on.
-    step("search/misspelt", &[], |api, _| {
-        let first = match wait(api.search(SearchQuery::new(MISSPELT))) {
+    step("search/misspelt", &[], |api, found| {
+        let words = found.misspelt.as_deref()?;
+        let first = match wait(api.search(SearchQuery::new(words))) {
             Ok(found) => found,
             Err(error) => return Some(Err(error)),
         };
@@ -1485,7 +1492,10 @@ fn run(options: &Options) -> Outcome<()> {
         return Err("nobody is signed in; run the console example first".into());
     }
     api.careful(PAUSE);
-    let mut found = Found::default();
+    let mut found = Found {
+        misspelt: options.misspelt.clone(),
+        ..Found::default()
+    };
     let (mut fine, mut odd, mut failed, mut left_out) = (0, 0, 0, 0);
     for step in &steps {
         let before = api.pace();
@@ -1547,6 +1557,7 @@ fn options() -> std::result::Result<Options, String> {
     let mut options = Options {
         live: false,
         only: None,
+        misspelt: None,
         data: None,
     };
     let mut args = env::args().skip(1);
@@ -1555,6 +1566,7 @@ fn options() -> std::result::Result<Options, String> {
         match arg.as_str() {
             "--live" => options.live = true,
             "--only" => options.only = Some(value()?),
+            "--misspelt" => options.misspelt = Some(value()?),
             "--data" => options.data = Some(value()?.into()),
             _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
         }

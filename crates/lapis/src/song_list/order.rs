@@ -122,7 +122,7 @@ impl From<&Episode> for Entry {
         };
         Self {
             song: Some(Arc::new(song)),
-            at: Some(episode.published_at).filter(|at| *at > 0),
+            at: episode.published_at,
             plays: Some(u32::try_from(episode.play_count).unwrap_or(u32::MAX))
                 .filter(|plays| *plays > 0),
             podcast: Some(episode.podcast.id),

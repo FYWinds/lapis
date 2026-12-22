@@ -2,9 +2,9 @@
 //! which goes as soon as something else is used.
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
-    Render, ScrollDelta, ScrollEvent, Subscription, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    ScrollDelta, ScrollEvent, Subscription, Window, WindowBackgroundAppearance, WindowOptions, div,
+    prelude::*, px, size,
 };
 use gpui_base::Root;
 use lapis_store::settings::MiniView;
@@ -15,14 +15,17 @@ use lapis_ui::{
 use windows::Win32::Foundation::POINT;
 
 use super::{
-    Desktop, mini,
+    Desktop,
+    geometry::size_of_rect,
+    mini,
     system::menu_place,
-    window::{Handle, later, work_area},
+    window::{Handle, later, popup, work_area},
 };
 use crate::{
     artwork,
     controls::volume_slider,
     now::{self, Now},
+    playback::Playback,
     seams,
     services::services,
     transport::{self, Back, Buttons, VOLUME_STEP},
@@ -90,18 +93,10 @@ pub fn open(cx: &mut App) {
     }) else {
         return;
     };
-    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(WIDTH), px(height(cx))));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: None,
         focus: !seams::is_in_background(),
-        // It has no place yet.
-        show: false,
-        kind: WindowKind::PopUp,
-        is_resizable: false,
-        is_minimizable: false,
         window_background: WindowBackgroundAppearance::Blurred,
-        ..WindowOptions::default()
+        ..popup(size(px(WIDTH), px(height(cx))))
     };
     let menu = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);
@@ -122,11 +117,7 @@ pub fn open(cx: &mut App) {
         let Ok(Some((handle, gap))) = handle else {
             return;
         };
-        let rect = handle.rect();
-        let size = POINT {
-            x: rect.right - rect.left,
-            y: rect.bottom - rect.top,
-        };
+        let size = size_of_rect(handle.rect());
         let work = work_area(POINT {
             x: icon.left,
             y: icon.top,
@@ -345,8 +336,7 @@ impl TrayMenu {
                 .disabled(idle)
                 .act(|_, cx| {
                     let playback = services(cx).playback.clone();
-                    let next = playback.read(cx).next_mode(cx);
-                    playback.update(cx, |playback, cx| playback.choose_mode(next, false, cx));
+                    playback.update(cx, Playback::turn_mode);
                     None
                 })
         };
@@ -516,10 +506,8 @@ fn fit(size: gpui::Size<gpui::Pixels>, window: &Window, cx: &App) {
             x: rect.left,
             y: rect.top - grown,
         };
-        let size = POINT {
-            x: rect.right - rect.left,
-            y: rect.bottom - rect.top + grown,
-        };
+        let mut size = size_of_rect(rect);
+        size.y += grown;
         if let Err(error) = handle.place(at, size) {
             log::warn!("the menu of the icon has the wrong height: {error}");
         }

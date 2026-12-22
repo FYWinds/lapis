@@ -132,7 +132,7 @@ pub use levels::Levels;
 pub use links::LinkText;
 pub use list_header::ListHeader;
 pub use lyric_text::{LyricFill, LyricHalo, LyricPlace, LyricStyle, LyricText, TimedWord};
-pub use measure::text_width;
+pub use measure::{line_width, text_width};
 pub use menu::{ContextMenu, DropdownMenu, ItemSwitch, Menu, MenuItem, MenuPanel, MenuTrigger};
 pub use message::Message;
 pub use morph::{MorphIcon, MorphStyle};
@@ -175,7 +175,7 @@ pub use theme::{
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
-pub use toned::Toned;
+pub use toned::{Toned, with_theme};
 pub use track::{Cell, Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};

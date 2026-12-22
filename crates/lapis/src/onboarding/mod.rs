@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, Effect, Entity, EventEmitter, FontWeight,
-    Global, IntoElement, Pixels, Render, RenderImage, SharedString, Size, Subscription, Task,
-    WeakEntity, Window, black, div, point, prelude::*, px, relative, with_effect,
+    IntoElement, Pixels, Render, RenderImage, SharedString, Size, Subscription, Task, Window,
+    black, div, point, prelude::*, px, relative, with_effect,
 };
 use gpui_base::{Easing, Transition};
 use lapis_model::Account;
@@ -24,7 +24,7 @@ use lapis_store::settings::Home;
 use lapis_ui::metrics::{LOW, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ArcLight, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconName,
-    Takeover, component_meta, focus, focus_ring, motion,
+    Takeover, Theme, component_meta, focus, focus_ring, motion,
 };
 
 use self::folders::Folders;
@@ -32,10 +32,10 @@ use self::pictures::Pictures;
 use self::preview::Preview;
 use crate::account::avatar;
 use crate::login::{self, CodeLogin, SignedIn};
-use crate::navigator;
 use crate::route::Route;
 use crate::services::services;
 use crate::settings::{self, change, now};
+use crate::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Onboarding");
 
@@ -61,10 +61,6 @@ fn timed(length: Duration, easing: Easing) -> Transition {
     Transition::new(motion::paced(length)).easing(easing)
 }
 
-struct Installed(WeakEntity<Onboarding>);
-
-impl Global for Installed {}
-
 /// Goes through it once more, with everything as it is now.
 pub fn open_again(cx: &mut App) {
     settings::close(cx);
@@ -73,14 +69,14 @@ pub fn open_again(cx: &mut App) {
 
 /// Whether it has the window now.
 pub fn is_open(cx: &App) -> bool {
-    let layer = cx.try_global::<Installed>().and_then(|it| it.0.upgrade());
+    let layer = installed::get::<Onboarding>(cx);
     layer.is_some_and(|layer| layer.read(cx).tour.is_some())
 }
 
 /// Does something in the main window that nobody would see now: as soon as
 /// this is over, or at once.
 pub fn after(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
-    let layer = cx.try_global::<Installed>().and_then(|it| it.0.upgrade());
+    let layer = installed::get::<Onboarding>(cx);
     match layer.filter(|layer| layer.read(cx).tour.is_some()) {
         Some(layer) => layer.update(cx, |this, _| this.after.push(Box::new(then))),
         None => then(cx),
@@ -92,10 +88,7 @@ fn with_layer(
     then: impl FnOnce(&mut Onboarding, &mut Window, &mut Context<Onboarding>) + 'static,
 ) {
     navigator::in_window(cx, |window, cx| {
-        let layer = cx.try_global::<Installed>().map(|it| it.0.clone());
-        if let Some(layer) = layer {
-            let _ = layer.update(cx, |this, cx| then(this, window, cx));
-        }
+        installed::with(cx, |this, cx| then(this, window, cx));
     });
 }
 
@@ -110,7 +103,7 @@ pub struct Onboarding {
 impl Onboarding {
     /// It is there from the first frame on if nobody has seen it yet.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Installed(cx.weak_entity()));
+        installed::set(cx);
         let mut this = Self {
             tour: None,
             after: Vec::new(),
@@ -274,7 +267,7 @@ impl Tour {
         };
         let stone = cx.background_spawn(async { stone::load() });
         let pictures = cx.background_spawn(async { Pictures::draw() });
-        let mut changed = services(cx).engine.watch_local();
+        let mut changed = services(cx).engine.local().watch();
         cx.on_release(|this, cx| this.let_go(cx)).detach();
         Self {
             again,
@@ -649,7 +642,7 @@ impl Tour {
             .ml(px(-4.))
             .mb(px(2.))
             .flex()
-            .font_family("Segoe UI Variable Display")
+            .font_family(Theme::DISPLAY)
             .text_size(px(size))
             .line_height(relative(1.1))
             .font_weight(FontWeight::BOLD)

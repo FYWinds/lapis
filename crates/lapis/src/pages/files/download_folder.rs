@@ -76,10 +76,10 @@ pub fn go(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
 }
 
 fn switch(folder: PathBuf, files: Vec<DownloadId>, cx: &mut App) {
-    let engine = services(cx).engine.clone();
-    let chosen = (folder != engine.usual_download_folder()).then(|| folder.clone());
+    let usual = services(cx).engine.usual_download_folder();
+    let chosen = (folder != usual).then(|| folder.clone());
     settings::change(cx, |settings| settings.downloads.folder = chosen);
-    let mut watch = engine.downloads().watch();
+    let mut watch = services(cx).engine.downloads().watch();
     cx.spawn(async move |cx| {
         loop {
             let is_over = cx.update(|cx| {

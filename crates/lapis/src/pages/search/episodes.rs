@@ -57,12 +57,13 @@ impl Kind for Episodes {
         let id = episode.id;
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want([id], cx));
-        let day = Calendar::now().date(episode.published_at);
         let mut row = row
             .under(episodes::podcast_link(&episode).into_any_element())
             .cell(TrackColumn::Plays, count(episode.play_count))
-            .cell(TrackColumn::Published, day)
             .on_title(move |_, _, cx| navigator::go(Route::Episode(id), cx));
+        if let Some(day) = episodes::date(&episode, &Calendar::now()) {
+            row = row.cell(TrackColumn::Published, day);
+        }
         if let Some(mark) = listened.read(cx).mark(id, cx) {
             row = row.cell(TrackColumn::Heard, Cell::Any(mark.into_any_element()));
         }

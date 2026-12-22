@@ -49,11 +49,7 @@ impl History {
 
     pub fn add(&mut self, words: &str, cx: &mut Context<Self>) {
         let added = services(cx).engine.profile().add_search(words);
-        self.once(added, cx, |added, _| {
-            if let Err(error) = added {
-                log::warn!("a search was not remembered: {error}");
-            }
-        });
+        self.once(added, cx, |_, _| {});
     }
 
     /// What is read has to be from after the change.

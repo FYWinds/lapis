@@ -35,7 +35,7 @@ use crate::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::playback::Turned;
 use crate::services::services;
 use crate::song_actions::{Pick, next_words};
-use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, SongList, Start};
+use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, Moves, SongList, Start};
 use crate::things::{self, Thing};
 use crate::{artwork, words};
 
@@ -383,7 +383,7 @@ impl PodcastPage {
             .collect();
         match &self.songs {
             Some(songs) => {
-                songs.update(cx, |songs, cx| songs.renew(entries, false, cx));
+                songs.update(cx, |songs, cx| songs.renew(entries, Moves::Jump, cx));
             }
             None => {
                 let spec = self.spec(cx);

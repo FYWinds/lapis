@@ -25,7 +25,7 @@ use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::song_list::{Entry, SongList};
+use crate::song_list::{Entry, Moves, SongList};
 
 static META: ComponentMeta = component_meta!("LocalPartPage");
 
@@ -56,14 +56,14 @@ impl PartPage {
             shows_playing: false,
             scroll: PageScroll::new(),
         };
-        this.show(false, cx);
+        this.show(Moves::Jump, cx);
         this
     }
 
     fn renewed(&mut self, _: Entity<Shelf>, event: &Renewed, cx: &mut Context<Self>) {
-        if let Renewed::Songs(scanning) = event {
+        if let &Renewed::Songs(moves) = event {
             self.opened = opened(self.part, cx);
-            self.show(!scanning, cx);
+            self.show(moves, cx);
             cx.notify();
         }
     }
@@ -82,12 +82,12 @@ impl PartPage {
         Some(numbered.collect())
     }
 
-    fn show(&mut self, sliding: bool, cx: &mut Context<Self>) {
+    fn show(&mut self, moves: Moves, cx: &mut Context<Self>) {
         let Some(entries) = self.entries(cx) else {
             return;
         };
         if let Some(list) = &self.list {
-            return list.update(cx, |list, cx| list.renew(entries, sliding, cx));
+            return list.update(cx, |list, cx| list.renew(entries, moves, cx));
         }
         let mut spec = library(groups::part_source(self.part, &self.title()));
         if matches!(self.part, LocalPart::Album(_)) {
@@ -144,11 +144,8 @@ impl PartPage {
             LocalPart::Artist(_) => "歌手",
             LocalPart::Folder(_) => "文件夹",
         };
-        let header = PageHeader::new("header", &self.scroll, self.title()).small(
-            format!("本地音乐里的{kind}"),
-            |_, _, cx| back(cx),
-            cx,
-        );
+        let header = PageHeader::new("header", &self.scroll, self.title())
+            .small(format!("本地音乐里的{kind}"), |_, _, cx| back(cx));
         let Some(opened) = &self.opened else {
             return header.bare();
         };

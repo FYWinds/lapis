@@ -7,7 +7,7 @@ use lapis_model::{
 use serde::Deserialize;
 
 use super::{
-    json::{List, loose, number, optional_number, text},
+    json::{List, loose, moment, number, optional_number, text},
     pictures::picture,
     songs::SongRecord,
     users::UserRecord,
@@ -46,8 +46,8 @@ pub struct PodcastRecord {
     #[serde(default, deserialize_with = "loose")]
     pub sub_count: u64,
     /// When the latest episode came out.
-    #[serde(default, deserialize_with = "loose")]
-    pub last_program_create_time: i64,
+    #[serde(default, deserialize_with = "moment")]
+    pub last_program_create_time: Option<i64>,
     /// What categories have instead.
     #[serde(default, deserialize_with = "loose")]
     pub last_program: Option<LatestRecord>,
@@ -67,8 +67,8 @@ pub struct PodcastRecord {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LatestRecord {
-    #[serde(default, deserialize_with = "loose")]
-    pub create_time: i64,
+    #[serde(default, deserialize_with = "moment")]
+    pub create_time: Option<i64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -107,8 +107,8 @@ pub struct EpisodeRecord {
     /// Milliseconds.
     #[serde(default, deserialize_with = "loose")]
     pub duration: u64,
-    #[serde(default, deserialize_with = "loose")]
-    pub create_time: i64,
+    #[serde(default, deserialize_with = "moment")]
+    pub create_time: Option<i64>,
     /// The number of the episode at the endpoints that are about one podcast or
     /// about episodes asked for by number; elsewhere a time or noise.
     #[serde(default, deserialize_with = "loose")]
@@ -177,10 +177,7 @@ impl PodcastRecord {
     }
 
     pub fn into_summary(mut self) -> PodcastSummary {
-        let latest = self
-            .last_program
-            .as_ref()
-            .map_or(0, |last| last.create_time);
+        let latest = self.last_program.as_ref().and_then(|last| last.create_time);
         PodcastSummary {
             id: PodcastId(self.id),
             fee: self.fee(),
@@ -190,9 +187,7 @@ impl PodcastRecord {
             category: text(self.category),
             episode_count: self.program_count,
             subscriber_count: self.sub_count,
-            updated_at: [self.last_program_create_time, latest]
-                .into_iter()
-                .find(|&at| at > 0),
+            updated_at: self.last_program_create_time.or(latest),
         }
     }
 

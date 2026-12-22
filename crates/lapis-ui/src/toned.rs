@@ -1,6 +1,6 @@
 //! Other colours for a part of a window.
 
-use std::panic::Location;
+use std::{borrow::BorrowMut, panic::Location};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
@@ -8,6 +8,18 @@ use gpui::{
 };
 
 use crate::Theme;
+
+/// Has `work` find other colours than those of the application.
+pub fn with_theme<C: BorrowMut<App>, R>(
+    theme: &mut Theme,
+    cx: &mut C,
+    work: impl FnOnce(&mut C) -> R,
+) -> R {
+    std::mem::swap(cx.borrow_mut().global_mut::<Theme>(), theme);
+    let result = work(cx);
+    std::mem::swap(cx.borrow_mut().global_mut::<Theme>(), theme);
+    result
+}
 
 /// Has everything inside of it take its colours from another theme. Menus and
 /// tooltips that open from there keep those of the application.
@@ -26,10 +38,7 @@ impl Toned {
     }
 
     fn with<R>(&mut self, cx: &mut App, work: impl FnOnce(&mut AnyElement, &mut App) -> R) -> R {
-        std::mem::swap(cx.global_mut::<Theme>(), &mut self.theme);
-        let result = work(&mut self.child, cx);
-        std::mem::swap(cx.global_mut::<Theme>(), &mut self.theme);
-        result
+        with_theme(&mut self.theme, cx, |cx| work(&mut self.child, cx))
     }
 }
 

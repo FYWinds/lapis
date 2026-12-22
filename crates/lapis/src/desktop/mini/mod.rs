@@ -10,9 +10,9 @@ mod placement;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, Entity, FocusHandle, Global, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, SharedString, Subscription, Task, WeakEntity, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, prelude::*, px, size,
+    AnyWindowHandle, App, Context, Entity, FocusHandle, Global, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, SharedString, Subscription, Task, WeakEntity, Window, WindowOptions, prelude::*,
+    px, size,
 };
 use gpui_base::Root;
 use lapis_model::Track;
@@ -29,7 +29,8 @@ use self::{
 };
 use super::{
     Desktop,
-    window::{Edges, Handle, contains, cursor, later},
+    geometry::{Edges, contains},
+    window::{Handle, cursor, later, popup},
 };
 use crate::{
     controls::Controls,
@@ -114,20 +115,9 @@ pub fn open(view: MiniView, cx: &mut App) {
             });
         });
     }
-    let bounds = Bounds::new(Point::default(), size(px(ROOM.0), px(ROOM.1)));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: None,
         focus: !seams::is_in_background(),
-        // It has no place yet.
-        show: false,
-        kind: WindowKind::PopUp,
-        is_resizable: false,
-        is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
-        // It is looked at while something else is worked with.
-        inactive_frame_interval: None,
-        ..WindowOptions::default()
+        ..popup(size(px(ROOM.0), px(ROOM.1)))
     };
     let window = cx.open_window(options, move |window, cx| {
         lapis_ui::prepare_window(window, cx);

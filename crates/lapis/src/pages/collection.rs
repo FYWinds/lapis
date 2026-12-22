@@ -30,6 +30,7 @@ use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::sort_by_name;
+use crate::song_marks::names;
 use crate::things::{self, Thing};
 use crate::{account, cards, collection, episodes};
 
@@ -708,8 +709,7 @@ impl CollectionPage {
                 let count = albums.len();
                 let shelf = Shelf::new("releases", count, move |at, width, window, cx| {
                     let (artist, album) = &albums[at];
-                    let names: Vec<&str> = album.artists.iter().map(|it| &*it.name).collect();
-                    let mut details = names.join(" / ");
+                    let mut details = names(&album.artists).to_string();
                     if let Some(at) = album.released_at {
                         details = format!("{details} · {}", calendar.ago(at));
                     }
@@ -747,7 +747,7 @@ impl CollectionPage {
                 let rows: Vec<_> = (0..group.episodes.len())
                     .map(|at| {
                         let episode = &group.episodes[at];
-                        let ago = calendar.ago(episode.published_at);
+                        let ago = episode.published_at.map(|at| calendar.ago(at));
                         let line = episodes::podcast_link(episode);
                         let row = group.row(at, &calendar, window, cx).line(line);
                         let theme = cx.theme();
@@ -756,7 +756,7 @@ impl CollectionPage {
                                 .flex_none()
                                 .text_size(theme.text_small)
                                 .text_color(theme.text_tertiary)
-                                .child(ago),
+                                .children(ago),
                         )
                     })
                     .collect();

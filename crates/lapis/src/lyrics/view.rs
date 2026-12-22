@@ -12,17 +12,16 @@ use gpui::{
     HitboxBehavior, IntoElement, MouseMoveEvent, Pixels, Point, Render, ScrollDelta, ScrollEvent,
     Size, Subscription, Task, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use lapis_model::{LyricLine, LyricWord, Phase};
+use lapis_model::{LyricLine, Phase};
 use lapis_store::settings::{LyricAlignment, LyricFont, LyricSize};
 use lapis_ui::{
-    ActiveTheme, GlassButton, Icon, IconName, LyricFill, LyricPlace, LyricStyle, LyricText,
-    TimedWord, format,
+    ActiveTheme, GlassButton, Icon, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, format,
     motion::{self, mix, smoothstep},
 };
 
 use super::{
     CurrentLyrics, Gap, Moment, Sheet, Words, choices,
-    sheet::seconds,
+    sheet::{seconds, timed},
     spring::{Pull, Spring, approach},
     states,
 };
@@ -185,8 +184,9 @@ pub struct LyricsView {
     /// When this came to be on screen.
     arrived: Option<Instant>,
     layout: Option<Layout>,
-    /// Font size, left edge and width of the text.
+    /// Font size.
     em: f32,
+    /// From the left edge of the text to the right one.
     column: Range<f32>,
     items: Vec<Item>,
     moment: Option<Moment>,
@@ -226,22 +226,6 @@ fn share_of(share: f32) -> gpui::Div {
     let mut room = div().flex_basis(px(0.));
     room.style().flex_grow = Some(share);
     room
-}
-
-fn timed(words: &[LyricWord]) -> Vec<TimedWord> {
-    let mut at = 0;
-    words
-        .iter()
-        .map(|word| {
-            let text = at..at + word.text.len();
-            at = text.end;
-            TimedWord {
-                text,
-                start: seconds(word.start),
-                end: seconds(word.end),
-            }
-        })
-        .collect()
 }
 
 impl LyricsView {
@@ -485,10 +469,7 @@ impl LyricsView {
 
     /// How long the song is, in seconds, or zero.
     fn length(&self, cx: &App) -> f32 {
-        let playback = self.playback.read(cx);
-        let length = playback.position(cx).length;
-        let length = length.or_else(|| playback.song().map(|song| song.duration));
-        length.map_or(0., seconds)
+        self.playback.read(cx).length(cx).map_or(0., seconds)
     }
 
     /// Where text begins from the left of the view, and how long a row of it
@@ -703,13 +684,16 @@ impl LyricsView {
             SINGING
         };
         // How many visible items away from the focus each one is.
-        let active: Vec<bool> = self.items.iter().map(|item| self.is_active(item)).collect();
-        let place = |at: usize| active[..at].iter().filter(|active| **active).count();
-        let focus_place = self.focus.map(place);
+        let is_active = |item: &&Item| self.is_active(item);
+        let before = |focus: usize| self.items[..focus].iter().filter(is_active).count();
+        let focus_place = self.focus.map(before);
+        let mut place = 0_usize;
         for at in 0..self.items.len() {
+            let is_active = self.is_active(&self.items[at]);
             let distance = focus_place
-                .filter(|_| active[at])
-                .map(|focus| place(at).abs_diff(focus));
+                .filter(|_| is_active)
+                .map(|focus| place.abs_diff(focus));
+            place += usize::from(is_active);
             let look = self.look(at, distance);
             let sung = f32::from(self.focus == Some(at) && self.moment != Some(Moment::Before));
             let elapsed = self.elapsed;
@@ -1099,9 +1083,15 @@ impl LyricsView {
     fn way_back(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
         let wanted = is_timed && self.scrolled.is_some() && !self.items.is_empty();
-        let ease = |on: bool| if on { 1. } else { 0. };
-        let shown = gpui_base::transition("way-back", ease(wanted), motion::fade(), window, cx);
-        let risen = gpui_base::transition("way-back-up", ease(wanted), motion::enter(), window, cx);
+        let shown =
+            gpui_base::transition("way-back", f32::from(wanted), motion::fade(), window, cx);
+        let risen = gpui_base::transition(
+            "way-back-up",
+            f32::from(wanted),
+            motion::enter(),
+            window,
+            cx,
+        );
         if shown <= 0. {
             return None;
         }

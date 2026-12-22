@@ -5,10 +5,11 @@ use std::{ops::Range, sync::Arc, time::Duration};
 use bytes::Bytes;
 use lapis_model::{
     Access, AlbumRef, Answer, Artwork, CloudFile, CloudFiles, CloudSpace, Container, Cursor,
-    Download, EpisodeLabel, ErrorKind, FileTags, Label, Lyrics, Media, Page, Quality, Song, SongId,
+    Download, EpisodeLabel, ErrorKind, FileTags, Label, Lyrics, Media, Quality, Song, SongId,
     Track, Upload,
 };
 
+use super::albums;
 use super::backend::after;
 use super::catalogue::{self, mix};
 use super::verses::Verses;
@@ -201,7 +202,7 @@ fn file(number: u64, now: i64) -> CloudFile {
         matched,
         name: name.into(),
         bitrate,
-        added_at: now - number as i64 * 9 * 3_600_000,
+        added_at: Some(now - number as i64 * 9 * 3_600_000),
     }
 }
 
@@ -259,17 +260,9 @@ impl Drive {
 
     pub fn list(&mut self, traffic: Traffic, from: Option<&Cursor>, now: i64) -> CloudFiles {
         self.fill(traffic, now);
-        let from = from
-            .and_then(|from| from.as_str().parse().ok())
-            .unwrap_or(0);
-        let items: Vec<_> = self.files.iter().skip(from).take(PAGE).cloned().collect();
-        let next = from + items.len();
+        let files = self.files.clone();
         CloudFiles {
-            page: Page {
-                items,
-                total: Some(self.files.len() as u32),
-                next: (next < self.files.len()).then(|| Cursor::new(next.to_string())),
-            },
+            page: albums::paged(files, from, PAGE),
             space: CloudSpace {
                 used: self.used(),
                 capacity: CAPACITY,
@@ -320,7 +313,7 @@ impl Drive {
             name: name.into(),
             size,
             bitrate: upload.bitrate,
-            added_at: now,
+            added_at: Some(now),
         };
         self.files.retain(|other| other.song.id != file.song.id);
         self.files.insert(0, file.clone());

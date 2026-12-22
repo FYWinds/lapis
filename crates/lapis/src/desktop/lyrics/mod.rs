@@ -6,6 +6,7 @@
 mod hover;
 pub mod ink;
 mod lines;
+pub mod names;
 mod place;
 #[cfg(feature = "devtools")]
 mod report;
@@ -22,8 +23,7 @@ use std::{
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Pixels,
-    Point, Size, Task, WeakEntity, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, point, px, size,
+    Point, Size, Task, WeakEntity, px, size,
 };
 use lapis_model::{Phase, PlayState};
 use lapis_store::settings::{self, LyricsPlace, SecondLine};
@@ -36,7 +36,8 @@ use self::{
     place::Tools,
     tools::{Key, Panel, Strip, ToolsView},
 };
-use super::window::{Drag, Edges, Guide, Handle, contains, cursor, later, size_of_rect, work_area};
+use super::geometry::{Edges, contains, size_of_rect, union};
+use super::window::{Drag, Guide, Handle, cursor, later, popup, work_area};
 use crate::{seams, services::services};
 
 /// How often it is looked where the pointer is, while that matters.
@@ -484,12 +485,7 @@ impl DesktopLyrics {
     fn trim(&mut self, cx: &mut Context<Self>) {
         let used = self.used(cx);
         let now = match (self.part, used) {
-            (Some(before), Some(used)) => Some(RECT {
-                left: before.left.min(used.left),
-                top: before.top.min(used.top),
-                right: before.right.max(used.right),
-                bottom: before.bottom.max(used.bottom),
-            }),
+            (Some(before), Some(used)) => Some(union(before, used)),
             (before, used) => before.or(used),
         };
         self.cut(now, cx);
@@ -730,23 +726,7 @@ async fn open_windows(
     desk: &WeakEntity<DesktopLyrics>,
     cx: &mut AsyncApp,
 ) -> Result<(Windows, f32), Box<dyn std::error::Error>> {
-    let options = || WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-            point(px(0.), px(0.)),
-            size(px(780.), px(109.)),
-        ))),
-        titlebar: None,
-        focus: false,
-        // Not before all of it is cut away.
-        show: false,
-        kind: WindowKind::PopUp,
-        is_resizable: false,
-        is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Transparent,
-        // They are never active; the default would slow them down for that.
-        inactive_frame_interval: None,
-        ..WindowOptions::default()
-    };
+    let options = || popup(size(px(780.), px(109.)));
     let desk = desk.upgrade().ok_or("nobody wants them any more")?;
     let for_text = desk.clone();
     let text = cx.update(|cx| {

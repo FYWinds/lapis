@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, Context, Effect, ElementId, FontWeight, Pixels, SharedString, Subscription,
     Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
 };
-use jiff::Timestamp;
 use lapis_model::{
     Account, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Load, Membership, UserId,
 };
@@ -25,7 +24,7 @@ use crate::account::{avatar, membership};
 use crate::dialogs::{Question, ask};
 use crate::route::Route;
 use crate::services::{refresh_account, services};
-use crate::{login, navigator, words};
+use crate::{days, login, navigator, words};
 
 /// How long a device takes to go.
 const GOES: Duration = Duration::from_millis(300);
@@ -115,7 +114,7 @@ impl Content {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 match &answer {
-                    Ok(_) => this.known_at = Timestamp::now().as_millisecond(),
+                    Ok(_) => this.known_at = days::stamp(),
                     Err(error) => log::warn!("the devices of the account cannot be had: {error}"),
                 }
                 this.devices.finish(answer);
@@ -160,7 +159,7 @@ impl Content {
                 this.going = None;
                 if let Some(devices) = this.devices.value_mut() {
                     devices.list.retain(|it| it.key != device.key);
-                    this.known_at = Timestamp::now().as_millisecond();
+                    this.known_at = days::stamp();
                 }
                 let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
                 toast(cx, gone);
@@ -463,7 +462,7 @@ impl Row {
         let when = if device.current {
             Some("正在使用".to_owned())
         } else {
-            (device.last_active > 0).then(|| Calendar::now().ago(device.last_active))
+            device.last_active.map(|at| Calendar::now().ago(at))
         };
         let known = |text: &Option<std::sync::Arc<str>>| {
             let text = text.as_deref().map(str::trim);

@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
-use jiff::Timestamp;
 use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
 use lapis_model::{Block, ErrorKind, FileId, FolderId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
@@ -16,8 +15,8 @@ use lapis_ui::{IconName, Toast, toast};
 
 use crate::now::quality_name;
 use crate::services::services;
-use crate::song_list::{Entry, File};
-use crate::words;
+use crate::song_list::{Entry, File, Moves};
+use crate::{days, words};
 
 /// A song that is still the same need not be made again.
 type Made = HashMap<FileId, (Arc<LocalSong>, Arc<Song>)>;
@@ -60,8 +59,8 @@ pub struct Shelf {
 
 /// Which of the lists is another one now.
 pub enum Renewed {
-    /// `true` while a scan adds to it.
-    Songs(bool),
+    /// They jump to their places while a scan adds to them.
+    Songs(Moves),
     Downloads,
 }
 
@@ -189,7 +188,7 @@ fn downloaded_entry(file: &Downloaded) -> Entry {
 
 impl Shelf {
     fn new(cx: &mut Context<Self>) -> Self {
-        let engine = services(cx).engine.clone();
+        let engine = &services(cx).engine;
         let (mut local, mut downloads) = (engine.local().watch(), engine.downloads().watch());
         let mut this = Self {
             local: engine.local().state(),
@@ -255,7 +254,11 @@ impl Shelf {
                 }
                 this.is_ready = is_loaded;
                 this.tell_player(cx);
-                cx.emit(Renewed::Songs(this.local.scan.is_some()));
+                let moves = match this.local.scan {
+                    Some(_) => Moves::Jump,
+                    None => Moves::Slide,
+                };
+                cx.emit(Renewed::Songs(moves));
                 cx.notify();
                 if this.is_stale {
                     this.make(cx);
@@ -313,7 +316,7 @@ impl Shelf {
             last: last(songs.all()).max(last(songs.away())),
             count: songs.all().len(),
             first,
-            since: Timestamp::now().as_millisecond(),
+            since: days::stamp(),
             began: false,
         });
     }

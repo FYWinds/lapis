@@ -5,7 +5,8 @@
 //! already through the entities. The entities notify; the engine only tells
 //! that something has changed, and is followed here.
 
-use std::sync::Arc;
+use std::ops::Deref;
+use std::sync::{Arc, Weak};
 
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt as _;
@@ -23,7 +24,7 @@ use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
     collection::{self, Collection},
-    desktop,
+    days, desktop,
     engine::{Change, Changed, Engine, Notice},
     episodes::Episodes,
     keys,
@@ -45,10 +46,27 @@ use crate::{
     updates,
 };
 
+/// The engine, to be used at once. Whoever held on to it when the program ends
+/// would keep it from ending in order.
+pub struct Running(Arc<Engine>);
+
+impl Running {
+    /// For what goes on in the background.
+    pub fn weak(&self) -> Weak<Engine> {
+        Arc::downgrade(&self.0)
+    }
+}
+
+impl Deref for Running {
+    type Target = Engine;
+
+    fn deref(&self) -> &Engine {
+        &self.0
+    }
+}
+
 pub struct Services {
-    /// Not to be kept: whoever has it when the program ends keeps the engine
-    /// from ending in order.
-    pub engine: Arc<Engine>,
+    pub engine: Running,
     /// Change them with [`Engine::preferences`]; whoever goes by them is told.
     pub settings: Entity<Arc<Settings>>,
     /// The account, its playlists, what it likes.
@@ -101,17 +119,22 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let engine = Arc::new(engine);
     let (changes, happened) = async_channel::unbounded();
     let settings = cx.new(|_| engine.preferences().get());
-    follow(&settings, engine.watch_settings(), cx, |settings, cx| {
-        let now = services(cx).engine.preferences().get();
-        if now != *settings {
-            *settings = now;
-            cx.notify();
-        }
-    });
+    follow(
+        &settings,
+        engine.preferences().watch(),
+        cx,
+        |settings, cx| {
+            let now = services(cx).engine.preferences().get();
+            if now != *settings {
+                *settings = now;
+                cx.notify();
+            }
+        },
+    );
     let playback = cx.new(|_| Playback::new(&engine));
     follow(&playback, engine.player().watch(), cx, Playback::follow);
     // What a file on this machine is called comes with the library.
-    follow(&playback, engine.watch_local(), cx, |playback, cx| {
+    follow(&playback, engine.local().watch(), cx, |playback, cx| {
         if matches!(playback.track(), Some(Track::File(_))) {
             playback.look_up(cx);
             cx.notify();
@@ -137,9 +160,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         arrangement: arrangement.clone(),
         changes,
         era: 0,
-        engine,
+        engine: Running(engine.clone()),
     };
-    let engine = services.engine.clone();
     let library = services.library.clone();
     let searches = services.searches.clone();
     let collection = services.collection.clone();
@@ -188,7 +210,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
 /// For closing it once the interface is gone. `None` if it never came to run.
 pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     let services = cx.try_global::<Services>()?;
-    Some(services.engine.clone())
+    Some(services.engine.0.clone())
 }
 
 /// Has the account signed in, or out. It is done in the background, and
@@ -238,7 +260,7 @@ fn note_seen(cx: &mut App) {
             .profile()
             .cache(CacheKey::account_seen(), ()),
     );
-    let now = jiff::Timestamp::now().as_millisecond();
+    let now = days::stamp();
     library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
 }
 
@@ -368,28 +390,24 @@ fn follow<T: 'static>(
 
 /// Has the queue written down and the settings obeyed, away from the interface.
 fn keep_records(engine: &Arc<Engine>, cx: &App) {
-    let (mut player, mut settings) = (engine.player().watch(), engine.watch_settings());
-    let (for_queue, for_settings) = (Arc::downgrade(engine), Arc::downgrade(engine));
-    cx.background_spawn(async move {
-        while player.changed().await {
-            let Some(engine) = for_queue.upgrade() else {
-                return;
-            };
-            engine.keep_queue();
-        }
-    })
-    .detach();
-    let mut downloads = engine.downloads().watch();
-    let for_downloads = Arc::downgrade(engine);
-    cx.background_spawn(async move {
-        while downloads.changed().await {
-            let Some(engine) = for_downloads.upgrade() else {
-                return;
-            };
-            engine.follow_downloads();
-        }
-    })
-    .detach();
+    let ways = [
+        (engine.player().watch(), Engine::keep_queue as fn(&Engine)),
+        (engine.downloads().watch(), Engine::follow_downloads),
+    ];
+    for (mut watch, follow) in ways {
+        let engine = Arc::downgrade(engine);
+        cx.background_spawn(async move {
+            while watch.changed().await {
+                let Some(engine) = engine.upgrade() else {
+                    return;
+                };
+                follow(&engine);
+            }
+        })
+        .detach();
+    }
+    let mut settings = engine.preferences().watch();
+    let for_settings = Arc::downgrade(engine);
     let executor = cx.background_executor().clone();
     cx.background_spawn(async move {
         // The first time for what has changed since the engine was opened.

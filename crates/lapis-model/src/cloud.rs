@@ -51,7 +51,7 @@ pub struct CloudFile {
     pub size: u64,
     /// Bits per second.
     pub bitrate: u32,
-    pub added_at: i64,
+    pub added_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

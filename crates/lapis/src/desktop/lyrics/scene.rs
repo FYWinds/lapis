@@ -3,12 +3,12 @@
 use std::sync::Arc;
 
 use gpui::{App, SharedString};
-use lapis_model::{ErrorKind, LyricLine, Phase, PlayState, Track};
+use lapis_model::{ErrorKind, Phase, PlayState, Track};
 use lapis_store::settings::SecondLine;
 use lapis_ui::TimedWord;
 
 use crate::{
-    lyrics::{GapKind, Lack, Moment, Sheet},
+    lyrics::{GapKind, Lack, Moment, Sheet, timed},
     now::{self, Now},
     services::services,
 };
@@ -199,7 +199,7 @@ fn sung(sheet: &Sheet, number: usize, has_begun: bool, wanted: SecondLine) -> Sc
     let after = sheet.lines.get(number + 1);
     let end = (line.end.or(after.map(|next| next.start))).unwrap_or(line.start);
     let span = Some((line.start.as_secs_f32(), end.as_secs_f32()));
-    let words = timed(line);
+    let words: Arc<[TimedWord]> = timed(&line.words).into();
     let light = if !has_begun {
         Light::Plain
     } else if words.is_empty() {
@@ -230,24 +230,11 @@ fn sung(sheet: &Sheet, number: usize, has_begun: bool, wanted: SecondLine) -> Sc
     }
 }
 
-fn timed(line: &LyricLine) -> Arc<[TimedWord]> {
-    let mut at = 0;
-    (line.words.iter())
-        .map(|word| {
-            let text = at..at + word.text.len();
-            at = text.end;
-            TimedWord {
-                text,
-                start: word.start.as_secs_f32(),
-                end: word.end.as_secs_f32(),
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use lapis_model::LyricLine;
 
     use super::*;
 

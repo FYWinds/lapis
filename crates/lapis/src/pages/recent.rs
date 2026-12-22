@@ -31,7 +31,7 @@ use crate::services::services;
 use crate::settings;
 use crate::song_list::{Entry, Group, Headed, ListSpec};
 use crate::things::Thing;
-use crate::{account, cards, episodes};
+use crate::{account, cards, episodes, song_marks};
 
 static META: ComponentMeta = component_meta!("RecentPage");
 
@@ -473,9 +473,11 @@ impl RecentPage {
                     all.len(),
                     move |at, width, window, cx| {
                         let Played { item, at, .. } = &all[at];
-                        let artists: Vec<&str> =
-                            item.artists.iter().map(|artist| &*artist.name).collect();
-                        let line = format!("{} · {}", calendar.ago(*at), artists.join(" / "));
+                        let line = format!(
+                            "{} · {}",
+                            calendar.ago(*at),
+                            song_marks::names(&item.artists)
+                        );
                         cards::album(item, CardShape::Square, width, window, cx)
                             .details(line)
                             .into_any_element()

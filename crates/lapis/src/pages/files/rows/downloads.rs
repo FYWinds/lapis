@@ -169,10 +169,10 @@ impl Kind for DownloadKind {
             return row;
         };
         let mut row = match &*file.item {
-            Item::Episode(episode) if episode.published_at > 0 => {
-                row.note(day(episode.published_at))
-            }
-            Item::Episode(_) => row,
+            Item::Episode(episode) => match episode.published_at {
+                Some(at) => row.note(day(at)),
+                None => row,
+            },
             _ if drawn.song.artists.is_empty() => row.note("没有歌手信息"),
             _ => drawn.artists(row),
         };

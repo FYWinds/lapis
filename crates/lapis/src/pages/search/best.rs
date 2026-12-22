@@ -14,6 +14,7 @@ use lapis_ui::{
 use crate::account::{self, Act};
 use crate::pages::album;
 use crate::services::services;
+use crate::song_marks::names;
 use crate::things::{self, Thing};
 use crate::{cards, collection, dialogs, navigator};
 
@@ -44,9 +45,11 @@ fn describe(best: &BestMatch) -> (SharedString, String) {
             ("歌手".into(), details)
         }
         BestMatch::Album(album) => {
-            let names: Vec<&str> = album.artists.iter().map(|it| &*it.name).collect();
             let year = album.released_at.map(|at| Calendar::now().day(at).year());
-            let parts = [Some(names.join(" / ")), year.map(|year| year.to_string())];
+            let parts = [
+                Some(names(&album.artists).to_string()),
+                year.map(|year| year.to_string()),
+            ];
             (album::kind(album.kind.as_ref()), join(parts))
         }
         BestMatch::Playlist(playlist) => {

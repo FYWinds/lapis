@@ -48,18 +48,24 @@ impl Pick {
     }
 }
 
+pub fn liked_words(liked: bool) -> &'static str {
+    if liked {
+        "已添加到我喜欢的音乐"
+    } else {
+        "已取消喜欢"
+    }
+}
+
 /// Likes a song or takes it back, and says so.
 pub fn like(song: SongId, liked: bool, cx: &mut App) {
     let library = services(cx).library.clone();
     library.update(cx, |library, cx| library.set_liked(song, liked, cx));
-    toast(
-        cx,
-        if liked {
-            Toast::new("已添加到我喜欢的音乐").icon(IconName::HeartFilled)
-        } else {
-            Toast::new("已取消喜欢").icon(IconName::Heart)
-        },
-    );
+    let icon = if liked {
+        IconName::HeartFilled
+    } else {
+        IconName::Heart
+    };
+    toast(cx, Toast::new(liked_words(liked)).icon(icon));
 }
 
 fn waits_in_line(cx: &App) -> bool {

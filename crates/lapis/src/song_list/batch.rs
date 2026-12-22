@@ -39,9 +39,11 @@ pub(super) fn bar(
     }
     let this = list.read(cx);
     let count = this.batched;
-    let picks = this.picks(cx);
+    // One can be all it takes, of thousands.
+    let has = |fits: fn(&Pick) -> bool| this.picks_of(&this.picked, cx).any(|pick| fits(&pick));
     let is_idle = count == 0;
-    let is_blocked = !(picks.iter()).any(|pick| pick.song.access.play == Playability::Playable);
+    let is_blocked = !has(Pick::is_playable);
+    let is_kept = has(|pick| pick.id().is_some());
     let taking_out = this.spec.taking_out.clone();
     let (acts, noun) = (this.spec.batch.clone(), this.spec.noun);
     let room = PageRoom::get(cx);
@@ -72,7 +74,7 @@ pub(super) fn bar(
                     song_actions::play_next(&picks, source, cx);
                 })),
             BatchAct::Keep => {
-                let is_idle = is_idle || !picks.iter().any(|pick| pick.id().is_some());
+                let is_idle = is_idle || !is_kept;
                 button("batch-keep", IconName::ListPlus, "收藏到歌单")
                     .disabled(is_idle)
                     .locked(account::locked(Act::Keep, cx).filter(|_| !is_idle))

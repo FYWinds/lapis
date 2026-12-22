@@ -1,7 +1,7 @@
 //! What there is around the made-up service: the way to it, and who signs.
 
 use std::{
-    future,
+    future, io,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::{Duration, SystemTime},
@@ -117,6 +117,10 @@ impl Signing {
 }
 
 impl Connection for FakeBackend {
+    fn set_proxy(&self, _: Proxy) -> io::Result<()> {
+        Ok(())
+    }
+
     fn try_proxy(&self, _: Proxy) -> Answer<()> {
         self.trials().try_proxy()
     }

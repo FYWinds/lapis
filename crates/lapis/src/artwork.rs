@@ -8,13 +8,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use gpui::{
-    App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Task, Window,
-};
+use gpui::{App, AppContext as _, Context, EntityId, Pixels, RenderImage, Task, Window};
 use image::imageops::FilterType;
 use lapis_model::{AlbumRef, Answer, Artwork, Error, ErrorKind, FileId};
 use lapis_ui::{CoverArt, IconName, Palette, Rgb};
 
+use crate::baking::{bgra, finished};
 use crate::services::services;
 
 /// Files that come over the network at the same time.
@@ -122,19 +121,13 @@ fn decode(file: &[u8], pixels: u32) -> Option<Decoded> {
     let side = picture.width().min(picture.height());
     let (x, y) = ((picture.width() - side) / 2, (picture.height() - side) / 2);
     let middle = image::imageops::crop_imm(&picture, x, y, side, side);
-    let to_bgra = |mut pixels: Vec<u8>| {
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-        }
-        pixels
-    };
     let sample = image::imageops::thumbnail(&*middle, SAMPLE, SAMPLE);
-    let palette = Palette::from_bgra(&to_bgra(sample.into_raw()));
+    let palette = Palette::from_bgra(&bgra(sample));
     let exact = image::imageops::resize(&*middle, pixels, pixels, FilterType::CatmullRom);
-    let frame =
-        ImageFrame::from_bgra(pixels, pixels, to_bgra(exact.into_raw()), Duration::ZERO).ok()?;
-    let picture = Arc::new(RenderImage::from_frames([frame]));
-    Some(Decoded { picture, palette })
+    Some(Decoded {
+        picture: finished(exact)?,
+        palette,
+    })
 }
 
 fn decoded(file: &[u8], pixels: u32) -> Result<Decoded, Error> {
@@ -171,7 +164,7 @@ pub fn file(artwork: &Artwork, pixels: u32, cx: &App) -> Answer<Bytes> {
     match artwork {
         Artwork::Remote(address) => engine.pictures().get(address, pixels),
         Artwork::File(id) => {
-            let cover = engine.local_cover(*id);
+            let cover = engine.local().cover(*id);
             Box::pin(async move {
                 let cover = cover.await?;
                 cover
