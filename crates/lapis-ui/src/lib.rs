@@ -184,6 +184,7 @@ pub fn init(cx: &mut gpui::App, looks: Looks) {
     gpui_base::init(cx);
     theme::install(cx, looks);
     focus::init(cx);
+    floating::init(cx);
 }
 
 /// Call while building a window that shows the shell: compiles its shaders in

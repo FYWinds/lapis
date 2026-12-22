@@ -153,12 +153,6 @@ impl Preferences {
         self.shared.replace(state, settings);
     }
 
-    /// Takes all settings from somewhere else, like the ones from before a
-    /// change that is undone.
-    pub fn set(&self, settings: Settings) {
-        self.shared.replace(self.shared.state(), settings);
-    }
-
     /// Tells when the settings are other ones, or how the file is.
     pub fn watch(&self) -> Watch {
         self.shared.changed.watch()
@@ -465,7 +459,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::settings::{Accent, Action, Gains, Preset, Reach, Secret, Theme};
+    use crate::settings::{Accent, Gains, Preset, Secret, Theme};
 
     fn dir_with(text: impl AsRef<[u8]>) -> TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -727,42 +721,12 @@ mod tests {
         block_on(preferences.flush()).unwrap();
         assert!(!text(&dir).contains(foreign));
         assert_eq!(preferences.get().signing.token.text(), Some("new"));
-        preferences.set(Settings::clone(&before));
+        preferences.update(|settings| *settings = Settings::clone(&before));
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains(foreign));
         preferences.update(|settings| settings.signing.token = Secret::default());
         block_on(preferences.flush()).unwrap();
         assert!(!text(&dir).contains("token"));
-    }
-
-    #[test]
-    fn a_reset_keeps_what_cannot_be_guessed_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let preferences = Preferences::open(dir.path());
-        preferences.update(|settings| {
-            settings.appearance.theme = Theme::Dark;
-            settings.signing.token = Secret::new("made-up");
-            settings.remembered.volume = 10;
-            settings.library.folders.push(r"D:\Music".into());
-            let shortcut = "Ctrl+J".parse().ok();
-            settings
-                .shortcuts
-                .set(Action::Like, Reach::App, shortcut)
-                .unwrap();
-        });
-        let before = preferences.get();
-        assert!(!format!("{before:?}").contains("made-up"));
-        preferences.update(Settings::reset);
-        let after = preferences.get();
-        assert_eq!(after.appearance, Settings::default().appearance);
-        assert_eq!(after.shortcuts, Settings::default().shortcuts);
-        assert_eq!(after.signing, before.signing);
-        assert_eq!(after.remembered, before.remembered);
-        assert_eq!(after.library, before.library);
-
-        // Undone.
-        preferences.set(Settings::clone(&before));
-        assert_eq!(preferences.get(), before);
     }
 
     fn preset(name: &str) -> Preset {

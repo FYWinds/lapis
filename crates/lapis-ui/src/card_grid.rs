@@ -101,11 +101,14 @@ impl RenderOnce for CardGrid {
         let grid = div().w_full().px(px(metrics::GUTTER));
         let grid = if let Some(titles) = self.titles {
             let ends = window.use_keyed_state("card-rows", cx, |_, _| RowEnds::default());
-            let ends = ends.update(cx, |ends, cx| {
-                ends.of(
-                    self.shape, columns, count, gap, self.row, &titles, window, cx,
-                )
-            });
+            let rows = Rows {
+                shape: self.shape,
+                columns,
+                gap,
+                height: self.row.map(|(height, _)| height),
+                text: cx.theme().text_body,
+            };
+            let ends = ends.update(cx, |ends, cx| ends.of(rows, count, &titles, window, cx));
             grid.child(TallGrid {
                 columns,
                 count,
@@ -131,28 +134,36 @@ impl RenderOnce for CardGrid {
     }
 }
 
-/// Where each row of a grid ends, kept until there are other cards or columns.
+/// What the heights of the rows depend on, next to the names in them.
+#[derive(Clone, Copy, PartialEq)]
+struct Rows {
+    shape: CardShape,
+    columns: Columns,
+    gap: Pixels,
+    /// Of each, where it is known already.
+    height: Option<f32>,
+    /// The size of the names.
+    text: Pixels,
+}
+
+/// Where each row of a grid ends, kept until something else decides that.
 #[derive(Default)]
 struct RowEnds {
-    of: Option<(Columns, Vec<SharedString>)>,
+    of: Option<(Rows, Vec<SharedString>)>,
     ends: Rc<Vec<f32>>,
 }
 
 impl RowEnds {
-    #[allow(clippy::too_many_arguments, reason = "all of it decides the heights")]
     fn of(
         &mut self,
-        shape: CardShape,
-        columns: Columns,
+        rows: Rows,
         count: usize,
-        gap: Pixels,
-        height: Option<(f32, f32)>,
         titles: &Titles,
         window: &Window,
         cx: &App,
     ) -> Rc<Vec<f32>> {
         let same = self.of.as_ref().is_some_and(|(before, names)| {
-            *before == columns
+            *before == rows
                 && names.len() == count
                 && names
                     .iter()
@@ -163,12 +174,18 @@ impl RowEnds {
             return self.ends.clone();
         }
         let names: Vec<_> = (0..count).map(|index| titles(index)).collect();
-        let size = cx.theme().text_body;
+        let Rows {
+            shape,
+            columns,
+            gap,
+            height,
+            text,
+        } = rows;
         let mut end = 0.;
         let ends = names.chunks(columns.count).map(|row| {
             let lines = if shape == CardShape::Row
                 || row.iter().all(|name| {
-                    text_width(name.clone(), size, FontWeight::MEDIUM, window, cx) <= columns.each
+                    text_width(name.clone(), text, FontWeight::MEDIUM, window, cx) <= columns.each
                 }) {
                 1.
             } else {
@@ -176,7 +193,7 @@ impl RowEnds {
             };
             let words = TITLE_LINE * lines + 2. + DETAILS_LINE;
             end += match (shape, height) {
-                (_, Some((height, _))) => height,
+                (_, Some(height)) => height,
                 (CardShape::Row, None) => 72.,
                 _ => columns.each.as_f32() + 9. + words,
             };
@@ -185,7 +202,7 @@ impl RowEnds {
             row
         });
         self.ends = Rc::new(ends.collect());
-        self.of = Some((columns, names));
+        self.of = Some((rows, names));
         self.ends.clone()
     }
 }
@@ -310,5 +327,55 @@ impl Element for TallGrid {
         for card in cards {
             card.paint(window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use gpui::{Context, Render, TestAppContext, canvas};
+
+    use super::*;
+    use crate::{Card, Looks, set_looks};
+
+    const NAME: &str = "A name so long";
+
+    struct Page(Rc<Cell<Pixels>>);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let height = self.0.clone();
+            let grid = CardGrid::new(CardShape::Square, 6, |at, width, _, _| {
+                Card::new(("card", at), CardShape::Square, width, NAME).into_any_element()
+            })
+            .titles(|_| NAME.into());
+            let measure = canvas(
+                move |bounds, _, _| height.set(bounds.size.height),
+                |_, (), _, _| {},
+            );
+            div().size_full().child(
+                div()
+                    .relative()
+                    .child(grid)
+                    .child(measure.absolute().inset_0()),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn rows_grow_when_the_names_take_more_lines_in_larger_type(cx: &mut TestAppContext) {
+        let looks = |text_scale| Looks {
+            text_scale,
+            ..Looks::default()
+        };
+        cx.update(|cx| crate::init(cx, looks(1.)));
+        let height = Rc::new(Cell::new(px(0.)));
+        let (_, cx) = cx.add_window_view(|_, _| Page(height.clone()));
+        cx.run_until_parked();
+        let before = height.get();
+        cx.update(|_, cx| set_looks(cx, looks(4.)));
+        cx.run_until_parked();
+        assert_eq!(height.get(), before + px(TITLE_LINE));
     }
 }

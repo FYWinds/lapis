@@ -46,18 +46,6 @@ const CACHE: Schema = Schema {
     ],
 };
 
-/// All other tables that have an owner.
-const OWNED: [&str; 8] = [
-    "searches",
-    "episodes",
-    "lists",
-    "plays",
-    "queues",
-    "queue_positions",
-    "seen",
-    "layouts",
-];
-
 /// Milliseconds since the epoch.
 type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
@@ -72,12 +60,6 @@ pub struct Store {
 }
 
 impl Store {
-    /// Uses `lapis.db` and `cache.db` in `dir`.
-    pub fn open(dir: impl AsRef<Path>) -> Self {
-        let dir = dir.as_ref();
-        Self::new(Database::open(dir.join("lapis.db"), [SCHEMA]), dir)
-    }
-
     /// Uses a file that others use, too. It has to be opened with [`SCHEMA`].
     /// The cache is still `cache.db` in `dir`.
     pub fn new(database: Database, dir: impl AsRef<Path>) -> Self {
@@ -86,15 +68,6 @@ impl Store {
             cache: Database::open_cache(dir.as_ref().join("cache.db"), CACHE),
             clock: Arc::new(now),
             cache_limit: 64 << 20,
-        }
-    }
-
-    /// The most the cache may take, in bytes and for all accounts together. It
-    /// is 64 MiB otherwise.
-    pub fn with_cache_limit(self, limit: u64) -> Self {
-        Self {
-            cache_limit: limit,
-            ..self
         }
     }
 
@@ -145,24 +118,6 @@ impl Profile {
     /// Whose it is, unless nobody is signed in.
     pub fn user(&self) -> Option<UserId> {
         (self.owner != 0).then_some(UserId(self.owner as u64))
-    }
-
-    /// Forgets everything about this account. The settings are not part of it.
-    pub fn erase(&self) -> Reply<()> {
-        let owner = self.owner;
-        let records = self.store.database.run(move |file| {
-            let change = file.transaction()?;
-            for table in OWNED {
-                change.execute(&format!("DELETE FROM {table} WHERE owner = ?"), [owner])?;
-            }
-            change.commit()?;
-            shrink(file)
-        });
-        let cache = self.store.cache.run(move |file| {
-            file.execute("DELETE FROM cache WHERE owner = ?", [owner])?;
-            shrink(file)
-        });
-        Reply::several(async move { records.await.and(cache.await) })
     }
 
     fn run<T: Send + 'static>(

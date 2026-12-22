@@ -19,14 +19,18 @@ struct Setup {
     dir: TempDir,
 }
 
+fn open(dir: &TempDir) -> Store {
+    let database = Database::open(dir.path().join("lapis.db"), [SCHEMA]);
+    Store::new(database, dir)
+}
+
 /// Every look at the clock takes a millisecond.
 fn setup() -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let time = Arc::new(AtomicI64::new(1_700_000_000_000));
     let clock = time.clone();
     Setup {
-        store: Store::open(dir.path())
-            .with_clock(Arc::new(move || clock.fetch_add(1, Ordering::Relaxed))),
+        store: open(&dir).with_clock(Arc::new(move || clock.fetch_add(1, Ordering::Relaxed))),
         time,
         dir,
     }
@@ -119,35 +123,8 @@ fn fill(profile: &Profile) {
     get(profile.cache(CacheKey::other("page"), 7));
 }
 
-/// How many rows each owner has in each table that has owners.
-fn rows(store: &Store, owner: i64) -> Vec<(String, i64)> {
-    let mut rows = rows_in(store.database(), owner);
-    rows.extend(rows_in(&store.cache, owner));
-    rows
-}
-
-fn rows_in(database: &Database, owner: i64) -> Vec<(String, i64)> {
-    get(database.run(move |file| {
-        let mut tables = file.prepare(
-            "SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
-             WHERE m.type = 'table' AND c.name = 'owner'",
-        )?;
-        let tables: Vec<String> = tables
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        tables
-            .into_iter()
-            .map(|table| {
-                let count = format!("SELECT count(*) FROM {table} WHERE owner = ?");
-                let count = file.query_row(&count, [owner], |row| row.get(0))?;
-                Ok((table, count))
-            })
-            .collect()
-    }))
-}
-
 #[test]
-fn accounts_do_not_see_each_other_and_can_be_erased() {
+fn accounts_do_not_see_each_other() {
     let setup = setup();
     let store = &setup.store;
     let [nobody, me, other] = [None, ME, Some(UserId(2))].map(|account| store.profile(account));
@@ -166,15 +143,6 @@ fn accounts_do_not_see_each_other_and_can_be_erased() {
         // Would be an update if what the other one saw counted.
         assert!(get(profile.updates(vec![state(1, 99, None)])).is_empty());
     }
-
-    fill(&nobody);
-    fill(&other);
-    let before = rows(store, 1);
-    assert!(before.iter().all(|(_, count)| *count == 1), "{before:?}");
-    get(other.erase());
-    assert!(rows(store, 2).iter().all(|(_, count)| *count == 0));
-    assert_eq!(rows(store, 1), before);
-    assert_eq!(rows(store, 0), before);
 }
 
 #[test]
@@ -230,9 +198,9 @@ fn an_episode_goes_on_where_it_was_left() {
     assert_eq!(unfinished(), [2]);
 
     let before = one(2).unwrap();
-    get(profile.finish_episode(EpisodeId(2)));
-    assert!(unfinished().is_empty());
     assert_eq!(get(profile.episodes_of(PodcastId(7))).len(), 2);
+    get(profile.forget_episode(EpisodeId(2)));
+    assert!(unfinished().is_empty());
     get(profile.restore_episode(before));
     assert_eq!(one(2), Some(before));
 }
@@ -453,7 +421,11 @@ fn a_playlist_is_there_before_the_service_answers() {
 #[test]
 fn what_was_not_used_for_longest_leaves_the_cache() {
     let setup = setup();
-    let store = setup.store.clone().with_cache_limit(10_000);
+    let with_limit = |cache_limit| Store {
+        cache_limit,
+        ..setup.store.clone()
+    };
+    let store = with_limit(10_000);
     let [me, other] = [ME, None].map(|account| store.profile(account));
     let page = |profile: &Profile, key: &str| {
         setup.pass(2 * HOUR);
@@ -479,7 +451,7 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     assert_eq!(words(&me).len(), 1);
 
     for number in 0..300 {
-        let store = store.clone().with_cache_limit(10_000_000);
+        let store = with_limit(10_000_000);
         let key = CacheKey::other(&number.to_string());
         drop(store.profile(ME).cache(key, "x".repeat(10_000)));
     }
@@ -499,13 +471,13 @@ fn file_size(setup: &Setup) -> u64 {
 #[test]
 fn everything_is_there_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path());
+    let store = open(&dir);
     let profile = store.profile(ME);
     // Nobody waits.
     drop(profile.save_queue(vec![5; 100_000], secs(3)));
     drop(profile.add_search("words"));
     drop((store, profile));
-    let store = Store::open(dir.path());
+    let store = open(&dir);
     let profile = store.profile(ME);
     assert_eq!(get(profile.queue()).unwrap().data.len(), 100_000);
     assert_eq!(words(&profile).len(), 1);
@@ -535,7 +507,7 @@ fn an_episode(id: u64) -> Episode {
 #[test]
 fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(dir.path());
+    let store = open(&dir);
     let profile = store.profile(ME);
     let section = HomeSection {
         title: "Made up".into(),
@@ -555,7 +527,7 @@ fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
     }
     drop((store, profile));
 
-    let store = Store::open(dir.path());
+    let store = open(&dir);
     let profile = store.profile(ME);
     let cached = |kind| get(profile.cached(home(kind))).map(|cached| cached.value);
     assert_eq!(cached(HomeKind::SimilarSongs), Some(Some(section)));
@@ -620,7 +592,7 @@ fn reading_goes_on_when_the_cache_cannot_be_written_or_is_damaged() {
 fn a_damaged_cache_leaves_nothing_behind() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("cache.db"), [7; 10_000]).unwrap();
-    let store = Store::open(dir.path());
+    let store = open(&dir);
     let profile = store.profile(ME);
     get(profile.cache(CacheKey::other("page"), 7));
     drop((store, profile));
