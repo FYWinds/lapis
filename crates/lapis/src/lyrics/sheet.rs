@@ -2,7 +2,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use lapis_model::{LyricCredit, LyricLine, Lyrics};
+use lapis_model::{LyricCredit, LyricLine, LyricWord, Lyrics};
+use lapis_ui::TimedWord;
 
 /// This long without singing, in seconds, is worth telling about.
 const LONG: f32 = 5.;
@@ -85,6 +86,21 @@ pub enum Moment {
     Before,
     Line(usize),
     Gap(Gap),
+}
+
+/// With the places the words have in the line.
+pub fn timed(words: &[LyricWord]) -> Vec<TimedWord> {
+    let mut at = 0;
+    let words = words.iter().map(|word| {
+        let text = at..at + word.text.len();
+        at = text.end;
+        TimedWord {
+            text,
+            start: seconds(word.start),
+            end: seconds(word.end),
+        }
+    });
+    words.collect()
 }
 
 pub fn seconds(time: Duration) -> f32 {

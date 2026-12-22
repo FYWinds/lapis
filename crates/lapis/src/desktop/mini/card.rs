@@ -3,9 +3,9 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Corners, CursorStyle, Div, Effect, FontWeight, Hsla,
-    IntoElement, LinearMask, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, Pixels, Render, RenderImage, SharedString, Window, black, canvas, div,
+    AnyElement, App, BoxShadow, Context, Corners, Div, Effect, FontWeight, Hsla, IntoElement,
+    LinearMask, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, Pixels, Render, RenderImage, SharedString, Window, black, canvas, div,
     linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, white, with_effect,
 };
 use gpui_base::{Easing, Spring, Transition, spring, transition};
@@ -14,7 +14,7 @@ use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, Appearance, BarButton, BarState, ContextMenu, CoverArt, CoverSwap, DropdownMenu,
     FadingEnd, FloatLayer, Icon, IconName, PlayDisc, SeekBar, SeekEdge, SeekLine, Theme, Tone,
-    Toned, Trouble, motion, swapped, tipped,
+    Toned, Trouble, motion, swapped, tipped, with_theme,
 };
 
 use super::{
@@ -96,10 +96,6 @@ fn shade(offset: f32, blur: f32, spread: f32, opacity: f32) -> BoxShadow {
         spread_radius: px(spread),
         inset: false,
     }
-}
-
-fn amount(on: bool) -> f32 {
-    if on { 1. } else { 0. }
 }
 
 impl Mini {
@@ -520,7 +516,7 @@ impl Mini {
             (false, true) => 0.38,
             (false, false) => 0.58,
         };
-        let words = WORDS + MORE * amount(is_awake) + 36. * amount(has_failed);
+        let words = WORDS + MORE * f32::from(is_awake) + 36. * f32::from(has_failed);
         let from = (1. - words / height - 0.22).clamp(0., from);
         let rise = Transition::new(motion::paced(Duration::from_millis(300)))
             .easing(motion::EMPHASIZED_OUT);
@@ -550,7 +546,7 @@ impl Mini {
             )
         });
         let words = self.words(about, cx.theme().text_emphasis, window, cx);
-        let risen = transition("mini-more", amount(is_awake), rise, window, cx);
+        let risen = transition("mini-more", f32::from(is_awake), rise, window, cx);
         let more = (risen > 0.).then(|| {
             let first = self.like("cover-like", about, 32., 18., cx);
             let transport = self.transport("mini-cover", first.into_any_element(), about, cx);
@@ -742,7 +738,13 @@ impl Mini {
                 .child(lack_tag(lack, cx))
         });
         let middle = (!is_large).then(|| {
-            let queued = transition("mini-queue", amount(on_queue), motion::fade(), window, cx);
+            let queued = transition(
+                "mini-queue",
+                f32::from(on_queue),
+                motion::fade(),
+                window,
+                cx,
+            );
             let area = |opacity: f32| {
                 div()
                     .absolute()
@@ -895,23 +897,23 @@ impl Mini {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tone(layout.shape, cx);
+        let mut theme = self.tone(layout.shape, cx);
         let awake = transition(
             "mini-awake",
-            amount(self.is_awake(window, cx)),
+            f32::from(self.is_awake(window, cx)),
             motion::fade(),
             window,
             cx,
         );
         // They ask for their colours while they are put together as well.
-        let application = std::mem::replace(cx.global_mut::<Theme>(), theme.clone());
-        let content = match layout.shape {
-            Shape::Bar => self.strip(about, size, awake, window, cx),
-            Shape::Cover => self.on_cover(about, size, awake, window, cx),
-            Shape::Tall => self.tall(about, layout, size, awake, window, cx),
-        };
-        let buttons = self.window_buttons(layout.shape, awake, cx);
-        *cx.global_mut::<Theme>() = application;
+        let (content, buttons) = with_theme(&mut theme, cx, |cx| {
+            let content = match layout.shape {
+                Shape::Bar => self.strip(about, size, awake, window, cx),
+                Shape::Cover => self.on_cover(about, size, awake, window, cx),
+                Shape::Tall => self.tall(about, layout, size, awake, window, cx),
+            };
+            (content, self.window_buttons(layout.shape, awake, cx))
+        });
         let content = div()
             .size_full()
             .text_color(theme.text)
@@ -1068,12 +1070,6 @@ impl Mini {
             .chain(rest.into_iter().flatten())
             .map(|held| {
                 let is_corner = (held.left || held.right) && (held.top || held.bottom);
-                let cursor = match (held.left || held.right, held.top || held.bottom) {
-                    (true, false) => CursorStyle::ResizeLeftRight,
-                    (false, true) => CursorStyle::ResizeUpDown,
-                    _ if held.left == held.top => CursorStyle::ResizeUpLeftDownRight,
-                    _ => CursorStyle::ResizeUpRightDownLeft,
-                };
                 let thick = px(if is_corner { CORNER } else { 2. * HOLD });
                 let out = px(-HOLD);
                 div()
@@ -1088,7 +1084,7 @@ impl Mini {
                         (_, true) => it.bottom(out).h(thick),
                         _ => it.top(px(CORNER)).bottom(px(CORNER)),
                     })
-                    .cursor(cursor)
+                    .cursor(held.cursor())
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {

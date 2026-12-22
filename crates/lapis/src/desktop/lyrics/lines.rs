@@ -4,15 +4,17 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, BoxShadow, Context, CursorStyle, DispatchPhase, Effect, Entity, FontWeight, Hsla,
-    IntoElement, LinearMask, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, Size, Subscription, Task, Window, canvas, div, fill, mask_stop, point,
-    prelude::*, px, size, with_effect,
+    App, Bounds, BoxShadow, Context, DispatchPhase, Effect, Entity, FontWeight, Hsla, IntoElement,
+    LinearMask, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    Size, Subscription, Task, Window, canvas, div, fill, mask_stop, point, prelude::*, px, size,
+    with_effect,
 };
 use gpui_base::{Easing, Transition, transition};
 use lapis_model::{PlayState, SongId, Track};
 use lapis_store::settings::{DesktopAlignment, LyricColor};
-use lapis_ui::{ActiveTheme, LyricFill, LyricPlace, LyricStyle, LyricText, TimedWord, motion};
+use lapis_ui::{
+    ActiveTheme, LyricFill, LyricPlace, LyricStyle, LyricText, Theme, TimedWord, motion,
+};
 
 use super::{
     DesktopLyrics,
@@ -23,7 +25,7 @@ use super::{
 };
 use crate::{
     artwork,
-    desktop::window::Edges,
+    desktop::geometry::Edges,
     lyrics::{CurrentLyrics, GapKind, Moment},
     now::Now,
     playback::Playback,
@@ -140,7 +142,7 @@ impl Line {
         };
         let set = |em: f32| {
             let mut font = cx.theme().font();
-            font.family = "Segoe UI Variable Display".into();
+            font.family = Theme::DISPLAY.into();
             font.weight = FontWeight(weight);
             let style = LyricStyle {
                 font,
@@ -362,9 +364,7 @@ impl Lines {
 
     /// Of the song, in seconds; zero if nobody knows it.
     fn length(&self, cx: &App) -> f32 {
-        let playback = self.playback.read(cx);
-        let length = playback.position(cx).length;
-        let length = length.or_else(|| playback.song().map(|song| song.duration));
+        let length = self.playback.read(cx).length(cx);
         length.map_or(0., |length| length.as_secs_f32())
     }
 
@@ -532,34 +532,6 @@ impl Lines {
         }
     }
 
-    fn cursor(edges: Edges) -> CursorStyle {
-        match edges {
-            Edges {
-                left: true,
-                top: true,
-                ..
-            }
-            | Edges {
-                right: true,
-                bottom: true,
-                ..
-            } => CursorStyle::ResizeUpLeftDownRight,
-            Edges {
-                right: true,
-                top: true,
-                ..
-            }
-            | Edges {
-                left: true,
-                bottom: true,
-                ..
-            } => CursorStyle::ResizeUpRightDownLeft,
-            Edges { left: true, .. } | Edges { right: true, .. } => CursorStyle::ResizeLeftRight,
-            Edges { top: true, .. } | Edges { bottom: true, .. } => CursorStyle::ResizeUpDown,
-            _ => CursorStyle::Arrow,
-        }
-    }
-
     fn listen(&self, window: &mut Window, cx: &mut Context<Self>) {
         let desk = self.desk.clone();
         let this = cx.weak_entity();
@@ -723,13 +695,12 @@ impl Render for Lines {
                 place::is_vertical(desk.look().direction),
             )
         };
-        let amount = |on: bool| if on { 1. } else { 0. };
-        let whole = transition("whole", amount(is_visible), motion::fade(), window, cx);
+        let whole = transition("whole", f32::from(is_visible), motion::fade(), window, cx);
         let appear = Transition::new(motion::paced(APPEAR)).easing(Easing::EaseOut);
-        let ground = transition("ground", amount(has_ground), appear, window, cx);
+        let ground = transition("ground", f32::from(has_ground), appear, window, cx);
         let rests = !self.playback.read(cx).is_playing();
         let rest = Transition::new(motion::paced(REST)).easing(Easing::EaseOut);
-        let rest = transition("rest", amount(rests), rest, window, cx);
+        let rest = transition("rest", f32::from(rests), rest, window, cx);
 
         self.mix(window, cx);
         let is_moving = self.step(window, cx);
@@ -744,7 +715,7 @@ impl Render for Lines {
             move |_, hitbox, window, cx| {
                 view.update(cx, |this, cx| {
                     if has_ground {
-                        window.set_cursor_style(Self::cursor(this.pointed), &hitbox);
+                        window.set_cursor_style(this.pointed.cursor(), &hitbox);
                     }
                     this.paint(rest, window, cx);
                     this.listen(window, cx);

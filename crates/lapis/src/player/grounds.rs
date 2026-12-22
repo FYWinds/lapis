@@ -497,7 +497,7 @@ impl Render for PictureGround {
         });
         let paused = gpui_base::transition(
             "veil",
-            if playing { 0. } else { 1. },
+            f32::from(!playing),
             gpui_base::Transition::new(motion::paced(Duration::from_millis(900)))
                 .easing(motion::EMPHASIZED_OUT),
             window,

@@ -24,7 +24,7 @@ use lapis_store::settings::Home;
 use lapis_ui::metrics::{LOW, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ArcLight, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconName,
-    Takeover, component_meta, focus, focus_ring, motion,
+    Takeover, Theme, component_meta, focus, focus_ring, motion,
 };
 
 use self::folders::Folders;
@@ -651,7 +651,7 @@ impl Tour {
             .ml(px(-4.))
             .mb(px(2.))
             .flex()
-            .font_family("Segoe UI Variable Display")
+            .font_family(Theme::DISPLAY)
             .text_size(px(size))
             .line_height(relative(1.1))
             .font_weight(FontWeight::BOLD)
