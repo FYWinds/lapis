@@ -39,7 +39,11 @@ pub const SCHEMA: Schema = Schema {
 /// what is written, and if that file is damaged nothing is lost.
 const CACHE: Schema = Schema {
     name: "cache",
-    steps: &[|file| file.execute_batch(include_str!("cache.sql"))],
+    steps: &[
+        |file| file.execute_batch(include_str!("cache.sql")),
+        // From when albums and artists without a number had a zero there.
+        |file| file.execute_batch(r#"DELETE FROM cache WHERE instr(data, '{"id":0,"name":')"#),
+    ],
 };
 
 /// Milliseconds since the epoch.

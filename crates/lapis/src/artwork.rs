@@ -12,7 +12,7 @@ use gpui::{
     App, AppContext as _, Context, EntityId, ImageFrame, Pixels, RenderImage, Task, Window,
 };
 use image::imageops::FilterType;
-use lapis_model::{Answer, Artwork, Error, ErrorKind, FileId};
+use lapis_model::{AlbumRef, Answer, Artwork, Error, ErrorKind, FileId};
 use lapis_ui::{CoverArt, IconName, Palette};
 
 use crate::services::services;
@@ -553,6 +553,11 @@ impl ArtworkCache {
 
 fn size_of(pixels: u32) -> usize {
     (pixels * pixels * 4) as usize
+}
+
+/// What colours the stand-in for the cover of an album, for [`cover`].
+pub fn seed(album: &AlbumRef) -> u64 {
+    album.id.map_or(0, |id| id.0)
 }
 
 /// The picture to draw `size` wide now. `seed` colours what stands in for one

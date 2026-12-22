@@ -29,18 +29,17 @@ impl Core {
 
     pub(super) fn ask_for_songs(&mut self) {
         let like = self.queue.roam().like();
-        if self.asking.as_ref().is_some_and(|(asked, _)| asked == like) {
+        if self.jobs.contains_key(&Errand::Songs) && self.asked_like == like {
             return;
         }
         // An answer to another question is of no use any more.
         let (like, backend) = (like.to_vec(), self.fetcher.backend.clone());
-        let asked = like.clone();
+        self.asked_like.clone_from(&like);
         let work = async move { backend.roam(like).await };
-        self.asking = Some((asked, self.spawn(work, Self::restocked)));
+        self.later(Errand::Songs, work, Self::restocked);
     }
 
     fn restocked(&mut self, answer: Result<Picks>) {
-        self.asking = None;
         let (picks, error) = self.take_in(answer);
         let now = self.clock.wall();
         let was_roaming = self.queue.is_roaming();
@@ -126,10 +125,7 @@ impl Core {
             DislikeAbout::Artist => picked.get(&song.song),
             DislikeAbout::Song => None,
         };
-        // Zero is nobody in particular.
-        let by = |artist: ArtistId, song: &Song| {
-            artist.0 != 0 && song.artists.iter().any(|other| other.id == artist)
-        };
+        let by = |id: ArtistId, song: &Song| song.artists.iter().any(|it| it.id == Some(id));
         let goes = |track| {
             let Track::Song(other) = track else {
                 return false;
@@ -137,7 +133,8 @@ impl Core {
             let (Some(disliked), Some(other)) = (disliked, picked.get(&other)) else {
                 return false;
             };
-            disliked.artists.iter().any(|artist| by(artist.id, other))
+            let mut named = disliked.artists.iter().filter_map(|artist| artist.id);
+            named.any(|id| by(id, other))
         };
         let step = Arc::make_mut(&mut self.queue).dislike(now, goes);
         if step == Step::Stay {
@@ -207,14 +204,13 @@ impl Core {
         };
         let backend = self.fetcher.backend.clone();
         let work = async move { backend.heartbeat(seed.song).await };
-        self.heartbeat = Some(self.spawn(work, move |core, answer| {
-            core.heartbeat = None;
+        self.later(Errand::Heartbeat, work, move |core, answer| {
             let (picks, error) = core.take_in(answer);
             if core.queue().finish_heartbeat(seed, picks) == Heartbeat::Failed {
                 core.set_back(SetbackKind::Heartbeat, error.unwrap_or_else(nothing));
             }
             core.plan();
-        }));
+        });
         true
     }
 

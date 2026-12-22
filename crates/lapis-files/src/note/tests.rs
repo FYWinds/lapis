@@ -20,7 +20,7 @@ fn a_note_is_read_and_written_the_same() {
 
 fn artist(id: u64, name: &str) -> ArtistRef {
     ArtistRef {
-        id: ArtistId(id),
+        id: ArtistId::nonzero(id),
         name: name.into(),
     }
 }
@@ -33,7 +33,7 @@ fn a_note_has_the_fields_of_the_service_in_its_order() {
         subtitle: None,
         artists: [artist(2000001, "甲"), artist(2000002, "Beta")].into(),
         album: AlbumRef {
-            id: AlbumId(3000001),
+            id: Some(AlbumId(3000001)),
             name: "Synthetic Album".into(),
             artwork: Artwork::Remote("http://p1.music.126.net/x/4000001.jpg".into()),
         },

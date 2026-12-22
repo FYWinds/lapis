@@ -9,9 +9,9 @@ use std::{ops::Range, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Answer, Artwork, CloudFile, CloudFiles, CloudSpace, Container,
-    Cursor, Download, EpisodeLabel, ErrorKind, FileTags, Label, Lyrics, Media, Page, Quality, Song,
-    SongId, Track, Upload,
+    Access, AlbumRef, Answer, Artwork, CloudFile, CloudFiles, CloudSpace, Container, Cursor,
+    Download, EpisodeLabel, ErrorKind, FileTags, Label, Lyrics, Media, Page, Quality, Song, SongId,
+    Track, Upload,
 };
 
 use super::backend::after;
@@ -163,7 +163,7 @@ fn recording(number: u64, title: &str, length: Duration) -> Song {
         subtitle: None,
         artists: Arc::new([]),
         album: AlbumRef {
-            id: AlbumId(0),
+            id: None,
             name: "".into(),
             artwork: Artwork::None,
         },

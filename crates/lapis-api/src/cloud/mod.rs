@@ -8,9 +8,9 @@ mod upload;
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Answer, ArtistId, ArtistRef, Artwork, Cloud, CloudFile, CloudFiles,
-    CloudSpace, Cursor, Download, Error, ErrorKind, Lyrics, Media, Quality, Result, Song, SongId,
-    Track, Upload, Uploading,
+    Access, AlbumRef, Answer, ArtistRef, Artwork, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor,
+    Download, Error, ErrorKind, Lyrics, Media, Quality, Result, Song, SongId, Track, Upload,
+    Uploading,
 };
 use reqwest::Url;
 use serde::Deserialize;
@@ -185,7 +185,7 @@ impl Client {
             subtitle: None,
             artists: Arc::default(),
             album: AlbumRef {
-                id: AlbumId(0),
+                id: None,
                 name: Arc::default(),
                 artwork: Artwork::None,
             },
@@ -203,10 +203,7 @@ impl Client {
         }
         if song.artists.is_empty() {
             song.artists = text(record.artist)
-                .map(|name| ArtistRef {
-                    id: ArtistId(0),
-                    name,
-                })
+                .map(|name| ArtistRef { id: None, name })
                 .into_iter()
                 .collect();
         }
@@ -216,7 +213,7 @@ impl Client {
         Some(CloudFile {
             matched: match record.match_type {
                 Some(kind) => kind == "matched",
-                None => song.album.id != AlbumId(0),
+                None => song.album.id.is_some(),
             },
             song,
             name,

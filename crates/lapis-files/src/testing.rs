@@ -119,12 +119,12 @@ pub fn song(id: u64, title: &str) -> Song {
         title: title.into(),
         subtitle: None,
         artists: [ArtistRef {
-            id: ArtistId(20),
+            id: Some(ArtistId(20)),
             name: "歌手".into(),
         }]
         .into(),
         album: AlbumRef {
-            id: AlbumId(30),
+            id: Some(AlbumId(30)),
             name: "专辑".into(),
             artwork: Artwork::Remote("https://p1.music.126.net/x/40.jpg".into()),
         },
@@ -464,7 +464,7 @@ impl Catalog for Service {
                     title: "专辑".into(),
                     artwork: Artwork::None,
                     artists: [ArtistRef {
-                        id: ArtistId(21),
+                        id: Some(ArtistId(21)),
                         name: "群星".into(),
                     }]
                     .into(),

@@ -12,7 +12,7 @@ use icu_collator::preferences::CollationNumericOrdering;
 use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};
 use icu_locale_core::locale;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
+    Access, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
 };
 use lapis_ui::format::Calendar;
 use lapis_ui::{Place, TrackColumn};
@@ -109,7 +109,7 @@ impl From<&Episode> for Entry {
             subtitle: None,
             artists: Arc::new([]),
             album: AlbumRef {
-                id: AlbumId(0),
+                id: None,
                 name: episode.podcast.title.clone(),
                 artwork: crate::episodes::picture(episode).clone(),
             },
@@ -527,11 +527,11 @@ mod tests {
             title: title.into(),
             subtitle: None,
             artists: Arc::new([ArtistRef {
-                id: ArtistId(1),
+                id: Some(ArtistId(1)),
                 name: "Someone".into(),
             }]),
             album: AlbumRef {
-                id: AlbumId(1),
+                id: Some(AlbumId(1)),
                 name: "Something".into(),
                 artwork: Artwork::None,
             },

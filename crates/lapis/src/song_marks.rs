@@ -1,30 +1,37 @@
 //! What is said about a song beside its name, wherever songs are listed.
 
+use std::sync::Arc;
+
 use gpui::SharedString;
-use lapis_model::{ArtistRef, Block, Playability, Quality, Song, Tag};
+use lapis_model::{AlbumRef, ArtistRef, Block, Playability, Quality, Song, Tag};
 use lapis_ui::{Badge, BadgeTone, LinkText};
 
 use crate::route::Route;
 use crate::{navigator, words};
 
-/// The artists, each with the way to their page. Names of files on this machine
-/// lead nowhere.
+/// A name, with the way to its page. Names of files on this machine lead
+/// nowhere.
+fn name(line: LinkText, name: &Arc<str>, page: Option<Route>) -> LinkText {
+    match page {
+        Some(page) => line.link(name.clone(), move |_, cx| navigator::go(page, cx)),
+        None => line.text(name.clone()),
+    }
+}
+
+pub fn album(line: LinkText, album: &AlbumRef) -> LinkText {
+    name(line, &album.name, album.id.map(Route::Album))
+}
+
 pub fn artists(artists: &[ArtistRef]) -> LinkText {
-    artists
-        .iter()
-        .fold(LinkText::new("artists"), |line, artist| {
-            let line = if line.is_empty() {
-                line
-            } else {
-                line.text(" / ")
-            };
-            let (id, name) = (artist.id, artist.name.clone());
-            if id.0 == 0 {
-                line.text(name)
-            } else {
-                line.link(name, move |_, cx| navigator::go(Route::Artist(id), cx))
-            }
-        })
+    credits(LinkText::new("artists"), artists)
+}
+
+/// The artists, on a line of its own kind.
+pub fn credits(line: LinkText, artists: &[ArtistRef]) -> LinkText {
+    artists.iter().enumerate().fold(line, |line, (at, artist)| {
+        let line = if at > 0 { line.text(" / ") } else { line };
+        name(line, &artist.name, artist.id.map(Route::Artist))
+    })
 }
 
 /// The same in plain words.
