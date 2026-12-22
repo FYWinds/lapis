@@ -1,21 +1,17 @@
 use std::{io, path::Path, sync::Arc, time::Duration};
 
-use lapis_model::{
-    Access, Artwork, CloudFile, Episode, EpisodeId, Error, ErrorKind, PodcastId, PodcastRef,
-    Quality, Song, Track, UserRef,
-};
+use lapis_model::{Access, CloudFile, Episode, Error, ErrorKind, Quality, Song, Track};
 use serde::{Deserialize, Serialize};
 
-use crate::tags::Format;
+use crate::{Failure, tags::Format};
 
 /// Something to download.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Saved", into = "Saved")]
 pub enum Item {
     /// What the account may do with it is not kept: it says nothing about a
     /// file on this machine.
     Song(Song),
-    /// Without the songs heard in it, how often it was played and its mark.
+    /// Without the songs heard in it.
     Episode(Episode),
     /// The user's own file, as it is.
     Cloud(CloudFile),
@@ -31,8 +27,13 @@ impl Item {
     }
 
     /// As much of it as is kept.
-    pub(super) fn plain(self) -> Self {
-        Saved::from(self).into()
+    pub(super) fn plain(mut self) -> Self {
+        match &mut self {
+            Self::Song(song) => song.access = Access::FREE,
+            Self::Episode(episode) => episode.songs.clear(),
+            Self::Cloud(file) => file.song.access = Access::FREE,
+        }
+        self
     }
 
     pub(super) fn is_same(&self, other: &Self) -> bool {
@@ -45,115 +46,6 @@ impl Item {
             Self::Song(song) => song.duration,
             Self::Episode(episode) => episode.duration,
             Self::Cloud(file) => file.song.duration,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Saved {
-    Song(Song),
-    Episode {
-        id: EpisodeId,
-        title: Arc<str>,
-        artwork: Artwork,
-        podcast: (PodcastId, Arc<str>),
-        host: Option<UserRef>,
-        number: Option<u32>,
-        published_at: i64,
-        duration: Duration,
-        description: Option<Arc<str>>,
-    },
-    Cloud {
-        song: Song,
-        matched: bool,
-        name: Arc<str>,
-        size: u64,
-        bitrate: u32,
-        added_at: i64,
-    },
-}
-
-fn plain(song: Song) -> Song {
-    Song {
-        access: Access::FREE,
-        ..song
-    }
-}
-
-impl From<Item> for Saved {
-    fn from(item: Item) -> Self {
-        match item {
-            Item::Song(song) => Self::Song(plain(song)),
-            Item::Episode(episode) => Self::Episode {
-                id: episode.id,
-                title: episode.title,
-                artwork: episode.artwork,
-                podcast: (episode.podcast.id, episode.podcast.title),
-                host: episode.host,
-                number: episode.number,
-                published_at: episode.published_at,
-                duration: episode.duration,
-                description: episode.description,
-            },
-            Item::Cloud(file) => Self::Cloud {
-                song: plain(file.song),
-                matched: file.matched,
-                name: file.name,
-                size: file.size,
-                bitrate: file.bitrate,
-                added_at: file.added_at,
-            },
-        }
-    }
-}
-
-impl From<Saved> for Item {
-    fn from(saved: Saved) -> Self {
-        match saved {
-            Saved::Song(song) => Self::Song(song),
-            Saved::Episode {
-                id,
-                title,
-                artwork,
-                podcast: (podcast, podcast_title),
-                host,
-                number,
-                published_at,
-                duration,
-                description,
-            } => Self::Episode(Episode {
-                id,
-                title,
-                artwork,
-                podcast: PodcastRef {
-                    id: podcast,
-                    title: podcast_title,
-                },
-                host,
-                play_count: 0,
-                mark: None,
-                number,
-                published_at,
-                duration,
-                description,
-                songs: Vec::new(),
-            }),
-            Saved::Cloud {
-                song,
-                matched,
-                name,
-                size,
-                bitrate,
-                added_at,
-            } => Self::Cloud(CloudFile {
-                song,
-                matched,
-                name,
-                size,
-                bitrate,
-                added_at,
-            }),
         }
     }
 }
@@ -180,26 +72,6 @@ pub enum JobState {
     /// By the user, or because the program was closed.
     Paused,
     Failed(Failure),
-}
-
-/// How far a download has come.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Progress {
-    /// Bytes that are here.
-    pub done: u64,
-    /// Zero until it is known.
-    pub size: u64,
-    /// Bytes per second, over the last few seconds. Zero when nothing comes.
-    pub speed: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Failure {
-    pub kind: FailureKind,
-    /// For logs, not for reading.
-    pub detail: Arc<str>,
-    /// What the service wants the user to be told.
-    pub notice: Option<Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -239,16 +111,6 @@ impl FailureKind {
     }
 }
 
-impl Failure {
-    pub(super) fn new(kind: FailureKind, detail: impl Into<Arc<str>>) -> Self {
-        Self {
-            kind,
-            detail: detail.into(),
-            notice: None,
-        }
-    }
-}
-
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let kind = match error.kind {
@@ -259,11 +121,7 @@ impl From<Error> for Failure {
             ErrorKind::Storage => FailureKind::Disk,
             _ => FailureKind::Service,
         };
-        Self {
-            kind,
-            detail: error.to_string().into(),
-            notice: error.notice,
-        }
+        Self::of(kind, error)
     }
 }
 

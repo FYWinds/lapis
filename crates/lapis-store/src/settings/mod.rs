@@ -59,6 +59,7 @@ settings! {
     sound: Sound,
     crossfade: Crossfade,
     equalizer: Equalizer,
+    library: Library,
     downloads: Downloads,
     cache: Cache,
     shortcuts: Shortcuts,
@@ -72,11 +73,12 @@ settings! {
 impl Settings {
     /// Everything as it was in the beginning, but for what nobody could guess
     /// back or did not choose on a settings page: the signing service, the
-    /// user's own equalizer presets and [`Remembered`].
+    /// user's own equalizer presets and folders, and [`Remembered`].
     pub fn reset(&mut self) {
         *self = Self {
             signing: mem::take(&mut self.signing),
             remembered: mem::take(&mut self.remembered),
+            library: mem::take(&mut self.library),
             equalizer: Equalizer {
                 presets: mem::take(&mut self.equalizer.presets),
                 ..Equalizer::default()
@@ -374,6 +376,15 @@ record! {
     Preset {
         name: Arc<str>,
         gains: Gains,
+    }
+}
+
+group! {
+    /// The user's own music.
+    Library {
+        /// Where it is. One that is not there may be on a disk that is not
+        /// connected.
+        folders: Vec<PathBuf> = Vec::new();
     }
 }
 

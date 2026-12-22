@@ -20,7 +20,7 @@ use std::{
 
 use blocking::unblock;
 use lapis_model::{Answer, Catalog, Error, ErrorKind, FileId, LyricSheet, Result, SongId};
-use lapis_store::{Database, Opened, Schema};
+use lapis_store::{Database, Opened, Preferences, Schema};
 
 pub use song::{
     CuePart, FileState, FolderId, LocalSong, MatchedBy, Online, OnlineSong, SongOrder, find_songs,
@@ -114,13 +114,23 @@ pub struct Library {
 }
 
 impl Library {
-    /// `database` has to be opened with [`SCHEMA`]. Looks for changes in all
-    /// folders right away.
-    pub fn open(database: Database, options: LibraryOptions) -> Self {
-        Self::build(database, options, SETTLE)
+    /// `database` has to be opened with [`SCHEMA`]. Which folders there are is
+    /// in the `preferences`, which are changed from here, so it is known even
+    /// if the database is lost. Looks for changes in all of them right away.
+    pub fn open(
+        database: Database,
+        preferences: Arc<Preferences>,
+        options: LibraryOptions,
+    ) -> Self {
+        Self::build(database, preferences, options, SETTLE)
     }
 
-    fn build(database: Database, options: LibraryOptions, settle: Duration) -> Self {
+    fn build(
+        database: Database,
+        preferences: Arc<Preferences>,
+        options: LibraryOptions,
+        settle: Duration,
+    ) -> Self {
         let shown = Arc::new(Shown::new(LibraryState {
             loaded: false,
             opened: Opened::AsLeft,
@@ -129,7 +139,14 @@ impl Library {
             scan: None,
         }));
         let (inbox, messages) = mpsc::channel();
-        let core = Core::new(database, shown.clone(), options, settle, inbox.clone());
+        let core = Core::new(
+            database,
+            preferences,
+            shown.clone(),
+            options,
+            settle,
+            inbox.clone(),
+        );
         let thread = thread::Builder::new()
             .name("lapis library".into())
             .spawn(move || core.run(&messages))

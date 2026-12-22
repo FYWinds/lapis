@@ -49,9 +49,10 @@ impl Home {
     fn open(&mut self, options: LibraryOptions) -> &Library {
         self.library = None;
         let database = Database::open(self.dir.path().join("test.db"), [SCHEMA]);
+        let preferences = Arc::new(Preferences::open(self.dir.path()));
         let settle = Duration::from_millis(50);
         self.library
-            .insert(Library::build(database, options, settle))
+            .insert(Library::build(database, preferences, options, settle))
     }
 }
 
@@ -317,6 +318,42 @@ fn a_folder_that_is_away_comes_back_with_its_songs() {
     let library = home.open(quiet());
     assert!(library.settled().folders.is_empty());
     assert!(block_on(library.restore_folder(folder)).is_err());
+}
+
+#[test]
+fn folders_are_known_as_long_as_one_of_the_two_files_is() {
+    let mut home = Home::new();
+    home.put_song("a.mp3", &named("甲"));
+    let music = home.music();
+    let library = home.open(quiet());
+    block_on(library.add_folder(&music)).unwrap();
+    let id = library.settled().songs.all()[0].id;
+    home.library = None;
+    let (settings, records) = ("settings.toml", "test.db");
+    let written = fs::read_to_string(home.dir.path().join(settings)).unwrap();
+
+    // The settings are damaged, and nothing in them can be read.
+    fs::write(home.dir.path().join(settings), [0xFF, 0, 0xFF]).unwrap();
+    assert_eq!(home.open(quiet()).settled().songs.all()[0].id, id);
+    home.library = None;
+    let again = Preferences::open(home.dir.path()).get();
+    assert_eq!(again.library.folders, [music]);
+
+    // They are not there for once: that is not worth all that is known.
+    fs::remove_file(home.dir.path().join(settings)).unwrap();
+    assert!(home.open(quiet()).settled().folders.is_empty());
+    home.library = None;
+    fs::write(home.dir.path().join(settings), &written).unwrap();
+    assert_eq!(home.open(quiet()).settled().songs.all()[0].id, id);
+
+    home.library = None;
+    fs::write(home.dir.path().join(records), "not a database").unwrap();
+    let state = home.open(quiet()).scanned();
+    assert!(matches!(state.opened, Opened::Replaced(_)));
+    assert_eq!(
+        (state.folders.len(), titles(&state)),
+        (1, vec!["甲".to_owned()])
+    );
 }
 
 #[test]

@@ -72,6 +72,9 @@ fn unusual() -> Settings {
                 gains: Gains([3.3; BANDS]),
             }],
         },
+        library: Library {
+            folders: vec![r"D:\Music\'mine'".into(), r"\\nas\音乐".into()],
+        },
         downloads: Downloads {
             quality: Quality::HiRes,
             folder: Some(r"D:\Music\'lapis'".into()),

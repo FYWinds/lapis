@@ -2,12 +2,12 @@
 
 use std::{
     cell::{RefCell, RefMut},
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex, PoisonError},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use async_channel::Receiver;
@@ -20,31 +20,28 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Added, DownloadSettings, DownloadsConfig, DownloadsState,
-    job::{DownloadId, Downloaded, Failure, FailureKind, Item, Job, JobId, JobState, Progress},
+    job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState},
     transfer,
 };
-use crate::{paths, signal::Shown};
+use crate::{
+    Failure, Progress, paths,
+    records::{self, Records},
+    signal::Shown,
+    transfers::{Meter, Pace},
+    worker::{self, Hub as _, Work},
+};
+
+const JOBS: &str = "download_jobs";
+const FILES: &str = "download_files";
 
 /// Written down this often in the middle of a file, in bytes: what comes after
 /// is loaded again if the power fails.
 const CHECKPOINT: u64 = 8 << 20;
-/// Speed is that of these last seconds.
-const SPEED_OVER: Duration = Duration::from_secs(4);
 /// A file that cannot be reached this many times in a row is given up, so that
 /// the others get their turn.
 const OUTAGES: u32 = 3;
 
-pub(super) type Work = Box<dyn FnOnce(&Rc<Hub>) + Send>;
 pub(super) type ProgressMap = Arc<Mutex<HashMap<JobId, Progress>>>;
-
-/// Waiting times, shorter in tests.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Pace {
-    /// Before a broken transfer is taken up again, and longer every time.
-    pub retry: Duration,
-    /// Before the service is tried again after it could not be reached.
-    pub outage: Duration,
-}
 
 /// What is written down about a download.
 #[derive(Clone, Serialize, Deserialize)]
@@ -96,36 +93,6 @@ impl Entry {
 }
 
 #[derive(Default)]
-struct Meter(VecDeque<(Instant, u64)>);
-
-impl Meter {
-    fn add(&mut self, bytes: u64) {
-        let now = Instant::now();
-        match self.0.back_mut() {
-            Some((at, sum)) if now.duration_since(*at) < SPEED_OVER / 16 => *sum += bytes,
-            _ => self.0.push_back((now, bytes)),
-        }
-        while self
-            .0
-            .front()
-            .is_some_and(|(at, _)| now.duration_since(*at) > SPEED_OVER)
-        {
-            self.0.pop_front();
-        }
-    }
-
-    fn speed(&self) -> u64 {
-        let Some((first, _)) = self.0.front() else {
-            return 0;
-        };
-        let sum: u64 = self.0.iter().map(|(_, bytes)| bytes).sum();
-        // Not a wild guess from the first few bytes.
-        let time = first.elapsed().max(SPEED_OVER / 8);
-        (sum as f64 / time.as_secs_f64()) as u64
-    }
-}
-
-#[derive(Default)]
 pub(super) struct Lists {
     pub entries: Vec<Entry>,
     files: Vec<Arc<Downloaded>>,
@@ -162,19 +129,36 @@ pub(super) struct Hub {
     executor: Rc<LocalExecutor<'static>>,
 }
 
-type Loaded = (Vec<(u64, String)>, Vec<(u64, String)>);
+fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<(Records, Records)> {
+    Ok((records::all(file, JOBS)?, records::all(file, FILES)?))
+}
 
-fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Loaded> {
-    let all = |table| {
-        let mut statement = file.prepare(table)?;
-        let rows =
-            statement.query_map([], |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-    };
-    Ok((
-        all("SELECT id, record FROM download_jobs")?,
-        all("SELECT id, record FROM download_files")?,
-    ))
+impl worker::Hub for Hub {
+    fn executor(&self) -> &LocalExecutor<'static> {
+        &self.executor
+    }
+
+    async fn run(self: Rc<Self>, inbox: Receiver<Work<Self>>) {
+        self.load().await;
+        self.show();
+        self.spawn(Self::check_files);
+        while let Ok(work) = inbox.recv().await {
+            work(&self);
+        }
+        let running: Vec<_> = {
+            let mut lists = self.lists();
+            let running = lists
+                .entries
+                .iter_mut()
+                .filter(|entry| entry.running.is_some());
+            running.map(|entry| entry.id).collect()
+        };
+        for id in running {
+            self.stop(id, JobState::Paused);
+        }
+        // Everything handed to the database before is done after this.
+        let _ = self.config.database.flush().await;
+    }
 }
 
 impl Hub {
@@ -196,36 +180,6 @@ impl Hub {
         })
     }
 
-    /// Works until the other end of `inbox` is closed.
-    pub async fn run(self: Rc<Self>, inbox: Receiver<Work>) {
-        self.load().await;
-        self.show();
-        self.spawn(Self::check_files);
-        while let Ok(work) = inbox.recv().await {
-            work(&self);
-        }
-        let running: Vec<_> = {
-            let mut lists = self.lists();
-            let running = lists
-                .entries
-                .iter_mut()
-                .filter(|entry| entry.running.is_some());
-            running.map(|entry| entry.id).collect()
-        };
-        for id in running {
-            self.stop(id, JobState::Paused);
-        }
-        // Everything handed to the database before is done after this.
-        let _ = self.config.database.flush().await;
-    }
-
-    pub fn spawn<F: Future<Output = ()> + 'static>(
-        self: &Rc<Self>,
-        work: impl FnOnce(Rc<Self>) -> F,
-    ) {
-        self.executor.spawn(work(self.clone())).detach();
-    }
-
     pub fn lists(&self) -> RefMut<'_, Lists> {
         self.lists.borrow_mut()
     }
@@ -237,14 +191,7 @@ impl Hub {
     // What is written down.
 
     async fn load(self: &Rc<Self>) {
-        let database = &self.config.database;
-        let mut loaded = database.run(load).await;
-        if loaded.is_err() {
-            // The first try may have found out that the file is damaged. There
-            // is another one now.
-            loaded = database.run(load).await;
-        }
-        let opened = database.opened().await.ok();
+        let (loaded, opened) = records::load(&self.config.database, load).await;
         let (jobs, files) = loaded.unwrap_or_default();
         let mut entries: Vec<_> = jobs
             .into_iter()
@@ -274,7 +221,7 @@ impl Hub {
         let done = done.await;
 
         let mut lists = self.lists();
-        lists.opened = opened;
+        lists.opened = Some(opened);
         let ids = entries.iter().map(|entry| entry.id.0);
         lists.last_id = ids
             .chain(files.iter().map(|file| file.id.0))
@@ -327,32 +274,21 @@ impl Hub {
             None => return,
         };
         match record {
-            Ok(record) => self.write(move |file| {
-                let row = (id.0 as i64, record);
-                file.execute("INSERT OR REPLACE INTO download_jobs VALUES (?, ?)", row)?;
-                Ok(())
-            }),
+            Ok(record) => self.write(move |file| records::put(file, JOBS, id.0, &record)),
             Err(error) => log::error!("a download is not written down: {error}"),
         }
     }
 
     fn save_file(self: &Rc<Self>, downloaded: &Downloaded) {
-        let id = downloaded.id.0 as i64;
+        let id = downloaded.id.0;
         let Ok(record) = serde_json::to_string(downloaded) else {
             return;
         };
-        self.write(move |file| {
-            let row = (id, record);
-            file.execute("INSERT OR REPLACE INTO download_files VALUES (?, ?)", row)?;
-            Ok(())
-        });
+        self.write(move |file| records::put(file, FILES, id, &record));
     }
 
     fn forget(self: &Rc<Self>, table: &'static str, id: u64) {
-        self.write(move |file| {
-            file.execute(&format!("DELETE FROM {table} WHERE id = ?"), [id as i64])?;
-            Ok(())
-        });
+        self.write(move |file| records::delete(file, table, id));
     }
 
     // What is shown.
@@ -506,10 +442,10 @@ impl Hub {
     /// A download is done.
     fn keep(self: &Rc<Self>, id: JobId, row: &Row, file: Downloaded) {
         self.lists().entries.retain(|entry| entry.id != id);
-        self.forget("download_jobs", id.0);
+        self.forget(JOBS, id.0);
         if let Some(old) = row.replaces {
             self.lists().files.retain(|file| file.id != old);
-            self.forget("download_files", old.0);
+            self.forget(FILES, old.0);
         }
         self.save_file(&file);
         self.lists().files.push(Arc::new(file));
@@ -690,7 +626,7 @@ impl Hub {
         row.last_step = None;
         lists.cancelled.insert(id, row);
         drop(lists);
-        self.forget("download_jobs", id.0);
+        self.forget(JOBS, id.0);
         if let Some(part) = part {
             unblock(move || transfer::remove_part(&part)).detach();
         }
@@ -780,7 +716,7 @@ impl Hub {
             removed.collect()
         };
         for file in &removed {
-            self.forget("download_files", file.id.0);
+            self.forget(FILES, file.id.0);
             self.lists().removed.insert(file.id, file.clone());
         }
         self.show();

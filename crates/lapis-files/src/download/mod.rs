@@ -10,29 +10,25 @@ mod transfer;
 use std::{
     collections::HashMap,
     path::PathBuf,
-    rc::Rc,
     sync::{Arc, PoisonError},
-    thread::{self, JoinHandle},
-    time::Duration,
 };
 
-use async_channel::Sender;
-use async_executor::LocalExecutor;
 use blocking::unblock;
 use bytes::Bytes;
-use futures_lite::future::block_on;
 use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Track};
 use lapis_store::{
     Database, Opened, Schema,
     settings::{FileName, Subfolders},
 };
 
-pub use job::{DownloadId, Downloaded, Failure, FailureKind, Item, Job, JobId, JobState, Progress};
+pub use job::{DownloadId, Downloaded, FailureKind, Item, Job, JobId, JobState};
 
-use self::hub::{Hub, Pace, ProgressMap, Work};
+use self::hub::{Hub, ProgressMap};
 use crate::{
-    paths,
+    Failure, Progress, paths,
     signal::{Shown, Watch},
+    transfers::Pace,
+    worker::{Hub as _, Worker},
 };
 
 /// The tables of [`Downloads`].
@@ -141,11 +137,6 @@ pub struct Space {
     pub total: u64,
 }
 
-const PACE: Pace = Pace {
-    retry: Duration::from_millis(500),
-    outage: Duration::from_secs(30),
-};
-
 /// Loads files, a few at a time, and puts them into a folder with everything
 /// that the service's client writes into them.
 ///
@@ -159,14 +150,12 @@ const PACE: Pace = Pace {
 pub struct Downloads {
     shown: Arc<Shown<DownloadsState>>,
     progress: ProgressMap,
-    /// Closed to end the thread.
-    inbox: Sender<Work>,
-    thread: Option<JoinHandle<()>>,
+    worker: Worker<Hub>,
 }
 
 impl Downloads {
     pub fn open(config: DownloadsConfig) -> Self {
-        Self::build(config, PACE)
+        Self::build(config, Pace::default())
     }
 
     fn build(config: DownloadsConfig, pace: Pace) -> Self {
@@ -180,23 +169,14 @@ impl Downloads {
             folder: config.settings.folder.clone(),
         }));
         let progress = ProgressMap::default();
-        let (inbox, work) = async_channel::unbounded();
-        let thread = thread::Builder::new()
-            .name("lapis downloads".into())
-            .spawn({
-                let (shown, progress) = (shown.clone(), progress.clone());
-                move || {
-                    let executor = Rc::new(LocalExecutor::new());
-                    let hub = Hub::new(config, pace, shown, progress, executor.clone());
-                    block_on(executor.run(hub.run(work)));
-                }
-            })
-            .expect("a thread");
+        let worker = Worker::start("lapis downloads", {
+            let (shown, progress) = (shown.clone(), progress.clone());
+            move |executor| Hub::new(config, pace, shown, progress, executor)
+        });
         Self {
             shown,
             progress,
-            inbox,
-            thread: Some(thread),
+            worker,
         }
     }
 
@@ -217,13 +197,13 @@ impl Downloads {
     }
 
     pub fn set_settings(&self, settings: DownloadSettings) {
-        self.tell(move |hub| hub.set_settings(settings));
+        self.worker.tell(move |hub| hub.set_settings(settings));
     }
 
     /// Nothing is loaded while this is on, for as long as there is no network
     /// or nobody is signed in. Turning it off goes on, also if it was not on.
     pub fn hold(&self, held: bool) {
-        self.tell(move |hub| hub.hold(held));
+        self.worker.tell(move |hub| hub.hold(held));
     }
 
     // What is on its way.
@@ -231,51 +211,51 @@ impl Downloads {
     /// Puts songs at the end of the queue. What is here already or on its way
     /// is left out.
     pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
-        self.ask(move |hub| hub.add(items, quality))
+        self.worker.ask(move |hub| hub.add(items, quality))
     }
 
     pub fn pause(&self, jobs: Vec<JobId>) {
-        self.tell(move |hub| hub.pause(Some(jobs)));
+        self.worker.tell(move |hub| hub.pause(Some(jobs)));
     }
 
     pub fn pause_all(&self) {
-        self.tell(|hub| hub.pause(None));
+        self.worker.tell(|hub| hub.pause(None));
     }
 
     /// Goes on with what is paused, and tries again what failed.
     pub fn resume(&self, jobs: Vec<JobId>) {
-        self.tell(move |hub| hub.resume(Some(jobs)));
+        self.worker.tell(move |hub| hub.resume(Some(jobs)));
     }
 
     /// Goes on with everything that is paused.
     pub fn resume_all(&self) {
-        self.tell(|hub| hub.resume(None));
+        self.worker.tell(|hub| hub.resume(None));
     }
 
     /// Tries everything again that failed and can end better.
     pub fn retry_all(&self) {
-        self.tell(|hub| hub.retry_failed());
+        self.worker.tell(|hub| hub.retry_failed());
     }
 
     /// Loads this one now. If there is no room for one more, the last one that
     /// began waits again.
     pub fn load_first(&self, job: JobId) {
-        self.tell(move |hub| hub.first(job));
+        self.worker.tell(move |hub| hub.first(job));
     }
 
     /// Takes them off the list, with what has come so far.
     pub fn cancel(&self, jobs: Vec<JobId>) {
-        self.tell(move |hub| hub.cancel(Some(jobs)));
+        self.worker.tell(move |hub| hub.cancel(Some(jobs)));
     }
 
     pub fn cancel_all(&self) {
-        self.tell(|hub| hub.cancel(None));
+        self.worker.tell(|hub| hub.cancel(None));
     }
 
     /// Takes back a cancellation; those begin again. Works until the next
     /// start.
     pub fn restore_jobs(&self, jobs: Vec<JobId>) {
-        self.tell(move |hub| hub.restore_jobs(jobs));
+        self.worker.tell(move |hub| hub.restore_jobs(jobs));
     }
 
     // What is here.
@@ -283,7 +263,7 @@ impl Downloads {
     /// Loads files again, in another quality if one is given. The old file goes
     /// into the recycle bin once the new one is there.
     pub fn redo(&self, files: Vec<DownloadId>, quality: Option<Quality>) -> Answer<Vec<JobId>> {
-        self.ask(move |hub| hub.redo(&files, quality))
+        self.worker.ask(move |hub| hub.redo(&files, quality))
     }
 
     /// Takes files off the list. With `recycle` they go into the recycle bin,
@@ -294,18 +274,20 @@ impl Downloads {
         files: Vec<DownloadId>,
         recycle: bool,
     ) -> Answer<Vec<(DownloadId, Error)>> {
-        self.ask_async(async move |hub| Ok(hub.remove(&files, recycle).await))
+        self.worker
+            .ask_async(async move |hub| Ok(hub.remove(&files, recycle).await))
     }
 
     /// Takes back [`Downloads::remove`]. The files come out of the recycle bin.
     /// Works until the next start.
     pub fn restore(&self, files: Vec<DownloadId>) -> Answer<()> {
-        self.ask_async(async move |hub| hub.restore(files).await)
+        self.worker
+            .ask_async(async move |hub| hub.restore(files).await)
     }
 
     /// Looks which files are still there. That also happens at the start.
     pub fn check_files(&self) {
-        self.tell(|hub| hub.spawn(Hub::check_files));
+        self.worker.tell(|hub| hub.spawn(Hub::check_files));
     }
 
     pub fn space(&self) -> Answer<Space> {
@@ -317,33 +299,6 @@ impl Downloads {
             let space = unblock(move || paths::disk_space(&folder)).await;
             let (free, total) = space.map_err(paths::storage)?;
             Ok(Space { used, free, total })
-        })
-    }
-
-    fn tell(&self, work: impl FnOnce(&Rc<Hub>) + Send + 'static) {
-        let _ = self.inbox.try_send(Box::new(work));
-    }
-
-    fn ask<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Rc<Hub>) -> T + Send + 'static,
-    ) -> Answer<T> {
-        self.ask_async(async move |hub| Ok(work(&hub)))
-    }
-
-    fn ask_async<T: Send + 'static>(
-        &self,
-        work: impl AsyncFnOnce(Rc<Hub>) -> Result<T> + Send + 'static,
-    ) -> Answer<T> {
-        let (sender, answer) = async_channel::bounded(1);
-        self.tell(move |hub| {
-            hub.spawn(async move |hub| {
-                let _ = sender.try_send(work(hub).await);
-            });
-        });
-        Box::pin(async move {
-            let answer = answer.recv().await;
-            answer.unwrap_or_else(|_| Err(paths::storage("the downloads are closed")))
         })
     }
 }
@@ -362,10 +317,7 @@ pub fn check_folder(folder: impl Into<PathBuf>) -> impl Future<Output = Result<(
 
 impl Drop for Downloads {
     fn drop(&mut self) {
-        self.inbox.close();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.worker.stop();
         self.shown.close();
     }
 }

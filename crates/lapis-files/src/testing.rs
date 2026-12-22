@@ -13,10 +13,10 @@ use bytes::Bytes;
 use futures_core::Stream;
 use lapis_model::{
     Access, Album, AlbumId, AlbumRef, AlbumSummary, Answer, Artist, ArtistId, ArtistRef, Artwork,
-    AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, Cursor, DislikeReason,
-    Download, EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media, MediaRequest, Page,
-    Picks, PlayReport, Playback, Playlist, PlaylistId, PodcastCategoryId, Purpose, Quality, Result,
-    Roamed, Song, SongId, Track, Trial, Upload, Uploading,
+    AudioRequest, AudioStream, Catalog, Cloud, CloudFile, CloudFiles, CloudSpace, Cursor,
+    DislikeReason, Download, EpisodeLabel, Error, ErrorKind, FileTags, Label, Lyrics, Media,
+    MediaRequest, Page, Picks, PlayReport, Playback, Playlist, PlaylistId, PodcastCategoryId,
+    Purpose, Quality, Result, Roamed, Song, SongId, Track, Trial, Upload, UploadStep, Uploading,
 };
 use md5::{Digest, Md5};
 
@@ -153,6 +153,15 @@ pub struct Shop {
     pub lyrics: HashMap<SongId, String>,
     /// What [`Catalog::identify`] knows, by title.
     pub known: HashMap<Arc<str>, Song>,
+    /// What is in the cloud drive, and how much that may be.
+    pub drive: Vec<CloudFile>,
+    pub capacity: u64,
+    pub uploads: Vec<Upload>,
+    /// The next answers to an upload, by the name of the file.
+    pub refuse_uploads: HashMap<Arc<str>, VecDeque<Error>>,
+    /// The upload stops here until that is changed; at the size of the file the
+    /// service has all of it and does not get done.
+    pub stop_uploads: HashMap<Arc<str>, u64>,
     addresses: Vec<Arc<[u8]>>,
     wakers: Vec<Waker>,
 }
@@ -268,6 +277,57 @@ impl Stream for Transfer {
         this.range.start = end;
         let bytes = &this.file[at as usize..end as usize];
         Poll::Ready(Some(Ok(Bytes::copy_from_slice(bytes))))
+    }
+}
+
+struct Sending {
+    service: Service,
+    name: Arc<str>,
+    size: u64,
+    sent: u64,
+    processing: bool,
+}
+
+impl Stream for Sending {
+    type Item = Result<UploadStep>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = &mut *self;
+        let mut shop = this.service.0.lock().unwrap();
+        if shop.offline {
+            return Poll::Ready(Some(Err(error(ErrorKind::Offline))));
+        }
+        let refusals = shop.refuse_uploads.get_mut(&this.name);
+        if let Some(refusal) = refusals.and_then(VecDeque::pop_front) {
+            return Poll::Ready(Some(Err(refusal)));
+        }
+        let stop = shop.stop_uploads.get(&this.name).copied();
+        let end = stop.unwrap_or(this.size + 1);
+        if this.sent < this.size.min(end) {
+            this.sent = this.size.min(end);
+            return Poll::Ready(Some(Ok(UploadStep::Sent(this.sent))));
+        }
+        if end >= this.size && !std::mem::replace(&mut this.processing, true) {
+            return Poll::Ready(Some(Ok(UploadStep::Processing)));
+        }
+        if stop.is_some() {
+            shop.wakers.push(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let file = cloud_file(shop.drive.len() as u64 + 1, &this.name, this.size);
+        shop.drive.push(file.clone());
+        Poll::Ready(Some(Ok(UploadStep::Done(file))))
+    }
+}
+
+pub fn cloud_file(id: u64, name: &str, size: u64) -> CloudFile {
+    CloudFile {
+        song: song(id, name),
+        matched: false,
+        name: name.into(),
+        size,
+        bitrate: 128_000,
+        added_at: 0,
     }
 }
 
@@ -422,17 +482,39 @@ impl Catalog for Service {
 }
 
 impl Cloud for Service {
-    fn cloud_download(&self, file: &CloudFile) -> Answer<Media> {
+    fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
         let track = Track::Song(file.song.id);
         self.answer(|shop| {
             shop.calls.push(Call::Download(track, Quality::Standard));
             let media = shop.media(track, Quality::Standard)?;
-            Ok(Media { md5: None, ..media })
+            Ok(Download {
+                media: Media { md5: None, ..media },
+                label: shop.labels.get(&track).cloned().unwrap_or_default(),
+                episode: None,
+            })
         })
     }
 
-    fn cloud_files(&self, _: Option<Cursor>) -> Answer<CloudFiles> {
-        unused()
+    fn cloud_files(&self, from: Option<Cursor>) -> Answer<CloudFiles> {
+        const PAGE: usize = 2;
+        self.answer(|shop| {
+            if shop.offline {
+                return Err(error(ErrorKind::Offline));
+            }
+            let start: usize = from.map_or(0, |from| from.as_str().parse().unwrap());
+            let end = shop.drive.len().min(start + PAGE);
+            Ok(CloudFiles {
+                page: Page {
+                    items: shop.drive[start..end].to_vec(),
+                    total: None,
+                    next: (end < shop.drive.len()).then(|| Cursor::new(end.to_string())),
+                },
+                space: CloudSpace {
+                    used: shop.drive.iter().map(|file| file.size).sum(),
+                    capacity: shop.capacity,
+                },
+            })
+        })
     }
 
     fn delete_cloud_files(&self, _: Vec<SongId>) -> Answer<Vec<SongId>> {
@@ -443,8 +525,17 @@ impl Cloud for Service {
         unused()
     }
 
-    fn upload(&self, _: Upload) -> Uploading {
-        unused()
+    fn upload(&self, upload: Upload) -> Uploading {
+        let size = std::fs::metadata(&upload.path).unwrap().len();
+        let name: Arc<str> = upload.path.file_name().unwrap().to_str().unwrap().into();
+        self.change(|shop| shop.uploads.push(upload));
+        Box::pin(Sending {
+            service: self.clone(),
+            name,
+            size,
+            sent: 0,
+            processing: false,
+        })
     }
 }
 

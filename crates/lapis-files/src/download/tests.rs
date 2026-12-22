@@ -1,5 +1,11 @@
-use std::{fs, path::Path, time::Instant};
+use std::{
+    fs,
+    path::Path,
+    thread,
+    time::{Duration, Instant},
+};
 
+use futures_lite::future::block_on;
 use lapis_model::{
     CloudFile, Episode, EpisodeId, ErrorKind, Label, PodcastId, PodcastRef, SongId, UserId, UserRef,
 };
@@ -777,6 +783,12 @@ fn episodes_and_cloud_files_are_downloaded_too() {
             .insert(Track::Episode(EpisodeId(5)), file.clone());
         shop.files.insert(track(1), file.clone());
         shop.files.insert(track(2), file);
+        let label = Label {
+            aliases: ["别名".into()].into(),
+            artwork: 77,
+            ..Label::default()
+        };
+        shop.labels.insert(track(1), label);
     });
     home.add_items(vec![
         Item::Episode(episode),
@@ -800,7 +812,10 @@ fn episodes_and_cloud_files_are_downloaded_too() {
 
     // The user's own file only gets the note, or nothing at all.
     let info = tags::read(&find(track(1)).path).unwrap();
-    assert!(info.note.is_some() && find(track(1)).path.extension().unwrap() == "MP3");
+    let note = info.note.unwrap();
+    let json = Note::parse(&note).unwrap().json;
+    assert!(json.contains("别名") && json.contains("77"), "{json}");
+    assert_eq!(find(track(1)).path.extension().unwrap(), "MP3");
     let old = fs::read(&find(track(2)).path).unwrap();
     assert_eq!(old, testing::mp3(61));
 }

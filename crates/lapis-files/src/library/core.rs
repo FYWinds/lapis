@@ -15,7 +15,7 @@ use std::{
 
 use futures_lite::future::block_on;
 use lapis_model::{Error, ErrorKind, FileId, Result};
-use lapis_store::{Database, Opened, rusqlite};
+use lapis_store::{Database, Opened, Preferences, rusqlite};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +28,7 @@ use super::{
 use crate::{
     note::Note,
     paths,
+    records::{self, Records},
     signal::Shown,
     tags::{FileInfo, Tags},
 };
@@ -133,6 +134,16 @@ struct FolderRow {
     removed: bool,
 }
 
+impl FolderRow {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path: path.into(),
+            scanned_at: None,
+            removed: false,
+        }
+    }
+}
+
 struct FolderEntry {
     row: FolderRow,
     key: String,
@@ -150,6 +161,7 @@ struct Scanning {
 
 pub(super) struct Core {
     database: Database,
+    preferences: Arc<Preferences>,
     shown: Arc<Shown<LibraryState>>,
     options: LibraryOptions,
     /// How long files have to be left alone before they are read.
@@ -182,19 +194,11 @@ pub(super) struct Core {
     closed: bool,
 }
 
-type Loaded = (Vec<(u64, String)>, Vec<(u64, String)>, u64);
+type Loaded = (Records, Records, u64);
 
 fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Loaded> {
-    let all = |table| {
-        let mut statement = file.prepare(table)?;
-        let rows =
-            statement.query_map([], |row| Ok((row.get::<_, i64>(0)? as u64, row.get(1)?)))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-    };
-    let (folders, files) = (
-        all("SELECT id, record FROM library_folders")?,
-        all("SELECT id, record FROM library_files")?,
-    );
+    let folders = records::all(file, "library_folders")?;
+    let files = records::all(file, "library_files")?;
     let last = file.query_row("SELECT ifnull(max(id), 0) FROM library_ids", [], |row| {
         row.get::<_, i64>(0)
     })?;
@@ -204,6 +208,7 @@ fn load(file: &mut rusqlite::Connection) -> rusqlite::Result<Loaded> {
 impl Core {
     pub fn new(
         database: Database,
+        preferences: Arc<Preferences>,
         shown: Arc<Shown<LibraryState>>,
         options: LibraryOptions,
         settle: Duration,
@@ -211,6 +216,7 @@ impl Core {
     ) -> Self {
         Self {
             database,
+            preferences,
             shown,
             options,
             settle,
@@ -336,25 +342,11 @@ impl Core {
     // What is written down.
 
     fn load(&mut self) {
-        let loaded = block_on(self.database.run(load)).or_else(|_| {
-            // The first try may have found out that the file is damaged. There
-            // is another one now.
-            block_on(self.database.run(load))
-        });
-        self.opened = block_on(self.database.opened()).unwrap_or(Opened::AsLeft);
-        let Ok((folders, files, last)) = loaded else {
-            return;
-        };
+        let (loaded, opened) = block_on(records::load(&self.database, load));
+        self.opened = opened;
+        let (folders, files, last) = loaded.unwrap_or_default();
         self.last_id = last;
-        for (id, record) in folders {
-            let Ok(row) = serde_json::from_str::<FolderRow>(&record) else {
-                continue;
-            };
-            self.last_id = self.last_id.max(id);
-            if !row.removed {
-                self.folders.insert(FolderId(id), FolderEntry::new(row));
-            }
-        }
+        self.load_folders(folders);
         for (id, record) in files {
             self.last_id = self.last_id.max(id);
             let id = FileId(id);
@@ -369,6 +361,55 @@ impl Core {
         }
         self.dirty.clear();
         self.save_folders();
+    }
+
+    /// Which folders there are is a setting; here is what else is known.
+    fn load_folders(&mut self, folders: Records) {
+        // Some of them may not have been readable any more.
+        let damaged = self.preferences.backup().is_some();
+        let mut listed = BTreeMap::new();
+        for path in &self.preferences.get().library.folders {
+            if let Ok(path) = paths::tidy(path)
+                && path.has_root()
+            {
+                listed.insert(paths::key(&path), path);
+            }
+        }
+        for (id, record) in folders {
+            self.last_id = self.last_id.max(id);
+            let Ok(mut row) = serde_json::from_str::<FolderRow>(&record) else {
+                continue;
+            };
+            let is_listed = listed.remove(&paths::key(&row.path)).is_some();
+            if !is_listed && row.removed {
+                continue;
+            }
+            if !is_listed && damaged {
+                self.list_folder(&row.path, true);
+            }
+            // If the settings are only wrong today, everything is still there
+            // for the next start.
+            row.removed = !is_listed && !damaged;
+            self.folders.insert(FolderId(id), FolderEntry::new(row));
+        }
+        for path in listed.into_values() {
+            let id = FolderId(self.next_id());
+            self.folders
+                .insert(id, FolderEntry::new(FolderRow::new(path)));
+        }
+    }
+
+    /// Puts a folder into the settings, or takes it out.
+    fn list_folder(&self, path: &Path, used: bool) {
+        let key = paths::key(path);
+        self.preferences.update(|settings| {
+            let folders = &mut settings.library.folders;
+            folders
+                .retain(|other| paths::tidy(other).map_or(true, |other| paths::key(&other) != key));
+            if used {
+                folders.push(path.into());
+            }
+        });
     }
 
     /// Never the same twice, whatever happens to the records.
@@ -651,17 +692,16 @@ impl Core {
             Some((id, true)) => id,
             None => FolderId(self.next_id()),
         };
-        let row = FolderRow {
-            path: path.into(),
-            scanned_at: None,
-            removed: false,
-        };
-        self.folders.insert(id, FolderEntry::new(row));
+        self.folders
+            .insert(id, FolderEntry::new(FolderRow::new(path)));
         self.start_folder(id);
         Ok(id)
     }
 
     fn start_folder(&mut self, id: FolderId) {
+        if let Some(folder) = self.folders.get(&id) {
+            self.list_folder(&folder.row.path, true);
+        }
         self.save_folders();
         self.watch_folders();
         self.scan_folders([id]);
@@ -679,6 +719,7 @@ impl Core {
         {
             let _ = watcher.unwatch(&path);
         }
+        self.list_folder(&path, false);
         self.to_scan.retain(|other| *other != id);
         if let Some(scanning) = self.scanning.as_ref().filter(|s| s.folder == id) {
             scanning.stop.store(true, Ordering::Relaxed);

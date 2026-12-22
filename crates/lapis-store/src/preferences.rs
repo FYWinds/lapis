@@ -672,6 +672,7 @@ mod tests {
             settings.appearance.theme = Theme::Dark;
             settings.signing.token = Secret::new("made-up");
             settings.remembered.volume = 10;
+            settings.library.folders.push(r"D:\Music".into());
             let shortcut = "Ctrl+J".parse().ok();
             settings
                 .shortcuts
@@ -686,6 +687,7 @@ mod tests {
         assert_eq!(after.shortcuts, Settings::default().shortcuts);
         assert_eq!(after.signing, before.signing);
         assert_eq!(after.remembered, before.remembered);
+        assert_eq!(after.library, before.library);
 
         // Undone.
         preferences.set(Settings::clone(&before));

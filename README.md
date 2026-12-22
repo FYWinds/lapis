@@ -30,7 +30,7 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
 | `lapis-device` | The device identity shown to the service, derived from the machine or made up |
 | `lapis-player` | The play queue and play modes, and getting the sound of the current song |
 | `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |
-| `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, and downloads |
+| `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, downloads, and uploads to the cloud drive |
 | `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
 | `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
 | `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |

@@ -12,17 +12,16 @@ use std::{
 use async_io::Timer;
 use blocking::unblock;
 use futures_lite::{StreamExt, future};
-use lapis_model::{
-    Artwork, AudioRequest, Container, Download, ErrorKind, Label, Media, Purpose, Song,
-};
+use lapis_model::{Artwork, AudioRequest, Container, Download, ErrorKind, Media, Purpose, Song};
 use md5::{Digest, Md5};
 
 use super::{
     hub::Hub,
-    job::{DownloadId, Downloaded, Failure, FailureKind, Item, JobId},
+    job::{DownloadId, Downloaded, FailureKind, Item, JobId},
     naming::{self, Names},
 };
 use crate::{
+    Failure,
     label::{NewTags, label, sniff},
     ncm,
     note::{FileFacts, Note, nominal_bitrate},
@@ -191,14 +190,7 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
     };
     let services = &hub.config;
     let download = match &*item {
-        Item::Cloud(file) => Download {
-            media: services.cloud.cloud_download(file).await?,
-            label: Label {
-                artwork: number_of(&file.song.album.artwork),
-                ..Label::default()
-            },
-            episode: None,
-        },
+        Item::Cloud(file) => services.cloud.cloud_download(file).await?,
         item => services.playback.download(item.track(), quality).await?,
     };
     if download.media.trial.is_some() {
@@ -212,16 +204,6 @@ async fn address(hub: &Rc<Hub>, id: JobId) -> Outcome<Download> {
         entry.address = Some((download.clone(), Instant::now()));
     }
     Ok(download)
-}
-
-/// Pictures are named by their number.
-fn number_of(artwork: &Artwork) -> u64 {
-    let Artwork::Remote(address) = artwork else {
-        return 0;
-    };
-    let name = address.rsplit('/').next().unwrap_or_default();
-    let digits = name.split(|c: char| !c.is_ascii_digit()).next();
-    digits.and_then(|digits| digits.parse().ok()).unwrap_or(0)
 }
 
 /// Notes what is going to come, and tells how much of it is here. That is
@@ -755,12 +737,5 @@ mod tests {
             let whole = format!("{address}?param=640y640&quality=100");
             assert_eq!(cover_address(address, 2.0), whole);
         }
-    }
-
-    #[test]
-    fn a_picture_tells_its_number() {
-        let number = |address: &str| number_of(&Artwork::Remote(address.into()));
-        assert_eq!(number("https://p1.music.126.net/x=/109951.jpg?a=1"), 109951);
-        assert_eq!(number("https://example.com/cover"), 0);
     }
 }
