@@ -18,6 +18,7 @@ use lapis_ui::{Toast, ToastTone, toast};
 use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
+    collection::Collection,
     engine::{Change, Changed, Engine, Notice},
     library::Library,
     login, navigator,
@@ -34,6 +35,8 @@ pub struct Services {
     pub settings: Entity<Arc<Settings>>,
     /// The account, its playlists, what it likes.
     pub library: Entity<Library>,
+    /// Its albums, artists and podcasts, once somebody asks for them.
+    pub collection: Entity<Collection>,
     /// The songs known so far.
     pub songs: Entity<Songs>,
     pub artwork: Entity<ArtworkCache>,
@@ -83,6 +86,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let services = Services {
         settings,
         library: cx.new(|_| Library::new(engine.account())),
+        collection: cx.new(|_| Collection::default()),
         songs: cx.new(|_| Songs::new()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
@@ -93,6 +97,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
+    let collection = services.collection.clone();
     let settings = services.settings.clone();
     cx.set_global(services);
 
@@ -107,6 +112,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     })
     .detach();
     library.update(cx, |library, cx| library.reload(cx));
+    let user = engine.account().map(|account| account.user.id);
+    collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
     playback.update(cx, |playback, cx| playback.start(cx));
 }
@@ -146,9 +153,12 @@ pub fn reload(cx: &mut App) {
     let services = services(cx);
     let account = services.engine.account();
     let (library, songs) = (services.library.clone(), services.songs.clone());
+    let collection = services.collection.clone();
+    let user = account.as_ref().map(|account| account.user.id);
     let arrangement = services.arrangement.clone();
     arrangement.update(cx, Arrangement::follow);
     songs.update(cx, |songs, cx| songs.clear(cx));
+    collection.update(cx, |collection, cx| collection.follow(user, cx));
     library.update(cx, |library, cx| {
         library.set_account(account, cx);
         library.reload(cx);

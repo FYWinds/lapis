@@ -1,0 +1,418 @@
+//! What the account collected besides playlists: albums, the artists it
+//! follows, the podcasts it subscribed to. Whoever shows one of them asks here
+//! whether it is in there, and changes that here, so all of them agree.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use gpui::{App, Context, Task};
+use lapis_model::{
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Page, Phase,
+    PodcastId, PodcastSummary, UserId,
+};
+use lapis_store::CacheKey;
+use lapis_ui::{IconName, Toast, ToastTone, toast};
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::{network, services::services, words};
+
+/// One kind of them.
+pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
+    fn id(&self) -> u64;
+    fn shelf(collection: &Collection) -> &Shelf<Self>;
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self>;
+    fn key() -> CacheKey<Vec<Self>>;
+    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>>;
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()>;
+    /// What is said once it is in or out.
+    fn said(&self, on: bool) -> Toast;
+    /// What is said when the service did not take it.
+    fn refused(on: bool) -> &'static str;
+}
+
+/// All of one kind, the latest first.
+pub struct Shelf<T> {
+    items: Load<Vec<T>>,
+    /// It comes in pieces, and these are all of them.
+    is_whole: bool,
+    asking: Task<()>,
+    /// What the user has changed, and wants it to be.
+    wanted: HashMap<u64, bool>,
+    /// Where those stood that were taken out.
+    places: HashMap<u64, usize>,
+    /// What the service is being told. It hears of a change that comes
+    /// meanwhile when it has answered.
+    telling: HashMap<u64, Task<()>>,
+}
+
+impl<T> Default for Shelf<T> {
+    fn default() -> Self {
+        Self {
+            items: Load::default(),
+            is_whole: false,
+            asking: Task::ready(()),
+            wanted: HashMap::new(),
+            places: HashMap::new(),
+            telling: HashMap::new(),
+        }
+    }
+}
+
+impl<T: Collected> Shelf<T> {
+    pub fn items(&self) -> &Load<Vec<T>> {
+        &self.items
+    }
+
+    /// Whether these are all there are, so that they can be counted.
+    pub fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+
+    /// Whether one of them is in it, if that is known.
+    pub fn has(&self, id: u64) -> Option<bool> {
+        self.changed(id).or_else(|| {
+            let items = self.items.value()?;
+            let found = items.iter().any(|item| item.id() == id);
+            (found || self.is_whole).then_some(found)
+        })
+    }
+
+    /// The same, as far as the user changed it here. It counts more than what
+    /// a page was told before.
+    pub fn changed(&self, id: u64) -> Option<bool> {
+        self.wanted.get(&id).copied()
+    }
+
+    fn put(&mut self, item: &T, on: bool) {
+        self.wanted.insert(item.id(), on);
+        let Some(items) = self.items.value_mut() else {
+            return;
+        };
+        let place = items.iter().position(|other| other.id() == item.id());
+        match (place, on) {
+            (Some(place), false) => {
+                items.remove(place);
+                self.places.insert(item.id(), place);
+            }
+            (None, true) => {
+                let place = self.places.remove(&item.id()).unwrap_or(0);
+                items.insert(place.min(items.len()), item.clone());
+            }
+            (Some(_), true) | (None, false) => {}
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Collection {
+    user: Option<UserId>,
+    albums: Shelf<AlbumSummary>,
+    artists: Shelf<ArtistSummary>,
+    podcasts: Shelf<PodcastSummary>,
+}
+
+impl Collection {
+    pub fn shelf<T: Collected>(&self) -> &Shelf<T> {
+        T::shelf(self)
+    }
+
+    /// Forgets what belongs to another account.
+    pub fn follow(&mut self, user: Option<UserId>, cx: &mut Context<Self>) {
+        if self.user != user {
+            *self = Self {
+                user,
+                ..Self::default()
+            };
+        }
+        cx.notify();
+    }
+
+    /// Asks for all of a kind, if nobody has yet or that failed.
+    pub fn want<T: Collected>(&mut self, cx: &mut Context<Self>) {
+        let phase = T::shelf(self).items.phase();
+        if self.user.is_some() && matches!(phase, Phase::Idle | Phase::Failed(_)) {
+            self.reload::<T>(cx);
+        }
+    }
+
+    /// Asks for all of a kind. What is known of it stays until all pieces are
+    /// there.
+    pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
+        if self.user.is_none() {
+            return;
+        }
+        let profile = services(cx).engine.profile();
+        let shelf = T::shelf_mut(self);
+        let is_new = shelf.items.value().is_none();
+        shelf.items.begin();
+        let kept = is_new.then(|| profile.cached(T::key()));
+        let first = T::ask(services(cx).backend(), None);
+        shelf.asking = cx.spawn(async move |this, cx| {
+            if let Some(kept) = kept
+                && let Ok(Some(kept)) = kept.await
+            {
+                let _ = this.update(cx, |this, cx| {
+                    let shelf = T::shelf_mut(this);
+                    shelf.items = Load::ready(kept.value);
+                    shelf.items.begin();
+                    shelf.is_whole = true;
+                    cx.notify();
+                });
+            }
+            let mut all: Vec<T> = Vec::new();
+            let mut piece = first.await;
+            loop {
+                let next = match piece {
+                    Ok(page) => {
+                        all.extend(page.items);
+                        page.next
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            network::heard(&Err::<(), _>(error.clone()), cx);
+                            T::shelf_mut(this).items.finish(Err(error));
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                let asked = this.update(cx, |this, cx| {
+                    let shelf = T::shelf_mut(this);
+                    if next.is_none() {
+                        shelf.take(all.clone());
+                    } else if !shelf.is_whole {
+                        // Better than nothing while the rest is on its way.
+                        shelf.items = Load::ready(all.clone());
+                        shelf.items.begin();
+                    }
+                    cx.notify();
+                    next.map(|next| T::ask(services(cx).backend(), Some(next)))
+                });
+                match asked {
+                    Ok(Some(asked)) => piece = asked.await,
+                    Ok(None) => break,
+                    Err(_) => return,
+                }
+            }
+            if let Err(error) = profile.cache(T::key(), all).await {
+                log::warn!("what was collected was not kept: {error}");
+            }
+        });
+        cx.notify();
+    }
+
+    fn set<T: Collected>(&mut self, item: &T, on: bool, cx: &mut Context<Self>) {
+        let shelf = T::shelf_mut(self);
+        shelf.put(item, on);
+        if !shelf.telling.contains_key(&item.id()) {
+            self.tell(item.clone(), on, cx);
+        }
+        cx.notify();
+    }
+
+    fn tell<T: Collected>(&mut self, item: T, on: bool, cx: &mut Context<Self>) {
+        let id = item.id();
+        let answer = T::tell(services(cx).backend(), id, on);
+        let telling = cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                network::heard(&answer, cx);
+                let shelf = T::shelf_mut(this);
+                // This is the end of that task, which must not be dropped
+                // while it runs.
+                shelf.telling.remove(&id).into_iter().for_each(Task::detach);
+                let wanted = shelf.changed(id).unwrap_or(on);
+                match answer {
+                    Ok(()) if wanted != on => this.tell(item, wanted, cx),
+                    Ok(()) => {}
+                    Err(error) => {
+                        if wanted == on {
+                            shelf.put(&item, !on);
+                        }
+                        let failed = Toast::new(T::refused(on));
+                        let failed = failed.description(words::trouble(&error));
+                        toast(cx, failed.tone(ToastTone::Error));
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        T::shelf_mut(self).telling.insert(id, telling);
+    }
+}
+
+impl<T: Collected> Shelf<T> {
+    /// The answer to a question that may be older than what was changed since.
+    fn take(&mut self, all: Vec<T>) {
+        let before = self.items.value_mut().map(std::mem::take);
+        self.items = Load::ready(all);
+        self.is_whole = true;
+        self.wanted.retain(|id, _| self.telling.contains_key(id));
+        let changing: Vec<(u64, bool)> = self.wanted.iter().map(|(id, on)| (*id, *on)).collect();
+        for (id, on) in changing {
+            let old = before.iter().flatten();
+            let new = self.items.value().into_iter().flatten();
+            let item = old.chain(new).find(|item| item.id() == id).cloned();
+            if let Some(item) = item {
+                self.put(&item, on);
+            }
+        }
+    }
+}
+
+/// Takes something into the collection or out of it, and says so.
+pub fn keep<T: Collected>(item: T, on: bool, cx: &mut App) {
+    let collection = services(cx).collection.clone();
+    collection.update(cx, |this, cx| this.set(&item, on, cx));
+    let said = item.said(on);
+    let said = if on {
+        said
+    } else {
+        said.action("撤销", move |_, cx| {
+            collection.update(cx, |this, cx| this.set(&item, true, cx));
+        })
+    };
+    toast(cx, said);
+}
+
+impl Collected for AlbumSummary {
+    fn id(&self) -> u64 {
+        self.id.0
+    }
+
+    fn shelf(collection: &Collection) -> &Shelf<Self> {
+        &collection.albums
+    }
+
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self> {
+        &mut collection.albums
+    }
+
+    fn key() -> CacheKey<Vec<Self>> {
+        CacheKey::saved_albums()
+    }
+
+    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+        backend.saved_albums(from)
+    }
+
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()> {
+        backend.set_album_saved(AlbumId(id), on)
+    }
+
+    fn said(&self, on: bool) -> Toast {
+        if on {
+            Toast::new("已收藏专辑").icon(IconName::Check)
+        } else {
+            Toast::new("已取消收藏").icon(IconName::HeartOff)
+        }
+    }
+
+    fn refused(on: bool) -> &'static str {
+        if on {
+            "没能收藏"
+        } else {
+            "没能取消收藏"
+        }
+    }
+}
+
+impl Collected for ArtistSummary {
+    fn id(&self) -> u64 {
+        self.id.0
+    }
+
+    fn shelf(collection: &Collection) -> &Shelf<Self> {
+        &collection.artists
+    }
+
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self> {
+        &mut collection.artists
+    }
+
+    fn key() -> CacheKey<Vec<Self>> {
+        CacheKey::followed_artists()
+    }
+
+    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+        backend.followed_artists(from)
+    }
+
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()> {
+        backend.set_artist_followed(ArtistId(id), on)
+    }
+
+    fn said(&self, on: bool) -> Toast {
+        followed(&self.name, on)
+    }
+
+    fn refused(on: bool) -> &'static str {
+        not_followed(on)
+    }
+}
+
+/// What is said when the user follows somebody or no longer does.
+pub fn followed(name: &Arc<str>, on: bool) -> Toast {
+    if on {
+        Toast::new(format!("已关注{name}")).icon(IconName::UserCheck)
+    } else {
+        Toast::new(format!("已取消关注{name}")).icon(IconName::UserX)
+    }
+}
+
+pub fn not_followed(on: bool) -> &'static str {
+    if on {
+        "没能关注"
+    } else {
+        "没能取消关注"
+    }
+}
+
+impl Collected for PodcastSummary {
+    fn id(&self) -> u64 {
+        self.id.0
+    }
+
+    fn shelf(collection: &Collection) -> &Shelf<Self> {
+        &collection.podcasts
+    }
+
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self> {
+        &mut collection.podcasts
+    }
+
+    fn key() -> CacheKey<Vec<Self>> {
+        CacheKey::my_podcasts()
+    }
+
+    fn ask(backend: &dyn Backend, _: Option<Cursor>) -> Answer<Page<Self>> {
+        let all = backend.my_podcasts();
+        Box::pin(async move {
+            Ok(Page {
+                items: all.await?,
+                total: None,
+                next: None,
+            })
+        })
+    }
+
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()> {
+        backend.set_podcast_subscribed(PodcastId(id), on)
+    }
+
+    fn said(&self, on: bool) -> Toast {
+        if on {
+            Toast::new(format!("已订阅「{}」", self.title)).icon(IconName::Check)
+        } else {
+            Toast::new("已取消订阅").icon(IconName::Podcast)
+        }
+    }
+
+    fn refused(on: bool) -> &'static str {
+        if on {
+            "没能订阅"
+        } else {
+            "没能取消订阅"
+        }
+    }
+}
