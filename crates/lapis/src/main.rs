@@ -16,6 +16,7 @@ mod dialogs;
 mod engine;
 mod episode_view;
 mod episodes;
+mod installed;
 mod introduction;
 mod keys;
 mod library;

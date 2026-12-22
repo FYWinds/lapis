@@ -1,7 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, Global, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, WeakEntity, Window, WindowControlArea, deferred, div,
-    prelude::*, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, IntoElement, Render, ScrollHandle,
+    SharedString, Subscription, Window, WindowControlArea, deferred, div, prelude::*, px,
 };
 use gpui_base::{MotionReveal, spring, transition};
 use lapis_model::{PlaylistKind, PlaylistSummary};
@@ -19,7 +18,7 @@ use crate::pages::place;
 use crate::route::Route;
 use crate::services::services;
 use crate::things::{self, Thing};
-use crate::{dialogs, login, settings};
+use crate::{dialogs, installed, login, settings};
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
@@ -189,21 +188,14 @@ pub struct Sidebar {
     _watching: [Subscription; 3],
 }
 
-struct Installed(WeakEntity<Sidebar>);
-
-impl Global for Installed {}
-
 /// Lets the user choose what is in the sidebar, and in which order.
 pub fn edit(cx: &mut App) {
-    let sidebar = cx.try_global::<Installed>().map(|it| it.0.clone());
-    if let Some(sidebar) = sidebar {
-        let _ = sidebar.update(cx, |this, cx| this.edit(true, cx));
-    }
+    installed::with(cx, |this: &mut Sidebar, cx| this.edit(true, cx));
 }
 
 impl Sidebar {
     pub fn new(navigator: Entity<Navigator>, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Installed(cx.weak_entity()));
+        installed::set(cx);
         let (library, arrangement) = {
             let services = services(cx);
             (services.library.clone(), services.arrangement.clone())
