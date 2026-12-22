@@ -3,10 +3,12 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Div, FontWeight, Hsla, IntoElement, SharedString, Window, div, prelude::*, px,
+};
 use lapis_model::{
-    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, PlayMode, PlayState, Quality,
-    Song, SongId, Track,
+    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
+    Quality, Song, SongId, Track,
 };
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
@@ -16,7 +18,7 @@ use lapis_ui::{
 use crate::playback::{MODES, QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::services::services;
-use crate::{account, artwork, navigator, words};
+use crate::{account, artwork, navigator, player, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -405,4 +407,46 @@ pub fn comments(count: Option<u64>) -> SharedString {
         None | Some(0) => SharedString::default(),
         Some(count) => format::count(count).into(),
     }
+}
+
+/// Where what plays was started from, with the way there.
+pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
+    let queue = &services(cx).playback.read(cx).snapshot().queue;
+    let line = div().flex().min_w_0();
+    if queue.is_from_line() {
+        return Some(line.child("你加到队列里的"));
+    }
+    let (kind, name, route): (_, SharedString, _) = if queue.is_roaming() {
+        ("", "私人漫游".into(), Some(Route::Roam))
+    } else {
+        let source = queue.current()?.source?;
+        let (kind, route) = match source.origin {
+            Origin::Playlist(id) => ("歌单", Some(Route::Playlist(id))),
+            Origin::Album(id) => ("专辑", Some(Route::Album(id))),
+            Origin::Artist(id) => ("歌手", Some(Route::Artist(id))),
+            Origin::Podcast(id) => ("播客", Some(Route::Podcast(id))),
+            _ => ("", None),
+        };
+        (kind, source.name.clone().into(), route)
+    };
+    let name = div()
+        .id(id)
+        .ml(px(6.))
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .child(name)
+        .when_some(route, |name, route| {
+            name.cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(move |_, _, cx| {
+                    player::leave(cx);
+                    navigator::show_playing(route, cx);
+                })
+        });
+    Some(
+        line.child(div().flex_none().child(format!("来自{kind}")))
+            .child(name),
+    )
 }

@@ -279,10 +279,18 @@ impl LyricsView {
         self.metrics = metrics;
     }
 
-    /// Is there as if it had been all along, for who begins to show it.
-    pub fn settle(&mut self) {
+    /// Is at a place as if it had been there all along, for who begins to show
+    /// it and has to know where the current line will be.
+    pub fn prepare(&mut self, at: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.origin = at.origin;
+        self.shown = self.lyrics.read(cx).sheet().cloned();
+        (self.leaving, self.arrived) = (None, None);
+        (self.layout, self.slide) = (None, None);
+        self.items.clear();
         self.snaps = true;
         self.scrolled = None;
+        self.lay_out(at.size, window, cx);
+        self.step(cx);
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {

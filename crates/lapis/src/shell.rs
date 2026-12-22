@@ -1,9 +1,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, FocusHandle, IntoElement, MouseButton,
-    MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription, Window, div,
-    prelude::*, px,
+    AnyElement, AnyView, App, Context, Div, Effect, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, NavigationDirection, Render, StyleRefinement, Subscription,
+    Window, div, prelude::*, px, with_effect,
 };
 use gpui_base::{Easing, spring};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PLAYER_BAR, SIDEBAR, TOP_BAR};
@@ -20,8 +20,9 @@ use crate::keys::{
 use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now::Now;
-use crate::now_bar::{self, NowBar, player};
+use crate::now_bar::{self, NowBar};
 use crate::playback::Turned;
+use crate::player::{self, PlayerPage};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::{self, SidePanel};
@@ -45,6 +46,7 @@ pub struct Shell {
     top_bar: Entity<TopBar>,
     now_bar: Entity<NowBar>,
     panel: Entity<SidePanel>,
+    player: Entity<PlayerPage>,
     login: Entity<LoginLayer>,
     /// The page on screen, by the count of page changes, and what was there
     /// before it until that has faded.
@@ -72,6 +74,10 @@ impl Shell {
         engine.player().set_window(window.is_window_active(), false);
         engine.set_display_scale(window.scale_factor());
         let panel = cx.new(SidePanel::new);
+        let now_bar = cx.new(|cx| NowBar::new(panel.clone(), window, cx));
+        let controls = now_bar.read(cx).controls().clone();
+        let player =
+            cx.new(|cx| PlayerPage::new(now_bar.clone(), panel.clone(), controls, window, cx));
         let page = navigator.read(cx);
         Self {
             page: (page.turns(), page.current().view.clone()),
@@ -80,7 +86,8 @@ impl Shell {
             room: PageRoom::get(cx),
             sidebar: cx.new(|cx| Sidebar::new(navigator.clone(), cx)),
             top_bar: cx.new(|cx| TopBar::new(navigator.clone(), window, cx)),
-            now_bar: cx.new(|cx| NowBar::new(panel.clone(), window, cx)),
+            now_bar,
+            player,
             _watching: [
                 // Without a focus no key would arrive anywhere.
                 cx.on_focus_lost(window, |this, window, cx| {
@@ -202,6 +209,55 @@ impl Shell {
         })
     }
 
+    /// Everything but the full page, which has come `covered` of its way over
+    /// it.
+    fn behind(&mut self, covered: f32, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let panel = self.side_panel(window, cx);
+        let room = PageRoom::get(cx);
+        let still = std::mem::replace(&mut self.room, room) == room;
+        let page = self.page(still, window, cx);
+        if let Some(palette) = Self::palette(cx) {
+            self.palette = palette;
+        }
+        let theme = cx.theme();
+        let gap = px(FLOAT_GAP);
+        let behind = div()
+            .absolute()
+            .inset_0()
+            .child(Wash::new(self.palette))
+            .child(PageTint::new(&self.navigator.read(cx).current().scroll))
+            .child(part(1).absolute().inset_0().child(page))
+            .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
+            // After the page, so that it knows how far that is scrolled now.
+            .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
+            .child(
+                part(0)
+                    .absolute()
+                    .left(gap)
+                    .top(gap)
+                    .bottom(px(BAR_ROOM) + gap)
+                    .w(px(SIDEBAR))
+                    .child(kept(self.sidebar.clone(), cx)),
+            )
+            .child(
+                part(4)
+                    .absolute()
+                    .left(gap)
+                    .right(gap)
+                    .bottom(gap)
+                    .h(px(PLAYER_BAR))
+                    .child(kept(self.now_bar.clone(), cx)),
+            );
+        if covered <= 0. {
+            return behind.into_any_element();
+        }
+        let shade = gpui::black().opacity(0.5 * covered);
+        let behind = behind
+            .bg(theme.window)
+            .child(div().absolute().inset_0().bg(shade));
+        with_effect(behind, Effect::new().scale(1. - 0.035 * covered)).into_any_element()
+    }
+
     /// Jumps a little, further in a podcast.
     fn leap(&mut self, back: bool, cx: &mut Context<Self>) {
         let is_episode = services(cx).playback.read(cx).episode().is_some();
@@ -250,16 +306,11 @@ impl Render for Shell {
         if window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
-        let panel = self.side_panel(window, cx);
-        let room = PageRoom::get(cx);
-        let still = std::mem::replace(&mut self.room, room) == room;
-        let page = self.page(still, window, cx);
-
-        if let Some(palette) = Self::palette(cx) {
-            self.palette = palette;
-        }
+        // Nothing of the rest is seen while the full page rests, so nothing of
+        // it is drawn.
+        let uncovered = self.player.read(cx).uncovered();
+        let behind = uncovered.map(|back| self.behind(back, window, cx));
         let theme = cx.theme();
-        let gap = px(FLOAT_GAP);
         let root = div()
             .id("shell")
             .relative()
@@ -283,8 +334,8 @@ impl Render for Shell {
                     .update(cx, |top_bar, cx| top_bar.focus_search(window, cx));
             }))
             .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
-            .on_action(|_: &Previous, _, cx| player(cx).previous())
-            .on_action(|_: &Next, _, cx| player(cx).next())
+            .on_action(|_: &Previous, _, cx| now_bar::player(cx).previous())
+            .on_action(|_: &Next, _, cx| now_bar::player(cx).next())
             .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(5, cx))
             .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-5, cx))
             .on_action(cx.listener(|this, _: &Like, window, cx| {
@@ -293,11 +344,14 @@ impl Render for Shell {
             .on_action(|_: &DesktopLyrics, _, cx| {
                 now_bar::toggle_desktop_lyrics(cx);
             })
-            .on_action(|_: &OpenPlayer, _, cx| {
-                if services(cx).playback.read(cx).track().is_some() {
-                    navigator::go(Route::NowPlaying, cx);
+            .on_action(|_: &OpenPlayer, _, cx| player::toggle(cx))
+            // Whoever is closer to the focus has had it before.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let page = &this.player;
+                if event.keystroke.key == "escape" && page.update(cx, PlayerPage::step_back) {
+                    cx.stop_propagation();
                 }
-            })
+            }))
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
             }))
@@ -313,30 +367,8 @@ impl Render for Shell {
                     NavigationDirection::Forward => it.go_forward(cx),
                 });
             }))
-            .child(Wash::new(self.palette))
-            .child(PageTint::new(&self.navigator.read(cx).current().scroll))
-            .child(part(1).absolute().inset_0().child(page))
-            .children(panel.map(|panel| part(2).absolute().inset_0().child(panel)))
-            // After the page, so that it knows how far that is scrolled now.
-            .child(part(3).absolute().inset_0().child(self.top_bar.clone()))
-            .child(
-                part(0)
-                    .absolute()
-                    .left(gap)
-                    .top(gap)
-                    .bottom(px(BAR_ROOM) + gap)
-                    .w(px(SIDEBAR))
-                    .child(kept(self.sidebar.clone(), cx)),
-            )
-            .child(
-                part(4)
-                    .absolute()
-                    .left(gap)
-                    .right(gap)
-                    .bottom(gap)
-                    .h(px(PLAYER_BAR))
-                    .child(kept(self.now_bar.clone(), cx)),
-            )
+            .children(behind)
+            .child(self.player.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())
             .child(ToastLayer::new())

@@ -22,6 +22,7 @@ mod now;
 mod now_bar;
 mod pages;
 mod playback;
+mod player;
 mod qr_code;
 mod queue_pane;
 mod route;
@@ -235,6 +236,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         offer_scenes(backend.clone(), cx);
         offer_verses(backend.clone(), cx);
         offer_places(cx);
+        offer_looks(cx);
         offer_sessions(backend, cx);
     }
     offer_tracks(cx);
@@ -527,6 +529,91 @@ fn offer_places(cx: &mut App) {
                 player.seek(place.min(last));
             }),
         },
+    );
+}
+
+/// A setting with a value for each option.
+#[cfg(feature = "devtools")]
+fn offer_setting<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    title: &'static str,
+    values: &'static [(&'static str, &'static str, T)],
+    get: fn(&lapis_store::Settings) -> T,
+    set: fn(&mut lapis_store::Settings, T),
+    cx: &mut App,
+) {
+    lapis_devtools::offer(
+        cx,
+        lapis_devtools::Choice {
+            id,
+            title,
+            note: "改的是设置里的那一项",
+            options: values.iter().map(|(id, name, _)| (*id, *name)).collect(),
+            current: Box::new(move |cx| {
+                if !services::are_installed(cx) {
+                    return 0;
+                }
+                let now = get(services::services(cx).settings.read(cx));
+                values.iter().position(|it| it.2 == now).unwrap_or(0)
+            }),
+            choose: Rc::new(move |index, cx| {
+                if services::are_installed(cx) {
+                    let preferences = services::services(cx).engine.preferences();
+                    preferences.update(|settings| set(settings, values[index].2));
+                }
+            }),
+        },
+    );
+}
+
+/// How the full page and the lyrics look.
+#[cfg(feature = "devtools")]
+fn offer_looks(cx: &mut App) {
+    use lapis_store::settings::{Backdrop, LyricFont, PageStyle};
+    offer_setting(
+        "page-style",
+        "播放页样式",
+        &[
+            ("split", "分栏", PageStyle::Split),
+            ("lyrics", "歌词为主", PageStyle::Lyrics),
+            ("cover", "封面铺满", PageStyle::Cover),
+        ],
+        |settings| settings.now_playing.style,
+        |settings, style| settings.now_playing.style = style,
+        cx,
+    );
+    offer_setting(
+        "backdrop",
+        "流动背景",
+        &[
+            ("clouds", "云雾", Backdrop::Clouds),
+            ("mesh", "网格", Backdrop::Mesh),
+        ],
+        |settings| settings.now_playing.backdrop,
+        |settings, backdrop| settings.now_playing.backdrop = backdrop,
+        cx,
+    );
+    offer_setting(
+        "lyric-font",
+        "歌词字体",
+        &[
+            ("interface", "跟界面一样", LyricFont::Interface),
+            ("song", "宋体", LyricFont::Song),
+            ("kai", "楷体", LyricFont::Kai),
+            ("fangsong", "仿宋", LyricFont::FangSong),
+            ("dengxian", "等线", LyricFont::DengXian),
+        ],
+        |settings| settings.lyrics.font,
+        |settings, font| settings.lyrics.font = font,
+        cx,
+    );
+    offer_setting(
+        "word-by-word",
+        "逐字跟唱",
+        &[("on", "开", true), ("off", "关", false)],
+        |settings| settings.lyrics.word_by_word,
+        |settings, on| settings.lyrics.word_by_word = on,
+        cx,
     );
 }
 

@@ -1,4 +1,6 @@
-use gpui::{App, Context, Entity, IntoElement, Render, Subscription, Window, prelude::*, px};
+use gpui::{
+    App, Bounds, Context, Entity, IntoElement, Pixels, Render, Subscription, Window, prelude::*, px,
+};
 use lapis_model::PlayState;
 use lapis_player::Player;
 use lapis_player::queue::Queue;
@@ -10,6 +12,7 @@ use std::time::Duration;
 
 use crate::controls::{self, Controls, Fit, SPEEDS, set_speed};
 use crate::now::{self, Now};
+use crate::player::{self, From};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::SidePanel;
@@ -23,6 +26,9 @@ pub struct NowBar {
     panel: Entity<SidePanel>,
     /// The whole bar: what opens from it opens above it.
     region: FloatRegion,
+    /// Where the cover is, and whether it is on its way to the full page.
+    cover: FloatRegion,
+    is_away: bool,
     /// Where the heart is, which a key gives as well.
     heart: TipAnchor,
     controls: Entity<Controls>,
@@ -80,6 +86,8 @@ impl NowBar {
             panel,
             controls,
             region: FloatRegion::new(),
+            cover: FloatRegion::new(),
+            is_away: false,
             heart: TipAnchor::new(),
         }
     }
@@ -97,18 +105,42 @@ impl NowBar {
         }
         let heart = now.like_button("like", cx);
         marks.extend(heart.map(|heart| heart.anchor(&self.heart).into_any_element()));
-        let route = match now.track {
-            lapis_model::Track::Episode(id) => Route::Episode(id),
-            _ => Route::NowPlaying,
+        let title = match now.track {
+            lapis_model::Track::Episode(id) => Link::new(now.title.clone(), move |_, cx| {
+                navigator::go(Route::Episode(id), cx);
+            }),
+            _ => Link::new(now.title.clone(), |_, cx| player::open(From::Bar, cx)),
         };
         NowPlaying {
             cover,
-            title: Link::new(now.title.clone(), move |_, cx| navigator::go(route, cx)),
+            title,
             artists: now.by.clone(),
             progress: now.progress(cx),
             state,
             marks,
-            open: Rc::new(|_, cx| navigator::go(Route::NowPlaying, cx)),
+            open: Rc::new(|_, cx| player::open(From::Bar, cx)),
+            place: self.cover.clone(),
+            is_away: self.is_away,
+        }
+    }
+
+    /// What the full page has the same buttons from.
+    pub fn controls(&self) -> &Entity<Controls> {
+        &self.controls
+    }
+
+    /// Where the bar and the cover on it were drawn last.
+    pub fn place(&self) -> Bounds<Pixels> {
+        self.region.bounds()
+    }
+
+    pub fn cover_place(&self) -> Bounds<Pixels> {
+        self.cover.bounds()
+    }
+
+    pub fn set_away(&mut self, is_away: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.is_away, is_away) != is_away {
+            cx.notify();
         }
     }
 
