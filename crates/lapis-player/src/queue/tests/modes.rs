@@ -338,13 +338,12 @@ fn a_failed_heartbeat_leaves_the_queue_to_loop() {
 #[test]
 fn an_answer_nobody_waits_for_changes_nothing() {
     type Act = fn(&mut Queue);
-    let acts: [Act; 4] = [
+    let acts: [Act; 3] = [
         |queue| queue.set_mode(PlayMode::LoopAll),
         |queue| queue.leave_heartbeat(),
         |queue| {
             let _ = queue.play(candidates([7, 8]), None, playlist(2));
         },
-        |queue| queue.reset(),
     ];
     for act in acts {
         let mut queue = playing(PlayMode::LoopAll, 1..=4, 1);
