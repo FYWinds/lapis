@@ -25,6 +25,7 @@
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
 //! theme dark
+//! quit
 //! say                      what the app has to say about itself
 //! ```
 
@@ -302,6 +303,7 @@ async fn run(
             })
             .ok_or("no such choice")?;
         }
+        "quit" => cx.update(|cx| cx.quit()),
         "exercise" => cx.update(crate::frame_log::exercise),
         "theme" => {
             let mode = words.next().and_then(AppearanceMode::from_id);

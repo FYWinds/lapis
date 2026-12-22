@@ -9,7 +9,9 @@ publish.workspace = true
 [dependencies]
 # `test-support` gives `Window::render_to_image`, which the pick tool uses for
 # its pictures. The app's `devtools` feature turns on the platform's side of it.
-gpui = { workspace = true, features = ["test-support"] }
+# `inspector` is what the tool picks with; without it only unoptimized builds
+# have that.
+gpui = { workspace = true, features = ["inspector", "test-support"] }
 gpui-base.workspace = true
 image.workspace = true
 lapis-dev-bridge.workspace = true

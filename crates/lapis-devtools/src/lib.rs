@@ -250,41 +250,46 @@ pub fn set_route(cx: &mut App, route: &str) {
     dev.save_state();
 }
 
-/// Call while building the main window. Closing that window saves its frame
-/// and quits the app, whether or not the development panel is open.
+/// Call while building the main window.
 pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     cx.global_mut::<DevTools>().main_window = Some(window.window_handle());
     remote::listen(window.window_handle(), cx);
-    window.on_window_should_close(cx, |window, cx| {
-        let (bounds, maximized) = match window.window_bounds() {
-            WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
-            WindowBounds::Maximized(bounds) => (bounds, true),
-        };
-        let dev = cx.global_mut::<DevTools>();
-        // The window was widened to make room for the pick tool's panel.
-        let panel = if dev.picker_open && !maximized {
-            picker_width(window)
-        } else {
-            px(0.)
-        };
-        dev.state.window = Some([
-            bounds.origin.x.as_f32(),
-            bounds.origin.y.as_f32(),
-            (bounds.size.width - panel).as_f32(),
-            bounds.size.height.as_f32(),
-        ]);
-        dev.state.maximized = maximized;
-        dev.save_state();
-        cx.quit();
-        true
-    });
+}
+
+/// Remembers the frame of the main window. Call when that closes.
+pub fn keep_frame(window: &Window, cx: &mut App) {
+    let (bounds, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, false),
+        WindowBounds::Maximized(bounds) => (bounds, true),
+    };
+    let dev = cx.global_mut::<DevTools>();
+    // The window was widened to make room for the pick tool's panel.
+    let panel = if dev.picker_open && !maximized {
+        picker_width(window)
+    } else {
+        px(0.)
+    };
+    dev.state.window = Some([
+        bounds.origin.x.as_f32(),
+        bounds.origin.y.as_f32(),
+        (bounds.size.width - panel).as_f32(),
+        bounds.size.height.as_f32(),
+    ]);
+    dev.state.maximized = maximized;
+    dev.save_state();
+}
+
+/// Whether nothing may come to the front: a tool looks at the windows while
+/// the user works on.
+pub fn is_in_background() -> bool {
+    std::env::var_os("LAPIS_DEV_BACKGROUND").is_some()
 }
 
 /// Adapts the options of the main window to the debug switches. With
 /// `LAPIS_DEV_BACKGROUND` set it opens behind the window in use, for a tool
 /// that looks at it while the user works on.
 pub fn window_options(mut options: WindowOptions, cx: &App) -> WindowOptions {
-    if std::env::var_os("LAPIS_DEV_BACKGROUND").is_some() {
+    if is_in_background() {
         options.focus = false;
     }
     if cx.global::<DevTools>().state.flag(FLAG_FRAME_LOG) || remote::dir().is_some() {
