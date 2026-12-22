@@ -213,7 +213,7 @@ impl Run {
                     let _ = self
                         .queue
                         .dislike(self.now, |track| id(track).is_multiple_of(5));
-                    let _ = self.queue.undo_dislike();
+                    let _ = self.queue.undo_dislike(current.unwrap_or(song(1)));
                 }
             }
             _ => {
