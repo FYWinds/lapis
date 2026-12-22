@@ -45,6 +45,9 @@ pub struct UserProfile {
     pub person: Person,
     /// Pays for a membership.
     pub is_member: bool,
+    /// Who the service confirms them to be, in its words. Missing for most.
+    #[serde(default)]
+    pub verified_as: Option<Arc<str>>,
     pub level: u32,
     /// Missing for accounts of the service itself.
     pub joined_at: Option<i64>,

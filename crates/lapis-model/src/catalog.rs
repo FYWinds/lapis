@@ -132,6 +132,8 @@ pub enum Block {
     Payment,
     /// Bought songs that may only be played from a downloaded file.
     DownloadOnly,
+    /// Its album is on sale already, the song is still to come out.
+    Unreleased,
     /// A kind of right this client does not know.
     Unsupported,
     Unknown,
@@ -250,6 +252,13 @@ pub struct Album {
     pub company: Option<Arc<str>>,
     /// All of them, disc by disc.
     pub songs: Vec<Song>,
+    /// How many of its songs are still to come out.
+    #[serde(default)]
+    pub unreleased: u32,
+    /// The account paid for it. Missing for albums that are not sold by
+    /// themselves, and when the service does not tell.
+    #[serde(default)]
+    pub bought: Option<bool>,
     /// Asked for separately; missing when that failed. The album can be shown
     /// without.
     pub stats: Option<AlbumStats>,

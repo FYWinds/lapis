@@ -9,7 +9,7 @@ use crate::{
 
 pub trait Search: Send + Sync + 'static {
     /// What everybody searches for, the most wanted first.
-    fn hot_searches(&self) -> Answer<Vec<Arc<str>>>;
+    fn hot_searches(&self) -> Answer<Vec<HotSearch>>;
 
     /// What to go on with after what was typed so far.
     fn suggestions(&self, typed: Arc<str>) -> Answer<Suggestions>;
@@ -72,6 +72,26 @@ impl Exact {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HotSearch {
+    pub words: Arc<str>,
+    /// Missing for most, and for marks this client does not know.
+    pub mark: Option<HotMark>,
+}
+
+/// Why the service points a search out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HotMark {
+    Hot,
+    New,
+    Recommended,
+    /// More than hot.
+    Blazing,
+    Rising,
+    /// Somebody paid for the place.
+    Advert,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
