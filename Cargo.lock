@@ -3281,13 +3281,19 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "hmac",
+ "http-body-util",
  "httpdate",
+ "hyper",
+ "hyper-tls",
+ "hyper-util",
  "lapis-device",
+ "lapis-disk",
  "lapis-model",
  "lapis-signer-api",
  "libloading",
  "log",
  "md-5",
+ "native-tls",
  "num-bigint",
  "percent-encoding",
  "qrcode",
@@ -3350,6 +3356,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "lapis-disk"
+version = "0.1.0"
+dependencies = [
+ "event-listener",
+ "futures-lite",
+ "tempfile",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "lapis-experiments"
 version = "0.1.0"
 dependencies = [
@@ -3368,10 +3384,10 @@ dependencies = [
  "blocking",
  "bytes",
  "crc32fast",
- "event-listener",
  "fastrand",
  "futures-core",
  "futures-lite",
+ "lapis-disk",
  "lapis-model",
  "lapis-store",
  "lofty",
@@ -3410,6 +3426,7 @@ dependencies = [
  "lapis-api",
  "lapis-audio",
  "lapis-device",
+ "lapis-disk",
  "lapis-model",
  "log",
  "md-5",
@@ -3434,6 +3451,7 @@ dependencies = [
  "event-listener",
  "futures-channel",
  "futures-lite",
+ "lapis-disk",
  "lapis-model",
  "log",
  "rusqlite",
@@ -3441,7 +3459,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit",
- "windows-sys 0.101.0",
 ]
 
 [[package]]
