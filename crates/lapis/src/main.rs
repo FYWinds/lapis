@@ -5,6 +5,7 @@ mod arrangement;
 mod artwork;
 mod asked;
 mod cards;
+mod charts;
 mod collection;
 mod comments;
 mod controls;

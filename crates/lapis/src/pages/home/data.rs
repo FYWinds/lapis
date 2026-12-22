@@ -18,6 +18,7 @@ use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
 
 use crate::asked::Asked;
+use crate::charts::{self, Charts};
 use crate::days;
 use crate::pages::files;
 use crate::pages::part::{Retry, Stand};
@@ -91,14 +92,24 @@ fn ask<T: Clone + Send + 'static>(
     cx: &mut Context<HomeData>,
 ) -> Entity<Asked<T>> {
     let asked = cx.new(make);
-    cx.observe(&asked, |_, _, cx| cx.notify()).detach();
+    follow(&asked, again, cx);
+    asked
+}
+
+/// The pages are drawn anew with what comes of it, and it is asked for once
+/// more with everything that failed.
+fn follow<T: Clone + Send + 'static>(
+    asked: &Entity<Asked<T>>,
+    again: &mut Vec<Retry>,
+    cx: &mut Context<HomeData>,
+) {
+    cx.observe(asked, |_, _, cx| cx.notify()).detach();
     let failed = asked.clone();
     again.push(Rc::new(move |cx| {
         if failed.read(cx).load().error().is_some() {
             failed.update(cx, |asked, cx| asked.again(cx));
         }
     }));
-    asked
 }
 
 /// The service sends lists of others without a single song.
@@ -245,11 +256,12 @@ impl HomeData {
     }
 
     pub fn charts(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<ChartGroup>>> {
-        let make = |cx: &mut Context<_>| Asked::new(CacheKey::charts, |it| it.charts(), cx);
-        let charts = &mut self.charts;
-        charts
-            .get_or_insert_with(|| ask(make, &mut self.again, cx))
-            .clone()
+        let charts = self.charts.get_or_insert_with(|| {
+            let charts = services(cx).charts.clone().update(cx, Charts::ask);
+            follow(&charts, &mut self.again, cx);
+            charts
+        });
+        charts.clone()
     }
 
     pub fn daily(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<DailySong>>> {
@@ -442,7 +454,7 @@ impl HomeData {
     /// All charts, in the order of the service.
     pub fn all_charts<'a>(&self, cx: &'a App) -> impl Iterator<Item = &'a Chart> + use<'a> {
         let groups = self.charts.as_ref().and_then(|it| it.read(cx).value());
-        groups.into_iter().flatten().flat_map(|group| &group.charts)
+        charts::all(groups.map_or(&[], Vec::as_slice))
     }
 
     /// The same, but its main ones come first: those the service tells the first

@@ -113,7 +113,6 @@ pub(super) fn chart_column(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    things::know_chart(chart.id, cx);
     let thing = Thing::from(chart);
     let kind = thing.kind;
     let cover = artwork::cover(&chart.artwork, chart.id.0, px(44.), window, cx);

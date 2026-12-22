@@ -13,6 +13,7 @@ use lapis_ui::{
 };
 
 use crate::arrangement::{self, Arrangement};
+use crate::charts;
 use crate::navigator::{self, Navigator};
 use crate::now::text_button;
 use crate::pages::place;
@@ -66,7 +67,7 @@ impl Entry {
     fn playlist(playlist: &PlaylistSummary, cx: &App) -> Self {
         Self {
             pin: Pin::Playlist(playlist.id),
-            route: things::playlist_route(playlist.id, cx),
+            route: charts::playlist_route(playlist.id, cx),
             icon: IconName::ListMusic,
             name: playlist.title.clone().into(),
             playlist: Some(playlist.clone()),

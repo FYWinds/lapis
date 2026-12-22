@@ -19,6 +19,7 @@ use lapis_store::{
 };
 use lapis_ui::{AppearanceMode, ColorScheme, IconName, Looks, Toast, ToastTone, toast};
 
+use crate::charts::Charts;
 use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
@@ -40,7 +41,6 @@ use crate::{
     search::History,
     settings,
     songs::Songs,
-    things,
     thumbs::Thumbs,
     updates,
 };
@@ -55,6 +55,7 @@ pub struct Services {
     pub library: Entity<Library>,
     /// Its albums, artists and podcasts, once somebody asks for them.
     pub collection: Entity<Collection>,
+    pub charts: Entity<Charts>,
     /// The songs and the episodes known so far.
     pub songs: Entity<Songs>,
     pub episodes: Entity<Episodes>,
@@ -125,6 +126,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         settings,
         library: cx.new(|_| Library::new(engine.account())),
         collection: cx.new(|_| Collection::default()),
+        charts: cx.new(|_| Charts::default()),
         songs: cx.new(|_| Songs::new()),
         episodes: cx.new(|_| Episodes::new()),
         thumbs: cx.new(|_| Thumbs::default()),
@@ -143,6 +145,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let library = services.library.clone();
     let searches = services.searches.clone();
     let collection = services.collection.clone();
+    let charts = services.charts.clone();
     let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
     let listened = services.listened.clone();
@@ -178,7 +181,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     searches.update(cx, History::follow);
     collection::watch(cx);
-    things::recall_charts(cx);
+    charts.update(cx, Charts::recall);
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
@@ -329,7 +332,7 @@ pub fn reload(cx: &mut App) {
     let account = services.engine.account();
     let library = services.library.clone();
     let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
-    let collection = services.collection.clone();
+    let (collection, charts) = (services.collection.clone(), services.charts.clone());
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     let listened = services.listened.clone();
@@ -342,6 +345,7 @@ pub fn reload(cx: &mut App) {
     episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);
     listened.update(cx, Listened::clear);
+    charts.update(cx, |charts, _| charts.forget());
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     library.update(cx, |library, cx| {
         library.set_account(account, cx);

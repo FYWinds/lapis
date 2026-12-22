@@ -18,6 +18,7 @@ use lapis_ui::{
 };
 
 use super::{Today, Turning};
+use crate::charts;
 use crate::pages::home::data::HomeData;
 use crate::pages::home::item::Play;
 use crate::pages::part::{Stand, again};
@@ -152,7 +153,7 @@ fn of_playlist(offer: Offer, near: bool, data: &Entity<HomeData>, cx: &mut App) 
         from,
         artwork,
     } = offer;
-    let is_chart = matches!(things::playlist_route(id, cx), Route::Chart(_));
+    let is_chart = matches!(charts::playlist_route(id, cx), Route::Chart(_));
     let whole = near.then(|| data.update(cx, |data, cx| data.playlist(id, cx)));
     let whole = whole.map(|whole| Stand::of(&whole, cx));
     let waits = whole.as_ref().is_some_and(Stand::is_coming);
@@ -261,7 +262,6 @@ fn choices(shown: usize, data: &Entity<HomeData>, cx: &mut App) -> Stand<Vec<Cho
                 stand => stand.map(|_| Vec::new()),
             };
         };
-        things::know_chart(chart.id, cx);
         lists.push(Offer {
             id: chart.id,
             title: "先听听大家在听什么".into(),
