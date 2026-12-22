@@ -71,15 +71,8 @@ const SILENCE_LIMIT: u32 = 10;
 const NO_SPACE: i64 = 506;
 /// Why stands deeper in the answer than usual.
 const NOT_ENTERED: i64 = 409;
-/// Against the rules. Often without a word.
-const AGAINST_RULES: i64 = 410;
 /// Wants proof of a human.
 const RISKY: i64 = -462;
-
-/// Shown to the user, in the words of the service's own client.
-const NOT_SOUND: &str = "不支持该格式";
-const TOO_LARGE: &str = "文件超过了云盘允许的大小";
-const FORBIDDEN: &str = "涉嫌违规，无法上传";
 
 /// What the hosts for uploads are told, sorted by name.
 type Fields = BTreeMap<&'static str, Value>;
@@ -391,15 +384,15 @@ impl Client {
     /// Opens the file, unless the drive would not take it.
     async fn acceptable(self: &Arc<Self>, path: &Path, ending: &str) -> Result<Content> {
         if !SOUND_ENDINGS.contains(&ending) {
-            return Err(refused(ErrorKind::Refused, "not a file it takes").with_notice(NOT_SOUND));
+            return Err(refused(ErrorKind::Unsupported, "not a file it takes"));
         }
         let content = Content::open(path)?;
         let size = content.size();
         if size == 0 {
-            return Err(refused(ErrorKind::Refused, "an empty file").with_notice(NOT_SOUND));
+            return Err(refused(ErrorKind::Unsupported, "an empty file"));
         }
         if size > self.size_limit().await {
-            return Err(refused(ErrorKind::Limit, "too large a file").with_notice(TOO_LARGE));
+            return Err(refused(ErrorKind::TooLarge, "too large a file"));
         }
         let space = self.cloud_files(None).await?.space;
         if space.capacity > 0 && space.used.saturating_add(size) > space.capacity {
@@ -710,9 +703,6 @@ impl Client {
             }) = &entered
         {
             answer.message = Some(why.clone());
-        }
-        if answer.code == AGAINST_RULES && answer.message.as_deref().is_none_or(str::is_empty) {
-            answer.message = Some(FORBIDDEN.to_owned());
         }
         answer.accept_change(&[(NO_SPACE, ErrorKind::Limit)])?;
         let entered = entered?;

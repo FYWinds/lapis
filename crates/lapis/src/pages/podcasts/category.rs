@@ -24,7 +24,7 @@ use crate::services::services;
 use crate::shell::account;
 use crate::shell::navigator::{self, Headline, Page};
 use crate::shell::route::{CategoryNumber, Route};
-use crate::text::podcasts;
+use crate::text::{common, podcasts};
 
 static META: ComponentMeta = component_meta!("PodcastCategoryPage");
 
@@ -274,7 +274,7 @@ impl CategoryPage {
         let more = is_idle.then(|| {
             let pieces = self.podcasts.clone();
             div().py(px(12.)).flex().justify_center().child(
-                Button::new("more", podcasts::load_more())
+                Button::new("more", common::load_more())
                     .variant(ButtonVariant::Ghost)
                     .on_click(move |_, _, cx| pieces.update(cx, |pieces, cx| pieces.more(cx))),
             )

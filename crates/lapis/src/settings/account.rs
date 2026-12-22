@@ -240,7 +240,7 @@ impl Content {
                                 .child(again),
                         ),
                 )
-                .child(button("my-page", text::my_page(), move |_, cx| {
+                .child(button("my-page", common::my_page(), move |_, cx| {
                     close(cx);
                     navigator::go(Route::Person(me), cx);
                 }))

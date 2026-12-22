@@ -1,7 +1,7 @@
 ### Settings, 均衡器. `.hint` is below the name of an item; `.words` are other
 ### words it is found by, and nobody sees them.
 
-settings-equalizer-curve = 均衡器
+settings-equalizer-curve = { common-equalizer }
     .words = EQ 低音 高音 频段 音效 dB
 
 # What it is set to. The first is also the hint of its button at the player, the

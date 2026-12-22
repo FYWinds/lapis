@@ -307,7 +307,7 @@ impl Below {
             let episodes = episodes.into_iter().take(6).map(Arc::new);
             let group = crate::things::episodes::Group::new(
                 episodes,
-                crate::things::episodes::mixed(text::podcasts()),
+                crate::things::episodes::mixed(common::podcasts()),
             );
             let count = group.episodes.len();
             let grid = CardGrid::new(CardShape::Row, count, move |at, width, window, cx| {
@@ -324,7 +324,7 @@ impl Below {
             })
             .into_any_element()
         };
-        let name = text::podcasts();
+        let name = common::podcasts();
         let section = stand.draw("podcasts", name, name, loading, window, cx)?;
         if !has_more {
             return Some(section);

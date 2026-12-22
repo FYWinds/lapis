@@ -47,16 +47,12 @@ fn main() {
         Ok(Taken::Ours(ground)) => Arc::new(ground),
         Ok(Taken::Running(dir)) => {
             if !instance::call(&dir) {
-                instance::complain(
-                    "lapis 已经开着，但没有回应。在任务管理器里结束它，再打开一次。",
-                );
+                instance::complain(text::app::not_answering());
             }
             return;
         }
         Err(error) => {
-            instance::complain(&format!(
-                "没能打开存放数据的文件夹，所以启动不了。\n\n{error}"
-            ));
+            instance::complain(&format!("{}\n\n{error}", text::app::no_data_folder()));
             return;
         }
     };

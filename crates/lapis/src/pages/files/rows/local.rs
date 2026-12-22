@@ -134,7 +134,7 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, cx: &mut App) {
         Some(title) if count == 1 && files => text::removed_binned(title),
         Some(title) if count == 1 => text::removed(title),
         _ if files => text::removed_songs_binned(thousands(count)),
-        _ => text::removed_songs(thousands(count)),
+        _ => common::removed_songs(thousands(count)),
     };
     let off = Off {
         ids,
@@ -189,7 +189,7 @@ pub fn local_facts(song: &LocalSong, cx: &mut App) {
     if song.cue.is_some() {
         rows.push((text::info_part(), text::info_part_cue().into()));
     }
-    rows.push((text::info_added(), day(song.added_at)));
+    rows.push((common::added_at(), day(song.added_at)));
     let online = match song.online.song() {
         Some(online) => named(&online.title, &online.artists).into(),
         None => text::info_online_none().into(),

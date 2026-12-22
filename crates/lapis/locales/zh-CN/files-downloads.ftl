@@ -9,9 +9,6 @@ files-downloads-find = 在下载里找
 files-downloads-songs = { $count } 首歌
 files-downloads-episodes = { $count } 期播客
 
-# The name of a column.
-files-downloads-downloaded-at = 下载时间
-
 files-downloads-delete = 删除…
 
 # The menu of the folder.
@@ -33,7 +30,6 @@ files-downloads-move-paused = 先不搬了，还有 { $count } 个文件
 files-downloads-move-stopped = 还有 { $count } 个文件没搬过来
 files-downloads-move-failed = 有 { $count } 个文件没搬过来
 files-downloads-stop-moving = 不搬了
-files-downloads-understood = 知道了
 
 # When there is no list to show.
 files-downloads-no-songs = 还没有下载好的歌
@@ -46,7 +42,6 @@ files-downloads-nothing-yet = 还没有下载过歌
     .to-liked = 去我喜欢的音乐里挑
 files-downloads-no-folder = 下载文件夹打不开
     .text = 找不到 { $folder }，磁盘可能没有连接
-    .change = 换个文件夹
 files-downloads-no-records = 下载的记录打不开
     .text = 以前下载的文件都还在下载文件夹里，没有变
     .open = 打开下载文件夹

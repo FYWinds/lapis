@@ -1,12 +1,9 @@
 ### What the account played lately.
 
-recent-title = 最近播放
-
 # The names of the tabs: what was played.
 recent-songs = 歌曲
 recent-playlists = 歌单
 recent-albums = 专辑
-recent-podcasts = 播客
 
 # Above the episodes, below the podcasts they are of.
 recent-episodes = 听过的节目
@@ -35,7 +32,6 @@ recent-no-albums = 还没有听过专辑
     .hint = 从专辑里播放过歌，专辑就会出现在这里
     .to-saved = 看看收藏的专辑
 recent-no-podcasts = 还没有听过播客
-    .to-podcasts = 去看看播客
 
 # When the service is not told what is played here. `recent-unreported` stands
 # above what there is all the same.

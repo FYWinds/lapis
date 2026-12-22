@@ -437,7 +437,7 @@ pub(super) fn menu(item: &Item, cx: &App) -> Menu {
     let name = if item.slot == Slot::Roam {
         common::roaming()
     } else {
-        text::local_and_downloads()
+        common::local_and_downloads()
     };
     Menu::new()
         .item(play)

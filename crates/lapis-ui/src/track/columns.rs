@@ -2,6 +2,8 @@
 
 use gpui::{Pixels, Styled as _};
 
+use crate::text::columns as text;
+
 pub(super) const GAP: f32 = 12.;
 pub(super) const PADDING: f32 = 8.;
 
@@ -52,7 +54,7 @@ pub(super) enum Side {
 }
 
 pub(super) struct Spec {
-    pub label: &'static str,
+    pub label: fn() -> &'static str,
     /// At least this wide; at most `most`, or `share` of the row.
     least: f32,
     most: f32,
@@ -77,11 +79,17 @@ impl Side {
 
 impl Spec {
     /// Always so wide.
-    const fn fixed(label: &'static str, width: f32, drop: u8) -> Self {
+    const fn fixed(label: fn() -> &'static str, width: f32, drop: u8) -> Self {
         Self::growing(label, width, width, 0., drop)
     }
 
-    const fn growing(label: &'static str, least: f32, most: f32, share: f32, drop: u8) -> Self {
+    const fn growing(
+        label: fn() -> &'static str,
+        least: f32,
+        most: f32,
+        share: f32,
+        drop: u8,
+    ) -> Self {
         Self {
             label,
             least,
@@ -112,27 +120,27 @@ impl Spec {
 impl TrackColumn {
     pub(super) const fn spec(self) -> Spec {
         match self {
-            Self::Index => Spec::fixed("#", 28., 0).middle().unsorted(),
-            Self::Cover => Spec::fixed("", 40., 0).unsorted(),
+            Self::Index => Spec::fixed(|| "#", 28., 0).middle().unsorted(),
+            Self::Cover => Spec::fixed(|| "", 40., 0).unsorted(),
             // Takes what the others leave.
-            Self::Title => Spec::fixed("歌名", 170., 0),
-            Self::Like => Spec::fixed("", 28., 3).middle().unsorted(),
-            Self::Heard => Spec::fixed("", 124., 5).end().unsorted(),
-            Self::Duration => Spec::fixed("时长", 48., 0).end(),
-            Self::Plays => Spec::fixed("播放", 64., 8).end(),
-            Self::Times => Spec::fixed("听了", 112., 0).end().unsorted(),
-            Self::Added => Spec::fixed("添加时间", 88., 9).end(),
-            Self::Played => Spec::fixed("播放时间", 96., 5).end(),
-            Self::Released => Spec::fixed("发行", 82., 9).end(),
-            Self::Published => Spec::fixed("发布", 92., 7).end(),
-            Self::Device => Spec::fixed("设备", 60., 8).unsorted(),
-            Self::Size => Spec::fixed("大小", 64., 5).end(),
-            Self::Format => Spec::fixed("格式", 48., 6),
-            Self::Move => Spec::fixed("升降", 40., 0).middle(),
-            Self::Reason => Spec::growing("推荐理由", 150., 230., 0.26, 5).unsorted(),
-            Self::Artists => Spec::growing("歌手", 110., 190., 0., 6),
-            Self::Guests => Spec::growing("合作歌手", 100., 170., 0.2, 8).unsorted(),
-            Self::Album => Spec::growing("专辑", 130., 220., 0.28, 7),
+            Self::Title => Spec::fixed(text::title, 170., 0),
+            Self::Like => Spec::fixed(|| "", 28., 3).middle().unsorted(),
+            Self::Heard => Spec::fixed(|| "", 124., 5).end().unsorted(),
+            Self::Duration => Spec::fixed(text::duration, 48., 0).end(),
+            Self::Plays => Spec::fixed(text::plays, 64., 8).end(),
+            Self::Times => Spec::fixed(text::times, 112., 0).end().unsorted(),
+            Self::Added => Spec::fixed(text::added, 88., 9).end(),
+            Self::Played => Spec::fixed(text::played, 96., 5).end(),
+            Self::Released => Spec::fixed(text::released, 82., 9).end(),
+            Self::Published => Spec::fixed(text::published, 92., 7).end(),
+            Self::Device => Spec::fixed(text::device, 60., 8).unsorted(),
+            Self::Size => Spec::fixed(text::size, 64., 5).end(),
+            Self::Format => Spec::fixed(text::format, 48., 6),
+            Self::Move => Spec::fixed(text::r#move, 40., 0).middle(),
+            Self::Reason => Spec::growing(text::reason, 150., 230., 0.26, 5).unsorted(),
+            Self::Artists => Spec::growing(text::artists, 110., 190., 0., 6),
+            Self::Guests => Spec::growing(text::guests, 100., 170., 0.2, 8).unsorted(),
+            Self::Album => Spec::growing(text::album, 130., 220., 0.28, 7),
         }
     }
 }

@@ -12,6 +12,7 @@ use crate::services::services;
 use crate::shell::account::{self, Act};
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, things as text};
 use crate::things::{self, Thing};
 
 pub const ROW: f32 = 64.;
@@ -51,9 +52,11 @@ pub fn is_me(person: &Person, cx: &App) -> bool {
 pub fn follow_button(person: &Person, among: Option<Among>, cx: &App) -> Button {
     let is_followed = is_followed(person, cx);
     let (icon, label) = match (is_followed, person.follows_back) {
-        (true, true) if among != Some(Among::Found) => (IconName::Check, "互相关注"),
-        (true, _) => (IconName::Check, "已关注"),
-        (false, _) => (IconName::Plus, "关注"),
+        (true, true) if among != Some(Among::Found) => {
+            (IconName::Check, text::following_each_other())
+        }
+        (true, _) => (IconName::Check, text::following()),
+        (false, _) => (IconName::Plus, common::follow()),
     };
     let person = person.clone();
     let button = Button::new("follow", label)
@@ -86,7 +89,7 @@ pub fn row(
     let follow = (!is_me(person, cx)).then(|| follow_button(person, Some(among), cx));
     let line = match (&person.signature, person.fan_count) {
         (Some(signature), _) => SharedString::from(signature.clone()),
-        (None, Some(fans)) => format!("{} 粉丝", count(fans)).into(),
+        (None, Some(fans)) => text::fans(count(fans)).into(),
         (None, None) => SharedString::default(),
     };
     let thing = Thing::from(person);

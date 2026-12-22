@@ -14,8 +14,6 @@ home-items-endless = 一首接一首，不会停
 home-items-roaming-at = 漫游到这首
 home-items-left-off-here = 上次停在这首
 home-items-starts-here = 从这首开始
-home-items-start-roaming = 开始漫游
-home-items-resume-roaming = 继续漫游
 home-items-open-roaming = 进入漫游
 
 # An album that is new. $kind is what else it is, like 单曲; the last is for one
@@ -48,4 +46,3 @@ home-items-see-local-music = 查看本地音乐
 home-items-resume = 继续播放
 
 # The place of the app with the downloads and the files of the user.
-home-items-local-and-downloads = 本地与下载

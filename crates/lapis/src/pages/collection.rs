@@ -149,7 +149,7 @@ impl Tab {
                 IconName::Podcast,
                 text::collection::no_podcasts(),
                 text::collection::no_podcasts_hint(),
-                to(text::collection::no_podcasts_action(), Route::Podcasts),
+                to(text::common::to_podcasts(), Route::Podcasts),
             ),
         };
         Message::new(icon, title).text(text).action(way)

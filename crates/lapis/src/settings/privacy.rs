@@ -11,7 +11,7 @@ use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
 use crate::services::services;
-use crate::text::settings_privacy as text;
+use crate::text::{common, settings_privacy as text};
 
 pub struct Content;
 
@@ -101,7 +101,7 @@ impl Shows for Content {
         let searches = Item::row("searches", text::history(), move |_, cx| match count {
             None => div().into_any_element(),
             Some(0) => value(text::history_none(), cx).into_any_element(),
-            Some(_) => button("clear-searches", text::history_clear(), move |_, cx| {
+            Some(_) => button("clear-searches", common::clear(), move |_, cx| {
                 history.update(cx, History::clear);
             })
             .into_any_element(),

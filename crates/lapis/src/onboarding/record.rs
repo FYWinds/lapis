@@ -10,11 +10,11 @@ use gpui::{
 use gpui_base::transition;
 use lapis_ui::{ActiveTheme, Icon, IconName, motion};
 
-use super::{Message, Place, Tour, aside, card, change, choices, now, text, timed, title};
-use crate::text::{onboarding, onboarding_preview as preview};
+use super::{Place, Tour, aside, card, change, choices, now, text, timed, title};
+use crate::text::{Say, common, onboarding, onboarding_preview as preview};
 
 /// What else is in the list: its name, whose it is, and when it was heard.
-const OTHERS: [[Message; 3]; 5] = [
+const OTHERS: [[Say; 3]; 5] = [
     [preview::soda, preview::soda_artist, preview::soda_when],
     [preview::eaves, preview::eaves_artist, preview::eaves_when],
     [preview::chime, preview::chime_artist, preview::chime_when],
@@ -140,7 +140,7 @@ impl Tour {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .child(head(IconName::Smartphone, preview::recent(), cx).mb(px(8.)))
+            .child(head(IconName::Smartphone, common::recent_plays(), cx).mb(px(8.)))
             .children(new)
             .children(others);
         div()

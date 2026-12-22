@@ -120,14 +120,14 @@ macro_rules! sections {
 sections! {
     Look: look, "look", text::section_look, Palette;
     Player: player, "player", text::section_player, Disc;
-    Desktop: desktop, "desktop", text::section_desktop, Captions;
+    Desktop: desktop, "desktop", common::desktop_lyrics, Captions;
     Sound: sound, "sound", text::section_sound, Headphones;
-    Equalizer: equalizer, "equalizer", text::section_equalizer, Sliders;
+    Equalizer: equalizer, "equalizer", common::equalizer, Sliders;
     Storage: storage, "storage", text::section_storage, HardDrive;
     Keys: keys, "keys", text::section_keys, Keyboard;
     System: system, "system", text::section_system, Monitor;
     Privacy: privacy, "privacy", text::section_privacy, Shield;
-    Account: account, "account", text::section_account, CircleUser;
+    Account: account, "account", common::account, CircleUser;
     Signing: signing, "signing", text::section_signing, Plug;
     About: about, "about", text::section_about, Info;
 }
@@ -606,7 +606,7 @@ impl SettingsLayer {
         let back = inner.map(|_| {
             IconButton::new("settings-back", IconName::ArrowLeft)
                 .icon_size(px(18.))
-                .tooltip(text::back())
+                .tooltip(common::go_back())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.leave_inner_pages(cx);
                     this.scroll.set_offset(gpui::point(px(0.), px(0.)));

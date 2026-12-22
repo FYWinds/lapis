@@ -10,6 +10,7 @@ use gpui_base::input::InputState;
 
 use crate::focus::focus_of;
 use crate::modal::{Handler, Shown, child_id, hold_focus, parting, shown};
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Glass, IconButton, IconName,
     component_meta, motion, window_controls,
@@ -151,7 +152,7 @@ impl RenderOnce for Dialog {
                 IconButton::new("dialog-close", IconName::X)
                     .size(px(28.))
                     .icon_size(px(16.))
-                    .tooltip("关闭")
+                    .tooltip(text::close())
                     .on_click(move |_, window, cx| close(window, cx))
             });
             let header = div()
@@ -310,8 +311,8 @@ impl ConfirmDialog {
             open,
             title: SharedString::default(),
             description: None,
-            confirm_label: "确定".into(),
-            cancel_label: "取消".into(),
+            confirm_label: text::confirm().into(),
+            cancel_label: text::cancel().into(),
             danger: false,
             on_confirm: None,
             on_close: None,

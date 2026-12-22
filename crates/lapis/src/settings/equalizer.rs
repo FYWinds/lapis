@@ -24,9 +24,7 @@ use super::eq_plot;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, change, switch};
 use crate::services::services;
-use crate::text::{common, settings_equalizer as text};
-
-type Say = fn() -> &'static str;
+use crate::text::{Say, common, settings_equalizer as text};
 
 const NAMES: [&str; BANDS] = [
     "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",

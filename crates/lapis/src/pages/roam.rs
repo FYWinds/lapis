@@ -467,9 +467,9 @@ impl RoamPage {
         let (begun, waits) = (roam.has_begun(), roam.is_waiting() && !has_failed);
         if !Self::is_on(cx) {
             let label = if begun {
-                text::roam::go_on()
+                text::common::keep_roaming()
             } else {
-                text::roam::start()
+                text::common::start_roaming()
             };
             let start = Button::new("start", label)
                 .icon(IconName::PlayFilled)

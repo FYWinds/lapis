@@ -1,7 +1,6 @@
 ### The mini player: a small card above the other windows, and its menu.
 
 desktop-mini-to-main = 回主窗口
-desktop-mini-close = 关闭迷你播放器
 
 # Below "nothing is playing".
 desktop-mini-choose-song = 在主窗口里选一首歌
@@ -19,11 +18,6 @@ desktop-mini-size-queue = 封面和播放队列
 # From the queue.
 desktop-mini-back-to-lyrics = 回到歌词
 
-# Where the song comes from. $kind is what follows, such as a playlist; its name
-# stands behind this.
-desktop-mini-from = 来自{ $kind }
-desktop-mini-from-queue = 你加到队列里的
-
 # An item that leads to the pages of what plays.
 desktop-mini-view-in-main = 在主窗口里看
 
@@ -34,8 +28,6 @@ desktop-mini-on-top = 一直在最前
 
 # Said on the card for a moment.
 desktop-mini-link-copied = 已复制链接
-desktop-mini-saved = 已收藏到「{ $playlist }」
-desktop-mini-already-saved = 已经在「{ $playlist }」里了
 
 # $reason is a sentence of its own.
 desktop-mini-not-saved = 没能收藏，{ $reason }

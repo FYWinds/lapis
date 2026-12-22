@@ -4,7 +4,6 @@
 
 # Titles of cards.
 settings-player-group-style = 样式
-settings-player-group-lyrics = 歌词
 
 # `.see` is a button that opens the page.
 settings-player-style = 播放页样式
@@ -38,9 +37,6 @@ settings-player-lyric-font = 歌词字体
     .words = 宋体 楷体
 
 settings-player-lyric-alignment = 歌词对齐
-    .left = 居左
-    .center = 居中
-    .right = 居右
     .words = 居中 左 右
 
 settings-player-word-by-word = 逐字跟唱

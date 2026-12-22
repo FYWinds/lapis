@@ -17,6 +17,8 @@ use lapis_model::{
 use lapis_ui::format::Calendar;
 use lapis_ui::{Place, TrackColumn};
 
+use crate::text::song_list as text;
+
 /// Rows from which the frame offers to drag along.
 pub const LONG: usize = 400;
 /// Of a hundred rows so many have to be in order of time for its months to
@@ -456,7 +458,7 @@ fn months(added: &[Option<i64>]) -> Vec<Place> {
             places.push(Place {
                 // What comes before the first one belongs to it as well.
                 row: if places.is_empty() { 0 } else { row },
-                label: format!("{year} 年 {} 月", month as u32).into(),
+                label: text::month(year, month as u32).into(),
                 group: year.to_string().into(),
             });
         }
@@ -652,12 +654,14 @@ mod tests {
     fn months_begin_where_the_dates_change() {
         let back: Vec<_> = (0..400).map(|row| Some(NEWEST - row * DAY)).collect();
         let places = months(&back);
-        assert_eq!((places[0].row, &*places[0].label), (0, "2025 年 6 月"));
-        assert_eq!((places[1].row, &*places[1].label), (15, "2025 年 5 月"));
+        assert_eq!(places[0].row, 0);
+        assert_eq!(places[0].label, text::month(2025, 6));
+        assert_eq!(places[1].row, 15);
+        assert_eq!(places[1].label, text::month(2025, 5));
         assert_eq!(places[6].group, "2024");
         let forth: Vec<_> = back.into_iter().rev().collect();
         let places = months(&forth);
-        assert_eq!(places.last().unwrap().label, "2025 年 6 月");
+        assert_eq!(places.last().unwrap().label, text::month(2025, 6));
         assert!(places.is_sorted_by_key(|place| place.row));
     }
 

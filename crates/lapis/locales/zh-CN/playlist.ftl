@@ -2,22 +2,14 @@
 
 playlist-find = 在歌单里找
 
-# The tab with what else there is to know.
-playlist-details = 详情
-
 # What it is, over its title, when nobody else can see it.
 playlist-private = { common-playlist } · 只有自己能看到
 
 # The header and its menu.
 playlist-created-on = { $date } 创建
-playlist-edit = 编辑歌单
-playlist-download-all = 下载全部
-playlist-delete = 删除歌单
 
 # Taking songs out. $title is that of a song.
 playlist-remove-songs = 从歌单移除
-playlist-removed-song = 已移除《{ $title }》
-playlist-removed-songs = 已移除 { $count } 首歌
 playlist-not-removed = 没能从歌单移除
 playlist-unliked-song = 已取消喜欢《{ $title }》
 playlist-unliked-songs = 已取消喜欢 { $count } 首歌
@@ -41,7 +33,6 @@ playlist-saves = 收藏
     .count = { $count } 人
 playlist-shares = 分享
     .count = { $count } 次
-playlist-blocked = 不能播放
 
 # Over the artists with the most songs in it.
 playlist-frequent-artists = 出现最多的歌手

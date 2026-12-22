@@ -99,7 +99,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
     if !state.jobs.iter().any(waits) && !stopped.is_some_and(has_failed) {
         return None;
     }
-    let choose = || Some(Fix::new(text::other_folder(), choose_folder));
+    let choose = || Some(Fix::new(common::other_folder(), choose_folder));
     let folder = &state.folder;
     let (icon, title, fix) = match stopped {
         _ if services(cx).network.read(cx).is_offline() || state.held => {
@@ -181,7 +181,7 @@ impl Carrier for DownloadCarrier {
                     can_retry: failure.kind.can_retry(),
                     // The heading has the same button.
                     fix: (is_about_folder(failure.kind) && !is_stuck)
-                        .then(|| Fix::new(text::other_folder(), choose_folder)),
+                        .then(|| Fix::new(common::other_folder(), choose_folder)),
                 }),
             }
         };

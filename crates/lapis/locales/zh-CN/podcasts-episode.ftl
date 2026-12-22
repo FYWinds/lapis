@@ -2,16 +2,10 @@
 
 # The buttons below the title.
 podcasts-episode-play-again = 再听一遍
-podcasts-episode-thumb-up = 点赞
-podcasts-episode-thumb-undo = 取消点赞
-podcasts-episode-back = 快退 15 秒
-podcasts-episode-forward = 快进 15 秒
-podcasts-episode-speed = 播放速度
 
 # Stops playing after a while. Once it is set, the time that is left stands on
 # the button instead.
 podcasts-episode-timer = 定时
-    .tooltip = 定时关闭
 
 # The name of a tab. The text there can be folded.
 podcasts-episode-introduction = 介绍

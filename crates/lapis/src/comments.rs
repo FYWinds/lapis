@@ -556,7 +556,7 @@ impl Comments {
                 .child(if is_open {
                     text::common::collapse()
                 } else {
-                    text::comments::unfold()
+                    text::common::unfold()
                 })
         });
         let quote = comment.quote.as_ref().map(|quote| {
@@ -701,7 +701,7 @@ impl Comments {
             let label = match (is_loading, is_hot) {
                 (true, _) => text::common::loading(),
                 (false, true) => text::comments::more_popular(),
-                (false, false) => text::comments::more(),
+                (false, false) => text::common::load_more(),
             };
             return div()
                 .id("more")
@@ -897,9 +897,9 @@ impl Switch for LikedComment {
 
     fn refused(&self, liked: bool, error: Error, _: &mut Comments, cx: &mut Context<Comments>) {
         let title = if liked {
-            text::comments::not_liked()
+            text::common::not_thumbed()
         } else {
-            text::comments::not_unliked()
+            text::common::not_unthumbed()
         };
         toast(cx, words::failed(title, &error));
     }

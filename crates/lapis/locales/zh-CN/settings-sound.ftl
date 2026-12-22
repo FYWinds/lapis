@@ -23,8 +23,7 @@ settings-sound-downloads = 下载
 
 # `.default` is the first in the list of devices, `.gone` is beside one that was
 # chosen and is not there.
-settings-sound-output = 输出设备
-    .default = 跟随系统默认
+settings-sound-output = { common-output-device }
     .gone = 已断开
     .words = 声卡 耳机 扬声器 蓝牙
 
@@ -40,7 +39,7 @@ settings-sound-unplugged = 设备断开时
     .waits = 暂停，接上后自动切回来
     .words = 拔掉 耳机 蓝牙 断开 暂停
 
-settings-sound-normalize = 响度均衡
+settings-sound-normalize = { common-normalize }
     .hint = 每首歌听起来差不多响，不用来回调音量
     .words = 音量平衡 标准化 忽大忽小
 

@@ -544,7 +544,7 @@ impl Today {
                     .on_click(cx.listener(|this, _, _, cx| this.reset(cx)))
             });
             return line.children(reset).child(
-                Button::new("grid-done", text::arrange_done())
+                Button::new("grid-done", common::done())
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
             );

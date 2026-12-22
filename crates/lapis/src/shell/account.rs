@@ -60,7 +60,7 @@ pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     if is_signed_in(cx) {
         item
     } else {
-        item.disabled(true).hint(text::sign_in_first())
+        item.disabled(true).hint(common::needs_account())
     }
 }
 
@@ -134,7 +134,7 @@ impl Render for AccountCapsule {
         DropdownMenu::new("account-menu", capsule, move |_, cx| {
             Menu::new()
                 .item(
-                    MenuItem::new(text::my_page())
+                    MenuItem::new(common::my_page())
                         .icon(IconName::User)
                         .on_select(move |_, cx| navigator::go(Route::Person(me), cx)),
                 )
@@ -164,16 +164,8 @@ fn appearance_item(cx: &App) -> MenuItem {
             common::follow_system(),
             AppearanceMode::Light,
         ),
-        AppearanceMode::Light => (
-            IconName::Sun,
-            text::appearance_light(),
-            AppearanceMode::Dark,
-        ),
-        AppearanceMode::Dark => (
-            IconName::Moon,
-            text::appearance_dark(),
-            AppearanceMode::System,
-        ),
+        AppearanceMode::Light => (IconName::Sun, common::light(), AppearanceMode::Dark),
+        AppearanceMode::Dark => (IconName::Moon, common::dark(), AppearanceMode::System),
     };
     MenuItem::new(text::appearance())
         .icon(icon)

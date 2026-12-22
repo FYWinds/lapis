@@ -340,7 +340,7 @@ impl CodeLogin {
         let link = matches!(self.stage, Stage::Scanned(_)).then(|| {
             link(
                 "login-other",
-                login::change_account(),
+                common::change_account(),
                 cx.listener(|this, _: &ClickEvent, _, cx| this.ask(cx)),
                 window,
                 cx,

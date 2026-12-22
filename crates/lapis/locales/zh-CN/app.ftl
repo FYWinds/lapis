@@ -29,3 +29,7 @@ app-session-left = 退出了，但登录信息没能删掉，下次打开时可�
 
 # What is written on the longest key.
 app-key-space = 空格
+
+# Why it does not start, in a box of the system's.
+app-not-answering = lapis 已经开着，但没有回应。在任务管理器里结束它，再打开一次。
+app-no-data-folder = 没能打开存放数据的文件夹，所以启动不了。

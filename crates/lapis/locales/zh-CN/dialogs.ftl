@@ -7,9 +7,9 @@ dialogs-delete-playlist = 删除「{ $title }」？
 dialogs-playlist-deleted = 已删除「{ $title }」
 dialogs-delete-failed = 没能删除歌单
 
-# Subscribing to a playlist of somebody else. `$what` is the word for a playlist
-# or for a chart.
-dialogs-subscribed = 已收藏{ $what }
+# Subscribing to a playlist of somebody else, or to a chart.
+dialogs-subscribed = 已收藏歌单
+    .chart = 已收藏榜单
 dialogs-unsubscribed = 已取消收藏
 dialogs-subscribe-failed = 没能收藏
 dialogs-unsubscribe-failed = 没能取消收藏
@@ -17,8 +17,6 @@ dialogs-unsubscribe-failed = 没能取消收藏
 # Putting songs into a playlist. `add-songs` is the title above the playlists to
 # choose from.
 dialogs-add-songs = 把 { $count } 首歌收藏到
-dialogs-added = 已收藏到「{ $playlist }」
-dialogs-already-added = 已经在「{ $playlist }」里了
 dialogs-add-failed = 没能收藏到歌单
 
 # Making a playlist.
@@ -30,7 +28,6 @@ dialogs-private = 只有自己能看到
     .hint = 不勾就是公开的，公开后改不回来
 
 # Making one of songs that are there already, such as those of the day.
-dialogs-keep-as = 存成歌单
 dialogs-keep-songs = 存下 { $count } 首
 dialogs-kept-as = 已存成「{ $playlist }」
 dialogs-kept-empty = 歌单建好了，歌没能放进去

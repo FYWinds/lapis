@@ -8,7 +8,6 @@ artist-about = 简介
 
 # The top of the page. The two numbers stand beside each other.
 artist-play-hot = 播放热门
-artist-followed = 已关注
 artist-read-introduction = 看完整的简介
 artist-song-total = { $count } 首歌
 artist-album-total = { $count } 张专辑

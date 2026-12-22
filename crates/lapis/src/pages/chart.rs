@@ -306,7 +306,12 @@ impl ChartPage {
     fn subscribe(&self, cx: &mut Context<Self>) {
         if let Some(chart) = &self.chart {
             let summary = chart.summary.clone();
-            dialogs::subscribe_to(text::common::chart(), summary, !self.is_subscribed(cx), cx);
+            dialogs::subscribe_to(
+                text::dialogs::subscribed_chart(),
+                summary,
+                !self.is_subscribed(cx),
+                cx,
+            );
         }
     }
 

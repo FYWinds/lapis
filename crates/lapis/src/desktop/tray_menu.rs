@@ -463,7 +463,7 @@ impl TrayMenu {
         let lyrics = &services(cx).settings.read(cx).desktop_lyrics;
         let (id, icon, label, switch) = match item {
             Item::Lyrics => {
-                let label = text::tray_lyrics();
+                let label = common::desktop_lyrics();
                 ("lyrics", IconName::Captions, label, Some(lyrics.shown))
             }
             Item::Lock => {

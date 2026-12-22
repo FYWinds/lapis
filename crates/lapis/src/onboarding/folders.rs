@@ -172,7 +172,7 @@ impl Tour {
                 };
                 let said = match error.kind {
                     ErrorKind::Duplicate => {
-                        Toast::new(onboarding::folder_known(name)).icon(IconName::Folder)
+                        Toast::new(common::folder_known(name)).icon(IconName::Folder)
                     }
                     ErrorKind::Refused => {
                         Toast::new(onboarding::folder_in_downloads(name)).icon(IconName::Folder)
@@ -198,7 +198,7 @@ impl Tour {
                 if folders.is_empty() {
                     toast(
                         cx,
-                        Toast::new(onboarding::folders_only()).icon(IconName::Folder),
+                        Toast::new(common::only_folders()).icon(IconName::Folder),
                     );
                 } else {
                     Self::add_folders(folders, cx);
@@ -401,7 +401,7 @@ fn row(row: &Row, scan: Option<Scan>, window: &mut Window, cx: &mut Context<Tour
     } = &row.folder;
     let id: FolderId = *id;
     let status = if !here {
-        said(onboarding::disk_missing(), cx)
+        said(common::disk_away(), cx)
     } else if scanned_at.is_none() {
         let part = scan.filter(|scan| scan.folder == id && scan.found > 0);
         let part = part.map_or(0., |scan| scan.read as f32 / scan.found as f32);

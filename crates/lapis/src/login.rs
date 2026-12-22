@@ -203,7 +203,7 @@ impl LoginLayer {
             return foot.invisible();
         }
         foot.child(
-            Button::new("login-later", login::later())
+            Button::new("login-later", common::not_now_sign_in())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
         )
     }

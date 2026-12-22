@@ -9,7 +9,6 @@ home-shelves-charts = 榜单
 home-shelves-new-releases = 新歌新专辑
 home-shelves-from-artist = 从一位歌手开始
 home-shelves-categories = 按分类逛
-home-shelves-podcasts = 播客
 
 # Headings that say more than the name. $artist has a space on the side where it
 # has a Latin letter.
@@ -23,8 +22,6 @@ home-shelves-like-song = 和《{ $song }》相似
 # Changes the shelves.
 home-shelves-arrange = 调整货架
 home-shelves-this-row = 这一排
-home-shelves-move-up = 上移
-home-shelves-move-down = 下移
 home-shelves-hide = 隐藏这一排
 home-shelves-hidden = 已隐藏「{ $shelf }」
 home-shelves-hidden-count = 隐藏了 { $count } 排

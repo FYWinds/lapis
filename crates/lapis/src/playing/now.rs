@@ -402,7 +402,7 @@ pub fn mode_menu(cx: &App) -> Menu {
                 .on_select(move |_, cx| services(cx).engine.player().set_roam_repeat(repeat))
         };
         return Menu::new()
-            .item(item(text::keep_roaming(), IconName::Radio, false))
+            .item(item(common::keep_roaming(), IconName::Radio, false))
             .item(item(text::mode_loop_one(), IconName::RepeatOne, true));
     }
     let chosen = services(cx).playback.read(cx).mode();
@@ -469,7 +469,7 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     let queue = &services(cx).playback.read(cx).snapshot().queue;
     let line = div().flex().min_w_0();
     if queue.is_from_line() {
-        return Some(line.child(text::source_added()));
+        return Some(line.child(common::from_queue()));
     }
     let (kind, name) = source(queue)?;
     let leads = queue.is_roaming()
@@ -497,7 +497,7 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     let from = if kind.is_empty() {
         text::source_other().into()
     } else {
-        text::source(kind)
+        common::from_kind(kind)
     };
     Some(line.child(div().flex_none().child(from)).child(name))
 }

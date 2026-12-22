@@ -14,6 +14,7 @@ use gpui::{
 use gpui_base::{Easing, spring, transition};
 
 use crate::palette::Palette;
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, focus, format, motion,
 };
@@ -352,7 +353,6 @@ struct Grip {
 
 impl RenderOnce for PanelEdge {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        const TIP: &str = "拖动改宽度，双击恢复";
         let grip = window
             .use_keyed_state("panel-edge", cx, |_, _| {
                 Rc::new(RefCell::new(Grip::default()))
@@ -397,7 +397,8 @@ impl RenderOnce for PanelEdge {
                         if std::mem::replace(&mut grip.borrow_mut().under, under) != under {
                             let id = ElementId::from("panel-edge-tip");
                             let anchor = Bounds::new(event.position, size(px(1.), px(1.)));
-                            floating::hover_tip(&id, anchor, &TIP.into(), under, window, cx);
+                            let tip = text::resize_panel().into();
+                            floating::hover_tip(&id, anchor, &tip, under, window, cx);
                             cx.notify(view);
                         }
                     });

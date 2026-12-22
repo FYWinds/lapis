@@ -62,7 +62,7 @@ pub fn name(shelf: HomeShelf) -> &'static str {
         HomeShelf::NewReleases => text::new_releases(),
         HomeShelf::SimilarArtists => text::from_artist(),
         HomeShelf::Categories => text::categories(),
-        HomeShelf::Podcasts => text::podcasts(),
+        HomeShelf::Podcasts => common::podcasts(),
     }
 }
 
@@ -335,13 +335,13 @@ impl Shelves {
                     .separator();
             }
             menu.item(
-                MenuItem::new(text::move_up())
+                MenuItem::new(common::move_up())
                     .icon(IconName::ArrowUp)
                     .disabled(first)
                     .on_select(act(|this, shelf, cx| this.step(shelf, -1, cx))),
             )
             .item(
-                MenuItem::new(text::move_down())
+                MenuItem::new(common::move_down())
                     .icon(IconName::ArrowDown)
                     .disabled(last)
                     .on_select(act(|this, shelf, cx| this.step(shelf, 1, cx))),

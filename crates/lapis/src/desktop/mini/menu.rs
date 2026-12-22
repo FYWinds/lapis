@@ -10,7 +10,7 @@ use crate::dialogs::{self, Kept};
 use crate::playing::transport;
 use crate::services::services;
 use crate::shell::{account::needs_account, navigator, route::Route, side_panel};
-use crate::text::{common, desktop_lyrics, desktop_mini as text};
+use crate::text::{common, desktop_mini as text};
 use crate::things::song_actions;
 use crate::{desktop, words};
 
@@ -93,8 +93,8 @@ fn keep(this: &This, song: lapis_model::SongId, cx: &App) -> MenuItem {
             let (this, title) = (this.clone(), title.clone());
             dialogs::keep(id, vec![song], cx, move |kept, cx| {
                 let (icon, said) = match kept {
-                    Kept::Yes => (IconName::Check, text::saved(title)),
-                    Kept::Already => (IconName::Check, text::already_saved(title)),
+                    Kept::Yes => (IconName::Check, common::saved_to(title)),
+                    Kept::Already => (IconName::Check, common::saved_already(title)),
                     Kept::No(error) => {
                         let why = words::trouble(&error);
                         (IconName::CircleAlert, text::not_saved(why))
@@ -183,9 +183,9 @@ pub fn all(this: &This, cx: &App) -> Menu {
             crate::settings::change(cx, |settings| settings.mini_player.on_top = !on_top);
         });
     let lyrics = MenuItem::new(if lyrics {
-        desktop_lyrics::hide()
+        common::hide_desktop_lyrics()
     } else {
-        desktop_lyrics::show()
+        common::show_desktop_lyrics()
     })
     .icon(IconName::Captions)
     .on_select(|_, cx| {
@@ -206,7 +206,7 @@ pub fn all(this: &This, cx: &App) -> Menu {
                 .on_select(does(this, Mini::go_to_main)),
         )
         .item(
-            MenuItem::new(text::close())
+            MenuItem::new(common::close_mini())
                 .icon(IconName::X)
                 .on_select(does(this, Mini::close)),
         )

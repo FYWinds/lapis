@@ -57,7 +57,7 @@ fn cloud_facts(file: &CloudFile, cx: &mut App) {
         (common::size(), size(file.size).into()),
         (common::length(), clock(file.song.duration).into()),
     ];
-    rows.extend(file.added_at.map(|at| (text::info_uploaded(), day(at))));
+    rows.extend(file.added_at.map(|at| (common::uploaded_at(), day(at))));
     rows.push((text::info_online(), online.into()));
     dialogs::tell(Facts { rows, path: None }, cx);
 }
@@ -120,5 +120,5 @@ pub fn download_cloud(files: &[Arc<CloudFile>], cx: &mut App) {
         _ => None,
     };
     let items = files.iter().map(|file| Item::Cloud((**file).clone()));
-    song_actions::download_items(items.collect(), one, ("首歌", "这些歌"), cx);
+    song_actions::download_items(items.collect(), one, song_actions::Noun::Songs, cx);
 }

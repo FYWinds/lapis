@@ -2,9 +2,6 @@
 
 album-find = 在专辑里找
 
-# The tab with what else there is to know.
-album-details = 详情
-
 # The header. $date is a day in words.
 album-released-on = { $date }发行
 album-download-all = 下载整张

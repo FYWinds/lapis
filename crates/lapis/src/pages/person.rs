@@ -400,15 +400,11 @@ impl PersonPage {
             if let Some(error) = self.playlists.read(cx).load().error() {
                 return div().child(Self::failed(&self.playlists, error));
             }
-            return div().child(
-                Section::new("made", text::person::made()).child(CardGrid::new(
-                    CardShape::Square,
-                    6,
-                    |at, width, _, _| {
-                        Card::loading(CardShape::Square, width, at).into_any_element()
-                    },
-                )),
-            );
+            return div().child(Section::new("made", text::common::own_playlists()).child(
+                CardGrid::new(CardShape::Square, 6, |at, width, _, _| {
+                    Card::loading(CardShape::Square, width, at).into_any_element()
+                }),
+            ));
         };
         let is_own = |it: &PlaylistSummary| {
             matches!(it.kind, PlaylistKind::Own | PlaylistKind::Liked)
@@ -497,8 +493,8 @@ impl PersonPage {
         })
         .titles(move |at| names[at].title.clone().into());
         let (id, title) = [
-            ("made", text::person::made()),
-            ("kept", text::person::kept()),
+            ("made", text::common::own_playlists()),
+            ("kept", text::common::saved_playlists()),
         ][which];
         let mut section = Section::new(id, title).note(thousands(total)).child(grid);
         if let Some(tool) = tool {
@@ -750,7 +746,7 @@ impl Render for PersonPage {
             }
             None => match error {
                 Some(_) if is_gone => {
-                    let back = common::back(text::person::not_found_back());
+                    let back = common::back(text::common::go_back());
                     let gone = Message::new(IconName::UserX, text::person::not_found())
                         .text(text::person::not_found_hint())
                         .action(back.icon(IconName::ArrowLeft));
@@ -777,7 +773,7 @@ impl Render for PersonPage {
                             cx,
                         ))
                         .child(self.tabs(None, cx))
-                        .child(Section::new("made", text::person::made()).child(pending))
+                        .child(Section::new("made", text::common::own_playlists()).child(pending))
                 }
             },
         };

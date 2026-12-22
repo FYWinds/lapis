@@ -62,6 +62,8 @@ pub fn trouble(error: &Error) -> SharedString {
         ErrorKind::Duplicate => words::duplicate(),
         ErrorKind::Limit => words::limit(),
         ErrorKind::Refused => words::refused(),
+        ErrorKind::Unsupported => words::unsupported(),
+        ErrorKind::TooLarge => words::too_large(),
         ErrorKind::Protocol => words::protocol(),
         ErrorKind::Storage => words::storage(),
         ErrorKind::NoOutput => words::no_output(),

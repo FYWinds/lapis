@@ -27,6 +27,7 @@ use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
 use crate::shell::route::Route;
+use crate::text::{common, things as text};
 use crate::things::song_actions::copy_link;
 use crate::{dialogs, words};
 
@@ -263,7 +264,7 @@ pub fn play(thing: &Thing, cx: &mut App) {
 pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
     with_contents(
         thing,
-        "没能播放",
+        text::play_failed(),
         move |contents, cx| {
             let playback = services(cx).playback.clone();
             playback.update(cx, |playback, cx| {
@@ -300,7 +301,7 @@ pub fn go_on(thing: &Thing, track: Track, moment: Duration, cx: &mut App) {
 fn play_at(thing: &Thing, track: Track, moment: Option<Duration>, cx: &mut App) {
     with_contents(
         thing,
-        "没能播放",
+        text::play_failed(),
         move |contents, cx| {
             let at = (contents.list.iter()).position(|candidate| candidate.track == track);
             // It may have been taken out meanwhile.
@@ -320,7 +321,7 @@ fn play_next(thing: &Thing, cx: &mut App) {
     let title = thing.title.clone();
     with_contents(
         thing,
-        "没能加进来",
+        text::queue_failed(),
         move |contents, cx| {
             song_actions::line_up(&title, contents.list, contents.source, cx);
         },
@@ -330,7 +331,7 @@ fn play_next(thing: &Thing, cx: &mut App) {
 
 /// Has all of its songs downloaded, whichever of them were known before.
 pub fn download(thing: &Thing, cx: &mut App) {
-    let failure = "没能下载";
+    let failure = crate::text::song_actions::download_failed();
     with_contents(
         thing,
         failure,
@@ -431,12 +432,12 @@ pub fn keep(thing: &Thing, on: bool, cx: &mut App) {
 /// cannot be done now.
 pub fn keep_words(thing: &Thing, kept: bool) -> (Act, &'static str) {
     match (thing.kind, kept) {
-        (Kind::Artist(_), false) => (Act::Follow, "关注"),
-        (Kind::Artist(_), true) => (Act::Follow, "取消关注"),
-        (Kind::Podcast(_), false) => (Act::Subscribe, "订阅"),
-        (Kind::Podcast(_), true) => (Act::Subscribe, "取消订阅"),
-        (_, false) => (Act::Keep, "收藏"),
-        (_, true) => (Act::Keep, "取消收藏"),
+        (Kind::Artist(_), false) => (Act::Follow, common::follow()),
+        (Kind::Artist(_), true) => (Act::Follow, text::unfollow()),
+        (Kind::Podcast(_), false) => (Act::Subscribe, text::subscribe()),
+        (Kind::Podcast(_), true) => (Act::Subscribe, text::unsubscribe()),
+        (_, false) => (Act::Keep, common::save()),
+        (_, true) => (Act::Keep, text::unsave()),
     }
 }
 
@@ -489,10 +490,10 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     if has_songs {
         let (icon, next) = song_actions::next_words(cx);
         menu = menu
-            .item(on("播放", IconName::Play, |thing, cx| {
+            .item(on(common::play(), IconName::Play, |thing, cx| {
                 play_anew(thing, false, cx);
             }))
-            .item(on("随机播放", IconName::Shuffle, |thing, cx| {
+            .item(on(common::shuffle(), IconName::Shuffle, |thing, cx| {
                 play_anew(thing, true, cx);
             }))
             .item(on(next, icon, play_next))
@@ -507,11 +508,11 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
     }
     if let Some((kind, id)) = thing.kind.address() {
         let title = thing.title.clone();
-        let link = MenuItem::new("复制链接").icon(IconName::Link);
+        let link = MenuItem::new(common::copy_link()).icon(IconName::Link);
         menu = menu.item(link.on_select(move |_, cx| copy_link(kind, id, &title, cx)));
     }
     if has_songs && !matches!(thing.kind, Kind::Podcast(_)) {
-        menu = menu.item(on("下载全部", IconName::Download, download));
+        menu = menu.item(on(text::download_all(), IconName::Download, download));
     }
     if let Some(keep) = keep {
         menu = menu.separator().item(keep.danger());
@@ -520,7 +521,7 @@ fn menu_of(thing: &Thing, is_on_shelf: bool, cx: &App) -> Menu {
         Kind::Playlist(id) if kind_of(id, cx) == PlaylistKind::Own => {
             let title = thing.title.clone();
             menu.separator().item(
-                MenuItem::new("删除歌单")
+                MenuItem::new(text::delete_playlist())
                     .icon(IconName::Trash)
                     .danger()
                     .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),

@@ -13,8 +13,6 @@ person-fans = 粉丝
 person-listened = 听过的歌
 
 # Playlists they made, and those of others they keep.
-person-made = 创建的歌单
-person-kept = 收藏的歌单
 person-create = 新建
 person-show-all = 显示全部 { $count } 个
 person-no-playlists = 还没有歌单
@@ -42,4 +40,3 @@ person-follows-nobody = { $name } 没有关注任何人
 
 person-not-found = 找不到这个用户
     .hint = 账号可能已经注销，或者链接不对
-    .back = 返回

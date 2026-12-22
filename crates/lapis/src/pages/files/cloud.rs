@@ -45,7 +45,7 @@ use crate::shell::route::Route;
 use crate::song_list::{
     BatchAct, Entry, File, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun,
 };
-use crate::text::{common, files, files_cloud};
+use crate::text::{common, files_cloud};
 use crate::things::song_actions::Pick;
 use crate::{login, words};
 
@@ -495,8 +495,8 @@ impl CloudPage {
         }
         let said = match (gone.len(), title) {
             (0, _) => None,
-            (1, Some(title)) => Some(files_cloud::deleted_one(title)),
-            (count, _) => Some(files_cloud::deleted(thousands(count))),
+            (1, Some(title)) => Some(common::deleted_song(title)),
+            (count, _) => Some(common::deleted_songs(thousands(count))),
         };
         let left = (!stays.is_empty()).then(|| files_cloud::some_stay(thousands(stays.len())));
         toast(
@@ -600,7 +600,7 @@ impl CloudPage {
                 Question {
                     title: files_cloud::no_room().into(),
                     text: files_cloud::no_room_text(capacity_words(capacity)).into(),
-                    yes: files::largest_first().into(),
+                    yes: common::largest_first().into(),
                     is_danger: false,
                     then: Rc::new(move |cx| {
                         let _ = this.update(cx, |this, cx| this.largest(cx));

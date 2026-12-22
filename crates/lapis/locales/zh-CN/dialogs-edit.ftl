@@ -1,7 +1,6 @@
 ### The dialog in which one changes what a playlist of one's own says about
 ### itself.
 
-dialogs-edit-title = 编辑歌单
 dialogs-edit-save = 保存
 dialogs-edit-saving = 正在保存
 dialogs-edit-saved = 已保存

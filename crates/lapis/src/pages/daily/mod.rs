@@ -338,7 +338,7 @@ impl DailyPage {
                     }),
             )
             .item(
-                MenuItem::new(text::daily::download_all())
+                MenuItem::new(text::common::download_all())
                     .icon(IconName::Download)
                     .on_select(move |_, cx| {
                         let songs = all.read(cx).songs.iter();

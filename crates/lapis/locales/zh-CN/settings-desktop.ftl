@@ -11,7 +11,7 @@ settings-desktop-locked = 锁定位置
 
 # What is below the line that is sung. The hint is for a translation or a
 # romanization.
-settings-desktop-second-line = 第二行
+settings-desktop-second-line = { common-second-line }
     .hint = 这首歌没有时，显示下一句
     .words = 双行 单行 翻译 音译
 
@@ -20,10 +20,10 @@ settings-desktop-size = 字号
 
 settings-desktop-sung-color = 唱过的颜色
 
-settings-desktop-direction = 方向
+settings-desktop-direction = { common-direction }
     .words = 竖着
 
-settings-desktop-alignment = 对齐
+settings-desktop-alignment = { common-alignment }
     .words = 居中 左 右
 
 settings-desktop-outline = 文字描边

@@ -463,7 +463,7 @@ impl Render for EditPlaylist {
         div()
             .child(
                 Dialog::new("edit-playlist", self.is_open)
-                    .title(dialogs_edit::title())
+                    .title(common::edit_playlist())
                     .width(px(560.))
                     .begin_with(&self.name, cx)
                     .child(body)

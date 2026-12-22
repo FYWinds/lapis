@@ -15,9 +15,8 @@ daily-exchange = 不喜欢，换一首
     .failed = 没能换一首
 
 # What can be done with all of them. `.done` is the same button when they are saved.
-daily-save = 存成歌单
+daily-save = { common-keep-as-playlist }
     .done = 已存成歌单
-daily-download-all = 下载全部
 daily-add-to-playlist = 加到已有的歌单
 
 # In place of the list.

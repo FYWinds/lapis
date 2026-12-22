@@ -22,7 +22,6 @@ comments-latest-title = 最新评论
 
 # At the end of the list.
 comments-more-popular = 更多精彩评论
-comments-more = 加载更多
 comments-more-failed = 没能加载更多评论
 
 # `.see-latest` is a link that goes on where the message ends.
@@ -30,11 +29,8 @@ comments-no-more-popular = 没有更多精彩评论了，
     .see-latest = 看看最新评论
 
 # One comment.
-comments-unfold = 展开
 comments-reply = 回复
 comments-from-place = 来自{ $place }
-comments-not-liked = 没能点赞
-comments-not-unliked = 没能取消点赞
 
 # The comment that another one answers. $name is who wrote it.
 comments-quote = @{ $name }：{ $text }

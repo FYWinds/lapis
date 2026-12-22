@@ -108,7 +108,7 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
 
 fn mini_player(cx: &App) -> MenuItem {
     let label = match mini::window(cx) {
-        Some(_) => text::close_mini(),
+        Some(_) => common::close_mini(),
         None => text::open_mini(),
     };
     MenuItem::new(label)

@@ -9,11 +9,6 @@ lyrics-large = 大
 lyrics-size = 歌词字号：{ $size }
     .tip = 歌词字号：{ $size }（点击切换）
 
-# Which side they are on.
-lyrics-left = 居左
-lyrics-center = 居中
-lyrics-right = 居右
-
 # $side is one of those above. `.tip` is on the button.
 lyrics-alignment = 歌词对齐：{ $side }
     .tip = 歌词对齐：{ $side }（点击切换）
@@ -36,10 +31,7 @@ lyrics-interlude = 间奏
 lyrics-outro = 尾奏
 
 # There are none. `.hint` is below.
-lyrics-missing = 暂无歌词
+lyrics-missing = { common-no-lyrics }
     .hint = 还没有人上传这首歌的歌词
-lyrics-instrumental = 纯音乐
+lyrics-instrumental = { common-instrumental }
     .hint = 这首曲子没有人声，请欣赏
-
-lyrics-loading = 正在加载歌词
-lyrics-not-loaded = 歌词加载失败

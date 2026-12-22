@@ -890,7 +890,7 @@ impl Page for FrontPage {
 
     fn headline(_: &Entity<Self>, _: &mut Window, _: &mut App) -> Option<Headline> {
         Some(Headline {
-            title: podcasts::title().into(),
+            title: common::podcasts().into(),
             cover: CoverArt::Sign(IconName::Podcast),
             playing: false,
             play: None,
@@ -901,7 +901,7 @@ impl Page for FrontPage {
 impl Render for FrontPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = PageFrame::new("podcasts", &self.scroll)
-            .child(ListHeader::new("header", &self.scroll, podcasts::title()))
+            .child(ListHeader::new("header", &self.scroll, common::podcasts()))
             .children(self.resume(window, cx))
             .children(self.news(window, cx))
             .children(self.offline(cx))

@@ -439,7 +439,7 @@ impl QueuePane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let this = cx.entity().downgrade();
-        now::text_button(id, text::clear(), cx, move |_, cx| {
+        now::text_button(id, common::clear(), cx, move |_, cx| {
             let _ = this.update(cx, |this, cx| this.clear(section, cx));
         })
     }

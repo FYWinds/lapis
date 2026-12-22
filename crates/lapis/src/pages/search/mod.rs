@@ -83,7 +83,7 @@ impl Tab {
             Self::Artists => text::common::artist(),
             Self::Podcasts => text::common::podcast(),
             Self::Episodes => text::common::episode(),
-            Self::Lyrics => text::search::lyrics(),
+            Self::Lyrics => text::common::lyrics(),
             Self::Users => text::search::users(),
         }
     }

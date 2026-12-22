@@ -19,8 +19,8 @@ use lapis_store::settings::{Home, PageStyle};
 use lapis_ui::{ActiveTheme, Icon, IconName, motion};
 
 use super::pictures::Pictures;
-use super::{Message, timed};
-use crate::text::{common, onboarding_preview};
+use super::timed;
+use crate::text::{Say, common, onboarding_preview};
 
 const MOVES: Duration = Duration::from_millis(560);
 /// The width over the height.
@@ -127,7 +127,7 @@ const TODAY: [[f32; 4]; PANELS] = [
 const SHELVES: [f32; 4] = [21., 14.5, 27., 22.4];
 
 /// Words large enough to read: where, how large, and what.
-fn words(home: Home) -> &'static [(f32, f32, f32, Message)] {
+fn words(home: Home) -> &'static [(f32, f32, f32, Say)] {
     match home {
         Home::Cover => &[
             (21., 15., 5.2, common::daily),

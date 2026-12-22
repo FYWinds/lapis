@@ -20,7 +20,6 @@ home-new-songs = 新歌
 home-new-albums = 新专辑
 home-new-releases = 新歌和新专辑
 home-style-songs = 风格推荐
-home-podcasts = 播客
 home-latest-downloads = 最近下载
 
 # What could not be loaded, where the heading does not say it.

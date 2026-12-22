@@ -2,9 +2,9 @@
 ### it, and how days are written. `.said` appears once something is done.
 
 # The sidebar. $name is what is pinned there.
-data-pin = 钉到侧栏
+data-pin = { common-pin }
     .said = 已把「{ $name }」钉到侧栏
-data-unpin = 从侧栏取消
+data-unpin = { common-unpin }
     .said = 已从侧栏取消「{ $name }」
 
 # Albums.
@@ -28,10 +28,6 @@ data-not-unsubscribed = 没能取消订阅
 # Songs the user likes.
 data-not-liked = 没能添加到我喜欢的音乐
 data-not-unliked = 没能取消喜欢
-
-# The thumb of an episode.
-data-not-thumbed = 没能点赞
-data-not-unthumbed = 没能取消点赞
 
 # On an episode that was heard in part. $time is a length like 12 分钟.
 data-time-left = 剩 { $time }

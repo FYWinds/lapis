@@ -3,7 +3,6 @@
 # The tabs of the page that are not kinds of things as elsewhere. The first one
 # has a little of everything.
 search-mixed = 综合
-search-lyrics = 歌词
 search-users = 用户
 
 # How many were found, beside the tabs. Those of songs and episodes are in
@@ -21,8 +20,6 @@ search-all-of-kind = 全部 { $counted }
 search-best = 最匹配
 search-albums-of-artist = { $count } 张专辑
 search-play-popular = 播放热门
-search-followed = 已关注
-search-subscribed = 已订阅
 
 # When other words were searched for than those that were typed.
 search-corrected = 显示的是「{ $words }」的结果
@@ -42,8 +39,6 @@ search-nothing = 没有找到「{ $words }」
 search-in-local = 去本地与下载里找
 
 # The panel while nothing is typed.
-search-history = 搜索历史
-    .clear = 清空
 search-hot = 热搜
     .not-loaded = 热搜没能加载出来
     .no-network = 没有网络，热搜和联想暂时看不到

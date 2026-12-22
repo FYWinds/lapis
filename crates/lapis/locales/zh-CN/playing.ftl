@@ -26,29 +26,17 @@ playing-mode-shuffle = 随机播放
 # The service recommends songs that go with one the user likes.
 playing-mode-heartbeat = 心动模式
 
-# The opposite of repeating one song while roaming: other songs come.
-playing-keep-roaming = 继续漫游
-
 # Why 心动模式 cannot be chosen. Small, behind its name in the menu.
-playing-needs-account = 登录后可用
 playing-needs-network = 离线时不可用
 playing-needs-likes = 先喜欢几首歌
-
-# Where it was started from. The name follows as a link of its own.
-
-# $kind is a word like 歌单 or 专辑.
-playing-source = 来自{ $kind }
 
 # Where only the name is known.
 playing-source-other = 来自
 
-# Nothing follows this one.
-playing-source-added = 你加到队列里的
-
 # The thumb of an episode. `.said` appears once it is done.
-playing-thumb = 点赞
+playing-thumb = { common-thumb-up }
     .said = 已点赞
-playing-unthumb = 取消点赞
+playing-unthumb = { common-thumb-undo }
     .said = 已取消点赞
 
 # The page of the player.
@@ -71,7 +59,6 @@ playing-next-not-loaded = 下一首没能加载出来
 playing-nothing-playable = 这里没有能播放的歌
 playing-heartbeat-failed = 心动模式没能开启，先用列表循环
 playing-roaming-failed = 没能开始漫游
-playing-nothing-to-roam = 暂时没有可以漫游的歌
 playing-dislike-failed = 没能告诉服务器你不喜欢这首歌
 
 # The user wanted to roam near the songs they like, and there are none.

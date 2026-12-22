@@ -605,11 +605,11 @@ impl Mini {
             .whitespace_nowrap()
             .overflow_hidden();
         if queue.is_from_line() {
-            return line.child(text::from_queue());
+            return line.child(common::from_queue());
         }
         match now::source(queue) {
             Some(("", name)) => line.child(name),
-            Some((kind, name)) => line.child(text::from(kind)).child(
+            Some((kind, name)) => line.child(common::from_kind(kind)).child(
                 div()
                     .min_w_0()
                     .truncate()

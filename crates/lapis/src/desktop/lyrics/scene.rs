@@ -128,11 +128,11 @@ impl Scene {
             let by = now.by_text();
             let is_failure = matches!(lyrics.load().phase(), Phase::Failed(_));
             let why = match lyrics.lack() {
-                Some(Lack::Missing) => text::missing(),
-                Some(Lack::Instrumental) => text::instrumental(),
-                None if is_failure => text::failed(),
+                Some(Lack::Missing) => common::no_lyrics(),
+                Some(Lack::Instrumental) => common::instrumental(),
+                None if is_failure => common::lyrics_not_loaded(),
                 None if lyrics.sheet().is_some() => text::untimed(),
-                None => text::loading(),
+                None => common::lyrics_loading(),
             };
             let below = if by.is_empty() {
                 why.into()

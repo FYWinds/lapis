@@ -114,7 +114,7 @@ fn delete(files: &[Arc<Downloaded>], with_files: bool, are_episodes: bool, cx: &
                 (true, true) => text::deleted_episodes_kept(count),
                 (true, false) => text::deleted_episodes(count),
                 (false, true) => text::deleted_songs_kept(count),
-                (false, false) => text::deleted_songs(count),
+                (false, false) => common::deleted_songs(count),
             }
         }
     };
@@ -141,7 +141,7 @@ fn download_facts(file: &Downloaded, cx: &mut App) {
         (common::format(), sealed_note(format, file.sealed).into()),
         (common::size(), size(file.size).into()),
         (common::length(), clock(file.item.duration()).into()),
-        (text::info_downloaded(), day(file.finished_at)),
+        (common::downloaded_at(), day(file.finished_at)),
     ];
     match &*file.item {
         Item::Song(song) => {

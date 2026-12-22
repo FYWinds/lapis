@@ -14,6 +14,7 @@ use lapis_store::settings::{LyricAlignment, LyricSize, Lyrics};
 use lapis_ui::{ActiveTheme, Glass, Icon, IconName, TipAnchor, focus, tipped};
 
 use super::{CurrentLyrics, choices};
+use crate::text::common;
 use crate::{
     services::services,
     settings::{self, Section},
@@ -73,9 +74,9 @@ fn next_alignment(alignment: LyricAlignment) -> LyricAlignment {
 
 fn alignment(alignment: LyricAlignment) -> (IconName, &'static str) {
     match alignment {
-        LyricAlignment::Left => (IconName::AlignStart, text::left()),
-        LyricAlignment::Center => (IconName::AlignCenter, text::center()),
-        LyricAlignment::Right => (IconName::AlignEnd, text::right()),
+        LyricAlignment::Left => (IconName::AlignStart, common::align_left()),
+        LyricAlignment::Center => (IconName::AlignCenter, common::align_center()),
+        LyricAlignment::Right => (IconName::AlignEnd, common::align_right()),
     }
 }
 

@@ -6,7 +6,6 @@
 desktop-nothing-playing = 没有在播放
 
 # The menu of the icon. The first three have a switch beside them.
-desktop-tray-lyrics = 桌面歌词
 desktop-tray-lock-lyrics = 锁定桌面歌词
 desktop-tray-mini = 迷你播放器
 desktop-tray-open = 打开 lapis
@@ -14,10 +13,6 @@ desktop-tray-open = 打开 lapis
 # Said once, when the window is closed for the first time.
 desktop-still-here = lapis 还在这里
     .text = 点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。
-
-# Buttons for an episode, on the taskbar.
-desktop-thumb = 点赞
-desktop-unthumb = 取消点赞
 
 # Buttons on the notification of an episode. There is little room.
 desktop-leap-back = 退 15 秒

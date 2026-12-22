@@ -11,7 +11,6 @@ login-ended = 登录失效了
 # Below the code: what there is without an account, and what is not.
 login-without = 搜索、歌单、排行榜和本地音乐
 login-needed = 我的歌单、收藏和每日推荐要登录
-login-later = 先不登录
 login-signed-in = 已登录
 
 login-leave = 退出登录？
@@ -23,7 +22,6 @@ login-getting-code = 正在取二维码
 login-scan = 用网易云音乐 App 扫一扫
     .hint = 扫完在手机上点确认
 login-confirm = 在手机上点确认就登录了
-login-change-account = 换个账号
 login-expired = 二维码过期了
     .renew = 换一张
 login-declined = 这次没有登录

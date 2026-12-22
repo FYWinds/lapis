@@ -2,10 +2,7 @@
 ### the side.
 
 # Names of pages, in the sidebar too.
-shell-podcasts = 播客
 shell-liked-songs = 我喜欢的音乐
-shell-recent = 最近播放
-shell-local = 本地与下载
 
 # The page with all that was saved.
 shell-collection = 收藏
@@ -22,7 +19,6 @@ shell-search-hint = 搜索音乐、歌手、歌单
 shell-panel-expand = 放大
 
 # A tab of the panel; the other one is there for an episode.
-shell-panel-lyrics = 歌词
 shell-panel-about = 介绍
 
 # The name stands behind it, as a link.

@@ -110,8 +110,8 @@ impl Entry {
 
 fn title(section: SidebarSection) -> &'static str {
     match section {
-        SidebarSection::Own => text::own_playlists(),
-        SidebarSection::Subscribed => text::saved_playlists(),
+        SidebarSection::Own => common::own_playlists(),
+        SidebarSection::Subscribed => common::saved_playlists(),
     }
 }
 
@@ -398,11 +398,11 @@ impl Sidebar {
         let item = match (self.editing, is_pin) {
             // Without the way home one could get lost.
             (true, true) if pin != Pin::Home => {
-                item.tool(IconName::Minus, text::unpin(), move |_, cx| {
+                item.tool(IconName::Minus, common::unpin(), move |_, cx| {
                     arrangement::pin(pin, false, name.clone(), cx);
                 })
             }
-            (true, false) => item.tool(IconName::Plus, text::pin(), move |_, cx| {
+            (true, false) => item.tool(IconName::Plus, common::pin(), move |_, cx| {
                 arrangement::pin(pin, true, name.clone(), cx);
             }),
             _ => item,
@@ -433,7 +433,7 @@ impl Sidebar {
             .low(low)
             .within(&self.scroll)
             .on_click(move |_, _, cx| navigator::go(route, cx))
-            .tool(IconName::Plus, text::pin(), move |_, cx| {
+            .tool(IconName::Plus, common::pin(), move |_, cx| {
                 arrangement::pin(pin, true, name.clone(), cx);
             });
         let item = item.into_any_element();
@@ -569,7 +569,7 @@ impl Sidebar {
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().flex_1().child(text::edit()))
             .child(
-                Button::new("done-editing", text::edit_done())
+                Button::new("done-editing", common::done())
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.edit(false, cx))),
             );
@@ -753,9 +753,9 @@ fn menu(
                 })
         };
         menu = menu
-            .item(step(text::move_up(), IconName::ArrowUp, -1, at == 0))
+            .item(step(common::move_up(), IconName::ArrowUp, -1, at == 0))
             .item(step(
-                text::move_down(),
+                common::move_down(),
                 IconName::ArrowDown,
                 1,
                 at + 1 == count,
@@ -772,7 +772,7 @@ fn menu(
     };
     let (id, title) = (playlist.id, playlist.title.clone());
     let last = match playlist.kind {
-        PlaylistKind::Own => MenuItem::new(text::delete_playlist())
+        PlaylistKind::Own => MenuItem::new(common::delete_playlist())
             .icon(IconName::Trash)
             .danger()
             .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),

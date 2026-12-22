@@ -425,7 +425,7 @@ impl Transfers {
             ),
         };
         let (icon, tip) = if Self::is_folded(cx) {
-            (IconName::ChevronDown, text::unfold())
+            (IconName::ChevronDown, common::unfold())
         } else {
             (IconName::ChevronUp, common::collapse())
         };

@@ -508,7 +508,7 @@ impl SidePanel {
         let words = if now.is_episode() {
             text::panel_about()
         } else {
-            text::panel_lyrics()
+            common::lyrics()
         };
         let mut tabs = vec![
             (Tab::Lyrics, words, SharedString::default()),

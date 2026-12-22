@@ -27,6 +27,5 @@ playing-queue-to-roaming = 去漫游页
 playing-queue-recommended = 推荐
 
 # What is done to it.
-playing-queue-clear = 清空
 playing-queue-move-first = 移到最前
 playing-queue-remove = 从队列移除

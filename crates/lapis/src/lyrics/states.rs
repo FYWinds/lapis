@@ -150,7 +150,7 @@ pub(super) fn failure(place: Place, error: &Error, cx: &App) -> AnyElement {
         .color(theme.ink(0.7));
     place.block(
         sign.into_any_element(),
-        text::not_loaded(),
+        common::lyrics_not_loaded(),
         words::trouble(error),
         Some(retry.into_any_element()),
         cx,
@@ -207,7 +207,7 @@ pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
                         .size(px(14.))
                         .color(theme.ink(0.55)),
                 )
-                .child(text::loading()),
+                .child(common::lyrics_loading()),
         );
     div()
         .absolute()

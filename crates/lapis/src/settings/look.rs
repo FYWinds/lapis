@@ -40,8 +40,8 @@ impl Shows for Content {
                     common::follow_system(),
                     art::both_windows(width, cx),
                 ),
-                Picture::new(Theme::Light, text::theme_light(), art::window(false, cx)),
-                Picture::new(Theme::Dark, text::theme_dark(), art::window(true, cx)),
+                Picture::new(Theme::Light, common::light(), art::window(false, cx)),
+                Picture::new(Theme::Dark, common::dark(), art::window(true, cx)),
             ];
             let field = setting!(appearance.theme);
             pictures("theme", Framing::Framed, choices, field, window, cx)
@@ -53,7 +53,7 @@ impl Shows for Content {
         let accents = Item::row("accent", text::accent(), move |window, cx| {
             let choices = Accent::ALL.iter().map(|&accent| {
                 let scheme = scheme(accent);
-                (accent, scheme.name.into(), art::accent(scheme))
+                (accent, scheme.name().into(), art::accent(scheme))
             });
             dots(
                 "accent",
@@ -64,7 +64,7 @@ impl Shows for Content {
                 cx,
             )
         })
-        .hint(scheme(accent).name)
+        .hint(scheme(accent).name())
         .words(text::accent_words())
         .of(setting!(appearance.accent));
 
@@ -106,7 +106,7 @@ impl Shows for Content {
         .words(text::motion_words());
 
         let sidebar = Item::row("sidebar", text::sidebar(), |_, _| {
-            button("edit-sidebar", text::sidebar_edit(), |_, cx| {
+            button("edit-sidebar", common::edit_sidebar(), |_, cx| {
                 close(cx);
                 sidebar::edit(cx);
             })

@@ -9,9 +9,6 @@ files-unknown-disk = 磁盘
 # The format of a file that has no name of its own here.
 files-other-format = 其他
 
-# Puts a list in order, to see what one could do without.
-files-largest-first = 从大到小看
-
 # Above what was found on one page. `$page` is the title of the other one.
 files-found-elsewhere = 「{ $page }」里也有 { $count } 首
 

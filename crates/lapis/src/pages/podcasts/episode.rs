@@ -435,9 +435,9 @@ impl EpisodePage {
             .round()
             .lit(is_liked)
             .tooltip(if is_liked {
-                text::thumb_undo()
+                common::thumb_undo()
             } else {
-                text::thumb_up()
+                common::thumb_up()
             })
             .locked(account::locked(Act::Thumb, cx))
             .on_click(move |_, _, cx| {
@@ -471,9 +471,9 @@ impl EpisodePage {
     /// Fifteen seconds back or on, while it is what plays.
     fn leap(&self, back: bool, cx: &App) -> BarButton {
         let (id, tip) = if back {
-            ("back", text::back())
+            ("back", common::leap_back())
         } else {
-            ("on", text::forward())
+            ("on", common::leap_on())
         };
         BarButton::leap(id, back)
             .size(px(34.))
@@ -493,7 +493,7 @@ impl EpisodePage {
             .round()
             .min_width(px(52.))
             .lit((speed - 1.).abs() > 0.001)
-            .tooltip(text::speed());
+            .tooltip(common::speed());
         self.controls.read(cx).speed_popover("speed", button)
     }
 
@@ -749,7 +749,7 @@ fn sleep(cx: &App) -> DropdownMenu {
         .icon(IconName::Timer)
         .round()
         .lit(is_set)
-        .tooltip(text::timer_tooltip());
+        .tooltip(common::sleep_timer());
     DropdownMenu::new("sleep", button, |_, cx| sleep_menu(cx))
 }
 

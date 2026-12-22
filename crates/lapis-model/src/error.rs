@@ -42,6 +42,10 @@ pub enum ErrorKind {
     Outdated,
     /// The service understood and will not do it. Trying again does not help.
     Refused,
+    /// Not a kind of file that is taken.
+    Unsupported,
+    /// A larger file than is taken.
+    TooLarge,
     /// This client does not understand the answer.
     Protocol,
     /// Something on this machine could not be read or written.

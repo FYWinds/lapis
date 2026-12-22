@@ -247,7 +247,7 @@ pub fn view(
     let unplayable = trouble.unplayable.clone();
     let broken = Block {
         id: "unplayable",
-        title: text::unplayable(),
+        title: common::unplayable(),
         songs: &trouble.unplayable,
         is_open: open.contains(&Part::Unplayable),
         tool: small("ignore", text::ignore())

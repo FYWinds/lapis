@@ -61,7 +61,7 @@ fn tabs() -> [(Tab, &'static str); 3] {
     [
         (Tab::Songs, text::common::song()),
         (Tab::Comments, text::common::comments()),
-        (Tab::Details, text::album::details()),
+        (Tab::Details, text::common::details()),
     ]
 }
 

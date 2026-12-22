@@ -254,9 +254,9 @@ fn roam(cx: &App) -> Item {
         seed: song.as_ref().map_or(3, |song| artwork::seed(&song.album)),
         body: Body::Now(song),
         label: if begun {
-            text::resume_roaming()
+            common::keep_roaming()
         } else {
-            text::start_roaming()
+            common::start_roaming()
         },
         more: text::open_roaming().into(),
         route: Route::Roam,

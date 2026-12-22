@@ -78,7 +78,7 @@ impl ArtistPage {
             .disabled(is_empty)
             .on_click(cx.listener(|this, _, _, cx| this.play(cx)));
         let (label, icon) = if kept {
-            (text::artist::followed(), IconName::UserCheck)
+            (text::common::followed(), IconName::UserCheck)
         } else {
             (text::common::follow(), IconName::UserPlus)
         };

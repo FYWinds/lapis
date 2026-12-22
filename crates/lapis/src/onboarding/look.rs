@@ -10,14 +10,14 @@ use lapis_ui::{ActiveTheme, Segmented};
 
 use super::choices::Card;
 use super::preview::View;
-use super::{Message, Place, Tour, change, choices, now, title};
+use super::{Place, Tour, change, choices, now, title};
 use crate::settings::{home_name, style_name};
-use crate::text::{common, onboarding};
+use crate::text::{Say, common, onboarding};
 
-const THEMES: [(Theme, Message); 3] = [
+const THEMES: [(Theme, Say); 3] = [
     (Theme::System, common::follow_system),
-    (Theme::Dark, onboarding::dark),
-    (Theme::Light, onboarding::light),
+    (Theme::Dark, common::dark),
+    (Theme::Light, common::light),
 ];
 /// Between two cards.
 const GAP: f32 = 12.;

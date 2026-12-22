@@ -84,8 +84,8 @@ fn keep(thing: &Thing, cx: &App) -> Option<Button> {
     let (act, label) = things::keep_words(thing, is_kept);
     let (label, icon) = match (is_kept, act) {
         (false, _) => (label, IconName::Plus),
-        (true, Act::Follow) => (text::search::followed(), IconName::Check),
-        (true, Act::Subscribe) => (text::search::subscribed(), IconName::Check),
+        (true, Act::Follow) => (text::common::followed(), IconName::Check),
+        (true, Act::Subscribe) => (text::common::subscribed(), IconName::Check),
         (true, _) => (text::common::saved(), IconName::Check),
     };
     let thing = thing.clone();

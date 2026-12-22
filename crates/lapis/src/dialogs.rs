@@ -215,14 +215,14 @@ fn delete(id: PlaylistId, title: Arc<str>, cx: &mut App) {
 
 /// Subscribes to a playlist or gives that up, and says so.
 pub fn subscribe(playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
-    subscribe_to(common::playlist(), playlist, subscribed, cx);
+    subscribe_to(dialogs::subscribed(), playlist, subscribed, cx);
 }
 
-/// The same for one that goes by another name.
-pub fn subscribe_to(what: &str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
+/// The same for one that goes by another name. `done` is what is said then.
+pub fn subscribe_to(done: &'static str, playlist: PlaylistSummary, subscribed: bool, cx: &mut App) {
     set_subscribed(playlist.clone(), subscribed, cx);
     let said = if subscribed {
-        Toast::new(dialogs::subscribed(what)).icon(IconName::Check)
+        Toast::new(done).icon(IconName::Check)
     } else {
         Toast::new(dialogs::unsubscribed())
             .icon(IconName::HeartOff)
@@ -315,8 +315,8 @@ fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
     let (id, title) = (playlist.id, playlist.title.clone());
     keep(id, songs, cx, move |kept, cx| {
         let said = match kept {
-            Kept::Yes => Toast::new(dialogs::added(title)).icon(IconName::Check),
-            Kept::Already => Toast::new(dialogs::already_added(title)).icon(IconName::Check),
+            Kept::Yes => Toast::new(common::saved_to(title)).icon(IconName::Check),
+            Kept::Already => Toast::new(common::saved_already(title)).icon(IconName::Check),
             Kept::No(error) => {
                 return toast(cx, words::failed(dialogs::add_failed(), &error));
             }
@@ -537,7 +537,7 @@ impl Render for Dialogs {
                 ..
             } => {
                 let (title, label_of_it) = match saving {
-                    Some(_) => (dialogs::keep_as(), dialogs::keep_songs(songs.len())),
+                    Some(_) => (common::keep_as_playlist(), dialogs::keep_songs(songs.len())),
                     None => (common::new_playlist(), dialogs::create().to_owned()),
                 };
                 let error = is_nameless.then(dialogs::name_needed);

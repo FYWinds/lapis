@@ -20,14 +20,12 @@ use crate::desktop::autostart::{self, Autostart};
 use crate::engine::is_proxy;
 use crate::onboarding;
 use crate::services::services;
-use crate::text::{common, settings_system as text};
+use crate::text::{Say, common, settings_system as text};
 
 /// Without a key for so long, what was typed counts.
 const TYPED: Duration = Duration::from_millis(700);
 
-type Says = fn() -> &'static str;
-
-const MODES: [(ProxyMode, Says); 3] = [
+const MODES: [(ProxyMode, Say); 3] = [
     (ProxyMode::System, common::follow_system),
     (ProxyMode::None, text::proxy_none),
     (ProxyMode::Custom, text::proxy_custom),

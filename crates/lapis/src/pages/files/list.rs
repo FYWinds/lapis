@@ -8,7 +8,7 @@ use lapis_ui::{IconName, PageScroll, TrackColumn, TrackRow, TrackTable};
 
 use super::rows::{LocalKind, remove_local};
 use crate::song_list::{BatchAct, Columns, ListSpec, TakingOut, TakingOutRun};
-use crate::text::{common, files_cloud, files_downloads, files_local};
+use crate::text::{common, files_local};
 use crate::things::song_actions::Pick;
 
 /// Rows drawn while nothing is known.
@@ -27,15 +27,15 @@ pub struct Shape {
 
 pub const LIBRARY: Shape = Shape {
     added: 960.,
-    time: files_local::added_at,
+    time: common::added_at,
 };
 pub const DOWNLOADED: Shape = Shape {
     added: 960.,
-    time: files_downloads::downloaded_at,
+    time: common::downloaded_at,
 };
 pub const CLOUD: Shape = Shape {
     added: 720.,
-    time: files_cloud::uploaded_at,
+    time: common::uploaded_at,
 };
 
 impl Shape {

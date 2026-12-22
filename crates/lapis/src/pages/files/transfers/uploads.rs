@@ -112,7 +112,7 @@ impl Carrier for UploadCarrier {
                 IconName::Cloud,
                 text::drive_full_stuck().into(),
                 Some(Fix {
-                    label: text::largest_first(),
+                    label: common::largest_first(),
                     run: self.make_room.clone(),
                 }),
             ),

@@ -19,12 +19,10 @@ use super::parts::{self, Framing, Picture, Slide, pictures, value};
 use crate::playing::now;
 use crate::playing::playback::QUALITIES;
 use crate::services::services;
-use crate::text::{common, settings_sound as text};
+use crate::text::{Say, common, settings_sound as text};
 
 /// How long the drawing takes to follow.
 const FOLLOWS: Duration = Duration::from_millis(260);
-
-type Say = fn() -> &'static str;
 
 const CURVES: [(FadeCurve, Say, Say); 4] = [
     (
@@ -128,7 +126,7 @@ impl Content {
     fn output(&self, chosen: Option<Output>) -> Item {
         let missing = chosen.as_ref().and_then(|it| self.outputs.missing(it));
         let usual = self.outputs.devices.iter().find(|it| it.is_default);
-        let system = SelectOption::new(text::output_default());
+        let system = SelectOption::new(common::system_output());
         let system = match usual {
             Some(usual) => system.detail(usual.name.clone()),
             None => system,

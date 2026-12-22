@@ -16,7 +16,6 @@ home-today-hello-to = { $hello }，{ $name }
 home-today-arrange = 整理格子
     .hint = 拖到另一格上互换，点一下换内容
     .short = 整理
-    .done = 完成
 home-today-arrange-reset = 已恢复默认的格子
 home-today-replace = 换成别的
 
@@ -95,7 +94,7 @@ home-today-go-on = 接着听
 home-today-not-downloaded = 没有下载
 
 # Podcasts. $podcast is the name of one.
-home-today-podcasts = 播客
+home-today-podcasts = { common-podcasts }
     .none = 订阅的播客有了新一期，会在这里
 home-today-podcast-picks = 推荐的播客
 home-today-new-episode = { $podcast } 新一期

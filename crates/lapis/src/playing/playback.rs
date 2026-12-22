@@ -125,7 +125,7 @@ fn setback(setback: &Setback) -> Toast {
     };
     Toast::new(title)
         .description(if setback.error.kind == ErrorKind::NotFound {
-            text::nothing_to_roam().into()
+            common::nothing_to_roam().into()
         } else {
             words::trouble(&setback.error)
         })
@@ -147,7 +147,7 @@ pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
     let services = services(cx);
     let library = services.library.read(cx);
     if library.user().is_none() {
-        Some(text::needs_account())
+        Some(common::needs_account())
     } else if services.network.read(cx).is_offline() {
         Some(text::needs_network())
     } else if library.liked().next().is_none() {

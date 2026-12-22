@@ -7,7 +7,6 @@ files-trouble-none = 都处理好了
 
 # Titles of the groups, and how many files are in one.
 files-trouble-unnamed = 没有歌名和歌手
-files-trouble-unplayable = 不能播放
 files-trouble-count = { $count } 个
 
 # Below a group: more of it, or less. Very long ones never show all.

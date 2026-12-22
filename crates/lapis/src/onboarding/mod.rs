@@ -36,7 +36,7 @@ use crate::settings::{self, change, now};
 use crate::shell::account::avatar;
 use crate::shell::route::Route;
 use crate::shell::{installed, navigator};
-use crate::text::{common, onboarding};
+use crate::text::{Say, common, onboarding};
 
 static META: ComponentMeta = component_meta!("Onboarding");
 
@@ -94,9 +94,6 @@ fn with_layer(
 }
 
 type Later = Box<dyn FnOnce(&mut App)>;
-
-/// A message, for the tables: they are made before the language is known.
-type Message = fn() -> &'static str;
 
 /// Lies over everything else, and is nothing most of the time.
 pub struct Onboarding {
@@ -163,7 +160,7 @@ impl Step {
     ];
 
     /// Those that have a name at the top.
-    const NAMED: [(Self, Message); 4] = [
+    const NAMED: [(Self, Say); 4] = [
         (Self::Login, common::sign_in),
         (Self::Look, onboarding::look),
         (Self::Record, onboarding::record),
@@ -775,12 +772,12 @@ impl Tour {
                 (onboarding::next(), true)
             }
             Step::Login => match self.account {
-                Whose::Wanted => (onboarding::sign_in_later(), false),
+                Whose::Wanted => (common::not_now_sign_in(), false),
                 Whose::Changing(_) => (onboarding::change_account_keep(), false),
                 Whose::Kept => (onboarding::next(), true),
             },
             Step::Look | Step::Record => (onboarding::next(), true),
-            Step::Local if self.again => (onboarding::finish(), true),
+            Step::Local if self.again => (common::done(), true),
             Step::Local if self.folders.is_empty() => (onboarding::skip_and_enter(), false),
             Step::Local => (onboarding::enter(), true),
         };

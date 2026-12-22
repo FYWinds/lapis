@@ -34,6 +34,7 @@ use crate::shell::route::Route;
 use crate::song_list::{Entry, Group, Headed, ListSpec};
 use crate::text;
 use crate::things::Thing;
+use crate::things::song_actions::Noun;
 use crate::things::{cards, episodes, song_marks};
 
 static META: ComponentMeta = component_meta!("RecentPage");
@@ -55,7 +56,7 @@ fn tabs() -> [(Tab, &'static str); 4] {
         (Tab::Songs, text::recent::songs()),
         (Tab::Playlists, text::recent::playlists()),
         (Tab::Albums, text::recent::albums()),
-        (Tab::Podcasts, text::recent::podcasts()),
+        (Tab::Podcasts, text::common::podcasts()),
     ]
 }
 
@@ -116,7 +117,7 @@ pub struct RecentPage {
 fn source() -> Source {
     Source {
         origin: Origin::Recent,
-        name: text::recent::title().into(),
+        name: text::common::recent_plays().into(),
         scene: Scene::Elsewhere,
     }
 }
@@ -291,7 +292,7 @@ impl RecentPage {
                 vec![Cover, Title, Played, Duration]
             });
             spec.labels = vec![(TrackColumn::Title, text::common::episode().into())];
-            spec.noun = ("节目", "期");
+            spec.noun = Noun::Episodes;
             spec.kind = Some(Rc::new(kind));
             spec
         };
@@ -324,7 +325,7 @@ impl RecentPage {
     // Drawing.
 
     fn header(&self, cx: &mut Context<Self>) -> ListHeader {
-        let header = ListHeader::new("header", &self.scroll, text::recent::title());
+        let header = ListHeader::new("header", &self.scroll, text::common::recent_plays());
         if self.tab != Tab::Songs || !self.has_songs(cx) {
             return header;
         }
@@ -421,7 +422,7 @@ impl RecentPage {
                 .text(text::recent::no_albums_hint())
                 .action(to(text::recent::no_albums_to_saved(), Route::Collection)),
             Tab::Podcasts => Message::new(IconName::Podcast, text::recent::no_podcasts())
-                .action(to(text::recent::no_podcasts_to_podcasts(), Route::Podcasts)),
+                .action(to(text::common::to_podcasts(), Route::Podcasts)),
         }
     }
 
@@ -560,7 +561,7 @@ impl Page for RecentPage {
         let this = this.read(cx);
         let songs = this.song_list.songs().filter(|_| this.has_songs(cx));
         let cover = CoverArt::Sign(IconName::History);
-        let title = text::recent::title();
+        let title = text::common::recent_plays();
         Some(listing::headline(title, cover, songs.cloned(), cx))
     }
 

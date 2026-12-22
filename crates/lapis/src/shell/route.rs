@@ -74,12 +74,12 @@ impl Route {
             | Self::PodcastUpdates
             | Self::PodcastCategory(_)
             | Self::PodcastChart
-            | Self::EpisodeChart => (IconName::Podcast, text::podcasts()),
+            | Self::EpisodeChart => (IconName::Podcast, common::podcasts()),
             Self::Liked => (IconName::Heart, text::liked_songs()),
-            Self::Recent => (IconName::History, text::recent()),
+            Self::Recent => (IconName::History, common::recent_plays()),
             Self::Collection => (IconName::Star, text::collection()),
             Self::Local | Self::Downloads | Self::LocalPart(_) => {
-                (IconName::HardDrive, text::local())
+                (IconName::HardDrive, common::local_and_downloads())
             }
             Self::Cloud => (IconName::Cloud, common::cloud()),
             Self::Daily => (IconName::CalendarDays, common::daily()),

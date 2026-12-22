@@ -5,14 +5,15 @@ use gpui::{
     WindowAppearance, black, font, hsla, point, px, rgb, white,
 };
 
+use crate::text::theme as text;
 use crate::{GlassTheme, motion};
 
 /// The accent colour of a theme. Everything else follows from the base palette.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Eq)]
 pub struct ColorScheme {
     /// Stable identifier, for storing the choice.
     pub id: &'static str,
-    pub name: &'static str,
+    name: fn() -> &'static str,
     /// `0xRRGGBB`.
     pub accent: u32,
 }
@@ -20,47 +21,47 @@ pub struct ColorScheme {
 impl ColorScheme {
     pub const CORAL: Self = Self {
         id: "coral",
-        name: "珊瑚红",
+        name: text::coral,
         accent: 0xf0556a,
     };
     pub const ORANGE: Self = Self {
         id: "orange",
-        name: "橘",
+        name: text::orange,
         accent: 0xe05a1f,
     };
     pub const AMBER: Self = Self {
         id: "amber",
-        name: "琥珀",
+        name: text::amber,
         accent: 0xb27a12,
     };
     pub const GREEN: Self = Self {
         id: "green",
-        name: "松绿",
+        name: text::green,
         accent: 0x2c9f6b,
     };
     pub const TEAL: Self = Self {
         id: "teal",
-        name: "湖青",
+        name: text::teal,
         accent: 0x1b97a6,
     };
     pub const BLUE: Self = Self {
         id: "blue",
-        name: "海蓝",
+        name: text::blue,
         accent: 0x3d82ee,
     };
     pub const VIOLET: Self = Self {
         id: "violet",
-        name: "藤紫",
+        name: text::violet,
         accent: 0x8a6bf0,
     };
     pub const PINK: Self = Self {
         id: "pink",
-        name: "蔷薇",
+        name: text::pink,
         accent: 0xdc5a9d,
     };
     pub const GRAPHITE: Self = Self {
         id: "graphite",
-        name: "石墨",
+        name: text::graphite,
         accent: 0x777b89,
     };
 
@@ -78,6 +79,17 @@ impl ColorScheme {
 
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|scheme| scheme.id == id)
+    }
+
+    pub fn name(self) -> &'static str {
+        (self.name)()
+    }
+}
+
+/// By the identifier: a function has no address of its own to compare.
+impl PartialEq for ColorScheme {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
     }
 }
 
@@ -122,9 +134,9 @@ impl AppearanceMode {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::System => "跟随系统",
-            Self::Dark => "深色",
-            Self::Light => "浅色",
+            Self::System => text::system(),
+            Self::Dark => text::dark(),
+            Self::Light => text::light(),
         }
     }
 

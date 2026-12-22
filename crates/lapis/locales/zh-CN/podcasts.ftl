@@ -4,7 +4,6 @@
 
 # What more than one of the pages says.
 podcasts-subscribe = 订阅
-podcasts-subscribed = 已订阅
 
 # $count is how many people subscribed, already written short.
 podcasts-subscribers = { $count } 订阅
@@ -23,9 +22,6 @@ podcasts-mark-heard = 标成听完
 # The two charts: podcasts by their rating, and the episodes heard most today.
 podcasts-best = 高分必听
 podcasts-hottest = 今日最热
-
-# The front page.
-podcasts-title = 播客
 
 # The name of the list of all episodes that were left in the middle.
 podcasts-unfinished = 接着听
@@ -58,7 +54,6 @@ podcasts-between-parts = 、
 podcasts-category = 分类
 podcasts-category-empty = 这个分类下还没有播客
     .hint = 换一个分类看看
-podcasts-load-more = 加载更多
 
 # The page of the charts.
 podcasts-chart-title = 播客榜单

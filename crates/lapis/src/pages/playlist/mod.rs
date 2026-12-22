@@ -224,8 +224,8 @@ impl PlaylistPage {
         let answer = library.update(cx, |library, cx| library.change_songs(id, change, cx));
         let (back, restored) = (list.clone(), gone.clone());
         let said = match only(&gone) {
-            Some(title) => text::playlist::removed_song(title),
-            None => text::playlist::removed_songs(gone.songs.len()),
+            Some(title) => text::common::removed_song(title),
+            None => text::common::removed_songs(gone.songs.len()),
         };
         let said = Toast::new(said).icon(IconName::Trash);
         let said = show_toast(
@@ -440,7 +440,7 @@ impl PlaylistPage {
                     .on_select(move |_, cx| song_actions::copy_link("playlist", id.0, &link, cx)),
             )
             .item(
-                MenuItem::new(text::playlist::download_all())
+                MenuItem::new(text::common::download_all())
                     .icon(IconName::Download)
                     .disabled(is_empty)
                     .on_select(move |_, cx| things::download(&thing, cx)),
@@ -449,7 +449,7 @@ impl PlaylistPage {
             return menu;
         }
         menu.separator().item(
-            MenuItem::new(text::playlist::delete())
+            MenuItem::new(text::common::delete_playlist())
                 .icon(IconName::Trash)
                 .danger()
                 .on_select(move |_, cx| dialogs::delete_playlist(id, title.clone(), cx)),
@@ -521,7 +521,7 @@ impl PlaylistPage {
         });
         let edit = (summary.kind == PlaylistKind::Own).then(|| {
             IconButton::new("edit", IconName::Pencil)
-                .tooltip(text::playlist::edit())
+                .tooltip(text::common::edit_playlist())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(playlist) = &this.playlist {
                         dialogs::edit_playlist(Playlist::clone(playlist), cx);
@@ -552,7 +552,7 @@ impl PlaylistPage {
         let tabs = [
             (Tab::Songs, text::common::song()),
             (Tab::Comments, text::common::comments()),
-            (Tab::Details, text::playlist::details()),
+            (Tab::Details, text::common::details()),
         ];
         // Nobody else sees the liked songs here, so there is nothing to read.
         let has_comments = kind != PlaylistKind::Liked;
@@ -811,7 +811,7 @@ impl PlaylistPage {
         let known = self.listing.songs().map(|songs| songs.read(cx).known());
         if let Some(known) = known.filter(|known| known.missing == 0 && known.blocked > 0) {
             let count = text::common::songs(thousands(known.blocked));
-            facts = facts.fact(text::playlist::blocked(), count);
+            facts = facts.fact(text::common::unplayable(), count);
         }
         facts.draw(window, cx)
     }

@@ -153,6 +153,8 @@ impl From<Error> for Failure<UploadFailureKind> {
             ErrorKind::SignedOut => UploadFailureKind::SignedOut,
             ErrorKind::Verification | ErrorKind::PhoneNeeded => UploadFailureKind::Verification,
             ErrorKind::Refused | ErrorKind::Denied => UploadFailureKind::Refused,
+            ErrorKind::Unsupported => UploadFailureKind::NotSupported,
+            ErrorKind::TooLarge => UploadFailureKind::TooLarge,
             ErrorKind::Limit => UploadFailureKind::DriveFull,
             ErrorKind::Storage => UploadFailureKind::Disk,
             _ => UploadFailureKind::Service,

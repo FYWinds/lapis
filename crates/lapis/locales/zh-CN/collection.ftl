@@ -38,4 +38,3 @@ collection-no-playlists = 还没有收藏歌单
     .hint = 收藏别人的歌单后，有新歌会在这里告诉你
 collection-no-podcasts = 还没有订阅播客
     .hint = 订阅之后，新节目会先出现在这里
-    .action = 去看看播客

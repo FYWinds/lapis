@@ -238,7 +238,7 @@ impl Controls {
                 if let Some(repeats) = roam {
                     player(cx).set_roam_repeat(!repeats);
                     return if repeats {
-                        playing::keep_roaming()
+                        common::keep_roaming()
                     } else {
                         playing::mode_loop_one()
                     }
@@ -269,7 +269,7 @@ impl Controls {
                 now::speed_name(speed),
             ))
             .on(speed != 1.)
-            .tooltip(text::speed());
+            .tooltip(common::speed());
         self.speed_popover(fit.id("speed"), button)
             .over(&fit.region)
     }
@@ -297,7 +297,7 @@ impl Controls {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(text::speed()),
+                                .child(common::speed()),
                         )
                         .child(
                             div()
@@ -514,8 +514,8 @@ pub fn queue_button(
 fn sound_menu(cx: &App) -> Menu {
     let settings = services(cx).settings.read(cx).clone();
     let chosen = settings.sound.output.as_ref().map(|output| &output.id);
-    let menu = Menu::new().label(text::output()).item(
-        MenuItem::new(text::output_default())
+    let menu = Menu::new().label(common::output_device()).item(
+        MenuItem::new(common::system_output())
             .chosen(chosen.is_none())
             .stays()
             .on_select(|_, cx| {
@@ -542,7 +542,7 @@ fn sound_menu(cx: &App) -> Menu {
     menu.separator()
         .label(text::effects())
         .item(
-            MenuItem::new(text::normalize())
+            MenuItem::new(common::normalize())
                 .switch(normalize)
                 .on_select(move |_, cx| {
                     crate::settings::change(cx, |settings| settings.sound.normalize = !normalize);
@@ -557,7 +557,7 @@ fn sound_menu(cx: &App) -> Menu {
                 }),
         )
         .item(
-            MenuItem::new(text::equalizer())
+            MenuItem::new(common::equalizer())
                 .hint(settings::equalizer_name(&settings.equalizer))
                 .on_select(|_, cx| settings::open_at(Section::Equalizer, "", cx)),
         )

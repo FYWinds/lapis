@@ -781,13 +781,13 @@ impl SearchPanel {
             })
         });
         let clear = self
-            .small_button("clear", text::search::history_clear(), cx)
+            .small_button("clear", text::common::clear(), cx)
             .mr(px(-8.))
             .on_click(cx.listener(|this, _, window, cx| this.forget_all(window, cx)));
         Some(
             div()
                 .child(heading(
-                    text::search::history(),
+                    text::common::search_history(),
                     Some(clear.into_any_element()),
                     cx,
                 ))

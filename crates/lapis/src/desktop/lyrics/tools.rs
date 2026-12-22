@@ -27,7 +27,7 @@ use crate::playing::{
     transport::{self, Back, Buttons},
 };
 use crate::services::services;
-use crate::text::desktop_lyrics as text;
+use crate::text::{common, desktop_lyrics as text};
 
 const APPEAR: Duration = Duration::from_millis(150);
 const TIP_DELAY: Duration = Duration::from_millis(520);
@@ -351,7 +351,7 @@ impl ToolsView {
             Key::Colors => (IconName::Palette, 17., text::colors(), false),
             Key::Lines => (IconName::Sliders, 17., text::lines(), false),
             Key::Lock => (IconName::Lock, 17., text::lock(), false),
-            Key::Close => (IconName::X, 17., text::hide(), false),
+            Key::Close => (IconName::X, 17., common::hide_desktop_lyrics(), false),
         };
         Face {
             icon: Some(icon),
@@ -581,7 +581,7 @@ impl ToolsView {
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(row(text::second_line(), second))
+            .child(row(common::second_line(), second))
             .children(hint.map(|hint| {
                 div()
                     .mt(px(-4.))
@@ -591,8 +591,8 @@ impl ToolsView {
                     .text_color(theme.text_secondary)
                     .child(hint)
             }))
-            .child(row(text::direction(), direction))
-            .child(row(text::alignment(), alignment))
+            .child(row(common::direction(), direction))
+            .child(row(common::alignment(), alignment))
     }
 
     fn tip(&self, cx: &App) -> Option<Div> {

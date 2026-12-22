@@ -406,7 +406,7 @@ actions! {
     VolumeUp "key-louder" text::louder;
     VolumeDown "key-quieter" text::quieter;
     Like "key-like" text::like;
-    DesktopLyrics "key-lyrics" text::lyrics;
+    DesktopLyrics "key-lyrics" common::desktop_lyrics;
     ToggleWindow "key-window" text::window;
     NowPlaying "key-player" text::player;
     Queue "key-queue" common::queue;

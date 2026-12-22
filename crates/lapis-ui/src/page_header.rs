@@ -11,6 +11,7 @@ use gpui::{
 use gpui_base::{Transition, transition};
 
 use crate::press::Manner;
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
     LinkText, PageScroll, Skeleton, component_meta, metrics, motion, page_width,
@@ -484,7 +485,7 @@ fn introduction(
             .font_weight(FontWeight::MEDIUM)
             .text_color(ink)
             .hover(|style| style.underline())
-            .child(if open { "收起" } else { "展开" });
+            .child(if open { text::fold() } else { text::unfold() });
         Manner::of(move |_, _, cx| {
             state.update(cx, |state, cx| {
                 state.open = !state.open;

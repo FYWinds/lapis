@@ -33,7 +33,7 @@ use crate::settings::{self, Section};
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun};
-use crate::text::{common, files, files_downloads};
+use crate::text::{common, files_downloads};
 use crate::things::song_actions::Pick;
 
 /// With less room than this one should look for another folder.
@@ -109,7 +109,7 @@ fn spec(tab: Tab) -> ListSpec {
                 DOWNLOADED.label(),
             ];
             spec.batch = vec![BatchAct::Play, BatchAct::Next];
-            spec.noun = ("节目", "期");
+            spec.noun = crate::things::song_actions::Noun::Episodes;
         }
     }
     spec
@@ -284,7 +284,7 @@ impl Downloads {
             )
             .separator()
             .item(
-                MenuItem::new(files::largest_first())
+                MenuItem::new(common::largest_first())
                     .icon(IconName::ArrowUpDown)
                     .on_select(move |_, cx| largest.update(cx, |this, cx| this.by_size(cx))),
             )
@@ -494,7 +494,7 @@ impl Downloads {
                             },
                         ));
                         acts.push(
-                            small("end-move", files_downloads::understood())
+                            small("end-move", common::got_it())
                                 .on_click(downloads(|it| it.cancel_move())),
                         );
                         (
@@ -601,7 +601,7 @@ impl Downloads {
                             })),
                     )
                     .action(
-                        Button::new("choose", files_downloads::no_folder_change())
+                        Button::new("choose", common::other_folder())
                             .icon(IconName::Folder)
                             .on_click(|_, _, cx| choose_folder(cx)),
                     ),

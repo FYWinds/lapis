@@ -8,7 +8,7 @@ use lapis_ui::toast;
 
 use crate::data::switch::{self, Switch, Telling};
 use crate::playing::playback::Turned;
-use crate::text::data as text;
+use crate::text::common;
 use crate::{services::services, words};
 
 #[derive(Default)]
@@ -128,9 +128,9 @@ impl Switch for EpisodeId {
 
     fn refused(&self, liked: bool, error: Error, _: &mut Thumbs, cx: &mut Context<Thumbs>) {
         let title = if liked {
-            text::not_thumbed()
+            common::not_thumbed()
         } else {
-            text::not_unthumbed()
+            common::not_unthumbed()
         };
         toast(cx, words::failed(title, &error));
     }

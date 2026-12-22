@@ -31,7 +31,6 @@ settings-keys-play-pause = 播放、暂停
 settings-keys-louder = 音量加
 settings-keys-quieter = 音量减
 settings-keys-like = 喜欢这首
-settings-keys-lyrics = 桌面歌词
 settings-keys-window = 显示、隐藏窗口
 settings-keys-player = 打开播放页
 settings-keys-back = 后退

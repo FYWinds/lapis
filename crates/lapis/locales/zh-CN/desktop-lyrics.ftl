@@ -1,14 +1,7 @@
 ### The lyrics on the desktop, and the strip of controls beside them.
 
-desktop-lyrics-show = 打开桌面歌词
-desktop-lyrics-hide = 关闭桌面歌词
-
 # On the desktop, where there are no lines to sing.
-desktop-lyrics-missing = 暂无歌词
-desktop-lyrics-instrumental = 纯音乐
-desktop-lyrics-failed = 歌词加载失败
 desktop-lyrics-untimed = 歌词没有时间，不能跟着唱
-desktop-lyrics-loading = 正在加载歌词
 desktop-lyrics-offline = 网络断开了，这首歌放不了
 
 # While a song ends. $title is that of the next one.
@@ -30,11 +23,6 @@ desktop-lyrics-size = 字号 { $size }
 desktop-lyrics-unlock = 解锁
     .hint = 已锁定，点得到歌词后面
 
-# Names of the choices in the panel. There are 40 pixels for each.
-desktop-lyrics-second-line = 第二行
-desktop-lyrics-direction = 方向
-desktop-lyrics-alignment = 对齐
-
 # What the second line shows.
 desktop-lyrics-second-none = 不显示
 desktop-lyrics-second-next = 下一句
@@ -50,9 +38,6 @@ desktop-lyrics-horizontal = 横排
 desktop-lyrics-vertical = 竖排
 
 # Where the lines stand. Top and bottom are for lines that go down.
-desktop-lyrics-align-left = 居左
-desktop-lyrics-align-center = 居中
-desktop-lyrics-align-right = 居右
 desktop-lyrics-align-top = 靠上
 desktop-lyrics-align-bottom = 靠下
 

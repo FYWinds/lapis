@@ -3,8 +3,6 @@
 ### them. The rest are what there is to choose from.
 
 settings-look-theme = 深色、浅色
-    .light = 浅色
-    .dark = 深色
     .words = 主题 夜间 黑 白 暗色 模式
 
 settings-look-accent = 主色
@@ -30,7 +28,6 @@ settings-look-motion = 动画
     .words = 动效 过渡 减少动效
 
 settings-look-sidebar = 侧栏
-    .edit = 编辑侧栏
     .hint = 选哪些页面留在左边，拖动排顺序
     .words = 导航 钉 固定 歌单 顺序
 

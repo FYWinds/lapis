@@ -20,8 +20,7 @@ settings-privacy-device = 随机的设备标识
     .ask-text = 切换后会退出登录，要重新扫码登录。下载的歌和设置不受影响。
     .ask-yes = 切换并退出登录
 
-settings-privacy-history = 搜索历史
+settings-privacy-history = { common-search-history }
     .hint = 这台电脑上有 { $count } 条
     .words = 记录 清除
     .none = 已经清空
-    .clear = 清空

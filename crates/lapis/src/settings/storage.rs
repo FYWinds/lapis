@@ -298,7 +298,7 @@ fn move_card(
                 0 => text::none_moved(count),
                 _ => text::some_moved(moved, count),
             };
-            let close = button("move-close", text::got_it(), |_, cx| {
+            let close = button("move-close", common::got_it(), |_, cx| {
                 services(cx).engine.downloads().cancel_move();
             });
             (name.into(), SharedString::default(), vec![again, close])

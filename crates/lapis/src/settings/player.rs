@@ -21,9 +21,7 @@ use crate::player::{self, Door};
 use crate::playing::controls;
 use crate::playing::playback::Turned;
 use crate::services::services;
-use crate::text::{common, settings_player as text};
-
-type Say = fn() -> &'static str;
+use crate::text::{Say, common, settings_player as text};
 
 const ANIMATIONS: [(ModeAnimation, Say); 3] = [
     (ModeAnimation::Replace, text::mode_animation_replace),
@@ -323,9 +321,9 @@ impl Shows for Content {
         .words(text::lyric_font_words());
         let alignment = Item::row("lyric-alignment", text::lyric_alignment(), |_, cx| {
             let choices = [
-                (LyricAlignment::Left, text::lyric_alignment_left()),
-                (LyricAlignment::Center, text::lyric_alignment_center()),
-                (LyricAlignment::Right, text::lyric_alignment_right()),
+                (LyricAlignment::Left, common::align_left()),
+                (LyricAlignment::Center, common::align_center()),
+                (LyricAlignment::Right, common::align_right()),
             ];
             segments("lyric-alignment", &choices, setting!(lyrics.alignment), cx).icons([
                 IconName::AlignStart,
@@ -427,7 +425,7 @@ impl Shows for Content {
                 .tools(look)
                 .item(styles)
                 .item(backdrops),
-            Group::titled(text::group_lyrics())
+            Group::titled(common::lyrics())
                 .item(previewed)
                 .item(sizes)
                 .item(fonts)

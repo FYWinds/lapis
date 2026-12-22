@@ -20,7 +20,7 @@ files-rows-unmatched = 没匹配上
     .tip = 服务器没有找到它是线上的哪首歌
 files-rows-no-artist = 没有歌手信息
 files-rows-file-gone-tip = 这个文件被移走、改名或者删掉了
-files-rows-disk-away = 磁盘没有连接
+files-rows-disk-away = { common-disk-away }
     .tip = 连上以后就能播放
 
 # Why a file does not play. $format is a short name like FLAC.
@@ -39,9 +39,6 @@ files-rows-song-disk-away = 这首歌所在的磁盘没有连接
 # What is known about a file: names of lines, and some of what stands there.
 files-rows-info-online = 线上的歌
     .none = 没有匹配
-files-rows-info-uploaded = 上传时间
-files-rows-info-downloaded = 下载时间
-files-rows-info-added = 加入时间
 files-rows-info-from = 来自
 files-rows-info-tags = 标签
     .failed = 歌名和歌手没能写进这个文件
@@ -67,9 +64,8 @@ files-rows-delete =
     .keep-gone = 文件已经不在了，只从「下载」里去掉
 
 # After that. With `kept` the files are still there.
-files-rows-deleted = 已删除《{ $title }》
+files-rows-deleted = { common-deleted-song }
     .kept = 已删除《{ $title }》，文件还在
-    .songs = 已删除 { $count } 首歌
     .songs-kept = 已删除 { $count } 首歌，文件还在
     .episodes = 已删除 { $count } 期节目
     .episodes-kept = 已删除 { $count } 期节目，文件还在
@@ -83,9 +79,8 @@ files-rows-remove =
     .keep = 文件留在原来的地方，以后扫描也不会再加回来
 
 # After that. With `binned` the files are in the recycle bin.
-files-rows-removed = 已移除《{ $title }》
+files-rows-removed = { common-removed-song }
     .binned = 已移除《{ $title }》，文件在回收站
-    .songs = 已移除 { $count } 首歌
     .songs-binned = 已移除 { $count } 首歌，文件在回收站
 files-rows-remove-failed = 没能移除
 

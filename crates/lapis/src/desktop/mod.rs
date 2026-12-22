@@ -49,7 +49,7 @@ use crate::playing::{
 };
 use crate::seams;
 use crate::services::services;
-use crate::text::{common, desktop as text, desktop_lyrics};
+use crate::text::{common, desktop as text};
 
 /// What the system reports, from wherever.
 #[derive(Debug, Clone, Copy)]
@@ -583,8 +583,8 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
             Does::Like => {
                 let liked = now.liked == Some(true);
                 let face = match (now.buttons.is_episode(), liked) {
-                    (true, true) => (IconName::ThumbsUp, text::unthumb()),
-                    (true, false) => (IconName::ThumbsUp, text::thumb()),
+                    (true, true) => (IconName::ThumbsUp, common::thumb_undo()),
+                    (true, false) => (IconName::ThumbsUp, common::thumb_up()),
                     (false, true) => (IconName::HeartFilled, common::unlike()),
                     (false, false) => (IconName::Heart, common::like()),
                 };
@@ -593,8 +593,10 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
             Does::Back => (now.buttons.back_face(), now.buttons.is_there),
             Does::Play => (now.buttons.play_face(), now.buttons.is_there),
             Does::On => (now.buttons.on_face(), now.buttons.can_go_on()),
-            Does::Lyrics if now.lyrics => ((IconName::Captions, desktop_lyrics::hide()), true),
-            Does::Lyrics => ((IconName::Captions, desktop_lyrics::show()), true),
+            Does::Lyrics if now.lyrics => {
+                ((IconName::Captions, common::hide_desktop_lyrics()), true)
+            }
+            Does::Lyrics => ((IconName::Captions, common::show_desktop_lyrics()), true),
         };
         let strength = coverage(icon, PICTURE, cx)?;
         let picture: Vec<_> = strength

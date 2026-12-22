@@ -3,9 +3,6 @@
 files-cloud-find = 在云盘里找
 files-cloud-upload = 上传
 
-# The name of a column.
-files-cloud-uploaded-at = 上传时间
-
 # The tab with the files that belong to no song of the catalogue.
 files-cloud-unmatched = 没匹配上
     .none = 都匹配上了
@@ -31,8 +28,6 @@ files-cloud-delete = 从云盘删除…
 files-cloud-ask-delete-one = 从云盘删除《{ $title }》？
 files-cloud-ask-delete = 从云盘删除 { $count } 首歌？
     .text = 腾出 { $size }。删掉后找不回来，电脑里的文件不受影响。
-files-cloud-deleted-one = 已删除《{ $title }》
-files-cloud-deleted = 已删除 { $count } 首歌
 files-cloud-some-stay = 有 { $count } 首没删掉，还在列表里
 files-cloud-not-deleted = 没能从云盘删除
 

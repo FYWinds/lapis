@@ -43,7 +43,6 @@ settings-storage-left-to-move = 还有 { $left } 首
 settings-storage-none-moved = { $count } 首没能搬过来，留在原来的地方
 settings-storage-some-moved = 搬好了 { $moved } 首，{ $count } 首留在原来的地方
 settings-storage-more-failed = 还有 { $count } 首
-settings-storage-got-it = 知道了
 
 # What the parts of the name of a file are, in their order.
 settings-storage-file-name = 文件名

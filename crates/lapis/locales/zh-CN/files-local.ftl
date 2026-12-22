@@ -3,9 +3,6 @@
 
 files-local-find = 在本地音乐里找
 
-# The name of a column.
-files-local-added-at = 加入时间
-
 files-local-remove = 从本地音乐移除…
 
 # Next to the title of the other page: how many downloads are on their way. The
@@ -50,7 +47,6 @@ files-local-lost-for-now = 本地音乐的记录打不开，这次的改动关�
 # Adding a folder. The first is a button in the window of the system.
 files-local-choose-folder = 选择文件夹
 files-local-drag-folder = 也可以把文件夹拖进来
-files-local-already-added = 「{ $folder }」已经加过了
 files-local-inside-added = 「{ $folder }」在「{ $outer }」里，已经加过了
 files-local-is-downloads = 这是下载文件夹，它的歌在「下载」里
     .see = 去看看
@@ -60,7 +56,7 @@ files-local-not-added = 没能添加这个文件夹
 files-local-drop-folder = 松手，添加这个文件夹
 files-local-drop-folders = 松手，添加这些文件夹
 files-local-drop-text = 文件留在原来的地方
-files-local-only-folders = 只能放文件夹
+files-local-only-folders = { common-only-folders }
     .text = 把放歌的文件夹拖进来，里面的歌会出现在这里
 
 # A folder among the others.

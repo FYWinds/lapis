@@ -27,7 +27,6 @@ onboarding-preview-lyrics =
 
 # The list on the phone, as the service's own client calls it, and what else is
 # in it.
-onboarding-preview-recent = 最近播放
 onboarding-preview-soda = 旧汽水
     .artist = 南方旅馆
     .when = 昨天

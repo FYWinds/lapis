@@ -14,6 +14,7 @@ use gpui_base::transition;
 
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::scrub::{Grip, Scrub, Straight, TimeTip};
+use crate::text::parts as text;
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, format, motion};
 
 static META: ComponentMeta = component_meta!("ChapterLine");
@@ -208,7 +209,7 @@ impl RenderOnce for ChapterLine {
         // Nobody is in the first part before it was begun.
         let name = (!at.is_zero()).then(|| self.parts[part_at(&self.parts, at)].name.clone());
         let rest = if self.finished {
-            format!("听完了 · {}", format::clock(length))
+            format!("{} · {}", text::heard_to_end(), format::clock(length))
         } else {
             let rest = length.saturating_sub(at).div_f32(self.speed);
             format!("−{}", format::clock(rest))

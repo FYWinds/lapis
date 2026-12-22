@@ -2,7 +2,7 @@
 ### them.
 
 # The name is only for the search.
-settings-account-me = 账号
+settings-account-me = { common-account }
     .words = 登录 退出 会员 切换
     .words-signed-out = 登录 退出 会员 设备
 
@@ -10,7 +10,6 @@ settings-account-sign-in-first = 登录后才能看到
     .hint = 登录后能查看和移除登录的设备
 
 settings-account-no-membership = 没有开会员
-settings-account-my-page = 我的主页
 
 # How new it is, for the account and for its devices. `$ago` is such as 3 分钟前.
 settings-account-refresh = 刷新

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Pixels, Window};
+use gpui::{App, Pixels, SharedString, Window};
 use lapis_files::Item;
 use lapis_model::{
     Answer, Artwork, Backend, Block, Episode, EpisodeId, EpisodeMark, Origin, Playability,
@@ -22,7 +22,8 @@ use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
 use crate::song_list::{Entry, Start};
-use crate::things::song_actions::{self, Pick, copy_link, next_words};
+use crate::text::{common, episodes as text};
+use crate::things::song_actions::{self, Noun, Pick, copy_link, next_words};
 
 /// The ones known so far.
 pub type Episodes = Stock<Episode>;
@@ -81,8 +82,8 @@ pub fn blocked(episode: &Episode, cx: &App) -> Option<&'static str> {
         return None;
     }
     Some(match episode.mark {
-        Some(EpisodeMark::Members) => "开通会员后才能听",
-        _ => "这一期要购买后才能听，lapis 里不能购买",
+        Some(EpisodeMark::Members) => text::members_only(),
+        _ => text::to_buy(),
     })
 }
 
@@ -102,10 +103,10 @@ pub fn badge(episode: &Episode) -> Option<Badge> {
 
 pub fn price(episode: &Episode) -> Option<&'static str> {
     Some(match episode.mark? {
-        EpisodeMark::Paid => "付费",
-        EpisodeMark::Bought => "已购买",
-        EpisodeMark::LimitedFree => "限免",
-        EpisodeMark::Members => "会员",
+        EpisodeMark::Paid => common::paid(),
+        EpisodeMark::Bought => text::bought(),
+        EpisodeMark::LimitedFree => text::limited_free(),
+        EpisodeMark::Members => common::member(),
     })
 }
 
@@ -203,7 +204,7 @@ pub fn download(episodes: &[Arc<Episode>], cx: &mut App) {
         [episode] => Some(episode.title.clone()),
         _ => None,
     };
-    song_actions::download_items(items, one, ("期节目", "这些节目"), cx);
+    song_actions::download_items(items, one, Noun::Episodes, cx);
 }
 
 /// Says that episodes were heard to their end, or not at all, and offers to
@@ -221,29 +222,30 @@ pub fn finish(episode: &Arc<Episode>, cx: &mut App) {
 fn mark_as(episodes: &[Arc<Episode>], finished: bool, named: bool, cx: &mut App) {
     let listened = services(cx).listened.clone();
     let before = listened.update(cx, |listened, cx| listened.set(episodes, finished, cx));
-    let who = match &*before {
-        [] => return,
-        [(id, _)] => {
+    let said: SharedString = match (&*before, finished) {
+        ([], _) => return,
+        ([(id, _)], _) => {
             let one = episodes.iter().find(|episode| episode.id == *id);
             let number = one.filter(|_| named).and_then(|episode| episode.number);
-            number.map_or_else(String::new, |number| format!("第 {number} 期"))
+            match (number, finished) {
+                (Some(number), true) => text::numbered_finished(number).into(),
+                (Some(number), false) => text::numbered_unheard(number).into(),
+                (None, true) => text::marked_finished().into(),
+                (None, false) => text::marked_unheard().into(),
+            }
         }
-        many => format!("{} 期", many.len()),
-    };
-    let done = if finished {
-        "标成听完了"
-    } else {
-        "标成没听过了"
+        (many, true) => text::several_finished(many.len()).into(),
+        (many, false) => text::several_unheard(many.len()).into(),
     };
     let icon = if finished {
         IconName::Check
     } else {
         IconName::Undo
     };
-    let marked = Toast::new(format!("{who}{done}")).icon(icon);
+    let marked = Toast::new(said).icon(icon);
     toast(
         cx,
-        marked.action("撤销", move |_, cx| {
+        marked.action(common::undo(), move |_, cx| {
             listened.update(cx, |listened, cx| listened.restore(before.clone(), cx));
         }),
     );
@@ -260,9 +262,9 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
     let all = !others.is_empty() && episodes.iter().all(|it| listened.is_finished(it.id, cx));
     let marked = if all { others } else { episodes.to_vec() };
     let item = if all {
-        MenuItem::new("标成没听过").icon(IconName::Undo)
+        MenuItem::new(text::mark_unheard()).icon(IconName::Undo)
     } else {
-        MenuItem::new("标成听完").icon(IconName::Check)
+        MenuItem::new(text::mark_finished()).icon(IconName::Check)
     };
     item.disabled(marked.is_empty())
         .on_select(move |_, cx| mark(&marked, !all, cx))
@@ -280,12 +282,12 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     let is_blocked = episodes.iter().all(|it| blocked(it, cx).is_some());
     let (icon, label) = next_words(cx);
     let marking = marking(&episodes, cx);
-    let play = MenuItem::new("播放")
+    let play = MenuItem::new(common::play())
         .icon(IconName::Play)
         .disabled(is_blocked)
         .on_select(move |_, cx| start(cx));
     let next = MenuItem::new(label).icon(icon).disabled(is_blocked);
-    let load = MenuItem::new("下载")
+    let load = MenuItem::new(common::download())
         .icon(IconName::Download)
         .disabled(is_blocked);
     let one = match &*episodes {
@@ -304,7 +306,7 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     };
     let for_page = episode.clone();
     let menu = menu.separator().item(
-        MenuItem::new("查看这一期")
+        MenuItem::new(text::see_episode())
             .icon(IconName::Info)
             .on_select(move |_, cx| open(&for_page, cx)),
     );
@@ -321,14 +323,14 @@ pub fn podcast_of(episode: &Episode) -> Option<PodcastId> {
 }
 
 pub fn open_podcast(podcast: PodcastId) -> MenuItem {
-    MenuItem::new("查看播客")
+    MenuItem::new(text::see_podcast())
         .icon(IconName::Podcast)
         .on_select(move |_, cx| navigator::go(Route::Podcast(podcast), cx))
 }
 
 pub fn share(episode: &Arc<Episode>) -> MenuItem {
     let episode = episode.clone();
-    MenuItem::new("复制链接")
+    MenuItem::new(common::copy_link())
         .icon(IconName::Link)
         .on_select(move |_, cx| copy_link("program", episode.id.0, &episode.title, cx))
 }

@@ -15,6 +15,7 @@ use crate::song_list::Entry;
 use crate::song_list::ListSpec;
 use crate::text;
 use crate::things::episodes as podcast_episodes;
+use crate::things::song_actions::Noun;
 
 impl SearchPage {
     pub(super) fn list_songs(&mut self, term: Term, cx: &mut Context<Self>) {
@@ -93,7 +94,7 @@ impl SearchPage {
                 vec![Cover, Title, Heard, Plays, Published, Duration]
             });
             spec.labels = vec![(TrackColumn::Title, text::common::episode().into())];
-            spec.noun = ("节目", "期");
+            spec.noun = Noun::Episodes;
             spec.kind = Some(Rc::new(kind));
             spec.sortable = false;
             spec

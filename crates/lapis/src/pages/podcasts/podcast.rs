@@ -37,6 +37,7 @@ use crate::shell::navigator::{Action, HEADLINE_COVER, Headline, Page};
 use crate::song_list::{BatchAct, Drawn, Kind, ListSpec, Moves, SongList, Start};
 use crate::text::{common, podcasts, podcasts_podcast as text};
 use crate::things::episodes;
+use crate::things::song_actions::Noun;
 use crate::things::song_actions::{Pick, next_words};
 use crate::things::{self, Thing};
 use crate::words;
@@ -538,7 +539,7 @@ impl PodcastPage {
             columns
         });
         spec.labels = vec![(TrackColumn::Title, common::episode().into())];
-        spec.noun = ("节目", "期");
+        spec.noun = Noun::Episodes;
         spec.sortable = false;
         spec.near_end = Some(Rc::new(move |cx| {
             let _ = page.update(cx, |page, cx| {

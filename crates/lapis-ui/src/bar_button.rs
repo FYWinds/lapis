@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::press::{Manner, Under, manner};
+use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, BadgeTone, ComponentMeta, ComponentUse, DropdownMenu, FloatRegion,
     IconName, Menu, MenuTrigger, component_meta, motion,
@@ -303,7 +304,7 @@ impl LikeButton {
             icon_size: px(15.),
             color: None,
             manner: Manner {
-                tooltip: Some(if liked { "取消喜欢" } else { "喜欢" }.into()),
+                tooltip: Some(if liked { text::unlike() } else { text::like() }.into()),
                 act: Some(Rc::new(act)),
                 ..Manner::default()
             },
@@ -460,7 +461,7 @@ impl RenderOnce for QualityMark {
             label: self.label,
             golden: self.golden,
             manner: Manner {
-                tooltip: Some("音质".into()),
+                tooltip: Some(text::quality().into()),
                 ..Manner::default()
             },
         };

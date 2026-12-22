@@ -17,7 +17,7 @@ use crate::data::days;
 use crate::playing::now::quality_name;
 use crate::services::services;
 use crate::song_list::{Entry, File, Moves};
-use crate::text::{files, files_local, files_matching};
+use crate::text::{common, files, files_local, files_matching};
 use crate::words;
 
 /// A song that is still the same need not be made again.
@@ -370,7 +370,7 @@ impl Shelf {
         let around = (self.local.folders.iter()).find(|folder| new.starts_with(key(&folder.path)));
         if let Some(folder) = around {
             let said = if key(&folder.path) == new {
-                files_local::already_added(name)
+                common::folder_known(name)
             } else {
                 let outer = super::name_of(&folder.path);
                 files_local::inside_added(name, outer)
@@ -393,7 +393,7 @@ impl Shelf {
                             super::go_to_downloads(cx);
                         }),
                     ErrorKind::Duplicate => {
-                        Toast::new(files_local::already_added(name)).icon(IconName::Folder)
+                        Toast::new(common::folder_known(name)).icon(IconName::Folder)
                     }
                     _ => words::failed(files_local::not_added(), &error),
                 };

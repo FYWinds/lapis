@@ -44,7 +44,8 @@ use crate::data::stock::Known;
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator;
-use crate::things::song_actions::Pick;
+use crate::text::{common, song_list as text};
+use crate::things::song_actions::{Noun, Pick};
 use crate::words;
 
 /// From so many songs on it matters when one was added, also in a narrow list.
@@ -102,8 +103,8 @@ pub struct ListSpec {
     pub kind: Option<Rc<dyn Kind>>,
     /// What the bar for several rows offers, besides taking them out.
     pub batch: Vec<BatchAct>,
-    /// What the rows are called, and what they are counted in.
-    pub noun: (&'static str, &'static str),
+    /// What the rows are.
+    pub noun: Noun,
     /// One line to a row.
     pub dense: bool,
     /// The names of the columns are left out.
@@ -161,7 +162,7 @@ impl ListSpec {
                 BatchAct::Keep,
                 BatchAct::Download,
             ],
-            noun: ("歌曲", "首"),
+            noun: Noun::Songs,
             dense: false,
             headless: false,
             sortable: true,
@@ -1311,20 +1312,20 @@ impl SongList {
             .opacity(1. - gone);
         Some(match status {
             Status::Fetching { known, all } => {
-                let then = if self.sorting.is_some_and(Sorting::needs_songs) {
-                    "，取完重新排"
-                } else {
-                    ""
-                };
                 let (known, all) = (thousands(known), thousands(all));
+                let said = if self.sorting.is_some_and(Sorting::needs_songs) {
+                    text::fetching_to_sort(known, all)
+                } else {
+                    text::fetching(known, all)
+                };
                 line.child(Spinner::new(px(14.), theme.text_secondary))
-                    .child(format!("正在取歌的信息，{known} / {all}{then}"))
+                    .child(said)
                     .into_any_element()
             }
             Status::Failed(count) => line
-                .child(format!("有 {} 首的信息没取到", thousands(count)))
+                .child(text::not_fetched(thousands(count)))
                 .child(
-                    Button::new("retry-songs", "重试")
+                    Button::new("retry-songs", common::retry())
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                 )
@@ -1336,9 +1337,9 @@ impl SongList {
         let is_partly = self.known.missing > 0 || self.awaited.is_some();
         let is_looking = !self.words.is_empty() && is_partly;
         if is_looking {
-            Message::new(IconName::Search, "还在找").text("有些歌的信息还没取到")
+            Message::new(IconName::Search, text::still_looking()).text(text::still_looking_hint())
         } else {
-            Message::new(IconName::Search, "没有找到").text("换个词试试")
+            Message::new(IconName::Search, common::nothing_found()).text(common::try_other_words())
         }
     }
 }

@@ -88,7 +88,7 @@ pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     let locked = account::locked(Act::Subscribe, cx);
     let subscribed = locked.is_none() && is_subscribed(podcast, told, cx);
     let (label, icon) = if subscribed {
-        (podcasts::subscribed(), IconName::Check)
+        (common::subscribed(), IconName::Check)
     } else {
         (podcasts::subscribe(), IconName::Plus)
     };

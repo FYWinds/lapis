@@ -49,10 +49,7 @@ files-transfers-stuck =
 files-transfers-pause-all = 全部暂停
 files-transfers-resume-all = 全部继续
 files-transfers-retry-all = 全部重试
-files-transfers-other-folder = 换个文件夹
 files-transfers-make-room = 腾出空间
-files-transfers-largest-first = 从大到小看
-files-transfers-unfold = 展开
 files-transfers-show-rest =
     .songs = 展开其余 { $count } 首
     .episodes = 展开其余 { $count } 期
@@ -120,7 +117,7 @@ files-transfers-unsupported = 不支持 { $format }
 files-transfers-too-large = 文件太大，云盘不收
 files-transfers-drive-full = 云盘空间不够
     .stuck = 云盘满了，上传先停下
-files-transfers-refused = 云盘不收这个文件
+files-transfers-refused = 云盘不收这个文件，可能涉嫌违规
 files-transfers-unreadable = 这个文件读不出来
 
 # Either of them failed.
