@@ -18,7 +18,16 @@ use crate::things::song_actions::{self, Pick};
 
 fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
     match track {
-        Track::Song(id) => services(cx).songs.read(cx).song(id).cloned(),
+        Track::Song(id) => {
+            let services = services(cx);
+            let known = services.songs.read(cx).song(id);
+            // The catalogue is empty before its first answer, and once the
+            // account changed. What plays is known all the same.
+            let playing = services.playback.read(cx).song();
+            known
+                .or_else(|| playing.filter(|song| song.id == id))
+                .cloned()
+        }
         Track::File(id) => services(cx).engine.local_song(id).map(Arc::new),
         Track::Episode(_) => None,
     }
@@ -144,4 +153,36 @@ pub fn queued(
                 let _ = remove.update(cx, |pane, cx| pane.remove(key, cx));
             }),
     )
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_model::{Origin, Scene, SongId};
+    use lapis_player::queue::Source;
+
+    use super::*;
+    use crate::made_up::{self, until};
+    use crate::services;
+
+    #[gpui::test]
+    fn the_song_that_plays_keeps_its_menu_when_the_account_changes(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let track = Track::Song(SongId(100_001));
+        let source = Source {
+            origin: Origin::Other,
+            name: "list".into(),
+            scene: Scene::Elsewhere,
+        };
+        let playback = cx.read(|cx| services::services(cx).playback.clone());
+        playback.update(cx, |playback, cx| {
+            playback.play_list(vec![track.into()], Some(0), source, cx);
+        });
+        until(cx, "the song", |cx| song_of(track, cx).is_some());
+
+        cx.update(|cx| {
+            services::reload(cx);
+            assert!(song_of(track, cx).is_some());
+        });
+    }
 }
