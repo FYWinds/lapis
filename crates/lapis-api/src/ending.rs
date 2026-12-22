@@ -1,9 +1,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lapis_model::{Result, SessionEnd};
+use lapis_model::SessionEnd;
 use tokio::sync::Notify;
-
-use crate::closed;
 
 /// Tells whoever listens that the service ended the session.
 ///
@@ -39,18 +37,15 @@ impl Ending {
 
     /// Has to be awaited where the news is wanted, not in a task that passes it
     /// on: it is taken out in the very step that returns it, so giving up on
-    /// this at any point loses nothing.
-    pub async fn next(&self) -> Result<SessionEnd> {
+    /// this at any point loses nothing. `None` once the client is closed.
+    pub async fn next(&self) -> Option<SessionEnd> {
         loop {
             // Made before looking: it notices changes from here on.
             let changed = self.changed.notified();
             {
                 let mut news = self.news();
-                if let Some(end) = news.end.take() {
-                    return Ok(end);
-                }
-                if news.closed {
-                    return Err(closed());
+                if news.end.is_some() || news.closed {
+                    return news.end.take();
                 }
             }
             changed.await;

@@ -7,7 +7,7 @@
 )]
 
 use async_channel::{Receiver, Sender};
-use lapis_model::{Answer, Error, ErrorKind, SessionEnd};
+use lapis_model::{Error, ErrorKind, SessionEnd, SessionEnds};
 
 /// What comes of the next code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -144,11 +144,7 @@ impl Ends {
         let _ = self.0.try_send(end);
     }
 
-    pub fn next(&self) -> Answer<SessionEnd> {
-        let ends = self.1.clone();
-        Box::pin(async move {
-            let gone = |_| Error::new(ErrorKind::Refused, "the service is gone");
-            ends.recv().await.map_err(gone)
-        })
+    pub fn all(&self) -> SessionEnds {
+        Box::pin(self.1.clone())
     }
 }

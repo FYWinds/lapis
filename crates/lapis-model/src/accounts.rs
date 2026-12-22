@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::{pin::Pin, sync::Arc};
+
+use futures_core::Stream;
 
 use crate::{Account, Answer, Artwork, DeviceKind};
 
@@ -21,9 +23,10 @@ pub trait Accounts: Send + Sync + 'static {
     /// this does not wait for that.
     fn sign_out(&self) -> Answer<()>;
 
-    /// Answers once the session ended without the user signing out. Ask again
-    /// after it answered.
-    fn session_ended(&self) -> Answer<SessionEnd>;
+    /// The sessions that end without the user signing out. What nobody has heard
+    /// of yet waits for the next one to listen; for one listener at a time. Over
+    /// when the service is gone.
+    fn session_ends(&self) -> SessionEnds;
 
     fn devices(&self) -> Answer<Devices>;
 
@@ -32,6 +35,9 @@ pub trait Accounts: Send + Sync + 'static {
     /// [`Verification`](crate::ErrorKind::Verification).
     fn remove_device(&self, device: &DeviceKey) -> Answer<()>;
 }
+
+/// See [`Accounts::session_ends`].
+pub type SessionEnds = Pin<Box<dyn Stream<Item = SessionEnd> + Send>>;
 
 /// One attempt at signing in with a phone.
 #[derive(Debug, Clone, PartialEq, Eq)]

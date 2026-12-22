@@ -13,7 +13,9 @@ use super::{
     server::{Listener, Say, Service},
     tuning,
 };
-use crate::{SignServer, SignerConfig, SignerKind, SigningStatus, SigningTrouble, signer::Signer};
+use crate::{
+    Connection, SignServer, SignerConfig, SignerKind, SigningStatus, SigningTrouble, signer::Signer,
+};
 
 pub fn serve(service: &Service) {
     service.on("/api/key", |_| {
