@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{AppContext as _, Context, EventEmitter, Task};
-use lapis_model::{Answer, Backend, Load, Playlist, PlaylistId, Result};
+use lapis_model::{Answer, Backend, ErrorKind, Load, Playlist, PlaylistId, Result};
 use lapis_store::{CacheKey, Cached, Profile, Reply};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -99,6 +99,14 @@ impl<T: Clone + Send + 'static> Asked<T> {
             came: None,
             asking: Task::ready(()),
         };
+        let network = services(cx).network.clone();
+        cx.observe(&network, |this, network, cx| {
+            let is_missing = (this.load.error()).is_some_and(|it| it.kind == ErrorKind::Offline);
+            if is_missing && !network.read(cx).is_offline() {
+                this.again(cx);
+            }
+        })
+        .detach();
         this.again(cx);
         this
     }
