@@ -228,7 +228,7 @@ pub fn open(term: Term, cx: &mut App) -> Entity<SearchPage> {
 
 fn me(cx: &App) -> Option<UserId> {
     let library = services(cx).library.read(cx);
-    library.user().map(|account| account.user.id)
+    library.user_id()
 }
 
 impl SearchPage {

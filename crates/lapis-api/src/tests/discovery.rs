@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use lapis_model::{
     AlbumId, ArtistId, Artwork, Discovery, DislikeAbout, DislikeReason, EpisodeId, ErrorKind,
-    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, PlaylistId, PlaylistKind,
-    PodcastId, PodcastRef, SongId, Tag,
+    FeatureTarget, HomeContent, HomeKind, HomeSection, LastRank, MetIn, PlaylistId, PlaylistKind,
+    PodcastId, PodcastRef, Recommendations, SongId, Tag,
 };
 use serde_json::{Value, json};
 
@@ -315,7 +315,7 @@ fn a_disliked_daily_song_can_be_replaced() {
         {"reason": "Not this one", "id": "1", "type": "dislike:song"},
     ]}]}});
     bench.service.say(reasons, Say::json(answer));
-    let found = block_on(bench.api.daily_dislike_reasons(SongId(1))).expect("reasons");
+    let found = block_on(bench.api.dislike_reasons(SongId(1), MetIn::Daily)).expect("reasons");
     let [reason] = &found[..] else {
         panic!("{} reasons", found.len());
     };

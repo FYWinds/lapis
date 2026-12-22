@@ -60,7 +60,7 @@ pub struct Content {
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let library = services(cx).library.clone();
-        let user = library.read(cx).user().map(|account| account.user.id);
+        let user = library.read(cx).user_id();
         Self {
             user,
             is_refreshing: false,
@@ -73,7 +73,7 @@ impl Content {
             row: Rc::default(),
             ticking: Task::ready(()),
             _watching: cx.observe(&library, |this, library, cx| {
-                let user = library.read(cx).user().map(|account| account.user.id);
+                let user = library.read(cx).user_id();
                 if this.user != user {
                     this.user = user;
                     this.forget();

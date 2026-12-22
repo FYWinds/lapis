@@ -22,7 +22,7 @@ use lapis_ui::{
     motion, page_width,
 };
 
-use super::super::common::{come, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, is_gone, section, stale, trouble};
 use super::parts;
 use crate::account::{self, Act};
 use crate::comments::Comments;
@@ -677,7 +677,7 @@ impl EpisodePage {
         let main = if is_below { room } else { room - side - px(8.) };
         let body = if self.shows_comments {
             let thread = Thread::Episode(self.id);
-            parts::comments(&mut self.comments, thread, main, window, cx)
+            comments(&mut self.comments, thread, main, window, cx)
         } else {
             match self.episode.value() {
                 Some(introduction) => self.about(introduction, most, window, cx),

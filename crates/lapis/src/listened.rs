@@ -165,24 +165,25 @@ impl Listened {
             return;
         }
         let found = services(cx).engine.profile().episodes(new.clone());
+        let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
-                // Not those of an account that has left meanwhile.
-                let new = new.into_iter().filter(|id| this.asking.remove(id));
-                let new: Vec<_> = new.collect();
-                match found {
-                    Ok(found) => {
-                        let found: HashMap<_, _> =
-                            found.into_iter().map(|it| (it.episode, it)).collect();
-                        for id in new {
-                            // What was done meanwhile is newer.
-                            if !this.known.contains_key(&id) {
-                                this.know(id, found.get(&id).copied(), cx);
-                            }
-                        }
+                if services(cx).era() != era {
+                    return;
+                }
+                let found = found.unwrap_or_else(|error| {
+                    log::warn!("nobody knows how far it was heard: {error}");
+                    // It goes on as if nothing was.
+                    Vec::new()
+                });
+                let found: HashMap<_, _> = found.into_iter().map(|it| (it.episode, it)).collect();
+                for id in new {
+                    this.asking.remove(&id);
+                    // What was done meanwhile is newer.
+                    if !this.known.contains_key(&id) {
+                        this.know(id, found.get(&id).copied(), cx);
                     }
-                    Err(error) => log::warn!("nobody knows how far it was heard: {error}"),
                 }
                 cx.notify();
             });
@@ -196,12 +197,14 @@ impl Listened {
             return;
         }
         let found = services(cx).engine.profile().episodes_of(podcast);
+        let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.asking_podcasts.remove(&podcast) {
+                if services(cx).era() != era {
                     return;
                 }
+                this.asking_podcasts.remove(&podcast);
                 match found {
                     Ok(found) => {
                         for progress in found {
@@ -510,7 +513,7 @@ mod tests {
 
     #[gpui::test]
     fn what_one_account_may_hear_is_not_left_to_the_next(cx: &mut TestAppContext) {
-        let _dir = made_up::start(cx);
+        let _world = made_up::start(cx);
         let listened = cx.read(|cx| services(cx).listened.clone());
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
@@ -528,5 +531,32 @@ mod tests {
         // It was asked about later.
         made_up::until(cx, "an answer", |cx| can(&second, cx));
         assert!(!cx.read(|cx| can(&first, cx)));
+    }
+
+    #[gpui::test]
+    fn what_one_account_has_heard_is_nothing_to_the_next(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let id = EpisodeId(10_127);
+        let heard = EpisodeProgress {
+            episode: id,
+            podcast: PodcastId(1),
+            position: Duration::from_secs(60),
+            duration: Duration::from_secs(600),
+            finished: false,
+            at: 1,
+        };
+        let listened = cx.read(|cx| services(cx).listened.clone());
+        cx.update(|cx| {
+            drop(services(cx).engine.profile().restore_episode(heard));
+            listened.update(cx, |it, cx| it.want([id], cx));
+            // The next one has not heard it, and asks before that is answered.
+            drop(services(cx).engine.profile().forget_episode(id));
+            crate::services::reload(cx);
+            listened.update(cx, |it, cx| it.want([id], cx));
+        });
+        made_up::until(cx, "an answer", |cx| {
+            listened.read(cx).known.contains_key(&id)
+        });
+        assert_eq!(listened.read_with(cx, |it, cx| it.of(id, cx)), None);
     }
 }

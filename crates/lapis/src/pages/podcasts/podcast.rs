@@ -25,7 +25,7 @@ use lapis_ui::{
     TrackTable, component_meta, metrics, page_width, text_width,
 };
 
-use super::super::common::{come, is_gone, section, stale, trouble};
+use super::super::common::{come, comments, is_gone, section, stale, trouble};
 use super::parts;
 use crate::comments::Comments;
 use crate::episodes;
@@ -1212,7 +1212,7 @@ impl Render for PodcastPage {
                         Tab::Comments => {
                             let room = page_width(window, cx);
                             let thread = Thread::Podcast(self.id);
-                            parts::comments(&mut self.comments, thread, room, window, cx)
+                            comments(&mut self.comments, thread, room, window, cx)
                         }
                     };
                     let mut frame = frame.child(self.tab_row(&podcast, cx)).child(come(

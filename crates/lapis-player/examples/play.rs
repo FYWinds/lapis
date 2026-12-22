@@ -27,10 +27,11 @@ use futures_lite::{StreamExt, future::block_on};
 use lapis_api::{Api, Config as ApiConfig, Proxy, ReportsStatus, SignServer, SignerConfig, Upkeep};
 use lapis_audio::{Device, DeviceId, Host, MakeRenderer, OutputError};
 use lapis_model::{
-    Accounts, Answer, AudioRequest, AudioStream, Catalog, Discovery, DislikeReason, Download,
-    Error, ErrorKind, Library, Media, MediaRequest, Origin, Picks, PlayReport, PlayState,
-    Playability, Playback, Playlist, PlaylistId, PlaylistKind, Quality, RankingSpan, Result,
-    Roamed, Scene, Social, Song, SongId, Tag, Track, UserId,
+    Accounts, Answer, AudioRequest, AudioStream, Catalog, DailySong, Discovery, DislikeReason,
+    Download, Error, ErrorKind, Library, Media, MediaRequest, MetIn, Origin, Picks, PlayReport,
+    PlayState, Playability, Playlist, PlaylistId, PlaylistKind, Quality, RankingSpan,
+    Recommendations, Reporting, Result, Roamed, Scene, Social, Song, SongId, Sound, Tag, Track,
+    UserId,
 };
 use lapis_player::{
     CacheConfig, Config, Listener, Player, Settings,
@@ -507,7 +508,7 @@ fn note<T>(result: Result<T>) -> Result<T> {
     result
 }
 
-impl Playback for OneStrike {
+impl Sound for OneStrike {
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         self.pass(|api| api.media(request))
     }
@@ -523,7 +524,9 @@ impl Playback for OneStrike {
             Ok(stream)
         })
     }
+}
 
+impl Recommendations for OneStrike {
     fn heartbeat(&self, seed: SongId) -> Answer<Picks> {
         self.pass(|api| api.heartbeat(seed))
     }
@@ -536,14 +539,29 @@ impl Playback for OneStrike {
         self.pass(|api| api.skip_roamed(skipped, listened))
     }
 
-    fn dislike_reasons(&self, song: SongId) -> Answer<Vec<DislikeReason>> {
-        self.pass(|api| api.dislike_reasons(song))
+    fn dislike_reasons(&self, song: SongId, met: MetIn) -> Answer<Vec<DislikeReason>> {
+        self.pass(|api| api.dislike_reasons(song, met))
     }
 
     fn dislike_roamed(&self, song: Roamed, reason: DislikeReason) -> Answer<()> {
         self.pass(|api| api.dislike_roamed(song, reason))
     }
 
+    fn dislike_daily(
+        &self,
+        song: SongId,
+        alg: Option<Arc<str>>,
+        reason: DislikeReason,
+    ) -> Answer<Option<DailySong>> {
+        self.pass(|api| api.dislike_daily(song, alg, reason))
+    }
+
+    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
+        self.pass(|api| api.undo_dislike(song, reason))
+    }
+}
+
+impl Reporting for OneStrike {
     fn report(&self, report: PlayReport) -> Answer<()> {
         let only = self.only.get();
         let is_other = only.is_some_and(|only| report.track != Track::Song(*only));
@@ -551,10 +569,6 @@ impl Playback for OneStrike {
             return Box::pin(async { Ok(()) });
         }
         self.pass(|api| api.report(report))
-    }
-
-    fn undo_dislike(&self, song: SongId, reason: DislikeReason) -> Answer<()> {
-        self.pass(|api| api.undo_dislike(song, reason))
     }
 
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()> {
