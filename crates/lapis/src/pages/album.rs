@@ -667,7 +667,7 @@ impl AlbumPage {
     fn details(album: &Album, window: &Window, cx: &App) -> impl IntoElement + use<> {
         let summary = &album.summary;
         let text = album.description.clone();
-        let mut facts = Facts::new(text.map_or("没有介绍。".into(), SharedString::from))
+        let mut facts = Facts::new(Some(text.map_or("没有介绍。".into(), SharedString::from)))
             .fact("歌手", song_marks::artists(&summary.artists))
             .fact("类型", kind(summary.kind.as_ref()));
         if let Some(at) = summary.released_at {
@@ -723,22 +723,8 @@ impl AlbumPage {
         let body = match self.tab {
             Tab::Songs => div().child(songs).children(self.more_of_artist(album)),
             Tab::Comments => {
-                let id = self.id;
-                let comments = (self.comments)
-                    .get_or_insert_with(|| {
-                        let comments = cx.new(|cx| Comments::new(Thread::Album(id), window, cx));
-                        cx.observe(&comments, |_, _, cx| cx.notify()).detach();
-                        comments
-                    })
-                    .clone();
-                let width = page_width(window, cx).min(px(common::TEXT));
-                let width = width - px(2. * metrics::GUTTER);
-                comments.update(cx, |comments, _| comments.set_width(width));
-                div()
-                    .max_w(px(common::TEXT))
-                    .pt(px(4.))
-                    .px(px(metrics::GUTTER))
-                    .child(comments)
+                let (thread, room) = (Thread::Album(self.id), page_width(window, cx));
+                common::comments(&mut self.comments, thread, room, window, cx)
             }
             Tab::Details => div()
                 .child(Self::details(album, window, cx))
@@ -786,8 +772,7 @@ impl Render for AlbumPage {
         let page = match (album, self.songs.clone()) {
             (Some(album), Some(songs)) => {
                 let summary = &album.summary;
-                let tint = artwork::palette(&summary.artwork, summary.id.0, cx)
-                    .map(|palette| palette.vibrant);
+                let tint = artwork::tint(&summary.artwork, summary.id.0, cx);
                 let frame = frame.tint(tint).child(self.header(&album, window, cx));
                 if album.songs.is_empty() {
                     let none = Message::new(IconName::Disc, "这张专辑里还没有歌")
