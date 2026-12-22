@@ -42,11 +42,8 @@ const LARGEST: usize = 32 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// Between two pieces of a file.
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often it is asked whether a connection that many pictures share is still
-/// there, and how long the answer may take.
-const PING: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(5));
 /// Where the service keeps its pictures. It gives some of the addresses without
-/// encryption, over which every picture would need a connection of its own.
+/// encryption.
 const DOMAIN: &str = ".music.126.net";
 
 /// Loads pictures, and keeps the ones for the interface.
@@ -354,8 +351,9 @@ fn client(proxy: &settings::Proxy) -> io::Result<Client> {
     let builder = Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        .http2_keep_alive_interval(PING.0)
-        .http2_keep_alive_timeout(PING.1);
+        // Far from the servers one connection is slow, whatever it is asked for
+        // at the same time: from another continent, three times as slow as many.
+        .http1_only();
     let builder = match proxy.mode {
         ProxyMode::System => builder,
         ProxyMode::None => builder.no_proxy(),
@@ -493,7 +491,6 @@ fn broken(error: reqwest::Error) -> Error {
 async fn load(client: &Client, url: Url) -> Result<Bytes> {
     let mut answer = client.get(url).send().await.map_err(broken)?;
     let status = answer.status();
-    log::debug!("a picture comes over {:?}", answer.version());
     if !status.is_success() {
         let kind = match status {
             StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::GONE => ErrorKind::NotFound,
