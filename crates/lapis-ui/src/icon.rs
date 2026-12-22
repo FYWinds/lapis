@@ -90,6 +90,7 @@ icons! {
     ListStart => "list-start",
     Locate => "locate-fixed",
     Lock => "lock",
+    LockOpen => "lock-open",
     LogOut => "log-out",
     Maximize => "maximize-2",
     MessageCircle => "message-circle",
