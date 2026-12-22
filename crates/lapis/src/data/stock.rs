@@ -202,6 +202,10 @@ impl<T: Item> Stock<T> {
         self.request(ids, false, cx)
     }
 
+    pub fn is_asking(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
     /// Whether it is neither known nor on its way.
     pub fn is_missing(&self, id: T::Id) -> bool {
         !self.known.contains_key(&id) && !self.asked.contains(&id)

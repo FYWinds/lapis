@@ -5,9 +5,10 @@ use std::time::{Duration, Instant};
 use async_lock::Mutex;
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_model::{
-    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId, UserId,
+    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistKind, PlaylistSummary,
+    SongId, UserId,
 };
-use lapis_store::{CacheKey, Cached};
+use lapis_store::{CacheKey, Cached, Profile};
 use lapis_ui::toast;
 
 use crate::data::asked::or_kept;
@@ -52,6 +53,13 @@ pub enum LibraryEvent {
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
+
+/// The songs of a playlist as it was kept, if they were last changed then.
+async fn unchanged(profile: &Profile, id: PlaylistId, changed: i64) -> Option<Vec<SongId>> {
+    let kept = profile.cached_playlist(id).await.ok()??.value;
+    let is_same = kept.summary.songs_changed_at == Some(changed);
+    is_same.then(|| kept.entries.iter().map(|entry| entry.song).collect())
+}
 
 fn nothing() -> [Task<()>; 2] {
     [Task::ready(()), Task::ready(())]
@@ -142,12 +150,43 @@ impl Library {
             if let Ok(playlists) = &playlists {
                 drop(profile.cache(CacheKey::my_playlists(), playlists.clone()));
             }
+            let liked = playlists.as_ref().ok().and_then(|all| {
+                let liked = all.iter().find(|it| it.kind == PlaylistKind::Liked)?;
+                Some((liked.id, liked.songs_changed_at?))
+            });
             let _ = this.update(cx, |this, cx| {
                 this.playlists.finish(playlists);
                 cx.notify();
             });
+            let known = match liked {
+                Some((id, changed)) => unchanged(&profile, id, changed).await,
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| match known {
+                Some(songs) => {
+                    drop(profile.cache(CacheKey::liked_songs(), songs.clone()));
+                    this.take_liked(songs, cx);
+                }
+                None => this.asking[1] = this.ask_for_liked(cx),
+            });
         });
-        self.asking = [asking, self.ask_for_liked(cx)];
+        self.asking = [asking, self.recall_liked(cx)];
+    }
+
+    /// Shows the hearts of the last time.
+    fn recall_liked(&self, cx: &mut Context<Self>) -> Task<()> {
+        if !self.liked.is_empty() {
+            return Task::ready(());
+        }
+        let kept = services(cx)
+            .engine
+            .profile()
+            .cached(CacheKey::liked_songs());
+        cx.spawn(async move |this, cx| {
+            if let Ok(Some(kept)) = kept.await {
+                let _ = this.update(cx, |this, cx| this.take_liked(kept.value, cx));
+            }
+        })
     }
 
     fn ask_for_liked(&self, cx: &mut Context<Self>) -> Task<()> {

@@ -24,7 +24,7 @@ use lapis_ui::{
 
 use super::super::part::{Stand, failed};
 use super::parts;
-use crate::data::asked::{Answered, Asked};
+use crate::data::asked::{Answered, Asked, HOUR};
 use crate::data::listened::Heard;
 use crate::login;
 use crate::playing::playback::Turned;
@@ -87,7 +87,8 @@ impl FrontPage {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let home = |kind: HomeKind, cx: &mut Context<Self>| {
             cx.new(|cx| {
-                Asked::new(
+                Asked::lasting(
+                    HOUR,
                     move || CacheKey::home(kind),
                     move |service| service.home_section(kind),
                     cx,

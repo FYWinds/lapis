@@ -5,7 +5,7 @@ use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary};
 use lapis_store::CacheKey;
 use lapis_ui::{Button, Card, CardShape, EpisodeRow, IconName, LinkText};
 
-use crate::data::asked::Asked;
+use crate::data::asked::{Asked, DAY, HOUR};
 use crate::data::collection;
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -16,7 +16,8 @@ use crate::things::episodes;
 use crate::things::{self, Thing};
 
 pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<PodcastCategory>> {
-    Asked::new(
+    Asked::lasting(
+        DAY,
         CacheKey::podcast_categories,
         |service| service.podcast_categories(),
         cx,
@@ -24,11 +25,21 @@ pub fn categories(cx: &mut Context<Asked<Vec<PodcastCategory>>>) -> Asked<Vec<Po
 }
 
 pub fn top_podcasts(cx: &mut Context<Asked<Vec<PodcastSummary>>>) -> Asked<Vec<PodcastSummary>> {
-    Asked::new(CacheKey::top_podcasts, |service| service.top_podcasts(), cx)
+    Asked::lasting(
+        HOUR,
+        CacheKey::top_podcasts,
+        |service| service.top_podcasts(),
+        cx,
+    )
 }
 
 pub fn top_episodes(cx: &mut Context<Asked<Vec<Episode>>>) -> Asked<Vec<Episode>> {
-    Asked::new(CacheKey::top_episodes, |service| service.top_episodes(), cx)
+    Asked::lasting(
+        HOUR,
+        CacheKey::top_episodes,
+        |service| service.top_episodes(),
+        cx,
+    )
 }
 
 /// A card that says what a podcast is about. `fresh` is how many episodes came

@@ -6,13 +6,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Context, Task};
-use lapis_model::{Phase, Playlist, PlaylistId, PlaylistKind, Result, SongId, TrackEntry};
+use lapis_model::{
+    Error, ErrorKind, Phase, PlayState, Playlist, PlaylistId, PlaylistKind, Result, SongId,
+    TrackEntry,
+};
 use lapis_store::{Pin, Profile};
 
 use crate::services::services;
 
-/// So many songs are asked for at once.
+/// So many songs are asked for at once, and on a slow line: what has come so far
+/// is kept, whatever becomes of the rest.
 const LOT: usize = 500;
+const SMALL_LOT: usize = 60;
 /// A page that opens asks for what is on screen first.
 const SETTLED: Duration = Duration::from_secs(2);
 /// The start has enough to load.
@@ -32,22 +37,59 @@ pub fn complete<P: 'static>(playlist: &Playlist, cx: &mut Context<P>) -> Task<()
     let entries = playlist.entries.clone();
     cx.spawn(async move |_, cx| {
         cx.background_executor().timer(SETTLED).await;
-        for lot in entries.chunks(LOT) {
-            let ids = lot.iter().map(|entry| entry.song).collect();
+        let mut rest = &entries[..];
+        while !rest.is_empty() && has_room(false, cx).await {
             let asked = cx.update(|cx| {
-                let services = services(cx);
-                if services.network.read(cx).is_offline() {
-                    return None;
-                }
-                let songs = services.songs.clone();
+                let lot = rest.split_off(..lot(cx).min(rest.len()))?;
+                let ids = lot.iter().map(|entry| entry.song).collect();
+                let songs = services(cx).songs.clone();
                 Some(songs.update(cx, |songs, cx| songs.fetch(ids, cx)))
             });
-            let Some(asked) = asked else {
-                return;
-            };
-            asked.await;
+            if let Some(asked) = asked {
+                asked.await;
+            }
         }
     })
+}
+
+/// Waits until nobody else needs the line. False when there is none.
+async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
+    loop {
+        let has_room = cx.update(|cx| {
+            let services = services(cx);
+            if services.network.read(cx).is_offline() {
+                return None;
+            }
+            let waits = after_pages && services.songs.read(cx).is_asking();
+            Some(!waits && !is_hungry(cx))
+        });
+        match has_room {
+            Some(false) => cx.background_executor().timer(REST).await,
+            answer => return answer.is_some(),
+        }
+    }
+}
+
+/// Whether what plays is still loading on a line that may not do for more.
+fn is_hungry(cx: &App) -> bool {
+    let engine = &services(cx).engine;
+    let position = engine.player().position();
+    match services(cx).playback.read(cx).snapshot().state {
+        PlayState::Loading => true,
+        PlayState::Playing => {
+            let end = position.length.unwrap_or_default();
+            engine.is_slow() && position.buffered.end + Duration::from_secs(1) < end
+        }
+        _ => false,
+    }
+}
+
+fn lot(cx: &App) -> usize {
+    if services(cx).engine.is_slow() {
+        SMALL_LOT
+    } else {
+        LOT
+    }
 }
 
 /// A playlist that is to be on the disk, and when its songs last changed.
@@ -169,13 +211,22 @@ async fn keep(
             entries
         }
     };
-    let ids: Vec<SongId> = entries.iter().map(|entry| entry.song).collect();
-    let known = profile.cached_songs(ids.clone()).await.unwrap_or_default();
-    let known: HashSet<SongId> = known.iter().map(|song| song.value.id).collect();
-    let missing: Vec<SongId> = ids.into_iter().filter(|id| !known.contains(id)).collect();
-    for lot in missing.chunks(LOT) {
+    let mut rest = &entries[..];
+    while !rest.is_empty() {
+        if !has_room(true, cx).await {
+            return Err(Error::new(ErrorKind::Offline, "the network is gone"));
+        }
+        let lot = cx.update(|cx| rest.split_off(..lot(cx).min(rest.len())));
+        let ids: Vec<SongId> = lot.into_iter().flatten().map(|entry| entry.song).collect();
+        // A page may have got them by now.
+        let known = profile.cached_songs(ids.clone()).await.unwrap_or_default();
+        let known: HashSet<SongId> = known.iter().map(|song| song.value.id).collect();
+        let missing: Vec<SongId> = ids.into_iter().filter(|id| !known.contains(id)).collect();
+        if missing.is_empty() {
+            continue;
+        }
         asked += 1;
-        let songs = cx.update(|cx| services(cx).ask(|it| it.songs(lot.to_vec())));
+        let songs = cx.update(|cx| services(cx).ask(|it| it.songs(missing)));
         drop(profile.cache_songs(songs.await?));
     }
     Ok(asked)

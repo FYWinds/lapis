@@ -18,7 +18,7 @@ use lapis_ui::{
 use super::reopen;
 use crate::app::outside::{self, Wanted};
 use crate::data::artwork;
-use crate::data::asked::{Answered, Asked};
+use crate::data::asked::{Answered, Asked, DAY};
 use crate::services::services;
 use crate::things::tag_picker::{PickedTags, PickerGroup, TagPicker};
 use crate::words;
@@ -74,7 +74,8 @@ impl EditPlaylist {
                 .default_value(text)
         });
         let tags = cx.new(|_| TagPicker::new(playlist.tags.to_vec(), MOST_TAGS));
-        let groups = cx.new(|cx| Asked::new(CacheKey::playlist_tags, |it| it.playlist_tags(), cx));
+        let groups =
+            cx.new(|cx| Asked::lasting(DAY, CacheKey::playlist_tags, |it| it.playlist_tags(), cx));
         let watching = [
             cx.subscribe(&groups, |this: &mut Self, groups, _: &Answered, cx| {
                 let asked = groups.read(cx);

@@ -7,7 +7,7 @@ use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::clock;
 
-use crate::data::asked::Asked;
+use crate::data::asked::{Asked, HOUR};
 
 /// The songs of a day come at this hour.
 const MORNING: i8 = 6;
@@ -75,6 +75,7 @@ pub fn weekday(day: Date) -> String {
 pub fn songs(cx: &mut Context<Asked<Vec<DailySong>>>) -> Asked<Vec<DailySong>> {
     Asked::since(
         began(),
+        HOUR,
         CacheKey::daily_songs,
         |service| service.daily_songs(),
         cx,

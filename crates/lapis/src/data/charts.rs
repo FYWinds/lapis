@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, Context, Entity};
 use lapis_model::{Chart, ChartGroup, Phase, PlaylistId};
 use lapis_store::CacheKey;
 
-use crate::data::asked::Asked;
+use crate::data::asked::{Asked, HOUR};
 use crate::services::services;
 use crate::shell::route::Route;
 
@@ -38,7 +38,7 @@ impl Charts {
             }
             return all.clone();
         }
-        let all = cx.new(|cx| Asked::new(CacheKey::charts, |it| it.charts(), cx));
+        let all = cx.new(|cx| Asked::lasting(HOUR, CacheKey::charts, |it| it.charts(), cx));
         cx.observe(&all, |this, all, cx| {
             if let Some(groups) = all.read(cx).value() {
                 this.know(groups);

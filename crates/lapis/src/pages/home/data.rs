@@ -18,7 +18,7 @@ use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
 
 use crate::data::artists;
-use crate::data::asked::Asked;
+use crate::data::asked::{Asked, DAY, HOUR};
 use crate::data::charts::{self, Charts};
 use crate::data::days;
 use crate::pages::files;
@@ -249,7 +249,7 @@ impl HomeData {
     pub fn section(&mut self, kind: HomeKind, cx: &mut Context<Self>) -> Section {
         let make = |cx: &mut Context<_>| {
             let key = move || CacheKey::home(kind);
-            Asked::new(key, move |service| service.home_section(kind), cx)
+            Asked::lasting(HOUR, key, move |service| service.home_section(kind), cx)
         };
         let section = self.sections.entry(kind);
         section
@@ -276,7 +276,7 @@ impl HomeData {
     pub fn album(&mut self, id: AlbumId, cx: &mut Context<Self>) -> Entity<Asked<Album>> {
         let make = |cx: &mut Context<_>| {
             let key = move || CacheKey::album(id);
-            Asked::new(key, move |service| service.album(id), cx)
+            Asked::lasting(HOUR, key, move |service| service.album(id), cx)
         };
         let album = self.albums.entry(id);
         album
@@ -319,7 +319,7 @@ impl HomeData {
     pub fn podcast(&mut self, id: PodcastId, cx: &mut Context<Self>) -> Entity<Asked<Podcast>> {
         let make = |cx: &mut Context<_>| {
             let key = move || CacheKey::podcast(id);
-            Asked::new(key, move |it| it.podcast(id), cx)
+            Asked::lasting(DAY, key, move |it| it.podcast(id), cx)
         };
         let podcast = self.podcasts.entry(id);
         podcast
@@ -335,7 +335,12 @@ impl HomeData {
         let make = |cx: &mut Context<_>| {
             let key = move || CacheKey::podcast_episodes(id);
             let latest = EpisodeOrder::Latest;
-            Asked::new(key, move |it| it.podcast_episodes(id, latest, None), cx)
+            Asked::lasting(
+                HOUR,
+                key,
+                move |it| it.podcast_episodes(id, latest, None),
+                cx,
+            )
         };
         let episodes = self.episodes.entry(id);
         episodes
@@ -374,7 +379,7 @@ impl HomeData {
     ) -> Entity<Asked<Vec<Song>>> {
         let make = |cx: &mut Context<_>| {
             let key = move || CacheKey::similar_songs(id);
-            Asked::new(key, move |it| it.similar_songs(id), cx)
+            Asked::lasting(DAY, key, move |it| it.similar_songs(id), cx)
         };
         let similar = self.songs_like.entry(id);
         similar
@@ -384,8 +389,9 @@ impl HomeData {
 
     /// Kinds of music there are playlists of; see [`in_turn`].
     pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<TagGroup>>> {
-        let make =
-            |cx: &mut Context<_>| Asked::new(CacheKey::playlist_tags, |it| it.playlist_tags(), cx);
+        let make = |cx: &mut Context<_>| {
+            Asked::lasting(DAY, CacheKey::playlist_tags, |it| it.playlist_tags(), cx)
+        };
         let tags = &mut self.tags;
         tags.get_or_insert_with(|| ask(make, &mut self.again, cx))
             .clone()
@@ -401,7 +407,7 @@ impl HomeData {
         let make = |cx: &mut Context<_>| {
             let kept_as = asked.clone();
             let key = move || CacheKey::tagged_playlists(&kept_as);
-            Asked::new(key, move |it| it.tagged_playlists(asked.clone()), cx)
+            Asked::lasting(DAY, key, move |it| it.tagged_playlists(asked.clone()), cx)
         };
         let tagged = self.tagged.entry(tag);
         tagged

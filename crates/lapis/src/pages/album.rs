@@ -27,7 +27,7 @@ use lapis_ui::{
 use super::common::{self, Facts};
 use super::listing::{self, Listing};
 use crate::comments::Comments;
-use crate::data::asked::{Answered, Asked};
+use crate::data::asked::{Answered, Asked, DAY};
 use crate::data::{artists, artwork, collection};
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -211,7 +211,8 @@ impl AlbumPage {
         let portrait = cx.new(|cx| artists::portrait(id, cx));
         cx.observe(&portrait, |_, _, cx| cx.notify()).detach();
         let key = move || CacheKey::artist_albums(id);
-        let albums = cx.new(|cx| Asked::new(key, move |it| it.artist_albums(id, None), cx));
+        let albums =
+            cx.new(|cx| Asked::lasting(DAY, key, move |it| it.artist_albums(id, None), cx));
         cx.subscribe(&albums, |this, albums, _: &Answered, cx| {
             let albums = albums.read(cx).value();
             let mut albums = albums.map_or_else(Vec::new, |page| page.items.clone());

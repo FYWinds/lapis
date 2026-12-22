@@ -5,7 +5,7 @@
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_lite::future::or;
 use gpui::{Context, EventEmitter, Task};
@@ -15,6 +15,9 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::app::network::Back;
 use crate::services::services;
+
+pub const HOUR: Duration = Duration::from_secs(60 * 60);
+pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 type Ask<T> = Rc<dyn Fn(&Arc<dyn Backend>) -> Answer<T>>;
 
@@ -84,13 +87,25 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::since(i64::MIN, key, ask, cx)
+        Self::since(i64::MIN, Duration::ZERO, key, ask, cx)
+    }
+
+    /// The same for what seldom changes: what was kept so short a time ago will
+    /// do, and nobody is asked before [`Self::again`].
+    pub fn lasting(
+        lasts: Duration,
+        key: impl Fn() -> CacheKey<T> + 'static,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::since(i64::MIN, lasts, key, ask, cx)
     }
 
     /// The same for what is out of date some day: what was kept before
     /// `fresh_since` is not shown.
     pub fn since(
         fresh_since: i64,
+        lasts: Duration,
         key: impl Fn() -> CacheKey<T> + 'static,
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
@@ -101,7 +116,7 @@ impl<T: Clone + Serialize + DeserializeOwned + Send + 'static> Asked<T> {
             read: Box::new(move |profile| Box::pin(profile.cached(read()))),
             write: Box::new(move |profile, value| profile.cache(key(), value)),
         };
-        Self::build(Some(shelf), fresh_since, ask, cx)
+        Self::build(Some(shelf), fresh_since, lasts, ask, cx)
     }
 }
 
@@ -148,7 +163,7 @@ impl<T: Clone + Send + Sync + 'static> Asked<Arc<T>> {
             let answer = ask(it);
             Box::pin(async move { answer.await.map(Arc::new) })
         };
-        Self::build(Some(shelf), i64::MIN, ask, cx)
+        Self::build(Some(shelf), i64::MIN, Duration::ZERO, ask, cx)
     }
 }
 
@@ -186,7 +201,7 @@ impl Asked<Playlist> {
             }),
             write: Box::new(|profile, playlist| profile.cache_playlist(playlist)),
         };
-        Self::build(Some(shelf), i64::MIN, ask, cx)
+        Self::build(Some(shelf), i64::MIN, HOUR, ask, cx)
     }
 }
 
@@ -196,12 +211,13 @@ impl<T: Clone + Send + 'static> Asked<T> {
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(None, i64::MIN, ask, cx)
+        Self::build(None, i64::MIN, Duration::ZERO, ask, cx)
     }
 
     fn build(
         shelf: Option<Shelf<T>>,
         fresh_since: i64,
+        lasts: Duration,
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -222,8 +238,40 @@ impl<T: Clone + Send + 'static> Asked<T> {
             }
         })
         .detach();
-        this.again(cx);
+        if lasts.is_zero() {
+            this.again(cx);
+        } else {
+            this.recall(lasts, cx);
+        }
         this
+    }
+
+    /// Takes what is kept if that is young enough, and asks otherwise.
+    fn recall(&mut self, lasts: Duration, cx: &mut Context<Self>) {
+        let Some(shelf) = &self.shelf else {
+            return self.again(cx);
+        };
+        self.load.begin();
+        let kept = (shelf.read)(services(cx).engine.profile());
+        self.asking = cx.spawn(async move |this, cx| {
+            let kept = kept.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                match kept.filter(|it| it.saved_at >= this.fresh_since && it.is_within(lasts)) {
+                    Some(kept) => {
+                        this.load = Load::ready(kept.value);
+                        this.is_old = true;
+                        cx.emit(Answered);
+                        cx.notify();
+                    }
+                    None => {
+                        // This is the end of that task, which must not be
+                        // dropped while it runs.
+                        std::mem::replace(&mut this.asking, Task::ready(())).detach();
+                        this.again(cx);
+                    }
+                }
+            });
+        });
     }
 
     pub fn load(&self) -> &Load<T> {
@@ -408,6 +456,34 @@ mod window_tests {
         let gone = ErrorKind::NotFound;
         assert_eq!(again(Some(gone)), (None, Some(gone)));
         assert_eq!(*stale.borrow(), [server]);
+    }
+
+    #[gpui::test]
+    fn what_is_young_is_not_asked_for_until_somebody_wants_it(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let asks = Rc::new(Cell::new(0));
+        let ask = {
+            let asks = asks.clone();
+            move |_: &Arc<dyn Backend>| -> Answer<Vec<SongId>> {
+                asks.set(asks.get() + 1);
+                Box::pin(std::future::ready(Ok(vec![SongId(asks.get())])))
+            }
+        };
+        let key = CacheKey::liked_songs;
+        let is_there = |asked: &gpui::Entity<Asked<Vec<SongId>>>, cx: &mut TestAppContext| {
+            made_up::until(cx, "an answer", |cx| !asked.read(cx).load().is_loading());
+            asked.read_with(cx, |asked, _| asked.value().cloned())
+        };
+        let first = cx.new(|cx| Asked::lasting(HOUR, key, ask.clone(), cx));
+        assert_eq!(is_there(&first, cx), Some(vec![SongId(1)]));
+
+        let second = cx.new(|cx| Asked::lasting(HOUR, key, ask.clone(), cx));
+        assert_eq!(is_there(&second, cx), Some(vec![SongId(1)]));
+        second.update(cx, |asked, cx| asked.again(cx));
+        assert_eq!(is_there(&second, cx), Some(vec![SongId(2)]));
+
+        let old = cx.new(|cx| Asked::since(i64::MAX, HOUR, key, ask, cx));
+        assert_eq!(is_there(&old, cx), Some(vec![SongId(3)]));
     }
 
     #[gpui::test]
