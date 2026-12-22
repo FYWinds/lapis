@@ -17,6 +17,7 @@ mod chart_card;
 mod checkbox;
 mod chip;
 pub mod clipboard;
+pub mod clock;
 mod coast;
 mod columns;
 mod component;

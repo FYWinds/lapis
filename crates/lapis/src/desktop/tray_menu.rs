@@ -23,6 +23,7 @@ use crate::{
     artwork,
     controls::volume_slider,
     now::{self, Now},
+    seams,
     services::services,
     transport::{self, Back, Buttons, VOLUME_STEP},
 };
@@ -89,15 +90,11 @@ pub fn open(cx: &mut App) {
     }) else {
         return;
     };
-    #[cfg(feature = "devtools")]
-    let takes_focus = !lapis_devtools::is_in_background();
-    #[cfg(not(feature = "devtools"))]
-    let takes_focus = true;
     let bounds = Bounds::new(point(px(0.), px(0.)), size(px(WIDTH), px(height(cx))));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: None,
-        focus: takes_focus,
+        focus: !seams::is_in_background(),
         // It has no place yet.
         show: false,
         kind: WindowKind::PopUp,
@@ -137,7 +134,7 @@ pub fn open(cx: &mut App) {
         if let Err(error) = handle.place(menu_place(icon, size, gap, work), size) {
             log::warn!("the menu of the icon is in the wrong place: {error}");
         }
-        handle.show(takes_focus);
+        handle.show(!seams::is_in_background());
     })
     .detach();
 }

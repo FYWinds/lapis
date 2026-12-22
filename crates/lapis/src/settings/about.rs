@@ -20,8 +20,9 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button, switch};
 use super::{Shows, turned};
 use crate::outside;
+use crate::seams;
 use crate::services::services;
-use crate::updates::{Release, Stage, has_source, updates};
+use crate::updates::{Release, Stage, updates};
 
 /// The height of a project in the list.
 const ROW: f32 = 44.;
@@ -507,7 +508,7 @@ impl Shows for Content {
                 settings.system.check_updates = on;
             })
         })
-        .hint(if has_source(cx) {
+        .hint(if seams::has_releases(cx) {
             "每次启动时检查一次"
         } else {
             "发布地址定下来以后，每次启动时检查一次"

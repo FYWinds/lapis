@@ -182,11 +182,6 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
 
-#[cfg(feature = "devtools")]
-pub fn are_installed(cx: &App) -> bool {
-    cx.has_global::<Services>()
-}
-
 /// For closing it once the interface is gone. `None` if it never came to run.
 pub fn engine(cx: &App) -> Option<Arc<Engine>> {
     let services = cx.try_global::<Services>()?;
