@@ -1,7 +1,10 @@
 //! What there is of lapis outside of its window: the icon in the notification
 //! area and its menu, the buttons and the progress on the taskbar, the media
-//! controls of the system, and its notifications.
+//! controls of the system, and its notifications. And what the system does for
+//! lapis: starting it, and passing on keys that are pressed elsewhere.
 
+pub mod autostart;
+pub mod hotkeys;
 mod icon;
 mod media;
 mod notices;
@@ -16,11 +19,12 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px, size};
 use lapis_model::{Artwork, PlayState, SongId};
-use lapis_store::{CacheKey, settings::CloseButton};
+use lapis_store::{CacheKey, Settings, settings::CloseButton};
 use lapis_ui::IconName;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
 use self::{
+    hotkeys::Hotkeys,
     icon::Icon,
     media::{MediaControls, MediaEvent, Playing},
     notices::Notices,
@@ -60,6 +64,7 @@ struct Desktop {
 impl Global for Desktop {}
 
 struct Running {
+    hotkeys: Hotkeys,
     system: SystemWindow,
     media: Option<MediaControls>,
     shown: Shown,
@@ -158,6 +163,11 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Whether the window waits behind the icon until the user wants it.
+pub fn starts_hidden(settings: &Settings) -> bool {
+    settings.system.start_hidden && autostart::is_by_system()
+}
+
 fn unavailable(what: &'static str) -> impl FnOnce(windows::core::Error) {
     move |error| log::warn!("there is no way to {what}: {error}")
 }
@@ -181,7 +191,11 @@ pub fn start(cx: &mut App) {
     let system = match system {
         Ok(system) => system,
         // Without the icon the window closes for good.
-        Err(error) => return unavailable("the notification area")(error),
+        Err(error) => {
+            // It may have waited behind the icon.
+            show_main(cx);
+            return unavailable("the notification area")(error);
+        }
     };
     let media = MediaControls::new(system.hwnd(), sender);
     let ticking = cx.spawn(async move |cx| {
@@ -197,6 +211,7 @@ pub fn start(cx: &mut App) {
         }
     });
     cx.global_mut::<Desktop>().running = Some(Running {
+        hotkeys: Hotkeys::new(system.hwnd()),
         system,
         media: media.map_err(unavailable("the media controls")).ok(),
         shown: Shown {
@@ -221,7 +236,12 @@ pub fn start(cx: &mut App) {
     cx.observe(&playback, |_, cx| refresh(cx)).detach();
     cx.observe(&library, |_, cx| refresh(cx)).detach();
     cx.observe(&thumbs, |_, cx| refresh(cx)).detach();
-    cx.observe(&settings, |_, cx| refresh(cx)).detach();
+    cx.observe(&settings, |_, cx| {
+        refresh(cx);
+        hotkeys::follow(cx);
+    })
+    .detach();
+    hotkeys::follow(cx);
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| handle(event, cx));
@@ -275,6 +295,7 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::TrayPressed) => show_main(cx),
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
         Event::System(SystemEvent::Look) => refresh(cx),
+        Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),

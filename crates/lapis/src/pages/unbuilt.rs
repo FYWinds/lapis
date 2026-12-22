@@ -24,7 +24,6 @@ pub fn place(route: Route) -> (IconName, &'static str) {
         Route::Daily => (IconName::CalendarDays, "每日推荐"),
         Route::Roam => (IconName::Radio, "私人漫游"),
         Route::Charts => (IconName::Chart, "排行榜"),
-        Route::Settings => (IconName::Settings, "设置"),
         Route::Search => (IconName::Search, "搜索"),
         Route::Playlist(_) => (IconName::ListMusic, "歌单"),
         Route::Album(_) => (IconName::Disc, "专辑"),

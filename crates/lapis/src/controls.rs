@@ -17,11 +17,10 @@ use lapis_ui::{
     toast,
 };
 
-use crate::navigator;
 use crate::now;
 use crate::now_bar::{self, LEAP, leap, player, queue};
-use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, Section};
 
 pub const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
 /// What the speed can be set to.
@@ -308,11 +307,7 @@ impl Controls {
                                 .child(now::speed_name(speed)),
                         ),
                 )
-                .child(
-                    div()
-                        .px(px(7.))
-                        .child(Slider::new(&state).mark((1. - SLOWEST) / (FASTEST - SLOWEST))),
-                )
+                .child(div().px(px(7.)).child(Slider::new(&state).marks([1.])))
                 .child(
                     Segmented::new("speeds", chosen.unwrap_or(usize::MAX))
                         .items(SPEEDS.map(now::speed_name))
@@ -426,7 +421,7 @@ pub fn sleep_button(fit: &Fit, cx: &App) -> DropdownMenu {
     DropdownMenu::new(fit.id("sleep"), sleep, |_, cx| sleep_menu(cx)).over(&fit.region)
 }
 
-fn morph(animation: ModeAnimation) -> MorphStyle {
+pub fn morph(animation: ModeAnimation) -> MorphStyle {
     match animation {
         ModeAnimation::Replace => MorphStyle::Replace,
         ModeAnimation::Blur => MorphStyle::Blur,
@@ -570,11 +565,6 @@ fn sound_menu(cx: &App) -> Menu {
         )
     });
     let (normalize, fades) = (settings.sound.normalize, settings.crossfade.seconds > 0);
-    let equalizer = if !settings.equalizer.enabled {
-        "关"
-    } else {
-        "开"
-    };
     menu.separator()
         .label("音效")
         .item(
@@ -596,11 +586,13 @@ fn sound_menu(cx: &App) -> Menu {
         )
         .item(
             MenuItem::new("均衡器")
-                .hint(equalizer)
-                .on_select(|_, cx| navigator::go(Route::Settings, cx)),
+                .hint(settings::equalizer_name(&settings.equalizer))
+                .on_select(|_, cx| settings::open_at(Section::Equalizer, "", cx)),
         )
         .separator()
-        .item(MenuItem::new("声音设置").on_select(|_, cx| navigator::go(Route::Settings, cx)))
+        .item(
+            MenuItem::new("声音设置").on_select(|_, cx| settings::open_at(Section::Sound, "", cx)),
+        )
 }
 
 /// How long songs fade into each other when that is turned on, in seconds.

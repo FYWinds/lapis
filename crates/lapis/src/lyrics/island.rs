@@ -10,11 +10,14 @@ use gpui::{
 };
 use gpui_base::{Easing, Transition};
 use lapis_model::Phase;
-use lapis_store::settings::{self, LyricAlignment, LyricSize};
+use lapis_store::settings::{LyricAlignment, LyricSize, Lyrics};
 use lapis_ui::{ActiveTheme, Glass, Icon, IconName, TipAnchor, focus, tipped};
 
 use super::{CurrentLyrics, choices};
-use crate::{navigator, route::Route, services::services};
+use crate::{
+    services::services,
+    settings::{self, Section},
+};
 
 /// The pointer is near from here on.
 const NEAR: f32 = 120.;
@@ -30,7 +33,7 @@ pub struct Island {
     _watching: [Subscription; 2],
 }
 
-fn change(cx: &App, change: impl FnOnce(&mut settings::Lyrics)) {
+fn change(cx: &App, change: impl FnOnce(&mut Lyrics)) {
     let preferences = services(cx).engine.preferences();
     preferences.update(|settings| change(&mut settings.lyrics));
 }
@@ -232,7 +235,7 @@ impl Render for Island {
             }
             let face = Icon::new(IconName::Settings).size(px(side)).color(usual);
             let act = |_: &mut Window, cx: &mut App| {
-                navigator::go(Route::Settings, cx);
+                settings::open_at(Section::Player, "", cx);
                 None
             };
             parts.push(self.button(4, "settings", "播放页设置", usual, face, act, window, cx));

@@ -11,6 +11,7 @@
 //! What is marked as "not for the interface thread" waits for the disk or for
 //! another thread. Everything else returns at once.
 
+mod around;
 pub mod instance;
 mod local;
 mod pictures;
@@ -47,6 +48,7 @@ use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
 #[cfg(any(test, feature = "devtools"))]
 use crate::fixtures::{self, FakeBackend};
 
+pub use around::{Cached, Connection, is_proxy};
 pub use pictures::Pictures;
 pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
@@ -159,6 +161,7 @@ pub struct Engine {
     backend: Arc<dyn Backend>,
     /// What only the service itself has. Nobody else holds on to it.
     api: Option<Arc<Api>>,
+    connection: Arc<dyn Connection>,
     pictures: Arc<Pictures>,
     account: Mutex<Option<Account>>,
     /// Of the account, or of nobody.
@@ -208,7 +211,10 @@ fn start_player(source: &Source, config: Config) -> std::result::Result<Player, 
     match source {
         Source::Service => Player::new(config),
         #[cfg(any(test, feature = "devtools"))]
-        Source::MadeUp { .. } => Player::with_host(|| Ok(fixtures::Silence), config),
+        Source::MadeUp { backend, .. } => {
+            let silence = backend.silence();
+            Player::with_host(move || Ok(silence), config)
+        }
     }
 }
 
@@ -247,7 +253,9 @@ impl Engine {
         let store = Store::new(database.clone(), dir);
 
         let kept_pictures = dir.join("pictures");
-        let (backend, api, pictures): (Arc<dyn Backend>, _, _) = match &source {
+        let backend: Arc<dyn Backend>;
+        let connection: Arc<dyn Connection>;
+        let (api, pictures) = match &source {
             Source::Service => {
                 let api = Arc::new(
                     Api::new(lapis_api::Config {
@@ -263,12 +271,17 @@ impl Engine {
                     .map_err(failed)?,
                 );
                 let pictures = Pictures::new(kept_pictures, &settings.proxy).map_err(failed)?;
-                (api.clone(), Some(api), pictures)
+                backend = api.clone();
+                connection = api.clone();
+                (Some(api), pictures)
             }
             #[cfg(any(test, feature = "devtools"))]
-            Source::MadeUp { backend, .. } => {
+            Source::MadeUp { backend: fake, .. } => {
                 let pictures = Pictures::from(Arc::new(fixtures::load_picture), kept_pictures);
-                (backend.clone(), None, pictures)
+                backend = fake.clone();
+                connection = fake.clone();
+                drop(connection.set_signer(settings::signer(&settings.signing)));
+                (None, pictures)
             }
         };
         let account = backend.account().await?;
@@ -324,6 +337,7 @@ impl Engine {
             local,
             backend,
             api,
+            connection,
             pictures: Arc::new(pictures),
             profile,
             applied: Mutex::new(Applied {

@@ -1,0 +1,562 @@
+//! What this program is, whether there is a newer one, and what of others is in
+//! it.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AvailableSpace, Context, Entity, FontWeight, Hsla, IntoElement, SharedString,
+    Subscription, Task, WeakEntity, Window, canvas, div, point, prelude::*, px, size,
+};
+use gpui_base::{SelectableText, transition};
+use lapis_licenses::{Licenses, Part, Project};
+use lapis_ui::format::{self, Calendar};
+use lapis_ui::{
+    ActiveTheme, Button, ButtonVariant, FindField, Icon, IconName, InputState, focus, focus_ring,
+    motion,
+};
+
+use super::item::{Group, Item, setting};
+use super::parts::{self, busy, button, switch};
+use super::{Shows, turned};
+use crate::outside;
+use crate::services::services;
+use crate::updates::{Release, Stage, has_source, updates};
+
+/// The height of a project in the list.
+const ROW: f32 = 44.;
+
+/// The projects of others, while they are looked at.
+struct Page {
+    licenses: Rc<Licenses>,
+    /// Which of them are searched for.
+    shown: Rc<[usize]>,
+    /// The one that is unfolded, and its text.
+    open: Option<(usize, SharedString)>,
+}
+
+pub struct Content {
+    find: Entity<InputState>,
+    is_on_page: bool,
+    page: Option<Page>,
+    reading: Task<()>,
+    _watching: [Subscription; 2],
+}
+
+impl Content {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder("找一个项目"));
+        Self {
+            is_on_page: false,
+            page: None,
+            reading: Task::ready(()),
+            _watching: [
+                cx.observe(&updates(cx), |_, _, cx| cx.notify()),
+                cx.observe(&find, |this, find, cx| {
+                    let query = find.read(cx).value();
+                    if let Some(page) = &mut this.page {
+                        page.search(&query);
+                    }
+                    cx.notify();
+                }),
+            ],
+            find,
+        }
+    }
+
+    fn open_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find
+            .update(cx, |find, cx| find.set_value("", window, cx));
+        self.is_on_page = true;
+        self.page = None;
+        turned(cx);
+        let read = cx.background_spawn(async { lapis_licenses::read() });
+        self.reading = cx.spawn(async move |this, cx| {
+            let licenses = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let shown = (0..licenses.projects.len()).collect();
+                this.page = Some(Page {
+                    licenses: Rc::new(licenses),
+                    shown,
+                    open: None,
+                });
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
+    fn toggle(&mut self, project: usize, cx: &mut Context<Self>) {
+        let Some(page) = &mut self.page else {
+            return;
+        };
+        page.open = match &page.open {
+            Some((open, _)) if *open == project => None,
+            _ => Some((project, page.text(project))),
+        };
+        cx.notify();
+    }
+
+    fn licenses(&self, cx: &mut Context<Self>) -> Group {
+        let head = div()
+            .px(px(16.))
+            .py(px(12.))
+            .border_b_1()
+            .border_color(cx.theme().divider)
+            .child(FindField::new("license-find", &self.find));
+        let query = self.find.read(cx).value();
+        let this = cx.weak_entity();
+        let list = self.page.as_ref().map(|page| List {
+            licenses: page.licenses.clone(),
+            shown: page.shown.clone(),
+            open: page.open.clone(),
+            this,
+        });
+        let item = Item::block("license-list", "", move |_, cx| {
+            let theme = cx.theme();
+            let said = |said: String| {
+                div()
+                    .py(px(40.))
+                    .text_center()
+                    .text_size(theme.text_small)
+                    .text_color(theme.text_tertiary)
+                    .child(said)
+                    .into_any_element()
+            };
+            match list {
+                None => div().h(px(120.)).into_any_element(),
+                Some(list) if list.shown.is_empty() => {
+                    said(format!("没有找到「{}」", query.trim()))
+                }
+                Some(list) => list.draw(cx),
+            }
+        });
+        Group::new().head(head).item(item.flush().silent())
+    }
+}
+
+impl Page {
+    fn search(&mut self, query: &str) {
+        let query = query.trim().to_lowercase();
+        let projects = self.licenses.projects.iter().enumerate();
+        let fits = |project: &Project| {
+            let text = format!("{} {}", project.name, project.license);
+            text.to_lowercase().contains(&query)
+        };
+        self.shown = projects
+            .filter(|(_, project)| fits(project))
+            .map(|(index, _)| index)
+            .collect();
+        if let Some((open, _)) = &self.open
+            && !self.shown.contains(open)
+        {
+            self.open = None;
+        }
+    }
+
+    fn text(&self, project: usize) -> SharedString {
+        let project = &self.licenses.projects[project];
+        let text = self.licenses.text_of(project).unwrap_or_else(|| {
+            let address = project.address.as_deref();
+            let address = address.map_or_else(String::new, |it| format!("源代码在 {it}。"));
+            format!(
+                "它发布的包里没有附许可证全文，只写着按 {} 许可。{address}",
+                terms(&project.license)
+            )
+        });
+        text.into()
+    }
+}
+
+/// `MIT OR Apache-2.0` for reading.
+fn terms(license: &str) -> String {
+    license.replace(" OR ", " 或 ").replace(" AND ", " 和 ")
+}
+
+#[derive(Clone)]
+struct List {
+    licenses: Rc<Licenses>,
+    shown: Rc<[usize]>,
+    open: Option<(usize, SharedString)>,
+    this: WeakEntity<Content>,
+}
+
+impl List {
+    /// The rows, and the text of the open one below it.
+    fn draw(self, cx: &App) -> AnyElement {
+        let count = self.shown.len();
+        let open = self.open.as_ref();
+        let place = open.and_then(|(open, _)| self.shown.iter().position(|it| it == open));
+        let split = place.map_or(count, |place| place + 1);
+        let theme = cx.theme();
+        let text = self.open.as_ref().filter(|_| place.is_some());
+        let text = text.map(|(open, text)| {
+            div()
+                .px(px(16.))
+                .pt(px(4.))
+                .pb(px(18.))
+                .line_height(gpui::relative(1.6))
+                .text_size(theme.text_small)
+                .text_color(theme.text_secondary)
+                .child(SelectableText::new(("license-text", *open), text.clone()))
+        });
+        div()
+            .child(self.clone().rows(0..split))
+            .children(text)
+            .child(self.rows(split..count))
+            .into_any_element()
+    }
+
+    /// Only the rows that can be seen are made: there are hundreds.
+    fn rows(self, range: Range<usize>) -> impl IntoElement {
+        let height = px(ROW * range.len() as f32);
+        let prepare =
+            move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut App| {
+                let seen = window.content_mask().bounds;
+                let row = |y: gpui::Pixels| ((y - bounds.top()) / px(ROW)).max(0.);
+                let first = row(seen.top()).floor() as usize;
+                let end = (row(seen.bottom()).ceil() as usize).min(range.len());
+                let room = size(
+                    AvailableSpace::Definite(bounds.size.width),
+                    AvailableSpace::Definite(px(ROW)),
+                );
+                (first..end)
+                    .map(|at| {
+                        let mut row = self.row(range.start + at, window, cx);
+                        row.layout_as_root(room, window, cx);
+                        let top = bounds.top() + px(ROW * at as f32);
+                        row.prepaint_at(point(bounds.left(), top), window, cx);
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            };
+        canvas(prepare, |_, rows, window, cx| {
+            for mut row in rows {
+                row.paint(window, cx);
+            }
+        })
+        .w_full()
+        .h(height)
+    }
+
+    fn row(&self, at: usize, window: &mut Window, cx: &mut App) -> AnyElement {
+        let index = self.shown[at];
+        let project = &self.licenses.projects[index];
+        let is_open = self.open.as_ref().is_some_and(|(open, _)| *open == index);
+        let turn = transition(
+            gpui::ElementId::from(("license-turn", index)),
+            if is_open { 0.5 } else { 0. },
+            motion::fade(),
+            window,
+            cx,
+        );
+        let handle = window
+            .use_keyed_state(("license-focus", index), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let radius = cx.theme().radius_md;
+        let ring = focus_ring(&handle, radius, window, cx);
+        let theme = cx.theme();
+        let hover = theme.hover;
+        let part = match project.part {
+            Part::Library => "程序库",
+            Part::Icons => "图标",
+            Part::Code => "移植的代码",
+        };
+        let this = self.this.clone();
+        let small = |width: f32, color: Hsla| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .truncate()
+                .text_size(theme.text_small)
+                .text_color(color)
+        };
+        div()
+            .id(("license", index))
+            .relative()
+            .w_full()
+            .h(px(ROW))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .track_focus(&handle.tab_stop(true))
+            .key_context(focus::PRESSED)
+            .on_click(move |_, _, cx| {
+                let _ = this.update(cx, |this, cx| this.toggle(index, cx));
+            })
+            .when(at > 0, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(16.))
+                        .right(px(16.))
+                        .h(px(1.))
+                        .bg(theme.divider),
+                )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(SharedString::from(project.name.clone())),
+            )
+            .child(small(100., theme.text_tertiary).child(part))
+            .child(small(140., theme.text_secondary).child(terms(&project.license)))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(14.))
+                    .color(theme.text_tertiary)
+                    .turn(turn),
+            )
+            .children(ring)
+            .into_any_element()
+    }
+}
+
+fn check(cx: &mut App) {
+    updates(cx).update(cx, |updates, cx| updates.check(cx));
+}
+
+/// The program, and at the end how it stands with newer ones.
+fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let ago = asked_at.map(|at| Calendar::now().ago(at));
+    let ago = ago.unwrap_or_default();
+    let said = |text: String, color: Hsla| {
+        div()
+            .flex_none()
+            .text_size(theme.text_small)
+            .text_color(color)
+            .child(text)
+            .into_any_element()
+    };
+    let again =
+        |label: &'static str| button("check-updates", label, |_, cx| check(cx)).into_any_element();
+    let quiet = theme.text_tertiary;
+    let end = match stage {
+        Stage::Unasked => vec![again("检查更新")],
+        Stage::Asking => vec![busy("正在检查", cx).into_any_element()],
+        Stage::Nowhere => vec![
+            said("更新的发布地址还没有定".into(), quiet),
+            again("检查更新"),
+        ],
+        Stage::Newest => vec![
+            said(format!("{ago}检查过，是最新的"), quiet),
+            again("检查更新"),
+        ],
+        Stage::Failed => vec![
+            said(format!("{ago}没连上更新服务器"), theme.danger),
+            again("重试"),
+        ],
+        Stage::New(_) | Stage::Loading(..) | Stage::Ready(_) => Vec::new(),
+    };
+    let news = match stage {
+        Stage::New(release) => {
+            let load = Button::new("load-update", "下载更新")
+                .small()
+                .variant(ButtonVariant::Primary)
+                .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.load(cx)));
+            Some((release, load.into_any_element(), None))
+        }
+        Stage::Loading(release, part) => {
+            let percent = div()
+                .flex_none()
+                .font_features(format::tabular())
+                .text_color(theme.text_secondary)
+                .child(format!("{:.0}%", part * 100.));
+            Some((release, percent.into_any_element(), Some(*part)))
+        }
+        Stage::Ready(release) => {
+            let restart = Button::new("restart", "重新打开并更新")
+                .small()
+                .variant(ButtonVariant::Primary)
+                .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.restart(cx)));
+            Some((release, restart.into_any_element(), None))
+        }
+        _ => None,
+    };
+    let logo = div()
+        .flex_none()
+        .size(px(48.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme.radius_lg)
+        .bg(theme.accent)
+        .child(
+            Icon::new(IconName::AudioLines)
+                .size(px(26.))
+                .color(theme.on_accent),
+        );
+    div()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(14.))
+                .child(logo)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_size(theme.text_emphasis)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("lapis"),
+                        )
+                        .child(
+                            div()
+                                .text_size(theme.text_small)
+                                .text_color(quiet)
+                                .child(concat!(
+                                    env!("CARGO_PKG_VERSION"),
+                                    "　和网易云音乐官方没有关系的第三方客户端"
+                                )),
+                        ),
+                )
+                .children(end),
+        )
+        .children(news.map(|(release, end, part)| new_version(release, end, part, cx)))
+        .into_any_element()
+}
+
+fn new_version(
+    release: &Release,
+    end: AnyElement,
+    part: Option<f32>,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let changes = release.changes.iter().map(|change| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().child("•"))
+            .child(div().flex_1().min_w_0().child(change.clone()))
+    });
+    div()
+        .mt(px(16.))
+        .pt(px(14.))
+        .border_t_1()
+        .border_color(theme.divider)
+        .child(
+            div()
+                .min_h(px(28.))
+                .mb(px(6.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(theme.text_small)
+                .text_color(theme.text_tertiary)
+                .child(
+                    div()
+                        .text_size(theme.text_body)
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text)
+                        .child(release.version.clone()),
+                )
+                .child(format!(
+                    "{}　{}",
+                    release.published_on,
+                    format::size(release.size)
+                ))
+                .child(div().flex_1())
+                .child(end),
+        )
+        .children(part.map(|part| parts::bar(part, cx)))
+        .child(
+            div()
+                .mt(px(8.))
+                .pl(px(4.))
+                .line_height(gpui::relative(1.7))
+                .text_color(theme.text_secondary)
+                .children(changes),
+        )
+}
+
+impl Shows for Content {
+    fn groups(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+        if self.is_on_page {
+            return vec![self.licenses(cx)];
+        }
+        self.all_groups(window, cx)
+    }
+
+    fn all_groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
+        let now = updates(cx);
+        let now = now.read(cx);
+        let (stage, asked_at) = (now.stage().clone(), now.asked_at());
+        let version = Item::block("version", "版本", move |_, cx| {
+            version(&stage, asked_at, cx)
+        })
+        .words("更新 升级 新版本");
+        let checks = parts::now(cx).system.check_updates;
+        let checks = Item::row("check-updates", "自动检查更新", move |_, _| {
+            switch("auto-update", checks, |settings, on| {
+                settings.system.check_updates = on;
+            })
+        })
+        .hint(if has_source(cx) {
+            "每次启动时检查一次"
+        } else {
+            "发布地址定下来以后，每次启动时检查一次"
+        })
+        .words("升级 版本")
+        .of([setting!(system.check_updates)]);
+
+        let this = cx.weak_entity();
+        let licenses = Item::row("licenses", "开源许可", move |_, _| {
+            button("licenses", "查看", move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.open_page(window, cx));
+            })
+        })
+        .hint(format!("用到的 {} 个开源项目", lapis_licenses::COUNT))
+        .words("许可证 第三方 版权 license");
+        let source = Item::row("source", "源代码", |_, _| {
+            button("source", "打开", |_, cx| {
+                outside::open_page(env!("CARGO_PKG_REPOSITORY"), cx);
+            })
+            .icon(IconName::ExternalLink)
+        })
+        .hint(env!("CARGO_PKG_LICENSE"))
+        .words("github 仓库 开源");
+        let logs = Item::row("logs", "日志文件", |_, _| {
+            button("logs", "打开文件夹", |_, cx| {
+                outside::open_folder(services(cx).engine.dir().join("logs"), cx);
+            })
+        })
+        .hint("报告问题时附上")
+        .words("反馈 问题 bug");
+        vec![
+            Group::new().item(version).item(checks),
+            Group::new().item(licenses).item(source).item(logs),
+        ]
+    }
+
+    fn inner_page(&self) -> Option<&'static str> {
+        self.is_on_page.then_some("开源许可")
+    }
+
+    fn leave_inner_page(&mut self, cx: &mut Context<Self>) {
+        self.is_on_page = false;
+        self.page = None;
+        self.reading = Task::ready(());
+        cx.notify();
+    }
+
+    fn news(&self, cx: &App) -> Option<(Hsla, &'static str)> {
+        let has_news = updates(cx).read(cx).has_news();
+        has_news.then(|| (cx.theme().accent, "有新版本"))
+    }
+}

@@ -21,10 +21,12 @@ use crate::login::LoginLayer;
 use crate::navigator::{self, Navigator};
 use crate::now::Now;
 use crate::now_bar::{self, NowBar};
+use crate::onboarding::Onboarding;
 use crate::playback::Turned;
 use crate::player::{self, PlayerPage};
 use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, SettingsLayer};
 use crate::side_panel::{self, SidePanel};
 use crate::sidebar::Sidebar;
 use crate::top_bar::TopBar;
@@ -47,7 +49,9 @@ pub struct Shell {
     now_bar: Entity<NowBar>,
     panel: Entity<SidePanel>,
     player: Entity<PlayerPage>,
+    settings: Entity<SettingsLayer>,
     login: Entity<LoginLayer>,
+    onboarding: Entity<Onboarding>,
     /// The page on screen, by the count of page changes, and what was there
     /// before it until that has faded.
     page: (usize, AnyView),
@@ -109,7 +113,9 @@ impl Shell {
                 }),
             ],
             panel,
+            settings: cx.new(|cx| SettingsLayer::new(window, cx)),
             login: cx.new(LoginLayer::new),
+            onboarding: cx.new(|cx| Onboarding::new(window, cx)),
             navigator,
             focus,
             palette: Palette::NEUTRAL,
@@ -336,8 +342,8 @@ impl Render for Shell {
             .on_action(|_: &PlayPause, _, cx| services(cx).playback.read(cx).toggle(cx))
             .on_action(|_: &Previous, _, cx| now_bar::player(cx).previous())
             .on_action(|_: &Next, _, cx| now_bar::player(cx).next())
-            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(5, cx))
-            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-5, cx))
+            .on_action(|_: &VolumeUp, _, cx| now_bar::turn_volume(keys::VOLUME_STEP, cx))
+            .on_action(|_: &VolumeDown, _, cx| now_bar::turn_volume(-keys::VOLUME_STEP, cx))
             .on_action(cx.listener(|this, _: &Like, window, cx| {
                 this.now_bar.update(cx, |bar, cx| bar.like(window, cx));
             }))
@@ -355,7 +361,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ToggleQueue, _, cx| {
                 this.panel.update(cx, |panel, cx| panel.toggle_queue(cx));
             }))
-            .on_action(|_: &OpenSettings, _, cx| navigator::go(Route::Settings, cx))
+            .on_action(|_: &OpenSettings, _, cx| settings::open(cx))
             .on_action(cx.listener(|this, _: &LeapBack, _, cx| this.leap(true, cx)))
             .on_action(cx.listener(|this, _: &LeapOn, _, cx| this.leap(false, cx)))
             .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -369,6 +375,7 @@ impl Render for Shell {
             }))
             .children(behind)
             .child(self.player.clone())
+            .child(self.settings.clone())
             .child(dialogs::layer(cx))
             .child(self.login.clone())
             .child(ToastLayer::new())
@@ -383,6 +390,12 @@ impl Render for Shell {
             .child(FloatLayer::new());
         #[cfg(feature = "devtools")]
         let root = root.children(lapis_devtools::overlay(cx));
-        ComponentUse::new(&META).tag(root)
+        // Beside the shell, so that none of its keys count while it is there.
+        let all = div()
+            .relative()
+            .size_full()
+            .child(root)
+            .child(self.onboarding.clone());
+        ComponentUse::new(&META).tag(all)
     }
 }

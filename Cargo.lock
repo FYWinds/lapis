@@ -3310,6 +3310,7 @@ dependencies = [
  "lapis-disk",
  "lapis-experiments",
  "lapis-files",
+ "lapis-licenses",
  "lapis-model",
  "lapis-player",
  "lapis-store",
@@ -3462,6 +3463,15 @@ dependencies = [
  "tempfile",
  "trash",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "lapis-licenses"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

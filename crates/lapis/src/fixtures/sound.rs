@@ -3,7 +3,7 @@
 use std::{
     ops::Range,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -41,9 +41,40 @@ pub fn part(size: u64, range: Range<u64>) -> Bytes {
     range.map(byte).collect()
 }
 
-/// An output that takes the samples as fast as they would be heard and throws
-/// them away.
-pub struct Silence;
+/// Outputs that take the samples as fast as they would be heard and throw them
+/// away. One of them can be pulled out.
+#[derive(Clone, Default)]
+pub struct Silence(Arc<Mutex<Outputs>>);
+
+#[derive(Default)]
+struct Outputs {
+    is_unplugged: bool,
+    changed: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Silence {
+    fn outputs(&self) -> MutexGuard<'_, Outputs> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn is_unplugged(&self) -> bool {
+        self.outputs().is_unplugged
+    }
+
+    /// Pulls the headphones out, or puts them back.
+    #[cfg(feature = "devtools")]
+    pub fn set_unplugged(&self, is_unplugged: bool) {
+        let changed = {
+            let mut outputs = self.outputs();
+            outputs.is_unplugged = is_unplugged;
+            outputs.changed.clone()
+        };
+        if let Some(changed) = changed {
+            changed();
+        }
+    }
+}
 
 struct Running(Arc<AtomicBool>);
 
@@ -57,14 +88,25 @@ impl Drop for Running {
 
 impl Host for Silence {
     fn devices(&mut self) -> Vec<Device> {
-        vec![Device {
-            id: DeviceId("silence".into()),
-            name: "不出声".into(),
-            is_default: true,
-        }]
+        let device = |id: &str, name: &str| Device {
+            id: DeviceId(id.into()),
+            name: name.into(),
+            is_default: id == "speakers",
+        };
+        let mut devices = vec![
+            device("speakers", "扬声器（板载声卡）"),
+            device("headphones", "耳机（HP-210）"),
+            device("converter", "USB 解码器（DA-3）"),
+        ];
+        if self.outputs().is_unplugged {
+            devices.retain(|device| &*device.id.0 != "headphones");
+        }
+        devices
     }
 
-    fn watch(&mut self, _: Box<dyn Fn() + Send + Sync>) {}
+    fn watch(&mut self, changed: Box<dyn Fn() + Send + Sync>) {
+        self.outputs().changed = Some(changed.into());
+    }
 
     fn open(
         &mut self,

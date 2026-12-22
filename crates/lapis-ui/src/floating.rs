@@ -841,7 +841,7 @@ pub(crate) fn hover_tip(
 
 /// Shows a tooltip at once: at a point the pointer is choosing, such as a time
 /// on the progress rim, until [`hide_tip`].
-pub(crate) fn point_tip(
+pub fn point_tip(
     id: &ElementId,
     at: Point<Pixels>,
     text: SharedString,
@@ -899,7 +899,7 @@ pub(crate) fn flash_tip(
     .detach();
 }
 
-pub(crate) fn hide_tip(window: &mut Window, cx: &mut App) {
+pub fn hide_tip(window: &mut Window, cx: &mut App) {
     let host = cx.default_global::<Host>();
     match host.tip.as_mut().map(|tip| &mut tip.state) {
         Some(TipState::Waiting(_)) => host.tip = None,

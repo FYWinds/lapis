@@ -204,10 +204,8 @@ impl Engine {
                 log::error!("the proxy cannot be used: {error}");
             }
         }
-        if before.signing != now.signing
-            && let Some(api) = &self.api
-        {
-            let answer = api.set_signer(signer(&now.signing));
+        if before.signing != now.signing {
+            let answer = self.connection.set_signer(signer(&now.signing));
             work.push(Box::pin(async move { answer.await.map(drop) }) as Answer<()>);
         }
         if before.privacy.report_plays != now.privacy.report_plays {

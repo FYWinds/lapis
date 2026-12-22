@@ -204,7 +204,7 @@ impl Render for GalleryPage {
         )
         .items(AppearanceMode::ALL.iter().map(|mode| mode.name()))
         .on_change(|index, _, cx| {
-            lapis_devtools::set_appearance_mode(cx, AppearanceMode::ALL[index]);
+            lapis_ui::set_appearance_mode(cx, AppearanceMode::ALL[index]);
         });
         let schemes = card("配色", "深色或浅色，加一个主色", cx)
             .child(row().child(appearance))
@@ -221,7 +221,7 @@ impl Render for GalleryPage {
                             .items_center()
                             .gap(px(8.))
                             .cursor_pointer()
-                            .on_click(move |_, _, cx| lapis_devtools::set_color_scheme(cx, choice))
+                            .on_click(move |_, _, cx| lapis_ui::set_color_scheme(cx, choice))
                             .child(
                                 div()
                                     .size(px(40.))
