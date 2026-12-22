@@ -114,7 +114,7 @@ pub use find_field::FindField;
 pub use floating::is_open as menu_is_open;
 pub use floating::{
     FloatLayer, FloatRegion, FloatRoom, TipAnchor, close as close_menu, has_suggestions, hide_tip,
-    is_anything_open, open_menu, open_suggestions, point_tip, refresh_menu,
+    is_anything_open, on_suggestions_left, open_menu, open_suggestions, point_tip, refresh_menu,
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;

@@ -22,7 +22,7 @@ use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, Badge, BadgeTone, Cover, Icon, IconName, SearchField, Skeleton, Toast, close_menu,
-    has_suggestions, open_suggestions, text_width, toast,
+    has_suggestions, on_suggestions_left, open_suggestions, text_width, toast,
 };
 
 use super::hits;
@@ -137,12 +137,7 @@ impl SearchPanel {
             }
         })
         .detach();
-        cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && this.is_open(cx) {
-                this.close(window, cx);
-            }
-        })
-        .detach();
+        on_suggestions_left(ID.into(), window, cx, Self::close).detach();
         let mut this = Self {
             field: field.clone(),
             typed: SharedString::default(),
@@ -1305,5 +1300,69 @@ mod tests {
         assert_eq!(in_next_line(&places, 4, true), None);
         assert_eq!(in_next_line(&places, 4, false), Some(2));
         assert_eq!(in_next_line(&places, 0, false), None);
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod window_tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    /// Closes like the panel, and counts how often.
+    struct Beside(usize);
+
+    impl Beside {
+        fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+            self.0 += 1;
+            close_menu(window, cx);
+        }
+    }
+
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn only_going_to_another_window_closes_it(cx: &mut TestAppContext) {
+        cx.update(gpui_base::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            on_suggestions_left(ID.into(), window, cx, Beside::close).detach();
+            Beside(0)
+        });
+        let activate = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+        };
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let look = (px(RADIUS), BACKING);
+                open_suggestions(
+                    &ID.into(),
+                    Bounds::default(),
+                    look,
+                    |_, _| div(),
+                    window,
+                    cx,
+                );
+            });
+        };
+        let is_open =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| has_suggestions(&ID.into(), cx));
+
+        // Behind the window in use, which another one gives way to for a moment.
+        cx.deactivate_window();
+        open(cx);
+        activate(cx);
+        cx.deactivate_window();
+        assert!(is_open(cx));
+
+        activate(cx);
+        open(cx);
+        cx.deactivate_window();
+        assert!(!is_open(cx));
+        assert_eq!(view.read_with(cx, |it, _| it.0), 1);
     }
 }
