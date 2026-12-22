@@ -702,8 +702,10 @@ impl Core {
         let Some(load) = &self.load else {
             return;
         };
-        let (track, goes_on) = (load.track, load.sound.is_some());
-        let new = Some(self.open(track));
+        let (track, goes_on, fade) = (load.track, load.sound.is_some(), load.fade);
+        let mut new = self.open(track);
+        new.fade = fade;
+        let new = Some(new);
         if goes_on {
             self.switch = new;
         } else {
