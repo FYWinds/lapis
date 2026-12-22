@@ -1,6 +1,5 @@
 use lapis_model::{
-    AlbumId, ArtistId, EpisodeId, FolderId, LocalPart, PlaylistId, PodcastCategoryId, PodcastId,
-    UserId,
+    AlbumId, ArtistId, EpisodeId, LocalPart, PlaylistId, PodcastCategoryId, PodcastId, UserId,
 };
 
 use crate::search::Term;
@@ -145,7 +144,7 @@ impl Route {
             "person" => Self::Person(UserId(number)),
             "local-album" => Self::LocalPart(LocalPart::Album(number)),
             "local-artist" => Self::LocalPart(LocalPart::Artist(number)),
-            "local-folder" => Self::LocalPart(LocalPart::Folder(FolderId(number))),
+            "local-folder" => Self::LocalPart(LocalPart::Folder(lapis_model::FolderId(number))),
             _ => return None,
         })
     }
