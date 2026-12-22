@@ -47,13 +47,16 @@ pub use load::{Load, Phase};
 pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
 pub use page::{Cursor, Page};
 pub use playback::{
-    AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, Label, Media,
-    MediaRequest, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode, PlayReport, PlayState,
-    Playback, Purpose, Roamed, Scene, Track, Trial,
+    AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, EpisodeLabel,
+    Label, Media, MediaRequest, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode, PlayReport,
+    PlayState, Playback, Purpose, Roamed, Scene, Track, Trial,
 };
 pub use podcasts::{
-    Episode, Podcast, PodcastCategory, PodcastRef, PodcastSubcategory, PodcastSummary, Podcasts,
+    Episode, EpisodeMark, EpisodeOrder, Podcast, PodcastCategory, PodcastFee, PodcastRef,
+    PodcastSubcategory, PodcastSummary, Podcasts,
 };
 pub use search::{BestMatch, Excerpt, LyricMatch, Search, SearchOverview, SearchQuery, Suggestion};
-pub use social::{Comment, CommentOrder, Comments, Quote, Reactions, Social, Thread};
+pub use social::{
+    Comment, CommentOrder, Comments, Quote, RankedSong, RankingSpan, Reactions, Social, Thread,
+};
 pub use user::{Account, DeviceKind, Membership, Person, UserProfile, UserRef};

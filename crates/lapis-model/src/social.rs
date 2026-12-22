@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     AlbumId, Answer, CommentId, Cursor, EpisodeId, Page, Person, PlaylistId, PlaylistSummary,
-    SongId, Track, UserId, UserProfile, UserRef,
+    PodcastId, Song, SongId, Track, UserId, UserProfile, UserRef,
 };
 
 /// Other people, and what they say.
@@ -27,7 +27,8 @@ pub trait Social: Send + Sync + 'static {
 
     fn set_comment_liked(&self, thread: Thread, comment: CommentId, liked: bool) -> Answer<()>;
 
-    /// Albums and playlists bring theirs along; songs and episodes do not.
+    /// Albums, playlists and podcasts bring theirs along; songs and episodes do
+    /// not.
     fn reactions(&self, track: Track) -> Answer<Reactions>;
 
     fn user(&self, id: UserId) -> Answer<UserProfile>;
@@ -39,6 +40,10 @@ pub trait Social: Send + Sync + 'static {
     fn followed_users(&self, id: UserId) -> Answer<Vec<Person>>;
 
     fn set_user_followed(&self, id: UserId, followed: bool) -> Answer<()>;
+
+    /// What somebody played most, the most played first. Not everybody lets
+    /// others see it: [`UserProfile::shows_ranking`].
+    fn listening_ranking(&self, id: UserId, span: RankingSpan) -> Answer<Vec<RankedSong>>;
 }
 
 /// What comments are about.
@@ -49,6 +54,21 @@ pub enum Thread {
     /// Charts too.
     Playlist(PlaylistId),
     Episode(EpisodeId),
+    Podcast(PodcastId),
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum RankingSpan {
+    #[default]
+    Week,
+    AllTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RankedSong {
+    pub song: Song,
+    /// Within the span.
+    pub play_count: u32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

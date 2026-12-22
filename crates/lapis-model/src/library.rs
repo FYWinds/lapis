@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
+use bytes::Bytes;
+
 use crate::{
-    AlbumSummary, Answer, DeviceKind, Episode, PlaylistId, PlaylistSummary, PodcastSummary, Song,
-    SongId, TrackEntry,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Artwork, Cursor, DeviceKind, Episode,
+    Page, PlaylistId, PlaylistSummary, PodcastSummary, Song, SongId, TrackEntry,
 };
 
 /// What the account collected and what it played.
@@ -40,6 +42,23 @@ pub trait Library: Send + Sync + 'static {
     /// For other people's playlists.
     fn set_playlist_subscribed(&self, id: PlaylistId, subscribed: bool) -> Answer<()>;
 
+    /// `picture` is a square JPEG. The answer is the new cover as everybody
+    /// sees it.
+    fn set_playlist_cover(&self, id: PlaylistId, picture: Bytes) -> Answer<Artwork>;
+
+    /// Lets everybody see a private playlist. There is no way back.
+    fn publish_playlist(&self, id: PlaylistId) -> Answer<()>;
+
+    /// The albums in the collection.
+    fn saved_albums(&self, from: Option<Cursor>) -> Answer<Page<AlbumSummary>>;
+
+    fn set_album_saved(&self, id: AlbumId, saved: bool) -> Answer<()>;
+
+    /// Without the people the account follows who are no artists.
+    fn followed_artists(&self, from: Option<Cursor>) -> Answer<Page<ArtistSummary>>;
+
+    fn set_artist_followed(&self, id: ArtistId, followed: bool) -> Answer<()>;
+
     /// By which tags the songs of a playlist can be narrowed down. `entries`
     /// are all of its entries.
     fn song_tags(&self, entries: Arc<[TrackEntry]>) -> Answer<Vec<SongTagGroup>>;
@@ -55,7 +74,8 @@ pub trait Library: Send + Sync + 'static {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewPlaylist {
     pub title: Arc<str>,
-    /// Can only be decided now: this client knows no way to change it later.
+    /// A private playlist can be made public later, but not the other way
+    /// round.
     pub private: bool,
 }
 
