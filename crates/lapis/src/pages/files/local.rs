@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, SharedString, Task, Window,
-    div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, SharedString,
+    Task, Window, div, prelude::*, px,
 };
 use lapis_files::{Group, GroupOrder, Songs, find_groups, sort_groups};
 use lapis_store::Opened;
@@ -20,6 +20,7 @@ use lapis_ui::{
 
 use super::folders::{self, Covers};
 use super::groups::{self, GroupKind, LOCAL};
+use super::halves::Cross;
 use super::rows::{LocalKind, remove_local};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::trouble::{self, Part, Trouble};
@@ -86,6 +87,8 @@ pub struct Local {
     open: Vec<Part>,
     is_shown: bool,
 }
+
+impl EventEmitter<Cross> for Local {}
 
 /// The columns of a list of files.
 pub fn file_columns(added: f32) -> crate::song_list::Columns {
@@ -499,7 +502,7 @@ impl Local {
                 {
                     let words = self.find.read(cx).value();
                     cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                        super::halves::cross(Route::Downloads, words.clone(), cx);
+                        cx.emit(Cross(words.clone()));
                     })
                 },
                 cx,
