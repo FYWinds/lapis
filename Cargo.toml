@@ -10,6 +10,8 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+lapis-api = { path = "crates/lapis-api" }
+lapis-audio = { path = "crates/lapis-audio" }
 lapis-dev-bridge = { path = "crates/lapis-dev-bridge" }
 lapis-devtools = { path = "crates/lapis-devtools" }
 lapis-device = { path = "crates/lapis-device" }

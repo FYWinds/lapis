@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use lapis_model::{AlbumId, ArtistId, Playability, PlaylistId, Song, SongId};
+use lapis_model::{AlbumId, ArtistId, Playability, PlaylistId, Scene, Song, SongId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -26,6 +26,8 @@ pub enum Track {
 pub struct Source {
     pub origin: Origin,
     pub name: Arc<str>,
+    /// What the service is told when it is asked for the sound.
+    pub scene: Scene,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

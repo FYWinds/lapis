@@ -100,6 +100,12 @@ impl Roam {
         self.songs.get(self.at).map(|song| song.track)
     }
 
+    /// Where the user took a track from, unless it is one of its own.
+    pub(super) fn source(&self, track: Track) -> Option<&Source> {
+        let song = self.songs.iter().find(|song| song.track == track)?;
+        song.source.as_deref()
+    }
+
     pub(super) fn next_track(&self, blocked: &Blocked) -> Option<Track> {
         self.next_at(blocked).map(|at| self.songs[at].track)
     }

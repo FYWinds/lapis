@@ -1,0 +1,422 @@
+//! The player as everybody else sees it. What it does is in [`core`].
+
+mod core;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    io,
+    ops::Range,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use async_channel::Sender;
+use async_executor::Executor;
+use blocking::unblock;
+use event_listener::Event;
+use futures_lite::future::block_on;
+use lapis_audio::{self as audio, Curve, Device, DeviceId, Engine, Equalizer, OutputError};
+use lapis_model::{Backend, PlayMode, PlayState, Quality, Song};
+
+use self::core::Core;
+use crate::{
+    CacheConfig, Stream,
+    cache::Cache,
+    clock::{Clock, SystemClock},
+    fetch::{Fetcher, Recent},
+    queue::{Candidate, Queue, Refused, Source, Track},
+};
+
+pub struct Config {
+    pub backend: Arc<dyn Backend>,
+    /// Without one, files are kept in memory while they are played.
+    pub cache: Option<CacheConfig>,
+    /// A new one, or one that was saved. That is paused.
+    pub queue: Queue,
+    /// Where in its current track to go on.
+    pub from: Duration,
+    pub settings: Settings,
+}
+
+/// What stays the same from song to song.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    /// Amplitude, from 0 to 1.
+    pub volume: f32,
+    /// The most that is asked for.
+    pub quality: Quality,
+    /// Brings all songs to the same loudness.
+    pub normalize: bool,
+    pub equalizer: Equalizer,
+    pub fade: Fade,
+    /// The device to play on whenever it is there; `None` follows the system.
+    pub device: Option<DeviceId>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            volume: 1.0,
+            quality: Quality::ExHigh,
+            normalize: true,
+            equalizer: Equalizer::default(),
+            fade: Fade::default(),
+            device: None,
+        }
+    }
+}
+
+/// When one song fades over into the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub duration: Duration,
+    pub curve: Curve,
+    /// When a song comes to its end. Otherwise the next one follows without a
+    /// gap.
+    pub at_end: bool,
+    /// When the user goes to another song.
+    pub on_skip: bool,
+    /// Songs of the same album follow without a gap even with `at_end`: they
+    /// may be one piece.
+    pub keep_albums: bool,
+}
+
+impl Default for Fade {
+    fn default() -> Self {
+        Self {
+            duration: Duration::from_secs(5),
+            curve: Curve::default(),
+            at_end: false,
+            on_skip: false,
+            keep_albums: true,
+        }
+    }
+}
+
+/// How things are. Cheap to clone.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub state: PlayState,
+    /// Would play, but there is no device to play on. It goes on by itself when
+    /// one appears. `state` is a failure then.
+    pub no_output: bool,
+    /// The current track, what follows and the play mode. It never changes:
+    /// the player goes on with another one.
+    pub queue: Arc<Queue>,
+    /// `None` until it is known.
+    pub stream: Option<Stream>,
+    pub settings: Settings,
+    pub devices: Arc<[Device]>,
+    /// The device that is played on.
+    pub output: Option<Device>,
+}
+
+impl PartialEq for Snapshot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.queue, &other.queue)
+            && self.state == other.state
+            && self.no_output == other.no_output
+            && self.stream == other.stream
+            && self.settings == other.settings
+            && self.devices == other.devices
+            && self.output == other.output
+    }
+}
+
+/// In the file that plays, which for an excerpt is not the whole song.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Position {
+    pub at: Duration,
+    /// An estimate until the file is open.
+    pub length: Option<Duration>,
+    /// What plays around `at` without the network.
+    pub buffered: Range<Duration>,
+}
+
+/// Plays a queue. All calls return at once: what takes time happens on threads
+/// of its own, and [`Player::watch`] tells when something came of it.
+pub struct Player {
+    shared: Arc<Shared>,
+    /// Closed to end the thread.
+    running: Sender<()>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct Shared {
+    core: Mutex<Core>,
+    signal: Arc<Signal>,
+}
+
+/// Outlives the player in the hands of those who watch it.
+#[derive(Default)]
+struct Signal {
+    version: AtomicU64,
+    closed: AtomicBool,
+    event: Event,
+}
+
+impl Shared {
+    fn core(&self) -> MutexGuard<'_, Core> {
+        self.core.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Does something and tells everybody if that made a difference.
+    fn update<T>(&self, work: impl FnOnce(&mut Core) -> T) -> T {
+        let (result, changed) = {
+            let mut core = self.core();
+            let result = work(&mut core);
+            (result, core.settle())
+        };
+        if changed {
+            self.signal.version.fetch_add(1, Ordering::Release);
+            self.signal.event.notify(usize::MAX);
+        }
+        result
+    }
+}
+
+impl Player {
+    /// Plays on the sound devices of this computer.
+    pub fn new(config: Config) -> Result<Self, OutputError> {
+        Self::build(config, Arc::new(SystemClock), |on_event| {
+            Engine::new(on_event)
+        })
+    }
+
+    fn build(
+        config: Config,
+        clock: Arc<dyn Clock>,
+        engine: impl FnOnce(Box<dyn FnMut(audio::Event) + Send>) -> Result<Engine, OutputError>,
+    ) -> Result<Self, OutputError> {
+        let (sender, events) = async_channel::unbounded();
+        let engine = engine(Box::new(move |event| {
+            // Fails only when the player is about to be gone.
+            let _ = sender.try_send(event);
+        }))?;
+        let executor = Arc::new(Executor::new());
+        let cache = config.cache.map(|cache| Arc::new(Cache::new(cache)));
+        if let Some(cache) = cache.clone() {
+            executor.spawn(unblock(move || cache.prepare())).detach();
+        }
+        let fetcher = Fetcher {
+            backend: config.backend,
+            clock: clock.clone(),
+            cache,
+            recent: Arc::new(Recent::default()),
+        };
+        let shared = Arc::new_cyclic(|me: &Weak<Shared>| Shared {
+            core: Mutex::new(Core::new(
+                me.clone(),
+                executor.clone(),
+                clock,
+                fetcher,
+                engine,
+                config.queue,
+                config.from,
+                config.settings,
+            )),
+            signal: Arc::default(),
+        });
+
+        let me = Arc::downgrade(&shared);
+        let listen = async move {
+            while let Ok(event) = events.recv().await {
+                let Some(shared) = me.upgrade() else {
+                    return;
+                };
+                shared.update(|core| core.heard_from_engine(event));
+            }
+        };
+        executor.spawn(listen).detach();
+
+        let (running, stopped) = async_channel::bounded::<()>(1);
+        let failure = |error: io::Error| OutputError(error.to_string().into());
+        let thread = thread::Builder::new()
+            .name("lapis-player".into())
+            .spawn(move || {
+                // Ends with an error when the player closes its end.
+                let _ = block_on(executor.run(stopped.recv()));
+            })
+            .map_err(failure)?;
+        Ok(Self {
+            shared,
+            running,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.shared.core().snapshot()
+    }
+
+    /// Where the current track is at this moment. It moves without
+    /// [`Player::watch`] telling so.
+    pub fn position(&self) -> Position {
+        self.shared.core().position()
+    }
+
+    /// Tells about changes of the snapshot from now on.
+    pub fn watch(&self) -> Watch {
+        let signal = self.shared.signal.clone();
+        Watch {
+            seen: signal.version.load(Ordering::Acquire),
+            signal,
+        }
+    }
+
+    // Going from track to track.
+
+    /// Starts a list; see [`Queue::play`].
+    pub fn play(
+        &self,
+        list: impl IntoIterator<Item = Candidate>,
+        start: Option<usize>,
+        source: Source,
+    ) -> Result<(), Refused> {
+        self.shared.update(|core| core.play(list, start, source))
+    }
+
+    pub fn next(&self) {
+        let step = |queue: &mut Queue, now| queue.next(now);
+        self.shared.update(|core| core.step(step));
+    }
+
+    pub fn previous(&self) {
+        let step = |queue: &mut Queue, _| queue.previous();
+        self.shared.update(|core| core.step(step));
+    }
+
+    /// Goes to a track that is in the queue.
+    pub fn jump(&self, track: Track) {
+        let step = |queue: &mut Queue, _| queue.jump(track);
+        self.shared.update(|core| core.step(step));
+    }
+
+    pub fn pause(&self) {
+        self.shared.update(Core::pause);
+    }
+
+    /// Goes on, also after a failure: then the track is tried again.
+    pub fn resume(&self) {
+        self.shared.update(Core::resume);
+    }
+
+    pub fn seek(&self, to: Duration) {
+        self.shared.update(|core| core.seek(to));
+    }
+
+    // Changing the queue.
+
+    /// See [`Queue::play_next`].
+    pub fn play_next(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
+        self.shared.update(|core| core.add(tracks, source, true));
+    }
+
+    /// See [`Queue::play_last`].
+    pub fn play_last(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
+        self.shared.update(|core| core.add(tracks, source, false));
+    }
+
+    /// See [`Queue::remove`].
+    pub fn remove(&self, tracks: impl IntoIterator<Item = Track>) {
+        let edit = |queue: &mut Queue| queue.remove(tracks);
+        self.shared.update(|core| core.edit(edit));
+    }
+
+    /// See [`Queue::move_upcoming`].
+    pub fn move_upcoming(&self, track: Track, to: usize) {
+        let edit = |queue: &mut Queue| queue.move_upcoming(track, to);
+        self.shared.update(|core| core.edit(edit));
+    }
+
+    /// See [`Queue::clear_upcoming`].
+    pub fn clear_upcoming(&self) {
+        self.shared.update(|core| core.edit(Queue::clear_upcoming));
+    }
+
+    /// See [`Queue::set_mode`].
+    pub fn set_mode(&self, mode: PlayMode) {
+        let edit = |queue: &mut Queue| queue.set_mode(mode);
+        self.shared.update(|core| core.edit(edit));
+    }
+
+    /// Tells the details of songs as they become known. Songs in the queue that
+    /// turn out blocked are passed over.
+    pub fn learn<'a>(&self, songs: impl IntoIterator<Item = &'a Song>) {
+        self.shared.update(|core| core.learn(songs));
+    }
+
+    /// Stops and forgets everything that has to do with the account.
+    pub fn clear(&self) {
+        self.shared.update(Core::clear);
+    }
+
+    // Settings.
+
+    pub fn set_volume(&self, volume: f32) {
+        self.shared.update(|core| core.set_volume(volume));
+    }
+
+    /// Goes on at the same place in the new quality once that is loaded.
+    pub fn set_quality(&self, quality: Quality) {
+        self.shared.update(|core| core.set_quality(quality));
+    }
+
+    pub fn set_normalize(&self, normalize: bool) {
+        self.shared.update(|core| core.set_normalize(normalize));
+    }
+
+    pub fn set_equalizer(&self, equalizer: Equalizer) {
+        self.shared.update(|core| core.set_equalizer(equalizer));
+    }
+
+    pub fn set_fade(&self, fade: Fade) {
+        self.shared.update(|core| core.set_fade(fade));
+    }
+
+    pub fn select_device(&self, device: Option<DeviceId>) {
+        self.shared.update(|core| core.select_device(device));
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.shared.core().close();
+        self.running.close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.shared.signal.closed.store(true, Ordering::Release);
+        self.shared.signal.event.notify(usize::MAX);
+    }
+}
+
+/// Tells when the snapshot of a player is another one.
+pub struct Watch {
+    signal: Arc<Signal>,
+    seen: u64,
+}
+
+impl Watch {
+    /// Waits for a change since the last call. Several changes may be told as
+    /// one. False when the player is gone. Can be awaited on any executor.
+    pub async fn changed(&mut self) -> bool {
+        loop {
+            let event = self.signal.event.listen();
+            if self.signal.closed.load(Ordering::Acquire) {
+                return false;
+            }
+            let version = self.signal.version.load(Ordering::Acquire);
+            if version != self.seen {
+                self.seen = version;
+                return true;
+            }
+            event.await;
+        }
+    }
+}

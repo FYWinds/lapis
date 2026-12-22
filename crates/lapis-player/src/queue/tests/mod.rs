@@ -33,6 +33,7 @@ fn playlist(id: u64) -> Source {
     Source {
         origin: Origin::Playlist(PlaylistId(id)),
         name: format!("playlist {id}").into(),
+        scene: Scene::Liked,
     }
 }
 

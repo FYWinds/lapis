@@ -24,7 +24,7 @@ use std::{
 };
 
 use fastrand::Rng;
-use lapis_model::{Block, PlayMode, Playability, SongId};
+use lapis_model::{Block, PlayMode, Playability, Scene, SongId};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use roam::Roam;
@@ -227,6 +227,22 @@ impl Queue {
         } else {
             self.order.mode()
         }
+    }
+
+    /// Where a track in the queue comes from, as the service sees it.
+    pub fn scene(&self, track: Track) -> Scene {
+        if self.roaming {
+            let source = self.roam.source(track);
+            return source.map_or(Scene::Roam, |source| source.scene);
+        }
+        let note = self.lineup.notes.get(&track);
+        let added = note.is_some_and(|note| note.source.is_some());
+        if self.heart.is_some() && !added {
+            // The song it began with included.
+            return Scene::Heartbeat;
+        }
+        let source = self.lineup.entry(track).source;
+        source.map_or(Scene::default(), |source| source.scene)
     }
 
     /// The song the heartbeat mode was turned on with.
