@@ -4,12 +4,12 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_base::{MotionReveal, spring, transition};
-use lapis_model::{PlaylistId, PlaylistKind, PlaylistSummary};
+use lapis_model::{PlaylistKind, PlaylistSummary};
 use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
     FadingEnd, Glass, Icon, IconName, Menu, MenuItem, NavItem, Skeleton, Slides, component_meta,
-    metrics, motion, toast,
+    metrics, motion,
 };
 
 use crate::arrangement::{self, Arrangement};
@@ -18,7 +18,8 @@ use crate::now::text_button;
 use crate::pages::place;
 use crate::route::Route;
 use crate::services::services;
-use crate::{dialogs, login, settings, things, words};
+use crate::things::{self, Thing};
+use crate::{dialogs, login, settings};
 
 static META: ComponentMeta = component_meta!("Sidebar");
 static SECTION: ComponentMeta = component_meta!("SidebarSection");
@@ -733,11 +734,11 @@ fn menu(
     let pin = entry.pin;
     let mut menu = Menu::new();
     if let Some(playlist) = &entry.playlist {
-        let id = playlist.id;
+        let thing = Thing::from(playlist);
         let play = MenuItem::new("播放")
             .icon(IconName::Play)
             .disabled(playlist.song_count == Some(0))
-            .on_select(move |_, cx| play(id, cx));
+            .on_select(move |_, cx| things::play_anew(&thing, false, cx));
         menu = menu.item(play).separator();
     }
     if let Some(item) = pin_item(pin, cx).filter(|_| pin != Pin::Home) {
@@ -778,22 +779,6 @@ fn menu(
         PlaylistKind::Liked | PlaylistKind::Other => return menu,
     };
     menu.separator().item(last)
-}
-
-/// Plays a playlist without opening it.
-fn play(id: PlaylistId, cx: &mut App) {
-    let services = services(cx);
-    let (answer, playback) = (
-        services.ask(|it| it.playlist(id)),
-        services.playback.clone(),
-    );
-    cx.spawn(async move |cx| match answer.await {
-        Ok(playlist) => playback.update(cx, |it, cx| it.play_playlist(playlist, cx)),
-        Err(error) => cx.update(|cx| {
-            toast(cx, words::failed("没能播放这个歌单", &error));
-        }),
-    })
-    .detach();
 }
 
 impl Render for Sidebar {

@@ -1791,7 +1791,7 @@ fn some_episodes(
             32.,
             episodes::playing(first.id, cx),
             "播放",
-            move |cx| pressed.toggle(0, cx),
+            move |cx| pressed.play(0, cx),
             cx,
         );
         let small = Small {
@@ -1818,7 +1818,7 @@ fn some_episodes(
                 playing: episodes::playing(episode.id, cx),
                 tip: "播放",
                 is_away: false,
-                act: Rc::new(move |cx| pressed.toggle(at, cx)),
+                act: Rc::new(move |cx| pressed.play(at, cx)),
             };
             go.draw(at, frame, cx)
         })

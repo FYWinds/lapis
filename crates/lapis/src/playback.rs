@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration, time::Instant};
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_files::Item;
 use lapis_model::{
-    Episode, Error, ErrorKind, Origin, PlayMode, PlayState, Playlist, PlaylistKind,
-    PlaylistSummary, Quality, Scene, Song, SongId, Track,
+    Episode, Error, ErrorKind, Origin, PlayMode, PlayState, PlaylistKind, PlaylistSummary, Quality,
+    Scene, Song, SongId, Track,
 };
 use lapis_player::{
     Player, Position, Setback, SetbackKind, Snapshot, Timer,
@@ -558,21 +558,8 @@ impl Playback {
         }
     }
 
-    /// Plays a list from one of its songs on, or as a whole. Says why if that
+    /// Plays a list from one of its tracks on, or as a whole. Says why if that
     /// cannot be.
-    pub fn play(
-        &self,
-        songs: impl IntoIterator<Item = SongId>,
-        start: Option<usize>,
-        source: Source,
-        cx: &mut Context<Self>,
-    ) {
-        let known = services(cx).songs.read(cx);
-        let list = songs.into_iter().map(|id| known.candidate(id)).collect();
-        self.play_list(list, start, source, cx);
-    }
-
-    /// The same with songs that may be files on this machine.
     pub fn play_list(
         &self,
         list: Vec<Candidate>,
@@ -588,13 +575,5 @@ impl Playback {
             };
             toast(cx, Toast::new(words));
         }
-    }
-
-    /// Plays a whole playlist that was just loaded.
-    pub fn play_playlist(&self, playlist: Playlist, cx: &mut Context<Self>) {
-        let songs = services(cx).songs.clone();
-        songs.update(cx, |songs, cx| songs.add(playlist.songs, cx));
-        let ids = playlist.entries.iter().map(|entry| entry.song);
-        self.play(ids, None, source(&playlist.summary), cx);
     }
 }

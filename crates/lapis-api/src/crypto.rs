@@ -232,10 +232,10 @@ mod tests {
         let params = Params::default();
         assert_eq!(cache_key(&params, None), "5gZ8T+o0DL20we5MbriC5g==");
 
-        let params = Params::default().with("id", "6452").with("top", 50);
+        let params = Params::default().with("id", "3000003").with("top", 50);
         assert_eq!(
             cache_key(&params, None),
-            "qgNZkHtzVWIPL5kj5y+9GGERFn9muM8sN2RV4FM91Kc="
+            "dilULnYDyMbUPwkw11jkOv3dOaPUFyd+B3Q17svSssY="
         );
 
         let params = Params::default().with("id", 3).with("n", 0).with("s", 0);
@@ -248,9 +248,9 @@ mod tests {
     #[test]
     fn masked_digests_match_the_reference() {
         for (text, digest) in [
-            ("353918055630160", "BTDoOFVin6Uv68IdzNT75A=="),
-            ("109951166563869559", "FW9O24-9vwzfw1baG9LmEA=="),
-            ("109951167638105003", "C87F_aVZvdbHBrlKvRM4SA=="),
+            ("100000000000001", "GTbtCrMnvRX1BCwtMTYxHA=="),
+            ("100000000000000001", "cckkpbqOK-buKWFCmHPlpg=="),
+            ("100000000000000005", "b4S0_8J0AmD7Mue8d2PBPA=="),
             ("<DEVICE_ID>", "cRFPgmFf6784R0Dvgj38Ow=="),
         ] {
             assert_eq!(masked_digest(text), digest);
@@ -265,8 +265,8 @@ mod tests {
         );
         // This one tells the two base64 alphabets apart.
         assert_eq!(
-            visitor_name("2D7455539648DB07D2D304990491E0D2E936C123020000000001"),
-            "MkQ3NDU1NTM5NjQ4REIwN0QyRDMwNDk5MDQ5MUUwRDJFOTM2QzEyMzAyMDAwMDAwMDAwMSBFeDhtbk9fNE1XTWVPcC1ldmVmeHF3PT0="
+            visitor_name("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0014"),
+            "MDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUYwMTIzNDU2Nzg5QUJDREVGMDAxNCBzSGtTRE4tdy1qYlZxbVFfTFJna2h3PT0="
         );
     }
 }

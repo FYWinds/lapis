@@ -310,12 +310,12 @@ mod tests {
     fn what_a_downloaded_file_says_is_kept() {
         let record: SongRecord = serde_json::from_str(
             r#"{"id":1,"alia":["a","b"],"tns":["t"],"mv":9,"fee":8,"cd":"01",
-                "al":{"id":3,"pic":109951166563869559}}"#,
+                "al":{"id":3,"pic":100000000000000003}}"#,
         )
         .expect("a record");
         let label = record.label();
         assert_eq!((label.aliases.len(), label.translations.len()), (2, 1));
-        assert_eq!(label.artwork, 109951166563869559);
+        assert_eq!(label.artwork, 100000000000000003);
         assert_eq!((label.video, label.fee, &*label.disc), (9, 8, "01"));
     }
 
