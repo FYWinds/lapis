@@ -22,7 +22,7 @@ use crate::{
         json::{List, loose, optional_number, text},
         pictures::picture,
         podcasts::EpisodeRecord,
-        songs::EitherSong,
+        songs::SongRecord,
     },
     transport::Request,
 };
@@ -121,9 +121,9 @@ struct Image {
 #[serde(rename_all = "camelCase")]
 struct Details {
     #[serde(default, deserialize_with = "loose")]
-    song: Option<EitherSong>,
+    song: Option<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
-    song_data: Option<EitherSong>,
+    song_data: Option<SongRecord>,
     #[serde(default, deserialize_with = "loose")]
     song_privilege: Option<Privilege>,
     #[serde(default, deserialize_with = "loose")]
@@ -133,11 +133,11 @@ struct Details {
     #[serde(default, deserialize_with = "loose")]
     dj_program: Option<EpisodeRecord>,
     #[serde(default, deserialize_with = "loose")]
-    song_datas: List<EitherSong>,
+    song_datas: List<SongRecord>,
 }
 
 impl Details {
-    fn into_song(self) -> Option<EitherSong> {
+    fn into_song(self) -> Option<SongRecord> {
         self.song.or(self.song_data)
     }
 }
