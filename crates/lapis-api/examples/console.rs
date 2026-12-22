@@ -4,32 +4,28 @@
 //!
 //! Sends nothing without `--live`, and logs every request with it.
 
+mod common;
+
 use std::{
     env,
     fs::File,
-    io,
     io::Write,
     path::{Path, PathBuf},
-    pin::pin,
-    process::{Command, ExitCode},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    task::{Context, Poll, Wake, Waker},
+    process::ExitCode,
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use futures_util::StreamExt;
-use lapis_api::{Api, Config, SignServer, SignerConfig, Upkeep, saved_identity};
-use lapis_device::Identity;
+use lapis_api::Api;
 use lapis_model::{
-    Account, Answer, AudioRequest, Backend, ErrorKind, LoginCode, LoginStep, Media, MediaRequest,
-    Playability, PlaylistKind, PlaylistSummary, Purpose, Quality, Scene, Song,
+    Account, Accounts, AudioRequest, Catalog, Library, LoginCode, LoginStep, Media, MediaRequest,
+    Playability, Playback, PlaylistKind, PlaylistSummary, Purpose, Quality, Scene, Song, Track,
 };
 use md5::{Digest, Md5};
 use qrcode::{QrCode, render::unicode::Dense1x2};
+
+use common::{Outcome, ask, check, confirm, finish, open, start, wait};
 
 const HELP: &str = "\
 cargo run -p lapis-api --example console -- [options]
@@ -52,7 +48,7 @@ Signed requests, when these are set:
 struct Options {
     live: bool,
     refresh: bool,
-    data: PathBuf,
+    data: Option<PathBuf>,
     playlist: usize,
     song: usize,
     quality: Quality,
@@ -64,44 +60,23 @@ struct Options {
 /// could lose the new one.
 const REFRESHED_AFTER: Duration = Duration::from_secs(10);
 
-/// Set by anything the client reports as an error, also from the background.
-static FAILED: AtomicBool = AtomicBool::new(false);
-
-type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
-
 fn main() -> ExitCode {
-    let options = match options() {
-        Ok(options) => options,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if !options.live {
-        println!("{HELP}\n\nNothing was sent. Add --live to talk to the service.");
-        return ExitCode::SUCCESS;
-    }
-    match run(&options) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            // Everything that is still under way went with the client.
-            eprintln!("\nSTOPPED, nothing more is sent.\n{error}");
-            ExitCode::FAILURE
-        }
-    }
+    finish(
+        options()
+            .map_err(Into::into)
+            .and_then(|options| run(&options)),
+    )
 }
 
 fn run(options: &Options) -> Outcome<()> {
-    log::set_logger(&Stderr).map_err(|error| error.to_string())?;
-    log::set_max_level(log::LevelFilter::Debug);
+    if !options.live {
+        println!("{HELP}\n\nNothing was sent. Add --live to talk to the service.");
+        return Ok(());
+    }
     if let Some(path) = options.save.as_ref().filter(|path| path.exists()) {
         return Err(format!("{} exists already", path.display()).into());
     }
-    if !options.sign_out {
-        warn_of_the_official_client()?;
-    }
-
-    let mut api = open(options)?;
+    let mut api = start(options.data.clone(), options.refresh)?;
     if options.sign_out {
         ask(api.sign_out())?;
         println!("Signed out here. The service still counts this device as signed in.");
@@ -116,7 +91,7 @@ fn run(options: &Options) -> Outcome<()> {
             let account = sign_in(&api)?;
             println!("Signed in. Starting again with the saved session.");
             drop(api);
-            api = open(options)?;
+            api = open(options.data.clone(), options.refresh)?;
             if ask(api.account())?.as_ref() != Some(&account) {
                 return Err("the session was not kept".into());
             }
@@ -133,77 +108,6 @@ fn run(options: &Options) -> Outcome<()> {
         check()?;
     }
     Ok(())
-}
-
-/// Waits for an answer and stops at the first thing that is wrong.
-fn ask<T>(answer: Answer<T>) -> Outcome<T> {
-    let value = wait(answer).map_err(|error| {
-        let hint = match error.kind {
-            ErrorKind::SignedOut => "The service does not accept the session.",
-            ErrorKind::Verification => "The service wants a human check first.",
-            ErrorKind::Offline => "The service cannot be reached.",
-            ErrorKind::Protocol => "The answer makes no sense to this client.",
-            _ => "The service refused.",
-        };
-        format!("{hint} Find out why before running this again.\n{error}")
-    })?;
-    check()?;
-    Ok(value)
-}
-
-fn check() -> Result<(), &'static str> {
-    if FAILED.load(Ordering::Relaxed) {
-        return Err("Something failed in the background; see the log above.");
-    }
-    Ok(())
-}
-
-/// Both would be the same device to the service. Nobody knows what it makes of
-/// two sessions there.
-fn warn_of_the_official_client() -> Outcome<()> {
-    const NAME: &str = "cloudmusic.exe";
-    let list = Command::new("tasklist")
-        .args(["/NH", "/FO", "CSV", "/FI", &format!("IMAGENAME eq {NAME}")])
-        .output()?;
-    let running = String::from_utf8_lossy(&list.stdout)
-        .to_ascii_lowercase()
-        .contains(NAME);
-    if running {
-        print!(
-            "The official client ({NAME}) is running as the same device. \
-             Close it, then press Enter: "
-        );
-        confirm()?;
-    }
-    Ok(())
-}
-
-fn confirm() -> Outcome<()> {
-    io::stdout().flush()?;
-    if io::stdin().read_line(&mut String::new())? == 0 {
-        return Err("no answer".into());
-    }
-    Ok(())
-}
-
-fn open(options: &Options) -> io::Result<Api> {
-    let server = env::var("LAPIS_SIGN_URL").ok().map(|url| SignServer {
-        url,
-        token: env::var("LAPIS_SIGN_TOKEN").unwrap_or_default(),
-    });
-    Api::new(Config {
-        identity: saved_identity(&options.data, Identity::from_machine)?,
-        data_dir: options.data.clone(),
-        signer: SignerConfig {
-            library: env::var_os("LAPIS_SIGN_LIBRARY").map(PathBuf::from),
-            server,
-        },
-        upkeep: Upkeep {
-            refresh: options.refresh,
-            // The first refusal is to be seen, not answered.
-            recover: false,
-        },
-    })
 }
 
 fn browse(api: &Api, options: &Options) -> Outcome<()> {
@@ -241,7 +145,7 @@ fn browse(api: &Api, options: &Options) -> Outcome<()> {
         return Err("no such song".into());
     };
     let media = ask(api.media(MediaRequest {
-        song: song.id,
+        track: Track::Song(song.id),
         quality: options.quality,
         scene: match chosen.kind {
             PlaylistKind::Liked => Scene::Liked,
@@ -297,7 +201,7 @@ fn options() -> Result<Options, String> {
     let mut options = Options {
         live: false,
         refresh: false,
-        data: PathBuf::new(),
+        data: None,
         playlist: 1,
         song: 1,
         quality: Quality::ExHigh,
@@ -311,7 +215,7 @@ fn options() -> Result<Options, String> {
         match arg.as_str() {
             "--live" => options.live = true,
             "--refresh" => options.refresh = true,
-            "--data" => options.data = value()?.into(),
+            "--data" => options.data = Some(value()?.into()),
             "--playlist" => options.playlist = number(value()?)?,
             "--song" => options.song = number(value()?)?,
             "--quality" => {
@@ -328,10 +232,6 @@ fn options() -> Result<Options, String> {
             "--sign-out" => options.sign_out = true,
             _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
         }
-    }
-    if options.data.as_os_str().is_empty() {
-        let local = env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set; use --data")?;
-        options.data = PathBuf::from(local).join("lapis-console");
     }
     Ok(options)
 }
@@ -416,52 +316,4 @@ fn media_line(media: &Media) -> String {
         line.push_str(&format!("  excerpt {:?} to {:?}", trial.start, trial.end));
     }
     line
-}
-
-fn wait<T>(answer: impl Future<Output = T>) -> T {
-    struct Unpark(thread::Thread);
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.0.unpark();
-        }
-    }
-    let waker = Waker::from(Arc::new(Unpark(thread::current())));
-    let mut answer = pin!(answer);
-    loop {
-        match answer.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => thread::park(),
-        }
-    }
-}
-
-struct Stderr;
-
-impl log::Log for Stderr {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.target().starts_with("lapis")
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            if record.level() == log::Level::Error {
-                FAILED.store(true, Ordering::Relaxed);
-            }
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default();
-            let seconds = now.as_secs() % (24 * 60 * 60);
-            eprintln!(
-                "{:02}:{:02}:{:02}.{:03}Z {:5} {}",
-                seconds / 3600,
-                seconds / 60 % 60,
-                seconds % 60,
-                now.subsec_millis(),
-                record.level(),
-                record.args()
-            );
-        }
-    }
-
-    fn flush(&self) {}
 }

@@ -1,7 +1,7 @@
 //! A pretend service: just enough HTTP, and canned answers.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     ops::Deref,
@@ -11,9 +11,11 @@ use std::{
 };
 
 use percent_encoding::percent_decode_str;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
-use super::SECRET;
+use super::{
+    accounts, catalog, cloud, discovery, library, playback, podcasts, search, signing, social,
+};
 use crate::crypto::server::{open_body, seal_answer};
 
 /// What to do with a request.
@@ -42,7 +44,14 @@ pub enum Say {
 impl Say {
     /// The way the service answers.
     pub fn json(value: Value) -> Self {
-        Self::Bytes(seal_answer(&value.to_string(), true))
+        Self::json_with(Vec::new(), value)
+    }
+
+    pub fn json_with(headers: Vec<(&'static str, String)>, value: Value) -> Self {
+        Self::Full {
+            headers,
+            body: seal_answer(&value.to_string(), true),
+        }
     }
 }
 
@@ -227,7 +236,7 @@ fn converse(
 
 #[derive(Default)]
 struct Script {
-    login: VecDeque<i64>,
+    usual: HashMap<String, Arc<Handler>>,
     says: HashMap<String, Say>,
     signature_status: Option<i64>,
     /// Requests to this path wait for the lock.
@@ -252,6 +261,7 @@ impl Deref for Service {
 }
 
 impl Service {
+    /// Answers for every domain.
     pub fn start() -> Self {
         let script = Arc::new(Mutex::new(Script::default()));
         let shared = script.clone();
@@ -262,17 +272,35 @@ impl Service {
             {
                 drop(lock(&gate));
             }
-            answer(&mut lock(&shared), request)
+            answer(&shared, request)
         });
-        Self { listener, script }
+        let service = Self { listener, script };
+        for serve in [
+            accounts::serve,
+            catalog::serve,
+            cloud::serve,
+            discovery::serve,
+            library::serve,
+            playback::serve,
+            podcasts::serve,
+            search::serve,
+            signing::serve,
+            social::serve,
+        ] {
+            serve(&service);
+        }
+        service
     }
 
-    /// What the next questions about a login code get.
-    pub fn login(&self, codes: impl IntoIterator<Item = i64>) {
-        lock(&self.script).login = codes.into_iter().collect();
+    /// What an endpoint usually answers. A path that ends in a slash stands for
+    /// all that are below it and have no answer of their own.
+    pub fn on(&self, path: &str, handler: impl Fn(&Seen) -> Say + Send + Sync + 'static) {
+        lock(&self.script)
+            .usual
+            .insert(path.to_owned(), Arc::new(handler));
     }
 
-    /// Replaces the usual answer of an endpoint.
+    /// What an endpoint answers for now.
     pub fn say(&self, path: &str, say: Say) {
         lock(&self.script).says.insert(path.to_owned(), say);
     }
@@ -303,144 +331,38 @@ impl Service {
     }
 }
 
-fn answer(script: &mut Script, request: &Seen) -> Say {
+fn answer(script: &Mutex<Script>, request: &Seen) -> Say {
     let signed = request.target.starts_with("/xeapi/");
-    if signed && let Some(status) = script.signature_status {
-        return Say::Full {
-            headers: vec![("x-ud-sts", status.to_string())],
-            body: Vec::new(),
-        };
-    }
-    if let Some(say) = script.says.get(&request.path) {
-        return say.clone();
-    }
-
-    let cookie = |name: &str, value: &str, path: &str| {
-        let line = format!("{name}={value}; Max-Age=15552000; Path={path}; Domain=.music.163.com");
-        ("Set-Cookie", line)
+    let handler = {
+        let script = lock(script);
+        if signed && let Some(status) = script.signature_status {
+            return Say::Full {
+                headers: vec![("x-ud-sts", status.to_string())],
+                body: Vec::new(),
+            };
+        }
+        if let Some(say) = script.says.get(&request.path) {
+            return say.clone();
+        }
+        let above = request.path.rfind('/').map_or(0, |at| at + 1);
+        script
+            .usual
+            .get(&request.path)
+            .or_else(|| script.usual.get(&request.path[..above]))
+            .cloned()
     };
-    let sign_in = |mark: &str| {
-        let token = "/eapi/login/token/refresh";
-        vec![
-            cookie("MUSIC_U", &format!("{SECRET}-{mark}"), "/"),
-            cookie("__csrf", SECRET, "/"),
-            cookie("MUSIC_R_U", &format!("{SECRET}-{mark}"), token),
-            ("Set-Cookie", "MUSIC_SNS=; Max-Age=0; Path=/".to_owned()),
-        ]
+    // Outside of the lock: a handler may take its time, or fail its test.
+    let Some(handler) = handler else {
+        eprintln!("the pretend service has no answer for {}", request.path);
+        return Say::Status(501);
     };
-    let mut headers = Vec::new();
-    let text = |name: &str| request.params[name].as_str().unwrap_or_default();
-
-    let body = match request.path.as_str() {
-        "/api/register/anonimous" => {
-            headers = vec![cookie("MUSIC_A", SECRET, "/"), cookie("NMTID", SECRET, "/")];
-            json!({"code": 200, "userId": 1, "createTime": 1})
-        }
-        "/api/login/qrcode/unikey" => {
-            json!({"code": 200, "unikey": "00000000-0000-4000-8000-000000000000"})
-        }
-        "/api/login/qrcode/client/login" => {
-            let code = script.login.pop_front().unwrap_or(800);
-            if code == 803 {
-                headers = sign_in("first");
-            }
-            json!({"code": code, "message": "m", "nickname": "Somebody", "avatarUrl": ""})
-        }
-        "/api/w/nuser/account/get" => json!({
-            "code": 200,
-            "account": {"id": 7, "vipType": 11},
-            "profile": {"userId": 7, "nickname": "Somebody", "avatarUrl": "https://p/a.jpg", "vipType": 11},
-        }),
-        "/api/login/token/refresh" => {
-            headers = sign_in("refreshed");
-            json!({"code": 200, "bizCode": "200"})
-        }
-        "/api/key" => {
-            json!({"code": 200, "data": {"code": 200, "sealed": "material"}, "message": ""})
-        }
-        "/api/user/playlist" => json!({"code": 200, "more": false, "playlist": [
-            {"id": 12, "name": "Theirs", "userId": 8, "creator": {"userId": 8, "nickname": "o"},
-             "subscribed": true, "trackCount": 2, "specialType": 5, "tracks": null},
-            {"id": 10, "name": "Liked", "userId": 7, "creator": null, "subscribed": false,
-             "trackCount": 3, "cloudTrackCount": 1, "specialType": 5, "privacy": 0},
-            {"id": 11, "name": "Mine", "userId": 7, "subscribed": null, "privacy": 10},
-        ]}),
-        "/api/v6/playlist/detail" => json!({
-            "code": 200,
-            "playlist": {
-                "id": 10, "name": "Liked", "userId": 7, "description": "", "tags": null,
-                "createTime": 1, "updateTime": 2, "trackCount": 3, "cloudTrackCount": 1,
-                "tracks": [
-                    {"id": 1, "name": "First", "tns": ["Erstes"], "alia": ["1st"], "dt": 61000,
-                     "ar": [{"id": 5, "name": "A"}],
-                     "al": {"id": 6, "name": "B", "picUrl": "https://p/1.jpg"}},
-                    {"id": 2, "name": "Second", "ar": [], "al": {"id": 0, "name": null}, "dt": 1},
-                    {"id": 3, "name": {"unexpected": true}},
-                ],
-                "trackIds": [
-                    {"id": 1, "at": 1000}, {"id": 2, "at": 900}, {"id": 3}, {"id": 4, "at": 700},
-                ],
-            },
-            "privileges": [
-                {"id": 2, "st": -200, "pl": 0},
-                {"id": 1, "fee": 1, "payed": 1, "pl": 320000, "maxBrLevel": "hires",
-                 "freeTrialPrivilege": null},
-            ],
-        }),
-        "/api/playlist/v4/detail" => json!({"code": 200, "playlist": {
-            "id": 12, "name": "Theirs", "userId": 8, "subscribed": null, "tracks": [],
-            "trackIds": [{"id": 1, "at": 1}, {"id": 2, "at": 1}],
-        }}),
-        "/api/v3/song/detail" => songs(text("c")),
-        "/api/song/enhance/privilege" => {
-            let ids: Vec<String> = serde_json::from_str(text("ids")).expect("a list");
-            let id: u64 = ids[0].parse().expect("a number");
-            let flag = if id == 6 { 1 << 17 } else { 0 };
-            json!({"code": 200, "data": [{"id": id, "flag": flag}]})
-        }
-        "/api/song/enhance/player/url/v1" => json!({"code": 200, "data": [{
-            "id": 1, "code": 200, "url": "http://m7.music.126.net/x/abc.mp3?vuutv=1",
-            "br": 320000, "size": 1234, "md5": "ABCDEF", "type": "mp3", "level": "exhigh",
-            "gain": -9.5, "peak": 0.75, "expi": 1200, "freeTrialInfo": {"start": 30, "end": 60},
-        }]}),
-        other => panic!("nobody should ask for {other}"),
-    };
-    if signed {
+    let mut say = handler(request);
+    if signed && let Say::Full { headers, .. } = &mut say {
         headers.push(("x-ud-sts", "200".to_owned()));
         if request.session.as_deref() == Some("none") {
             headers.push(("x-encr-sskey", "key".to_owned()));
             headers.push(("x-encr-ssid", "session-1".to_owned()));
         }
     }
-    Say::Full {
-        headers,
-        body: seal_answer(&body.to_string(), true),
-    }
-}
-
-/// Songs from 1000 on exist unless their number ends in two zeros; the fourth
-/// is a file the catalogue does not know.
-fn songs(wanted: &str) -> Value {
-    let wanted: Vec<Value> = serde_json::from_str(wanted).expect("a list");
-    let ids: Vec<u64> = wanted
-        .iter()
-        .map(|song| {
-            song["id"]
-                .as_str()
-                .expect("text")
-                .parse()
-                .expect("a number")
-        })
-        .collect();
-    let songs: Vec<Value> = ids
-        .iter()
-        .filter(|id| *id % 100 != 0)
-        .map(|id| match id {
-            4 => json!({"id": 4, "name": null, "ar": [{"id": 0, "name": null}], "al": null,
-                        "pc": {"sn": "uploaded", "ar": "me", "fn": "uploaded.mp3"}}),
-            _ => json!({"id": id, "name": id.to_string(), "ar": [], "dt": 1}),
-        })
-        .collect();
-    let privileges: Vec<Value> = ids.iter().map(|id| json!({"id": id, "pl": 1})).collect();
-    json!({"code": 200, "songs": songs, "privileges": privileges})
+    say
 }

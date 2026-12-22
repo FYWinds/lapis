@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    fmt::Write,
+    fmt::{Display, Write},
     io,
     sync::Arc,
     time::{Duration, Instant},
@@ -24,11 +24,12 @@ use tokio::time::sleep;
 use crate::{
     client::{Client, Engine, Tuning},
     cookies::{self, Jar},
-    crypto,
+    crypto, endpoints,
     gate::{Health, Keys},
     params::{Extras, Params},
+    records::json::Head,
+    refusal,
     version::Version,
-    wire,
 };
 
 /// How often one request is sent before the service counts as out of reach.
@@ -39,15 +40,15 @@ const PROBE_LAST: Duration = Duration::from_secs(1200);
 
 pub struct Request {
     /// Starts with `/api/`.
-    pub path: Cow<'static, str>,
+    path: Cow<'static, str>,
+    /// Names the endpoint where `path` would name somebody.
+    label: &'static str,
     params: Params,
     /// For the endpoints that want proof of a human.
     check_token: Option<String>,
-    with_cache_key: bool,
-    /// The page the service's own client asks from, for the endpoints it keeps
-    /// answers of.
-    scene: Option<&'static str>,
     route: Route,
+    /// Not to be repeated when the connection breaks.
+    once: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,22 +59,40 @@ pub enum Route {
 }
 
 impl Request {
-    pub fn new(path: impl Into<Cow<'static, str>>, params: Params) -> Self {
+    /// For an endpoint with a path of its own. What else the endpoint wants is
+    /// looked up in [`endpoints`].
+    pub fn new(path: &'static str, params: Params) -> Self {
+        Self::to(path.into(), path, params)
+    }
+
+    /// For the endpoints whose path ends in a number or the like. `label` takes
+    /// its place in logs and errors: `/api/user/follow/*`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "no such endpoint is written yet")
+    )]
+    pub fn below(prefix: &str, last: impl Display, label: &'static str, params: Params) -> Self {
+        Self::to(format!("{prefix}{last}").into(), label, params)
+    }
+
+    /// For a path that comes from elsewhere.
+    pub fn to(path: Cow<'static, str>, label: &'static str, params: Params) -> Self {
+        // There is no way to get a token here; an empty one says so, as the
+        // service's own client does until it has its first.
+        let check_token = endpoints::is_checked(&path).then(String::new);
         Self {
-            path: path.into(),
+            path,
+            label,
             params,
-            check_token: None,
-            with_cache_key: false,
-            scene: None,
+            check_token,
             route: Route::ByHealth,
+            once: false,
         }
     }
 
-    /// Marks an endpoint that wants a check token. There is no way to get one
-    /// here; an empty one says so, as the service's own client does until it
-    /// has its first.
-    pub fn checked(self) -> Self {
-        self.with_check_token(String::new())
+    /// What to call the endpoint in logs and errors.
+    pub fn label(&self) -> &'static str {
+        self.label
     }
 
     pub fn with_check_token(mut self, token: String) -> Self {
@@ -81,44 +100,56 @@ impl Request {
         self
     }
 
-    pub fn with_cache_key(mut self) -> Self {
-        self.with_cache_key = true;
-        self
-    }
-
-    pub fn on_page(mut self, scene: &'static str) -> Self {
-        self.scene = Some(scene);
-        self
-    }
-
     pub fn routed(mut self, route: Route) -> Self {
         self.route = route;
+        self
+    }
+
+    pub fn once(mut self) -> Self {
+        self.once = true;
         self
     }
 }
 
 pub struct Reply {
     pub set_cookies: Vec<String>,
-    /// [`wire::OK`] also when the answer has none, or zero.
+    /// [`refusal::OK`] also when the answer has none, or zero.
     pub code: i64,
     message: Option<String>,
+    label: &'static str,
     body: String,
 }
 
 impl Reply {
-    pub fn accept(self, path: &str) -> Result<Self> {
-        if self.code == wire::OK {
+    pub fn accept(self) -> Result<Self> {
+        if self.code == refusal::OK {
             return Ok(self);
         }
-        let message = self.message.as_deref().unwrap_or_default();
-        Err(wire::refusal(path, self.code, message))
+        Err(refusal::of_question(
+            self.label,
+            self.code,
+            self.message.as_deref(),
+        ))
     }
 
-    pub fn read<'a, T: Deserialize<'a>>(&'a self, path: &str) -> Result<T> {
+    pub fn accept_change(self, known: &[(i64, ErrorKind)]) -> Result<Self> {
+        if self.code == refusal::OK {
+            return Ok(self);
+        }
+        Err(refusal::of_change(
+            self.label,
+            self.code,
+            self.message.as_deref(),
+            known,
+        ))
+    }
+
+    pub fn read<'a, T: Deserialize<'a>>(&'a self) -> Result<T> {
         serde_json::from_str(&self.body).map_err(|error| {
             // The error quotes values; its place in the text is enough.
             let detail = format!(
-                "{path}: unexpected answer at {}:{}",
+                "{}: unexpected answer at {}:{}",
+                self.label,
                 error.line(),
                 error.column()
             );
@@ -193,7 +224,12 @@ impl Transport {
 
     /// Repeats a request whose connection failed, and says "offline" when that
     /// does not help.
-    async fn deliver(&self, request: reqwest::Request, path: &str) -> Result<(HeaderMap, Vec<u8>)> {
+    async fn deliver(
+        &self,
+        request: reqwest::Request,
+        label: &str,
+        once: bool,
+    ) -> Result<(HeaderMap, Vec<u8>)> {
         let mut attempt = 1;
         loop {
             let copy = request
@@ -202,9 +238,9 @@ impl Transport {
             let error = match self.attempt(copy).await {
                 Ok((StatusCode::OK, headers, body)) => return Ok((headers, body)),
                 Ok((status, _, body)) => {
-                    let mut detail = format!("{path}: HTTP {}", status.as_u16());
+                    let mut detail = format!("{label}: HTTP {}", status.as_u16());
                     // Whatever refused may have said why.
-                    if let Some((code, message)) = refusal(body) {
+                    if let Some((code, message)) = reason(body) {
                         let _ = write!(detail, ", code {code} {message}");
                     }
                     log::debug!("{detail}");
@@ -212,9 +248,11 @@ impl Transport {
                 }
                 Err(error) => error,
             };
-            log::debug!("{path}: attempt {attempt}: {}", describe(&error));
-            if attempt == ATTEMPTS {
-                let detail = format!("{path}: {}", describe(&error));
+            log::debug!("{label}: attempt {attempt}: {}", describe(&error));
+            // It may have arrived before the connection broke.
+            let is_risky = once && !error.is_connect();
+            if attempt == ATTEMPTS || is_risky {
+                let detail = format!("{label}: {}", describe(&error));
                 return Err(Error::new(ErrorKind::Offline, detail));
             }
             attempt += 1;
@@ -250,25 +288,26 @@ impl Client {
             .filter_map(|line| line.to_str().ok().map(str::to_owned))
             .collect();
 
-        let path = &request.path;
+        let label = request.label;
         let length = received.body.len();
         let body = crypto::open_answer(received.body).map_err(|reason| {
-            let detail = format!("{path}: answer of {length} bytes: {reason}");
+            let detail = format!("{label}: answer of {length} bytes: {reason}");
             Error::new(ErrorKind::Protocol, detail)
         })?;
         let mut reply = Reply {
             set_cookies,
-            code: wire::OK,
+            code: refusal::OK,
             message: None,
+            label,
             body,
         };
-        let head: wire::Head = reply.read(path)?;
+        let head: Head = reply.read()?;
         let message = head.msg.or(head.message);
         if let Some(code) = head.code.0.filter(|&code| code != 0) {
             reply.code = code;
         }
         reply.message = message;
-        log::debug!("{path}: HTTP 200, code {}, {}", reply.code, received.note);
+        log::debug!("{label}: HTTP 200, code {}, {}", reply.code, received.note);
         Ok(reply)
     }
 
@@ -283,8 +322,7 @@ impl Client {
             .strip_prefix("/api/")
             .ok_or_else(|| Error::new(ErrorKind::Protocol, "not a path of the service"))?;
         let check_token = request.check_token.as_deref();
-        let cache_key = request
-            .with_cache_key
+        let cache_key = endpoints::is_keyed(&request.path)
             .then(|| crypto::cache_key(&request.params, check_token));
         let extras = Extras {
             check_token,
@@ -325,7 +363,10 @@ impl Client {
             *http.body_mut() = Some(body.into());
 
             let started = Instant::now();
-            let (headers, body) = self.transport.deliver(http, &request.path).await?;
+            let (headers, body) = self
+                .transport
+                .deliver(http, request.label, request.once)
+                .await?;
             let note = format!(
                 "{form} {}, {} ms",
                 reason.unwrap_or("signed"),
@@ -334,7 +375,7 @@ impl Client {
             if signed && !self.judge(engine, &headers) && route == Route::ByHealth {
                 // The server did not take the signature. Without one it answers
                 // the same question.
-                log::debug!("{}: HTTP 200, turned down, {note}", request.path);
+                log::debug!("{}: HTTP 200, turned down, {note}", request.label);
                 route = Route::Unsigned;
                 continue;
             }
@@ -494,7 +535,7 @@ impl Client {
             token.set_sensitive(true);
             headers.insert(HeaderName::from_static("x-anticheattoken"), token);
         }
-        if let Some(scene) = request.scene {
+        if let Some(scene) = endpoints::scene(&request.path) {
             for (name, value) in [
                 ("x-demote-scene", scene),
                 ("x-embedded-cached", "false"),
@@ -559,9 +600,9 @@ pub fn header(value: String) -> Result<HeaderValue> {
     })
 }
 
-fn refusal(body: Vec<u8>) -> Option<(i64, String)> {
+fn reason(body: Vec<u8>) -> Option<(i64, String)> {
     let text = crypto::open_answer(body).ok()?;
-    let head: wire::Head = serde_json::from_str(&text).ok()?;
+    let head: Head = serde_json::from_str(&text).ok()?;
     Some((head.code.0?, head.msg.or(head.message).unwrap_or_default()))
 }
 

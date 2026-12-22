@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Asking endpoints as they are, to find out what they answer. Never in the app.
+probe = []
+
 [dependencies]
 aes = "0.9.4"
 base64.workspace = true
@@ -28,6 +32,10 @@ serde_json = { workspace = true, features = ["raw_value"] }
 serde.workspace = true
 tokio = { version = "1.54.2", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[[example]]
+name = "probe"
+required-features = ["probe"]
 
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }

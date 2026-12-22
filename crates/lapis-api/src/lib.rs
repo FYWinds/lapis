@@ -7,23 +7,33 @@
 //! Logs and errors name endpoints, codes and sizes. They never hold cookies,
 //! tokens or what identifies the device.
 
-mod access;
-mod audio;
+mod accounts;
 mod catalog;
 mod client;
+mod cloud;
 mod cookies;
 mod crypto;
+mod discovery;
 mod ending;
+mod endpoints;
 mod gate;
-mod login;
+mod library;
 mod params;
+mod playback;
+mod podcasts;
+#[cfg(feature = "probe")]
+pub mod probe;
+mod records;
+mod refusal;
+mod search;
 mod signer;
+mod social;
 mod store;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod unfinished;
 mod version;
-mod wire;
 
 use std::{
     io,
@@ -34,10 +44,7 @@ use std::{
 };
 
 use lapis_device::Identity;
-use lapis_model::{
-    Account, Answer, AudioRequest, AudioStream, Backend, Error, ErrorKind, LoginCode, LoginStep,
-    Media, MediaRequest, Playlist, PlaylistId, PlaylistSummary, Result, SessionEnd, Song, SongId,
-};
+use lapis_model::{Answer, Backend, Error, ErrorKind, Result};
 use tokio::{
     runtime::{Builder, Runtime},
     task::JoinHandle,
@@ -106,7 +113,8 @@ impl Api {
         })
     }
 
-    fn run<T, F>(&self, work: impl FnOnce(Arc<Client>) -> F) -> Answer<T>
+    /// Has the runtime do the work. Its answer is how every method answers.
+    pub(crate) fn run<T, F>(&self, work: impl FnOnce(Arc<Client>) -> F) -> Answer<T>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
@@ -127,65 +135,11 @@ impl Drop for Api {
     }
 }
 
-impl Backend for Api {
-    fn account(&self) -> Answer<Option<Account>> {
-        self.run(async |client: Arc<Client>| {
-            let account = client.state().account().cloned();
-            if account.is_some() {
-                // The app is about to use the session: get it going, without
-                // keeping the answer waiting.
-                tokio::spawn(async move {
-                    client.start().await;
-                });
-            }
-            Ok(account)
-        })
-    }
-
-    fn login_code(&self) -> Answer<LoginCode> {
-        self.run(Client::login_code)
-    }
-
-    fn login_step(&self, code: &LoginCode) -> Answer<LoginStep> {
-        let key = code.key.clone();
-        self.run(|client| client.login_step(key))
-    }
-
-    fn sign_out(&self) -> Answer<()> {
-        self.run(|client| async move {
-            client.forget().map_err(|error| {
-                let detail = format!("signed out, but only until the next start: {error}");
-                Error::new(ErrorKind::Storage, detail)
-            })
-        })
-    }
-
-    fn session_ended(&self) -> Answer<SessionEnd> {
-        // Not on the runtime: see `Ending::next`.
-        let client = self.client.clone();
-        Box::pin(async move { client.ending.next().await })
-    }
-
-    fn my_playlists(&self) -> Answer<Vec<PlaylistSummary>> {
-        self.run(Client::my_playlists)
-    }
-
-    fn playlist(&self, id: PlaylistId) -> Answer<Playlist> {
-        self.run(|client| client.playlist(id))
-    }
-
-    fn songs(&self, ids: Vec<SongId>) -> Answer<Vec<Song>> {
-        self.run(|client| client.songs(ids))
-    }
-
-    fn media(&self, request: MediaRequest) -> Answer<Media> {
-        self.run(move |client| client.media(request))
-    }
-
-    fn audio(&self, request: AudioRequest) -> Answer<AudioStream> {
-        self.run(move |client| client.audio(request))
-    }
-}
+// Each part is implemented next to the requests it takes.
+const _: () = {
+    const fn is_backend<T: Backend>() {}
+    is_backend::<Api>();
+};
 
 /// Work on the runtime that is given up together with its answer.
 struct Task<T>(JoinHandle<Result<T>>);

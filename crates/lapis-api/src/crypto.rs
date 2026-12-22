@@ -91,7 +91,7 @@ pub fn visitor_name(device_id: &str) -> String {
     STANDARD.encode(format!("{device_id} {}", masked_digest(device_id)))
 }
 
-fn masked_digest(text: &str) -> String {
+pub fn masked_digest(text: &str) -> String {
     let masked: Vec<u8> = text
         .bytes()
         .zip(MASK.iter().cycle())

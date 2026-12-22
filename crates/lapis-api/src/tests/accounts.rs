@@ -1,0 +1,415 @@
+//! Signing in and out.
+
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+
+use lapis_device::Identity;
+use lapis_model::{
+    Accounts, Catalog, ErrorKind, Library, LoginStep, Membership, SessionEnd, SongId,
+};
+use serde_json::json;
+
+use super::{
+    Bench, SECRET, STILL, block_on, eventually, glance, identity, open, open_as,
+    server::{Say, Service},
+};
+use crate::{SignerConfig, Upkeep};
+
+/// Signs in with cookies that carry `mark`.
+fn cookies(mark: &str) -> Vec<(&'static str, String)> {
+    let cookie = |name: &str, value: &str, path: &str| {
+        let line = format!("{name}={value}; Max-Age=15552000; Path={path}; Domain=.music.163.com");
+        ("Set-Cookie", line)
+    };
+    vec![
+        cookie("MUSIC_U", &format!("{SECRET}-{mark}"), "/"),
+        cookie("__csrf", SECRET, "/"),
+        cookie(
+            "MUSIC_R_U",
+            &format!("{SECRET}-{mark}"),
+            "/eapi/login/token/refresh",
+        ),
+        ("Set-Cookie", "MUSIC_SNS=; Max-Age=0; Path=/".to_owned()),
+    ]
+}
+
+pub fn serve(service: &Service) {
+    service.on("/api/register/anonimous", |_| {
+        let visitor = |name| {
+            (
+                "Set-Cookie",
+                format!("{name}={SECRET}; Max-Age=15552000; Path=/"),
+            )
+        };
+        Say::json_with(
+            vec![visitor("MUSIC_A"), visitor("NMTID")],
+            json!({"code": 200, "userId": 1, "createTime": 1}),
+        )
+    });
+    service.on("/api/login/qrcode/unikey", |_| {
+        Say::json(json!({"code": 200, "unikey": "00000000-0000-4000-8000-000000000000"}))
+    });
+    service.on("/api/w/nuser/account/get", |_| {
+        Say::json(json!({
+            "code": 200,
+            "account": {"id": 7, "vipType": 11},
+            "profile": {
+                "userId": 7, "nickname": "Somebody", "avatarUrl": "https://p/a.jpg", "vipType": 11,
+            },
+        }))
+    });
+    service.on("/api/login/token/refresh", |_| {
+        Say::json_with(cookies("refreshed"), json!({"code": 200, "bizCode": "200"}))
+    });
+}
+
+impl Service {
+    /// What the next questions about a login code get. After them it is used up.
+    pub fn login(&self, codes: impl IntoIterator<Item = i64>) {
+        let codes: Mutex<VecDeque<i64>> = Mutex::new(codes.into_iter().collect());
+        self.on("/api/login/qrcode/client/login", move |_| {
+            let code = codes.lock().expect("no panic").pop_front().unwrap_or(800);
+            let headers = if code == 803 {
+                cookies("first")
+            } else {
+                Vec::new()
+            };
+            let body = json!({
+                "code": code, "message": "m", "nickname": "Somebody", "avatarUrl": "",
+            });
+            Say::json_with(headers, body)
+        });
+    }
+}
+
+#[test]
+fn a_membership_can_begin() {
+    let mut bench = Bench::new();
+    let who = |vip: i64| {
+        Say::json(json!({
+            "code": 200, "account": {"vipType": vip},
+            "profile": {"userId": 7, "nickname": "Somebody", "vipType": vip},
+        }))
+    };
+    bench.service.say("/api/w/nuser/account/get", who(0));
+    bench.sign_in();
+    let membership = |bench: &Bench| {
+        let account = block_on(bench.api.account()).expect("an answer");
+        account.expect("somebody").membership
+    };
+    assert_eq!(membership(&bench), Membership::None);
+
+    bench.service.say("/api/w/nuser/account/get", who(11));
+    let account = block_on(bench.api.refresh_account()).expect("the account");
+    assert_eq!(account.membership, Membership::Vip);
+    bench.reopen(SignerConfig::default(), STILL);
+    assert_eq!(membership(&bench), Membership::Vip);
+
+    // A stranger's answer is not taken for the account's.
+    let stranger = json!({"code": 200, "profile": {"userId": 8, "nickname": "Else"}});
+    bench
+        .service
+        .say("/api/w/nuser/account/get", Say::json(stranger));
+    let error = block_on(bench.api.refresh_account()).expect_err("somebody else");
+    assert_eq!(error.kind, ErrorKind::SignedOut);
+    assert_eq!(membership(&bench), Membership::Vip);
+}
+
+#[test]
+fn an_expired_code_ends_its_attempt() {
+    let bench = Bench::new();
+    bench.service.login([801, 800]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    assert_eq!(
+        block_on(bench.api.login_step(&code)),
+        Ok(LoginStep::Waiting)
+    );
+    assert_eq!(
+        block_on(bench.api.login_step(&code)),
+        Ok(LoginStep::Expired)
+    );
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+
+    bench.service.login([8821]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let error = block_on(bench.api.login_step(&code)).expect_err("a slider");
+    assert_eq!(error.kind, ErrorKind::Verification);
+}
+
+#[test]
+fn questions_about_a_code_keep_their_distance() {
+    let bench = Bench::new();
+    bench.service.login([801, 801, 801, 801]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let start = Instant::now();
+    for _ in 0..4 {
+        block_on(bench.api.login_step(&code)).expect("a step");
+    }
+    assert!(start.elapsed() >= Duration::from_millis(3 * 20));
+}
+
+#[test]
+fn an_interrupted_confirmation_is_not_lost_and_not_half_done() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    bench.service.say("/api/w/nuser/account/get", Say::Nothing);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let step = bench.api.login_step(&code);
+    eventually("the account is asked for", || {
+        bench.service.count("/api/w/nuser/account/get") > 0
+    });
+    drop(step);
+
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+    block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
+    let seen = bench.service.seen();
+    let last = seen.last().expect("a request").cookie().to_owned();
+    assert!(last.contains("MUSIC_A") && !last.contains("MUSIC_U"));
+
+    // The code is used up; only what came with the confirmation can finish it.
+    bench.service.usual("/api/w/nuser/account/get");
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert!(matches!(step, LoginStep::Done(_)));
+}
+
+#[test]
+fn a_lost_answer_about_a_code_still_counts() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let path = "/api/login/qrcode/client/login";
+    // It is answered after nobody waits for it any more.
+    let held = bench.service.hold(path);
+    let step = bench.api.login_step(&code);
+    eventually("the question is asked", || bench.service.count(path) == 1);
+    drop(step);
+    drop(held);
+    // Another question would be told that the code is used up.
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert!(matches!(step, LoginStep::Done(_)));
+    assert_eq!(bench.service.count(path), 1);
+}
+
+#[test]
+fn steps_at_once_do_not_spoil_each_other() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let steps = [bench.api.login_step(&code), bench.api.login_step(&code)];
+    let done = steps
+        .into_iter()
+        .map(|step| block_on(step).expect("a step"))
+        .filter(|step| matches!(step, LoginStep::Done(_)))
+        .count();
+    assert_eq!(done, 1);
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+}
+
+#[test]
+fn asking_whose_confirmation_it_is_keeps_its_distance() {
+    let bench = Bench::new();
+    bench.service.login([803]);
+    bench
+        .service
+        .say("/api/w/nuser/account/get", Say::json(json!({"code": 500})));
+    let code = block_on(bench.api.login_code()).expect("a code");
+    block_on(bench.api.login_step(&code)).expect_err("nobody");
+    let start = Instant::now();
+    for _ in 0..4 {
+        block_on(bench.api.login_step(&code)).expect_err("nobody");
+    }
+    assert!(start.elapsed() >= Duration::from_millis(3 * 20));
+}
+
+#[test]
+fn a_second_sign_in_is_a_visitors_until_it_succeeds() {
+    let bench = Bench::signed_in();
+    let sent = bench.service.seen().len();
+    bench.service.login([801, 803]);
+    let code = block_on(bench.api.login_code()).expect("a code");
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert_eq!(step, LoginStep::Waiting);
+    let seen = bench.service.seen();
+    assert_eq!(seen[sent].path, "/api/register/anonimous");
+    for request in &seen[sent..] {
+        assert!(!request.cookie().contains("MUSIC_U"), "{}", request.path);
+    }
+    assert!(seen[sent + 1].cookie().contains("; MUSIC_A="));
+
+    // Meanwhile the first account goes on.
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let step = block_on(bench.api.login_step(&code)).expect("a step");
+    assert!(matches!(step, LoginStep::Done(_)));
+    block_on(bench.api.my_playlists()).expect("playlists");
+    let seen = bench.service.seen();
+    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_A"));
+}
+
+#[test]
+fn a_session_stays_with_its_device() {
+    let bench = Bench::signed_in();
+    let Bench { api, service, dir } = bench;
+    drop(api);
+    let other = Identity {
+        device_id: "F".repeat(52),
+        ..identity()
+    };
+    let signer = SignerConfig::default();
+    let api = open_as(other, dir.path(), &service.base, signer.clone(), STILL);
+    assert_eq!(block_on(api.account()), Ok(None));
+    let end = block_on(api.session_ended()).expect("the news");
+    assert!(end.message.is_some());
+    block_on(api.songs(vec![SongId(1)])).expect("songs");
+    let seen = service.seen();
+    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
+
+    // It does not come back with the first device either.
+    drop(api);
+    let api = open(dir.path(), &service.base, signer, STILL);
+    assert_eq!(block_on(api.account()), Ok(None));
+}
+
+#[test]
+fn a_refusal_during_a_refresh_does_not_end_the_new_session() {
+    let mut bench = Bench::signed_in();
+    let refresh = "/api/login/token/refresh";
+    let check = "/api/middle/account/token/refresh";
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        check,
+        Say::json(json!({"code": 200, "data": {"action": 2}})),
+    );
+    let held = bench.service.hold(refresh);
+    bench.reopen(SignerConfig::default(), Upkeep::default());
+    block_on(bench.api.account()).expect("an answer");
+    eventually("the refresh is asked for", || {
+        bench.service.count(refresh) > 0
+    });
+    let lists = bench.api.my_playlists();
+    eventually("the old token is refused", || {
+        bench.service.count("/api/user/playlist") == 1
+    });
+    drop(held);
+    block_on(lists).expect_err("refused");
+    assert_eq!(bench.service.count(check), 0);
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+}
+
+#[test]
+fn a_sign_in_ends_only_when_the_service_says_so() {
+    let bench = Bench::signed_in();
+    let check = "/api/middle/account/token/refresh";
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+
+    // Still valid; and for a while there is no need to ask again.
+    bench.service.say(
+        check,
+        Say::json(json!({"code": 200, "data": {"action": 1}})),
+    );
+    for _ in 0..2 {
+        let error = block_on(bench.api.my_playlists()).expect_err("refused");
+        assert_eq!(error.kind, ErrorKind::SignedOut);
+    }
+    assert_eq!(bench.service.count(check), 1);
+    assert!(block_on(bench.api.account()).expect("an answer").is_some());
+
+    let mut bench = Bench::signed_in();
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        check,
+        Say::json(json!({"code": 200, "data": {"action": 2, "title": "t", "message": "m", "followAction": 1}})),
+    );
+    let mut early = bench.api.session_ended();
+    assert!(glance(&mut early).is_none());
+    block_on(bench.api.my_playlists()).expect_err("refused");
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+    // Whoever listened when it happened gave up; the next one still hears it.
+    drop(early);
+    assert_eq!(
+        block_on(bench.api.session_ended()),
+        Ok(SessionEnd {
+            title: Some("t".into()),
+            message: Some("m".into()),
+            clear_queue: true,
+        })
+    );
+    assert!(
+        glance(&mut bench.api.session_ended()).is_none(),
+        "told once"
+    );
+    bench.reopen(SignerConfig::default(), STILL);
+    assert_eq!(block_on(bench.api.account()), Ok(None), "also on the disk");
+    let error = block_on(bench.api.my_playlists()).expect_err("nobody");
+    assert_eq!(error.kind, ErrorKind::SignedOut);
+    block_on(bench.api.songs(vec![SongId(1)])).expect("songs for a visitor");
+    let seen = bench.service.seen();
+    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
+}
+
+#[test]
+fn three_failed_checks_end_a_sign_in() {
+    let bench = Bench::signed_in();
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        "/api/middle/account/token/refresh",
+        Say::json(json!({"code": 500})),
+    );
+    for signed_in in [true, true, false] {
+        block_on(bench.api.my_playlists()).expect_err("refused");
+        let account = block_on(bench.api.account()).expect("an answer");
+        assert_eq!(account.is_some(), signed_in);
+    }
+}
+
+#[test]
+fn whoever_waits_hears_of_the_end() {
+    let bench = Bench::signed_in();
+    bench
+        .service
+        .say("/api/user/playlist", Say::json(json!({"code": 301})));
+    bench.service.say(
+        "/api/middle/account/token/refresh",
+        Say::json(json!({"code": 200, "data": {"action": 2}})),
+    );
+    let end = bench.api.session_ended();
+    let waiting = thread::spawn(move || block_on(end));
+    block_on(bench.api.my_playlists()).expect_err("refused");
+    let end = waiting.join().expect("no panic");
+    assert_eq!(end, Ok(SessionEnd::default()));
+
+    // Nobody hears of the second end before somebody signs in again.
+    bench.sign_in();
+    block_on(bench.api.my_playlists()).expect_err("refused");
+    bench.sign_in();
+    let mut end = bench.api.session_ended();
+    assert!(glance(&mut end).is_none(), "old news");
+    // One's own signing out is none either.
+    block_on(bench.api.sign_out()).expect("signed out");
+    assert!(glance(&mut end).is_none());
+
+    drop(bench);
+    assert!(block_on(end).is_err(), "not left waiting forever");
+}
+
+#[test]
+fn signing_out_works_without_the_service() {
+    let mut bench = Bench::signed_in();
+    let sent = bench.service.seen().len();
+    assert_eq!(block_on(bench.api.sign_out()), Ok(()));
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+    assert_eq!(bench.service.seen().len(), sent);
+    bench.reopen(SignerConfig::default(), STILL);
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+}

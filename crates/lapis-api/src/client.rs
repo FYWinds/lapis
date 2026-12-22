@@ -14,6 +14,7 @@ use lapis_model::{
     Account, Error, ErrorKind, Membership, PlaylistId, PlaylistKind, Result, SessionEnd, SongId,
 };
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
+use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
     sync::{Mutex as AsyncMutex, OnceCell},
     task::{AbortHandle, block_in_place},
@@ -22,20 +23,23 @@ use tokio::{
 
 use crate::{
     Config, Upkeep,
+    accounts::Attempt,
     cookies::{self, Jar, USER, VISITOR},
     crypto,
     ending::Ending,
     gate::Gate,
-    login::Attempt,
     params::Params,
+    refusal,
     signer::{Signer, SignerConfig},
     store::{Saved, SavedKey, Store},
     transport::{Reply, Request, Route, Transport},
     version::Version,
-    wire,
 };
 
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60 * 60);
+/// The sign service names the endpoint itself.
+const KEY_REQUEST: &str = "key request";
+
 const REFRESH_RETRY: Duration = Duration::from_secs(60 * 60);
 
 /// Shown to the user, in the language the service writes its own notices in.
@@ -131,6 +135,12 @@ impl State {
             .filter(|_| self.saved.cookies.has(USER, cookies::now()))
     }
 
+    /// The account, for what cannot be had without one.
+    pub fn signed_in(&self) -> Result<&Account> {
+        self.account()
+            .ok_or_else(|| Error::new(ErrorKind::SignedOut, "nobody is signed in"))
+    }
+
     /// Forgets the account and everything that has to do with it.
     pub fn end_sign_in(&mut self) {
         self.saved.account = None;
@@ -169,6 +179,26 @@ impl Signing {
     pub fn gate(&self) -> MutexGuard<'_, Gate> {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+#[derive(Deserialize)]
+struct SignInCheck {
+    data: Option<SignInVerdict>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SignInVerdict {
+    action: Option<i64>,
+    title: Option<Arc<str>>,
+    message: Option<Arc<str>>,
+    /// One: the queue is to be emptied as well.
+    follow_action: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct KeyReply {
+    data: serde_json::Value,
 }
 
 /// How often the service said that a sign-in is over.
@@ -284,8 +314,28 @@ impl Client {
         engine
     }
 
-    /// Asks for one thing, as whoever is signed in. An answer that is an error
-    /// becomes one.
+    /// Asks for something, as whoever is signed in, and reads the answer. This
+    /// is what nearly every method wants.
+    pub async fn ask<T: DeserializeOwned>(self: &Arc<Self>, request: &Request) -> Result<T> {
+        self.call(request).await?.accept()?.read()
+    }
+
+    /// Asks for a change. `known` are the codes that mean something particular
+    /// at this endpoint; the others are sorted the way the model wants it.
+    ///
+    /// Sent once only, unless it surely never arrived: some changes must not
+    /// happen twice.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no change is written yet"))]
+    pub async fn change(
+        self: &Arc<Self>,
+        request: Request,
+        known: &[(i64, ErrorKind)],
+    ) -> Result<Reply> {
+        self.state().signed_in()?;
+        self.call(&request.once()).await?.accept_change(known)
+    }
+
+    /// Sends something as whoever is signed in. The answer can be a refusal.
     pub async fn call(self: &Arc<Self>, request: &Request) -> Result<Reply> {
         let engine = self.prepare().await?;
         let (epoch, token) = {
@@ -293,13 +343,13 @@ impl Client {
             (state.epoch, state.token().map(str::to_owned))
         };
         let reply = self.send(engine, request).await?;
-        if reply.code == wire::SIGN_IN_OVER && self.upkeep.recover {
+        if reply.code == refusal::SIGN_IN_OVER && self.upkeep.recover {
             // A task of its own: giving up on the answer must not stop it
             // halfway. The caller learns of the failure once it is settled
             // whether the sign-in is over.
             let _ = tokio::spawn(self.clone().refused(epoch, token)).await;
         }
-        reply.accept(&request.path)
+        Ok(reply)
     }
 
     /// Everything that has to be in place before a request.
@@ -310,7 +360,7 @@ impl Client {
             if !*turned_down && !self.is_known() {
                 let request = self.registration();
                 let reply = self.send(engine, &request).await?;
-                *turned_down = !self.is_registered(reply, &request)?;
+                *turned_down = !self.is_registered(reply)?;
             }
         }
         Ok(engine)
@@ -334,8 +384,8 @@ impl Client {
 
     /// `false` when the device is turned down; much of the service answers all
     /// the same.
-    fn is_registered(&self, reply: Reply, request: &Request) -> Result<bool> {
-        match reply.accept(&request.path) {
+    fn is_registered(&self, reply: Reply) -> Result<bool> {
+        match reply.accept() {
             Ok(_) => Ok(true),
             Err(error) if self.upkeep.recover => {
                 log::warn!("going on without registering the device: {error}");
@@ -352,7 +402,7 @@ impl Client {
         let request = self.registration();
         let reply = self.exchange(engine, &request, Some(&jar)).await?;
         jar.absorb(reply.set_cookies.iter().map(String::as_str), cookies::now());
-        self.is_registered(reply, &request)?;
+        self.is_registered(reply)?;
         Ok(jar)
     }
 
@@ -414,11 +464,11 @@ impl Client {
             return;
         }
         let verdict = reply
-            .read::<wire::SignInCheck>(&request.path)
+            .read::<SignInCheck>()
             .ok()
             .and_then(|check| check.data)
             .unwrap_or_default();
-        match verdict.action.filter(|_| reply.code == wire::OK) {
+        match verdict.action.filter(|_| reply.code == refusal::OK) {
             Some(action) => {
                 watch.failures = 0;
                 match action {
@@ -437,7 +487,7 @@ impl Client {
         }
     }
 
-    fn end_sign_in(&self, verdict: wire::SignInVerdict) {
+    fn end_sign_in(&self, verdict: SignInVerdict) {
         log::warn!("the service ended the session");
         // `forget` logs failures; the service has forgotten the session anyway.
         let _ = self.forget();
@@ -513,9 +563,9 @@ impl Client {
 
     async fn refresh_sign_in(self: &Arc<Self>) -> Result<()> {
         let _watch = self.watch.lock().await;
-        let request = Request::new("/api/login/token/refresh", Params::default()).checked();
+        let request = Request::new("/api/login/token/refresh", Params::default());
         let reply = self.send(self.start().await, &request).await?;
-        reply.accept(&request.path).map(drop)
+        reply.accept().map(drop)
     }
 
     /// Gets key material in the background. A failure leaves things as they
@@ -566,14 +616,15 @@ impl Client {
             .fold(Params::default(), |params, (name, value)| {
                 params.with(name, value)
             });
-        let mut request = Request::new(wanted.path, params).with_check_token(wanted.check_token);
+        let mut request = Request::to(wanted.path.into(), KEY_REQUEST, params)
+            .with_check_token(wanted.check_token);
         if kind == KeyRequestType::Active {
             // It belongs to the start, before anything is signed.
             request = request.routed(Route::Unsigned);
         }
-        let reply = self.send(engine, &request).await?.accept(&request.path)?;
-        let data = reply.read::<wire::KeyReply>(&request.path)?.data;
-        if data.get("code").and_then(serde_json::Value::as_i64) != Some(wire::OK) {
+        let reply = self.send(engine, &request).await?.accept()?;
+        let data = reply.read::<KeyReply>()?.data;
+        if data.get("code").and_then(serde_json::Value::as_i64) != Some(refusal::OK) {
             return Err(Error::new(ErrorKind::Server, "no key in the answer"));
         }
         let opened = signing

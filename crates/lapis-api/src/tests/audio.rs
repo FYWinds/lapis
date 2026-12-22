@@ -5,7 +5,8 @@ use std::{ops::Range, sync::Arc, time::Duration};
 use futures_util::StreamExt;
 use lapis_device::Identity;
 use lapis_model::{
-    AudioRequest, AudioStream, Backend, Container, ErrorKind, Media, Purpose, Quality, SongId,
+    AudioRequest, AudioStream, Container, ErrorKind, Media, Playback, Purpose, Quality, SongId,
+    Track,
 };
 
 use super::{
@@ -23,7 +24,7 @@ fn file(range: Range<u64>) -> Vec<u8> {
 
 fn media(size: u64) -> Media {
     Media {
-        song: SongId(1),
+        track: Track::Song(SongId(1)),
         url: "http://m7.music.126.net/20260101/S3CRET-PATH/x.m4a?vuutv=S3CRET".into(),
         quality: Quality::ExHigh,
         container: Some(Container::M4a),
@@ -33,6 +34,7 @@ fn media(size: u64) -> Media {
         peak: None,
         md5: None,
         valid_for: Duration::from_secs(1200),
+        duration: None,
         trial: None,
     }
 }
