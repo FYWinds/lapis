@@ -7,15 +7,10 @@ use sha1::{Digest, Sha1};
 /// A 6-byte hardware address.
 pub type Mac = [u8; 6];
 
-/// The sector a drive answers `IDENTIFY DEVICE` with.
-pub type IdentifyData = [u8; 512];
-
 /// A drive's serial number together with where it came from, because the source
 /// decides how it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiskSerial {
-    /// From `IDENTIFY`. Empty when a drive answered without a usable serial.
-    Identify(Vec<u8>),
     /// From the storage property query.
     Property(Vec<u8>),
     /// From the media serial number query.
@@ -84,12 +79,6 @@ pub fn mac_segment(mac: Option<Mac>) -> String {
 
 pub fn disk_segment(serial: &DiskSerial) -> String {
     match serial {
-        // Not encoded, so bytes that cannot be sent make it unusable.
-        DiskSerial::Identify(raw) => std::str::from_utf8(raw)
-            .ok()
-            .filter(|s| s.bytes().all(|b| matches!(b, b' '..=b'~')))
-            .map(filter_serial)
-            .unwrap_or_default(),
         DiskSerial::Property(raw) => match unswap_hex(raw) {
             Some(serial) => filter_serial(&encode_serial(&serial)),
             None => filter_serial(&encode_serial(raw)),
@@ -148,36 +137,6 @@ fn filter_serial(serial: &str) -> String {
         return String::new();
     }
     serial.to_owned()
-}
-
-/// The first usable serial among the drives that answered `IDENTIFY`; `None`
-/// when none answered at all.
-pub fn identified_serial(answers: impl IntoIterator<Item = IdentifyData>) -> Option<DiskSerial> {
-    let mut answered = false;
-    for data in answers {
-        answered = true;
-        if let Some(serial) = identify_serial(&data) {
-            return Some(DiskSerial::Identify(serial));
-        }
-    }
-    answered.then(|| DiskSerial::Identify(Vec::new()))
-}
-
-/// Words 10 to 19, the first character of each in its high byte.
-fn identify_serial(data: &IdentifyData) -> Option<Vec<u8>> {
-    let mut serial: Vec<u8> = data[20..40]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .flat_map(|[low, high]| [*high, *low])
-        .collect();
-    if !serial[0].is_ascii_alphanumeric() && !serial[19].is_ascii_alphanumeric() {
-        return None;
-    }
-    if let Some(end) = serial.iter().position(|b| *b == 0) {
-        serial.truncate(end);
-    }
-    Some(serial)
 }
 
 /// The description of the machine that goes into the last segment. Names are in
@@ -271,17 +230,6 @@ mod tests {
         host(Some(b"ACME Corp."), Some(b"Model X1"), laptop)
     }
 
-    /// The sector of a drive with this serial, padded with spaces.
-    fn identify(serial: &[u8]) -> IdentifyData {
-        let mut text = [b' '; 20];
-        text[..serial.len()].copy_from_slice(serial);
-        let mut data = [0; 512];
-        for (at, byte) in text.into_iter().enumerate() {
-            data[20 + (at ^ 1)] = byte;
-        }
-        data
-    }
-
     #[test]
     fn device_id_vectors() {
         assert_eq!(
@@ -317,7 +265,6 @@ mod tests {
     fn only_property_serials_are_unswapped() {
         let swapped = "4457572D31584131323134333635";
         assert_eq!(disk_segment(&DiskSerial::Media(swapped.into())), swapped);
-        assert_eq!(disk_segment(&DiskSerial::Identify(swapped.into())), swapped);
     }
 
     #[test]
@@ -350,30 +297,6 @@ mod tests {
         assert_eq!(filter_serial(&"A".repeat(80)).len(), 79);
         // Cut first: what is left here is only digits.
         assert_eq!(filter_serial(&format!("{}A", "1".repeat(79))), "");
-    }
-
-    #[test]
-    fn identify_serials() {
-        let blank = identify(b"");
-        let usable = identify(b"WD_1234.X");
-        assert_eq!(identified_serial([]), None);
-        assert_eq!(
-            identified_serial([blank]),
-            Some(DiskSerial::Identify(Vec::new()))
-        );
-        // Stays as it is, unlike a serial from the property query.
-        let serial = identified_serial([blank, usable]).unwrap();
-        assert_eq!(disk_segment(&serial), "WD_1234.X");
-
-        // Right-aligned: accepted by its last character.
-        let serial = identified_serial([identify(b"           WD1234567")]).unwrap();
-        assert_eq!(disk_segment(&serial), "WD1234567");
-
-        let serial = identified_serial([identify(b"WD12345\0\0\0")]).unwrap();
-        assert_eq!(disk_segment(&serial), "WD12345");
-
-        let serial = identified_serial([identify(b"WD\x01\xFF12345")]).unwrap();
-        assert_eq!(disk_segment(&serial), "");
     }
 
     #[test]

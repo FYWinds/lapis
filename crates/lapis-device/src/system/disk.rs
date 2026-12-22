@@ -1,38 +1,27 @@
 use std::{fs::OpenOptions, mem::offset_of, os::windows::fs::OpenOptionsExt};
 
 use windows_sys::Win32::{
-    Storage::{
-        FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
-        IscsiDisc::{IOCTL_SCSI_MINIPORT, SRB_IO_CONTROL},
-    },
+    Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
     System::Ioctl::{
-        DRIVERSTATUS, ID_CMD, IDENTIFY_BUFFER_SIZE, IDEREGS, IOCTL_STORAGE_GET_MEDIA_SERIAL_NUMBER,
-        IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, SENDCMDINPARAMS, SENDCMDOUTPARAMS,
-        SMART_RCV_DRIVE_DATA, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
-        StorageDeviceProperty,
+        IOCTL_STORAGE_GET_MEDIA_SERIAL_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
+        STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY, StorageDeviceProperty,
     },
 };
 
-use super::{control, is_elevated};
-use crate::derive::{DiskSerial, IdentifyData, identified_serial};
+use super::control;
+use crate::derive::DiskSerial;
 
 const DRIVES: u8 = 16;
-const SCSI_PORTS: u8 = 16;
-/// Each port of the miniport interface has a master and a slave.
-const DRIVES_PER_PORT: u8 = 2;
-
-/// Of the miniport interface; not in the Windows metadata.
-const IOCTL_SCSI_MINIPORT_IDENTIFY: u32 = 0x001B_0501;
 
 /// `None` when no disk answers.
+///
+/// Only asks what any user may ask. With administrator rights a drive can also
+/// be sent `IDENTIFY` directly, and the service's own client does that, but the
+/// same serial can come out written differently. The identity is computed once
+/// and kept, so a first start that happened to be elevated would fix it for
+/// good to something other than what this machine normally gives.
 pub fn disk_serial() -> Option<DiskSerial> {
-    let identified = is_elevated().then(|| {
-        identified_serial((0..DRIVES).filter_map(identify_by_smart))
-            .or_else(|| identified_serial(scsi_identify_answers()))
-    });
-    identified
-        .flatten()
-        .or_else(|| (0..DRIVES).find_map(storage_serial))
+    (0..DRIVES).find_map(storage_serial)
 }
 
 /// What the first drive that answers says, even if that is an empty serial.
@@ -92,89 +81,6 @@ fn until_nul(text: &[u8]) -> &[u8] {
     text.split(|byte| *byte == 0).next().unwrap_or_default()
 }
 
-const IDENTIFY_ANSWER: usize = size_of::<SENDCMDOUTPARAMS>() + IDENTIFY_BUFFER_SIZE as usize;
-
-fn identify_command(drive: u8) -> SENDCMDINPARAMS {
-    SENDCMDINPARAMS {
-        cBufferSize: IDENTIFY_BUFFER_SIZE,
-        irDriveRegs: IDEREGS {
-            bSectorCountReg: 1,
-            bSectorNumberReg: 1,
-            bDriveHeadReg: 0xA0 | (drive & 1) << 4,
-            bCommandReg: ID_CMD as u8,
-            ..Default::default()
-        },
-        bDriveNumber: drive,
-        bReserved: [0; 3],
-        dwReserved: [0; 4],
-        bBuffer: [0],
-    }
-}
-
-/// The sector in a `SENDCMDOUTPARAMS`, unless the drive reported an error. A
-/// driver that ignored the command leaves it blank.
-fn identify_data(answer: &[u8]) -> Option<IdentifyData> {
-    const ERROR: usize =
-        offset_of!(SENDCMDOUTPARAMS, DriverStatus) + offset_of!(DRIVERSTATUS, bDriverError);
-    const DATA: usize = offset_of!(SENDCMDOUTPARAMS, bBuffer);
-
-    let data = answer.get(DATA..)?.first_chunk()?;
-    (answer[ERROR] == 0 && *data != [0; 512]).then_some(*data)
-}
-
-fn open_read_write(path: String) -> Option<std::fs::File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .open(path)
-        .ok()
-}
-
-fn identify_by_smart(drive: u8) -> Option<IdentifyData> {
-    let device = open_read_write(format!(r"\\.\PhysicalDrive{drive}"))?;
-    let mut answer = [0; IDENTIFY_ANSWER];
-    let length = control(
-        &device,
-        SMART_RCV_DRIVE_DATA,
-        Some(&identify_command(drive)),
-        &mut answer,
-    )?;
-    identify_data(&answer[..length])
-}
-
-fn scsi_identify_answers() -> impl Iterator<Item = IdentifyData> {
-    (0..SCSI_PORTS)
-        .filter_map(|port| open_read_write(format!(r"\\.\Scsi{port}:")))
-        .flat_map(|port| {
-            (0..DRIVES_PER_PORT).filter_map(move |drive| identify_by_miniport(&port, drive))
-        })
-}
-
-fn identify_by_miniport(port: &std::fs::File, drive: u8) -> Option<IdentifyData> {
-    #[repr(C, packed)]
-    struct Request {
-        header: SRB_IO_CONTROL,
-        command: SENDCMDINPARAMS,
-    }
-    const HEADER: usize = size_of::<SRB_IO_CONTROL>();
-
-    let request = Request {
-        header: SRB_IO_CONTROL {
-            HeaderLength: HEADER as u32,
-            Signature: *b"SCSIDISK",
-            Timeout: 10_000,
-            ControlCode: IOCTL_SCSI_MINIPORT_IDENTIFY,
-            ReturnCode: 0,
-            Length: IDENTIFY_ANSWER as u32,
-        },
-        command: identify_command(drive),
-    };
-    let mut answer = [0; HEADER + IDENTIFY_ANSWER];
-    let length = control(port, IOCTL_SCSI_MINIPORT, Some(&request), &mut answer)?;
-    identify_data(answer[..length].get(HEADER..)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,17 +100,5 @@ mod tests {
             assert_eq!(descriptor_serial(&descriptor(offset)), b"", "{offset}");
         }
         assert_eq!(descriptor_serial(&[0; 26]), b"");
-    }
-
-    #[test]
-    fn identify_answers() {
-        let mut answer = vec![0; IDENTIFY_ANSWER];
-        assert_eq!(identify_data(&answer), None);
-        answer[16] = 7;
-        assert_eq!(identify_data(&answer).map(|data| data[0]), Some(7));
-        assert!(identify_data(&answer[..528]).is_some());
-        assert_eq!(identify_data(&answer[..527]), None);
-        answer[4] = 1;
-        assert_eq!(identify_data(&answer), None);
     }
 }

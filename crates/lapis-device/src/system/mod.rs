@@ -25,8 +25,8 @@ use windows_sys::{
         },
         Globalization::{CP_ACP, WideCharToMultiByte},
         Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_ELEVATION,
-            TOKEN_INFORMATION_CLASS, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
+            TokenUser,
         },
         System::{
             IO::DeviceIoControl,
@@ -99,11 +99,39 @@ fn to_code_page(text: &str, code_page: u32) -> Option<Vec<u8>> {
 
 /// The Windows user this process runs as, as `S-1-…`.
 pub fn user_sid() -> Option<String> {
-    // SAFETY: a TOKEN_USER is what TokenUser answers with.
-    let user = unsafe { token_information::<TOKEN_USER>(TokenUser) }?;
+    let mut token = null_mut();
+    // SAFETY: on success `token` is an open handle that nothing else owns.
+    let token = unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        OwnedHandle::from_raw_handle(token)
+    };
+    // A TOKEN_USER and the SID it points to, which takes at most 68 bytes. Made
+    // of u64 for the alignment.
+    let mut user = [0u64; 16];
+    let mut length = 0;
+    // SAFETY: the buffer is passed with its size.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size_of_val(&user) as u32,
+            &mut length,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
     let mut text = null_mut();
-    // SAFETY: the SID lies in the buffer that `user` keeps alive.
-    if unsafe { ConvertSidToStringSidW(user.get().User.Sid, &mut text) } == 0 {
+    // SAFETY: the call above put a TOKEN_USER at the start of the buffer, and
+    // its SID lies in the same buffer.
+    let ok = unsafe {
+        let user = &*user.as_ptr().cast::<TOKEN_USER>();
+        ConvertSidToStringSidW(user.User.Sid, &mut text)
+    };
+    if ok == 0 {
         return None;
     }
     // SAFETY: on success `text` is a NUL-terminated string to be freed with
@@ -114,64 +142,6 @@ pub fn user_sid() -> Option<String> {
         LocalFree(text.cast());
         Some(sid)
     }
-}
-
-/// Whether this process has administrator rights right now.
-fn is_elevated() -> bool {
-    // SAFETY: a TOKEN_ELEVATION is what TokenElevation answers with.
-    unsafe { token_information::<TOKEN_ELEVATION>(TokenElevation) }
-        .is_some_and(|elevation| elevation.get().TokenIsElevated != 0)
-}
-
-/// An answer about the process token, with whatever it points to behind it.
-struct TokenInformation<T> {
-    buffer: Vec<u64>,
-    kind: std::marker::PhantomData<T>,
-}
-
-impl<T> TokenInformation<T> {
-    fn get(&self) -> &T {
-        // SAFETY: `token_information` only builds this from an answer that
-        // holds a T; u64 is at least as aligned as any of them.
-        unsafe { &*self.buffer.as_ptr().cast() }
-    }
-}
-
-/// # Safety
-///
-/// `T` must be the structure Windows documents for `class`.
-unsafe fn token_information<T>(class: TOKEN_INFORMATION_CLASS) -> Option<TokenInformation<T>> {
-    const { assert!(align_of::<T>() <= align_of::<u64>()) };
-
-    let mut token = null_mut();
-    // SAFETY: on success `token` is an open handle that nothing else owns.
-    let token = unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return None;
-        }
-        OwnedHandle::from_raw_handle(token)
-    };
-    let mut length = 0;
-    // SAFETY: with no buffer it only tells the length.
-    unsafe { GetTokenInformation(token.as_raw_handle(), class, null_mut(), 0, &mut length) };
-    if (length as usize) < size_of::<T>() {
-        return None;
-    }
-    let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
-    // SAFETY: the buffer holds at least `length` bytes.
-    let ok = unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            class,
-            buffer.as_mut_ptr().cast(),
-            length,
-            &mut length,
-        )
-    };
-    (ok != 0).then_some(TokenInformation {
-        buffer,
-        kind: std::marker::PhantomData,
-    })
 }
 
 /// Whether there is a battery slot, which is what tells a laptop here.
