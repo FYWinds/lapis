@@ -1,12 +1,13 @@
 //! Private roaming as the pages see it: the home pages and its own.
 
 use gpui::{App, Context, Entity, Global, prelude::*};
-use lapis_model::{DislikeAbout, DislikeReason, Error, SongId, Track};
+use lapis_model::{Answer, Backend, DislikeAbout, DislikeReason, Error, SongId, Track};
 use lapis_player::queue::Roam;
-use lapis_ui::{IconName, Menu, MenuItem, Toast, toast};
+use lapis_ui::{IconName, Menu, MenuItem, Toast, refresh_menu, toast};
 
 use crate::account;
 use crate::asked::Asked;
+use crate::navigator;
 use crate::playback::Playback;
 use crate::services::services;
 
@@ -143,18 +144,32 @@ pub fn set_familiar(familiar: bool, cx: &mut App) -> bool {
     true
 }
 
-/// What a dislike of the song that plays can be about. They are asked for when
-/// the menu opens, for a menu cannot wait.
-pub fn dislike_reasons<V: 'static>(
-    song: SongId,
+/// What a dislike can be about.
+pub type Reasons = Entity<Asked<Vec<DislikeReason>>>;
+
+/// Those for the song that plays. They are asked for before the menu opens,
+/// for a menu cannot wait.
+pub fn dislike_reasons<V: 'static>(song: SongId, cx: &mut Context<V>) -> Reasons {
+    reasons(move |service| service.dislike_reasons(song), cx)
+}
+
+/// The same with another question. A menu that is open by then gets them when
+/// they are there.
+pub fn reasons<V: 'static>(
+    ask: impl Fn(&dyn Backend) -> Answer<Vec<DislikeReason>> + 'static,
     cx: &mut Context<V>,
-) -> Entity<Asked<Vec<DislikeReason>>> {
-    cx.new(|cx| Asked::fleeting(move |service| service.dislike_reasons(song), cx))
+) -> Reasons {
+    let reasons = cx.new(|cx| Asked::fleeting(ask, cx));
+    cx.observe(&reasons, |_, _, cx| {
+        cx.defer(|cx| navigator::in_window(cx, refresh_menu));
+    })
+    .detach();
+    reasons
 }
 
 /// The menu that asks for the reason.
 pub fn reasons_menu(
-    reasons: &Entity<Asked<Vec<DislikeReason>>>,
+    reasons: &Reasons,
     choose: impl Fn(DislikeReason, &mut App) + Clone + 'static,
     cx: &App,
 ) -> Menu {
@@ -193,6 +208,9 @@ pub fn reasons_menu(
 
 /// Tells the service, goes on to the next one, and lets the user take it back.
 pub fn dislike(reason: DislikeReason, cx: &mut App) {
+    let Some(disliked) = song(cx) else {
+        return;
+    };
     let (is_undoable, about) = (reason.undoable, reason.about);
     let turn = |way, cx: &mut App| {
         let song = song(cx);
@@ -214,7 +232,9 @@ pub fn dislike(reason: DislikeReason, cx: &mut App) {
         if is_undoable {
             said.action("撤销", move |_, cx| {
                 turn(Way::Back, cx);
-                services(cx).engine.player().undo_dislike();
+                if !services(cx).engine.player().undo_dislike(disliked) {
+                    turn(Way::On, cx);
+                }
             })
         } else {
             said

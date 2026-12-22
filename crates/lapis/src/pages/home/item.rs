@@ -8,7 +8,7 @@ use gpui::{App, Context, Entity, SharedString};
 use lapis_model::{
     Artwork, FeatureTarget, HomeKind, Origin, PlaylistId, PodcastSummary, Scene, Song, Track,
 };
-use lapis_player::queue::{Candidate, Source};
+use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, count, length, thousands};
 use lapis_ui::{LinkText, Move};
 
@@ -18,7 +18,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
 use crate::things::{self, Kind, Thing};
-use crate::{account, artwork, days, navigator, roaming, song_marks, words};
+use crate::{account, artwork, days, episodes, navigator, roaming, song_marks, words};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Slot {
@@ -81,8 +81,9 @@ pub struct Line {
 pub enum Play {
     Group(Group),
     Thing(Thing),
-    /// From the first of these on; an episode goes on where it was left.
-    Episodes(Vec<Candidate>, Source),
+    /// From the first of these on; an episode goes on where it was left. The
+    /// lines are those after it.
+    Episodes(episodes::Group),
     Roam,
 }
 
@@ -429,8 +430,11 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     let id = of.id;
     let all = near.then(|| data.episodes(id, cx));
     let waits = all.as_ref().is_some_and(|all| is_coming(all, cx));
-    let all = all.and_then(|all| all.read(cx).value().cloned());
-    let all = all.map(|page| page.items).unwrap_or_default();
+    let all = all.and_then(|all| Some(all.read(cx).value()?.items.clone()));
+    let mut rest = all.unwrap_or_default();
+    if let Some(at) = rest.iter().position(|other| other.id == episode.id) {
+        rest.drain(..=at);
+    }
     // An episode does not say all there is to know for subscribing.
     let podcast = near.then(|| data.podcast(id, cx));
     let summary = podcast.and_then(|it| Some(it.read(cx).value()?.summary.clone()));
@@ -449,11 +453,9 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
             things::Summary::Podcast(Arc::new(summary))
         }),
     };
-    let about = LinkText::new("about").link(of.title, move |_, cx| {
+    let mut about = LinkText::new("about").link(of.title, move |_, cx| {
         navigator::go(Route::Podcast(id), cx);
     });
-    let at = all.iter().position(|other| other.id == episode.id);
-    let rest = at.map_or(&all[..], |at| &all[at + 1..]);
     let calendar = Calendar::now();
     let lines = rest.iter().take(12).map(|episode| Line {
         track: Track::Episode(episode.id),
@@ -464,31 +466,30 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
             at => LinkText::new("date").text(calendar.date(at)),
         },
         end: End::Text(clock(episode.duration).into()),
-        blocked: None,
+        blocked: (episodes::price(episode).zip(episodes::blocked(episode, cx)))
+            .map(|(word, why)| (word.into(), why.into())),
     });
-    let queue = std::iter::once(&episode).chain(rest);
-    let queue = queue.map(|episode| Candidate {
-        podcast: Some(id),
-        ..Candidate::from(Track::Episode(episode.id))
-    });
-    let mut about = about;
+    let lines = lines.collect();
     if !episode.duration.is_zero() {
         about = about.text(format!(" · {}", length(episode.duration)));
     }
     if let Some(part) = heard {
         about = about.text(format!(" · 听到 {}%", (part * 100.).round()));
     }
+    let (title, route) = (episode.title.clone(), Route::Episode(episode.id));
+    let number = episode.number;
+    let queue = std::iter::once(episode).chain(rest).map(Arc::new);
     Some(Item {
         slot: Slot::Podcast,
-        kind: match episode.number {
+        kind: match number {
             Some(number) => format!("播客 · 第 {number} 期").into(),
             None => "播客".into(),
         },
-        title: episode.title.clone().into(),
+        title: title.into(),
         about,
         artwork: thing.artwork.clone(),
         seed: id.0,
-        lines: lines.collect(),
+        lines,
         now: None,
         label: if heard.is_some() {
             "继续听"
@@ -496,8 +497,8 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
             "播放"
         },
         more: "节目简介".into(),
-        route: Route::Episode(episode.id),
-        play: Play::Episodes(queue.collect(), thing.source()),
+        route,
+        play: Play::Episodes(episodes::Group::new(queue, thing.source())),
         thing: Some(thing),
         is_coming: false,
         waits,
@@ -543,7 +544,7 @@ fn downloads(cx: &App) -> Option<Item> {
         now: None,
         label: "播放",
         more: "查看下载".into(),
-        route: Route::Local,
+        route: Route::Downloads,
         play: Play::Group(Group::new(songs, source)),
         thing: None,
         is_coming: false,
@@ -607,8 +608,8 @@ impl Play {
         match self {
             Play::Group(group) => group.playing(cx),
             Play::Thing(thing) => thing.kind.playing(cx),
-            Play::Episodes(_, source) => {
-                (playback.is_from(source.origin)).then(|| playback.is_playing())
+            Play::Episodes(group) => {
+                (playback.is_from(group.source.origin)).then(|| playback.is_playing())
             }
             Play::Roam => roaming::is_on(playback).then(|| playback.is_playing()),
         }
@@ -621,7 +622,7 @@ impl Play {
         match self {
             Play::Group(group) => group.toggle(cx),
             Play::Thing(thing) => things::play(thing, cx),
-            Play::Episodes(list, source) => play_episodes(list.clone(), 0, source.clone(), cx),
+            Play::Episodes(group) => group.play(0, cx),
             Play::Roam => roaming::toggle(cx),
         }
     }
@@ -643,19 +644,10 @@ impl Item {
         match (&self.play, line.track) {
             (Play::Group(group), _) => group.play(Some(at), cx),
             (Play::Thing(thing), Track::Song(song)) => things::play_from(thing, song, cx),
-            (Play::Episodes(list, source), _) => {
-                play_episodes(list.clone(), at + 1, source.clone(), cx);
-            }
+            (Play::Episodes(group), _) => group.play(at + 1, cx),
             _ => {}
         }
     }
-}
-
-fn play_episodes(list: Vec<Candidate>, at: usize, source: Source, cx: &mut App) {
-    let playback = services(cx).playback.clone();
-    playback.update(cx, |playback, cx| {
-        playback.play_list(list, Some(at), source, cx);
-    });
 }
 
 /// Playlists that are in front already are not suggested below again.

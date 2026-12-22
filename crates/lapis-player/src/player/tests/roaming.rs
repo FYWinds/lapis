@@ -348,7 +348,7 @@ fn a_dislike_is_taken_back_after_it_was_told() {
     for about in [DislikeAbout::Artist, DislikeAbout::Song] {
         assert!(rig.player.dislike(reason(about)));
         assert_eq!(rig.song(), 2);
-        rig.player.undo_dislike();
+        assert!(rig.player.undo_dislike(SongId(1)));
         assert_eq!(rig.song(), 1);
         rig.clock.pass(second);
     }
@@ -361,8 +361,41 @@ fn a_dislike_is_taken_back_after_it_was_told() {
     assert_eq!(calls.len(), 3);
     assert_eq!(calls[2], undone);
     // Only once.
-    rig.player.undo_dislike();
+    assert!(!rig.player.undo_dislike(SongId(1)));
     assert_eq!(rig.song(), 1);
+}
+
+#[test]
+fn every_dislike_is_taken_back_on_its_own() {
+    let rig = Rig::with_songs(1..=9);
+    rig.answer(picks(1..=9));
+    rig.player.start_roam(vec![]);
+    rig.until_song(1);
+    let second = Duration::from_secs(1);
+    let until_undone = |song| {
+        let undone = Call::Undone(song, "a key".into());
+        let told = |shop: &crate::testing::Shop| shop.calls.contains(&undone);
+        rig.backend.0.until("the service knows", told);
+    };
+    for next in [2, 3] {
+        assert!(rig.player.dislike(reason(DislikeAbout::Song)));
+        assert_eq!(rig.song(), next);
+        rig.clock.pass(second);
+    }
+    // The other one stays disliked, and does not come up again.
+    assert!(rig.player.undo_dislike(SongId(1)));
+    assert_eq!(rig.song(), 1);
+    until_undone(1);
+    rig.player.next();
+    assert_eq!(rig.song(), 3);
+
+    // The service is told even if there is no going back to the song.
+    rig.play([9]);
+    assert!(!rig.player.undo_dislike(SongId(2)));
+    assert_eq!(rig.song(), 9);
+    until_undone(2);
+    let queue = rig.player.snapshot().queue;
+    assert_eq!(number(queue.roam().current().unwrap().track), 3);
 }
 
 #[test]

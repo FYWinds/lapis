@@ -40,6 +40,7 @@ use crate::playback::Turned;
 use crate::roaming;
 use crate::route::Route;
 use crate::services::services;
+use crate::song_list::Start;
 use crate::song_marks;
 use crate::song_rows::{Group, moved};
 use crate::things::{self, Kind, Thing};
@@ -1421,6 +1422,7 @@ fn resume_card(
     let shape = CardShape::Row;
     let played = left.clone();
     let play = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| played.toggle(cx);
+    let from_menu = left.clone();
     if let Some(thing) = left.thing() {
         let what = match thing.kind {
             Kind::Album(_) => "专辑",
@@ -1440,14 +1442,16 @@ fn resume_card(
     let cover = episodes::art(&episode.artwork, side, window, cx);
     let id = episode.id;
     let source = episodes::source(episode.podcast.id, &episode.podcast.title);
+    let opened = episode.clone();
     let card = Card::new(("left-episode", id.0), shape, width, episode.title.clone())
         .cover(cover)
         .details(format!("播客 · {}", left.short()))
         .playing(left.playing(cx))
-        .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
+        .on_open(move |_, _, cx| episodes::open(&opened, cx))
         .on_play(play)
         .menu(move |_, cx| {
-            let start: crate::song_list::Start = Rc::new(|_: &mut App| {});
+            let left = from_menu.clone();
+            let start: Start = Rc::new(move |cx| left.toggle(cx));
             episodes::menu(vec![episode.clone()], source.clone(), start, cx)
         });
     let bar = div()
