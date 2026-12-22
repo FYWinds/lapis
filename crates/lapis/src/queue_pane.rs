@@ -25,7 +25,7 @@ use crate::now::{self, artists_text};
 use crate::playback::Playback;
 use crate::route::Route;
 use crate::services::services;
-use crate::{artwork, network, track_menu};
+use crate::{artwork, episodes, network, track_menu};
 
 /// Above and below the rows, and beside them.
 const TOP: f32 = 6.;
@@ -496,7 +496,13 @@ impl QueuePane {
                 let known = self.episodes.get(&id).cloned().flatten();
                 let episode = known.or(playing)?;
                 return Some(QueueEntry {
-                    cover: artwork::cover(&episode.artwork, episode.id.0, size, window, cx),
+                    cover: artwork::cover(
+                        episodes::picture(&episode),
+                        episode.id.0,
+                        size,
+                        window,
+                        cx,
+                    ),
                     title: episode.title.clone().into(),
                     by: now::issue(&episode, &self.calendar),
                     length: episode.duration,

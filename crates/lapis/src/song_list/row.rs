@@ -155,7 +155,11 @@ fn of_song(
         .cover(cover)
         .title(song.title.clone())
         .alias(song.subtitle.clone())
-        .duration(clock(song.duration))
+        .duration(if song.duration.is_zero() {
+            String::new()
+        } else {
+            clock(song.duration)
+        })
         .in_cloud(song.in_cloud);
     let album = song.album.id;
     row = if album.0 == 0 {

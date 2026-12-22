@@ -63,7 +63,7 @@ pub struct FrontPage {
     /// What is drawn of all that. `None` where there is nothing.
     going: Option<Group>,
     news: Option<Group>,
-    suggested: Option<Rc<[Arc<Episode>]>>,
+    suggested: Option<Group>,
     about_music: Option<Group>,
     best: Option<Rc<[PodcastSummary]>>,
     hottest: Option<Group>,
@@ -115,9 +115,7 @@ impl FrontPage {
                 Some(Some(HomeSection {
                     content: HomeContent::Episodes(episodes),
                     ..
-                })) if !episodes.is_empty() => {
-                    Some(episodes.iter().take(PICKS).cloned().map(Arc::new).collect())
-                }
+                })) => group("为你推荐", &episodes[..episodes.len().min(PICKS)]),
                 _ => None,
             };
             cx.notify();
@@ -290,7 +288,7 @@ impl FrontPage {
     ) -> AnyElement {
         let episode = group.episodes[0].clone();
         let id = episode.id;
-        let cover = episodes::art(&episode.artwork, px(COVER), window, cx);
+        let cover = episodes::art(episodes::picture(&episode), px(COVER), window, cx);
         let playing = is_playing(id, cx);
         let heard = services(cx).listened.read(cx).mark(id, cx);
         let (icon, label) = if playing == Some(true) {
@@ -431,11 +429,10 @@ impl FrontPage {
     }
 
     fn suggestions(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
-        let body = self.suggested.clone().map(|episodes| {
-            let count = episodes.len();
+        let body = self.suggested.clone().map(|group| {
+            let count = group.episodes.len();
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
-                let card = cards::episode(&episodes[at], CardShape::Square, width, window, cx);
-                card.into_any_element()
+                cards::episode(&group, at, CardShape::Square, width, window, cx).into_any_element()
             };
             // Another batch comes where the last one goes.
             let shown = f32::from(self.another.is_none());
@@ -493,7 +490,12 @@ impl FrontPage {
         let body = self.about_music.clone().map(|group| {
             shelf(group.episodes.len(), move |at, window, cx| {
                 let episode = &group.episodes[at];
-                let art = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+                let art = episodes::art(
+                    episodes::picture(episode),
+                    EpisodeRow::cover_size(),
+                    window,
+                    cx,
+                );
                 let row = group.bare_row(at, window, cx).cover(art).heard(None);
                 match songs_in(episode) {
                     Some(songs) => row
@@ -564,18 +566,19 @@ impl FrontPage {
     fn charts(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Section> {
         let podcasts = self.best.clone().map(|best| {
             let rows = best.iter().zip(1..).map(|(podcast, place)| {
-                let about = match &podcast.category {
-                    Some(category) => format!("{category} · {} 期", podcast.episode_count),
-                    None => format!("{} 期", podcast.episode_count),
-                };
-                parts::chart_row(podcast, place, about, window, cx)
+                parts::chart_row(podcast, place, parts::facts(podcast), window, cx)
             });
             rows.collect::<Vec<_>>()
         });
         let hottest = self.hottest.clone().map(|group| {
             let rows = (0..group.episodes.len().min(PLACES)).map(|at| {
                 let episode = &group.episodes[at];
-                let art = episodes::art(&episode.artwork, EpisodeRow::cover_size(), window, cx);
+                let art = episodes::art(
+                    episodes::picture(episode),
+                    EpisodeRow::cover_size(),
+                    window,
+                    cx,
+                );
                 (group.bare_row(at, window, cx))
                     .rank(at as u32 + 1)
                     .cover(art)

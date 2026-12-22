@@ -21,7 +21,7 @@ use crate::playback::{MODES, QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::search::Term;
 use crate::services::services;
-use crate::{account, artwork, navigator, player, things, words};
+use crate::{account, artwork, episodes, navigator, player, things, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -66,11 +66,9 @@ pub fn artists_text(song: &Song) -> SharedString {
 
 /// Which one of its podcast an episode is, and from when.
 pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
-    let day = calendar.date(episode.published_at);
-    match episode.number {
-        Some(number) => format!("第 {number} 期 · {day}").into(),
-        None => day.into(),
-    }
+    let number = episode.number.map(|number| format!("第 {number} 期"));
+    let words = number.into_iter().chain(episodes::date(episode, calendar));
+    words.collect::<Vec<_>>().join(" · ").into()
 }
 
 impl Now {
@@ -106,7 +104,7 @@ impl Now {
             title: episode.title.clone().into(),
             by: Rc::new([name.clone()]),
             from: Some(name),
-            artwork: episode.artwork.clone(),
+            artwork: episodes::picture(episode).clone(),
             seed: podcast.id.0,
             song: None,
             length: episode.duration,

@@ -113,7 +113,8 @@ impl Listened {
                     podcast: entry.podcast.or(known.map(|episode| episode.podcast.id)),
                     at: position.at,
                     // The player knows it only once it has begun.
-                    length: position.length.or(known.map(|episode| episode.duration)),
+                    length: (position.length.or(known.map(|episode| episode.duration)))
+                        .filter(|length| !length.is_zero()),
                 })
             }
             _ => None,

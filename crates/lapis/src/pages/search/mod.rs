@@ -1164,7 +1164,7 @@ fn episode_card(
     let episode = group.episodes[at].clone();
     let id = episode.id;
     let side = Card::cover_size(CardShape::Row, width);
-    let art = podcast_episodes::art(&episode.artwork, side, window, cx);
+    let art = podcast_episodes::art(podcast_episodes::picture(&episode), side, window, cx);
     let (play, for_menu) = (group.clone(), group.clone());
     Card::new(
         ("episode", id.0),

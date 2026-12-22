@@ -14,7 +14,7 @@ use lapis_model::{
     PodcastId, Result, Thread, UserId,
 };
 use lapis_store::{CacheKey, Cached};
-use lapis_ui::format::{Calendar, count, length};
+use lapis_ui::format::{Calendar, count};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, ChapterLine, ComponentMeta, ComponentUse, Cover,
     CoverArt, DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message,
@@ -175,7 +175,7 @@ impl EpisodePage {
     }
 
     fn show(&mut self, episode: Episode, cx: &mut Context<Self>) {
-        let podcast = episode.podcast.id;
+        let podcast = episodes::podcast_of(&episode);
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want_rights(&episode, cx));
         let mut introduction = Introduction::new(Arc::new(episode));
@@ -194,8 +194,8 @@ impl EpisodePage {
             })
             .collect();
         self.episode = Load::ready(introduction);
-        self.podcast_id = Some(podcast);
-        if self.looking.is_none() {
+        self.podcast_id = podcast;
+        if let Some(podcast) = podcast.filter(|_| self.looking.is_none()) {
             self.look_around(podcast, cx);
         }
         cx.notify();
@@ -342,20 +342,30 @@ impl EpisodePage {
         cx: &mut Context<Self>,
     ) -> PageHeader {
         let size = PageHeader::cover_size(window, cx);
-        let podcast = episode.podcast.id;
+        let calendar = Calendar::now();
         let mut header = PageHeader::new("header", &self.scroll, episode.title.clone())
-            .cover(episodes::art(&episode.artwork, size, window, cx))
+            .cover(episodes::art(episodes::picture(episode), size, window, cx))
             .kind(match episode.number {
                 Some(number) => format!("第 {number} 期"),
                 None => "节目".to_owned(),
-            })
-            .part_of(episode.podcast.title.clone(), move |_, cx| {
+            });
+        if let Some(podcast) = episodes::podcast_of(episode)
+            && !episode.podcast.title.is_empty()
+        {
+            header = header.part_of(episode.podcast.title.clone(), move |_, cx| {
                 navigator::go(Route::Podcast(podcast), cx);
-            })
-            .fact(Calendar::now().date(episode.published_at))
-            .fact(length(episode.duration))
-            .fact(format!("播放 {} 次", count(episode.play_count)));
-        if let Some(host) = &episode.host {
+            });
+        }
+        let plays = episode.play_count;
+        let facts = [
+            episodes::date(episode, &calendar),
+            episodes::time(episode),
+            (plays > 0).then(|| format!("播放 {} 次", count(plays))),
+        ];
+        for fact in facts.into_iter().flatten() {
+            header = header.fact(fact);
+        }
+        if let Some(host) = episode.host.as_ref().filter(|host| !host.name.is_empty()) {
             let id: UserId = host.id;
             let picture = match artwork::cover(&host.avatar, id.0, px(20.), window, cx) {
                 CoverArt::Picture(picture) => Some(picture.into()),
@@ -480,6 +490,10 @@ impl EpisodePage {
                 .pb(px(14.))
                 .child(unpaid(episode, why, cx).line())
                 .into_any_element();
+        }
+        if episode.duration.is_zero() {
+            // It comes with the rest of what is known.
+            return div().into_any_element();
         }
         let services = services(cx);
         let is_current = is_playing(self.id, cx).is_some();
@@ -612,14 +626,14 @@ impl EpisodePage {
             let rows: Vec<_> = (from..count.min(from + NEAR))
                 .map(|row| {
                     let episode = &group.episodes[row];
-                    let mut words = format!(
-                        "{} · {}",
-                        calendar.on_day(episode.published_at),
-                        length(episode.duration)
-                    );
-                    if let Some(number) = episode.number {
-                        words = format!("第 {number} 期 · {words}");
-                    }
+                    let number = episode.number.map(|number| format!("第 {number} 期"));
+                    let words = [
+                        number,
+                        episodes::day(episode, &calendar),
+                        episodes::time(episode),
+                    ];
+                    let words: Vec<_> = words.into_iter().flatten().collect();
+                    let words = words.join(" · ");
                     let heard = services(cx).listened.read(cx).mark(episode.id, cx);
                     group
                         .bare_row(row, window, cx)
@@ -826,7 +840,7 @@ impl Page for EpisodePage {
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
         let episode = this.read(cx).episode()?.clone();
-        let cover = episodes::art(&episode.artwork, px(HEADLINE_COVER), window, cx);
+        let cover = episodes::art(episodes::picture(&episode), px(HEADLINE_COVER), window, cx);
         let can_play = episodes::blocked(&episode, cx).is_none();
         let page = this.clone();
         Some(Headline {
@@ -876,8 +890,8 @@ impl Render for EpisodePage {
         };
         let page = match (self.episode().cloned(), failed) {
             (Some(episode), _) => {
-                let tint = artwork::palette(&episode.artwork, episode.id.0, cx)
-                    .filter(|_| episode.artwork != lapis_model::Artwork::None)
+                let tint = artwork::palette(episodes::picture(&episode), episode.id.0, cx)
+                    .filter(|_| *episodes::picture(&episode) != lapis_model::Artwork::None)
                     .map(|palette| palette.vibrant);
                 let header = self.header(&episode, window, cx);
                 frame

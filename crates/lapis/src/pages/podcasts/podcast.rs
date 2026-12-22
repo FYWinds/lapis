@@ -590,17 +590,35 @@ impl PodcastPage {
                 let backend = services(cx).backend();
                 backend.find_episodes(id, asked.as_ref().into())
             });
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                let found =
-                    answer.map(|found| -> Vec<_> { found.into_iter().map(Arc::new).collect() });
-                if let Ok(found) = &found {
-                    let mut known = this.known.borrow_mut();
-                    for episode in found {
-                        known.insert(episode.id, episode.clone());
+            let mut answer = answer.await;
+            if let Ok(found) = &mut answer {
+                // What is found comes without its number.
+                let whole = this.update(cx, |this, cx| {
+                    let known = this.known.borrow();
+                    let bare = found.iter().filter(|it| it.number.is_none());
+                    let ids = bare.map(|it| it.id).filter(|id| !known.contains_key(id));
+                    let ids: Vec<_> = ids.collect();
+                    (!ids.is_empty()).then(|| services(cx).backend().episodes(ids))
+                });
+                if let Ok(Some(whole)) = whole
+                    && let Ok(whole) = whole.await
+                {
+                    for episode in whole {
+                        if let Some(bare) = found.iter_mut().find(|it| it.id == episode.id) {
+                            *bare = episode;
+                        }
                     }
                 }
+            }
+            let _ = this.update(cx, |this, cx| {
+                network::heard(&answer, cx);
+                let mut known = this.known.borrow_mut();
+                let mut keep = |episode: Episode| {
+                    let id = episode.id;
+                    known.entry(id).or_insert_with(|| Arc::new(episode)).clone()
+                };
+                let found = answer.map(|found| found.into_iter().map(&mut keep).collect());
+                drop(known);
                 if let Some(state) = &mut this.found {
                     state.episodes = Some(found);
                 }
@@ -721,7 +739,7 @@ impl PodcastPage {
         if let Some(at) = summary.updated_at.filter(|_| !is_empty) {
             header = header.fact(format!("{}更新", Calendar::now().on_day(at)));
         }
-        if let Some(host) = &podcast.host {
+        if let Some(host) = podcast.host.as_ref().filter(|host| !host.name.is_empty()) {
             let (id, picture) = (host.id, px(20.));
             let picture = match artwork::cover(&host.avatar, id.0, picture, window, cx) {
                 CoverArt::Picture(picture) => Some(picture.into()),
@@ -888,8 +906,8 @@ impl PodcastPage {
                 format!("第 {first}–{last} 期")
             };
             let mut item = MenuItem::new(label);
-            if let Some(episode) = page.episodes.get(from) {
-                let day = calendar.date(episode.published_at);
+            let begins = page.episodes.get(from);
+            if let Some(day) = begins.and_then(|episode| episodes::date(episode, &calendar)) {
                 item = item.hint(day[..day.len() - 3].to_owned());
             }
             let this = this.clone();
@@ -1077,9 +1095,9 @@ impl Kind for Episodes {
             return row;
         };
         let id = episode.id;
-        let day = self.calendar.date(episode.published_at);
+        let day = episodes::date(&episode, &self.calendar);
         let before = drawn.before(cx).and_then(|track| self.get(track));
-        let again = before.is_some_and(|it| self.calendar.date(it.published_at) == day);
+        let again = before.is_some_and(|it| episodes::date(&it, &self.calendar) == day);
         let new = self
             .is_new(&episode, cx)
             .then(|| Badge::new("新").tone(BadgeTone::Accent).small());
@@ -1097,7 +1115,7 @@ impl Kind for Episodes {
             .number(episode.number)
             .under(under)
             .heard(services(cx).listened.read(cx).mark(id, cx))
-            .published(day, again)
+            .published(day.unwrap_or_default(), again)
             .on_title(move |_, _, cx| episodes::open(&for_page, cx));
         if let Some(badge) = episodes::badge(&episode) {
             row = row.mark(badge, None::<SharedString>);
