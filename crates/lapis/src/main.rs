@@ -32,6 +32,7 @@ mod song_actions;
 mod song_list;
 mod songs;
 mod tag_picker;
+mod thumbs;
 mod top_bar;
 mod track_menu;
 mod words;

@@ -892,7 +892,7 @@ impl Podcasts for FakeBackend {
     }
 
     fn set_episode_liked(&self, _: EpisodeId, _: bool) -> Answer<()> {
-        nothing_yet()
+        self.change()
     }
 
     fn episodes(&self, ids: Vec<EpisodeId>) -> Answer<Vec<Episode>> {
