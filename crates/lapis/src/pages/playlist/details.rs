@@ -125,7 +125,7 @@ impl Details {
         let heading = div()
             .px(px(metrics::GUTTER))
             .mb(px(12.))
-            .text_size(px(17.))
+            .text_size(theme.text_section)
             .line_height(px(28.))
             .font_weight(FontWeight::SEMIBOLD)
             .child("出现最多的歌手");

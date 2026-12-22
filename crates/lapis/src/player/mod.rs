@@ -1,0 +1,921 @@
+//! The full page of what plays. It lies over the shell, grows out of the player
+//! bar or out of the panel beside the page, and goes back there.
+
+mod bake;
+mod geometry;
+mod grounds;
+mod stage;
+mod travel;
+
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, AnyView, App, AppContext as _, Context, Corners, Effect, Entity, Global,
+    IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, WindowControlArea, div,
+    point, prelude::*, px, with_effect,
+};
+use lapis_model::{Phase, PlayState};
+use lapis_store::settings::PageStyle;
+use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, motion};
+
+use self::{
+    geometry::{Geometry, Rect, STRIP},
+    grounds::{Drive, Grounds},
+    stage::{Plan, Stage},
+    travel::Travel,
+};
+use crate::{
+    artwork,
+    comments::{self, CommentsPane},
+    controls::Controls,
+    episode_view::{self, EpisodeView},
+    lyrics::{CurrentLyrics, FocusPoint, Island, LyricsView},
+    navigator,
+    now::{self, Now},
+    now_bar::NowBar,
+    playback::Playback,
+    queue_pane::QueuePane,
+    services::services,
+    side_panel::SidePanel,
+};
+
+const OPEN: Duration = Duration::from_millis(560);
+const SWITCH: Duration = Duration::from_millis(600);
+const SHEET: Duration = Duration::from_millis(500);
+/// The glass with the lyrics slides in and out for so long.
+const PANEL: Duration = Duration::from_millis(560);
+/// The page is opaque after this part of the way.
+const SHOWN: f32 = 0.2;
+/// How far its contents rise with it.
+const RISE: f32 = 56.;
+
+const STYLES: [PageStyle; 3] = [PageStyle::Split, PageStyle::Lyrics, PageStyle::Cover];
+
+/// Where the page comes from and goes back to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    Bar,
+    Panel,
+}
+
+/// What lies over the right side of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sheet {
+    Queue,
+    Comments,
+}
+
+/// From one style to another.
+#[derive(Clone, Copy)]
+struct Switch {
+    from: PageStyle,
+    way: Travel,
+    /// Where the current line was before.
+    eye: FocusPoint,
+}
+
+pub struct PlayerPage {
+    bar: Entity<NowBar>,
+    panel: Entity<SidePanel>,
+    playback: Entity<Playback>,
+    words: Entity<CurrentLyrics>,
+    from: From,
+    way: Travel,
+    /// Whether the shell knows that the cover is away.
+    flying: bool,
+    style: PageStyle,
+    switch: Option<Switch>,
+    /// Whether the glass with the lyrics is there.
+    glass: Travel,
+    sheet: Travel,
+    /// The one in the sheet, also while that is closing, and the one before.
+    in_sheet: Sheet,
+    left_sheet: Option<(Sheet, Instant)>,
+    grounds: Grounds,
+    stages: [Entity<Stage>; 3],
+    lyrics: Entity<LyricsView>,
+    island: Entity<Island>,
+    queue: Entity<QueuePane>,
+    /// In the place of the lyrics while an episode plays.
+    about: Entity<EpisodeView>,
+    /// From when they were first looked at.
+    comments: Option<Entity<CommentsPane>>,
+    /// The size of the window the lyrics were laid out in.
+    laid_out: Option<(Geometry, PageStyle)>,
+    /// How many pages the shell had turned when this one opened.
+    turns: usize,
+    _watching: [Subscription; 4],
+}
+
+struct Installed(WeakEntity<PlayerPage>);
+
+impl Global for Installed {}
+
+/// Opens the page, if something plays.
+pub fn open(from: From, cx: &mut App) {
+    with(cx, move |page, cx| page.open(from, cx));
+}
+
+/// Opens it or closes it, for the key that does both.
+pub fn toggle(cx: &mut App) {
+    with(cx, |page, cx| {
+        if page.is_open() {
+            page.close(cx);
+        } else {
+            page.open(From::Bar, cx);
+        }
+    });
+}
+
+/// Goes back to the shell, for what is to be seen there.
+pub fn leave(cx: &mut App) {
+    with(cx, |page, cx| {
+        if page.is_open() {
+            page.from = From::Bar;
+            page.close(cx);
+        }
+    });
+}
+
+fn with(cx: &mut App, change: impl FnOnce(&mut PlayerPage, &mut Context<PlayerPage>) + 'static) {
+    let Some(page) = cx.try_global::<Installed>().map(|it| it.0.clone()) else {
+        return;
+    };
+    // Called from what the page itself has on it as well.
+    cx.defer(move |cx| {
+        let _ = page.update(cx, change);
+    });
+}
+
+fn index(style: PageStyle) -> usize {
+    STYLES.iter().position(|it| *it == style).unwrap_or(0)
+}
+
+fn smooth(from: f32, to: f32, at: f32) -> f32 {
+    let part = ((at - from) / (to - from)).clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
+fn mix(from: f32, to: f32, part: f32) -> f32 {
+    from + (to - from) * part
+}
+
+impl PlayerPage {
+    pub fn new(
+        bar: Entity<NowBar>,
+        panel: Entity<SidePanel>,
+        controls: Entity<Controls>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let services = services(cx);
+        let (playback, words, settings) = (
+            services.playback.clone(),
+            services.lyrics.clone(),
+            services.settings.clone(),
+        );
+        let style = settings.read(cx).now_playing.style;
+        let size = window.viewport_size();
+        let geometry = Geometry::new(size.width.as_f32(), size.height.as_f32());
+        let grounds = Grounds::new(geometry, cx);
+        let plan = Plan {
+            geometry,
+            lack: None,
+            open: 1.,
+            sheet: None,
+            is_away: false,
+        };
+        let this = cx.weak_entity();
+        let stages = STYLES.map(|style| {
+            let (this, controls) = (this.clone(), controls.clone());
+            let bakery = grounds.bakery.clone();
+            cx.new(|cx| Stage::new(style, this, controls, bakery, plan, cx))
+        });
+        let close = this.clone();
+        cx.set_global(Installed(this));
+        let mut watching = vec![
+            cx.observe(&playback, |this, playback, cx| {
+                if playback.read(cx).track().is_none() && this.is_open() {
+                    this.close(cx);
+                }
+            }),
+            cx.observe(&words, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |this, settings, cx| {
+                let style = settings.read(cx).now_playing.style;
+                this.set_style(style, cx);
+            }),
+        ];
+        if let Some(navigator) = navigator::installed(cx) {
+            watching.push(cx.observe(&navigator, |this, navigator, cx| {
+                let turns = navigator.read(cx).turns();
+                if std::mem::replace(&mut this.turns, turns) != turns && this.is_open() {
+                    // Somebody wants to see something else.
+                    this.from = From::Bar;
+                    this.close(cx);
+                }
+            }));
+        }
+        Self {
+            lyrics: cx.new(|cx| LyricsView::new(geometry.lyrics(style).metrics, cx)),
+            island: cx.new(|cx| Island::new(false, cx)),
+            queue: cx.new(|cx| {
+                QueuePane::new(cx).closed_by(move |_, cx| {
+                    let _ = close.update(cx, Self::close_sheet);
+                })
+            }),
+            bar,
+            panel,
+            playback,
+            words,
+            from: From::Bar,
+            way: Travel::at(0., OPEN),
+            flying: false,
+            style,
+            switch: None,
+            glass: Travel::at(1., PANEL),
+            sheet: Travel::at(0., SHEET),
+            in_sheet: Sheet::Queue,
+            left_sheet: None,
+            grounds,
+            stages,
+            about: cx.new(|cx| {
+                let metrics = geometry.lyrics(style).metrics;
+                EpisodeView::new(episode_view::Surface::Full, metrics, cx)
+            }),
+            comments: None,
+            laid_out: None,
+            turns: navigator::installed(cx).map_or(0, |it| it.read(cx).turns()),
+            _watching: watching
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("the page is made after the navigator")),
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.way.target() == 1.
+    }
+
+    /// Whether the shell is on screen, and how far it has gone back.
+    pub fn uncovered(&self) -> Option<f32> {
+        let done = self.way.value();
+        (done < 1.).then_some(done)
+    }
+
+    pub fn open(&mut self, from: From, cx: &mut Context<Self>) {
+        if self.is_open() || self.playback.read(cx).track().is_none() {
+            return;
+        }
+        if !self.way.is_moving() {
+            self.from = from;
+            self.laid_out = None;
+        }
+        self.way.go(1.);
+        self.turns = navigator::installed(cx).map_or(0, |it| it.read(cx).turns());
+        self.set_flying(true, cx);
+        cx.notify();
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.way.go(0.);
+        self.finish_switch(cx);
+        self.set_flying(true, cx);
+        cx.notify();
+    }
+
+    /// One step back: what lies over the page, then the page. Says whether
+    /// there was one.
+    pub fn step_back(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        if self.sheet.target() == 1. {
+            self.close_sheet(cx);
+        } else {
+            self.close(cx);
+        }
+        true
+    }
+
+    fn close_sheet(&mut self, cx: &mut Context<Self>) {
+        self.sheet.go(0.);
+        cx.notify();
+    }
+
+    pub fn toggle_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
+        let is_open = self.sheet.target() == 1.;
+        if is_open && self.in_sheet == sheet {
+            self.sheet.go(0.);
+        } else {
+            if self.in_sheet != sheet {
+                self.left_sheet = is_open.then_some((self.in_sheet, Instant::now()));
+                self.in_sheet = sheet;
+            }
+            self.sheet.go(1.);
+        }
+        cx.notify();
+    }
+
+    /// The covers of the shell are not drawn while one of them is on its way.
+    fn set_flying(&mut self, flying: bool, cx: &mut Context<Self>) {
+        self.flying = flying;
+        let from = flying.then_some(self.from);
+        self.bar
+            .update(cx, |bar, cx| bar.set_away(from == Some(From::Bar), cx));
+        self.panel.update(cx, |panel, cx| {
+            panel.set_away(from == Some(From::Panel), cx);
+            panel.set_verses_seen(1.);
+        });
+    }
+
+    fn set_style(&mut self, style: PageStyle, cx: &mut Context<Self>) {
+        if self.style == style {
+            return;
+        }
+        cx.notify();
+        if self.way.value() == 0. {
+            self.style = style;
+            self.laid_out = None;
+            return;
+        }
+        let eye = self.lyrics.read(cx).focus_point();
+        if let Some(switch) = &mut self.switch
+            && switch.from == style
+        {
+            // Back again from wherever it is.
+            let before = std::mem::replace(&mut self.style, style);
+            let done = switch.way.value();
+            let mut way = Travel::at(1. - done, SWITCH);
+            way.go(1.);
+            *switch = Switch {
+                from: before,
+                way,
+                eye,
+            };
+        } else {
+            let mut way = Travel::at(0., SWITCH);
+            way.go(1.);
+            self.switch = Some(Switch {
+                from: self.style,
+                way,
+                eye,
+            });
+            self.style = style;
+        }
+        self.laid_out = None;
+    }
+
+    fn finish_switch(&mut self, cx: &mut Context<Self>) {
+        if self.switch.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Where the cover is in a style.
+    fn cover_place(&self, style: PageStyle, geometry: &Geometry, bare: bool, cx: &App) -> Rect {
+        let sounds = self.playback.read(cx).snapshot().state == PlayState::Playing;
+        let scale = if sounds { 1. } else { 0.9 };
+        match style {
+            PageStyle::Split if bare => geometry.split.alone.cover.scaled(scale),
+            PageStyle::Split => geometry.split.beside.cover.scaled(scale),
+            PageStyle::Lyrics if bare => geometry.hero().scaled(scale),
+            PageStyle::Lyrics => geometry.verses.small_cover.scaled(scale),
+            PageStyle::Cover => self.grounds.picture.read(cx).place(),
+        }
+    }
+
+    fn radius(&self, style: PageStyle, bare: bool, cx: &App) -> f32 {
+        let theme = cx.theme();
+        match style {
+            PageStyle::Lyrics if !bare => theme.radius_md.as_f32(),
+            PageStyle::Cover => 0.,
+            _ => theme.radius_lg.as_f32(),
+        }
+    }
+
+    /// The cover on its way.
+    fn flyer(
+        &self,
+        at: Rect,
+        radius: f32,
+        full: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let now = Now::get(cx)?;
+        // The one in the size it is going to have, or a small one until that
+        // is there, or where that is nearer.
+        let large = artwork::cover(&now.artwork, now.seed, px(full.round()), window, cx);
+        let is_small = at.width < 90. || matches!(large, CoverArt::Loading);
+        let art = if is_small {
+            artwork::cover(&now.artwork, now.seed, px(48.), window, cx)
+        } else {
+            large
+        };
+        let bounds = at.bounds();
+        Some(
+            div()
+                .absolute()
+                .left(bounds.left())
+                .top(bounds.top())
+                .size(bounds.size.width)
+                .rounded(px(radius))
+                .shadow(cx.theme().shadow_cover())
+                .child(Cover::new(art, bounds.size.width).radius(px(radius)))
+                .into_any_element(),
+        )
+    }
+
+    fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let collapse = BarButton::new("collapse", IconName::ChevronDown)
+            .size(px(36.))
+            .icon_size(px(20.))
+            .color(theme.text)
+            .tooltip("收起")
+            .act({
+                let this = cx.weak_entity();
+                move |_, cx| {
+                    let _ = this.update(cx, Self::close);
+                    None
+                }
+            });
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h(px(STRIP))
+            .max_w(gpui::relative(0.6))
+            .pl(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .font(theme.font())
+            .text_size(theme.text_small)
+            .text_color(theme.ink(0.5))
+            // What can be pressed is not part of what moves the window.
+            .child(div().occlude().child(collapse))
+            .children(now::source_line("page-source", theme.ink(0.72), cx))
+    }
+
+    /// The queue or the comments, over the right side of the page.
+    fn sheet(
+        &mut self,
+        geometry: &Geometry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let done = self.sheet.value();
+        if done <= 0. {
+            return None;
+        }
+        let at = geometry.sheet(self.style);
+        if self.in_sheet == Sheet::Comments {
+            let pane = match &self.comments {
+                Some(pane) => pane.clone(),
+                None => {
+                    // What was begun to be written in the panel goes on here.
+                    let comments = (self.panel).update(cx, |panel, cx| panel.comments(window, cx));
+                    let this = cx.weak_entity();
+                    let pane = cx.new(|cx| {
+                        CommentsPane::new(comments, comments::Surface::Sheet, cx).on_close(
+                            move |_, cx| {
+                                let _ = this.update(cx, Self::close_sheet);
+                            },
+                        )
+                    });
+                    self.comments.insert(pane).clone()
+                }
+            };
+            pane.update(cx, |pane, _| pane.set_width(px(at.width)));
+        }
+        let comments = self.comments.clone();
+        let away = (1. - done) * (at.width + 32.);
+        let theme = cx.theme();
+        let pane = |sheet: Sheet, opacity: f32, left: f32| {
+            let content: AnyElement = match sheet {
+                Sheet::Queue => self.queue.clone().into_any_element(),
+                Sheet::Comments => div()
+                    .size_full()
+                    .children(comments.clone())
+                    .into_any_element(),
+            };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(left))
+                .w_full()
+                .opacity(opacity)
+                .child(content)
+        };
+        let turn = self.left_sheet.map(|(sheet, since)| {
+            let part = since.elapsed().as_secs_f32() / motion::paced(SHEET / 2).as_secs_f32();
+            (sheet, part.min(1.))
+        });
+        let (old, new) = match turn {
+            Some((before, part)) if part < 1. => (
+                Some(pane(before, 1. - part, 16. * part)),
+                pane(self.in_sheet, part, 16. * (1. - part)),
+            ),
+            _ => (None, pane(self.in_sheet, 1., 0.)),
+        };
+        let glass = lapis_ui::Glass::large(theme.radius_lg)
+            .backing(0.35)
+            .shaded(0.2);
+        let bounds = at.bounds();
+        Some(
+            div()
+                .id("page-sheet")
+                .absolute()
+                .left(bounds.left() + px(away))
+                .top(bounds.top())
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .occlude()
+                .opacity((done * 1.6).min(1.))
+                .font(theme.font())
+                .text_size(theme.text_body)
+                .text_color(theme.text)
+                .child(glass.pane(cx))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .overflow_hidden()
+                        .rounded(theme.radius_lg)
+                        .children(old)
+                        .child(new),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Something in the page, which keeps its picture while the page rests.
+fn part(view: AnyView, rests: bool) -> AnyElement {
+    if rests {
+        view.cached(StyleRefinement::default().size_full())
+            .into_any_element()
+    } else {
+        view.into_any_element()
+    }
+}
+
+/// What is clipped to a place in the window while it grows to all of it.
+fn window_on(
+    content: AnyElement,
+    at: Rect,
+    radius: f32,
+    opacity: f32,
+    whole: (f32, f32),
+) -> AnyElement {
+    let bounds = at.bounds();
+    let content = div()
+        .absolute()
+        .left(-bounds.left())
+        .top(-bounds.top())
+        .w(px(whole.0))
+        .h(px(whole.1))
+        .child(content);
+    let clipped = div()
+        .absolute()
+        .left(bounds.left())
+        .top(bounds.top())
+        .w(bounds.size.width)
+        .h(bounds.size.height)
+        .overflow_hidden()
+        .child(content);
+    let effect = Effect::new()
+        .clip(Corners::all(px(radius)))
+        .opacity(opacity);
+    with_effect(clipped, effect).into_any_element()
+}
+
+impl Render for PlayerPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let done = self.way.value();
+        let is_travelling = self.way.is_moving();
+        if self.flying && !is_travelling {
+            self.flying = false;
+            // Whoever is told while a frame is drawn is not drawn again.
+            let this = cx.entity();
+            window.defer(cx, move |_, cx| {
+                this.update(cx, |this, cx| {
+                    if !this.way.is_moving() {
+                        this.set_flying(false, cx);
+                    }
+                });
+            });
+        }
+        if done <= 0. && !is_travelling {
+            self.sheet = Travel::at(0., SHEET);
+            return div();
+        }
+        self.grounds
+            .bakery
+            .update(cx, |bakery, cx| bakery.follow(cx));
+
+        let size = window.viewport_size();
+        let whole = (size.width.as_f32(), size.height.as_f32());
+        let geometry = Geometry::new(whole.0, whole.1);
+        let style = self.style;
+        let lack = self.words.read(cx).lack();
+        let bare = lack.is_some();
+        let has_glass = f32::from(!bare);
+        if self.laid_out.is_none() {
+            self.glass = Travel::at(has_glass, PANEL);
+        }
+        self.glass.go(has_glass);
+        let open = self.glass.value();
+
+        // Everything about the way from one style to another, and about the way
+        // from the shell.
+        let switch = self.switch;
+        if switch
+            .as_ref()
+            .is_some_and(|switch| !switch.way.is_moving())
+        {
+            self.switch = None;
+        }
+        let switched = switch.as_ref().map_or(1., |switch| switch.way.value());
+        let switch = switch.filter(|_| switched < 1.);
+        let is_moving = is_travelling
+            || switch.is_some()
+            || self.glass.is_moving()
+            || self.sheet.is_moving()
+            || self
+                .left_sheet
+                .is_some_and(|(_, since)| since.elapsed() < motion::paced(SHEET / 2));
+        if is_moving {
+            window.request_animation_frame();
+        }
+
+        let rise = match self.from {
+            From::Bar => RISE * (1. - done),
+            From::Panel => 0.,
+        };
+        let stand = geometry.lyrics(style);
+        let slid = if style == PageStyle::Cover {
+            (1. - open) * (stand.area.width + geometry.picture.edge + 36.)
+        } else {
+            0.
+        };
+        let area = Rect {
+            x: stand.area.x + slid,
+            y: stand.area.y + rise,
+            ..stand.area
+        };
+        if self.laid_out != Some((geometry, style)) {
+            self.lyrics.update(cx, |lyrics, cx| {
+                lyrics.set_metrics(stand.metrics);
+                lyrics.prepare(area.bounds(), window, cx);
+            });
+            (self.about).update(cx, |about, cx| about.set_metrics(stand.metrics, cx));
+            self.laid_out = Some((geometry, style));
+        }
+
+        // The cover on its way: from the shell, or from the style before.
+        let to = self.cover_place(style, &geometry, bare, cx);
+        let radius = self.radius(style, bare, cx);
+        let mut drive = None;
+        let mut flyer = None;
+        let mut is_away = false;
+        let mut before_away = false;
+        if is_travelling || done < 1. {
+            let (from, from_radius) = match self.from {
+                From::Bar => (self.bar.read(cx).cover_place(), 12.),
+                From::Panel => (self.panel.read(cx).cover_place(), 8.),
+            };
+            let at = Rect::of(from).toward(to, done);
+            is_away = true;
+            if style == PageStyle::Cover {
+                drive = Some(Drive {
+                    place: at,
+                    picture: 1.,
+                    over: 1.,
+                    feather: 0.24 * (1. - done),
+                });
+            } else {
+                let radius = mix(from_radius, radius, done);
+                flyer = self.flyer(at, radius, to.width, window, cx);
+            }
+        } else if let Some(switch) = &switch {
+            let from = self.cover_place(switch.from, &geometry, bare, cx);
+            let at = from.toward(to, switched);
+            if style == PageStyle::Cover {
+                let seen = (switched / 0.2).min(1.);
+                before_away = seen >= 1.;
+                drive = Some(Drive {
+                    place: at,
+                    picture: seen,
+                    over: switched,
+                    feather: 0.24 * (1. - switched),
+                });
+            } else if switch.from == PageStyle::Cover {
+                is_away = switched < 0.75;
+                drive = Some(Drive {
+                    place: at,
+                    picture: 1.,
+                    over: 1. - switched,
+                    feather: 0.24 * switched,
+                });
+            } else {
+                (is_away, before_away) = (true, true);
+                let radius = mix(self.radius(switch.from, bare, cx), radius, switched);
+                flyer = self.flyer(at, radius, to.width.max(from.width), window, cx);
+            }
+        }
+
+        // What the parts are told.
+        let comments = self.panel.read(cx).comment_count(cx);
+        let sheet = (self.sheet.target() == 1.).then_some(self.in_sheet);
+        let mut changed = [false; 3];
+        for (at, stage) in self.stages.iter().enumerate() {
+            let plan = Plan {
+                geometry,
+                lack,
+                open,
+                sheet,
+                is_away: if STYLES[at] == style {
+                    is_away
+                } else {
+                    before_away
+                },
+            };
+            changed[at] = stage.update(cx, |stage, _| stage.follow(plan, comments, done >= 1.));
+        }
+        let title = Now::get(cx).map_or(Rect::default(), |now| {
+            let stage = self.stages[index(PageStyle::Cover)].read(cx);
+            let (mut title, _) = stage.picture_words(&now, window, cx);
+            if bare {
+                title.y -= 46.;
+                title.height += 46.;
+            }
+            title
+        });
+        (self.grounds.split).update(cx, |ground, _| ground.set_size(whole.0, whole.1));
+        (self.grounds.verses).update(cx, |ground, _| ground.set_bar(geometry.verses.bar));
+        let picture_changed =
+            (self.grounds.picture).update(cx, |ground, _| ground.set(geometry, open, title, drive));
+
+        let rests = |style: PageStyle| {
+            !is_moving && !changed[index(style)] && !(style == PageStyle::Cover && picture_changed)
+        };
+        let ground = |style: PageStyle, opacity: f32| {
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(opacity)
+                .child(part(self.grounds.view(style), rests(style)))
+        };
+        let stage = |style: PageStyle, opacity: f32| {
+            div()
+                .absolute()
+                .left_0()
+                .top(px(rise))
+                .size_full()
+                .opacity(opacity)
+                .child(part(self.stages[index(style)].clone().into(), rests(style)))
+        };
+        let (old_ground, new_ground, old_stage, new_stage) = match &switch {
+            None => (None, ground(style, 1.), None, stage(style, 1.)),
+            Some(switch) => {
+                let before = switch.from;
+                // The picture stays above the other one while it travels.
+                let (under, over) = if before == PageStyle::Cover {
+                    let seen = 1. - smooth(0.75, 1., switched);
+                    (ground(style, 1.), ground(before, seen))
+                } else if style == PageStyle::Cover {
+                    (ground(before, 1.), ground(style, 1.))
+                } else {
+                    (ground(before, 1.), ground(style, switched))
+                };
+                (
+                    Some(under),
+                    over,
+                    Some(stage(before, 1. - smooth(0., 0.55, switched))),
+                    stage(style, smooth(0.35, 1., switched)),
+                )
+            }
+        };
+
+        // The lyrics keep the current line under the eye.
+        let is_pending = matches!(self.words.read(cx).load().phase(), Phase::Failed(_));
+        let has_words = !bare || is_pending;
+        let words_seen = gpui_base::transition(
+            "page-lyrics",
+            f32::from(has_words),
+            motion::enter(),
+            window,
+            cx,
+        );
+        let words_seen = if style == PageStyle::Cover {
+            (open * 1.5 - 0.3).clamp(0., 1.)
+        } else {
+            words_seen
+        };
+        let lyrics = (words_seen > 0.).then(|| {
+            let bounds = area.bounds();
+            let is_episode = Now::get(cx).is_some_and(|now| now.is_episode());
+            let view = div().size_full().child(if is_episode {
+                AnyView::from(self.about.clone())
+            } else {
+                self.lyrics.clone().into()
+            });
+            let to = self.lyrics.read(cx).focus_point();
+            let eye = to.at - bounds.origin;
+            let effect = Effect::new().origin(eye.x, eye.y);
+            let effect = if let Some(switch) = &switch {
+                let from = switch.eye;
+                let back = 1. - switched;
+                Some(
+                    effect
+                        .scale(mix(from.size / to.size, 1., switched))
+                        .translate((from.at - to.at) * back),
+                )
+            } else if done < 1. {
+                let back = 1. - done;
+                let from = match self.from {
+                    From::Panel => self.panel.read(cx).focus_point(cx),
+                    From::Bar => None,
+                };
+                Some(match from {
+                    Some(from) => effect
+                        .scale(mix(from.size / to.size, 1., done))
+                        .translate((from.at - to.at) * back),
+                    None => effect
+                        .scale(mix(0.9, 1., done))
+                        .translate(point(px(0.), px(28. * back)))
+                        .opacity(((done - 0.25) / 0.6).clamp(0., 1.)),
+                })
+            } else {
+                None
+            };
+            div()
+                .absolute()
+                .left(bounds.left())
+                .top(bounds.top())
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .opacity(words_seen)
+                .child(match effect {
+                    Some(effect) => with_effect(view, effect).into_any_element(),
+                    None => view.into_any_element(),
+                })
+        });
+        let (right, bottom) = geometry.island(style, bare);
+        let island = div()
+            .absolute()
+            .right(px(right))
+            .bottom(px(bottom - rise))
+            .child(self.island.clone());
+        let strip = div()
+            .absolute()
+            .left_0()
+            .top(px(rise * 0.5))
+            .w_full()
+            .h(px(STRIP))
+            .child(
+                div()
+                    .id("page-drag")
+                    .size_full()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(self.strip(cx));
+        let sheet = self.sheet(&geometry, window, cx);
+
+        let content = div()
+            .size_full()
+            .relative()
+            .bg(cx.theme().window)
+            .text_color(cx.theme().text)
+            .children(old_ground)
+            .child(new_ground)
+            .children(old_stage)
+            .child(new_stage)
+            .children(lyrics)
+            .child(island)
+            .child(strip)
+            .children(sheet)
+            .into_any_element();
+        let page = div().absolute().inset_0().occlude();
+        if done >= 1. {
+            return page.child(content).children(flyer);
+        }
+        let (shape, corner) = match self.from {
+            From::Bar => (self.bar.read(cx).place(), 20.),
+            From::Panel => (self.panel.read(cx).place(), 18.),
+        };
+        let shape = Rect::of(shape).toward(Rect::new(0., 0., whole.0, whole.1), done);
+        let seen = (done / SHOWN).min(1.);
+        if self.from == From::Panel {
+            self.panel
+                .update(cx, |panel, _| panel.set_verses_seen(1. - seen));
+        }
+        page.child(window_on(content, shape, corner * (1. - done), seen, whole))
+            .children(flyer)
+    }
+}

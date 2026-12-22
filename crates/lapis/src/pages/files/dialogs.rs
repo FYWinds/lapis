@@ -15,8 +15,8 @@ use lapis_ui::format::size;
 use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Dialog};
 
 use super::matching::Matching;
-use super::reveal;
 use crate::navigator;
+use crate::outside::reveal;
 
 type Then<T> = Rc<dyn Fn(T, &mut App)>;
 

@@ -544,7 +544,7 @@ impl RenderOnce for PageHeader {
         let title = if is_long {
             title.child(
                 div()
-                    .text_size(px(21.))
+                    .text_size(theme.text_of(21.))
                     .line_clamp(2)
                     .text_ellipsis()
                     .child(self.title.clone()),

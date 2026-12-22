@@ -1,5 +1,6 @@
 //! What was downloaded, and what is on its way.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -22,11 +23,13 @@ use super::local::{Half, file_columns, found_elsewhere, pending};
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
-use super::{Meter, PlaceButton, coming, disk_of, name_of, open_folder, shown};
+use super::{Meter, PlaceButton, coming, disk_of, name_of, shown};
 use crate::navigator;
+use crate::outside::open_folder;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
+use crate::settings::{self, Section};
 use crate::song_actions::Pick;
 use crate::song_list::{
     BatchAct, ListSpec, SongList, Sorting, TakingOut, TakingOutRun, count_found,
@@ -54,7 +57,10 @@ pub struct Downloads {
     elsewhere: usize,
     counting: Task<()>,
     /// `Err`: the disk is not there.
-    space: Option<Result<Space, ()>>,
+    /// Of a folder, which may not be the one it is by now.
+    space: Option<(PathBuf, Result<Space, ()>)>,
+    /// The folder that was asked about last.
+    measured: PathBuf,
     measuring: Task<()>,
     /// Asks how far the files are that are taken along.
     moving: Option<Task<()>>,
@@ -155,6 +161,7 @@ impl Downloads {
             elsewhere: 0,
             counting: Task::ready(()),
             space: None,
+            measured: PathBuf::new(),
             measuring: Task::ready(()),
             moving: None,
             is_shown: false,
@@ -167,6 +174,9 @@ impl Downloads {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.transfers.update(cx, |it, cx| it.renew(cx));
         let state = self.shelf.read(cx).downloads().clone();
+        if state.folder != self.measured {
+            self.measure(cx);
+        }
         let is_moving = (state.moving.as_ref()).is_some_and(|it| it.state == MoveState::Running);
         if !is_moving {
             if self.moving.take().is_some() {
@@ -202,11 +212,13 @@ impl Downloads {
 
     /// Asks how much room there is.
     fn measure(&mut self, cx: &mut Context<Self>) {
+        let folder = self.shelf.read(cx).downloads().folder.clone();
+        self.measured = folder.clone();
         let answer = services(cx).engine.downloads().space();
         self.measuring = cx.spawn(async move |this, cx| {
             let space = answer.await;
             let _ = this.update(cx, |this, cx| {
-                this.space = Some(space.map_err(|_| ()));
+                this.space = Some((folder, space.map_err(|_| ())));
                 cx.notify();
             });
         });
@@ -297,7 +309,7 @@ impl Downloads {
             .item(
                 MenuItem::new("在资源管理器里打开")
                     .icon(IconName::FolderOpen)
-                    .on_select(move |_, cx| open_folder(&folder, cx)),
+                    .on_select(move |_, cx| open_folder(folder.clone(), cx)),
             )
             .item(
                 MenuItem::new("换个下载文件夹…")
@@ -313,14 +325,15 @@ impl Downloads {
             .item(
                 MenuItem::new("下载设置")
                     .icon(IconName::Settings)
-                    .on_select(|_, cx| navigator::go(Route::Settings, cx)),
+                    .on_select(|_, cx| settings::open_at(Section::Storage, "", cx)),
             )
     }
 
     // Drawing.
 
     fn meter(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let space = self.space?.ok()?;
+        let (disk, space) = self.space.as_ref()?;
+        let space = space.ok()?;
         let state = self.shelf.read(cx).downloads().clone();
         let is_full = (state.stopped.as_ref()).is_some_and(|it| it.kind == FailureKind::DiskFull);
         let is_low = is_full || space.free < LOW;
@@ -336,7 +349,7 @@ impl Downloads {
         );
         let meter = Meter {
             big: size(space.used).into(),
-            small: format!("{}{left} {}", disk_of(&folder), size(space.free)).into(),
+            small: format!("{}{left} {}", disk_of(disk), size(space.free)).into(),
             used: (space.used as f64 / total) as f32,
             other: (taken.saturating_sub(space.used) as f64 / total) as f32,
             low: is_low.then_some(false),
@@ -617,7 +630,7 @@ impl Downloads {
     ) -> Half {
         let state = self.shelf.read(cx).downloads().clone();
         let has_files = !state.files().is_empty();
-        let is_gone = self.space == Some(Err(()))
+        let is_gone = (self.space.as_ref()).is_some_and(|(_, space)| space.is_err())
             || (state.stopped.as_ref()).is_some_and(|it| it.kind == FailureKind::NoFolder);
         let still_plays = state.files().iter().any(|file| !file.missing);
         let whole = if state.loaded && is_gone && !still_plays {

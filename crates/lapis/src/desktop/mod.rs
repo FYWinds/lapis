@@ -1,9 +1,14 @@
 //! What there is of lapis outside of its window: the icon in the notification
 //! area and its menu, the buttons and the progress on the taskbar, the media
-//! controls of the system, and its notifications.
+//! controls of the system, and its notifications. And what the system does for
+//! lapis: starting it, and passing on keys that are pressed elsewhere.
 
+pub mod autostart;
+pub mod hotkeys;
 mod icon;
+pub mod lyrics;
 mod media;
+pub mod mini;
 mod notices;
 mod system;
 mod taskbar;
@@ -16,18 +21,19 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use gpui::{AnyWindowHandle, App, Global, SharedString, SvgSize, Task, Window, px, size};
 use lapis_model::{Artwork, PlayState, SongId};
-use lapis_store::{CacheKey, settings::CloseButton};
+use lapis_store::{CacheKey, Settings, settings::CloseButton};
 use lapis_ui::IconName;
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 
 use self::{
+    hotkeys::Hotkeys,
     icon::Icon,
     media::{MediaControls, MediaEvent, Playing},
     notices::Notices,
     system::{SystemEvent, SystemWindow},
     taskbar::{Button, Taskbar},
     toast::Press,
-    window::{Handle, later},
+    window::Handle,
 };
 use crate::{
     artwork,
@@ -60,6 +66,7 @@ struct Desktop {
 impl Global for Desktop {}
 
 struct Running {
+    hotkeys: Hotkeys,
     system: SystemWindow,
     media: Option<MediaControls>,
     shown: Shown,
@@ -158,6 +165,11 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Whether the window waits behind the icon until the user wants it.
+pub fn starts_hidden(settings: &Settings) -> bool {
+    settings.system.start_hidden && autostart::is_by_system()
+}
+
 fn unavailable(what: &'static str) -> impl FnOnce(windows::core::Error) {
     move |error| log::warn!("there is no way to {what}: {error}")
 }
@@ -170,6 +182,7 @@ fn hides_on_close(cx: &App) -> bool {
 
 /// Call once, when there are services.
 pub fn start(cx: &mut App) {
+    lyrics::start(cx);
     let Some(desktop) = cx.try_global::<Desktop>() else {
         return;
     };
@@ -181,7 +194,11 @@ pub fn start(cx: &mut App) {
     let system = match system {
         Ok(system) => system,
         // Without the icon the window closes for good.
-        Err(error) => return unavailable("the notification area")(error),
+        Err(error) => {
+            // It may have waited behind the icon.
+            show_main(cx);
+            return unavailable("the notification area")(error);
+        }
     };
     let media = MediaControls::new(system.hwnd(), sender);
     let ticking = cx.spawn(async move |cx| {
@@ -197,6 +214,7 @@ pub fn start(cx: &mut App) {
         }
     });
     cx.global_mut::<Desktop>().running = Some(Running {
+        hotkeys: Hotkeys::new(system.hwnd()),
         system,
         media: media.map_err(unavailable("the media controls")).ok(),
         shown: Shown {
@@ -221,7 +239,12 @@ pub fn start(cx: &mut App) {
     cx.observe(&playback, |_, cx| refresh(cx)).detach();
     cx.observe(&library, |_, cx| refresh(cx)).detach();
     cx.observe(&thumbs, |_, cx| refresh(cx)).detach();
-    cx.observe(&settings, |_, cx| refresh(cx)).detach();
+    cx.observe(&settings, |_, cx| {
+        refresh(cx);
+        hotkeys::follow(cx);
+    })
+    .detach();
+    hotkeys::follow(cx);
     cx.spawn(async move |cx| {
         while let Ok(event) = receiver.recv().await {
             cx.update(|cx| handle(event, cx));
@@ -234,26 +257,40 @@ pub fn start(cx: &mut App) {
 
 fn hide(cx: &mut App) {
     let handle = cx.global::<Desktop>().handle;
-    later(cx, move || handle.hide());
-    // Once is enough: whoever knows it does not want to read it every time.
-    let profile = services(cx).engine.profile();
-    let told = profile.cached(CacheKey::<bool>::other("told-of-tray"));
     cx.spawn(async move |cx| {
-        if !matches!(told.await, Ok(None)) {
-            return;
-        }
-        drop(profile.cache(CacheKey::other("told-of-tray"), true));
-        cx.update(|cx| {
-            let said = (cx.global::<Desktop>().running.as_ref()).map(|running| {
-                let text = "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。";
-                running.system.say("lapis 还在这里", text)
-            });
-            if let Some(Err(error)) = said {
-                log::warn!("the system does not say that lapis goes on: {error}");
-            }
-        });
+        handle.hide();
+        cx.update(tell_player);
     })
     .detach();
+    once("told-of-tray", cx, |cx| {
+        say(
+            "lapis 还在这里",
+            "点托盘里的图标打开，右键可以退出。在设置里能改成直接退出。",
+            cx,
+        );
+    });
+}
+
+/// Does something the first time only: whoever has read it does not want to
+/// read it every time.
+fn once(what: &'static str, cx: &App, then: impl FnOnce(&mut App) + 'static) {
+    let profile = services(cx).engine.profile();
+    let told = profile.cached(CacheKey::<bool>::other(what));
+    cx.spawn(async move |cx| {
+        if matches!(told.await, Ok(None)) {
+            drop(profile.cache(CacheKey::other(what), true));
+            cx.update(then);
+        }
+    })
+    .detach();
+}
+
+/// Has the system say something, for when there is no window to do it.
+fn say(title: &str, text: &str, cx: &App) {
+    let running = cx.global::<Desktop>().running.as_ref();
+    if let Some(Err(error)) = running.map(|running| running.system.say(title, text)) {
+        log::warn!("the system does not say {title}: {error}");
+    }
 }
 
 /// Brings the main window up, wherever it is.
@@ -264,8 +301,33 @@ pub fn show_main(cx: &App) {
     let to_front = true;
     if let Some(desktop) = cx.try_global::<Desktop>() {
         let handle = desktop.handle;
-        later(cx, move || handle.show(to_front));
+        cx.spawn(async move |cx| {
+            handle.show(to_front);
+            cx.update(tell_player);
+        })
+        .detach();
     }
+}
+
+/// Tells the player which windows there are, which goes into its reports. Call
+/// when one of them comes, goes, or gets the focus.
+pub fn tell_player(cx: &mut App) {
+    // Not while one of them may be in the middle of something.
+    cx.defer(|cx| {
+        let Some(desktop) = cx.try_global::<Desktop>() else {
+            return;
+        };
+        let (main, handle) = (desktop.main, desktop.handle);
+        let mini = mini::window(cx);
+        let mut is_active = |window: AnyWindowHandle| {
+            let active = window.update(cx, |_, window, _| window.is_window_active());
+            active.unwrap_or(false)
+        };
+        let is_focused = is_active(main) || mini.is_some_and(&mut is_active);
+        let is_alone = mini.is_some() && !handle.is_shown();
+        let player = services(cx).engine.player();
+        player.set_window(is_focused, is_alone);
+    });
 }
 
 fn handle(event: Event, cx: &mut App) {
@@ -275,6 +337,8 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::TrayPressed) => show_main(cx),
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),
         Event::System(SystemEvent::Look) => refresh(cx),
+        Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
+        Event::System(SystemEvent::Screens) => lyrics::screens_changed(cx),
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),

@@ -10,15 +10,15 @@ use gpui::{
     Window, canvas, div, prelude::*, px,
 };
 use lapis_model::{
-    Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, ErrorKind, Load, Page as Piece, Phase,
-    Podcast, PodcastId, Result, Thread, UserId,
+    Episode, EpisodeId, EpisodeMark, EpisodeOrder, Error, Load, Page as Piece, Phase, Podcast,
+    PodcastId, Result, Thread, UserId,
 };
 use lapis_store::{CacheKey, Cached};
 use lapis_ui::format::{Calendar, count, length};
 use lapis_ui::{
-    ActiveTheme, BarButton, Button, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt,
-    DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message, PageFrame,
-    PageHeader, PageScroll, Part, Popover, SeekLine, Skeleton, Tabs, component_meta, metrics,
+    ActiveTheme, BarButton, Button, ButtonVariant, ChapterLine, ComponentMeta, ComponentUse, Cover,
+    CoverArt, DropdownMenu, FadingEnd, IconButton, IconName, LinkText, Menu, MenuItem, Message,
+    PageFrame, PageHeader, PageScroll, Part, Popover, Skeleton, Tabs, component_meta, metrics,
     motion, page_width,
 };
 
@@ -123,20 +123,22 @@ impl EpisodePage {
             controls,
             scroll: PageScroll::new(),
         };
-        this.load(cx);
+        if let Some(known) = episodes::known(id, cx) {
+            this.show((*known).clone(), cx);
+        }
+        this.load(true, cx);
         this
     }
 
     // Getting it.
 
     /// Shows what was kept of it until the service has answered.
-    fn load(&mut self, cx: &mut Context<Self>) {
+    fn load(&mut self, is_first: bool, cx: &mut Context<Self>) {
         self.episode.begin();
         cx.notify();
         let id = self.id;
         let answer = services(cx).backend().episode(id);
-        let kept = (self.episode.value().is_none())
-            .then(|| services(cx).engine.profile().cached_episodes(vec![id]));
+        let kept = is_first.then(|| services(cx).engine.profile().cached_episodes(vec![id]));
         self.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
                 && let Some(episode) = kept.await.ok().and_then(|kept| kept.into_iter().next())
@@ -369,9 +371,17 @@ impl EpisodePage {
         if let Some(badge) = episodes::badge(episode) {
             header = header.badge(badge);
         }
-        self.buttons(episode, cx)
-            .into_iter()
-            .fold(header, PageHeader::action)
+        // There are more of them than fit into one row of a narrow page.
+        header.action(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .children(self.buttons(episode, cx)),
+        )
     }
 
     fn buttons(&self, episode: &Arc<Episode>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -414,7 +424,7 @@ impl EpisodePage {
         let to_load = episode.clone();
         let load = IconButton::new("download", IconName::Download)
             .tooltip("下载")
-            .on_click(move |_, _, cx| episodes::download(&[to_load.clone()], cx));
+            .on_click(move |_, _, cx| episodes::download(std::slice::from_ref(&to_load), cx));
         let for_menu = episode.clone();
         let more = DropdownMenu::new(
             "more",
@@ -476,7 +486,7 @@ impl EpisodePage {
         let speed = services.settings.read(cx).remembered.podcast_speed;
         let is_finished = services.listened.read(cx).is_finished(self.id, cx);
         let page = cx.entity().downgrade();
-        let line = SeekLine::new(
+        let line = ChapterLine::new(
             "line",
             self.at(episode, cx),
             episode.duration,
@@ -574,7 +584,7 @@ impl EpisodePage {
         let unfold = is_long.then(|| {
             div().flex().pt(px(8.)).px(px(metrics::GUTTER)).child(
                 Button::new("unfold", label)
-                    .icon(icon)
+                    .icon_after(icon)
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.fold(cx))),
             )
@@ -727,7 +737,7 @@ fn more(episode: &Arc<Episode>, cx: &mut App) -> Menu {
                 .icon(icon)
                 .disabled(is_playing(episode.id, cx).is_some())
                 .on_select(move |_, cx| {
-                    episodes::play_next(&[next.clone()], source.clone(), cx);
+                    episodes::play_next(std::slice::from_ref(&next), source.clone(), cx);
                 }),
         )
         .separator()
@@ -802,7 +812,9 @@ fn card(podcast: &Podcast, window: &mut Window, cx: &mut App) -> impl IntoElemen
         .cursor_pointer()
         .child(Cover::new(art, px(48.)).radius(theme.radius_sm))
         .child(words)
-        .child(parts::subscribe(summary, podcast.subscribed, cx).small())
+        .child(parts::subscribe_within(
+            parts::subscribe(summary, podcast.subscribed, cx).small(),
+        ))
         .on_click(move |_, _, cx| navigator::go(Route::Podcast(id), cx));
     lapis_ui::ContextMenu::new("podcast-menu", card, move |_, cx| things::menu(&thing, cx))
 }
@@ -822,7 +834,7 @@ impl Page for EpisodePage {
             cover,
             playing: is_playing(episode.id, cx) == Some(true),
             play: can_play.then(|| {
-                let play: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                let play: parts::Play = Rc::new(move |_, cx| {
                     // Not through `update`: the player reads the page.
                     let page = page.clone();
                     cx.defer(move |cx| page.update(cx, |page, cx| page.play(cx)));
@@ -877,7 +889,7 @@ impl Render for EpisodePage {
             (None, Some(error)) => {
                 let this = cx.entity().downgrade();
                 frame.child(trouble(&error, self.gone(), move |_, cx| {
-                    let _ = this.update(cx, |this, cx| this.load(cx));
+                    let _ = this.update(cx, |this, cx| this.load(false, cx));
                 }))
             }
             _ => frame

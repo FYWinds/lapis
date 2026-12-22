@@ -295,6 +295,20 @@ impl LyricsView {
         self.scrolled = None;
     }
 
+    /// The same at a place it has not been drawn at yet, for who begins to show
+    /// it and has to know where the current line will be.
+    pub fn prepare(&mut self, at: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        self.origin = at.origin;
+        self.shown = self.lyrics.read(cx).sheet().cloned();
+        (self.leaving, self.arrived) = (None, None);
+        (self.layout, self.slide) = (None, None);
+        self.clear();
+        self.snaps = true;
+        self.scrolled = None;
+        self.lay_out(at.size, window, cx);
+        self.step(cx);
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
         let sheet = self.lyrics.read(cx).sheet();
         let is_same = match (&self.shown, sheet) {
@@ -350,6 +364,12 @@ impl LyricsView {
         self.build(window, cx);
     }
 
+    /// Nothing may point to an item that is no longer there.
+    fn clear(&mut self) {
+        self.items.clear();
+        (self.focus, self.moment, self.hover) = (None, None, None);
+    }
+
     fn build(&mut self, window: &Window, cx: &App) {
         let Some(layout) = self.layout.clone() else {
             return;
@@ -381,7 +401,7 @@ impl LyricsView {
         let small = (em * 0.36).max(12.);
 
         let Some(sheet) = self.shown.clone() else {
-            self.items.clear();
+            self.clear();
             return;
         };
         let line = |number: usize, line: &LyricLine| {
@@ -458,6 +478,7 @@ impl LyricsView {
             }
         } else {
             self.snaps = true;
+            self.hover = None;
         }
         self.items = items;
         self.focus = None;
@@ -612,9 +633,8 @@ impl LyricsView {
                 self.leaving = None;
                 self.shown = self.lyrics.read(cx).sheet().cloned();
                 self.arrived = Some(now);
-                self.items.clear();
+                self.clear();
                 self.scrolled = None;
-                self.hover = None;
                 // Is laid out before it is painted.
                 self.layout = None;
                 self.snaps = true;
@@ -662,7 +682,17 @@ impl LyricsView {
         let moment = sheet.timed.then_some(moment);
         if moment != self.moment || self.focus.is_none() || self.snaps {
             self.moment = moment;
+            // Whoever reads by themselves goes on looking at the same line when
+            // a gap comes or goes above it.
+            let read = self.scrolled.and_then(|scrolled| {
+                let is_there = |item: &Item| item.top + item.height > scrolled;
+                let at = self.items.iter().position(is_there)?;
+                Some((at, scrolled - self.items[at].top))
+            });
             self.stack();
+            if let Some((at, into)) = read {
+                self.scrolled = Some(self.items[at].top + into);
+            }
             self.focus = moment.and_then(|moment| self.item_of(moment));
             self.aim(!self.snaps && self.scrolled.is_none());
         }
@@ -1029,8 +1059,12 @@ impl LyricsView {
         };
         let theme = cx.theme();
         let em = self.em;
-        let right = self.align() > 0.75;
+        let align = self.align();
+        let right = align > 0.75;
         let pad = self.metrics.pad;
+        // The ground is as small as its line.
+        let reach = (self.column.end - self.column.start) * align.max(1. - align) + pad;
+        let inside = 10. - pad + reach * (1. - item.scale);
         let room = self.layout.as_ref()?.room.width.as_f32();
         let time = div()
             .absolute()
@@ -1049,7 +1083,6 @@ impl LyricsView {
                     .color(theme.ink(0.6)),
             )
             .child(format::clock(sheet.lines[*number].start));
-        let inside = 10. - pad;
         Some(
             if right {
                 time.left(px(self.column.start + inside))

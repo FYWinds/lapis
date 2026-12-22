@@ -27,8 +27,9 @@ use super::drop::{Dragged, DropZone, Offer};
 use super::local::{file_columns, pending};
 use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
 use super::transfers::{Transfers, UploadCarrier, uploads};
-use super::{Choose, Meter, PlaceButton, choose_paths, coming, complain, name_of};
+use super::{Meter, PlaceButton, choose_paths, coming, complain, name_of};
 use crate::navigator::{self, Action, Headline, Page};
+use crate::outside::Wanted;
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -515,7 +516,7 @@ impl CloudPage {
             );
         }
         let this = cx.entity().downgrade();
-        choose_paths(Choose::Files, "上传", cx, move |paths, cx| {
+        choose_paths(Wanted::Files, "上传", cx, move |paths, cx| {
             let _ = this.update(cx, |this, cx| this.send(paths, cx));
         });
     }

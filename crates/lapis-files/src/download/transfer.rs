@@ -690,18 +690,21 @@ fn cover_address(address: &str, scale: f32) -> String {
     format!("{address}{join}imageView&enlarge=1&quality=100&thumbnail={side}y{side}")
 }
 
-fn names(item: &Item, album_artist: String) -> Names {
-    let of_song = |song: &Song| Names {
+pub(super) fn names_of(song: &Song, album_artist: String) -> Names {
+    Names {
         title: song.title.to_string(),
         artists: song.artists.iter().map(|a| a.name.to_string()).collect(),
         album: song.album.name.to_string(),
         album_artist,
         number: song.number,
         episode: false,
-    };
+    }
+}
+
+fn names(item: &Item, album_artist: String) -> Names {
     match item {
-        Item::Song(song) => of_song(song),
-        Item::Cloud(file) => of_song(&file.song),
+        Item::Song(song) => names_of(song, album_artist),
+        Item::Cloud(file) => names_of(&file.song, album_artist),
         Item::Episode(episode) => Names {
             title: episode.title.to_string(),
             artists: episode.host.iter().map(|h| h.name.to_string()).collect(),

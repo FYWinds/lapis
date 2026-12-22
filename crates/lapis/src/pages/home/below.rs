@@ -10,7 +10,7 @@ use gpui::{
     px,
 };
 use gpui_base::transition;
-use lapis_model::{Error, HomeContent, HomeKind, HomeSection, Membership, Origin, Scene};
+use lapis_model::{HomeContent, HomeKind, HomeSection, Membership, Origin, Scene};
 use lapis_player::queue::Source;
 use lapis_ui::{
     Button, ButtonVariant, Card, CardGrid, CardShape, ChartCard, IconName, Message, Section,
@@ -50,6 +50,7 @@ impl Below {
 
 /// What a part of a page shows: what is in it, what stands there while it
 /// loads, or that it could not be had. Nothing where the service has none.
+#[allow(clippy::too_many_arguments, reason = "each is another thing")]
 pub fn part(
     id: &'static str,
     name: &'static str,
@@ -74,7 +75,7 @@ pub fn part(
             tools(section).child(body)
         }
         State::Loading => section.child(loading(window, cx)),
-        State::Failed(_) => {
+        State::Failed => {
             section.child(div().px(px(metrics::GUTTER)).child(failed(name, id, retry)))
         }
         State::None => return None,
@@ -99,7 +100,7 @@ pub enum State<'a> {
         tools: Box<dyn FnOnce(Section) -> Section + 'a>,
     },
     Loading,
-    Failed(Error),
+    Failed,
     None,
 }
 
@@ -161,7 +162,7 @@ impl Below {
         match (load.value(), load.error()) {
             (Some(Some(content)), _) => (Some(content.clone()), State::None, section.came),
             (Some(None), _) => (None, State::None, None),
-            (None, Some(error)) => (None, State::Failed(error.clone()), None),
+            (None, Some(_)) => (None, State::Failed, None),
             (None, None) => (None, State::Loading, None),
         }
     }
@@ -377,7 +378,7 @@ impl Below {
                     Some(Section::new("new-albums", "新专辑").child(albums_in(cards.collect()))),
                 )
             }
-            State::Failed(_) => {
+            State::Failed => {
                 let again = self.again(HomeKind::NewReleases);
                 let failed = failed("新歌和新专辑", "new-songs", again);
                 Section::new("new-songs", "新歌和新专辑")
@@ -424,7 +425,7 @@ impl Below {
                     }
                 }
             }
-            (None, Some(error)) => State::Failed(error.clone()),
+            (None, Some(_)) => State::Failed,
             (None, None) => State::Loading,
         };
         part(

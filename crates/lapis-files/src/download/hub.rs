@@ -597,10 +597,20 @@ impl Hub {
 
     pub fn add(self: &Rc<Self>, items: Vec<Item>, quality: Quality) -> Added {
         let mut added = Added::default();
+        let mut again = Vec::new();
         {
             let mut lists = self.lists();
+            if lists.entries.is_empty() {
+                // Nobody is left who would ask to try again.
+                lists.stopped = None;
+            }
             let entries = lists.entries.iter();
-            let mut coming: HashSet<_> = entries.map(|entry| entry.row.item.key()).collect();
+            let mut coming: HashMap<_, _> = entries
+                .map(|entry| {
+                    let stands = !matches!(entry.row.state, JobState::Waiting | JobState::Running);
+                    (entry.row.item.key(), stands.then_some(entry.id))
+                })
+                .collect();
             let files = lists.files.list.iter();
             // One whose file is gone is loaded again in its place.
             let here: HashMap<_, _> = files
@@ -610,8 +620,15 @@ impl Hub {
             for item in items {
                 let key = item.key();
                 let replaces = here.get(&key).copied();
-                if replaces == Some(None) || !coming.insert(key) {
+                if replaces == Some(None) {
                     added.already += 1;
+                    continue;
+                }
+                if let Some(stands) = coming.insert(key, None) {
+                    match stands {
+                        Some(id) => again.push(id),
+                        None => added.coming += 1,
+                    }
                     continue;
                 }
                 let (item, replaces) = (Arc::new(item.plain()), replaces.flatten());
@@ -622,7 +639,12 @@ impl Hub {
             }
         }
         self.save_all(&added.jobs);
-        self.pump();
+        if again.is_empty() {
+            self.pump();
+        } else {
+            self.wait_again(&again);
+        }
+        added.jobs.append(&mut again);
         added
     }
 

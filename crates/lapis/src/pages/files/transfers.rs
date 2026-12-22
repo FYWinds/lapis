@@ -24,7 +24,8 @@ use lapis_ui::{
 };
 
 use super::shelf::guess_size;
-use super::{Choose, choose_paths, disk_of, more_line, name_of, open_folder, rows, shown, tile};
+use super::{choose_paths, disk_of, more_line, name_of, rows, shown, tile};
+use crate::outside::{Wanted, open_folder};
 use crate::services::services;
 use crate::song_marks::names;
 use crate::{artwork, login};
@@ -828,7 +829,7 @@ pub struct DownloadCarrier;
 
 /// Asks for another folder for the downloads, and tells what became of it.
 pub fn choose_folder(cx: &mut App) {
-    choose_paths(Choose::Folder, "选择文件夹", cx, |paths, cx| {
+    choose_paths(Wanted::Folder, "选择文件夹", cx, |paths, cx| {
         if let Some(path) = paths.into_iter().next() {
             cx.spawn(async move |cx| use_folder(path, cx).await)
                 .detach();
@@ -850,7 +851,10 @@ async fn use_folder(path: PathBuf, cx: &mut gpui::AsyncApp) {
         engine.downloads().retry_all();
         let said = Toast::new(format!("以后下载到 {}", shown(&path)));
         let said = said.icon(IconName::Folder);
-        toast(cx, said.action("打开", move |_, cx| open_folder(&path, cx)));
+        toast(
+            cx,
+            said.action("打开", move |_, cx| open_folder(path.clone(), cx)),
+        );
     });
 }
 
@@ -925,7 +929,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
             Some(Fix::new("登录", login::open)),
         ),
         Some(FailureKind::Limit) => (
-            IconName::Triangle,
+            IconName::TriangleAlert,
             "这个月的下载次数用完了，下载先停下".into(),
             Some(Fix::new("再试一次", |cx| {
                 services(cx).engine.downloads().retry_all();
@@ -933,7 +937,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
             })),
         ),
         Some(FailureKind::DiskFull) => (
-            IconName::Triangle,
+            IconName::TriangleAlert,
             format!("{}快满了，下载先停下", disk_of(folder)).into(),
             choose(),
         ),
@@ -947,7 +951,7 @@ fn downloads_stuck(state: &DownloadsState, cx: &App) -> Option<Stuck> {
             "下载文件夹不见了，下载先停下".into(),
             choose(),
         ),
-        Some(_) => (IconName::Triangle, "下载先停下了".into(), None),
+        Some(_) => (IconName::TriangleAlert, "下载先停下了".into(), None),
         None => return None,
     };
     Some(Stuck { icon, title, fix })
@@ -1172,7 +1176,7 @@ impl Carrier for UploadCarrier {
                     Self::with(cx, lapis_files::Uploads::resume_all);
                 })),
             ),
-            Some(_) => (IconName::Triangle, "上传先停下了".into(), None),
+            Some(_) => (IconName::TriangleAlert, "上传先停下了".into(), None),
         };
         Some(Stuck { icon, title, fix })
     }

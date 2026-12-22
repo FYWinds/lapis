@@ -519,7 +519,7 @@ impl Local {
         let header = self.header(is_bare, cx);
         if is_bare {
             let message = if state.opened != Opened::AsLeft {
-                Message::new(IconName::Triangle, "本地音乐的记录打不开")
+                Message::new(IconName::TriangleAlert, "本地音乐的记录打不开")
                     .text("重新添加放歌的文件夹就能恢复，你的文件没有变")
             } else {
                 Message::new(IconName::FolderPlus, "把电脑里的歌放进来")

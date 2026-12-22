@@ -176,7 +176,7 @@ fn menu(kind: GroupKind, group: &Group, cx: &App) -> Menu {
     menu.item(
         MenuItem::new("在资源管理器里打开")
             .icon(IconName::FolderOpen)
-            .on_select(move |_, cx| super::reveal(&path, cx)),
+            .on_select(move |_, cx| crate::outside::reveal(&path, cx)),
     )
 }
 

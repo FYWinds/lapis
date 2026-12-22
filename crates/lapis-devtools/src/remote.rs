@@ -1,4 +1,4 @@
-//! Works the main window from a script, for looking at states a person gets
+//! Works the windows from a script, for looking at states a person gets
 //! into with the pointer: hovering, dragging, the middle of an animation. The
 //! input goes into the window itself, so the pointer and the focus of whoever
 //! uses the computer stay where they are.
@@ -9,6 +9,8 @@
 //! milliseconds.
 //!
 //! ```text
+//! cursor X Y               where windows find the pointer when they look for it
+//!                          on the desktop, in physical pixels; `off` ends it
 //! move X Y                 with `ctrl` or `shift` after it, like all input
 //! down X Y [right]
 //! up X Y [right]
@@ -19,18 +21,21 @@
 //! pad X Y PIXELS
 //! key ctrl-a
 //! text WORDS
+//! hold ctrl-alt            what is held down from now on; `hold none`
 //! wait TIME
 //! shot NAME [X Y W H]      writes NAME.png
+//! carry X Y PATH           a file or folder of another program, still held
+//! drop X Y                 lets go of it
+//! leave                    or takes it away again
 //! burst NAME COUNT TIME [X Y W H]
-//! bring X Y PATH           a file or folder from outside, dragged over
-//! let-go X Y               and dropped
-//! leave                    or taken away again
 //! size W H
 //! set CHOICE OPTION        a choice of the development panel
 //! open PAGE                as it is saved, such as `playlist/2`
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
+//! on NAME                  the window that is worked from here on: `main`, or one
+//!                          that was given a name
 //! ```
 
 use std::fmt::Write as _;
@@ -40,8 +45,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyWindowHandle, App, AsyncApp, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, OperatingSystem, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px, size,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    OperatingSystem, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent, Window, point, px,
+    size,
 };
 use lapis_ui::AppearanceMode;
 
@@ -73,11 +79,12 @@ pub(crate) fn listen(window: AnyWindowHandle, cx: &App) {
             // Renamed into place by whoever writes it, so it is complete.
             let _ = std::fs::remove_file(&script);
             let mut said = String::new();
+            let mut at = window;
             for line in text.lines().map(str::trim) {
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
-                if let Err(error) = run(line, &dir, window, &mut said, cx).await {
+                if let Err(error) = run(line, &dir, window, &mut at, &mut said, cx).await {
                     let _ = writeln!(said, "{line}: {error}");
                 }
             }
@@ -172,13 +179,22 @@ async fn send(
 async fn run(
     line: &str,
     dir: &Path,
-    window: AnyWindowHandle,
+    main: AnyWindowHandle,
+    at: &mut AnyWindowHandle,
     said: &mut String,
     cx: &mut AsyncApp,
 ) -> Outcome {
     let mut words = line.split_whitespace();
     let command = words.next().unwrap_or_default();
+    let window = *at;
     match command {
+        "cursor" => {
+            let at = match words.clone().next() {
+                Some("off") => None,
+                _ => Some((number(&mut words)? as i32, number(&mut words)? as i32)),
+            };
+            cx.update(|_| crate::CURSOR.set(at));
+        }
         "move" => {
             let at = place(&mut words)?;
             send(window, cx, [Manner::of(words).moved(at, false)]).await?;
@@ -223,18 +239,6 @@ async fn run(
                 }
             }
         }
-        "bring" => {
-            let position = place(&mut words)?;
-            let path = words.collect::<Vec<_>>().join(" ");
-            let paths = ExternalPaths([PathBuf::from(path)].into_iter().collect());
-            let event = FileDropEvent::Entered { position, paths };
-            send(window, cx, [PlatformInput::FileDrop(event)]).await?;
-        }
-        "let-go" => {
-            let position = place(&mut words)?;
-            let event = FileDropEvent::Submit { position };
-            send(window, cx, [PlatformInput::FileDrop(event)]).await?;
-        }
         "leave" => {
             let event = PlatformInput::FileDrop(FileDropEvent::Exited);
             send(window, cx, [event]).await?;
@@ -255,11 +259,46 @@ async fn run(
             });
             send(window, cx, [event]).await?;
         }
+        "carry" => {
+            let position = place(&mut words)?;
+            let path = words.collect::<Vec<_>>().join(" ");
+            let paths = ExternalPaths([PathBuf::from(path)].into_iter().collect());
+            let events = [
+                FileDropEvent::Entered { position, paths },
+                FileDropEvent::Pending { position },
+            ];
+            send(window, cx, events.map(PlatformInput::FileDrop)).await?;
+        }
+        "drop" => {
+            // Not the event for it: that brings the window to the front.
+            let manner = Manner::of("".split_whitespace());
+            send(window, cx, [manner.up(place(&mut words)?, 1)]).await?;
+            window.update(cx, |_, window, cx| {
+                let over = PlatformInput::FileDrop(FileDropEvent::Exited);
+                window.dispatch_event(over, cx);
+            })?;
+        }
         "key" => {
             let key = words.next().ok_or("no key")?;
             let key = Keystroke::parse_with_os(key, OperatingSystem::Windows)
                 .map_err(|error| error.to_string())?;
             press(window, key, cx)?;
+        }
+        "hold" => {
+            let held = words.next().ok_or("nothing to hold")?;
+            let modifiers = match held {
+                "none" => Modifiers::default(),
+                held => {
+                    let key =
+                        Keystroke::parse_with_os(&format!("{held}-a"), OperatingSystem::Windows);
+                    key.map_err(|error| error.to_string())?.modifiers
+                }
+            };
+            let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                modifiers,
+                ..ModifiersChangedEvent::default()
+            });
+            send(window, cx, [event]).await?;
         }
         "text" => {
             let text = line.strip_prefix("text").unwrap_or_default().trim();
@@ -323,6 +362,18 @@ async fn run(
             })
             .ok_or("no such choice")?;
         }
+        "on" => {
+            let name = words.next().ok_or("no name")?;
+            let named = cx.update(|cx| {
+                let windows = &cx.global::<DevTools>().windows;
+                let mut named = windows.iter().filter(|(own, _)| *own == name);
+                named.next_back().map(|(_, window)| *window)
+            });
+            *at = match name {
+                "main" => main,
+                _ => named.ok_or("no such window")?,
+            };
+        }
         "open" => {
             let page = words.next().ok_or("no page")?;
             let open = cx.update(|cx| {
@@ -336,10 +387,10 @@ async fn run(
         "theme" => {
             let mode = words.next().and_then(AppearanceMode::from_id);
             let mode = mode.ok_or("no such theme")?;
-            cx.update(|cx| crate::set_appearance_mode(cx, mode));
+            cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
         }
         "say" => {
-            let report = window.update(cx, |_, window, cx| {
+            let report = main.update(cx, |_, window, cx| {
                 let report = cx.global_mut::<DevTools>().report.take()?;
                 let text = report(window, cx);
                 cx.global_mut::<DevTools>().report = Some(report);

@@ -18,9 +18,9 @@ use lapis_store::CacheKey;
 use lapis_ui::format::{self, thousands};
 use lapis_ui::{
     Button, ButtonVariant, Chip, ComponentMeta, ComponentUse, DropdownMenu, FindField, IconButton,
-    IconName, InputState, LinkText, Message, PageFrame, PageHeader, PageScroll, PlaceCard,
-    PlaceSize, Tabs, Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, metrics,
-    motion, page_width, toast,
+    IconName, InputState, Message, PageFrame, PageHeader, PageScroll, PlaceCard, PlaceSize, Tabs,
+    Toast, ToastTone, TrackColumn, TrackRow, TrackTable, component_meta, metrics, motion,
+    page_width, toast,
 };
 
 use crate::account::{self, Act};

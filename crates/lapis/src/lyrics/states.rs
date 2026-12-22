@@ -193,7 +193,7 @@ pub(super) fn pending(place: Place, cx: &App) -> AnyElement {
         Some(bar)
     });
     let caption = place
-        .stand((place.top + 6.).max(place.anchor - 3. * row - 8.))
+        .stand((place.top + 6.).max(place.anchor - 3. * row - 20.))
         .child(
             div()
                 .flex()
@@ -241,6 +241,26 @@ pub fn lack_chip(lack: Lack, cx: &App) -> AnyElement {
                 .child(lack.name()),
         )
         .child(div().min_w_0().truncate().child(lack.text()))
+        .into_any_element()
+}
+
+/// Only its name, for where there is little room.
+pub fn lack_tag(lack: Lack, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .h(px(28.))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .rounded_full()
+        .border_1()
+        .border_color(theme.ink(0.1))
+        .bg(theme.ink(0.09))
+        .text_size(theme.text_small)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(lack.sign(15., theme.text, cx))
+        .child(lack.name())
         .into_any_element()
 }
 

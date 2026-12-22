@@ -14,8 +14,9 @@ use lapis_ui::{
 
 use super::rows::{self, cannot_match, find_again, match_file, problem};
 use super::shelf::{Shelf, shelf};
-use super::{more_line, name_of, reveal, shown, tile, two_lines};
+use super::{more_line, name_of, shown, tile, two_lines};
 use crate::artwork;
+use crate::outside::reveal;
 use crate::services::services;
 
 const SIDE: f32 = 40.;

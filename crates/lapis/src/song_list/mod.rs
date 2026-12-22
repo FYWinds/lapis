@@ -287,6 +287,8 @@ pub struct SongList {
     is_picking: bool,
     /// How many the bar speaks of, also while it goes.
     batched: usize,
+    /// The bar for several rows is this one's.
+    has_bar: bool,
     /// Where a range starts, and the row the keyboard is at.
     anchor: Option<u32>,
     cursor: Option<u32>,
@@ -359,6 +361,7 @@ impl SongList {
             picked: HashSet::new(),
             is_picking: false,
             batched: 0,
+            has_bar: false,
             anchor: None,
             cursor: None,
             popped: None,
@@ -376,7 +379,7 @@ impl SongList {
                 cx.observe(&library, |_, _, cx| cx.notify()),
                 cx.subscribe(&playback, |_, _, _: &Turned, cx| cx.notify()),
                 cx.on_release(|this, cx| {
-                    if this.is_batching() {
+                    if this.has_bar {
                         PageRoom::update(cx, |room| room.batch = false);
                     }
                 }),
@@ -1066,7 +1069,11 @@ impl SongList {
         if self.spec.apart > 0 && self.is_apart == (self.is_picking || !self.is_plain()) {
             self.arrange(false, true, cx);
         }
-        cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
+        // Others change their picks while they are not on screen.
+        if self.has_bar != batch {
+            self.has_bar = batch;
+            cx.defer(move |cx| PageRoom::update(cx, |room| room.batch = batch));
+        }
         cx.notify();
     }
 

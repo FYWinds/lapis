@@ -162,6 +162,11 @@ impl FrontPage {
         if updates.is_some() {
             collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
         }
+        listened.update(cx, |listened, cx| {
+            if listened.unfinished(cx).is_none() {
+                listened.look_for_unfinished(cx);
+            }
+        });
         let mut this = Self {
             updates,
             picks,
@@ -249,13 +254,16 @@ impl FrontPage {
         let is_narrow = page <= px(NARROW);
         let right = if is_narrow { metrics::GUTTER } else { 20. };
         let room = page - px(metrics::GUTTER + right);
+        // As high as the rows beside it.
+        let height = |rows: usize| px(if is_narrow { 0. } else { 64. * rows as f32 });
         let is_pending = services(cx).listened.read(cx).unfinished(cx).is_none();
         let Some(group) = &self.going else {
             return is_pending.then(|| {
                 let rows = (0..MORE)
                     .map(EpisodeRow::loading)
                     .map(|it| it.into_any_element());
-                continuing(main_pending(cx), rows.collect(), room, is_narrow).into_any_element()
+                let main = main_pending(height(MORE), cx);
+                continuing(main, rows.collect(), room, is_narrow).into_any_element()
             });
         };
         let calendar = Calendar::now();
@@ -266,12 +274,18 @@ impl FrontPage {
                 row.into_any_element()
             })
             .collect();
-        let main = self.latest(group, window, cx);
+        let main = self.latest(group, height(rows.len()), window, cx);
         Some(continuing(main, rows, room, is_narrow).into_any_element())
     }
 
     /// The episode that was left last.
-    fn latest(&self, group: &Group, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn latest(
+        &self,
+        group: &Group,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let episode = group.episodes[0].clone();
         let id = episode.id;
         let cover = episodes::art(&episode.artwork, px(COVER), window, cx);
@@ -282,23 +296,17 @@ impl FrontPage {
         } else {
             (IconName::PlayFilled, "接着听")
         };
-        let (play, for_menu, finished) = (group.clone(), group.clone(), episode.clone());
+        let (play, for_menu) = (group.clone(), group.clone());
+        let (finished, for_page) = (episode.clone(), episode.clone());
         let play = Button::new("resume", label)
             .icon(icon)
             .variant(ButtonVariant::Primary)
             .min_width(px(89.))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                play.play(0, cx);
-            });
+            .on_click(move |_, _, cx| play.play(0, cx));
         let done = IconButton::new("finish", IconName::Check)
             .tooltip("标成听完")
-            // It is on its way through it.
-            .disabled(playing.is_some())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                episodes::finish(&finished, cx);
-            });
+            .locked((playing.is_some()).then(|| "正在放的这一期，听完就会标上".into()))
+            .on_click(move |_, _, cx| episodes::finish(&finished, cx));
         let theme = cx.theme();
         let hover = theme.ink(0.07);
         let words = div()
@@ -327,6 +335,9 @@ impl FrontPage {
             .children(heard.map(|heard| div().w_full().child(heard.wide())))
             .child(
                 div()
+                    .id("actions")
+                    // A button that does nothing now does not open the page.
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .mt(px(8.))
                     .flex()
                     .items_center()
@@ -334,12 +345,17 @@ impl FrontPage {
                     .child(play)
                     .child(done),
             );
-        let main = main_card(cx)
+        let main = main_card(height, cx)
             .id("latest")
             .hover(move |style| style.bg(hover))
             .cursor_pointer()
-            .on_click(move |_, _, cx| navigator::go(Route::Episode(id), cx))
-            .child(Cover::new(cover, px(COVER)).radius(cx.theme().radius_md))
+            .on_click(move |_, _, cx| episodes::open(&for_page, cx))
+            .child(
+                div()
+                    .flex_none()
+                    .self_center()
+                    .child(Cover::new(cover, px(COVER)).radius(cx.theme().radius_md)),
+            )
             .child(words);
         ContextMenu::new("latest-menu", main, move |_, cx| {
             let group = for_menu.clone();
@@ -366,6 +382,10 @@ impl FrontPage {
         if self.subscribed.as_ref().is_some_and(Vec::is_empty) {
             let nothing = Message::new(IconName::Podcast, "还没有订阅播客");
             return line(nothing.text("订阅以后，新的一期会出现在这里"));
+        }
+        if self.news.is_none() && updates.read(cx).value().is_some() {
+            let nothing = Message::new(IconName::Podcast, "订阅的播客最近没有更新");
+            return line(nothing.text("有新的一期时会出现在这里"));
         }
         let columns = if page_width(window, cx) > px(NARROW) {
             2
@@ -412,7 +432,7 @@ impl FrontPage {
         let body = self.suggested.clone().map(|podcasts| {
             let count = podcasts.len();
             let build = move |at: usize, width: Pixels, window: &mut Window, cx: &mut App| {
-                let card = parts::card(&podcasts[at], width, window, cx);
+                let card = parts::card(&podcasts[at], 0, width, window, cx);
                 card.into_any_element()
             };
             // Another batch comes where the last one goes.
@@ -671,7 +691,7 @@ impl FrontPage {
             (None, true, _) => State::None,
             // All of them say the same then; see `offline`.
             (None, false, Some(_)) if services(cx).network.read(cx).is_offline() => State::None,
-            (None, false, Some(error)) => State::Failed(error.clone()),
+            (None, false, Some(_)) => State::Failed,
             (None, false, None) => State::Loading,
         }
     }
@@ -733,9 +753,10 @@ fn songs_in(episode: &Episode) -> Option<String> {
     }
 }
 
-fn main_card(cx: &App) -> gpui::Div {
+fn main_card(height: Pixels, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     div()
+        .min_h(height)
         .p(px(16.))
         .flex()
         .gap(px(18.))
@@ -743,7 +764,7 @@ fn main_card(cx: &App) -> gpui::Div {
         .bg(theme.ink(0.05))
 }
 
-fn main_pending(cx: &App) -> AnyElement {
+fn main_pending(height: Pixels, cx: &App) -> AnyElement {
     let radius = cx.theme().radius_md;
     let bar = |part: f32| {
         let bar = Skeleton::new().h(px(12.)).rounded(px(4.));
@@ -756,8 +777,14 @@ fn main_pending(cx: &App) -> AnyElement {
         .flex_col()
         .gap(px(14.))
         .children([0.4, 0.92, 0.7, 0.3].map(bar));
-    main_card(cx)
-        .child(Skeleton::new().flex_none().size(px(COVER)).rounded(radius))
+    main_card(height, cx)
+        .child(
+            Skeleton::new()
+                .flex_none()
+                .self_center()
+                .size(px(COVER))
+                .rounded(radius),
+        )
         .child(lines)
         .into_any_element()
 }

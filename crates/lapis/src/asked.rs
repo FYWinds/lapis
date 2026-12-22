@@ -126,7 +126,7 @@ impl<T: Clone + Send + 'static> Asked<T> {
         self.load.begin();
         cx.notify();
         let services = services(cx);
-        let answer = (self.ask)(&*services.backend());
+        let answer = (self.ask)(services.backend());
         let kept = (self.shelf.as_ref()).filter(|_| self.load.value().is_none());
         let kept = kept.map(|shelf| (shelf.read)(services.engine.profile()));
         let fresh_since = self.fresh_since;
@@ -154,15 +154,6 @@ impl<T: Clone + Send + 'static> Asked<T> {
             };
             let _ = this.update(cx, |this, cx| this.answered(answer, cx));
         });
-    }
-
-    /// Forgets what is there, so that one sees that something else is coming.
-    pub fn renew(&mut self, cx: &mut Context<Self>) {
-        self.load.clear();
-        // What is kept is what was just there.
-        let shelf = self.shelf.take();
-        self.again(cx);
-        self.shelf = shelf;
     }
 
     fn answered(&mut self, answer: Result<T>, cx: &mut Context<Self>) {

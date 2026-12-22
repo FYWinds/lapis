@@ -520,17 +520,21 @@ pub fn downloaded(cx: &App) -> Vec<Arc<Song>> {
     songs.collect()
 }
 
+pub fn downloads_source() -> Source {
+    Source {
+        origin: Origin::Local,
+        name: "下载".into(),
+        scene: Scene::Elsewhere,
+    }
+}
+
 fn downloads(cx: &App) -> Option<Item> {
     let songs = downloaded(cx);
     let first = songs
         .iter()
         .find(|song| song.album.artwork != Artwork::None);
     let first = first.or(songs.first())?;
-    let source = Source {
-        origin: Origin::Local,
-        name: "下载".into(),
-        scene: Scene::Elsewhere,
-    };
+    let source = downloads_source();
     Some(Item {
         slot: Slot::Downloads,
         kind: "不用联网".into(),
@@ -591,10 +595,20 @@ fn local(cx: &App) -> Option<Item> {
 }
 
 impl Item {
+    pub fn playing(&self, cx: &App) -> Option<bool> {
+        self.play.playing(cx)
+    }
+
+    pub fn toggle(&self, cx: &mut App) {
+        self.play.toggle(cx);
+    }
+}
+
+impl Play {
     /// Whether what plays is from it, and `true` while that is not paused.
     pub fn playing(&self, cx: &App) -> Option<bool> {
         let playback = services(cx).playback.read(cx);
-        match &self.play {
+        match self {
             Play::Group(group) => group.playing(cx),
             Play::Thing(thing) => thing.kind.playing(cx),
             Play::Episodes(_, source) => {
@@ -608,14 +622,16 @@ impl Item {
         if self.playing(cx).is_some() {
             return services(cx).playback.read(cx).toggle(cx);
         }
-        match &self.play {
+        match self {
             Play::Group(group) => group.toggle(cx),
             Play::Thing(thing) => things::play(thing, cx),
             Play::Episodes(list, source) => play_episodes(list.clone(), 0, source.clone(), cx),
             Play::Roam => roaming::toggle(cx),
         }
     }
+}
 
+impl Item {
     /// What a press on one of its lines does.
     pub fn press(&self, at: usize, cx: &mut App) {
         let Some(line) = self.lines.get(at) else {

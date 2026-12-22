@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, AsyncApp, Global};
 use lapis_model::{
@@ -257,14 +258,26 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
 
 /// Plays it from one of its songs on.
 pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
+    play_at(thing, Track::Song(song), None, cx);
+}
+
+/// Goes on with it where it was left: at a moment of one of its tracks.
+pub fn go_on(thing: &Thing, track: Track, moment: Duration, cx: &mut App) {
+    play_at(thing, track, Some(moment), cx);
+}
+
+fn play_at(thing: &Thing, track: Track, moment: Option<Duration>, cx: &mut App) {
     with_contents(
         thing,
         "没能播放",
         move |contents, cx| {
-            let track = Track::Song(song);
             let at = (contents.list.iter()).position(|candidate| candidate.track == track);
             let songs = services(cx).songs.clone();
             songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
+            // It may have been taken out meanwhile.
+            if let Some(moment) = moment.filter(|_| at.is_some()) {
+                services(cx).engine.player().set_start(track, Some(moment));
+            }
             let playback = services(cx).playback.clone();
             playback.update(cx, |playback, cx| {
                 playback.play_list(contents.list, at, contents.source, cx);

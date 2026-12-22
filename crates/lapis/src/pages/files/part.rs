@@ -18,8 +18,9 @@ use lapis_ui::{
 use super::groups::{self, Opened, opened, page_of};
 use super::local::{pending, spec};
 use super::shelf::{Renewed, Shelf, shelf};
-use super::{open_folder, shown};
+use super::shown;
 use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
+use crate::outside::open_folder;
 use crate::playback::Turned;
 use crate::route::{LocalPart, Route};
 use crate::services::services;
@@ -231,7 +232,7 @@ impl PartPage {
             header = header.action(
                 Button::new("explore", "在资源管理器里打开")
                     .icon(IconName::FolderOpen)
-                    .on_click(move |_, _, cx| open_folder(&path, cx)),
+                    .on_click(move |_, _, cx| open_folder(path.to_path_buf(), cx)),
             );
         }
         header.action(

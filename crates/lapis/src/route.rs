@@ -31,11 +31,8 @@ pub enum Route {
     Daily,
     Roam,
     Charts,
-    Settings,
     /// What was found for these words.
     Search(Term),
-    /// What plays, over the whole window.
-    NowPlaying,
     Playlist(PlaylistId),
     /// A playlist whose order means something.
     Chart(PlaylistId),
@@ -93,7 +90,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 17] = [
+    const PLACES: [(Self, &str); 15] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -105,8 +102,6 @@ impl Route {
         (Self::Daily, "daily"),
         (Self::Roam, "roam"),
         (Self::Charts, "charts"),
-        (Self::Settings, "settings"),
-        (Self::NowPlaying, "now-playing"),
         (Self::PodcastUpdates, "podcast-updates"),
         (Self::PodcastChart, "podcast-chart"),
         (Self::EpisodeChart, "episode-chart"),

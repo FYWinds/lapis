@@ -692,6 +692,27 @@ fn a_cancelled_download_goes_on_where_it_was() {
 }
 
 #[test]
+fn asking_for_what_stands_goes_on_with_it() {
+    let home = Home::new();
+    home.sell(1);
+    home.service.change(|shop| {
+        shop.stop_at.insert(track(1), 100_000);
+    });
+    let job = home.add([1])[0];
+    home.stopped_at(job, 100_000);
+    let twice = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((twice.jobs.len(), twice.coming), (0, 1));
+    home.service.change(|shop| shop.stop_at.clear());
+    home.downloads().pause(vec![job]);
+    home.until("the pause", |state| {
+        state_of(state, job) == Some(JobState::Paused)
+    });
+    let again = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((again.jobs, again.coming), (vec![job], 0));
+    home.done(1);
+}
+
+#[test]
 fn files_can_be_removed_and_loaded_again() {
     let mut home = Home::new();
     home.sell(1);

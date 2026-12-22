@@ -43,6 +43,20 @@ fn began() -> i64 {
     morning.map_or(i64::MIN, |then| then.timestamp().as_millisecond())
 }
 
+/// When each of the last days began, today last, and when tomorrow does.
+pub fn midnights(count: usize) -> Vec<i64> {
+    let now = now();
+    let (today, zone) = (now.date(), now.time_zone().clone());
+    let begins = |back: i64| {
+        let day = today.checked_sub(back.days()).unwrap_or(today);
+        let midnight = day.at(0, 0, 0, 0).to_zoned_datetime(zone.clone());
+        midnight.map_or(0, |then| then.timestamp().as_millisecond())
+    };
+    (0..=count as i64)
+        .map(|at| begins(count as i64 - 1 - at))
+        .collect()
+}
+
 /// The day something was at, given in milliseconds since the epoch.
 pub fn of(at: i64) -> Date {
     let zone = now().time_zone().clone();

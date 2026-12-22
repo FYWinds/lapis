@@ -29,6 +29,7 @@ use crate::navigator::{self, Action, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
+use crate::settings;
 use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
 use crate::things::Thing;
 use crate::{account, cards, episodes};
@@ -157,7 +158,7 @@ fn fill(
 /// Where the user can have what is played here be noted.
 fn to_reporting() -> Button {
     Button::new("report-setting", "去设置里打开")
-        .on_click(|_, _, cx| navigator::go(Route::Settings, cx))
+        .on_click(|_, _, cx| settings::open_at(settings::Section::Privacy, "report-plays", cx))
 }
 
 fn is_reported(cx: &App) -> bool {

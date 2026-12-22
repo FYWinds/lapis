@@ -2,20 +2,36 @@
 //! answers, so changing between them asks for nothing twice.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Subscription};
 use lapis_model::{
-    Album, AlbumId, AlbumSummary, ChartGroup, DailySong, Episode, EpisodeOrder, Error, Feature,
-    HomeContent, HomeKind, HomeSection, Page, Playlist, PlaylistCard, PlaylistId, PodcastId,
-    PodcastSummary, Song,
+    Album, AlbumId, AlbumSummary, ArtistId, ArtistSummary, ChartGroup, DailySong, Episode,
+    EpisodeOrder, Error, Feature, HomeContent, HomeKind, HomeSection, Page, Playlist, PlaylistCard,
+    PlaylistId, PlaylistSummary, PodcastId, PodcastSummary, Song, Track,
 };
-use lapis_store::{CacheKey, UnfinishedEpisode};
+use lapis_store::{CacheKey, ListProgress, SongPlays, UnfinishedEpisode};
 use lapis_ui::{Toast, toast};
 
 use crate::asked::Asked;
+use crate::days;
 use crate::services::services;
 
 type Section = Entity<Asked<Option<HomeSection>>>;
+
+/// How many days are looked back at, two weeks to be compared.
+pub const DAYS: usize = 14;
+
+/// What was heard on this machine.
+#[derive(Default)]
+pub struct Past {
+    pub lists: Vec<ListProgress>,
+    /// How long on each day, today last.
+    pub days: [Duration; DAYS],
+    /// The songs that were played most in the last seven of them.
+    pub top: Vec<SongPlays>,
+}
 
 #[derive(Default)]
 pub struct HomeData {
@@ -28,6 +44,11 @@ pub struct HomeData {
     /// Episodes that were left in the middle, the latest first. `None` until
     /// that is known.
     pub unfinished: Option<Vec<UnfinishedEpisode>>,
+    /// The rest of what this machine remembers.
+    pub past: Option<Past>,
+    updates: Option<Entity<Asked<Page<Episode>>>>,
+    similar: HashMap<ArtistId, Entity<Asked<Vec<ArtistSummary>>>>,
+    tagged: HashMap<Arc<str>, Entity<Asked<Vec<PlaylistSummary>>>>,
     /// Waits for another batch.
     another: HashMap<HomeKind, Subscription>,
 }
@@ -41,11 +62,44 @@ impl HomeData {
 
     /// Reads again what was not heard to its end.
     pub fn look_back(&mut self, cx: &mut Context<Self>) {
-        let unfinished = services(cx).engine.profile().unfinished_episodes(20);
+        let profile = services(cx).engine.profile();
+        let unfinished = profile.unfinished_episodes(20);
+        let lists = profile.lists(20);
+        let midnights: Vec<i64> = days::midnights(DAYS);
+        let week = midnights[DAYS - 7]..midnights[DAYS];
+        let (time, top) = (
+            profile.listening_time(midnights),
+            profile.most_played(week, 20),
+        );
         cx.spawn(async move |this, cx| {
             let unfinished = unfinished.await.unwrap_or_default();
+            let past = Past {
+                lists: lists.await.unwrap_or_default(),
+                days: (time.await.ok())
+                    .and_then(|days| days.try_into().ok())
+                    .unwrap_or_default(),
+                top: top.await.unwrap_or_default(),
+            };
+            #[cfg(feature = "devtools")]
+            let (past, unfinished) = match crate::fixtures::past() {
+                Some((lists, days, top, episodes))
+                    if past.lists.is_empty() && past.top.is_empty() =>
+                {
+                    (Past { lists, days, top }, episodes)
+                }
+                _ => (past, unfinished),
+            };
             let _ = this.update(cx, |this, cx| {
+                // Their lengths, and what they are called.
+                let left = past.lists.iter().filter_map(|list| match list.spot.track {
+                    Track::Song(id) => Some(id),
+                    _ => None,
+                });
+                let songs: Vec<_> = left.chain(past.top.iter().map(|it| it.song)).collect();
+                let known = services(cx).songs.clone();
+                known.update(cx, |known, cx| known.want(songs.into_iter(), cx));
                 this.unfinished = Some(unfinished);
+                this.past = Some(past);
                 cx.notify();
             });
         })
@@ -124,7 +178,52 @@ impl HomeData {
         episodes.clone()
     }
 
+    /// New episodes of the podcasts one subscribed to.
+    pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
+        let updates = self.updates.get_or_insert_with(|| {
+            let key = || CacheKey::other("podcast-updates");
+            let updates = cx.new(|cx| Asked::new(key, |it| it.podcast_updates(None), cx));
+            cx.observe(&updates, |_, _, cx| cx.notify()).detach();
+            updates
+        });
+        updates.clone()
+    }
+
+    pub fn similar_artists(
+        &mut self,
+        id: ArtistId,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asked<Vec<ArtistSummary>>> {
+        let similar = self.similar.entry(id).or_insert_with(|| {
+            let similar = cx.new(|cx| Asked::fleeting(move |it| it.similar_artists(id), cx));
+            cx.observe(&similar, |_, _, cx| cx.notify()).detach();
+            similar
+        });
+        similar.clone()
+    }
+
+    /// Playlists of one kind of music.
+    pub fn tagged(
+        &mut self,
+        tag: Arc<str>,
+        cx: &mut Context<Self>,
+    ) -> Entity<Asked<Vec<PlaylistSummary>>> {
+        let asked = tag.clone();
+        let tagged = self.tagged.entry(tag).or_insert_with(|| {
+            let ask = move |it: &dyn lapis_model::Backend| it.tagged_playlists(asked.clone());
+            let tagged = cx.new(|cx| Asked::fleeting(ask, cx));
+            cx.observe(&tagged, |_, _, cx| cx.notify()).detach();
+            tagged
+        });
+        tagged.clone()
+    }
+
     // As far as they are there.
+
+    /// A playlist somebody asked for before.
+    pub fn playlist_now<'a>(&self, id: PlaylistId, cx: &'a App) -> Option<&'a Playlist> {
+        self.playlists.get(&id)?.read(cx).value()
+    }
 
     pub fn content(&self, kind: HomeKind, cx: &App) -> Option<HomeSection> {
         self.sections.get(&kind)?.read(cx).value()?.clone()
