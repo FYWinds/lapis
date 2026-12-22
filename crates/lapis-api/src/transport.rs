@@ -194,6 +194,8 @@ pub struct Transport {
     device: String,
     /// Made up when a page of the service's own client opens; once per run here.
     visit: String,
+    #[cfg(feature = "probe")]
+    pub care: crate::probe::Care,
 }
 
 impl Transport {
@@ -237,6 +239,8 @@ impl Transport {
             osver,
             device,
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
+            #[cfg(feature = "probe")]
+            care: Default::default(),
         })
     }
 
@@ -253,7 +257,15 @@ impl Transport {
             let copy = request
                 .try_clone()
                 .expect("a body that is text can be sent again");
-            let error = match self.attempt(copy).await {
+            #[cfg(feature = "probe")]
+            let turn = self.care.turn().await?;
+            let answer = self.attempt(copy).await;
+            #[cfg(feature = "probe")]
+            if let Some(turn) = turn {
+                let answer = answer.as_ref().ok();
+                turn.look(label, answer.map(|(status, _, body)| (*status, &**body)));
+            }
+            let error = match answer {
                 Ok((StatusCode::OK, headers, body)) => return Ok((headers, body)),
                 Ok((status, _, body)) => {
                     let mut detail = format!("{label}: HTTP {}", status.as_u16());

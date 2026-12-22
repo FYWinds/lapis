@@ -43,6 +43,10 @@ zstd = { version = "0.14.3", default-features = false }
 name = "probe"
 required-features = ["probe"]
 
+[[example]]
+name = "tour"
+required-features = ["probe"]
+
 [dev-dependencies]
 qrcode = { version = "0.15.0", default-features = false }
 tempfile = "3.27.0"

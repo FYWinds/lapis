@@ -1,6 +1,8 @@
 //! Looking at answers nobody has described yet.
 
-use lapis_model::ErrorKind;
+use std::time::{Duration, Instant};
+
+use lapis_model::{AlbumId, Catalog, ErrorKind, Library};
 use serde_json::json;
 
 use super::{Bench, block_on, server::Say};
@@ -211,4 +213,29 @@ fn a_probe_returns_answers_of_any_code_and_sends_nothing_for_writes() {
         block_on(bench.api.probe("/api/song/like".to_owned(), Vec::new())).expect_err("a write");
     assert_eq!(error.kind, ErrorKind::Refused);
     assert_eq!(bench.service.seen().len(), sent + 1);
+}
+
+#[test]
+fn with_care_requests_keep_apart_and_end_at_an_alarm() {
+    let pause = Duration::from_millis(30);
+    let bench = Bench::signed_in();
+    bench.api.careful(pause);
+    let start = Instant::now();
+    // Three at once, by itself.
+    block_on(bench.api.album(AlbumId(1))).expect_err("nothing there");
+    assert!(start.elapsed() >= pause * (bench.api.pace().requests as u32 - 1));
+    let alarm = bench.api.pace().alarm.expect("another status than 200");
+    assert!(alarm.contains("HTTP 501"), "{alarm}");
+    let sent = bench.service.seen().len();
+    block_on(bench.api.liked_songs()).expect_err("nothing goes out");
+    assert_eq!(bench.service.seen().len(), sent);
+
+    let bench = Bench::signed_in();
+    bench.api.careful(pause);
+    let path = "/api/user/playlist";
+    for (code, goes_on) in [(400, true), (301, false)] {
+        bench.service.say(path, Say::json(json!({"code": code})));
+        block_on(bench.api.my_playlists()).expect_err("a refusal");
+        assert_eq!(bench.api.pace().alarm.is_none(), goes_on, "{code}");
+    }
 }

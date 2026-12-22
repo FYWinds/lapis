@@ -8,7 +8,7 @@ use std::{
     pin::pin,
     process::{Command, ExitCode},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Wake, Waker},
@@ -24,6 +24,7 @@ pub type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 
 /// Set by anything the client reports as an error, also from the background.
 static FAILED: AtomicBool = AtomicBool::new(false);
+static WATCH: OnceLock<fn(&str)> = OnceLock::new();
 
 /// Ends the program with what became of it.
 pub fn finish(outcome: Outcome<()>) -> ExitCode {
@@ -38,7 +39,9 @@ pub fn finish(outcome: Outcome<()>) -> ExitCode {
 }
 
 /// Logs every request from here on, and opens the session kept in `data`.
-pub fn start(data: Option<PathBuf>, refresh: bool) -> Outcome<Api> {
+/// `watch` gets to see the warnings as well.
+pub fn start(data: Option<PathBuf>, refresh: bool, watch: fn(&str)) -> Outcome<Api> {
+    WATCH.set(watch).map_err(|_| "started twice")?;
     log::set_logger(&Stderr).map_err(|error| error.to_string())?;
     log::set_max_level(log::LevelFilter::Debug);
     warn_of_the_official_client()?;
@@ -151,6 +154,11 @@ impl log::Log for Stderr {
         if self.enabled(record.metadata()) {
             if record.level() == log::Level::Error {
                 FAILED.store(true, Ordering::Relaxed);
+            }
+            if record.level() == log::Level::Warn
+                && let Some(watch) = WATCH.get()
+            {
+                watch(&record.args().to_string());
             }
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)

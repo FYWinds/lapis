@@ -10,7 +10,6 @@ use std::{
     env, fs,
     path::PathBuf,
     process::ExitCode,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -57,7 +56,6 @@ struct Question {
     /// Names the answer, here and on the disk.
     name: String,
     path: String,
-
     #[serde(default)]
     params: serde_json::Map<String, Value>,
     #[serde(default = "once")]
@@ -87,7 +85,8 @@ fn run(options: &Options) -> Outcome<()> {
         return Ok(());
     }
 
-    let api = start(options.data.clone(), false)?;
+    let api = start(options.data.clone(), false, |_| {})?;
+    api.careful(PAUSE);
     let account = ask(api.account())?;
     match (&account, options.visitor) {
         (None, false) => return Err("nobody is signed in; run the console example first".into()),
@@ -141,7 +140,7 @@ fn without_references(path: &str) -> String {
 
 fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> {
     let mut answers = Answers::new();
-    let mut last: Option<Instant> = None;
+
     for question in questions {
         let (path, params) = match filled(question, &answers) {
             Ok(filled) => filled,
@@ -151,14 +150,11 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
             }
         };
         for time in 1..=question.times {
-            if let Some(last) = last {
-                thread::sleep(PAUSE.saturating_sub(last.elapsed()));
-            }
-            let asked = Instant::now();
+            let (asked, waited) = (Instant::now(), api.pace().waited);
             // Also ends everything when the service cannot be reached or
             // answers with another status than 200.
             let answer = ask(api.probe(path.clone(), params.clone()))?;
-            last = Some(Instant::now());
+            let took = asked.elapsed().saturating_sub(api.pace().waited - waited);
 
             let code = probe::code(&answer);
             let words = answer.get("message").or(answer.get("msg"));
@@ -168,7 +164,7 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
                 question.times,
                 question.path,
                 words.and_then(Value::as_str).unwrap_or_default(),
-                asked.elapsed().as_millis()
+                took.as_millis()
             );
             let file = match time {
                 1 => format!("{}.json", question.name),
@@ -186,8 +182,8 @@ fn ask_all(api: &Api, options: &Options, questions: &[Question]) -> Outcome<()> 
                 options.out.join(file),
                 serde_json::to_string_pretty(&record)?,
             )?;
-            if let Some(code) = probe::alarm(&answer) {
-                return Err(format!("code {code}: find out why before running this again").into());
+            if let Some(alarm) = api.pace().alarm {
+                return Err(format!("{alarm}: find out why before running this again").into());
             }
             answers.insert(question.name.clone(), answer);
         }

@@ -3,18 +3,24 @@
 //!
 //! Only compiled with the feature `probe`.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
-use lapis_model::{Answer, Error, ErrorKind};
+use lapis_model::{Answer, Error, ErrorKind, Result};
+use reqwest::StatusCode;
 use serde_json::{Map, Value};
+use tokio::time::{Instant, sleep};
 
-use crate::{Api, params::Params, transport::Request};
+use crate::{Api, client::Client, crypto, params::Params, transport::Request};
 
 impl Api {
     /// The whole answer, whatever its code. Fails for paths that
     /// [`is_read`] turns down, and when there is no answer to read.
     pub fn probe(&self, path: String, params: Vec<(String, String)>) -> Answer<Value> {
-        self.run(async move |client: std::sync::Arc<crate::client::Client>| {
+        self.run(async move |client: Arc<Client>| {
             if !is_read(&path) {
                 return Err(Error::new(
                     ErrorKind::Refused,
@@ -31,6 +37,85 @@ impl Api {
             client.send(engine, &request).await?.read()
         })
     }
+
+    /// From here on requests go out one at a time, each at least `pause` after
+    /// the answer to the one before. After an [`alarm`], or an answer with
+    /// another status than 200, nothing is sent any more.
+    pub fn careful(&self, pause: Duration) {
+        *lock(&self.client.transport.care.pause) = Some(pause);
+    }
+
+    /// How it went since [`careful`](Self::careful).
+    pub fn pace(&self) -> Pace {
+        lock(&self.client.transport.care.pace).clone()
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Pace {
+    pub requests: usize,
+    /// Spent on nothing but keeping requests apart.
+    pub waited: Duration,
+    /// Why nothing is sent any more.
+    pub alarm: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Care {
+    pause: Mutex<Option<Duration>>,
+    pace: Mutex<Pace>,
+    /// Held during a request. When the one before ended.
+    last: tokio::sync::Mutex<Option<Instant>>,
+}
+
+pub(crate) struct Turn<'a> {
+    care: &'a Care,
+    last: tokio::sync::MutexGuard<'a, Option<Instant>>,
+}
+
+impl Care {
+    /// Waits until a request may go out. `None` when nobody asked for care.
+    pub async fn turn(&self) -> Result<Option<Turn<'_>>> {
+        let Some(pause) = *lock(&self.pause) else {
+            return Ok(None);
+        };
+        let mut last = self.last.lock().await;
+        if let Some(alarm) = &lock(&self.pace).alarm {
+            let detail = format!("nothing is sent any more after {alarm}");
+            return Err(Error::new(ErrorKind::Refused, detail));
+        }
+        if let Some(last) = *last {
+            let wait = pause.saturating_sub(last.elapsed());
+            sleep(wait).await;
+            lock(&self.pace).waited += wait;
+        }
+        lock(&self.pace).requests += 1;
+        // Should nobody wait for the end of this one.
+        *last = Some(Instant::now());
+        Ok(Some(Turn { care: self, last }))
+    }
+}
+
+impl Turn<'_> {
+    /// `answer` is missing when the connection broke.
+    pub fn look(mut self, label: &str, answer: Option<(StatusCode, &[u8])>) {
+        *self.last = Some(Instant::now());
+        let alarm = answer.and_then(|(status, body)| {
+            if status != StatusCode::OK {
+                return Some(format!("HTTP {}", status.as_u16()));
+            }
+            let text = crypto::open_answer(body.to_vec()).ok()?;
+            let code = alarm(&serde_json::from_str(&text).ok()?)?;
+            Some(format!("code {code}"))
+        });
+        if let Some(alarm) = alarm {
+            lock(&self.care.pace).alarm = Some(format!("{label}: {alarm}"));
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Parts of paths that change something, sign somebody in or out, or use up a

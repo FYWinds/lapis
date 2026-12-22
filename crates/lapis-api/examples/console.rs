@@ -76,7 +76,7 @@ fn run(options: &Options) -> Outcome<()> {
     if let Some(path) = options.save.as_ref().filter(|path| path.exists()) {
         return Err(format!("{} exists already", path.display()).into());
     }
-    let mut api = start(options.data.clone(), options.refresh)?;
+    let mut api = start(options.data.clone(), options.refresh, |_| {})?;
     if options.sign_out {
         ask(api.sign_out())?;
         println!("Signed out here. The service still counts this device as signed in.");
