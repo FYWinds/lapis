@@ -10,7 +10,7 @@ use gpui::{
 use crate::card::{DETAILS_LINE, TITLE_LINE};
 use crate::measure::text_width;
 use crate::{
-    ActiveTheme, CardShape, Columns, ComponentMeta, ComponentUse, component_meta, metrics,
+    ActiveTheme, CardShape, Columns, ComponentMeta, ComponentUse, component_meta, metrics, seen,
 };
 
 static META: ComponentMeta = component_meta!("CardGrid");
@@ -260,7 +260,7 @@ impl Element for TallGrid {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let mask = window.content_mask().bounds;
+        let mask = seen(window, cx);
         let (from, to) = (
             (mask.top() - bounds.top()).as_f32(),
             (mask.bottom() - bounds.top()).as_f32(),

@@ -23,6 +23,7 @@ use gpui::{
 };
 use gpui_base::{DeferredPopover, Easing, FocusTrapElement as _, GlobalState, POPUP_PRIORITY};
 
+use crate::inert::inert;
 use crate::menu::{Menu, MenuState, Outcome, menu_panel};
 use crate::{ActiveTheme, Glass, focus, motion};
 
@@ -749,7 +750,7 @@ fn content(
 }
 
 /// A panel of glass in the interface's type, to be grown by [`Growing`].
-fn frame(content: AnyElement, live: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+fn frame(content: AnyElement, cx: &App) -> gpui::Stateful<gpui::Div> {
     let theme = cx.theme();
     div()
         .id("panel")
@@ -759,10 +760,6 @@ fn frame(content: AnyElement, live: bool, cx: &App) -> gpui::Stateful<gpui::Div>
         .text_color(theme.text)
         .occlude()
         .child(content)
-        // One on its way out no longer reacts.
-        .when(!live, |panel| {
-            panel.child(div().absolute().inset_0().occlude())
-        })
 }
 
 fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
@@ -804,7 +801,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
     };
     let (opacity, scale) = growth(age(opened));
     let submenu_age = content.submenu.as_ref().map(|submenu| age(submenu.opened));
-    let panel = frame(content.root, true, cx)
+    let panel = frame(content.root, cx)
         .key_context(focus::MENU)
         .on_key_down(on_key)
         // Keeps Tab from moving focus out of what is open.
@@ -830,7 +827,7 @@ fn draw_open(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> Opt
     };
     let submenu = content.submenu.map(|submenu| {
         let (opacity, scale) = grown(SUBMENU_SEED, submenu_age.unwrap_or(GROW));
-        let panel = frame(submenu.panel, true, cx);
+        let panel = frame(submenu.panel, cx);
         let (panel, effect) = made(panel, look, room, cx.theme());
         Growing {
             child: panel.into_any_element(),
@@ -862,7 +859,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
             .opacity(opacity * (1. - progress))
             .scale(scale + (end - scale) * progress)
     };
-    let root = frame(content.root, false, cx);
+    let root = frame(content.root, cx);
     let (root, effect) = made(root, look, room, cx.theme());
     let root = Growing {
         child: root.id(("float", content.generation)).into_any_element(),
@@ -875,7 +872,7 @@ fn draw_leaving(room: Option<&FloatRoom>, window: &mut Window, cx: &mut App) -> 
     };
     let submenu = content.submenu.map(|submenu| {
         let (opacity, scale) = grown(SUBMENU_SEED, since.duration_since(submenu.opened));
-        let panel = frame(submenu.panel, false, cx);
+        let panel = frame(submenu.panel, cx);
         let (panel, effect) = made(panel, look, room, cx.theme());
         Growing {
             child: panel.into_any_element(),
@@ -944,6 +941,7 @@ impl RenderOnce for FloatLayer {
         if leaving.is_none() && open.is_none() && tip.is_none() {
             return layer;
         }
+        let leaving = leaving.map(|leaving| inert(leaving, true));
         layer.child(
             deferred(div().children(leaving).children(open).children(tip)).with_priority(PRIORITY),
         )

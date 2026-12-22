@@ -17,7 +17,7 @@ use gpui::{
 };
 use lapis_model::{Phase, PlayState};
 use lapis_store::settings::PageStyle;
-use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, motion};
+use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, inert, motion};
 
 use self::{
     geometry::{Geometry, Rect, STRIP},
@@ -536,31 +536,30 @@ impl PlayerPage {
             .backing(0.35)
             .shaded(0.2);
         let bounds = at.bounds();
-        Some(
-            div()
-                .id("page-sheet")
-                .absolute()
-                .left(bounds.left() + px(away))
-                .top(bounds.top())
-                .w(bounds.size.width)
-                .h(bounds.size.height)
-                .occlude()
-                .opacity((done * 1.6).min(1.))
-                .font(theme.font())
-                .text_size(theme.text_body)
-                .text_color(theme.text)
-                .child(glass.pane(cx))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .overflow_hidden()
-                        .rounded(theme.radius_lg)
-                        .children(old)
-                        .child(new),
-                )
-                .into_any_element(),
-        )
+        let sheet = div()
+            .id("page-sheet")
+            .absolute()
+            .left(bounds.left() + px(away))
+            .top(bounds.top())
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .occlude()
+            .opacity((done * 1.6).min(1.))
+            .font(theme.font())
+            .text_size(theme.text_body)
+            .text_color(theme.text)
+            .child(glass.pane(cx))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .overflow_hidden()
+                    .rounded(theme.radius_lg)
+                    .children(old)
+                    .child(new),
+            );
+        let is_leaving = self.sheet.target() == 0.;
+        Some(inert(sheet, is_leaving).into_any_element())
     }
 }
 
