@@ -151,11 +151,12 @@ struct TrayMenu {
 
 impl TrayMenu {
     fn new(takes_focus: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (playback, library, settings, artwork) = {
+        let (playback, library, thumbs, settings, artwork) = {
             let services = services(cx);
             (
                 services.playback.clone(),
                 services.library.clone(),
+                services.thumbs.clone(),
                 services.settings.clone(),
                 services.artwork.clone(),
             )
@@ -165,6 +166,7 @@ impl TrayMenu {
         let mut watching = vec![
             cx.observe(&playback, |_, _, cx| cx.notify()),
             cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe(&thumbs, |_, _, cx| cx.notify()),
             cx.observe(&artwork, |_, _, cx| cx.notify()),
             cx.observe_in(&settings, window, |this, settings, window, cx| {
                 let level = f32::from(settings.read(cx).remembered.volume);
@@ -314,7 +316,13 @@ impl TrayMenu {
                             ),
                     ),
             )
-            .children(now.and_then(|now| now.like_button("tray-like", cx)))
+            .children(now.map(|now| {
+                let heart = now.like_button("tray-like", cx);
+                let thumb = now.thumb_button("tray-thumb", cx);
+                div()
+                    .children(heart)
+                    .children(thumb.map(|it| it.size(px(26.))))
+            }))
     }
 
     fn transport(&self, cx: &App) -> impl IntoElement + use<> {
