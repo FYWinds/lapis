@@ -193,7 +193,7 @@ fn downloaded_entry(file: &Downloaded) -> Entry {
 
 impl Shelf {
     fn new(cx: &mut Context<Self>) -> Self {
-        let engine = services(cx).engine.clone();
+        let engine = &services(cx).engine;
         let (mut local, mut downloads) = (engine.local().watch(), engine.downloads().watch());
         let mut this = Self {
             local: engine.local().state(),

@@ -174,8 +174,8 @@ impl UpdatesPage {
     /// Whether the last of them is older than what counts as lately.
     fn goes_far(&self, cx: &App) -> bool {
         let mut all = self.all(cx).iter().rev();
-        let last = all.find(|episode| episode.published_at > 0);
-        last.is_some_and(|last| Calendar::now().days_since(last.published_at) > MONTH)
+        let last = all.find_map(|episode| episode.published_at);
+        last.is_some_and(|last| Calendar::now().days_since(last) > MONTH)
     }
 
     fn play_unheard(&self, cx: &mut Context<Self>) {

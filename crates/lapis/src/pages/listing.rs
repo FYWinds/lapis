@@ -137,47 +137,55 @@ impl Listing {
 
     // What the header of the page offers.
 
-    fn act(
-        &self,
-        act: fn(&SongList, &mut App),
-    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-        let songs = self.songs.clone();
-        move |_, _, cx| {
-            if let Some(songs) = &songs {
-                songs.update(cx, |songs, cx| act(songs, cx));
-            }
-        }
-    }
-
     pub fn play_button(&self, cx: &App) -> Button {
-        let songs = self.songs.as_ref().map(|songs| songs.read(cx));
-        let (label, icon) = if songs.is_some_and(|songs| songs.is_playing(cx)) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
-        Button::new("play-all", label)
-            .icon(icon)
-            .variant(ButtonVariant::Primary)
-            // As wide as with the other label.
-            .min_width(px(102.))
-            .disabled(self.len(cx) == 0)
-            .on_click(self.act(SongList::play_all))
+        play_button(self.songs.as_ref(), cx)
     }
 
     pub fn shuffle_button(&self, cx: &App) -> Button {
-        Button::new("shuffle-all", "随机播放")
-            .icon(IconName::Shuffle)
-            .disabled(self.len(cx) == 0)
-            .on_click(self.act(SongList::play_shuffled))
+        shuffle_button(self.songs.as_ref(), cx)
     }
+}
 
-    /// `pick` turns to the list first, if the page has other tabs.
-    pub fn pick_button(pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> IconButton {
-        IconButton::new("pick", IconName::ListChecks)
-            .tooltip("多选")
-            .on_click(pick)
-    }
+type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+fn acting(songs: Option<&Entity<SongList>>, act: fn(&SongList, &mut App)) -> OnClick {
+    let songs = songs.cloned();
+    Box::new(move |_, _, cx| {
+        if let Some(songs) = &songs {
+            songs.update(cx, |songs, cx| act(songs, cx));
+        }
+    })
+}
+
+/// Plays a list, which there may not be yet, or pauses it.
+pub fn play_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
+    let list = songs.map(|songs| songs.read(cx));
+    let (label, icon) = if list.is_some_and(|list| list.is_playing(cx)) {
+        ("暂停", IconName::PauseFilled)
+    } else {
+        ("播放全部", IconName::PlayFilled)
+    };
+    Button::new("play-all", label)
+        .icon(icon)
+        .variant(ButtonVariant::Primary)
+        // As wide as with the other label.
+        .min_width(px(102.))
+        .disabled(list.is_none_or(SongList::is_empty))
+        .on_click(acting(songs, SongList::play_all))
+}
+
+pub fn shuffle_button(songs: Option<&Entity<SongList>>, cx: &App) -> Button {
+    Button::new("shuffle-all", "随机播放")
+        .icon(IconName::Shuffle)
+        .disabled(songs.is_none_or(|songs| songs.read(cx).is_empty()))
+        .on_click(acting(songs, SongList::play_shuffled))
+}
+
+/// `pick` turns to the list first, if the page has other tabs.
+pub fn pick_button(pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> IconButton {
+    IconButton::new("pick", IconName::ListChecks)
+        .tooltip("多选")
+        .on_click(pick)
 }
 
 /// For the top bar, once the header with the buttons is out of sight.

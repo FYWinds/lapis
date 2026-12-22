@@ -5,7 +5,6 @@ mod arrangement;
 mod artwork;
 mod asked;
 mod baking;
-#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
 mod collection;
 mod comments;
@@ -24,7 +23,6 @@ mod library;
 mod listened;
 mod login;
 mod logs;
-#[allow(dead_code, reason = "comes with the full page")]
 mod lyrics;
 #[cfg(all(test, feature = "devtools"))]
 mod made_up;
@@ -53,15 +51,12 @@ mod side_panel;
 mod sidebar;
 mod song_actions;
 mod song_list;
-#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod song_marks;
-#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod song_rows;
 mod songs;
 mod stock;
 mod switch;
 mod tag_picker;
-#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod things;
 mod thumbs;
 mod top_bar;

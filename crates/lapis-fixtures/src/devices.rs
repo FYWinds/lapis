@@ -50,7 +50,7 @@ fn all() -> Vec<Device> {
         name: name.into(),
         kind,
         place: (!place.is_empty()).then(|| place.into()),
-        last_active: now() - ago,
+        last_active: Some(now() - ago),
         signed_in_by: (!by.is_empty()).then(|| by.into()),
         current: key == "here",
     };

@@ -16,8 +16,9 @@ use std::{
 
 use blocking::unblock;
 use bytes::{Bytes, BytesMut};
+use lapis_api::Proxy;
 use lapis_model::{Answer, Error, ErrorKind, Result};
-use lapis_store::settings::{self, ProxyMode, ProxyProtocol};
+use lapis_store::settings::{self, ProxyMode};
 use md5::{Digest, Md5};
 use reqwest::{Client, StatusCode, Url};
 use tokio::{
@@ -354,39 +355,15 @@ fn client(proxy: &settings::Proxy) -> io::Result<Client> {
         // Far from the servers one connection is slow, whatever it is asked for
         // at the same time: from another continent, three times as slow as many.
         .http1_only();
-    let builder = match proxy.mode {
-        ProxyMode::System => builder,
-        ProxyMode::None => builder.no_proxy(),
-        ProxyMode::Custom => {
-            // Its own check of what a host is, so that both go the same way.
-            super::settings::proxy(proxy).ok_or(io::ErrorKind::InvalidInput)?;
-            builder.proxy(custom(proxy)?)
+    let proxy = super::settings::proxy(proxy).ok_or(io::ErrorKind::InvalidInput)?;
+    let builder = match proxy {
+        Proxy::System => builder,
+        Proxy::None => builder.no_proxy(),
+        Proxy::Custom(server) => {
+            builder.proxy(reqwest::Proxy::all(server.url()).map_err(io::Error::other)?)
         }
     };
     builder.build().map_err(io::Error::other)
-}
-
-fn custom(proxy: &settings::Proxy) -> io::Result<reqwest::Proxy> {
-    let scheme = match proxy.protocol {
-        ProxyProtocol::Http => "http",
-        // The proxy looks up the names of hosts.
-        ProxyProtocol::Socks5 => "socks5h",
-    };
-    let host = proxy.host.as_deref().unwrap_or_default().trim();
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    let port = proxy.port.unwrap_or_default();
-    let mut url = Url::parse(&format!("{scheme}://{host}:{port}")).map_err(io::Error::other)?;
-    if let Some(user) = proxy.user.as_deref().filter(|user| !user.is_empty()) {
-        let login = url
-            .set_username(user)
-            .and_then(|()| url.set_password(proxy.password.text()));
-        login.map_err(|()| io::ErrorKind::InvalidInput)?;
-    }
-    reqwest::Proxy::all(url).map_err(io::Error::other)
 }
 
 impl Web {

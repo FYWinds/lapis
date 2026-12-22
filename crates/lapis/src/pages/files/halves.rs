@@ -1,15 +1,17 @@
 //! The music of this machine and the downloads: one page whose title leads
 //! from one to the other.
 
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Window, prelude::*,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render,
+    SharedString, Task, Window, div, prelude::*, px,
 };
+use lapis_ui::format::thousands;
 use lapis_ui::{
-    ComponentMeta, ComponentUse, CoverArt, IconName, InputState, PageFrame, PageScroll, Toast,
-    component_meta, toast,
+    ActiveTheme, ComponentMeta, ComponentUse, CoverArt, Icon, IconName, InputState, ListGuide,
+    ListHeader, PageFrame, PageScroll, Toast, component_meta, metrics, toast,
 };
 
 use super::downloads::Downloads;
@@ -18,7 +20,9 @@ use super::groups::{DOWNLOADS, LOCAL};
 use super::local::Local;
 use super::shelf::shelf;
 use crate::navigator::{self, Headline, Page};
+use crate::pages::listing::headline;
 use crate::route::Route;
+use crate::song_list::{Entry, count_found};
 
 static META: ComponentMeta = component_meta!("FilesPage");
 
@@ -47,8 +51,96 @@ pub struct HalvesPage {
     scroll: PageScroll,
 }
 
-/// A half has the words that are looked for searched for in the other one.
-pub struct Cross(pub SharedString);
+/// One half as it is drawn, to be put together with what is around it.
+pub struct View {
+    pub header: ListHeader,
+    pub body: AnyElement,
+    pub guide: Option<ListGuide>,
+    pub above: Vec<AnyElement>,
+}
+
+/// The words are to be looked for in the other half.
+struct Cross(SharedString);
+
+/// Says how many songs of the other half have the words that are looked for,
+/// and leads to them.
+pub struct Elsewhere {
+    /// What the other half is called.
+    name: &'static str,
+    words: SharedString,
+    count: usize,
+    counting: Task<()>,
+}
+
+impl EventEmitter<Cross> for Elsewhere {}
+
+impl Elsewhere {
+    pub fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            words: SharedString::default(),
+            count: 0,
+            counting: Task::ready(()),
+        }
+    }
+
+    pub fn look(&mut self, words: SharedString, songs: Arc<[Entry]>, cx: &mut Context<Self>) {
+        self.count = 0;
+        self.words = words.clone();
+        cx.notify();
+        if words.trim().is_empty() {
+            self.counting = Task::ready(());
+            return;
+        }
+        let work = cx.background_spawn(async move { count_found(&songs, &words) });
+        self.counting = cx.spawn(async move |this, cx| {
+            let found = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.count = found;
+                cx.notify();
+            });
+        });
+    }
+}
+
+impl Render for Elsewhere {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.count == 0 {
+            return div();
+        }
+        let theme = cx.theme();
+        let ink = theme.text_secondary;
+        let (hover, pressed, text) = (theme.hover, theme.pressed, theme.text);
+        let icon = |icon| Icon::new(icon).size(px(14.)).color(ink);
+        let button = div()
+            .id("found-elsewhere")
+            .h(px(30.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .rounded(px(15.))
+            .bg(hover)
+            .text_size(theme.text_small)
+            .text_color(ink)
+            .cursor_pointer()
+            .hover(move |style| style.bg(pressed).text_color(text))
+            .on_click(cx.listener(|this, _, _, cx| cx.emit(Cross(this.words.clone()))))
+            .child(icon(IconName::Search))
+            .child(format!(
+                "「{}」里也有 {} 首",
+                self.name,
+                thousands(self.count)
+            ))
+            .child(icon(IconName::ChevronRight));
+        div()
+            .px(px(metrics::GUTTER))
+            .pb(px(6.))
+            .flex()
+            .child(button)
+    }
+}
 
 impl HalvesPage {
     pub fn new(half: Half, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -57,12 +149,14 @@ impl HalvesPage {
         let downloads = cx.new(|cx| Downloads::new(scroll.clone(), window, cx));
         cx.observe(&local, |_, _, cx| cx.notify()).detach();
         cx.observe(&downloads, |_, _, cx| cx.notify()).detach();
-        cx.subscribe_in(&local, window, |this, _, Cross(words), window, cx| {
+        let elsewhere = local.read(cx).elsewhere.clone();
+        cx.subscribe_in(&elsewhere, window, |this, _, Cross(words), window, cx| {
             let find = this.downloads.read(cx).find.clone();
             cross(Route::Downloads, &find, words, window, cx);
         })
         .detach();
-        cx.subscribe_in(&downloads, window, |this, _, Cross(words), window, cx| {
+        let elsewhere = downloads.read(cx).elsewhere.clone();
+        cx.subscribe_in(&elsewhere, window, |this, _, Cross(words), window, cx| {
             let find = this.local.read(cx).find.clone();
             cross(Route::Local, &find, words, window, cx);
         })
@@ -141,35 +235,21 @@ impl Page for HalvesPage {
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
-        let page = this.clone();
-        let (half, local, downloads) = {
-            let this = this.read(cx);
-            (this.half, this.local.clone(), this.downloads.clone())
+        let this = this.read(cx);
+        let (title, sign, list) = match this.half {
+            Half::Local => (LOCAL, IconName::HardDrive, &this.local.read(cx).list),
+            Half::Downloads => (
+                DOWNLOADS,
+                IconName::Download,
+                this.downloads.read(cx).list(),
+            ),
         };
-        let playing = match half {
-            Half::Local => local.read(cx).is_playing(cx),
-            Half::Downloads => downloads.read(cx).is_playing(cx),
-        };
-        let title = match half {
-            Half::Local => LOCAL,
-            Half::Downloads => DOWNLOADS,
-        };
-        Some(Headline {
-            title: title.into(),
-            cover: CoverArt::Sign(match half {
-                Half::Local => IconName::HardDrive,
-                Half::Downloads => IconName::Download,
-            }),
-            playing,
-            play: Some(Rc::new(move |_, cx| {
-                page.update(cx, |page, cx| match page.half {
-                    Half::Local => page.local.update(cx, |local, cx| local.play_all(cx)),
-                    Half::Downloads => {
-                        page.downloads.update(cx, |it, cx| it.play_all(cx));
-                    }
-                });
-            })),
-        })
+        Some(headline(
+            title,
+            CoverArt::Sign(sign),
+            Some(list.clone()),
+            cx,
+        ))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -249,7 +329,8 @@ mod tests {
             navigator.update(cx, |navigator, cx| navigator.go_back(cx));
         }
         let local = first.read_with(cx, |page, _| page.local.clone());
-        local.update(cx, |_, cx| cx.emit(Cross("rain".into())));
+        let elsewhere = local.read_with(cx, |local, _| local.elsewhere.clone());
+        elsewhere.update(cx, |_, cx| cx.emit(Cross("rain".into())));
 
         let words = |page: &Entity<HalvesPage>, cx: &App| {
             page.read(cx).downloads.read(cx).find.read(cx).value()

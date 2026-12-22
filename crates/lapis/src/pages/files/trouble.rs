@@ -12,7 +12,7 @@ use lapis_ui::{
     ActiveTheme, Button, Cover, IconName, Message, Section, Spinner, Toast, metrics, toast,
 };
 
-use super::rows::{self, cannot_match, find_again, match_file, problem};
+use super::rows::{self, cannot_match, find_again, match_file, not_back, problem, title_of};
 use super::shelf::{Shelf, shelf};
 use super::{more_line, name_of, shown, tile, two_lines};
 use crate::artwork;
@@ -87,14 +87,6 @@ fn row(
 
 fn small(id: impl Into<gpui::ElementId>, label: &'static str) -> Button {
     Button::new(id, label).small()
-}
-
-fn title_of(song: &LocalSong) -> SharedString {
-    let title = match song.online.song() {
-        Some(online) => &online.title,
-        None => &song.tags.title,
-    };
-    title.clone().into()
 }
 
 type Toggle = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
@@ -296,8 +288,7 @@ fn ignore(songs: &[Arc<LocalSong>], cx: &mut App) {
                     cx,
                     said.action("撤销", move |_, cx| {
                         let answer = services(cx).engine.local().restore(ids.clone());
-                        cx.background_spawn(async move { drop(answer.await) })
-                            .detach();
+                        not_back(answer, false, cx);
                     }),
                 );
             }

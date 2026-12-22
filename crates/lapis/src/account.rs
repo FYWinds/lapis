@@ -21,7 +21,6 @@ use crate::{
 };
 
 /// What only somebody who is signed in can do.
-#[allow(dead_code, reason = "the pages that need the others are not built yet")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     /// A song.

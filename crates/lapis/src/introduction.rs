@@ -494,7 +494,7 @@ mod tests {
             play_count: 0,
             mark: None,
             number: None,
-            published_at: 0,
+            published_at: None,
             duration: HOUR,
             description: Some(text.into()),
             songs: Vec::new(),

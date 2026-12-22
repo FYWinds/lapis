@@ -202,7 +202,7 @@ fn file(number: u64, now: i64) -> CloudFile {
         matched,
         name: name.into(),
         bitrate,
-        added_at: now - number as i64 * 9 * 3_600_000,
+        added_at: Some(now - number as i64 * 9 * 3_600_000),
     }
 }
 
@@ -313,7 +313,7 @@ impl Drive {
             name: name.into(),
             size,
             bitrate: upload.bitrate,
-            added_at: now,
+            added_at: Some(now),
         };
         self.files.retain(|other| other.song.id != file.song.id);
         self.files.insert(0, file.clone());

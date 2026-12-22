@@ -2,26 +2,26 @@
 //! of it, with the way to the whole in the catalogue.
 
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task, Window, div,
     prelude::*, px,
 };
-use lapis_model::{LocalPart, Origin, Playability};
+use lapis_model::{LocalPart, Origin};
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
-    Button, ButtonVariant, ComponentMeta, ComponentUse, CoverArt, IconButton, IconName, Message,
-    PageFrame, PageHeader, PageScroll, TrackColumn, component_meta,
+    Button, ComponentMeta, ComponentUse, CoverArt, IconName, Message, PageFrame, PageHeader,
+    PageScroll, TrackColumn, component_meta,
 };
 
 use super::groups::{self, Opened, opened, page_of};
-use super::local::{pending, spec};
+use super::list::{LIBRARY, library};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::shown;
 use crate::artwork;
 use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
 use crate::outside::open_folder;
+use crate::pages::listing::{headline, pick_button, play_button, shuffle_button};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
@@ -89,7 +89,7 @@ impl PartPage {
         if let Some(list) = &self.list {
             return list.update(cx, |list, cx| list.renew(entries, sliding, cx));
         }
-        let mut spec = spec(groups::part_source(self.part, &self.title()));
+        let mut spec = library(groups::part_source(self.part, &self.title()));
         if matches!(self.part, LocalPart::Album(_)) {
             spec.dense = true;
             spec.columns = Rc::new(|width, _| {
@@ -138,31 +138,14 @@ impl PartPage {
         title.unwrap_or_else(|| "找不到了".into())
     }
 
-    fn is_playing(&self, cx: &App) -> bool {
-        services(cx)
-            .playback
-            .read(cx)
-            .plays_from(Origin::LocalPart(self.part))
-            == Some(true)
-    }
-
-    fn play_all(&self, cx: &mut Context<Self>) {
-        if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.play_all(cx));
-        }
-    }
-
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> PageHeader {
         let kind = match self.part {
             LocalPart::Album(_) => "专辑",
             LocalPart::Artist(_) => "歌手",
             LocalPart::Folder(_) => "文件夹",
         };
-        let header = PageHeader::new("header", &self.scroll, self.title()).small(
-            format!("本地音乐里的{kind}"),
-            |_, _, cx| back(cx),
-            cx,
-        );
+        let header = PageHeader::new("header", &self.scroll, self.title())
+            .small(format!("本地音乐里的{kind}"), |_, _, cx| back(cx));
         let Some(opened) = &self.opened else {
             return header.bare();
         };
@@ -187,40 +170,16 @@ impl PartPage {
             )),
             _ => header.fact(format!("{} 首", thousands(count))),
         };
-        let time: Duration = songs.iter().filter_map(|song| song.duration).sum();
         let bytes: u64 = songs.iter().map(|song| song.size).sum();
-        header = header.fact(length(time)).fact(size(bytes));
+        let list = self.list.as_ref();
+        let known = list.map(|list| (list.read(cx).known(), list.read(cx).len()));
+        let (known, all) = known.unwrap_or_default();
+        header = header.fact(length(known.length)).fact(size(bytes));
 
-        let entries = shelf(cx).read(cx).entries_of(songs);
-        let plays = |entry: &Entry| {
-            let song = entry.song.as_ref();
-            song.is_some_and(|song| song.access.play == Playability::Playable)
-        };
-        let is_silent = !entries.iter().any(plays);
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
+        let is_silent = known.blocked == all;
         header = header
-            .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_silent)
-                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_silent)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(list) = &this.list {
-                            list.update(cx, |list, cx| list.play_shuffled(cx));
-                        }
-                    })),
-            );
+            .action(play_button(list, cx).disabled(is_silent))
+            .action(shuffle_button(list, cx).disabled(is_silent));
         if let Some(route) = opened.page.and_then(page_of) {
             let label = match self.part {
                 LocalPart::Artist(_) => "歌手页",
@@ -237,22 +196,11 @@ impl PartPage {
                     .on_click(move |_, _, cx| open_folder(path.to_path_buf(), cx)),
             );
         }
-        header.action(
-            IconButton::new("pick", IconName::ListChecks)
-                .tooltip("多选")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let Some(list) = &this.list else {
-                        return;
-                    };
-                    list.update(cx, |list, cx| {
-                        if list.is_picking() {
-                            list.drop_picks(cx);
-                        } else {
-                            list.start_picking(cx);
-                        }
-                    });
-                })),
-        )
+        header.action(pick_button(cx.listener(|this, _, _, cx| {
+            if let Some(list) = &this.list {
+                list.update(cx, SongList::toggle_picking);
+            }
+        })))
     }
 }
 
@@ -275,26 +223,15 @@ impl Page for PartPage {
     }
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
-        let page = this.clone();
-        let picture = {
-            let opened = this.read(cx).opened.as_ref()?;
-            opened
-                .path
-                .is_none()
-                .then(|| groups::picture(&opened.songs))
-        };
+        let page = this.read(cx);
+        let (title, list) = (page.title(), page.list.clone());
+        let opened = page.opened.as_ref()?;
+        let picture = (opened.path.is_none()).then(|| groups::picture(&opened.songs));
         let cover = match picture {
             Some((artwork, seed)) => artwork::cover(&artwork, seed, px(HEADLINE_COVER), window, cx),
             None => CoverArt::Sign(IconName::Folder),
         };
-        Some(Headline {
-            title: this.read(cx).title(),
-            cover,
-            playing: this.read(cx).is_playing(cx),
-            play: Some(Rc::new(move |_, cx| {
-                page.update(cx, |page, cx| page.play_all(cx));
-            })),
-        })
+        Some(headline(title, cover, list, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
@@ -311,7 +248,7 @@ impl Render for PartPage {
         let is_ready = shelf(cx).read(cx).is_ready();
         let is_there = self.opened.as_ref().is_some_and(|it| !it.songs.is_empty());
         let page = match self.list.clone() {
-            _ if !is_ready => frame.child(pending(&self.scroll, 960., "加入时间")),
+            _ if !is_ready => frame.child(LIBRARY.pending(&self.scroll)),
             Some(list) if is_there => {
                 let mut frame = frame
                     .child(div().child(list.clone()))

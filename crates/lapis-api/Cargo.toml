@@ -61,5 +61,6 @@ name = "changes"
 required-features = ["probe"]
 
 [dev-dependencies]
+futures-lite = "2.7.0"
 qrcode = { version = "0.15.0", default-features = false }
 tempfile = "3.27.0"

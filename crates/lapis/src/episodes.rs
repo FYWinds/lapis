@@ -96,12 +96,12 @@ pub fn price(episode: &Episode) -> Option<&'static str> {
 
 /// When it came out, where the service tells.
 pub fn day(episode: &Episode, calendar: &Calendar) -> Option<String> {
-    (episode.published_at > 0).then(|| calendar.on_day(episode.published_at))
+    episode.published_at.map(|at| calendar.on_day(at))
 }
 
 /// The same with the year, for a column of them.
 pub fn date(episode: &Episode, calendar: &Calendar) -> Option<String> {
-    (episode.published_at > 0).then(|| calendar.date(episode.published_at))
+    episode.published_at.map(|at| calendar.date(at))
 }
 
 /// How long it is, where the service tells.
@@ -352,17 +352,9 @@ impl Group {
         }
     }
 
+    /// Plays them from this one on, or pauses it.
     pub fn play(&self, at: usize, cx: &mut App) {
         play(&self.episodes, at, self.source.clone(), cx);
-    }
-
-    /// The same, or pauses it.
-    pub fn toggle(&self, at: usize, cx: &mut App) {
-        if playing(self.episodes[at].id, cx).is_some() {
-            services(cx).playback.read(cx).toggle(cx);
-        } else {
-            self.play(at, cx);
-        }
     }
 
     pub fn menu(&self, at: usize, cx: &mut App) -> Menu {

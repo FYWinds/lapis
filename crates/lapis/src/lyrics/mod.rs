@@ -148,12 +148,12 @@ impl CurrentLyrics {
         let Some(place) = self.place else {
             return;
         };
-        let engine = services(cx).engine.clone();
+        let engine = &services(cx).engine;
         let answer: Answer<Lyrics> = match place {
             Place::Song(id) => engine.ask(|it| it.lyrics(id)),
             Place::Cloud(id) => engine.ask(|it| it.cloud_lyrics(id)),
             Place::File(file, song) => {
-                let beside = engine.local_lyrics(file);
+                let beside = engine.local().lyrics(file);
                 let known = song.map(|id| engine.ask(|it| it.lyrics(id)));
                 Box::pin(async move {
                     if let Ok(Some(sheet)) = beside.await {

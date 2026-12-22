@@ -158,7 +158,7 @@ pub enum BadgeTone {
 }
 
 /// A very short label attached to something, such as the quality of a stream.
-#[derive(IntoElement)]
+#[derive(IntoElement, Clone)]
 pub struct Badge {
     label: SharedString,
     tone: BadgeTone,

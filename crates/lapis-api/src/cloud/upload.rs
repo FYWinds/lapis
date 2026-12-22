@@ -37,7 +37,7 @@ use super::{
 use crate::{
     Api,
     client::{Client, Epoch},
-    crypto,
+    cookies, crypto,
     params::{Params, escape},
     records::json::{List, loose},
     transport::{Reply, Request, receive},
@@ -380,9 +380,7 @@ impl Client {
         if record.bitrate == 0 {
             record.bitrate = kbps;
         }
-        if record.add_time == 0 {
-            record.add_time = crate::cookies::now();
-        }
+        record.add_time.get_or_insert_with(cookies::now);
         record.song_name.get_or_insert_with(|| title.into());
         record.artist.get_or_insert(tags.artist);
         record.album.get_or_insert(tags.album);

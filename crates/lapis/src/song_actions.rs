@@ -102,7 +102,6 @@ pub fn play_next(picks: &[Pick], source: Source, cx: &mut App) {
 }
 
 /// The same with everything that is in something of this name.
-#[allow(dead_code, reason = "the pages that need it are not built yet")]
 pub fn line_up(title: &str, list: Vec<Candidate>, source: Source, cx: &mut App) {
     let blocked = |it: &Candidate| matches!(it.play, Some(Playability::Blocked(_)));
     if list.iter().all(blocked) {
