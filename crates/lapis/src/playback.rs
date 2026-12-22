@@ -216,6 +216,13 @@ impl Playback {
                 services(cx).engine.keep_episode(spot);
             }
         }
+        if moves
+            && turned
+            && let Some(track @ Track::Episode(_)) = self.track()
+        {
+            // Should it be repeated, that is from its beginning.
+            services(cx).engine.player().set_start(track, None);
+        }
         if moves && std::mem::take(&mut self.is_new) {
             self.begin(cx);
         }
@@ -233,10 +240,7 @@ impl Playback {
         let Some(track @ Track::Episode(id)) = self.track() else {
             return;
         };
-        let player = services(cx).engine.player();
-        let at = player.position().at;
-        // Should it be repeated, that is from its beginning.
-        player.set_start(track, None);
+        let at = services(cx).engine.player().position().at;
         if at < EpisodeProgress::BEGUN {
             return;
         }

@@ -36,17 +36,31 @@ const PLAIN: &str = "\
 
 这一期没有结论，只有声音。";
 
-const SHORT_TIMES: &str = "\
+/// More than fit on a page, the first of them not at the beginning.
+const MANY_TIMES: &str = "\
 00:40 渡轮离岸
-06:15 点唱机的钥匙在谁手里
-15:50 最后一首";
+01:20 船长的早饭
+02:05 甲板上的第一首
+03:10 点唱机的钥匙在谁手里
+04:00 雾里的汽笛
+05:15 一个硬币能点几首
+06:15 售票员的歌单
+07:30 被点得最多的那首
+08:45 从来没人点过的那首
+10:00 船舱里的回声
+11:20 对岸的灯
+12:40 两个赶末班的人
+13:55 点唱机坏了的那个冬天
+15:50 修它的人
+17:10 最后一首
+18:30 靠岸";
 
 /// Gives an episode its introduction and its songs.
 pub fn describe(mut episode: Episode) -> Episode {
     let EpisodeId(number) = episode.id;
     let (text, songs) = match number % 5 {
         0 => (Some(PLAIN), 0),
-        1 => (Some(SHORT_TIMES), 4),
+        1 => (Some(MANY_TIMES), 4),
         2 => {
             episode.duration = Duration::from_secs(4_065);
             (Some(TIMES), 5)

@@ -329,7 +329,10 @@ impl Render for EpisodeView {
             Some(introduction) if is_large => self.times(introduction, em, window, cx),
             Some(introduction) => {
                 let text = introduction.text(window, cx);
-                let songs = introduction.songs(window, cx);
+                // Rows of songs are the same everywhere.
+                let songs = introduction
+                    .songs(window, cx)
+                    .map(|songs| div().text_size(cx.theme().text_body).child(songs));
                 vec![div().child(text).children(songs).into_any_element()]
             }
             None if self.playback.read(cx).has_lost_episode() => {
@@ -357,8 +360,8 @@ impl Render for EpisodeView {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, _| this.touch()),
             )
-            .pt(px(metrics.top + if is_large { 40. } else { 26. }))
-            .pb(px(if is_large { 112. } else { 40. }))
+            .pt(px(metrics.top + 26.))
+            .pb(px(if is_large { 72. } else { 40. }))
             .pl(px(metrics.left - pad))
             .pr(px(metrics.right - pad))
             .flex()

@@ -116,12 +116,13 @@ impl Engine {
             Ok(begun) => begun,
             Err(error) => return log::error!("nobody knows where episodes were left: {error}"),
         };
-        let queue = self.player.snapshot().queue;
-        let current = queue.current().map(|entry| entry.track);
+        let snapshot = self.player.snapshot();
+        let current = snapshot.queue.current().map(|entry| entry.track);
+        let plays = matches!(snapshot.state, PlayState::Playing | PlayState::Loading);
         for one in begun {
             let track = Track::Episode(one.progress.episode);
-            // The queue knows better about that one.
-            if Some(track) != current {
+            // What plays is on its way already.
+            if Some(track) != current || !plays {
                 self.player.set_start(track, Some(one.progress.resume_at()));
             }
         }
