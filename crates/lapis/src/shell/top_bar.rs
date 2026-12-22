@@ -1,15 +1,16 @@
 use gpui::{
-    AnyElement, Context, ElementId, Entity, Focusable as _, FontWeight, IntoElement, Render,
+    AnyElement, App, Context, ElementId, Entity, Focusable as _, FontWeight, IntoElement, Render,
     Subscription, Window, WindowControlArea, div, prelude::*, px,
 };
 use gpui_base::{Presence, spring, transition};
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt, Glass, IconButton,
-    IconName, InputState, ScrollEdge, component_meta, motion,
+    ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt, Glass, GlassButton,
+    Icon, IconButton, IconName, InputState, ScrollEdge, component_meta, motion,
 };
 
 use crate::search::{self, SearchPanel};
+use crate::services::services;
 use crate::shell::account::AccountCapsule;
 use crate::shell::navigator::{HEADLINE_COVER, Navigator};
 
@@ -27,7 +28,7 @@ pub struct TopBar {
     search: Entity<InputState>,
     panel: Entity<SearchPanel>,
     account: Entity<AccountCapsule>,
-    _watching: Subscription,
+    _watching: [Subscription; 2],
 }
 
 impl TopBar {
@@ -35,11 +36,15 @@ impl TopBar {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、歌单"));
         let panel = cx.new(|cx| SearchPanel::new(&search, &navigator, window, cx));
         search::install(&panel, cx);
+        let network = services(cx).network.clone();
         Self {
             search,
             panel,
             account: cx.new(AccountCapsule::new),
-            _watching: cx.observe(&navigator, |_, _, cx| cx.notify()),
+            _watching: [
+                cx.observe(&navigator, |_, _, cx| cx.notify()),
+                cx.observe(&network, |_, _, cx| cx.notify()),
+            ],
             navigator,
         }
     }
@@ -173,6 +178,30 @@ impl TopBar {
     }
 }
 
+/// Says that there is no network: pages show what they had the last time, which
+/// looks the same. A press tries again now.
+fn offline(cx: &App) -> Option<impl IntoElement + use<>> {
+    if !services(cx).network.read(cx).is_offline() {
+        return None;
+    }
+    let theme = cx.theme();
+    let capsule = GlassButton::new("offline", px(CAPSULE / 2.))
+        .h(px(CAPSULE))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_color(theme.text_secondary)
+        .child(Icon::new(IconName::WifiOff).color(theme.danger))
+        .child("没有网络")
+        .on_click(|_, _, cx| {
+            let answer = services(cx).ask(|it| it.refresh_account());
+            cx.background_spawn(async move { drop(answer.await) })
+                .detach();
+        });
+    Some(div().flex_none().occlude().child(capsule))
+}
+
 impl Render for TopBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scroll = self.navigator.read(cx).current().scroll.clone();
@@ -219,6 +248,7 @@ impl Render for TopBar {
                     .child(div().flex_none().occlude().w(px(width)).child(field))
                     .children(headline)
                     .child(div().flex_1())
+                    .children(offline(cx))
                     .child(div().flex_none().occlude().child(self.account.clone())),
             );
         div()
