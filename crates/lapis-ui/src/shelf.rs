@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Effect, ElementId, IntoElement, LinearMask, Pixels, RenderOnce, ScrollHandle,
-    Window, div, mask_stop, point, prelude::*, px, with_effect,
+    AnyElement, App, Effect, ElementId, IntoElement, LinearMask, MouseButton, Pixels, RenderOnce,
+    ScrollHandle, Window, div, mask_stop, point, prelude::*, px, with_effect,
 };
 
 use crate::{
@@ -156,7 +156,9 @@ impl RenderOnce for Shelf {
                     .border_color(theme.border_strong)
                     .shadow(theme.shadow_floating())
                     .cursor_pointer()
-                    .occlude()
+                    // Not occluding: the shelf would no longer count as hovered
+                    // and take the button away from under the pointer.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .invisible()
                     .group_hover(GROUP, |style| style.visible())
                     .child(

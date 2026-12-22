@@ -302,6 +302,7 @@ async fn run(
             })
             .ok_or("no such choice")?;
         }
+        "exercise" => cx.update(crate::frame_log::exercise),
         "theme" => {
             let mode = words.next().and_then(AppearanceMode::from_id);
             let mode = mode.ok_or("no such theme")?;

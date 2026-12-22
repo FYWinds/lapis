@@ -9,12 +9,14 @@ use gpui::{
 };
 use lapis_model::{ArtistId, Artwork, Playlist, PlaylistKind};
 use lapis_ui::format::{self, Calendar, thousands};
-use lapis_ui::{ActiveTheme, Chip, Cover, Shelf, metrics};
+use lapis_ui::{ActiveTheme, Chip, Cover, PageRoom, Shelf, metrics};
 
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::SongList;
 use crate::{account, artwork, navigator, search};
+
+const WIDTH: f32 = 760.;
 
 /// So many artists are named, and only those with more than one song.
 const ARTISTS: usize = 10;
@@ -242,7 +244,7 @@ impl Render for Details {
         let facts = facts.into_iter().filter_map(|(name, value)| {
             Some(
                 div()
-                    .w(px(136.))
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
@@ -255,8 +257,12 @@ impl Render for Details {
                     .child(value?),
             )
         });
+        // As many as fit with at least 120 each.
+        let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+        let inner = page.min(px(WIDTH)) - px(2. * metrics::GUTTER);
+        let columns = ((inner + px(24.)) / px(144.)).max(1.) as u16;
         let words = div()
-            .max_w(px(760.))
+            .max_w(px(WIDTH))
             .pt(px(12.))
             .pb(px(32.))
             .px(px(metrics::GUTTER))
@@ -267,8 +273,8 @@ impl Render for Details {
             .children(tags)
             .child(
                 div()
-                    .flex()
-                    .flex_wrap()
+                    .grid()
+                    .grid_cols(columns)
                     .gap_x(px(24.))
                     .gap_y(px(16.))
                     .children(facts),
