@@ -465,10 +465,6 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
     let title = now.now.as_ref().map(Track::line);
     let turned = before.now != now.now;
     if turned {
-        if let Some(lapis_model::Track::Episode(episode)) = now.now.as_ref().map(|now| now.track) {
-            let thumbs = services(cx).thumbs.clone();
-            thumbs.update(cx, |thumbs, cx| thumbs.want(episode, cx));
-        }
         let title = title.clone().unwrap_or_else(|| "lapis".to_owned());
         let icon = tray_icon();
         let main = cx.global::<Desktop>().main;

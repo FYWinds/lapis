@@ -89,22 +89,17 @@ pub(super) struct Core {
     from: Duration,
     paused: bool,
     failed: Option<Error>,
-    /// Goes on after a failure, with its number.
-    skip: Option<(u64, Task<()>)>,
-    tick: Option<Task<()>>,
+    jobs: HashMap<Errand, Job>,
     /// The current or the next track did not play from this file. Is seen to
     /// with the next load.
     bad: Option<Bad>,
 
     timer: Option<Timer>,
-    /// Rings when the time of the timer has come.
-    alarm: Option<Task<()>>,
 
     /// The last song to roam is over, or was left, and no other is there yet.
     out_of_songs: bool,
-    /// More songs to roam are asked for, which are to be like these.
-    asking: Option<(Vec<SongId>, Task<()>)>,
-    heartbeat: Option<Task<()>>,
+    /// What the songs that are asked for are to be like.
+    asked_like: Vec<SongId>,
     /// Songs that came with an answer of the service, not with a list.
     picked: HashMap<SongId, Song>,
     setback: Option<Setback>,
@@ -124,6 +119,26 @@ pub(super) struct Core {
     last_number: u64,
     /// What everybody was told last.
     told: Option<Snapshot>,
+}
+
+/// What is under way at most once.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Errand {
+    /// Seeing now and then what is worth loading.
+    Tick,
+    /// Going on after a failure.
+    Skip,
+    /// Stopping when the time of the timer has come.
+    Alarm,
+    /// Asking for more songs to roam.
+    Songs,
+    /// Asking for the songs of the heartbeat mode.
+    Heartbeat,
+}
+
+struct Job {
+    number: u64,
+    _task: Task<()>,
 }
 
 /// What is known about a song.
@@ -242,14 +257,11 @@ impl Core {
             from: at,
             paused: true,
             failed: None,
-            skip: None,
-            tick: None,
+            jobs: HashMap::new(),
             bad: None,
             timer: None,
-            alarm: None,
             out_of_songs: false,
-            asking: None,
-            heartbeat: None,
+            asked_like: Vec::new(),
             picked: HashMap::new(),
             setback: None,
             disliked: Vec::new(),
@@ -281,8 +293,8 @@ impl Core {
         self.switch = None;
         self.held = None;
         self.out_of_songs = false;
-        self.skip = None;
-        self.tick = None;
+        self.jobs.remove(&Errand::Skip);
+        self.jobs.remove(&Errand::Tick);
     }
 
     /// To be called after every change. True if there is something to tell.
@@ -299,13 +311,12 @@ impl Core {
         }
         let snapshot = self.snapshot();
         if snapshot.state != PlayState::Playing {
-            self.tick = None;
-        } else if self.tick.is_none() {
-            self.tick = Some(self.spawn(self.clock.sleep(TICK), |core, ()| {
-                core.tick = None;
+            self.jobs.remove(&Errand::Tick);
+        } else if !self.jobs.contains_key(&Errand::Tick) {
+            self.later(Errand::Tick, self.clock.sleep(TICK), |core, ()| {
                 core.from = core.at();
                 core.plan();
-            }));
+            });
         }
         if snapshot.state == PlayState::Playing {
             self.hear_change();
@@ -406,6 +417,30 @@ impl Core {
         })
     }
 
+    /// Like [`spawn`](Self::spawn), in place of the errand of this kind there
+    /// is. `done` is only for one that is still wanted: a task that waits for
+    /// its turn here already goes on although it was dropped.
+    fn later<T: Send + 'static>(
+        &mut self,
+        errand: Errand,
+        work: impl Future<Output = T> + Send + 'static,
+        done: impl FnOnce(&mut Self, T) + Send + 'static,
+    ) {
+        let number = self.number();
+        let task = self.spawn(work, move |core, result| {
+            let job = core.jobs.get(&errand);
+            if job.is_some_and(|job| job.number == number) {
+                core.jobs.remove(&errand);
+                done(core, result);
+            }
+        });
+        let job = Job {
+            number,
+            _task: task,
+        };
+        self.jobs.insert(errand, job);
+    }
+
     // Commands.
 
     pub fn play(
@@ -504,11 +539,9 @@ impl Core {
         self.paused = true;
         self.failed = None;
         self.timer = None;
-        self.alarm = None;
+        self.jobs.clear();
         self.picked.clear();
         self.starts.clear();
-        self.asking = None;
-        self.heartbeat = None;
         self.setback = None;
         self.disliked.clear();
         left
@@ -533,7 +566,7 @@ impl Core {
 
     pub fn set_timer(&mut self, timer: Timer) {
         self.timer = Some(timer);
-        self.alarm = None;
+        self.jobs.remove(&Errand::Alarm);
         self.plan();
     }
 
@@ -543,20 +576,20 @@ impl Core {
             return self.cancel_timer();
         };
         self.set_timer(Timer::At(at));
-        self.alarm = Some(self.spawn(self.clock.sleep(time), |core, ()| {
+        self.later(Errand::Alarm, self.clock.sleep(time), |core, ()| {
             core.pause();
             core.cancel_timer();
-        }));
+        });
     }
 
     pub fn cancel_timer(&mut self) {
         self.timer = None;
-        self.alarm = None;
+        self.jobs.remove(&Errand::Alarm);
         self.plan();
     }
 
     /// The current track is over. Whether the timer waited for that.
-    fn is_time_to_stop(&mut self) -> bool {
+    fn take_track_end(&mut self) -> bool {
         self.timer
             .take_if(|timer| *timer == Timer::TrackEnd)
             .is_some()
@@ -565,7 +598,7 @@ impl Core {
     pub fn pause(&mut self) {
         self.from = self.at();
         self.paused = true;
-        self.skip = None;
+        self.jobs.remove(&Errand::Skip);
         self.engine.pause();
     }
 
@@ -669,8 +702,10 @@ impl Core {
         let Some(load) = &self.load else {
             return;
         };
-        let (track, goes_on) = (load.track, load.sound.is_some());
-        let new = Some(self.open(track));
+        let (track, goes_on, fade) = (load.track, load.sound.is_some(), load.fade);
+        let mut new = self.open(track);
+        new.fade = fade;
+        let new = Some(new);
         if goes_on {
             self.switch = new;
         } else {
@@ -719,7 +754,7 @@ impl Core {
         let fades = by_hand && self.settings.fade.on_skip;
         let audible = !self.paused && self.engine_state == State::Playing;
         let fade = (fades && audible).then(|| self.crossfade());
-        self.skip = None;
+        self.jobs.remove(&Errand::Skip);
         self.switch = None;
         self.failed = None;
         self.out_of_songs = false;
@@ -891,7 +926,7 @@ impl Core {
 
     fn finished(&mut self) {
         self.end(PlayEnd::Finished);
-        if self.is_time_to_stop() {
+        if self.take_track_end() {
             self.paused = true;
         }
         let step = self.queue().finished();
@@ -928,17 +963,12 @@ impl Core {
         let load = self.load.take();
         self.held = load.filter(|load| holds && load.sound.is_some());
         self.failed = Some(error);
-        if holds || self.paused || self.is_time_to_stop() {
+        if holds || self.paused || self.take_track_end() {
             return;
         }
-        let number = self.number();
-        let task = self.spawn(self.clock.sleep(SHOW_FAILURE), move |core, ()| {
-            if core.skip.as_ref().is_some_and(|skip| skip.0 == number) {
-                core.skip = None;
-                core.leave_failed();
-            }
+        self.later(Errand::Skip, self.clock.sleep(SHOW_FAILURE), |core, ()| {
+            core.leave_failed();
         });
-        self.skip = Some((number, task));
     }
 
     fn leave_failed(&mut self) {

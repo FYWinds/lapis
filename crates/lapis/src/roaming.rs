@@ -53,6 +53,11 @@ pub fn failed(error: Error, cx: &mut App) -> bool {
     !std::mem::take(&mut about.is_quiet)
 }
 
+/// Somebody else is signed in.
+pub fn forget(cx: &mut App) {
+    cx.set_global(About::default());
+}
+
 /// How many of the liked songs stand for all of them.
 const LIKE: usize = 3;
 
