@@ -677,15 +677,7 @@ impl Sidebar {
 /// The way to pin something to the sidebar or take it off, for a menu. `None`
 /// for what has no name here.
 pub fn pin_item(pin: Pin, cx: &App) -> Option<MenuItem> {
-    let name = entry(pin, cx)?.name;
-    let is_pinned = services(cx).arrangement.read(cx).is_pinned(pin);
-    let (icon, label) = if is_pinned {
-        (IconName::PinOff, "从侧栏取消")
-    } else {
-        (IconName::Pin, "钉到侧栏")
-    };
-    let item = MenuItem::new(label).icon(icon);
-    Some(item.on_select(move |_, cx| arrangement::pin(pin, !is_pinned, name.clone(), cx)))
+    Some(arrangement::pin_item(pin, entry(pin, cx)?.name, cx))
 }
 
 /// What can be done with a row.

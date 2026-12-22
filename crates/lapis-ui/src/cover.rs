@@ -6,6 +6,7 @@ use gpui::{
     white,
 };
 
+use crate::measure::text_width;
 use crate::palette::seed_colors;
 use crate::{ActiveTheme, Icon, IconName};
 
@@ -159,6 +160,15 @@ impl Badge {
     pub fn tone(mut self, tone: BadgeTone) -> Self {
         self.tone = tone;
         self
+    }
+
+    /// How much of a line it takes.
+    pub(crate) fn width(&self, window: &Window, cx: &App) -> f32 {
+        let (size, sides) = if self.small { (9.5, 8.) } else { (10., 10.) };
+        let line = if self.tone == BadgeTone::Line { 2. } else { 0. };
+        let text = self.label.clone();
+        let text = text_width(text, px(size), FontWeight::SEMIBOLD, window, cx);
+        text.as_f32() + sides + line
     }
 }
 

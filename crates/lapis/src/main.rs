@@ -3,6 +3,8 @@
 mod account;
 mod arrangement;
 mod artwork;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod cards;
 mod comments;
 mod dialogs;
 mod engine;
@@ -29,8 +31,14 @@ mod side_panel;
 mod sidebar;
 mod song_actions;
 mod song_list;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod song_marks;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod song_rows;
 mod songs;
 mod tag_picker;
+#[allow(dead_code, reason = "the pages that need all of it are not built yet")]
+mod things;
 mod top_bar;
 mod track_menu;
 mod words;
