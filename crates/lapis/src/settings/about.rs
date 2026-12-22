@@ -17,11 +17,12 @@ use lapis_ui::{
 };
 
 use super::item::{Group, Item, setting};
-use super::parts::{self, busy, button, switch};
+use super::parts::{self, busy, button};
 use super::{Shows, turned};
 use crate::outside;
+use crate::seams;
 use crate::services::services;
-use crate::updates::{Release, Stage, has_source, updates};
+use crate::updates::{Release, Stage, updates};
 
 /// The height of a project in the list.
 const ROW: f32 = 44.;
@@ -501,19 +502,17 @@ impl Shows for Content {
             version(&stage, asked_at, cx)
         })
         .words("更新 升级 新版本");
-        let checks = parts::now(cx).system.check_updates;
-        let checks = Item::row("check-updates", "自动检查更新", move |_, _| {
-            switch("auto-update", checks, |settings, on| {
-                settings.system.check_updates = on;
-            })
-        })
-        .hint(if has_source(cx) {
+        let checks = Item::switch(
+            "check-updates",
+            "自动检查更新",
+            setting!(system.check_updates),
+        )
+        .hint(if seams::has_releases(cx) {
             "每次启动时检查一次"
         } else {
             "发布地址定下来以后，每次启动时检查一次"
         })
-        .words("升级 版本")
-        .of([setting!(system.check_updates)]);
+        .words("升级 版本");
 
         let this = cx.weak_entity();
         let licenses = Item::row("licenses", "开源许可", move |_, _| {

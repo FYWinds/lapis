@@ -17,6 +17,7 @@ use lapis_ui::{Toast, toast};
 
 use crate::asked::Asked;
 use crate::days;
+use crate::seams;
 use crate::services::services;
 
 type Section = Entity<Asked<Option<HomeSection>>>;
@@ -122,16 +123,10 @@ impl HomeData {
                     .unwrap_or_default(),
                 top: top.await.unwrap_or_default(),
             };
-            #[cfg(feature = "devtools")]
-            let (past, unfinished) = match crate::fixtures::past() {
-                Some((lists, days, top, episodes))
-                    if past.lists.is_empty() && past.top.is_empty() =>
-                {
-                    (Past { lists, days, top }, episodes)
-                }
-                _ => (past, unfinished),
-            };
+            let is_empty = past.lists.is_empty() && past.top.is_empty();
             let _ = this.update(cx, |this, cx| {
+                let made_up = is_empty.then(|| seams::past(cx)).flatten();
+                let (past, unfinished) = made_up.unwrap_or((past, unfinished));
                 // Their lengths, and what they are called.
                 let left = past.lists.iter().filter_map(|list| match list.spot.track {
                     Track::Song(id) => Some(id),
@@ -254,8 +249,8 @@ impl HomeData {
     /// New episodes of the podcasts one subscribed to.
     pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
         let updates = self.updates.get_or_insert_with(|| {
-            let key = || CacheKey::other("podcast-updates");
-            let updates = cx.new(|cx| Asked::new(key, |it| it.podcast_updates(None), cx));
+            let updates = cx
+                .new(|cx| Asked::new(CacheKey::podcast_updates, |it| it.podcast_updates(None), cx));
             cx.observe(&updates, |_, _, cx| cx.notify()).detach();
             updates
         });

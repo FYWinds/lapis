@@ -120,7 +120,7 @@ fn fill(profile: &Profile) {
         pins: vec![Pin::Playlist(PlaylistId(1))],
         ..Layout::default()
     }));
-    get(profile.cache(CacheKey::other("page"), 7));
+    get(profile.cache(CacheKey::new("page"), 7));
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn accounts_do_not_see_each_other() {
         assert!(get(profile.most_played(0..i64::MAX, 9)).is_empty());
         assert_eq!(get(profile.queue()), None);
         assert_eq!(get(profile.layout()), Layout::default());
-        assert_eq!(get(profile.cached(CacheKey::<i32>::other("page"))), None);
+        assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
         // Would be an update if what the other one saw counted.
         assert!(get(profile.updates(vec![state(1, 99, None)])).is_empty());
     }
@@ -407,15 +407,12 @@ fn a_playlist_is_there_before_the_service_answers() {
     let ids = [8, 5, 3].map(SongId).to_vec();
     assert_eq!(get(profile.cached_songs(ids)), [song(8), song(3)]);
 
-    get(profile.cache(CacheKey::other("page"), "text"));
-    let page = get(profile.cached(CacheKey::<String>::other("page"))).unwrap();
+    get(profile.cache(CacheKey::new("page"), "text"));
+    let page = get(profile.cached(CacheKey::<String>::new("page"))).unwrap();
     assert_eq!(page.value, "text");
     assert!(page.saved_at > cached.saved_at);
     // From a version that kept something else there.
-    assert_eq!(
-        get(profile.cached(CacheKey::<Vec<u8>>::other("page"))),
-        None
-    );
+    assert_eq!(get(profile.cached(CacheKey::<Vec<u8>>::new("page"))), None);
 }
 
 #[test]
@@ -429,7 +426,7 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     let [me, other] = [ME, None].map(|account| store.profile(account));
     let page = |profile: &Profile, key: &str| {
         setup.pass(2 * HOUR);
-        get(profile.cache(CacheKey::other(key), "x".repeat(2000)));
+        get(profile.cache(CacheKey::new(key), "x".repeat(2000)));
     };
     page(&other, "1");
     page(&me, "2");
@@ -437,9 +434,8 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
     page(&me, "4");
     get(me.add_search("not part of the cache"));
     setup.pass(2 * HOUR);
-    let has = |profile: &Profile, key: &str| {
-        get(profile.cached(CacheKey::<String>::other(key))).is_some()
-    };
+    let has =
+        |profile: &Profile, key: &str| get(profile.cached(CacheKey::<String>::new(key))).is_some();
     assert!(has(&other, "1"));
     page(&me, "5");
     assert!(get(store.cache_size()) <= 10_000);
@@ -452,7 +448,7 @@ fn what_was_not_used_for_longest_leaves_the_cache() {
 
     for number in 0..300 {
         let store = with_limit(10_000_000);
-        let key = CacheKey::other(&number.to_string());
+        let key = CacheKey::new(number.to_string());
         drop(store.profile(ME).cache(key, "x".repeat(10_000)));
     }
     assert!(file_size(&setup) > 2_000_000);
@@ -594,7 +590,7 @@ fn a_damaged_cache_leaves_nothing_behind() {
     std::fs::write(dir.path().join("cache.db"), [7; 10_000]).unwrap();
     let store = open(&dir);
     let profile = store.profile(ME);
-    get(profile.cache(CacheKey::other("page"), 7));
+    get(profile.cache(CacheKey::new("page"), 7));
     drop((store, profile));
     let files = std::fs::read_dir(dir.path()).unwrap();
     let mut names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();

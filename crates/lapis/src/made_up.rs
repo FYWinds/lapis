@@ -10,8 +10,8 @@ use lapis_ui::Looks;
 use tempfile::TempDir;
 
 use crate::engine::{Engine, Ground, Source, Taken};
-use crate::fixtures::{FakeBackend, Scene};
 use crate::services;
+use lapis_fixtures::{FakeBackend, Scene};
 
 /// Hold on to it for as long as anything is asked.
 pub struct World {
@@ -41,7 +41,7 @@ pub fn start_in(scene: Scene, cx: &mut TestAppContext) -> World {
     let (engine, notices) = opened.expect("the engine runs");
     cx.update(|cx| {
         lapis_ui::init(cx, Looks::default());
-        crate::install_experiments(cx);
+        crate::dev::install(cx);
         services::install(engine, notices, cx);
     });
     World { backend, _dir: dir }

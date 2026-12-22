@@ -9,7 +9,7 @@ use reqwest::header::USER_AGENT;
 use serde::Deserialize;
 
 use crate::{
-    client::Client,
+    client::{Client, Epoch},
     cloud::nos::Target,
     crypto::hex,
     params::Params,
@@ -89,7 +89,7 @@ impl Client {
         Ok(picture(text(url).or(place.outer_url)))
     }
 
-    async fn cover_place(self: &Arc<Self>, epoch: u64) -> Result<Place> {
+    async fn cover_place(self: &Arc<Self>, epoch: Epoch) -> Result<Place> {
         let agent = header(self.start().await.version.user_agent.clone())?;
         let target = format!("{PLACE}?{PLACE_QUERY}");
         let reply = self

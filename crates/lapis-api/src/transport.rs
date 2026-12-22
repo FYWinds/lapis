@@ -6,12 +6,11 @@ use std::{
     fmt::{Display, Write},
     io,
     sync::{Arc, Mutex, OnceLock, PoisonError},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use lapis_device::Identity;
 use lapis_model::{Error, ErrorKind, Result};
-use lapis_signer_api::{KeyRequestType, SealRequestIn};
 use reqwest::{
     Method, RequestBuilder, StatusCode,
     header::{
@@ -19,13 +18,13 @@ use reqwest::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Mutex as AsyncMutex, time::sleep};
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
-    client::{Client, Engine, Tuning},
+    client::{Client, Engine, Epoch, Tuning},
     cookies::{self, Jar},
     crypto, endpoints,
-    gate::{Health, Keys},
+    gate::Health,
     params::{Extras, Params},
     proxy::{Exit, Lines, Proxy},
     records::json::{Head, what_is_wrong, without_repetition},
@@ -34,9 +33,6 @@ use crate::{
 
 /// How often one request is sent before the service counts as out of reach.
 const ATTEMPTS: u32 = 3;
-
-const PROBE_FIRST: Duration = Duration::from_secs(300);
-const PROBE_LAST: Duration = Duration::from_secs(1200);
 
 pub struct Request {
     /// Starts with `/api/`.
@@ -50,7 +46,7 @@ pub struct Request {
     /// Not to be repeated when the connection breaks.
     once: bool,
     /// Whose request it is; it does not go out as anybody else's.
-    epoch: Option<u64>,
+    epoch: Option<Epoch>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,12 +107,12 @@ impl Request {
 
     /// For the last step of several: only for whoever was signed in at the
     /// first one.
-    pub fn during(mut self, epoch: u64) -> Self {
+    pub fn during(mut self, epoch: Epoch) -> Self {
         self.epoch = Some(epoch);
         self
     }
 
-    pub fn epoch(&self) -> Option<u64> {
+    pub fn epoch(&self) -> Option<Epoch> {
         self.epoch
     }
 }
@@ -201,7 +197,7 @@ impl Reply {
     }
 }
 
-struct Received {
+pub struct Received {
     headers: HeaderMap,
     body: Vec<u8>,
     /// For the log: how the request went out, and how long it took.
@@ -375,7 +371,7 @@ impl Client {
         Ok(reply)
     }
 
-    async fn round_trip(
+    pub async fn round_trip(
         self: &Arc<Self>,
         engine: &Arc<Engine>,
         request: &Request,
@@ -461,7 +457,7 @@ impl Client {
         host: &str,
         target: &str,
         label: &'static str,
-        epoch: u64,
+        epoch: Epoch,
         form: impl FnOnce(RequestBuilder) -> RequestBuilder,
     ) -> Result<Reply> {
         let engine = self.start().await;
@@ -487,100 +483,6 @@ impl Client {
         let reply = Reply::open(label, Vec::new(), body)?;
         log::debug!("{label}: HTTP 200, code {}", reply.code);
         Ok(reply)
-    }
-
-    /// The body of a signed request, or `None` when it has to go unsigned.
-    async fn seal(
-        &self,
-        engine: &Engine,
-        params: &Params,
-        extras: Extras<'_>,
-        route: Route,
-    ) -> Option<String> {
-        let signing = engine.signing()?;
-        let Keys {
-            blob,
-            session,
-            spare,
-        } = {
-            let mut gate = signing.gate();
-            let wanted = match route {
-                Route::ByHealth => gate.health() == Health::Normal,
-                Route::Unsigned => false,
-                Route::Signed => true,
-            };
-            wanted.then(|| gate.keys(Instant::now())).flatten()?
-        };
-        let input = SealRequestIn {
-            query: params.query(extras),
-            key_blob: blob.to_string(),
-            session,
-            nosession_key: spare,
-        };
-        match signing.signer.seal(&input).await {
-            Ok(body) => Some(body),
-            Err(error) => {
-                log::warn!("the sign service failed, going on without: {error}");
-                self.stop_signing(engine);
-                None
-            }
-        }
-    }
-
-    /// Takes in what came with the answer to a signed request. Tells whether
-    /// the request was accepted.
-    fn judge(self: &Arc<Self>, engine: &Arc<Engine>, headers: &HeaderMap) -> bool {
-        let Some(signing) = engine.signing() else {
-            return true;
-        };
-        let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
-        let status = text("x-ud-sts").and_then(|status| status.trim().parse().ok());
-        let verdict = {
-            let mut gate = signing.gate();
-            if let (Some(key), Some(id)) = (text("x-encr-sskey"), text("x-encr-ssid")) {
-                gate.set_session(key, id);
-            }
-            gate.judge(status, Instant::now())
-        };
-        if !verdict.accepted {
-            log::warn!("a signed request was turned down: status {status:?}");
-        }
-        if verdict.refresh_key {
-            self.renew_key(engine, KeyRequestType::Passive);
-        }
-        if verdict.start_probing {
-            self.probe(engine);
-        }
-        self.tell_signing();
-        verdict.accepted
-    }
-
-    /// Tries a signed request now and then until signing works again.
-    fn probe(self: &Arc<Self>, engine: &Arc<Engine>) {
-        let (client, engine) = (self.clone(), engine.clone());
-        tokio::spawn(async move {
-            let degraded = || {
-                let signing = engine.signing();
-                client.is_current(&engine)
-                    && signing.is_some_and(|signing| signing.gate().health() == Health::Auto)
-            };
-            let mut interval = PROBE_FIRST;
-            loop {
-                sleep(interval).await;
-                if !degraded() {
-                    return;
-                }
-                let params = Params::default().with("deviceId", &*engine.device.identity.device_id);
-                let request = Request::new("/api/sniff/health", params).routed(Route::Signed);
-                // Its headers bring the state back; the answer itself says nothing.
-                if client.round_trip(&engine, &request, None).await.is_err() {
-                    interval = (interval * 2).min(PROBE_LAST);
-                }
-                if !degraded() {
-                    return;
-                }
-            }
-        });
     }
 
     /// The headers in the order the service's own client sends them. `reason`
@@ -656,11 +558,16 @@ impl Client {
 
     /// The cookies kept here, unless `epoch` is over or they are for another
     /// device by now.
-    pub fn cookies_of(&self, engine: &Engine, epoch: Option<u64>, target: &str) -> Result<String> {
+    pub fn cookies_of(
+        &self,
+        engine: &Engine,
+        epoch: Option<Epoch>,
+        target: &str,
+    ) -> Result<String> {
         // Compared under the same lock: whoever signs in next is not to be
         // the one who asks.
         let state = self.state();
-        if epoch.is_some_and(|epoch| epoch != state.epoch) {
+        if epoch.is_some_and(|epoch| epoch != state.epoch()) {
             let detail = "somebody else is signed in by now";
             return Err(Error::new(ErrorKind::SignedOut, detail));
         }

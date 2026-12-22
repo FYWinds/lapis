@@ -12,9 +12,11 @@ use std::{
     time::Duration,
 };
 
+use lapis_model::FolderId;
+
 use super::{
     core::{Content, Inbox, Message},
-    song::{CuePart, FolderId},
+    song::CuePart,
 };
 use crate::{
     cue::CueSheet,

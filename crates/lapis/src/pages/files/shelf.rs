@@ -8,13 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Task};
-use lapis_files::{
-    Downloaded, DownloadsState, FileState, FolderId, Format, Item, LibraryState, LocalSong,
-    MoveState,
-};
-use lapis_model::{Block, ErrorKind, FileId, Playability, Quality, Song, Track};
+use lapis_files::{Downloaded, DownloadsState, FileState, Format, Item, LibraryState, LocalSong};
+use lapis_model::{Block, ErrorKind, FileId, FolderId, Playability, Quality, Song, Track};
 use lapis_ui::format::thousands;
-use lapis_ui::{IconName, Toast, ToastTone, toast};
+use lapis_ui::{IconName, Toast, toast};
 
 use crate::now::quality_name;
 use crate::services::services;
@@ -395,9 +392,7 @@ impl Shelf {
                     ErrorKind::Duplicate => {
                         Toast::new(format!("「{name}」已经加过了")).icon(IconName::Folder)
                     }
-                    _ => Toast::new("没能添加这个文件夹")
-                        .description(words::trouble(&error))
-                        .tone(ToastTone::Error),
+                    _ => words::failed("没能添加这个文件夹", &error),
                 };
                 toast(cx, said);
             });
@@ -438,8 +433,7 @@ impl Shelf {
                         count - known
                     )),
                     Err(error) => {
-                        let failed = Toast::new("没能匹配").description(words::trouble(&error));
-                        return toast(cx, failed.tone(ToastTone::Error));
+                        return toast(cx, words::failed("没能匹配", &error));
                     }
                 };
                 toast(cx, said.icon(IconName::Check));
@@ -461,16 +455,6 @@ impl Shelf {
         if !Arc::ptr_eq(before.files(), self.downloads.files()) {
             self.list_downloads();
             cx.emit(Renewed::Downloads);
-        }
-        let is_moved = |state: &DownloadsState| {
-            let moving = state.moving.as_ref();
-            moving.is_some_and(|it| it.state == MoveState::Done && it.failed.is_empty())
-        };
-        if is_moved(&self.downloads) && !is_moved(&before) {
-            let moved = self.downloads.moving.as_ref().map_or(0, |it| it.moved);
-            services(cx).engine.downloads().cancel_move();
-            let said = Toast::new(format!("{} 个文件搬过来了", thousands(moved)));
-            toast(cx, said.icon(IconName::Check));
         }
         cx.notify();
     }

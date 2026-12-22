@@ -27,6 +27,7 @@ use crate::{
     lyrics::{CurrentLyrics, GapKind, Moment},
     now::Now,
     playback::Playback,
+    seams,
     services::services,
 };
 
@@ -735,8 +736,7 @@ impl Render for Lines {
         if is_moving && whole > 0. {
             window.request_animation_frame();
         }
-        #[cfg(feature = "devtools")]
-        lapis_devtools::count_frame(window, cx);
+        seams::count_frame(window, cx);
 
         let view = cx.entity();
         let text = canvas(

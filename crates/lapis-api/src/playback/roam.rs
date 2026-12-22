@@ -23,11 +23,8 @@ struct RoamReply {
 
 impl Client {
     pub async fn roam(self: Arc<Self>, like: Vec<SongId>) -> Result<Picks> {
-        let (epoch, first) = {
-            let state = self.state();
-            state.signed_in()?;
-            (state.epoch, !state.known.roamed)
-        };
+        let (_, epoch) = self.signed_in()?;
+        let first = !self.state().known().roamed;
         let mut params = Params::default().with("imageFm", u8::from(first));
         if !like.is_empty() {
             params = params
@@ -37,9 +34,8 @@ impl Client {
         let request = Request::new("/api/v1/radio/get", params);
         let reply: RoamReply = self.ask(&request).await?;
         let records = reply.data.usable(request.label())?;
-        {
-            let mut state = self.state();
-            state.known.roamed |= state.epoch == epoch;
+        if let Some(known) = self.state().known_in(epoch) {
+            known.roamed = true;
         }
 
         let records = records.into_iter().map(|record| (record.song, record.alg));

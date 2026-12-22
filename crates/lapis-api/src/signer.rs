@@ -9,18 +9,20 @@ use std::{
     time::Duration,
 };
 
+use bytes::Bytes;
 use lapis_signer_api::{
-    ABI_VERSION, API_VERSION, Describe, ErrorBody, ErrorCode, Op, OpenKeyResponseIn,
-    OpenKeyResponseOut, SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
+    ABI_VERSION, API_VERSION, Describe, ErrorBody, ErrorCode, KeyRequestIn, KeyRequestOut, Op,
+    OpenKeyResponseIn, OpenKeyResponseOut, SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
 };
 use libloading::os::windows::{
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
 };
 use reqwest::{
-    Url,
+    StatusCode, Url,
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde::{Serialize, de::DeserializeOwned};
+use tokio::task::block_in_place;
 
 use crate::signing::{SignerKind, SigningTrouble};
 
@@ -101,25 +103,35 @@ impl SignError {
             code: None,
         }
     }
+
+    /// `otherwise` is what it means unless the service has said why.
+    fn trouble(&self, otherwise: SigningTrouble) -> SigningTrouble {
+        match self.code {
+            Some(ErrorCode::Unauthorized) => SigningTrouble::WrongToken,
+            _ => otherwise,
+        }
+    }
 }
 
 impl Signer {
-    /// Picks a backend and asks which version it acts as. Fails without a reason
-    /// when none was set up.
+    /// Picks a backend and asks which version it acts as. `None` when none was
+    /// set up.
     pub async fn connect(
         config: &SignerConfig,
         data_dir: &Path,
         patience: Patience,
-    ) -> Result<(Self, Describe), Option<SigningTrouble>> {
-        let signer = Self::pick(config, data_dir, patience)?;
-        let describe: Describe = match signer.ask(Op::Describe, Vec::new()).await {
+    ) -> Result<Option<(Self, Describe)>, SigningTrouble> {
+        let picked = block_in_place(|| Self::pick(config, data_dir, patience))?;
+        let Some(signer) = picked else {
+            return Ok(None);
+        };
+        let describe: Describe = match signer.ask(Op::Describe, Bytes::new()).await {
             Ok(describe) => describe,
             Err(error) => {
                 log::warn!("the sign service does not answer: {error}");
-                return Err(Some(match (&signer, error.code) {
-                    (_, Some(ErrorCode::Unauthorized)) => SigningTrouble::WrongToken,
-                    (Self::Library(_), _) => SigningTrouble::Unsuitable,
-                    (Self::Server(_), _) => SigningTrouble::Unreachable,
+                return Err(error.trouble(match signer {
+                    Self::Library(_) => SigningTrouble::Unsuitable,
+                    Self::Server(_) => SigningTrouble::Unreachable,
                 }));
             }
         };
@@ -133,9 +145,9 @@ impl Signer {
                 describe.platform,
                 describe.algo_rev
             );
-            return Err(Some(SigningTrouble::Unsuitable));
+            return Err(SigningTrouble::Unsuitable);
         }
-        Ok((signer, describe))
+        Ok(Some((signer, describe)))
     }
 
     pub fn kind(&self) -> SignerKind {
@@ -145,41 +157,45 @@ impl Signer {
         }
     }
 
+    /// Makes the caller wait for the disk.
     fn pick(
         config: &SignerConfig,
         data_dir: &Path,
         patience: Patience,
-    ) -> Result<Self, Option<SigningTrouble>> {
-        let bundled = bundled(data_dir);
-        let candidates = config.library.iter().chain([&bundled]);
-        // Anything but an absolute path would be searched for.
-        for path in candidates.filter(|path| path.is_absolute() && path.is_file()) {
+    ) -> Result<Option<Self>, SigningTrouble> {
+        let bundled = Some(bundled(data_dir)).filter(|path| path.is_file());
+        for path in config.library.iter().chain(&bundled) {
             match Module::load(path) {
-                Ok(module) => return Ok(Self::Library(module)),
+                Ok(module) => return Ok(Some(Self::Library(module))),
                 Err(error) => log::warn!("the sign library cannot be used: {error}"),
             }
         }
-        let Some(server) = &config.server else {
-            let unusable = config
-                .is_set(data_dir)
-                .then_some(SigningTrouble::Unsuitable);
-            return Err(unusable);
-        };
-        Remote::new(server, patience)
-            .map(Self::Server)
-            .map_err(|error| {
-                log::warn!("the sign server cannot be used: {error}");
-                Some(SigningTrouble::Unsuitable)
-            })
+        match &config.server {
+            Some(server) => match Remote::new(server, patience) {
+                Ok(remote) => Ok(Some(Self::Server(remote))),
+                Err(error) => {
+                    log::warn!("the sign server cannot be used: {error}");
+                    Err(error.trouble(SigningTrouble::Unsuitable))
+                }
+            },
+            None if config.library.is_some() || bundled.is_some() => {
+                Err(SigningTrouble::Unsuitable)
+            }
+            None => Ok(None),
+        }
     }
 
-    pub async fn request<T: DeserializeOwned>(
+    pub async fn key_request(&self, input: &KeyRequestIn) -> Result<KeyRequestOut, SignError> {
+        self.request(Op::KeyRequest, input).await
+    }
+
+    async fn request<T: DeserializeOwned>(
         &self,
         op: Op,
         input: &impl Serialize,
     ) -> Result<T, SignError> {
         let input = serde_json::to_vec(input).map_err(SignError::new)?;
-        self.ask(op, input).await
+        self.ask(op, input.into()).await
     }
 
     pub async fn open_key_response(
@@ -192,7 +208,7 @@ impl Signer {
     /// The body of a signed request. Tried twice, the way the service's own
     /// client does.
     pub async fn seal(&self, input: &SealRequestIn) -> Result<String, SignError> {
-        let input = serde_json::to_vec(input).map_err(SignError::new)?;
+        let input = Bytes::from(serde_json::to_vec(input).map_err(SignError::new)?);
         let body = match self.call(Op::SealRequest, input.clone()).await {
             Ok(body) => body,
             Err(error) => {
@@ -206,14 +222,14 @@ impl Signer {
         }
     }
 
-    async fn ask<T: DeserializeOwned>(&self, op: Op, input: Vec<u8>) -> Result<T, SignError> {
+    async fn ask<T: DeserializeOwned>(&self, op: Op, input: Bytes) -> Result<T, SignError> {
         let output = self.call(op, input).await?;
         // The error would quote what it stumbled over.
         serde_json::from_slice(&output)
             .map_err(|_| SignError::new("the sign service answered something else"))
     }
 
-    async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
+    async fn call(&self, op: Op, input: Bytes) -> Result<Vec<u8>, SignError> {
         match self {
             Self::Library(module) => module.call(op, &input),
             Self::Server(remote) => remote.call(op, input).await,
@@ -234,6 +250,10 @@ pub struct Module {
 
 impl Module {
     fn load(path: &Path) -> Result<Self, SignError> {
+        if !path.is_absolute() {
+            // Windows would search for it.
+            return Err(SignError::new("its path is not absolute"));
+        }
         let flags = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32;
         // SAFETY: the user put this library there to be run. The signatures are
         // the ones version `ABI_VERSION` of the interface has, which is checked
@@ -300,7 +320,7 @@ pub struct Remote {
 
 impl Remote {
     fn new(server: &SignServer, patience: Patience) -> Result<Self, SignError> {
-        let mut base = Url::parse(&server.url).map_err(SignError::new)?;
+        let base = Url::parse(&server.url).map_err(SignError::new)?;
         let is_private = match base.scheme() {
             "https" => true,
             "http" => is_loopback(&base),
@@ -311,12 +331,13 @@ impl Remote {
                 "a server on another machine has to be reached over https",
             ));
         }
-        // Operations are appended, so that the server may live below a path.
-        let path = base.path().trim_end_matches('/').to_owned();
-        base.set_path(&path);
-
-        let mut token = HeaderValue::from_str(&format!("{TOKEN_SCHEME}{}", server.token))
-            .map_err(|_| SignError::new("the token has characters a header cannot carry"))?;
+        // Pasted, it often comes with a line break.
+        let token = server.token.trim();
+        let mut token =
+            HeaderValue::from_str(&format!("{TOKEN_SCHEME}{token}")).map_err(|_| SignError {
+                text: "the token has characters a header cannot carry".to_owned(),
+                code: Some(ErrorCode::Unauthorized),
+            })?;
         token.set_sensitive(true);
         let mut headers = HeaderMap::new();
         headers.insert(HeaderName::from_static(TOKEN_HEADER), token);
@@ -335,21 +356,22 @@ impl Remote {
         })
     }
 
-    async fn call(&self, op: Op, input: Vec<u8>) -> Result<Vec<u8>, SignError> {
+    async fn call(&self, op: Op, input: Bytes) -> Result<Vec<u8>, SignError> {
         let mut url = self.base.clone();
+        // Appended, so that the server may live below a path.
         url.set_path(&format!(
             "{}{}",
             self.base.path().trim_end_matches('/'),
             op.path()
         ));
-        let request = match op {
-            Op::Describe => self.http.get(url).timeout(self.patience.describe),
-            _ => self
-                .http
+        let request = if op.takes_input() {
+            self.http
                 .post(url)
                 .timeout(self.patience.call)
                 .header(CONTENT_TYPE, "application/json")
-                .body(input),
+                .body(input)
+        } else {
+            self.http.get(url).timeout(self.patience.describe)
         };
         let response = request.send().await.map_err(unreachable)?;
         let status = response.status();
@@ -359,7 +381,11 @@ impl Remote {
         } else if let Ok(body) = serde_json::from_slice::<ErrorBody>(&output) {
             Err(describe_refusal(&body))
         } else {
-            Err(SignError::new(format!("HTTP {}", status.as_u16())))
+            // What stands in front of the service refuses in words of its own.
+            Err(SignError {
+                text: format!("HTTP {}", status.as_u16()),
+                code: (status == StatusCode::UNAUTHORIZED).then_some(ErrorCode::Unauthorized),
+            })
         }
     }
 }

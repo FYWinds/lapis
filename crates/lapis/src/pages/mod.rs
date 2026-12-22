@@ -22,6 +22,7 @@ mod search;
 use gpui::{App, AppContext as _, Window};
 use lapis_ui::IconName;
 
+pub use self::home::Past as HomePast;
 use crate::navigator::OpenPage;
 use crate::route::Route;
 

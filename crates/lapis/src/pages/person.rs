@@ -130,17 +130,12 @@ impl PersonPage {
             }
         };
         common::on_return(Route::Person(id), back, cx);
-        let profile = cx.new(|cx| {
-            Asked::new(
-                move || CacheKey::other(&format!("user/{id}")),
-                move |it| it.user(id),
-                cx,
-            )
-        });
+        let profile =
+            cx.new(|cx| Asked::new(move || CacheKey::user(id), move |it| it.user(id), cx));
         cx.observe(&profile, |_, _, cx| cx.notify()).detach();
         let playlists = cx.new(|cx| {
             Asked::new(
-                move || CacheKey::other(&format!("user_playlists/{id}")),
+                move || CacheKey::user_playlists(id),
                 move |it| it.user_playlists(id),
                 cx,
             )
@@ -722,7 +717,7 @@ impl Render for PersonPage {
         }
         let state = self.profile.read(cx).load();
         let error = state.error().cloned();
-        let is_gone = error.as_ref().is_some_and(common::is_gone);
+        let is_gone = error.as_ref().is_some_and(Error::is_gone);
         let page = match state.value().filter(|_| !is_gone).cloned() {
             Some(profile) => {
                 let body = match self.tab {

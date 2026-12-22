@@ -20,10 +20,6 @@ use lapis_model::{
 };
 use md5::{Digest, Md5};
 
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 pub fn unhex(text: &str) -> Vec<u8> {
     let (digits, _) = text.as_bytes().as_chunks::<2>();
     let digits = digits.iter().map(|pair| std::str::from_utf8(pair).unwrap());
@@ -33,7 +29,7 @@ pub fn unhex(text: &str) -> Vec<u8> {
 }
 
 pub fn md5(bytes: &[u8]) -> String {
-    hex(&Md5::digest(bytes))
+    crate::text::hex(&Md5::digest(bytes))
 }
 
 /// Silence, 128 kbps.

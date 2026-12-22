@@ -27,6 +27,7 @@ mod user;
 
 pub use accounts::{
     Accounts, Device, DeviceKey, Devices, LoginCode, LoginStep, SessionEnd, SessionEndCause,
+    SessionEnds,
 };
 pub use backend::{Answer, Backend};
 pub use catalog::{
@@ -41,8 +42,8 @@ pub use discovery::{
 };
 pub use error::{Error, ErrorKind, Result};
 pub use id::{
-    AlbumId, ArtistId, CommentId, EpisodeId, FileId, PlaylistId, PodcastCategoryId, PodcastId,
-    SongId, UserId,
+    AlbumId, ArtistId, CommentId, EpisodeId, FileId, FolderId, PlaylistId, PodcastCategoryId,
+    PodcastId, SongId, UserId,
 };
 pub use library::{Library, NewPlaylist, Played, PlaylistEdit, SongTag, SongTagGroup, TagGroup};
 pub use load::{Load, Phase};
@@ -50,9 +51,9 @@ pub use lyrics::{LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics};
 pub use page::{Cursor, Page};
 pub use playback::{
     AudioRequest, AudioStream, Container, DislikeAbout, DislikeReason, Download, EpisodeLabel,
-    Label, Media, MediaRequest, MetIn, Origin, Pick, Picks, PlayEnd, PlayEvent, PlayMode,
-    PlayReport, PlayState, Playback, Purpose, Recommendations, Reporting, Roamed, Scene, Sound,
-    Track, Trial,
+    Label, LocalPart, Media, MediaRequest, MetIn, Origin, Pick, Picks, PlayEnd, PlayEvent,
+    PlayMode, PlayReport, PlayState, Playback, Purpose, Recommendations, Reporting, Roamed, Scene,
+    Sound, Track, Trial,
 };
 pub use podcasts::{
     Episode, EpisodeMark, EpisodeOrder, Podcast, PodcastCategory, PodcastFee, PodcastRef,

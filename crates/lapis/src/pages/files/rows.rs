@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, SharedString};
-use lapis_files::{DownloadId, Downloaded, FileState, FolderId, Item, LocalSong, Problem};
-use lapis_model::{CloudFile, FileId, Quality, SongId, Track};
+use lapis_files::{DownloadId, Downloaded, FileState, Item, LocalSong, Problem};
+use lapis_model::{CloudFile, FileId, FolderId, Quality, SongId, Track};
 use lapis_player::queue::Source;
 use lapis_ui::format::{Calendar, clock, size, thousands};
 use lapis_ui::{
@@ -17,7 +17,7 @@ use lapis_ui::{
 
 use super::dialogs::{self, Facts, Question, Removal};
 use super::shelf::{format_name, shelf};
-use super::{choose_paths, complain, matching, name_of, shown};
+use super::{choose_paths, matching, name_of, shown};
 use crate::account;
 use crate::episodes;
 use crate::now::{self, quality_name};
@@ -25,6 +25,7 @@ use crate::outside::{Wanted, reveal};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
 use crate::song_list::{Drawn, Kind, Start};
+use crate::words;
 
 /// Above this a file that was found is probably another song.
 const FAR: Duration = Duration::from_secs(5);
@@ -146,7 +147,7 @@ fn relocate(song: &LocalSong, path: PathBuf, cx: &mut App) {
                 let said = Toast::new(format!("找回了《{title}》"));
                 toast(cx, said.icon(IconName::Check));
             }
-            Err(error) => complain("没能换成这个文件", &error, cx),
+            Err(error) => toast(cx, words::failed("没能换成这个文件", &error)),
         });
     })
     .detach();
@@ -193,13 +194,13 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
         cx.update(|cx| {
             let failed = match answer {
                 Ok(failed) => failed,
-                Err(error) => return complain("没能移除", &error, cx),
+                Err(error) => return toast(cx, words::failed("没能移除", &error)),
             };
             let stays: Vec<FileId> = failed.iter().map(|(id, _)| *id).collect();
             let gone: Vec<FileId> = ids.into_iter().filter(|id| !stays.contains(id)).collect();
             if let Some((_, error)) = failed.first() {
                 let said = format!("有 {} 首没能放进回收站，还在列表里", stays.len());
-                complain(said, error, cx);
+                toast(cx, words::failed(said, error));
             }
             if gone.is_empty() {
                 return;
@@ -233,10 +234,10 @@ fn not_back<T: Send + 'static>(
             Ok(failed) => {
                 if let Some((_, error)) = failed.first().filter(|_| went) {
                     let said = format!("有 {} 个文件没能从回收站拿回来", failed.len());
-                    complain(said, error, cx);
+                    toast(cx, words::failed(said, error));
                 }
             }
-            Err(error) => complain("没能撤销", &error, cx),
+            Err(error) => toast(cx, words::failed("没能撤销", &error)),
         });
     })
     .detach();
@@ -432,7 +433,7 @@ pub fn leave_folder(id: FolderId, path: &Path, cx: &mut App) {
         let answer = services(cx).engine.local().restore_folder(id);
         cx.spawn(async move |cx| {
             if let Err(error) = answer.await {
-                cx.update(|cx| complain("没能加回来", &error, cx));
+                cx.update(|cx| toast(cx, words::failed("没能加回来", &error)));
             }
         })
         .detach();
@@ -483,7 +484,7 @@ fn load_again(files: &[Arc<Downloaded>], quality: Option<Quality>, cx: &mut App)
                 let said = did("重新下载", name.as_deref(), jobs.len(), "首");
                 toast(cx, Toast::new(said).icon(IconName::Download));
             }
-            Err(error) => complain("没能下载", &error, cx),
+            Err(error) => toast(cx, words::failed("没能下载", &error)),
         });
     })
     .detach();
@@ -534,13 +535,13 @@ fn delete(files: &[Arc<Downloaded>], with_files: bool, noun: &'static str, cx: &
         cx.update(|cx| {
             let failed = match answer {
                 Ok(failed) => failed,
-                Err(error) => return complain("没能删除", &error, cx),
+                Err(error) => return toast(cx, words::failed("没能删除", &error)),
             };
             let stays: Vec<DownloadId> = failed.iter().map(|(id, _)| *id).collect();
             let gone: Vec<_> = ids.into_iter().filter(|id| !stays.contains(id)).collect();
             if let Some((_, error)) = failed.first() {
                 let said = format!("有 {} 个文件没能放进回收站，还在列表里", stays.len());
-                complain(said, error, cx);
+                toast(cx, words::failed(said, error));
             }
             if gone.is_empty() {
                 return;

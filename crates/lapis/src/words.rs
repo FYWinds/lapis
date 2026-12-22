@@ -3,7 +3,7 @@
 use gpui::SharedString;
 use lapis_model::{AlbumKind, Block, DeviceKind, Error, ErrorKind};
 use lapis_player::queue::Refused;
-use lapis_ui::IconName;
+use lapis_ui::{IconName, Toast, ToastTone};
 
 /// What something was played on. This is a computer, too, so nothing about
 /// those.
@@ -34,6 +34,12 @@ pub fn refused(why: Refused) -> &'static str {
         Refused::Empty => "这里还没有歌",
         Refused::Blocked(why) => blocked(why),
     }
+}
+
+/// Says what could not be done, and why.
+pub fn failed(title: impl Into<SharedString>, error: &Error) -> Toast {
+    let failed = Toast::new(title).description(trouble(error));
+    failed.tone(ToastTone::Error)
 }
 
 /// What went wrong, in one line. The service knows best, if it says something.

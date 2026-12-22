@@ -1,16 +1,12 @@
 use std::{cmp::Ordering, path::Path, sync::Arc, time::Duration};
 
-use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, Song, SongId};
+use lapis_model::{Access, AlbumRef, ArtistRef, Artwork, FileId, FileTags, FolderId, Song, SongId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     note::NotedSong,
     tags::{Format, Problem, Tags, joined},
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct FolderId(pub u64);
 
 /// A song in one of the folders.
 #[derive(Debug, Clone, PartialEq)]

@@ -36,7 +36,7 @@ use super::{
 use crate::{
     client::{Client, Engine},
     cookies, crypto,
-    known::{Known, Terms},
+    known::{Catalogue, Terms},
     params::Params,
     records::json::{Code, List, loose},
     refusal, store,
@@ -133,8 +133,8 @@ impl Report {
     }
 
     /// The latest word on the terms counts when there was none at the time.
-    fn line(&self, known: &Known) -> Result<String> {
-        let later = || known.songs.get(&self.unpriced()?)?.terms;
+    fn line(&self, catalogue: &Catalogue) -> Result<String> {
+        let later = || catalogue.songs.get(&self.unpriced()?)?.terms;
         let terms = self.terms.or_else(later).unwrap_or_default();
         line(&self.play, &self.context, terms)
     }
@@ -334,13 +334,13 @@ impl Client {
         let entry = {
             let state = self.state();
             let account = state.account();
-            let known = song.and_then(|song| state.known.songs.get(&song));
+            let known = song.and_then(|song| state.catalogue.songs.get(&song));
             let entry = Report {
                 owner: account.map(|account| account.user.id),
                 context: Context {
                     at: cookies::now() / 1000,
                     membership: account.map_or(Membership::None, |account| account.membership),
-                    liked: state.known.liked_list().flatten(),
+                    liked: state.known().lists.as_ref().and_then(|lists| lists.liked()),
                     quality: match known.and_then(|song| song.asked) {
                         Some(asked) if play.quality == Quality::Lossless => asked,
                         _ => play.quality,
@@ -353,7 +353,7 @@ impl Client {
                 },
                 play,
             };
-            if entry.line(&state.known)?.len() > REPORT_LENGTH {
+            if entry.line(&state.catalogue)?.len() > REPORT_LENGTH {
                 return Err(unsent(ErrorKind::Protocol, "a report is too long"));
             }
             entry
@@ -426,7 +426,10 @@ impl Client {
     async fn send_round(self: &Arc<Self>, at_once: usize) -> Result<Round> {
         let whose = || {
             let state = self.state();
-            (state.account().map(|account| account.user.id), state.epoch)
+            (
+                state.account().map(|account| account.user.id),
+                state.epoch(),
+            )
         };
         let reports = &self.reports;
         let (owner, _) = whose();
@@ -490,7 +493,7 @@ impl Client {
         let wanted: Vec<SongId> = {
             let state = self.state();
             let reports = files.iter().flat_map(|file| &file.reports);
-            let songs = &state.known.songs;
+            let songs = &state.catalogue.songs;
             reports
                 .filter_map(Report::unpriced)
                 .filter(|song| songs.get(song).is_none_or(|known| known.terms.is_none()))
@@ -509,7 +512,10 @@ impl Client {
         for file in files {
             let lines: Vec<String> = {
                 let state = self.state();
-                let lines = file.reports.iter().map(|report| report.line(&state.known));
+                let lines = file
+                    .reports
+                    .iter()
+                    .map(|report| report.line(&state.catalogue));
                 lines.collect::<Result<_>>()?
             };
             let sealed = ncbl::compress(lines.iter().map(String::as_str))

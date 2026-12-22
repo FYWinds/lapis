@@ -8,12 +8,12 @@ use lapis_model::{
 };
 use serde::Deserialize;
 
-use super::{Resource, album_summaries, artist_summaries, channel, people};
+use super::{Resource, artist_summaries, channel, people};
 use crate::{
     client::Client,
     params::Params,
     records::{
-        albums::AlbumRecord,
+        albums::{self, AlbumRecord},
         artists::ArtistRecord,
         json::{List, lax, loose, optional_number},
         playlists::PlaylistRecord,
@@ -263,7 +263,7 @@ impl Client {
             playlists: found.excerpt(PLAYLISTS, Info::playlist, |playlists| {
                 self.playlists_from(playlists)
             }),
-            albums: found.excerpt(ALBUMS, |info| info.album_data, album_summaries),
+            albums: found.excerpt(ALBUMS, |info| info.album_data, albums::summaries),
             artists: found.excerpt(ARTISTS, |info| info.artist, artist_summaries),
             podcasts: found.excerpt(
                 PODCASTS,
@@ -313,7 +313,7 @@ impl Client {
             return artist_summaries(vec![artist]).pop().map(BestMatch::Artist);
         }
         if let Some(album) = info.album_data.take() {
-            return album_summaries(vec![album]).pop().map(BestMatch::Album);
+            return albums::summaries(vec![album]).pop().map(BestMatch::Album);
         }
         if let Some(podcast) = info.podcast.take() {
             return Some(BestMatch::Podcast(podcast.into_summary()));

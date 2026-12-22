@@ -28,7 +28,7 @@ use super::drop::{Dragged, DropZone, Offer};
 use super::local::{file_columns, pending};
 use super::rows::{CloudKind, FindCloud, cloud_format, download_cloud};
 use super::transfers::{Transfers, UploadCarrier, uploads};
-use super::{Meter, PlaceButton, choose_paths, coming, complain, name_of};
+use super::{Meter, PlaceButton, choose_paths, coming, name_of};
 use crate::navigator::{self, Action, Headline, Page};
 use crate::outside::Wanted;
 use crate::playback::Turned;
@@ -38,7 +38,7 @@ use crate::song_actions::Pick;
 use crate::song_list::{
     BatchAct, Entry, File, ListSpec, SongList, Sorting, TakingOut, TakingOutRun,
 };
-use crate::{account, login};
+use crate::{account, login, words};
 
 static META: ComponentMeta = component_meta!("CloudPage");
 
@@ -309,7 +309,7 @@ impl CloudPage {
                     Err(error) if is_first => this.files.finish(Err(error)),
                     Err(error) => {
                         // Asked for again when somebody gets there.
-                        complain("没能取到其余的文件", &error, cx);
+                        toast(cx, words::failed("没能取到其余的文件", &error));
                         this.next = None;
                     }
                 }
@@ -380,7 +380,7 @@ impl CloudPage {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
                 Ok(stays) => this.deleted(ids, &stays, title.as_deref(), cx),
-                Err(error) => complain("没能从云盘删除", &error, cx),
+                Err(error) => toast(cx, words::failed("没能从云盘删除", &error)),
             });
         })
         .detach();
@@ -553,7 +553,7 @@ impl CloudPage {
                     toast(cx, Toast::new(said).icon(IconName::CloudUpload));
                 }
                 Ok(_) => {}
-                Err(error) => complain("没能上传", &error, cx),
+                Err(error) => toast(cx, words::failed("没能上传", &error)),
             });
         })
         .detach();
@@ -596,7 +596,7 @@ impl CloudPage {
 
     fn is_playing(&self, cx: &App) -> bool {
         let playback = services(cx).playback.read(cx);
-        playback.is_from(Origin::Cloud) && playback.is_playing()
+        playback.plays_from(Origin::Cloud) == Some(true)
     }
 
     fn play_all(&self, cx: &mut Context<Self>) {

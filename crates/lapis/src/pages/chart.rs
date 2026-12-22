@@ -11,8 +11,8 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_model::{
-    Artwork, ChartGroup, ErrorKind, LastRank, Playability, Playlist, PlaylistId, PlaylistKind,
-    SongId, Thread, Track,
+    Artwork, ChartGroup, LastRank, Playability, Playlist, PlaylistId, PlaylistKind, SongId, Thread,
+    Track,
 };
 use lapis_store::CacheKey;
 use lapis_ui::format::{self, thousands};
@@ -25,7 +25,7 @@ use lapis_ui::{
 use super::common;
 use super::listing::{self, Listing};
 use crate::account::{self, Act};
-use crate::asked::Asked;
+use crate::asked::{Asked, Stale};
 use crate::comments::Comments;
 use crate::library::LibraryEvent;
 use crate::navigator::{HEADLINE_COVER, Headline, Page};
@@ -97,8 +97,6 @@ pub struct ChartPage {
     comments: Option<Entity<Comments>>,
     tab: Tab,
     turned: Option<Instant>,
-    /// What is on screen is older, and one was told so.
-    is_old: bool,
     scroll: PageScroll,
 }
 
@@ -127,6 +125,8 @@ impl ChartPage {
         let scroll = PageScroll::new();
         let chart = cx.new(|cx| Asked::playlist(id, cx));
         cx.observe(&chart, |this, _, cx| this.look(cx)).detach();
+        cx.subscribe(&chart, |_, _, Stale(error), cx| common::stale(error, cx))
+            .detach();
         let charts = cx.new(|cx| Asked::new(CacheKey::charts, |service| service.charts(), cx));
         cx.observe(&charts, |_, _, cx| cx.notify()).detach();
         Self {
@@ -141,24 +141,13 @@ impl ChartPage {
             comments: None,
             tab: Tab::Songs,
             turned: None,
-            is_old: false,
             scroll,
         }
     }
 
     /// What was asked for is there, or is not.
     fn look(&mut self, cx: &mut Context<Self>) {
-        let asked = self.chart.read(cx);
-        let old = match (asked.value(), asked.load().error()) {
-            (Some(_), Some(error)) if error.kind != ErrorKind::Offline => Some(error.clone()),
-            _ => None,
-        };
-        let chart = asked.value().cloned();
-        if let Some(error) = old.as_ref().filter(|_| !self.is_old) {
-            common::stale(error, cx);
-        }
-        self.is_old = old.is_some();
-        if let Some(chart) = chart {
+        if let Some(chart) = self.chart.read(cx).value().cloned() {
             self.show(chart, cx);
         }
         cx.notify();
@@ -509,7 +498,7 @@ impl ChartPage {
     }
 
     fn failure(&self, error: &lapis_model::Error) -> Message {
-        if common::is_gone(error) {
+        if error.is_gone() {
             return Message::new(IconName::Chart, "这张榜不在了")
                 .text("它可能已经停止更新")
                 .page()

@@ -10,7 +10,7 @@ use lapis_ui::{ActiveTheme, IconName, Toast, focus, focus_ring, toast};
 
 use super::Shows;
 use super::item::{Group, Item, Setting, setting};
-use super::parts::{self, switch};
+use super::parts::{self};
 use crate::desktop::hotkeys;
 use crate::keys::{Pressed, caps, pressed, written};
 
@@ -166,36 +166,30 @@ impl Content {
         .low()
         .bad(self.trouble(action, cx))
         .words("快捷键 热键")
-        .of([pair(action)])
+        .of(Pair(action))
     }
 }
 
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = parts::now(cx);
-        let (everywhere, media) = (
-            settings.shortcuts.global_enabled,
-            settings.shortcuts.media_keys,
-        );
         let switches = Group::new()
             .item(
-                Item::row("global-keys", "全局快捷键", move |_, _| {
-                    switch("global-keys", everywhere, |settings, on| {
-                        settings.shortcuts.global_enabled = on;
-                    })
-                })
+                Item::switch(
+                    "global-keys",
+                    "全局快捷键",
+                    setting!(shortcuts.global_enabled),
+                )
                 .hint("lapis 在后台时也有效")
-                .words("后台 热键")
-                .of([setting!(shortcuts.global_enabled)]),
+                .words("后台 热键"),
             )
             .item(
-                Item::row("media-keys", "键盘上的媒体键", move |_, _| {
-                    switch("media-keys", media, |settings, on| {
-                        settings.shortcuts.media_keys = on;
-                    })
-                })
-                .words("耳机 播放键")
-                .of([setting!(shortcuts.media_keys)]),
+                Item::switch(
+                    "media-keys",
+                    "键盘上的媒体键",
+                    setting!(shortcuts.media_keys),
+                )
+                .words("耳机 播放键"),
             );
         let table = Group::new().head(head(cx));
         let table = Action::ALL.into_iter().fold(table, |table, action| {
@@ -380,6 +374,22 @@ fn cap(name: impl Into<SharedString>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Both shortcuts of an action.
+struct Pair(Action);
+
+impl Setting for Pair {
+    fn differs(&self, one: &Settings, other: &Settings) -> bool {
+        both(one, self.0) != both(other, self.0)
+    }
+
+    fn copy(&self, from: &Settings, to: &mut Settings) {
+        for (reach, shortcut) in Reach::ALL.into_iter().zip(both(from, self.0)) {
+            // Refused only where there never is one.
+            let _ = to.shortcuts.set(self.0, reach, shortcut.cloned());
+        }
+    }
+}
+
 macro_rules! actions {
     ($($action:ident $id:literal $name:literal;)*) => {
         fn id(action: Action) -> &'static str {
@@ -391,23 +401,6 @@ macro_rules! actions {
         fn name(action: Action) -> &'static str {
             match action {
                 $(Action::$action => $name,)*
-            }
-        }
-
-        /// Both shortcuts of an action.
-        fn pair(action: Action) -> Setting {
-            match action {
-                $(Action::$action => Setting {
-                    differs: |one, other| {
-                        both(one, Action::$action) != both(other, Action::$action)
-                    },
-                    copy: |from, to| {
-                        for (reach, shortcut) in Reach::ALL.into_iter().zip(both(from, Action::$action)) {
-                            // Refused only where there never is one.
-                            let _ = to.shortcuts.set(Action::$action, reach, shortcut.cloned());
-                        }
-                    },
-                },)*
             }
         }
     };

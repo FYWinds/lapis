@@ -147,7 +147,7 @@ struct LyricsReply {
 
 impl Client {
     async fn cloud_files(self: &Arc<Self>, from: Option<Cursor>) -> Result<CloudFiles> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new(
             "/api/v1/cloud/get",
@@ -156,14 +156,13 @@ impl Client {
                 .with("limit", FILES_PER_PAGE),
         );
         let reply: FilesReply = self.ask(&request).await?;
-        let received = reply.data.received();
-        let files = reply.data.usable(request.label())?;
-        let files = files
-            .into_iter()
-            .filter_map(|file| self.cloud_file(file))
-            .collect();
+        let (more, total) = (reply.has_more, reply.count);
+        let turn = |files: Vec<FileRecord>| {
+            let files = files.into_iter();
+            files.filter_map(|file| self.cloud_file(file)).collect()
+        };
         Ok(CloudFiles {
-            page: pages::page(files, offset, received, reply.has_more, reply.count),
+            page: pages::page(reply.data, offset, more, total, request.label(), turn)?,
             space: CloudSpace {
                 used: reply.size,
                 capacity: reply.max_size,
@@ -246,6 +245,7 @@ impl Client {
                     );
                 }
                 Err(error) => {
+                    log::warn!("{} files were not deleted: {error}", batch.len());
                     left.extend_from_slice(batch);
                     failure.get_or_insert(error);
                 }
@@ -259,7 +259,7 @@ impl Client {
     }
 
     async fn cloud_lyrics(self: Arc<Self>, song: SongId) -> Result<Lyrics> {
-        let user = self.state().signed_in()?.user.id;
+        let user = self.signed_in()?.0.user.id;
         let request = Request::new(
             "/api/cloud/lyric/get",
             Params::default()
@@ -279,7 +279,7 @@ impl Client {
         size: u64,
         name: &str,
     ) -> Result<Media> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(
             "/api/cloud/dowonload",
             Params::default().with("songId", song.to_string()),

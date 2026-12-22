@@ -12,9 +12,13 @@ use gpui::{
 use gpui_base::SelectableText;
 use lapis_files::LocalSong;
 use lapis_ui::format::size;
-use lapis_ui::{ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Dialog};
+use lapis_ui::{
+    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Dialog, Icon, IconName,
+};
 
+use super::download_folder::{self, Choice};
 use super::matching::Matching;
+use super::shown;
 use crate::navigator;
 use crate::outside::reveal;
 
@@ -56,6 +60,7 @@ enum Which {
     Removal(Removal),
     Question(Question),
     Facts(Facts),
+    Folder(Choice),
 }
 
 struct FileDialogs {
@@ -104,6 +109,11 @@ pub fn ask(question: Question, cx: &mut App) {
 
 pub fn tell(facts: Facts, cx: &mut App) {
     open(Which::Facts(facts), cx);
+}
+
+/// Asks whether the files go along into another folder for the downloads.
+pub fn take_along(choice: Choice, cx: &mut App) {
+    open(Which::Folder(choice), cx);
 }
 
 /// Asks which song of the catalogue a file is.
@@ -208,6 +218,60 @@ impl FileDialogs {
             Button::new("close", "好").on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         )
     }
+
+    fn folder(&self, choice: &Choice, cx: &mut Context<Self>) -> Dialog {
+        let theme = cx.theme();
+        let icon = Icon::new(IconName::Folder)
+            .size(px(16.))
+            .color(theme.text_secondary);
+        let place = div()
+            .px(px(12.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(theme.radius_md)
+            .bg(theme.ink(0.05))
+            .child(icon)
+            .child(div().min_w_0().child(shown(&choice.folder)));
+        let this = cx.entity();
+        let along = Checkbox::new("take-along", choice.takes_along)
+            .label(format!("把下载好的 {} 首也搬过去", choice.files.len()))
+            .on_change(move |on, _, cx| {
+                this.update(cx, |this, cx| {
+                    if let Some(Which::Folder(choice)) = &mut this.which {
+                        choice.takes_along = on;
+                        cx.notify();
+                    }
+                });
+            });
+        Dialog::new("download-folder", self.is_open)
+            .title("下载到哪里")
+            .width(px(440.))
+            .child(place)
+            .child(div().mt(px(14.)).child(along))
+            .button(
+                Button::new("folder-no", "取消")
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            )
+            .button(
+                Button::new("folder-yes", "用这个文件夹")
+                    .variant(ButtonVariant::Primary)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close(cx);
+                        let Some(Which::Folder(choice)) = &this.which else {
+                            return;
+                        };
+                        let choice = choice.clone();
+                        let files = if choice.takes_along {
+                            choice.files
+                        } else {
+                            Vec::new()
+                        };
+                        download_folder::go(choice.folder, files, cx);
+                    })),
+            )
+    }
 }
 
 impl Render for FileDialogs {
@@ -224,6 +288,10 @@ impl Render for FileDialogs {
             Some(Which::Facts(facts)) => {
                 let facts = facts.clone();
                 layer.child(self.facts(&facts, cx).on_close(close))
+            }
+            Some(Which::Folder(choice)) => {
+                let choice = choice.clone();
+                layer.child(self.folder(&choice, cx).on_close(close))
             }
             Some(Which::Question(question)) => {
                 let then = question.then.clone();

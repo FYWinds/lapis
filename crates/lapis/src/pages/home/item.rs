@@ -14,6 +14,7 @@ use lapis_ui::{LinkText, Move};
 
 use super::data::{HomeData, ranked};
 use crate::asked::Asked;
+use crate::pages::files;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_rows::Group;
@@ -515,21 +516,12 @@ pub fn downloaded(cx: &App) -> Vec<Arc<Song>> {
     songs.collect()
 }
 
-pub fn downloads_source() -> Source {
-    Source {
-        origin: Origin::Local,
-        name: "下载".into(),
-        scene: Scene::Elsewhere,
-    }
-}
-
 fn downloads(cx: &App) -> Option<Item> {
     let songs = downloaded(cx);
     let first = songs
         .iter()
         .find(|song| song.album.artwork != Artwork::None);
     let first = first.or(songs.first())?;
-    let source = downloads_source();
     Some(Item {
         slot: Slot::Downloads,
         kind: "不用联网".into(),
@@ -545,7 +537,7 @@ fn downloads(cx: &App) -> Option<Item> {
         label: "播放",
         more: "查看下载".into(),
         route: Route::Downloads,
-        play: Play::Group(Group::new(songs, source)),
+        play: Play::Group(Group::new(songs, files::downloads_source())),
         thing: None,
         is_coming: false,
         waits: false,
@@ -556,12 +548,7 @@ fn local(cx: &App) -> Option<Item> {
     let state = services(cx).engine.local().state();
     let files = state.songs.all();
     let first = files.first()?;
-    let source = Source {
-        origin: Origin::Local,
-        name: "本地音乐".into(),
-        scene: Scene::Elsewhere,
-    };
-    let group = Group::of_files(files, source);
+    let group = Group::of_files(files, files::local_source());
     Some(Item {
         slot: Slot::Local,
         kind: "不用联网".into(),
@@ -608,9 +595,7 @@ impl Play {
         match self {
             Play::Group(group) => group.playing(cx),
             Play::Thing(thing) => thing.kind.playing(cx),
-            Play::Episodes(group) => {
-                (playback.is_from(group.source.origin)).then(|| playback.is_playing())
-            }
+            Play::Episodes(group) => playback.plays_from(group.source.origin),
             Play::Roam => roaming::is_on(playback).then(|| playback.is_playing()),
         }
     }

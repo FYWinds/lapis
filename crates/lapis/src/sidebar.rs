@@ -8,8 +8,8 @@ use lapis_model::{PlaylistId, PlaylistKind, PlaylistSummary};
 use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
-    FadingEnd, Glass, Icon, IconName, Menu, MenuItem, NavItem, Skeleton, Slides, Toast, ToastTone,
-    component_meta, metrics, motion, toast,
+    FadingEnd, Glass, Icon, IconName, Menu, MenuItem, NavItem, Skeleton, Slides, component_meta,
+    metrics, motion, toast,
 };
 
 use crate::arrangement::{self, Arrangement};
@@ -790,8 +790,7 @@ fn play(id: PlaylistId, cx: &mut App) {
     cx.spawn(async move |cx| match answer.await {
         Ok(playlist) => playback.update(cx, |it, cx| it.play_playlist(playlist, cx)),
         Err(error) => cx.update(|cx| {
-            let failed = Toast::new("没能播放这个歌单").description(words::trouble(&error));
-            toast(cx, failed.tone(ToastTone::Error));
+            toast(cx, words::failed("没能播放这个歌单", &error));
         }),
     })
     .detach();

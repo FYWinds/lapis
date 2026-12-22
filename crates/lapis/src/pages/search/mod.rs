@@ -33,7 +33,6 @@ pub use self::episodes::Episodes;
 use super::common;
 use super::pieces::{self, Pieces};
 use crate::episodes as podcast_episodes;
-use crate::listened::is_playing;
 use crate::navigator::{self, Headline, Navigator, Page};
 use crate::playback::Turned;
 use crate::route::Route;
@@ -704,7 +703,7 @@ impl SearchPage {
         let list = found.song_list.list.clone();
         let play = list.filter(|_| self.tab == Tab::Songs).map(|list| {
             let playback = services(cx).playback.read(cx);
-            let is_playing = playback.is_from_list(&source(self.shown)) && playback.is_playing();
+            let is_playing = playback.plays_list(&source(self.shown)) == Some(true);
             let (label, icon) = if is_playing {
                 ("暂停", IconName::PauseFilled)
             } else {
@@ -1177,7 +1176,7 @@ fn episode_card(
         episode.podcast.title,
         length(episode.duration)
     ))
-    .playing(is_playing(id, cx))
+    .playing(podcast_episodes::playing(id, cx))
     .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
     .on_play(move |_, _, cx| play.play(at, cx))
     .menu(move |_, cx| {

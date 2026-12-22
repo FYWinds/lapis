@@ -470,7 +470,7 @@ impl Shows for Content {
             field("服务地址", input, (!is_bad).then(|| note.into()), cx)
         })
         .words("签名服务 网址")
-        .of([setting!(signing.url)]);
+        .of(setting!(signing.url));
 
         let (input, is_shown) = (self.token.clone(), self.is_token_shown);
         let is_lost = self.saved.token.is_unreadable() && !self.is_token_changed(cx);
@@ -504,7 +504,7 @@ impl Shows for Content {
             field("访问令牌", line, None, cx)
         })
         .words("签名服务 密码 token")
-        .of([setting!(signing.token)]);
+        .of(setting!(signing.token));
 
         let file = self.saved.extension.clone();
         let has_file = file.is_some();

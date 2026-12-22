@@ -64,7 +64,6 @@ impl Stage {
         }
     }
 
-    #[cfg(feature = "devtools")]
     fn name(&self) -> &'static str {
         match self {
             Self::Asking => "asking",
@@ -126,7 +125,6 @@ impl CodeLogin {
         matches!(self.stage, Stage::Done(_))
     }
 
-    #[cfg(feature = "devtools")]
     pub fn stage(&self) -> &'static str {
         self.stage.name()
     }
