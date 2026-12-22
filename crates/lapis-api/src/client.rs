@@ -62,6 +62,14 @@ pub struct Tuning {
     pub poll_interval: Duration,
     /// Between coming to the time of a token refresh and asking for it.
     pub refresh_delay: Duration,
+    /// How long a transfer may bring nothing before it is given up.
+    pub silence: Duration,
+    /// The shortest pause before asking another host for the same file.
+    pub host_pause: Duration,
+    /// Port on this machine that stands in for the hosts of the files,
+    /// unencrypted.
+    #[cfg(test)]
+    pub files: Option<u16>,
 }
 
 impl Default for Tuning {
@@ -73,6 +81,10 @@ impl Default for Tuning {
             read_timeout: Duration::from_secs(15),
             poll_interval: Duration::from_secs(1),
             refresh_delay: Duration::from_secs(3),
+            silence: Duration::from_secs(10),
+            host_pause: Duration::from_millis(500),
+            #[cfg(test)]
+            files: None,
         }
     }
 }

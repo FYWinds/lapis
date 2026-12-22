@@ -462,7 +462,9 @@ fn media(
             }),
         size: record.size,
         bitrate: record.br,
-        gain: record.gain,
+        // Nothing measured is written as zero.
+        gain: record.gain.filter(|gain| gain.abs() >= 0.0001),
+        peak: record.peak.filter(|peak| *peak > 0.0),
         md5: Some(md5.to_ascii_lowercase().into()),
         valid_for: Duration::from_secs(record.expi),
         trial,

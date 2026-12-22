@@ -8,6 +8,7 @@
 //! tokens or what identifies the device.
 
 mod access;
+mod audio;
 mod catalog;
 mod client;
 mod cookies;
@@ -34,8 +35,8 @@ use std::{
 
 use lapis_device::Identity;
 use lapis_model::{
-    Account, Answer, Backend, Error, ErrorKind, LoginCode, LoginStep, Media, MediaRequest,
-    Playlist, PlaylistId, PlaylistSummary, Result, SessionEnd, Song, SongId,
+    Account, Answer, AudioRequest, AudioStream, Backend, Error, ErrorKind, LoginCode, LoginStep,
+    Media, MediaRequest, Playlist, PlaylistId, PlaylistSummary, Result, SessionEnd, Song, SongId,
 };
 use tokio::{
     runtime::{Builder, Runtime},
@@ -179,6 +180,10 @@ impl Backend for Api {
 
     fn media(&self, request: MediaRequest) -> Answer<Media> {
         self.run(move |client| client.media(request))
+    }
+
+    fn audio(&self, request: AudioRequest) -> Answer<AudioStream> {
+        self.run(move |client| client.audio(request))
     }
 }
 

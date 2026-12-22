@@ -1,5 +1,6 @@
 //! The whole crate against a pretend service on this machine.
 
+mod audio;
 mod server;
 
 use std::{
@@ -20,7 +21,8 @@ use serde_json::{Value, json};
 use server::{Listener, Say, Service};
 
 use crate::{
-    Api, Config, SignServer, SignerConfig, Upkeep, client::Tuning, signer::Signer, version::Version,
+    Api, Config, SignServer, SignerConfig, Upkeep, audio::HOST_GROUPS, client::Tuning,
+    signer::Signer, version::Version,
 };
 
 /// Part of everything that must not show up in logs and errors.
@@ -81,6 +83,31 @@ fn identity() -> Identity {
     }
 }
 
+fn tuning(base: &str) -> Tuning {
+    Tuning {
+        base: base.to_owned(),
+        proxy: false,
+        connect_timeout: Duration::from_secs(5),
+        read_timeout: Duration::from_millis(300),
+        poll_interval: Duration::from_millis(20),
+        refresh_delay: Duration::ZERO,
+        silence: Duration::from_millis(200),
+        host_pause: Duration::from_millis(1),
+        files: None,
+    }
+}
+
+/// Sends what is meant for the hosts of files to this machine.
+pub fn divert(files: reqwest::ClientBuilder, tuning: &Tuning) -> reqwest::ClientBuilder {
+    let here = ([127, 0, 0, 1], tuning.files.unwrap_or_default()).into();
+    HOST_GROUPS
+        .into_iter()
+        .flatten()
+        .fold(files, |files, host| {
+            files.resolve(&format!("{host}.music.126.net"), here)
+        })
+}
+
 fn open(dir: &Path, base: &str, signer: SignerConfig, upkeep: Upkeep) -> Api {
     open_as(identity(), dir, base, signer, upkeep)
 }
@@ -99,15 +126,7 @@ fn open_as(
         data_dir: dir.to_owned(),
         signer,
     };
-    let tuning = Tuning {
-        base: base.to_owned(),
-        proxy: false,
-        connect_timeout: Duration::from_secs(5),
-        read_timeout: Duration::from_millis(300),
-        poll_interval: Duration::from_millis(20),
-        refresh_delay: Duration::ZERO,
-    };
-    Api::with_tuning(config, tuning).expect("an API")
+    Api::with_tuning(config, tuning(base)).expect("an API")
 }
 
 fn sound(song: u64, quality: Quality, scene: Scene) -> MediaRequest {
@@ -252,7 +271,7 @@ fn from_a_code_to_an_address() {
     assert_eq!(media.quality, Quality::ExHigh);
     assert_eq!(media.container, Some(Container::Mp3));
     assert_eq!((media.size, media.bitrate), (1234, 320_000));
-    assert_eq!(media.gain, -9.5);
+    assert_eq!((media.gain, media.peak), (Some(-9.5), Some(0.75)));
     assert_eq!(media.md5.as_deref(), Some("abcdef"));
     assert_eq!(media.valid_for, Duration::from_secs(1200));
     let trial = media.trial.expect("an excerpt");
@@ -861,6 +880,27 @@ fn a_song_can_fail_by_itself() {
         )
         .expect_err("no media");
         assert_eq!(error.kind, kind);
+    }
+}
+
+#[test]
+fn a_loudness_nobody_measured_is_missing() {
+    let bench = Bench::signed_in();
+    for (gain, peak) in [(json!(0), json!(null)), (json!(-0.00005), json!(0))] {
+        let item = json!({
+            "code": 200, "url": "http://m7.music.126.net/x", "md5": "a", "gain": gain, "peak": peak,
+        });
+        bench.service.say(
+            "/api/song/enhance/player/url/v1",
+            Say::json(json!({"code": 200, "data": [item]})),
+        );
+        let media = block_on(
+            bench
+                .api
+                .media(sound(1, Quality::Standard, Scene::Elsewhere)),
+        )
+        .expect("an address");
+        assert_eq!((media.gain, media.peak), (None, None));
     }
 }
 

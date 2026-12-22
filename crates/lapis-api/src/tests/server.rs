@@ -7,6 +7,7 @@ use std::{
     ops::Deref,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
+    time::Duration,
 };
 
 use percent_encoding::percent_decode_str;
@@ -27,6 +28,14 @@ pub enum Say {
     Full {
         headers: Vec<(&'static str, String)>,
         body: Vec<u8>,
+    },
+    /// Part of a file, piece by piece with a pause behind each; then the
+    /// connection is closed, whether or not that was all of `length`.
+    Part {
+        range: String,
+        length: usize,
+        pieces: Vec<Vec<u8>>,
+        pause: Duration,
     },
 }
 
@@ -186,6 +195,25 @@ fn converse(
             Say::Status(status) => (status, Vec::new(), Vec::new()),
             Say::Bytes(body) => (200, Vec::new(), body),
             Say::Full { headers, body } => (200, headers, body),
+            Say::Part {
+                range,
+                length,
+                pieces,
+                pause,
+            } => {
+                let head = format!(
+                    "HTTP/1.1 206 x\r\ncontent-length: {length}\r\ncontent-range: {range}\r\n\r\n"
+                );
+                out.write_all(head.as_bytes())?;
+                for piece in pieces {
+                    if let Err(error) = out.write_all(&piece) {
+                        *lock(hangs) += 1;
+                        return Err(error);
+                    }
+                    thread::sleep(pause);
+                }
+                return Ok(());
+            }
         };
         let mut head = format!("HTTP/1.1 {status} x\r\ncontent-length: {}\r\n", body.len());
         for (name, value) in headers {
@@ -373,7 +401,7 @@ fn answer(script: &mut Script, request: &Seen) -> Say {
         "/api/song/enhance/player/url/v1" => json!({"code": 200, "data": [{
             "id": 1, "code": 200, "url": "http://m7.music.126.net/x/abc.mp3?vuutv=1",
             "br": 320000, "size": 1234, "md5": "ABCDEF", "type": "mp3", "level": "exhigh",
-            "gain": -9.5, "expi": 1200, "freeTrialInfo": {"start": 30, "end": 60},
+            "gain": -9.5, "peak": 0.75, "expi": 1200, "freeTrialInfo": {"start": 30, "end": 60},
         }]}),
         other => panic!("nobody should ask for {other}"),
     };

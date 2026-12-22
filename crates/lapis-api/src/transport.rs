@@ -136,6 +136,9 @@ struct Received {
 
 pub struct Transport {
     http: reqwest::Client,
+    /// For the hosts that serve files. Without a limit on silence, which
+    /// must not count while nobody is reading.
+    pub files: reqwest::Client,
     /// The system of this run; unlike the identity it may be new every time.
     osver: String,
     /// What does not change about the cookies in this process.
@@ -146,13 +149,20 @@ pub struct Transport {
 
 impl Transport {
     pub fn new(identity: &Identity, tuning: &Tuning) -> io::Result<Self> {
-        let mut http = reqwest::Client::builder()
-            .connect_timeout(tuning.connect_timeout)
-            .read_timeout(tuning.read_timeout)
-            .redirect(reqwest::redirect::Policy::none());
-        if !tuning.proxy {
-            http = http.no_proxy();
-        }
+        let builder = || {
+            let builder = reqwest::Client::builder()
+                .connect_timeout(tuning.connect_timeout)
+                .redirect(reqwest::redirect::Policy::none());
+            if tuning.proxy {
+                builder
+            } else {
+                builder.no_proxy()
+            }
+        };
+        let http = builder().read_timeout(tuning.read_timeout);
+        let files = builder();
+        #[cfg(test)]
+        let files = crate::tests::divert(files, tuning);
 
         // Whatever its maker called the machine must not end the cookie.
         let mode: String = identity
@@ -174,6 +184,7 @@ impl Transport {
             .collect();
         Ok(Self {
             http: http.build().map_err(io::Error::other)?,
+            files: files.build().map_err(io::Error::other)?,
             osver,
             device,
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
@@ -539,7 +550,7 @@ impl Client {
     }
 }
 
-fn header(value: String) -> Result<HeaderValue> {
+pub fn header(value: String) -> Result<HeaderValue> {
     HeaderValue::try_from(value.into_bytes()).map_err(|_| {
         Error::new(
             ErrorKind::Protocol,
@@ -555,7 +566,7 @@ fn refusal(body: Vec<u8>) -> Option<(i64, String)> {
 }
 
 /// Without the address, which is of no use to a reader.
-fn describe(error: &reqwest::Error) -> &'static str {
+pub fn describe(error: &reqwest::Error) -> &'static str {
     if error.is_timeout() {
         "timed out"
     } else if error.is_connect() {

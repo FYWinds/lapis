@@ -1,12 +1,15 @@
 //! Signs in, starts again with the saved session, lists the account's
-//! playlists, opens one and gets the address of one song, on the terminal.
+//! playlists, opens one, gets the address of one song and downloads it if asked
+//! to, on the terminal.
 //!
 //! Sends nothing without `--live`, and logs every request with it.
 
 use std::{
-    env, io,
+    env,
+    fs::File,
+    io,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     pin::pin,
     process::{Command, ExitCode},
     sync::{
@@ -18,12 +21,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use futures_util::StreamExt;
 use lapis_api::{Api, Config, SignServer, SignerConfig, Upkeep, saved_identity};
 use lapis_device::Identity;
 use lapis_model::{
-    Account, Answer, Backend, ErrorKind, LoginCode, LoginStep, Media, MediaRequest, Playability,
-    PlaylistKind, PlaylistSummary, Quality, Scene, Song,
+    Account, Answer, AudioRequest, Backend, ErrorKind, LoginCode, LoginStep, Media, MediaRequest,
+    Playability, PlaylistKind, PlaylistSummary, Purpose, Quality, Scene, Song,
 };
+use md5::{Digest, Md5};
 use qrcode::{QrCode, render::unicode::Dense1x2};
 
 const HELP: &str = "\
@@ -37,6 +42,7 @@ cargo run -p lapis-api --example console -- [options]
   --playlist <n>    open the nth playlist (default: 1)
   --song <n>        get the address of its nth playable song (default: 1)
   --quality <name>  standard, higher, exhigh, lossless or hires (default: exhigh)
+  --save <file>     also download that song and check it; the file must not exist
   --sign-out        forget the saved session and stop
 
 Signed requests, when these are set:
@@ -50,6 +56,7 @@ struct Options {
     playlist: usize,
     song: usize,
     quality: Quality,
+    save: Option<PathBuf>,
     sign_out: bool,
 }
 
@@ -87,6 +94,9 @@ fn main() -> ExitCode {
 fn run(options: &Options) -> Outcome<()> {
     log::set_logger(&Stderr).map_err(|error| error.to_string())?;
     log::set_max_level(log::LevelFilter::Debug);
+    if let Some(path) = options.save.as_ref().filter(|path| path.exists()) {
+        return Err(format!("{} exists already", path.display()).into());
+    }
     if !options.sign_out {
         warn_of_the_official_client()?;
     }
@@ -239,6 +249,47 @@ fn browse(api: &Api, options: &Options) -> Outcome<()> {
         },
     }))?;
     println!("\n{}\n{}", song.title, media_line(&media));
+    if let Some(path) = &options.save {
+        save(api, media, song, path)?;
+    }
+    Ok(())
+}
+
+/// Downloads the whole file in one go.
+fn save(api: &Api, media: Media, song: &Song, path: &Path) -> Outcome<()> {
+    let mut file = File::create_new(path)
+        .map_err(|error| format!("{} cannot be created: {error}", path.display()))?;
+    let expected = media.md5.clone();
+    let started = Instant::now();
+    let mut stream = ask(api.audio(AudioRequest {
+        range: 0..media.size,
+        media,
+        duration: song.duration,
+        purpose: Purpose::Play,
+    }))?;
+    let mut digest = Md5::new();
+    let mut size = 0;
+    while let Some(piece) = wait(stream.next()) {
+        let piece = piece.map_err(|error| format!("after {size} bytes: {error}"))?;
+        digest.update(&piece);
+        file.write_all(&piece)?;
+        size += piece.len();
+    }
+    file.sync_all()?;
+
+    let digest: String = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if expected.as_deref() != Some(&*digest) {
+        return Err("the file is complete, but its MD5 is not the one announced".into());
+    }
+    println!(
+        "Saved {size} bytes in {} ms to {}; the MD5 is right.",
+        started.elapsed().as_millis(),
+        path.display()
+    );
     Ok(())
 }
 
@@ -250,6 +301,7 @@ fn options() -> Result<Options, String> {
         playlist: 1,
         song: 1,
         quality: Quality::ExHigh,
+        save: None,
         sign_out: false,
     };
     let mut args = env::args().skip(1);
@@ -272,6 +324,7 @@ fn options() -> Result<Options, String> {
                     other => return Err(format!("unknown quality {other}")),
                 }
             }
+            "--save" => options.save = Some(value()?.into()),
             "--sign-out" => options.sign_out = true,
             _ => return Err(format!("unknown option {arg}\n\n{HELP}")),
         }

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 aes = "0.9.4"
 base64.workspace = true
+bytes = "1.12.2"
 flate2 = "1.1.11"
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
 getrandom = "0.4.4"

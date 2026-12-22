@@ -352,8 +352,8 @@ pub struct MediaRecord {
     pub size: u64,
     #[serde(default, deserialize_with = "lax")]
     pub br: u32,
-    #[serde(default, deserialize_with = "lax")]
-    pub gain: f32,
+    pub gain: Option<f32>,
+    pub peak: Option<f32>,
     /// Seconds.
     #[serde(default, deserialize_with = "lax")]
     pub expi: u64,
