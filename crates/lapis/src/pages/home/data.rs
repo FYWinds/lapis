@@ -151,9 +151,10 @@ impl HomeData {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self::default();
         this.look_back(cx);
-        let engine = services(cx).engine.clone();
-        this.follow(engine.downloads().watch(), Self::look_at_downloads, cx);
-        this.follow(engine.local().watch(), Self::look_at_files, cx);
+        let engine = &services(cx).engine;
+        let (downloads, files) = (engine.downloads().watch(), engine.local().watch());
+        this.follow(downloads, Self::look_at_downloads, cx);
+        this.follow(files, Self::look_at_files, cx);
         this
     }
 

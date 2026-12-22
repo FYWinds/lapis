@@ -8,7 +8,7 @@ use gpui::{
 };
 use lapis_model::{
     ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
-    Quality, Song, SongId, Track,
+    Quality, SongId, Track,
 };
 use lapis_player::queue::Queue;
 use lapis_ui::{
@@ -21,7 +21,7 @@ use crate::playback::{QUALITIES, no_heartbeat};
 use crate::route::Route;
 use crate::search::Term;
 use crate::services::services;
-use crate::{account, artwork, episodes, navigator, player, words};
+use crate::{account, artwork, episodes, navigator, player, song_actions, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -35,7 +35,7 @@ pub struct Now {
     pub seed: u64,
     /// In the catalogue; files need not be.
     pub song: Option<SongId>,
-    length: std::time::Duration,
+    pub length: std::time::Duration,
 }
 
 /// A name that leads to its page. What only a file says has none.
@@ -48,19 +48,6 @@ fn link(name: &Arc<str>, page: Option<Route>) -> Link {
 
 fn artist(artist: &ArtistRef) -> Link {
     link(&artist.name, artist.id.map(Route::Artist))
-}
-
-/// The names of the artists in one line.
-pub fn artists_text(song: &Song) -> SharedString {
-    match &*song.artists {
-        [one] => one.name.clone().into(),
-        many => many
-            .iter()
-            .map(|artist| &*artist.name)
-            .collect::<Vec<_>>()
-            .join(" / ")
-            .into(),
-    }
 }
 
 /// Which one of its podcast an episode is, and from when.
@@ -265,11 +252,7 @@ fn give(song: SongId, cx: &mut App) -> &'static str {
     let library = services(cx).library.clone();
     let liked = !library.read(cx).is_liked(song);
     library.update(cx, |library, cx| library.set_liked(song, liked, cx));
-    if liked {
-        "已添加到我喜欢的音乐"
-    } else {
-        "已取消喜欢"
-    }
+    song_actions::liked_words(liked)
 }
 
 /// The same for what plays, by a key. `None` for what cannot be liked.
@@ -427,7 +410,7 @@ pub fn mode_menu(cx: &App) -> Menu {
             .disabled(why.is_some())
             .on_select(move |_, cx| {
                 let playback = services(cx).playback.clone();
-                playback.update(cx, |playback, cx| playback.choose_mode(mode, true, cx));
+                playback.update(cx, |playback, cx| playback.choose_mode(mode, cx));
             });
         menu.item(match why {
             Some(why) => item.hint(why),

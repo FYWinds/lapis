@@ -4,6 +4,7 @@
 //! lapis: starting it, and passing on keys that are pressed elsewhere.
 
 pub mod autostart;
+mod geometry;
 pub mod hotkeys;
 mod icon;
 pub mod lyrics;
@@ -367,8 +368,7 @@ pub fn tell_player(cx: &mut App) {
 }
 
 fn handle(event: Event, cx: &mut App) {
-    let player = services(cx).engine.clone();
-    let player = player.player();
+    let player = services(cx).engine.player();
     match event {
         Event::System(SystemEvent::TrayPressed) => show_main(cx),
         Event::System(SystemEvent::TrayMenu) => tray_menu::open(cx),

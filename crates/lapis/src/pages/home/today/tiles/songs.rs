@@ -262,8 +262,7 @@ fn album(
             .draw(frame, window, cx)
         }
         Size::Small => {
-            let names: Vec<&str> = artists.iter().map(|artist| &*artist.name).collect();
-            let about = format!("{title} · {}", names.join("/"));
+            let about = format!("{title} · {}", song_marks::names(artists));
             small(artwork, route, thing.title.clone(), about, Some(&play), cx)
                 .draw(frame, window, cx)
         }

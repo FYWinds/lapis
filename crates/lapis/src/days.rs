@@ -1,7 +1,7 @@
 //! What day it is for things that are new every day, and what part of it.
 
 use gpui::Context;
-use jiff::{ToSpan as _, ZonedDateTime, civil::Date, tz::TimeZone};
+use jiff::{Timestamp, ToSpan as _, ZonedDateTime, civil::Date, tz::TimeZone};
 use lapis_model::{DailySong, Origin, Scene};
 use lapis_player::queue::Source;
 use lapis_store::CacheKey;
@@ -13,6 +13,11 @@ use crate::asked::Asked;
 const MORNING: i8 = 6;
 
 pub const WEEKDAYS: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
+
+/// This moment as it is written down, in milliseconds since the epoch.
+pub fn stamp() -> i64 {
+    Timestamp::now().as_millisecond()
+}
 
 pub fn now() -> ZonedDateTime {
     clock::now().to_zoned_datetime(TimeZone::system())

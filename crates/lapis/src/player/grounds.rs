@@ -13,7 +13,7 @@ use gpui::{
     point, prelude::*, px, with_effect,
 };
 use gpui_base::Easing;
-use lapis_model::{Artwork, PlayState};
+use lapis_model::PlayState;
 use lapis_store::settings::{Backdrop, PageStyle};
 use lapis_ui::{
     ActiveTheme, Appearance, Coast, Cover, CoverArt, Flow, FlowStyle, Palette, Rgb, Scrim, Tone,
@@ -21,11 +21,11 @@ use lapis_ui::{
 };
 
 use super::{
-    bake::{Baked, STRIP_WIDTH},
+    bake::{Backdrops, STRIP_WIDTH},
     geometry::{Geometry, Rect, STRIP},
 };
 use crate::{
-    artwork,
+    artwork, baking,
     now::Now,
     playback::{Playback, Turned},
     services::services,
@@ -37,63 +37,24 @@ const PICTURE_CROSS: Duration = Duration::from_millis(760);
 /// same.
 const DRIFT_FRAME: Duration = Duration::from_millis(33);
 
-/// The pictures made of the cover, and those of the one before for as long as
-/// they fade.
-pub struct Bakery {
-    of: Option<(Artwork, u64)>,
-    now: Option<Arc<Baked>>,
-    before: Option<Arc<Baked>>,
-    changed: Option<Instant>,
-    baking: Task<()>,
-}
+pub type Bakery = baking::Bakery<Backdrops>;
 
 impl Bakery {
-    pub fn new() -> Self {
-        Self {
-            of: None,
-            now: None,
-            before: None,
-            changed: None,
-            baking: Task::ready(()),
-        }
-    }
-
     /// Has them made for what plays. Nothing is done while no page shows them.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
-        let Some(now) = Now::get(cx) else {
-            return;
-        };
-        let of = (now.artwork, now.seed);
-        if self.of.as_ref() == Some(&of) {
-            return;
+        if let Some(now) = Now::get(cx) {
+            self.bake(Some((now.artwork, now.seed)), cx);
         }
-        let file = artwork::file(&of.0, 300, cx);
-        let palette = Palette::from_seed(of.1);
-        self.of = Some(of);
-        let baked = cx.background_spawn(async move {
-            let made = file.await.ok().and_then(|file| Baked::of_file(&file));
-            made.or_else(|| Baked::of_palette(&palette))
-        });
-        self.baking = cx.spawn(async move |this, cx| {
-            let baked = baked.await.map(Arc::new);
-            let _ = this.update(cx, |this, cx| {
-                let old = std::mem::replace(&mut this.before, this.now.take());
-                this.now = baked;
-                this.changed = this.before.is_some().then(Instant::now);
-                forget(old, cx);
-                cx.notify();
-            });
-        });
     }
 
     /// The two with how much of the new one is seen, after `length` all of it.
     fn shown(&self, length: Duration, window: &mut Window, cx: &mut App) -> Shown {
-        let done = self.changed.map_or(1., |changed| {
+        let done = self.leaving().map_or(1., |(_, changed)| {
             motion::since(changed, length, Easing::EaseOut, window, cx)
         });
         Shown {
-            now: self.now.clone(),
-            before: self.before.clone().filter(|_| done < 1.),
+            now: self.now().cloned(),
+            before: (self.leaving().filter(|_| done < 1.)).map(|(before, _)| before.clone()),
             done,
         }
     }
@@ -103,16 +64,9 @@ impl Bakery {
     }
 }
 
-fn forget(baked: Option<Arc<Baked>>, cx: &mut App) {
-    // Whoever still draws it in this frame has it in there already.
-    for image in baked.iter().flat_map(|baked| baked.images()) {
-        cx.drop_image(image.clone(), None);
-    }
-}
-
 pub struct Shown {
-    now: Option<Arc<Baked>>,
-    before: Option<Arc<Baked>>,
+    now: Option<Arc<Backdrops>>,
+    before: Option<Arc<Backdrops>>,
     done: f32,
 }
 
@@ -120,7 +74,7 @@ impl Shown {
     /// One of the pictures, the old one under the new one.
     pub fn draw(
         &self,
-        pick: impl Fn(&Baked) -> Arc<RenderImage>,
+        pick: impl Fn(&Backdrops) -> Arc<RenderImage>,
         place: Rect,
     ) -> impl Iterator<Item = AnyElement> {
         let before = self.before.as_ref().map(|baked| (pick(baked), 1.));
@@ -497,7 +451,7 @@ impl Render for PictureGround {
         });
         let paused = gpui_base::transition(
             "veil",
-            if playing { 0. } else { 1. },
+            f32::from(!playing),
             gpui_base::Transition::new(motion::paced(Duration::from_millis(900)))
                 .easing(motion::EMPHASIZED_OUT),
             window,
@@ -513,7 +467,7 @@ impl Render for PictureGround {
         let wide = place.width * STRIP_WIDTH;
         let band = Rect::new(x - wide / 2., place.y, wide, place.height);
         let dark = cx.theme().is_dark();
-        let strip = move |baked: &Baked| baked.strips[usize::from(!dark)].clone();
+        let strip = move |baked: &Backdrops| baked.strips[usize::from(!dark)].clone();
         let feather = drive.map_or(0., |drive| drive.feather);
         let strips: Vec<_> = strips.draw(strip, band).collect();
         let strips = div().absolute().inset_0().children(strips);
@@ -613,7 +567,7 @@ pub struct Grounds {
 
 impl Grounds {
     pub fn new(geometry: Geometry, cx: &mut App) -> Self {
-        let bakery = cx.new(|_| Bakery::new());
+        let bakery = cx.new(|_| Bakery::default());
         Self {
             split: cx.new(|cx| SplitGround::new(bakery.clone(), cx)),
             verses: cx.new(VersesGround::new),

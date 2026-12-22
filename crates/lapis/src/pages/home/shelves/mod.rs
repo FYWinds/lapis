@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, IntoElement, Pixels, Render,
-    Window, canvas, div, prelude::*, px,
+    SharedString, Window, canvas, div, prelude::*, px,
 };
 use lapis_model::{ArtistId, HomeKind, Song};
 use lapis_store::HomeShelf;
@@ -453,7 +453,7 @@ impl Shelves {
             .pt(px(12.))
             .child(message)
             .into_any_element();
-        let mut albums: Vec<(Thing, String)> = Vec::new();
+        let mut albums: Vec<(Thing, SharedString)> = Vec::new();
         for pick in &*self.data.read(cx).downloads().picks {
             let song = &pick.song;
             let Some(kind) = song.album.id.map(Kind::Album) else {

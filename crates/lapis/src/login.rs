@@ -4,8 +4,8 @@
 mod code;
 
 use gpui::{
-    App, ClickEvent, Context, Entity, FontWeight, Global, IntoElement, Render, SharedString,
-    Subscription, WeakEntity, Window, div, prelude::*, px,
+    App, ClickEvent, Context, Entity, FontWeight, IntoElement, Render, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 use lapis_model::{Account, SessionEnd, SessionEndCause};
 use lapis_ui::{
@@ -15,24 +15,21 @@ use lapis_ui::{
 
 pub use self::code::{CodeLogin, SignedIn, link};
 use crate::engine::Change;
-use crate::services::change_account;
+use crate::installed;
+use crate::session;
 
 static META: ComponentMeta = component_meta!("Login");
 
 const SIZE: (f32, f32) = (400., 470.);
 
-struct Installed(WeakEntity<LoginLayer>);
-
-impl Global for Installed {}
-
 /// Opens the way to sign in. Nothing happens if it is open.
 pub fn open(cx: &mut App) {
-    with_layer(cx, |this, cx| this.open(None, cx));
+    installed::with(cx, |this: &mut LoginLayer, cx| this.open(None, cx));
 }
 
 /// Tells whoever was signed in that they no longer are, and how to come back.
 pub fn session_ended(end: SessionEnd, who: Option<Account>, cx: &mut App) {
-    with_layer(cx, |this, cx| {
+    installed::with(cx, |this: &mut LoginLayer, cx| {
         this.leaving = false;
         this.open(Some(Ended::new(end, who)), cx);
     });
@@ -40,17 +37,10 @@ pub fn session_ended(end: SessionEnd, who: Option<Account>, cx: &mut App) {
 
 /// Asks whether to sign out, and does it.
 pub fn leave(cx: &mut App) {
-    with_layer(cx, |this, cx| {
+    installed::with(cx, |this: &mut LoginLayer, cx| {
         this.leaving = true;
         cx.notify();
     });
-}
-
-fn with_layer(cx: &mut App, then: impl FnOnce(&mut LoginLayer, &mut Context<LoginLayer>)) {
-    let layer = cx.try_global::<Installed>().map(|it| it.0.clone());
-    if let Some(layer) = layer {
-        let _ = layer.update(cx, then);
-    }
 }
 
 /// What is said instead of only "sign in" when the session has ended.
@@ -92,7 +82,7 @@ pub struct LoginLayer {
 
 impl LoginLayer {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        cx.set_global(Installed(cx.weak_entity()));
+        installed::set(cx);
         let code = cx.new(|_| CodeLogin::new());
         Self {
             open: false,
@@ -225,7 +215,7 @@ impl LoginLayer {
             .title("退出登录？")
             .description("下载的歌和设置留在这台电脑上，歌单和收藏下次登录还在。")
             .confirm_label("退出登录")
-            .on_confirm(|_, cx| change_account(Change::SignOut, cx))
+            .on_confirm(|_, cx| session::change(Change::SignOut, cx))
             .on_close(move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.leaving = false;

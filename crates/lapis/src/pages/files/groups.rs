@@ -105,7 +105,7 @@ pub fn play_anew(songs: &[Arc<LocalSong>], source: Source, shuffled: bool, cx: &
     let playback = services(cx).playback.clone();
     playback.update(cx, |playback, cx| {
         if shuffled {
-            playback.choose_mode(PlayMode::Shuffle, true, cx);
+            playback.choose_mode(PlayMode::Shuffle, cx);
         }
         playback.play_list(list, None, source, cx);
     });

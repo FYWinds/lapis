@@ -11,6 +11,7 @@ use gpui::{
 };
 use gpui_base::input::InputEvent;
 use lapis_api::{SignerKind, SigningStatus, SigningTrouble};
+use lapis_model::{Error, ErrorKind};
 use lapis_store::settings::{Secret, Signing};
 use lapis_ui::format::Calendar;
 use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, InputState, Spinner, TextField};
@@ -18,6 +19,7 @@ use lapis_ui::{ActiveTheme, Icon, IconButton, IconName, InputState, Spinner, Tex
 use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button};
+use crate::days;
 use crate::outside::{self, Wanted};
 use crate::services::services;
 
@@ -128,7 +130,7 @@ impl Content {
         let works = |status| matches!(status, SigningStatus::Working(_));
         if works(status) && !works(before) && !self.is_asking {
             self.found = Some(Found {
-                at: now(),
+                at: days::stamp(),
                 took: None,
             });
         }
@@ -195,15 +197,18 @@ impl Content {
         self.saved = wanted.clone();
         self.is_asking = true;
         cx.notify();
-        let engine = services(cx).engine.clone();
+        let engine = services(cx).engine.weak();
         let begun = Instant::now();
         let answer = cx.background_spawn(async move {
-            let answer = if is_same {
-                engine.retry_signing()
-            } else {
-                engine.set_signing(wanted)
+            let answer = {
+                let closed = || Error::new(ErrorKind::Closed, "the engine is gone");
+                let engine = engine.upgrade().ok_or_else(closed)?;
+                if is_same {
+                    engine.retry_signing()
+                } else {
+                    engine.set_signing(wanted)
+                }
             };
-            drop(engine);
             answer.await
         });
         self.asking = cx.spawn(async move |this, cx| {
@@ -215,7 +220,7 @@ impl Content {
                 match answer {
                     Ok(SigningStatus::Working(_)) => {
                         this.found = Some(Found {
-                            at: now(),
+                            at: days::stamp(),
                             took: Some(took),
                         });
                     }
@@ -345,10 +350,6 @@ impl Content {
             },
         }
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 struct Card {

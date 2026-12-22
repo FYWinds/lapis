@@ -7,40 +7,31 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, SharedString,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, SharedString, Window, div,
+    prelude::*, px,
 };
 use lapis_files::{Group, Songs, find_groups};
-use lapis_model::Origin;
 use lapis_store::Opened;
 use lapis_ui::format::{Calendar, length, size, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, CardGrid, CardShape, FindField, Icon, IconButton, IconName,
-    InputState, ListGuide, ListHeader, Message, PageScroll, Select, SelectOption, Spinner, Tabs,
-    TrackColumn, TrackRow, TrackTable, metrics,
+    ActiveTheme, Button, ButtonVariant, CardGrid, CardShape, FindField, IconButton, IconName,
+    InputState, ListHeader, Message, PageScroll, Select, SelectOption, Spinner, Tabs, metrics,
 };
 
 use super::folders::{self, Covers};
 use super::groups::{self, GroupKind, LOCAL};
-use super::halves::Cross;
-use super::rows::{LocalKind, remove_local};
+use super::halves::{Elsewhere, View};
+use super::list::{self, LIBRARY};
+use super::name_of;
 use super::shelf::{Renewed, Shelf, shelf};
 use super::trouble::{self, Part, Trouble};
-use super::{coming, name_of};
 use crate::navigator;
+use crate::pages::common::come;
+use crate::pages::listing::{pick_button, play_button, shuffle_button};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::song_actions::Pick;
-use crate::song_list::{
-    BatchAct, ListSpec, SongList, TakingOut, TakingOutRun, count_found, sort_by_name,
-};
-
-/// Rows drawn while nothing is known.
-const PENDING: usize = 12;
-/// From these widths of the list on these columns are there, too.
-const ADDED: f32 = 960.;
-const SIZE: f32 = 720.;
+use crate::song_list::{SongList, sort_by_name};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -75,24 +66,14 @@ struct Sorted {
     groups: Rc<[Group]>,
 }
 
-/// One half of a page, to be put together with the other one.
-pub struct Half {
-    pub header: ListHeader,
-    pub body: AnyElement,
-    pub guide: Option<ListGuide>,
-    pub above: Vec<AnyElement>,
-}
-
 pub struct Local {
     scroll: PageScroll,
     shelf: Entity<Shelf>,
-    list: Entity<SongList>,
+    pub list: Entity<SongList>,
     tab: Tab,
     turned: Option<Instant>,
     pub find: Entity<InputState>,
-    /// How many of the downloads have the words that are looked for.
-    elsewhere: usize,
-    counting: Task<()>,
+    pub elsewhere: Entity<Elsewhere>,
     order: GroupOrder,
     sorted: Option<Sorted>,
     covers: Covers,
@@ -101,49 +82,18 @@ pub struct Local {
     is_shown: bool,
 }
 
-impl EventEmitter<Cross> for Local {}
-
-/// The columns of a list of files.
-pub fn file_columns(added: f32) -> crate::song_list::Columns {
-    Rc::new(move |width, _| {
-        use TrackColumn::*;
-        let mut columns = vec![Index, Cover, Title, Album, Like];
-        if width >= px(added) {
-            columns.push(Added);
-        }
-        if width >= px(SIZE) {
-            columns.push(Size);
-        }
-        columns.extend([Format, Duration]);
-        columns
-    })
-}
-
-/// What a list of songs of the library can do.
-pub fn spec(source: lapis_player::queue::Source) -> ListSpec {
-    let mut spec = ListSpec::new(source.clone());
-    spec.columns = file_columns(ADDED);
-    spec.labels = vec![(TrackColumn::Added, "加入时间".into())];
-    spec.kind = Some(Rc::new(LocalKind { source }));
-    spec.batch = vec![BatchAct::Play, BatchAct::Next, BatchAct::Keep];
-    spec.taking_out = Some(TakingOut {
-        icon: IconName::Trash,
-        label: "从本地音乐移除…",
-        short: "移除",
-        run: TakingOutRun::Asks(Rc::new(|picks: Vec<Pick>, cx| {
-            let songs = LocalKind::songs(&picks, cx);
-            remove_local(songs, cx);
-        })),
-    });
-    spec
-}
-
 impl Local {
     pub fn new(scroll: PageScroll, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shelf = shelf(cx);
         let entries = shelf.read(cx).songs().clone();
-        let list =
-            cx.new(|cx| SongList::new(entries, spec(groups::local_source()), scroll.clone(), cx));
+        let list = cx.new(|cx| {
+            SongList::new(
+                entries,
+                list::library(groups::local_source()),
+                scroll.clone(),
+                cx,
+            )
+        });
         cx.observe(&list, |_, _, cx| cx.notify()).detach();
         cx.observe(&shelf, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&shelf, Self::renewed).detach();
@@ -164,7 +114,8 @@ impl Local {
             let words = find.read(cx).value();
             this.list
                 .update(cx, |list, cx| list.look_for(words.clone(), cx));
-            this.count_elsewhere(words, cx);
+            let entries = this.shelf.read(cx).downloaded().clone();
+            (this.elsewhere).update(cx, |it, cx| it.look(words, entries, cx));
             cx.notify();
         })
         .detach();
@@ -176,8 +127,7 @@ impl Local {
             tab: Tab::Songs,
             turned: None,
             find,
-            elsewhere: 0,
-            counting: Task::ready(()),
+            elsewhere: cx.new(|_| Elsewhere::new(groups::DOWNLOADS)),
             order: GroupOrder::Added,
             sorted: None,
             covers: folders::covers(&state),
@@ -188,7 +138,7 @@ impl Local {
     }
 
     fn renewed(&mut self, shelf: Entity<Shelf>, event: &Renewed, cx: &mut Context<Self>) {
-        let Renewed::Songs(scanning) = event else {
+        let &Renewed::Songs(moves) = event else {
             return;
         };
         let (entries, state) = {
@@ -196,31 +146,14 @@ impl Local {
             (shelf.songs().clone(), shelf.local().clone())
         };
         self.list
-            .update(cx, |list, cx| list.renew(entries, !scanning, cx));
+            .update(cx, |list, cx| list.renew(entries, moves, cx));
         self.trouble = Trouble::new(&state.songs);
         self.covers = folders::covers(&state);
-        if self.tab == Tab::Trouble && self.trouble.count() == 0 && !scanning {
+        if self.tab == Tab::Trouble && self.trouble.count() == 0 && state.scan.is_none() {
             // What is said then stays until one goes elsewhere.
             self.open.clear();
         }
         cx.notify();
-    }
-
-    fn count_elsewhere(&mut self, words: SharedString, cx: &mut Context<Self>) {
-        self.elsewhere = 0;
-        if words.trim().is_empty() {
-            self.counting = Task::ready(());
-            return;
-        }
-        let entries = self.shelf.read(cx).downloaded().clone();
-        let work = cx.background_spawn(async move { count_found(&entries, &words) });
-        self.counting = cx.spawn(async move |this, cx| {
-            let found = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.elsewhere = found;
-                cx.notify();
-            });
-        });
     }
 
     /// Whether this is the half one sees.
@@ -246,23 +179,9 @@ impl Local {
         self.list.read(cx).show_playing(cx);
     }
 
-    pub fn play_all(&self, cx: &mut Context<Self>) {
-        self.list.update(cx, |list, cx| list.play_all(cx));
-    }
-
-    pub fn is_playing(&self, cx: &App) -> bool {
-        services(cx).playback.read(cx).plays_from(Origin::Local) == Some(true)
-    }
-
     fn start_picking(&mut self, cx: &mut Context<Self>) {
         self.turn_to(Tab::Songs, cx);
-        self.list.update(cx, |list, cx| {
-            if list.is_picking() {
-                list.drop_picks(cx);
-            } else {
-                list.start_picking(cx);
-            }
-        });
+        self.list.update(cx, SongList::toggle_picking);
     }
 
     // Drawing.
@@ -332,28 +251,10 @@ impl Local {
             );
         }
         let is_empty = songs.is_empty();
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
+        let list = Some(&self.list);
         header
-            .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.list.update(cx, |list, cx| list.play_shuffled(cx));
-                    })),
-            )
+            .action(play_button(list, cx).disabled(is_empty))
+            .action(shuffle_button(list, cx).disabled(is_empty))
             .action(
                 Button::new("add-folder", "添加文件夹")
                     .icon(IconName::FolderPlus)
@@ -368,10 +269,8 @@ impl Local {
                     }),
             )
             .action(
-                IconButton::new("pick", IconName::ListChecks)
-                    .tooltip("多选")
-                    .disabled(is_empty)
-                    .on_click(cx.listener(|this, _, _, cx| this.start_picking(cx))),
+                pick_button(cx.listener(|this, _, _, cx| this.start_picking(cx)))
+                    .disabled(is_empty),
             )
     }
 
@@ -498,7 +397,7 @@ impl Local {
 
     fn songs(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.shelf.read(cx).is_ready() {
-            return pending(&self.scroll, ADDED, "加入时间");
+            return LIBRARY.pending(&self.scroll);
         }
         if self.list.read(cx).is_empty() {
             let is_scanning = self.shelf.read(cx).local().scan.is_some();
@@ -519,17 +418,7 @@ impl Local {
                 .into_any_element();
         }
         div()
-            .children(found_elsewhere(
-                groups::DOWNLOADS,
-                self.elsewhere,
-                {
-                    let words = self.find.read(cx).value();
-                    cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                        cx.emit(Cross(words.clone()));
-                    })
-                },
-                cx,
-            ))
+            .child(self.elsewhere.clone())
             .child(self.list.clone())
             .into_any_element()
     }
@@ -539,7 +428,7 @@ impl Local {
         moved: Option<Instant>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Half {
+    ) -> View {
         let state = self.shelf.read(cx).local().clone();
         let is_bare = state.loaded && state.folders.is_empty();
         let header = self.header(is_bare, cx);
@@ -553,8 +442,8 @@ impl Local {
                         .on_click(|_, _, cx| folders::choose(cx)),
                 )
                 .below(px(96.));
-            let body = coming(div().child(message), moved, window, cx);
-            return Half {
+            let body = come(div().child(message), moved, window, cx);
+            return View {
                 header,
                 body,
                 guide: None,
@@ -567,10 +456,9 @@ impl Local {
             Tab::Artists => self.cards(GroupKind::Artist, cx),
             Tab::Folders => {
                 let shelf = self.shelf.clone();
-                let covers = std::mem::take(&mut self.covers);
-                let view = shelf.update(cx, |shelf, cx| folders::view(shelf, &covers, window, cx));
-                self.covers = covers;
-                view
+                shelf.update(cx, |shelf, cx| {
+                    folders::view(shelf, &self.covers, window, cx)
+                })
             }
             Tab::Trouble => {
                 let this = cx.entity();
@@ -588,7 +476,7 @@ impl Local {
                 trouble::view(&self.trouble, &self.open, toggle, px(200.), window, cx)
             }
         };
-        let content = coming(div().child(content), self.turned, window, cx);
+        let content = come(div().child(content), self.turned, window, cx);
         let body = div()
             .child(
                 div()
@@ -599,9 +487,9 @@ impl Local {
             .children(forgetful(&state, cx))
             .child(content);
         let is_listed = self.tab == Tab::Songs && !self.list.read(cx).is_empty();
-        Half {
+        View {
             header,
-            body: coming(body, moved, window, cx),
+            body: come(body, moved, window, cx),
             guide: is_listed.then(|| self.list.read(cx).guide(cx)),
             above: SongList::above(&self.list, window, cx),
         }
@@ -631,59 +519,6 @@ fn forgetful(state: &lapis_files::LibraryState, cx: &App) -> Option<AnyElement> 
             .text_size(theme.text_small)
             .text_color(theme.text_secondary)
             .child(said)
-            .into_any_element(),
-    )
-}
-
-/// Bars where the rows will be.
-pub fn pending(scroll: &PageScroll, added: f32, time: &'static str) -> AnyElement {
-    let columns = file_columns(added);
-    TrackTable::new("pending", PENDING, scroll, |index, _, _| {
-        TrackRow::loading(index, index)
-    })
-    .columns(move |width| columns(width, PENDING))
-    .labels([(TrackColumn::Added, time.into())])
-    .into_any_element()
-}
-
-/// The other half has what is looked for as well.
-pub fn found_elsewhere(
-    name: &'static str,
-    count: usize,
-    open: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Option<AnyElement> {
-    if count == 0 {
-        return None;
-    }
-    let theme = cx.theme();
-    let ink = theme.text_secondary;
-    let (hover, pressed, text) = (theme.hover, theme.pressed, theme.text);
-    let icon = |icon| Icon::new(icon).size(px(14.)).color(ink);
-    let button = div()
-        .id("found-elsewhere")
-        .h(px(30.))
-        .pl(px(12.))
-        .pr(px(8.))
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .rounded(px(15.))
-        .bg(hover)
-        .text_size(theme.text_small)
-        .text_color(ink)
-        .cursor_pointer()
-        .hover(move |style| style.bg(pressed).text_color(text))
-        .on_click(open)
-        .child(icon(IconName::Search))
-        .child(format!("「{name}」里也有 {} 首", thousands(count)))
-        .child(icon(IconName::ChevronRight));
-    Some(
-        div()
-            .px(px(metrics::GUTTER))
-            .pb(px(6.))
-            .flex()
-            .child(button)
             .into_any_element(),
     )
 }

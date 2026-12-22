@@ -31,15 +31,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, ElementId, Entity, Focusable as _, FontWeight,
-    Global, IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription,
-    Task, WeakEntity, Window, canvas, div, prelude::*, px, with_effect,
+    IntoElement, KeyDownEvent, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
+    Window, canvas, div, prelude::*, px, with_effect,
 };
 use gpui_base::{Easing, Scrollbar};
 use lapis_store::Settings;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ConfirmDialog, Icon,
-    IconButton, IconName, InputState, Overlay, TextField, Toast, component_meta, focus, focus_ring,
-    motion, tipped, toast,
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconButton, IconName,
+    InputState, Overlay, TextField, Toast, component_meta, focus, focus_ring, motion, tipped,
+    toast,
 };
 
 pub use self::equalizer::name as equalizer_name;
@@ -47,8 +47,8 @@ use self::item::{Group, Item};
 pub use self::look::home_name;
 pub use self::parts::{change, now};
 pub use self::player::style_name;
-use crate::navigator;
 use crate::services::services;
+use crate::{installed, navigator};
 
 static META: ComponentMeta = component_meta!("Settings");
 
@@ -210,10 +210,6 @@ struct Held {
     _watching: Subscription,
 }
 
-struct Installed(WeakEntity<SettingsLayer>);
-
-impl Global for Installed {}
-
 /// Opens the settings where they were left.
 pub fn open(cx: &mut App) {
     with_layer(cx, |this, window, cx| this.open(None, window, cx));
@@ -228,9 +224,7 @@ pub fn open_at(section: Section, item: &'static str, cx: &mut App) {
 }
 
 pub fn close(cx: &mut App) {
-    if let Some(layer) = layer(cx) {
-        let _ = layer.update(cx, |this, cx| this.close(cx));
-    }
+    installed::with(cx, |this: &mut SettingsLayer, cx| this.close(cx));
 }
 
 /// Brings something in the section that is shown into view.
@@ -249,50 +243,21 @@ pub fn reveal(item: &'static str, cx: &mut App) {
 
 /// Whether what is changed now is changed in here.
 pub fn is_open(cx: &App) -> bool {
-    let layer = layer(cx).and_then(|layer| layer.upgrade());
+    let layer = installed::get::<SettingsLayer>(cx);
     layer.is_some_and(|layer| layer.read(cx).is_open)
-}
-
-/// Asks before something is done that cannot be taken back.
-pub struct Question {
-    pub title: SharedString,
-    pub text: SharedString,
-    pub yes: SharedString,
-    /// Something is lost by it.
-    pub is_danger: bool,
-    pub then: item::Act,
-}
-
-pub fn ask(question: Question, cx: &mut App) {
-    if let Some(layer) = layer(cx) {
-        // Whoever asks may be in the middle of being drawn or changed.
-        cx.defer(move |cx| {
-            let _ = layer.update(cx, |this, cx| {
-                this.question = Some(question);
-                this.is_asking = true;
-                cx.notify();
-            });
-        });
-    }
 }
 
 /// A section shows something further in: that comes in from the top, like a
 /// section does.
 fn turned(cx: &mut App) {
-    if let Some(layer) = layer(cx) {
-        // The section is being changed.
-        cx.defer(move |cx| {
-            let _ = layer.update(cx, |this, cx| {
-                this.since = Some(Instant::now());
-                this.scroll.set_offset(gpui::point(px(0.), px(0.)));
-                cx.notify();
-            });
+    // The section is being changed.
+    cx.defer(|cx| {
+        installed::with(cx, |this: &mut SettingsLayer, cx| {
+            this.since = Some(Instant::now());
+            this.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
         });
-    }
-}
-
-fn layer(cx: &App) -> Option<WeakEntity<SettingsLayer>> {
-    cx.try_global::<Installed>().map(|it| it.0.clone())
+    });
 }
 
 fn with_layer(
@@ -300,9 +265,7 @@ fn with_layer(
     then: impl FnOnce(&mut SettingsLayer, &mut Window, &mut Context<SettingsLayer>) + 'static,
 ) {
     navigator::in_window(cx, |window, cx| {
-        if let Some(layer) = layer(cx) {
-            let _ = layer.update(cx, |this, cx| then(this, window, cx));
-        }
+        installed::with(cx, |this, cx| then(this, window, cx));
     });
 }
 
@@ -343,14 +306,12 @@ pub struct SettingsLayer {
     focused: Option<gpui::FocusHandle>,
     /// The keyboard went on to something that may be out of view.
     tabbed: Rc<Cell<bool>>,
-    question: Option<Question>,
-    is_asking: bool,
     _watching: [Subscription; 2],
 }
 
 impl SettingsLayer {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Installed(cx.weak_entity()));
+        installed::set(cx);
         let find = cx.new(|cx| InputState::new(window, cx).placeholder("搜索设置"));
         let settings = services(cx).settings.clone();
         Self {
@@ -366,8 +327,6 @@ impl SettingsLayer {
             jump: None,
             focused: None,
             tabbed: Rc::default(),
-            question: None,
-            is_asking: false,
             _watching: [
                 cx.observe_in(&find, window, |this, _, window, cx| {
                     this.search(window, cx);
@@ -418,7 +377,6 @@ impl SettingsLayer {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.is_open = false;
-        self.is_asking = false;
         cx.notify();
     }
 
@@ -1151,25 +1109,6 @@ impl SettingsLayer {
             .into_any_element();
         (body, is_changed)
     }
-
-    fn question(&self, cx: &mut Context<Self>) -> Option<ConfirmDialog> {
-        let question = self.question.as_ref()?;
-        let (then, this) = (question.then.clone(), cx.weak_entity());
-        Some(
-            ConfirmDialog::new("settings-question", self.is_asking)
-                .title(question.title.clone())
-                .description(question.text.clone())
-                .confirm_label(question.yes.clone())
-                .danger(question.is_danger)
-                .on_confirm(move |window, cx| then(window, cx))
-                .on_close(move |_, cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.is_asking = false;
-                        cx.notify();
-                    });
-                }),
-        )
-    }
 }
 
 /// Settings that were put back to the beginning, and what they were.
@@ -1260,8 +1199,7 @@ impl Render for SettingsLayer {
                 }
             }))
             .child(overlay)
-            .children(over)
-            .children(self.question(cx));
+            .children(over);
         let (is_open, section) = (self.is_open, self.section);
         ComponentUse::new(&META)
             .props(|| format!("open={is_open} section={section:?}"))

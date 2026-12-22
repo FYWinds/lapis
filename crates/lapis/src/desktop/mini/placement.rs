@@ -10,10 +10,10 @@ use windows::Win32::Foundation::{POINT, RECT};
 
 use super::{
     super::{
-        Desktop, set_mini_place,
-        window::{
-            Drag, Edges, Guide, Handle, contains, kept_within, later, size_of_rect, work_area,
-        },
+        Desktop,
+        geometry::{Edges, around, contains, kept_within, overlap, physical, size_of_rect, union},
+        set_mini_place,
+        window::{Drag, Guide, Handle, later, work_area},
     },
     frame::{self, Frame, Layout, MARGIN, ROOM, Shape, Size, Slot},
 };
@@ -180,11 +180,11 @@ impl Placement {
                     offset: morph.offset,
                     ..self.slot
                 };
-                frame::union(there, slot.part(morph.from.size, scale))
+                union(there, slot.part(morph.from.size, scale))
             }
             None => there,
         };
-        frame::around(all, (MARGIN * scale).round() as i32)
+        around(all, physical(MARGIN, scale))
     }
 
     /// Limits the window to what is seen of it: the card and what is open. Call
@@ -205,14 +205,14 @@ impl Placement {
             }];
         }
         parts.extend(open.into_iter().map(|it| {
-            let physical = |at: Pixels| (at.as_f32() * scale).round() as i32;
+            let whole = |at: Pixels| physical(at.as_f32(), scale);
             let part = RECT {
-                left: physical(it.left()),
-                top: physical(it.top()),
-                right: physical(it.right()),
-                bottom: physical(it.bottom()),
+                left: whole(it.left()),
+                top: whole(it.top()),
+                right: whole(it.right()),
+                bottom: whole(it.bottom()),
             };
-            frame::around(part, (MARGIN * scale).round() as i32)
+            around(part, physical(MARGIN, scale))
         }));
         if parts != self.parts {
             self.parts.clone_from(&parts);
@@ -353,11 +353,11 @@ impl Placement {
         let there = Slot { offset, ..slot };
         let size = self.frame.size;
         let (now, after) = (self.slot.part(size, scale), there.part(size, scale));
-        let lies_over = frame::overlap(now, after);
+        let lies_over = overlap(now, after);
         self.second = (!lies_over).then_some(there);
         cx.notify();
         let (handle, at) = (self.handle, slot.window(to, scale));
-        let margin = (MARGIN * scale).round() as i32;
+        let margin = physical(MARGIN, scale);
         self.moving = cx.spawn(async move |this, cx| {
             let arrive = |this: &mut Self, cx: &mut Context<Self>| {
                 this.slot = slot;
@@ -366,7 +366,7 @@ impl Placement {
                 cx.notify();
             };
             if lies_over {
-                limit(handle, &[frame::around(frame::union(now, after), margin)]);
+                limit(handle, &[around(union(now, after), margin)]);
                 if this.update(cx, arrive).is_ok() {
                     put_drawn(handle, at);
                 }
@@ -374,7 +374,7 @@ impl Placement {
             }
             cx.background_executor().timer(DRAWN).await;
             put(handle, at);
-            let parts = vec![frame::around(after, margin)];
+            let parts = vec![around(after, margin)];
             limit(handle, &parts);
             let _ = this.update(cx, |this, cx| {
                 this.parts = parts;

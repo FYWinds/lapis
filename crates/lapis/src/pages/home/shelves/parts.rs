@@ -23,6 +23,7 @@ use crate::navigator;
 use crate::route::Route;
 use crate::services::services;
 use crate::song_list::Start;
+use crate::song_marks;
 use crate::song_rows::Group;
 use crate::song_rows::moved;
 use crate::things;
@@ -258,11 +259,8 @@ pub(super) fn preview(
     };
     let whole = whole.read(cx).value().cloned();
     let songs = whole.iter().flat_map(|whole| whole.songs.iter().take(3));
-    let songs: Vec<(Arc<str>, Arc<str>)> = songs
-        .map(|song| {
-            let names: Vec<&str> = song.artists.iter().map(|it| &*it.name).collect();
-            (song.title.clone(), names.join("/").into())
-        })
+    let songs: Vec<_> = songs
+        .map(|song| (song.title.clone(), song_marks::names(&song.artists)))
         .collect();
     let count = match (&whole, playlist.song_count) {
         (Some(whole), _) => Some(whole.entries.len()),
@@ -404,7 +402,6 @@ pub(super) fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> 
     let playing = is_current && playback.is_playing();
     let group = Group::new([song.clone()], set_source(&song.title));
     let (played, menu) = (group.clone(), group);
-    let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
     let play = div()
         .absolute()
         .right(px(10.))
@@ -428,7 +425,7 @@ pub(super) fn seed_card(song: &Arc<Song>, window: &mut Window, cx: &mut App) -> 
         })
         .child(Cover::new(cover, side).radius(cx.theme().radius_lg))
         .child(play);
-    let card = tipped("seed-tip", names.join(" / "), card);
+    let card = tipped("seed-tip", song_marks::names(&song.artists), card);
     ContextMenu::new("seed-menu", card, move |_, cx| menu.menu(0, cx)).into_any_element()
 }
 

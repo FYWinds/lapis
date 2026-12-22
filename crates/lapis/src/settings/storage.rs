@@ -16,7 +16,8 @@ use lapis_ui::{ActiveTheme, Button, Icon, IconName, SelectOption, Toast, toast};
 
 use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button, value};
-use super::{Question, Shows, ask, is_open};
+use super::{Shows, is_open};
+use crate::dialogs::{Question, ask};
 use crate::engine::Cached;
 use crate::outside;
 use crate::pages::files::{disk, download_folder};
@@ -577,7 +578,7 @@ impl Shows for Content {
                         text: "下载的歌不会动。听过的歌下次要重新加载。".into(),
                         yes: "清理".into(),
                         is_danger: false,
-                        then: std::rc::Rc::new(move |_, cx| {
+                        then: std::rc::Rc::new(move |cx| {
                             let _ = this.update(cx, |this, cx| this.clear(cx));
                         }),
                     };

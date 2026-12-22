@@ -4,8 +4,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, Global, IntoElement, Pixels, Render, SharedString,
-    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, white,
+    AnyElement, App, Bounds, Context, Entity, IntoElement, Pixels, Render, SharedString,
+    Subscription, Window, canvas, div, prelude::*, px, white,
 };
 use gpui_base::Easing;
 use lapis_model::{Reactions, Track};
@@ -25,7 +25,7 @@ use crate::playback::{Playback, Turned};
 use crate::player::{self, Door};
 use crate::queue_pane::QueuePane;
 use crate::services::services;
-use crate::{artwork, track_menu};
+use crate::{artwork, installed, track_menu};
 
 static META: ComponentMeta = component_meta!("SidePanel");
 
@@ -81,21 +81,15 @@ pub struct SidePanel {
     _watching: [Subscription; 5],
 }
 
-struct Shown(WeakEntity<SidePanel>);
-
-impl Global for Shown {}
-
 /// Opens the comments on what plays.
 pub fn show_comments(cx: &mut App) {
-    if let Some(Shown(panel)) = cx.try_global() {
-        let _ = panel.clone().update(cx, |panel, cx| {
-            if panel.playback.read(cx).track().is_some() {
-                panel.go_to(Tab::Comments, cx);
-                panel.open = true;
-                cx.notify();
-            }
-        });
-    }
+    installed::with(cx, |panel: &mut SidePanel, cx| {
+        if panel.playback.read(cx).track().is_some() {
+            panel.go_to(Tab::Comments, cx);
+            panel.open = true;
+            cx.notify();
+        }
+    });
 }
 
 impl SidePanel {
@@ -151,7 +145,7 @@ impl SidePanel {
         })
         .detach();
         this.ask(cx);
-        cx.set_global(Shown(cx.weak_entity()));
+        installed::set(cx);
         this
     }
 

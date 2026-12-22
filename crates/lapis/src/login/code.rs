@@ -18,7 +18,8 @@ use lapis_ui::{
 use crate::account::avatar;
 use crate::engine::Change;
 use crate::qr_code::QrCode;
-use crate::services::{change_account, services};
+use crate::services::services;
+use crate::session;
 
 /// The square with the code.
 const CARD: f32 = 208.;
@@ -181,7 +182,7 @@ impl CodeLogin {
                     let user = account.user.clone();
                     let _ = this.update(cx, |this, cx| {
                         // Everything behind this fills while one reads it.
-                        change_account(Change::SignedIn(account), cx);
+                        session::change(Change::SignedIn(account), cx);
                         this.show(Stage::Done(user), cx);
                     });
                     cx.background_executor().timer(DONE).await;

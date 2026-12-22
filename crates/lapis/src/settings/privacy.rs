@@ -3,12 +3,14 @@
 use gpui::{App, Context, IntoElement, Window, div, prelude::*, px};
 use lapis_ui::{ActiveTheme, Icon, IconName, Toggle};
 
+use super::Shows;
 use super::item::{Group, Item, setting};
 use super::parts::{self, button, value};
-use super::{Question, Shows, ask};
+use crate::dialogs::{Question, ask};
 use crate::engine::Change;
 use crate::search::History;
-use crate::services::{change_account, services};
+use crate::services::services;
+use crate::session;
 
 pub struct Content;
 
@@ -23,7 +25,7 @@ impl Content {
 /// Goes on as the other device. That ends the session, so whoever is signed in
 /// has a say first.
 fn switch_device(random: bool, cx: &mut App) {
-    let switch = move |cx: &mut App| change_account(Change::RandomDevice(random), cx);
+    let switch = move |cx: &mut App| session::change(Change::RandomDevice(random), cx);
     if services(cx).engine.account().is_none() {
         return switch(cx);
     }
@@ -37,7 +39,7 @@ fn switch_device(random: bool, cx: &mut App) {
         text: "切换后会退出登录，要重新扫码登录。下载的歌和设置不受影响。".into(),
         yes: "切换并退出登录".into(),
         is_danger: false,
-        then: std::rc::Rc::new(move |_, cx| switch(cx)),
+        then: std::rc::Rc::new(move |cx| switch(cx)),
     };
     ask(question, cx);
 }

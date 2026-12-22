@@ -24,6 +24,7 @@ use crate::pages::home::item::Play;
 use crate::pages::part::{Stand, again};
 use crate::route::Route;
 use crate::services::services;
+use crate::song_marks;
 use crate::things::{self, Kind, Summary, Thing};
 use crate::{artwork, days, navigator};
 
@@ -651,7 +652,6 @@ impl Today {
             let theme = cx.theme();
             let radius = theme.radius_lg;
             let caption = (at < 0.25 && at > -0.25).then(|| {
-                let names: Vec<&str> = song.artists.iter().map(|artist| &*artist.name).collect();
                 div()
                     .absolute()
                     .left(px(8.))
@@ -681,7 +681,7 @@ impl Today {
                             .flex_shrink(100.)
                             .truncate()
                             .opacity(0.75)
-                            .child(names.join("/")),
+                            .child(song_marks::names(&song.artists)),
                     )
             });
             let face = div()

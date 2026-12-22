@@ -2,11 +2,9 @@
 
 use std::{collections::HashSet, future};
 
-use lapis_model::{
-    Answer, Device, DeviceKey, DeviceKind, Devices, Error, ErrorKind, Membership, Result,
-};
+use lapis_model::{Answer, Device, DeviceKey, DeviceKind, Devices, ErrorKind, Membership, Result};
 
-use super::backend::{after, now};
+use super::backend::{after, failed, now};
 
 /// How asking for the devices goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -78,10 +76,6 @@ fn all() -> Vec<Device> {
         device("attic", Computer, "阁楼的旧电脑", "", CODE, 210 * DAY),
         device("spare", Phone, "备用机", "北京", MESSAGE, 240 * DAY),
     ]
-}
-
-fn failed(kind: ErrorKind) -> Error {
-    Error::new(kind, "made up")
 }
 
 impl SignedIn {

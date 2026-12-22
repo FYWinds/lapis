@@ -4,13 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Task};
+use gpui::{App, Context, Task};
 use lapis_model::{Episode, EpisodeId, EpisodeMark, Membership, PodcastId, Track};
 use lapis_store::EpisodeProgress;
 use lapis_ui::{HeardMark, format};
 
+use crate::days;
 use crate::playback::Turned;
 use crate::services::services;
 
@@ -51,12 +52,6 @@ pub struct Listened {
     /// Goes up with everything that is not just a second more of the current
     /// episode.
     version: u64,
-}
-
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
 }
 
 fn is_begun(progress: &EpisodeProgress) -> bool {
@@ -320,7 +315,7 @@ impl Listened {
                     position: Duration::ZERO,
                     duration: episode.duration,
                     finished: true,
-                    at: now(),
+                    at: days::stamp(),
                 },
             });
             write_down(episode.id, now, cx);
@@ -467,16 +462,11 @@ impl Listened {
 /// `None` for one nobody has listened to.
 fn write_down(id: EpisodeId, progress: Option<EpisodeProgress>, cx: &App) {
     let profile = services(cx).engine.profile();
-    let written = match progress {
+    // It is written whether or not anybody waits.
+    drop(match progress {
         Some(progress) => profile.restore_episode(progress),
         None => profile.forget_episode(id),
-    };
-    cx.background_spawn(async move {
-        if let Err(error) = written.await {
-            log::warn!("how far an episode was heard is not kept: {error}");
-        }
-    })
-    .detach();
+    });
 }
 
 fn progress_of(current: &Current) -> Option<EpisodeProgress> {
@@ -487,7 +477,7 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
         position: current.at,
         duration,
         finished: current.at + EpisodeProgress::REST > duration,
-        at: now(),
+        at: days::stamp(),
     })
 }
 
@@ -505,7 +495,7 @@ mod tests {
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
             mark: Some(EpisodeMark::Paid),
-            ..lapis_fixtures::episode(EpisodeId(id), now()).expect("it is made up")
+            ..lapis_fixtures::episode(EpisodeId(id), days::stamp()).expect("it is made up")
         };
         let (first, second) = (paid(10_127), paid(10_126));
         let can = |episode: &Episode, cx: &App| listened.read(cx).can_play(episode, cx);

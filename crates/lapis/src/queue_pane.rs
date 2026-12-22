@@ -23,10 +23,11 @@ use lapis_ui::{
 
 use self::plan::{BOTTOM, Fixed, Key, Line, Plan, ROW, TOP};
 use crate::navigator;
-use crate::now::{self, artists_text};
+use crate::now;
 use crate::playback::Playback;
 use crate::route::Route;
 use crate::services::services;
+use crate::song_marks::names;
 use crate::{artwork, episodes, track_menu};
 
 /// Beside the rows.
@@ -317,7 +318,7 @@ impl QueuePane {
                 cx,
             ),
             title: song.title.clone().into(),
-            by: artists_text(&song),
+            by: names(&song.artists),
             length: song.duration,
             mark: None,
         })

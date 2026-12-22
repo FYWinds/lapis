@@ -195,9 +195,7 @@ impl Engine {
                 nowhere()
             });
             self.pictures.set_proxy(&now.proxy);
-            if let Some(api) = &self.api
-                && let Err(error) = api.set_proxy(proxy)
-            {
+            if let Err(error) = self.connection.set_proxy(proxy) {
                 log::error!("the proxy cannot be used: {error}");
             }
         }

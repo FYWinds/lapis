@@ -7,16 +7,17 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, Pixels, Render,
-    RenderImage, SharedString, Subscription, TextRun, WeakEntity, Window, black, div, prelude::*,
-    px, relative, white,
+    AnyElement, App, Context, Div, Entity, Font, FontWeight, Hsla, IntoElement, Pixels, Render,
+    RenderImage, SharedString, Subscription, WeakEntity, Window, black, div, prelude::*, px,
+    relative, white,
 };
 use gpui_base::{Easing, Transition};
 use lapis_model::PlayState;
 use lapis_store::settings::PageStyle;
 use lapis_ui::{
-    ActiveTheme, BarState, CoverSwap, DropdownMenu, FloatRegion, Glass, Icon, IconName, Links,
-    PlayDisc, SeekBar, Swapped, TroubleLine, format, motion, swap, tipped,
+    ActiveTheme, BarState, CoverArt, CoverSwap, DropdownMenu, FloatRegion, Glass, Icon, IconName,
+    Links, PlayDisc, SeekBar, Swapped, Theme, TroubleLine, format, line_width, motion, swap,
+    tipped,
 };
 
 use super::{
@@ -51,7 +52,6 @@ const FALLING: Easing = Easing::CubicBezier {
     x2: 0.4,
     y2: 1.,
 };
-pub const DISPLAY: &str = "Segoe UI Variable Display";
 
 /// What the page tells it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,32 +99,9 @@ fn place(rect: Rect) -> Div {
         .h(bounds.size.height)
 }
 
-/// How long a line of text is.
-pub fn text_width(
-    text: &SharedString,
-    family: &'static str,
-    weight: FontWeight,
-    size: f32,
-    window: &Window,
-    cx: &App,
-) -> f32 {
-    let mut font = cx.theme().font();
-    if !family.is_empty() {
-        font.family = family.into();
-    }
-    font.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: cx.theme().text,
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .layout_line(text, px(size), &[run], None);
-    line.width.as_f32()
+/// Decoded for this size, however large it is drawn on the way there.
+fn art(now: &Now, side: f32, window: &mut Window, cx: &mut App) -> CoverArt {
+    artwork::cover(&now.artwork, now.seed, px(side.round()), window, cx)
 }
 
 impl Stage {
@@ -389,16 +366,13 @@ impl Stage {
     fn cover(
         &self,
         id: &'static str,
-        now: &Now,
+        art: CoverArt,
         at: Rect,
         radius: Pixels,
         window: &mut Window,
         cx: &mut App,
     ) -> Div {
-        // Always decoded for its full size, while it is drawn smaller.
-        let scale = self.cover_scale(window, cx);
-        let art = artwork::cover(&now.artwork, now.seed, px(at.width.round()), window, cx);
-        let at = at.scaled(scale);
+        let at = at.scaled(self.cover_scale(window, cx));
         let theme = cx.theme();
         place(at)
             .when(self.plan.is_away, |cover| cover.invisible())
@@ -469,20 +443,8 @@ impl Stage {
                 cover_place.scaled(1.48),
             ));
         let radius = cx.theme().radius_lg;
-        // Asked for in the size it will have, not in all of those on the way.
-        let cover = {
-            let scale = self.cover_scale(window, cx);
-            let side = to.cover.width.round();
-            let art = artwork::cover(&now.artwork, now.seed, px(side), window, cx);
-            let at = cover_place.scaled(scale);
-            let theme = cx.theme();
-            place(at)
-                .when(self.plan.is_away, |cover| cover.invisible())
-                .rounded(radius)
-                .bg(theme.ink(0.1))
-                .shadow(theme.shadow_cover())
-                .child(CoverSwap::new("page-cover", art, px(at.width), radius))
-        };
+        let art = art(now, to.cover.width, window, cx);
+        let cover = self.cover("page-cover", art, cover_place, radius, window, cx);
 
         let words = self.words(now, window, cx);
         let font = column.font;
@@ -581,14 +543,17 @@ impl Stage {
         let bare = self.plan.lack.is_some();
         let policy = Transition::new(motion::paced(Duration::from_millis(360)))
             .easing(motion::EMPHASIZED_OUT);
-        let alone = gpui_base::transition("alone", if bare { 1. } else { 0. }, policy, window, cx);
+        let alone = gpui_base::transition("alone", f32::from(bare), policy, window, cx);
         let words = self.words(now, window, cx);
         let appearance = cx.theme().appearance;
         let palette = now.palette(cx).unwrap_or(lapis_ui::Palette::NEUTRAL);
         let ink = Hsla::from(lapis_ui::Tone::Base.apply(palette.main[0], appearance));
         let radius = cx.theme().radius_md;
-        let small_cover = (alone < 1.)
-            .then(|| self.cover("page-cover", now, verses.small_cover, radius, window, cx));
+        let small_cover = (alone < 1.).then(|| {
+            let at = verses.small_cover;
+            let art = art(now, at.width, window, cx);
+            self.cover("page-cover", art, at, radius, window, cx)
+        });
         let hero = (alone > 0.).then(|| self.hero(now, &words, window, cx));
 
         let theme = cx.theme();
@@ -735,7 +700,8 @@ impl Stage {
         let em = geometry.verses.font;
         let at = geometry.hero();
         let radius = cx.theme().radius_lg;
-        let cover = self.cover("page-hero", now, at, radius, window, cx);
+        let art = art(now, at.width, window, cx);
+        let cover = self.cover("page-hero", art, at, radius, window, cx);
         let theme = cx.theme();
         let left = at.right() + em * 0.95;
         let text = Rect::new(
@@ -761,7 +727,7 @@ impl Stage {
                 .child(
                     div()
                         .w_full()
-                        .font_family(DISPLAY)
+                        .font_family(Theme::DISPLAY)
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(em * 1.2))
                         .line_height(relative(1.16))
@@ -804,9 +770,16 @@ impl Stage {
         let bare = self.plan.lack.is_some();
         // Clear of the island, which stands beside it then.
         let beside = if bare { 64. } else { 0. };
-        let room = geometry.free(if bare { 0. } else { 1. }) - left - 36. - beside;
+        let room = geometry.free(f32::from(!bare)) - left - 36. - beside;
         let size = geometry.picture.title;
-        let width = text_width(&now.title, DISPLAY, FontWeight::BOLD, size, window, cx);
+        let mut font = cx.theme().font();
+        font.weight = FontWeight::MEDIUM;
+        let title = Font {
+            family: Theme::DISPLAY.into(),
+            weight: FontWeight::BOLD,
+            ..font.clone()
+        };
+        let width = line_width(now.title.clone(), title, px(size), window).as_f32();
         let (size, lines) = if width > room {
             (size * 0.76, 2.)
         } else {
@@ -815,7 +788,7 @@ impl Stage {
         let small = (geometry.picture.title * 0.34).max(15.);
         let from = (self.from(now, cx)).map_or_else(SharedString::default, |from| from.name);
         let by: SharedString = format!("{} · {from}", now.by_text()).into();
-        let by = text_width(&by, "", FontWeight::MEDIUM, small, window, cx) + 50.;
+        let by = line_width(by, font, px(small), window).as_f32() + 50.;
         let height = lines * size * 1.16 + 10. + small * 1.5;
         let bottom = geometry.dock(1.).y - 26.;
         let width = if lines > 1. {
@@ -838,7 +811,7 @@ impl Stage {
         let ink = Hsla::from(lapis_ui::Tone::Scrim.apply(palette.main[0], appearance));
         let small = (geometry.picture.title * 0.34).max(15.);
         let mark = (!now.is_episode()).then(|| now.quality_mark(None, cx));
-        let room = geometry.free(if self.plan.lack.is_some() { 0. } else { 1. }) - at.x - 36.;
+        let room = geometry.free(f32::from(self.plan.lack.is_none())) - at.x - 36.;
         let names = place(Rect { width: room, ..at })
             .flex()
             .flex_col()
@@ -853,7 +826,7 @@ impl Stage {
                         words.value.title.clone(),
                         div()
                             .w_full()
-                            .font_family(DISPLAY)
+                            .font_family(Theme::DISPLAY)
                             .font_weight(FontWeight::BOLD)
                             .text_size(px(size))
                             .line_height(relative(1.16))

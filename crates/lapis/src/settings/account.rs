@@ -19,11 +19,13 @@ use lapis_ui::{
 
 use super::item::{Group, Item};
 use super::parts::{busy, button, quiet_button};
-use super::{Question, Shows, ask, close, is_open};
+use super::{Shows, close, is_open};
 use crate::account::{avatar, membership};
+use crate::dialogs::{Question, ask};
 use crate::route::Route;
-use crate::services::{refresh_account, services};
-use crate::{login, navigator, words};
+use crate::services::services;
+use crate::session;
+use crate::{days, login, navigator, words};
 
 /// How long a device takes to go.
 const GOES: Duration = Duration::from_millis(300);
@@ -95,7 +97,7 @@ impl Content {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (user, answer) = (self.user, refresh_account(cx));
+        let (user, answer) = (self.user, session::refresh(cx));
         self.is_refreshing = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -123,7 +125,7 @@ impl Content {
                 match answer {
                     Ok(devices) => {
                         this.list.known = Some(devices);
-                        this.list.at = now();
+                        this.list.at = days::stamp();
                         this.list.error = None;
                     }
                     Err(error) => {
@@ -172,7 +174,7 @@ impl Content {
                 this.going = None;
                 if let Some(devices) = &mut this.list.known {
                     devices.list.retain(|it| it.key != device.key);
-                    this.list.at = now();
+                    this.list.at = days::stamp();
                 }
                 let gone = Toast::new(format!("「{}」已经退出登录", name(&device)));
                 toast(cx, gone);
@@ -361,10 +363,6 @@ impl Content {
             .tools(tools)
             .item(item.flush().words(words))
     }
-}
-
-fn now() -> i64 {
-    jiff::Timestamp::now().as_millisecond()
 }
 
 fn name(device: &Device) -> SharedString {
@@ -579,7 +577,7 @@ fn confirm(device: &Device, this: &WeakEntity<Content>, cx: &mut App) {
         text: "它会退出登录，要用时得重新登录。".into(),
         yes: "移除".into(),
         is_danger: true,
-        then: Rc::new(move |_, cx| {
+        then: Rc::new(move |cx| {
             let device = device.clone();
             let _ = this.update(cx, |this, cx| this.remove(device, cx));
         }),

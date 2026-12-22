@@ -65,6 +65,11 @@ const COLLECTOR: u64 = 8;
 /// Lists people made have who made them in their number.
 const MADE: u64 = 1_000_000;
 
+/// One of the many who are nobody in particular.
+pub fn somebody(number: u64) -> UserRef {
+    reference(UserId(500 + number))
+}
+
 fn reference(id: UserId) -> UserRef {
     match id.0 {
         1 => return catalogue::me(),

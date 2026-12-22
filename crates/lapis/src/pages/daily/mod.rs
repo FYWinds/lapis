@@ -33,7 +33,7 @@ use crate::pages::listing::{self, Listing};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
-use crate::song_list::{Entry, ListSpec};
+use crate::song_list::{Entry, ListSpec, Moves};
 use crate::{arrangement, days, dialogs, navigator, roaming, song_actions, words};
 
 static META: ComponentMeta = component_meta!("DailyPage");
@@ -294,7 +294,7 @@ impl DailyPage {
         self.keep(cx);
         let entries = self.songs.iter().map(Self::entry).collect();
         if let Some(list) = self.listing.songs() {
-            list.update(cx, |list, cx| list.renew(entries, true, cx));
+            list.update(cx, |list, cx| list.renew(entries, Moves::Slide, cx));
         }
         cx.notify();
     }
@@ -475,7 +475,7 @@ impl DailyPage {
         let this = cx.entity();
         let pick = (!narrow).then(|| {
             // It is in the menu as well.
-            Listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
+            listing::pick_button(cx.listener(|this, _, _, cx| this.listing.toggle_picking(cx)))
         });
         div()
             .pt(px(8.))

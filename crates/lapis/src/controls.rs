@@ -20,6 +20,7 @@ use lapis_ui::{
 };
 
 use crate::now;
+use crate::playback::Playback;
 use crate::roaming::{self, Reasons};
 use crate::services::services;
 use crate::settings::{self, Section};
@@ -247,8 +248,7 @@ impl Controls {
                     .into();
                 }
                 let playback = services(cx).playback.clone();
-                let next = playback.read(cx).next_mode(cx);
-                playback.update(cx, |playback, cx| playback.choose_mode(next, false, cx));
+                let next = playback.update(cx, Playback::turn_mode);
                 now::mode_name(next).into()
             },
         )

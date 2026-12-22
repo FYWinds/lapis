@@ -507,9 +507,20 @@ impl Playback {
         }
     }
 
-    /// Goes on in this mode. The one with recommendations waits a moment for
-    /// the user to go past it, unless that is `at_once`.
-    pub fn choose_mode(&mut self, mode: PlayMode, at_once: bool, cx: &mut Context<Self>) {
+    /// Goes on in this mode.
+    pub fn choose_mode(&mut self, mode: PlayMode, cx: &mut Context<Self>) {
+        self.choose_mode_after(Duration::ZERO, mode, cx);
+    }
+
+    /// Goes on in the one after the current mode. The one with recommendations
+    /// waits a moment for the user to go past it.
+    pub fn turn_mode(&mut self, cx: &mut Context<Self>) -> PlayMode {
+        let next = self.next_mode(cx);
+        self.choose_mode_after(HEART_WAITS, next, cx);
+        next
+    }
+
+    fn choose_mode_after(&mut self, wait: Duration, mode: PlayMode, cx: &mut Context<Self>) {
         cx.notify();
         if mode != PlayMode::Heartbeat {
             self.choosing = Task::ready(());
@@ -522,8 +533,8 @@ impl Playback {
         }
         self.chosen = Some(mode);
         self.choosing = cx.spawn(async move |this, cx| {
-            if !at_once {
-                cx.background_executor().timer(HEART_WAITS).await;
+            if !wait.is_zero() {
+                cx.background_executor().timer(wait).await;
             }
             let _ = this.update(cx, |this, cx| {
                 let services = services(cx);
@@ -532,7 +543,7 @@ impl Playback {
                     .map(|id| songs.candidate(id))
                     .collect();
                 if !services.engine.player().start_heartbeat(liked) {
-                    this.choose_mode(PlayMode::LoopAll, true, cx);
+                    this.choose_mode(PlayMode::LoopAll, cx);
                 }
             });
         });
@@ -580,6 +591,12 @@ impl Playback {
         services(cx).engine.player().position()
     }
 
+    /// How long the song or the episode is.
+    pub fn length(&self, cx: &gpui::App) -> Option<Duration> {
+        let length = self.position(cx).length;
+        length.or_else(|| crate::now::Now::get(cx).map(|now| now.length))
+    }
+
     /// Pauses, or goes on. After a failure the song is tried again.
     pub fn toggle(&self, cx: &gpui::App) {
         let player = services(cx).engine.player();
@@ -607,5 +624,58 @@ impl Playback {
             };
             toast(cx, Toast::new(words));
         }
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::{App, TestAppContext};
+    use lapis_fixtures::Scene as Situation;
+
+    use super::*;
+    use crate::made_up::{self, until};
+
+    fn play(track: Track, cx: &mut TestAppContext) {
+        let source = Source {
+            origin: Origin::Other,
+            name: "list".into(),
+            scene: Scene::Elsewhere,
+        };
+        let track = Candidate {
+            track,
+            play: None,
+            podcast: None,
+        };
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        playback.update(cx, |playback, cx| {
+            playback.play_list(vec![track], Some(0), source, cx);
+        });
+    }
+
+    #[gpui::test]
+    fn details_of_one_kind_do_not_outlast_a_track_of_another(cx: &mut TestAppContext) {
+        let world = made_up::start(cx);
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        let song = |cx: &App| playback.read(cx).song().map(|song| song.id);
+        let (first, second) = (SongId(100_001), SongId(100_002));
+
+        play(Track::Song(first), cx);
+        until(cx, "the first song", |cx| song(cx) == Some(first));
+
+        world.backend.set_scene(Situation::Offline);
+        let episode = Track::Episode(EpisodeId(1));
+        play(episode, cx);
+        until(cx, "an episode", |cx| {
+            playback.read(cx).track() == Some(episode)
+        });
+        assert_eq!(cx.read(song), None);
+        until(cx, "that it is lost", |cx| {
+            playback.read(cx).has_lost_episode()
+        });
+
+        world.backend.set_scene(Situation::Usual);
+        play(Track::Song(second), cx);
+        until(cx, "the second song", |cx| song(cx) == Some(second));
+        assert!(!cx.read(|cx| playback.read(cx).has_lost_episode()));
     }
 }

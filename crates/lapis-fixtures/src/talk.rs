@@ -4,27 +4,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use lapis_model::{
-    Artwork, Comment, CommentId, CommentOrder, Comments, Cursor, Page, PlaylistId, Quote, Thread,
-    UserId, UserRef,
+    Comment, CommentId, CommentOrder, Comments, Cursor, Page, PlaylistId, Quote, Thread,
 };
 
 use super::catalogue::{self, mix, pick};
+use super::people;
 
 const MINUTE: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MINUTE;
 
-const NAMES: [&str; 10] = [
-    "慢醒",
-    "图书馆关门以后",
-    "步频一百七",
-    "旧物商店",
-    "远雷",
-    "三点一刻",
-    "南方的雨",
-    "Paper Moon",
-    "名字长到要在末尾截断的一位听众和他的猫",
-    "小林同学",
-];
 const PLACES: [&str; 6] = ["浙江", "上海", "四川", "广东", "日本", "北京"];
 const TEXTS: [&str; 12] = [
     "副歌一出来鸡皮疙瘩就起来了",
@@ -82,15 +70,7 @@ pub fn count(thread: Thread) -> (u64, u64) {
 impl Talk {
     fn comment(&self, thread: Thread, hot: bool, index: u64, now: i64) -> Comment {
         let dice = mix(seed(thread) + index * 31 + u64::from(hot) * 7_919);
-        let person = |dice: u64| UserRef {
-            id: UserId(500 + dice % NAMES.len() as u64),
-            name: pick(&NAMES, dice).into(),
-            avatar: if dice.is_multiple_of(3) {
-                Artwork::None
-            } else {
-                catalogue::picture(dice % 60)
-            },
-        };
+        let person = |dice: u64| people::somebody(dice % 40);
         let id = CommentId((seed(thread) % 1_000_000) * 100_000 + index * 2 + u64::from(hot));
         let age = if hot {
             20 * DAY + (index as i64 * 9 + (dice % 300) as i64) * DAY

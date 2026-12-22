@@ -492,7 +492,7 @@ impl AlbumPage {
             });
             header = header
                 .action(self.download_button(cx))
-                .action(Listing::pick_button(pick));
+                .action(listing::pick_button(pick));
         }
         let thing = Thing::from(summary);
         header.action(DropdownMenu::new(

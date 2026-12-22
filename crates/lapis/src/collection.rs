@@ -270,14 +270,15 @@ impl Collection {
         }
     }
 
-    /// The user opened or played it. Nothing in it is new any more.
-    fn look_at(&mut self, piece: Piece, is_noted: bool, cx: &mut Context<Self>) {
+    fn clear_news(&mut self, piece: Piece, cx: &mut Context<Self>) {
         if self.news.remove(&piece).is_some() {
             cx.notify();
         }
-        if is_noted {
-            return;
-        }
+    }
+
+    /// The user opened or played it. Nothing in it is new any more.
+    fn look_at(&mut self, piece: Piece, cx: &mut Context<Self>) {
+        self.clear_news(piece, cx);
         fn find<T: Collected>(shelf: &Shelf<T>, piece: Piece) -> Option<CollectedState> {
             let items = shelf.items.value().filter(|_| shelf.is_whole);
             let mut states = items.into_iter().flatten().filter_map(T::state);
@@ -375,28 +376,27 @@ pub fn watch(cx: &mut App) {
             Some(Origin::Podcast(id)) => Piece::Podcast(id),
             _ => return,
         };
-        look_at(piece, false, cx);
+        seen(piece, cx);
     })
     .detach();
 }
 
-fn look_at(piece: Piece, is_noted: bool, cx: &mut App) {
-    let collection = services(cx).collection.clone();
-    collection.update(cx, |this, cx| this.look_at(piece, is_noted, cx));
-}
-
-/// The user sees what is new in it without going to its page.
+/// The user sees what is new in it, on its page or without going there.
 pub fn seen(piece: Piece, cx: &mut App) {
-    look_at(piece, false, cx);
+    let collection = services(cx).collection.clone();
+    collection.update(cx, |this, cx| this.look_at(piece, cx));
 }
 
 /// A page was opened.
 pub fn opened(route: Route, cx: &mut App) {
     match route {
-        Route::Playlist(id) => look_at(Piece::Playlist(id), false, cx),
-        Route::Artist(id) => look_at(Piece::Artist(id), false, cx),
+        Route::Playlist(id) => seen(Piece::Playlist(id), cx),
+        Route::Artist(id) => seen(Piece::Artist(id), cx),
         // That page says itself what is new, and notes that it was seen.
-        Route::Podcast(id) => look_at(Piece::Podcast(id), true, cx),
+        Route::Podcast(id) => {
+            let collection = services(cx).collection.clone();
+            collection.update(cx, |this, cx| this.clear_news(Piece::Podcast(id), cx));
+        }
         _ => {}
     }
 }

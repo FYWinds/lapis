@@ -5,17 +5,20 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Div, Effect, Entity, FontWeight, Hsla,
-    IntoElement, Pixels, Render, SharedString, Size, Subscription, Task, TextRun, Window, black,
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, with_effect,
+    IntoElement, Pixels, Render, SharedString, Size, Subscription, Task, Window, black, canvas,
+    div, linear_color_stop, linear_gradient, point, prelude::*, px, rgb, size, with_effect,
 };
 use gpui_base::{Easing, Transition, transition};
-use lapis_store::settings::{DesktopAlignment, LyricColor, LyricDirection, SecondLine};
-use lapis_ui::{ActiveTheme, Icon, IconName, LyricStyle, LyricText, Palette, Segmented, motion};
+use lapis_store::settings::{LyricColor, SecondLine};
+use lapis_ui::{
+    ActiveTheme, Icon, IconName, LyricStyle, LyricText, Palette, Segmented, line_width, motion,
+};
 
 use super::{
     DesktopLyrics,
     hover::Shown,
     ink::{self, Ground, Ink},
+    names::{DIRECTIONS, SECOND_LINES, alignments},
     place::{self, STRIP, Tools},
 };
 use crate::{
@@ -205,16 +208,8 @@ impl ToolsView {
 
     fn say(&mut self, key: Key, text: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let theme = cx.theme();
-        let run = TextRun {
-            len: text.len(),
-            font: theme.font(),
-            color: theme.text,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let line = (window.text_system()).shape_line(text.clone(), theme.text_small, &[run], None);
-        let size = size((line.width() + px(20.)).ceil(), px(TIP));
+        let width = line_width(text.clone(), theme.font(), theme.text_small, window);
+        let size = size((width + px(20.)).ceil(), px(TIP));
         self.desk
             .update(cx, |desk, cx| desk.set_tip(Some((key, size)), cx));
         self.tip = Some(Tip {
@@ -552,30 +547,9 @@ impl ToolsView {
                 hint(desk, cx),
             )
         };
-        const SECONDS: [(SecondLine, &str); 4] = [
-            (SecondLine::None, "不显示"),
-            (SecondLine::Next, "下一句"),
-            (SecondLine::Translation, "翻译"),
-            (SecondLine::Romanization, "音译"),
-        ];
-        const DIRECTIONS: [(LyricDirection, &str); 2] = [
-            (LyricDirection::Horizontal, "横排"),
-            (LyricDirection::Vertical, "竖排"),
-        ];
-        let is_vertical = direction == LyricDirection::Vertical;
-        let alignments = [
-            (
-                DesktopAlignment::Start,
-                if is_vertical { "靠上" } else { "居左" },
-            ),
-            (DesktopAlignment::Center, "居中"),
-            (
-                DesktopAlignment::End,
-                if is_vertical { "靠下" } else { "居右" },
-            ),
-        ];
+        let alignments = alignments(direction);
         let desk = self.desk.clone();
-        let second = chooser("second", &SECONDS, second, {
+        let second = chooser("second", &SECOND_LINES, second, {
             let desk = desk.clone();
             move |second, cx| desk.read(cx).change(|look| look.second_line = second, cx)
         });
@@ -738,7 +712,7 @@ impl Render for ToolsView {
         }
         let mut amount = |id: &'static str, on: bool, cx: &mut Context<Self>| {
             let appear = Transition::new(motion::paced(APPEAR)).easing(Easing::EaseOut);
-            transition(id, if on { 1. } else { 0. }, appear, window, cx)
+            transition(id, f32::from(on), appear, window, cx)
         };
         let strip = amount("strip", shown == Shown::Controls, cx);
         let unlock = amount("unlock", matches!(shown, Shown::Unlock { .. }), cx);

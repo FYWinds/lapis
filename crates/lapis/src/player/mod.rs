@@ -12,9 +12,9 @@ mod travel;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Corners, Div, Effect, Entity, Global,
-    IntoElement, Render, StyleRefinement, Subscription, WeakEntity, Window, WindowControlArea, div,
-    point, prelude::*, px, with_effect,
+    AnyElement, AnyView, App, AppContext as _, Context, Corners, Div, Effect, Entity, IntoElement,
+    Render, StyleRefinement, Subscription, Window, WindowControlArea, div, point, prelude::*, px,
+    with_effect,
 };
 use lapis_model::{Phase, PlayState};
 use lapis_store::settings::PageStyle;
@@ -36,6 +36,7 @@ use crate::{
     comments::{self, CommentsPane},
     controls::Controls,
     episode_view::{self, EpisodeView},
+    installed,
     lyrics::{CurrentLyrics, FocusPoint, Island, Lack, LyricsView},
     navigator::Navigator,
     now::{self, Now},
@@ -140,10 +141,6 @@ pub struct PlayerPage {
     _watching: [Subscription; 4],
 }
 
-struct Installed(WeakEntity<PlayerPage>);
-
-impl Global for Installed {}
-
 /// Opens the page, if something plays.
 pub fn open(door: Door, cx: &mut App) {
     with(cx, move |page, cx| page.open(door, cx));
@@ -172,18 +169,13 @@ pub fn leave(cx: &mut App) {
 
 /// Whether it is there or on its way: the keys are not for what is below.
 pub fn is_open(cx: &App) -> bool {
-    let page = cx.try_global::<Installed>().and_then(|it| it.0.upgrade());
+    let page = installed::get::<PlayerPage>(cx);
     page.is_some_and(|page| page.read(cx).is_open())
 }
 
 fn with(cx: &mut App, change: impl FnOnce(&mut PlayerPage, &mut Context<PlayerPage>) + 'static) {
-    let Some(page) = cx.try_global::<Installed>().map(|it| it.0.clone()) else {
-        return;
-    };
     // Called from what the page itself has on it as well.
-    cx.defer(move |cx| {
-        let _ = page.update(cx, change);
-    });
+    cx.defer(|cx| installed::with(cx, change));
 }
 
 fn index(style: PageStyle) -> usize {
@@ -223,7 +215,7 @@ impl PlayerPage {
             cx.new(|cx| Stage::new(style, this, controls, bakery, plan, cx))
         });
         let close = this.clone();
-        cx.set_global(Installed(this));
+        installed::set(cx);
         let watching = [
             cx.observe(&playback, |this, playback, cx| {
                 if playback.read(cx).track().is_none() && this.is_open() {

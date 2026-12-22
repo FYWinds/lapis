@@ -2,22 +2,23 @@
 //! blurred. A window of its own cannot see what is behind it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use gpui::{AppContext as _, Context, ImageFrame, RenderImage, Task};
+use gpui::{Context, RenderImage};
 use image::{RgbaImage, imageops, imageops::FilterType};
-use lapis_model::Artwork;
 use lapis_ui::Palette;
 
-use crate::{artwork, now::Now, services::services};
+use crate::{
+    baking::{Baked, Bakery, bgra, finished, tune},
+    now::Now,
+    services::services,
+};
 
 /// How long one takes to turn into the next.
 pub const TURN: Duration = Duration::from_millis(700);
 /// The side of the copy that is blurred, and of the pictures made of it.
 const SMALL: u32 = 64;
 const SIDE: u32 = 256;
-/// What is asked for.
-const ASKED: u32 = 300;
 
 /// A blur of the whole cover, by the share of it that is seen.
 struct Blur {
@@ -41,22 +42,19 @@ const FOG: Blur = Blur {
 };
 
 /// Made of one cover.
-#[derive(Clone)]
 pub struct Paper {
     pub ground: Arc<RenderImage>,
     pub fog: Arc<RenderImage>,
     pub palette: Palette,
 }
 
-impl Paper {
-    /// It takes a while.
+impl Baked for Paper {
     fn of_file(file: &[u8]) -> Option<Self> {
         let picture = image::load_from_memory(file).ok()?;
         let small = picture.resize_to_fill(SMALL, SMALL, FilterType::Triangle);
         Self::of(small.into_rgba8())
     }
 
-    /// For what has no picture.
     fn of_palette(palette: Palette) -> Option<Self> {
         const ACROSS: u32 = 5;
         let colors = palette.mesh.iter().flat_map(|color| {
@@ -70,6 +68,12 @@ impl Paper {
         Some(paper)
     }
 
+    fn images(&self) -> impl Iterator<Item = &Arc<RenderImage>> {
+        [&self.ground, &self.fog].into_iter()
+    }
+}
+
+impl Paper {
     fn of(small: RgbaImage) -> Option<Self> {
         let (ground, fog) = (picture(&small, &GROUND)?, picture(&small, &FOG)?);
         Some(Self {
@@ -86,102 +90,25 @@ fn picture(small: &RgbaImage, blur: &Blur) -> Option<Arc<RenderImage>> {
     let edge = (SMALL - side) / 2;
     let seen = imageops::crop_imm(&blurred, edge, edge, side, side);
     let mut large = imageops::resize(&*seen, SIDE, SIDE, FilterType::CatmullRom);
-    for pixel in large.pixels_mut() {
-        let [r, g, b, _] = pixel.0.map(f32::from);
-        let grey = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        for part in &mut pixel.0[..3] {
-            *part = (grey + (f32::from(*part) - grey) * blur.saturation).clamp(0., 255.) as u8;
-        }
-    }
-    let frame = ImageFrame::from_bgra(SIDE, SIDE, bgra(large), Duration::ZERO).ok()?;
-    Some(Arc::new(RenderImage::from_frames([frame])))
+    tune(&mut large, blur.saturation, 1.);
+    finished(large)
 }
 
-fn bgra(picture: RgbaImage) -> Vec<u8> {
-    let mut pixels = picture.into_raw();
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    pixels
-}
-
-/// What a paper is of: a picture, or what stands in for one.
-type Of = Option<(Artwork, u64)>;
-
-/// The paper of what plays, and that of what played before until it has faded.
-#[derive(Default)]
-pub struct Ground {
-    of: Option<Of>,
-    now: Option<Paper>,
-    before: Option<Paper>,
-    since: Option<Instant>,
-    making: Option<Task<()>>,
-}
+pub type Ground = Bakery<Paper>;
 
 impl Ground {
-    pub fn now(&self) -> Option<&Paper> {
-        self.now.as_ref()
-    }
-
-    /// The one before, and since when it goes.
-    pub fn leaving(&self) -> Option<(&Paper, Instant)> {
-        self.before.as_ref().zip(self.since)
-    }
-
     pub fn palette(&self) -> Palette {
-        self.now.as_ref().map_or(Palette::NEUTRAL, |it| it.palette)
+        self.now().map_or(Palette::NEUTRAL, |it| it.palette)
     }
 
-    /// Call when that may have changed.
+    /// Call when something else may be playing.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
-        let of = match Now::get(cx) {
-            Some(now) => Some((now.artwork.clone(), now.seed)),
-            // Its details are on their way.
-            None if services(cx).playback.read(cx).track().is_some() => return,
-            None => None,
-        };
-        if self.of.as_ref() == Some(&of) {
+        let now = Now::get(cx);
+        // Its details are on their way.
+        if now.is_none() && services(cx).playback.read(cx).track().is_some() {
             return;
         }
-        self.of = Some(of.clone());
-        let file = match &of {
-            Some((artwork, _)) if *artwork != Artwork::None => {
-                Some(artwork::file(artwork, ASKED, cx))
-            }
-            _ => None,
-        };
-        let stands_in = match of {
-            Some((_, seed)) => Palette::from_seed(seed),
-            None => Palette::NEUTRAL,
-        };
-        let work = cx.background_spawn(async move {
-            let file = match file {
-                Some(file) => file.await.ok(),
-                None => None,
-            };
-            let made = file.and_then(|file| Paper::of_file(&file));
-            made.or_else(|| Paper::of_palette(stands_in))
-        });
-        self.making = Some(cx.spawn(async move |this, cx| {
-            let paper = work.await;
-            let _ = this.update(cx, |this, cx| this.take(paper, cx));
-        }));
-    }
-
-    fn take(&mut self, paper: Option<Paper>, cx: &mut Context<Self>) {
-        self.forget(cx);
-        self.before = std::mem::replace(&mut self.now, paper);
-        self.since = Some(Instant::now());
-        cx.notify();
-    }
-
-    /// Lets go of the one before.
-    pub fn forget(&mut self, cx: &mut Context<Self>) {
-        if let Some(before) = self.before.take() {
-            cx.drop_image(before.ground, None);
-            cx.drop_image(before.fog, None);
-        }
-        self.since = None;
+        self.bake(now.map(|now| (now.artwork, now.seed)), cx);
     }
 }
 

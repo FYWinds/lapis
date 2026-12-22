@@ -360,6 +360,9 @@ impl Theme {
         }
     }
 
+    /// The same font, drawn for large titles.
+    pub const DISPLAY: &str = "Segoe UI Variable Display";
+
     /// The interface font with its fallbacks for scripts it lacks.
     pub fn font(&self) -> Font {
         Font {

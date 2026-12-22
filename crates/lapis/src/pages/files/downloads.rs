@@ -6,36 +6,34 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement,
-    SharedString, Task, Window, div, prelude::*, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, IntoElement, SharedString, Task,
+    Window, div, prelude::*, px,
 };
 use lapis_files::{DownloadId, FailureKind, Item, MoveState, Space};
-use lapis_model::{Origin, Playability};
 use lapis_store::Opened;
 use lapis_ui::format::{length, size, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, DropdownMenu, FindField, Icon, IconButton, IconName,
-    InputState, ListHeader, Menu, MenuItem, Message, PageScroll, ProgressBar, Tabs, TrackColumn,
-    metrics, tipped,
+    ActiveTheme, Button, DropdownMenu, FindField, Icon, IconName, InputState, ListHeader, Menu,
+    MenuItem, Message, PageScroll, ProgressBar, Tabs, TrackColumn, metrics, tipped,
 };
 
 use super::groups::{self, DOWNLOADS, LOCAL};
-use super::halves::Cross;
-use super::local::{Half, file_columns, found_elsewhere, pending};
+use super::halves::{Elsewhere, View};
+use super::list::DOWNLOADED;
 use super::rows::{DownloadKind, delete_downloads};
 use super::shelf::{Renewed, Shelf, shelf};
 use super::transfers::{DownloadCarrier, Transfers, choose_folder};
-use super::{Meter, PlaceButton, coming, disk_of, download_folder, name_of, shown};
+use super::{Meter, PlaceButton, disk_of, download_folder, name_of, shown};
 use crate::navigator;
 use crate::outside::open_folder;
+use crate::pages::common::come;
+use crate::pages::listing::{pick_button, play_button, shuffle_button};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::settings::{self, Section};
 use crate::song_actions::Pick;
-use crate::song_list::{
-    BatchAct, ListSpec, SongList, Sorting, TakingOut, TakingOutRun, count_found,
-};
+use crate::song_list::{BatchAct, ListSpec, Moves, SongList, Sorting, TakingOut, TakingOutRun};
 
 /// With less room than this one should look for another folder.
 const LOW: u64 = 1024 * 1024 * 1024;
@@ -56,8 +54,7 @@ pub struct Downloads {
     tab: Tab,
     turned: Option<Instant>,
     pub find: Entity<InputState>,
-    elsewhere: usize,
-    counting: Task<()>,
+    pub elsewhere: Entity<Elsewhere>,
     /// `Err`: the disk is not there.
     /// Of a folder, which may not be the one it is by now.
     space: Option<(PathBuf, Result<Space, ()>)>,
@@ -68,8 +65,6 @@ pub struct Downloads {
     moving: Option<Task<()>>,
     is_shown: bool,
 }
-
-impl EventEmitter<Cross> for Downloads {}
 
 fn spec(tab: Tab) -> ListSpec {
     let source = groups::downloads_source();
@@ -86,11 +81,8 @@ fn spec(tab: Tab) -> ListSpec {
     });
     match tab {
         Tab::Songs => {
-            spec.columns = file_columns(960.);
-            spec.labels = vec![
-                (TrackColumn::Added, "下载时间".into()),
-                (TrackColumn::Format, "音质".into()),
-            ];
+            spec.columns = DOWNLOADED.columns();
+            spec.labels = vec![DOWNLOADED.label(), (TrackColumn::Format, "音质".into())];
             spec.batch = vec![BatchAct::Play, BatchAct::Next, BatchAct::Keep];
         }
         Tab::Episodes => {
@@ -109,7 +101,7 @@ fn spec(tab: Tab) -> ListSpec {
             spec.labels = vec![
                 (TrackColumn::Title, "节目".into()),
                 (TrackColumn::Album, "播客".into()),
-                (TrackColumn::Added, "下载时间".into()),
+                DOWNLOADED.label(),
             ];
             spec.batch = vec![BatchAct::Play, BatchAct::Next];
             spec.noun = ("节目", "期");
@@ -147,7 +139,8 @@ impl Downloads {
             for list in [&this.songs, &this.episodes] {
                 list.update(cx, |list, cx| list.look_for(words.clone(), cx));
             }
-            this.count_elsewhere(words, cx);
+            let entries = this.shelf.read(cx).songs().clone();
+            (this.elsewhere).update(cx, |it, cx| it.look(words, entries, cx));
             cx.notify();
         })
         .detach();
@@ -162,8 +155,7 @@ impl Downloads {
             tab: Tab::Songs,
             turned: None,
             find,
-            elsewhere: 0,
-            counting: Task::ready(()),
+            elsewhere: cx.new(|_| Elsewhere::new(LOCAL)),
             space: None,
             measured: PathBuf::new(),
             measuring: Task::ready(()),
@@ -208,9 +200,9 @@ impl Downloads {
             (shelf.downloaded().clone(), shelf.episodes().clone())
         };
         self.songs
-            .update(cx, |list, cx| list.renew(songs, true, cx));
+            .update(cx, |list, cx| list.renew(songs, Moves::Slide, cx));
         self.episodes
-            .update(cx, |list, cx| list.renew(episodes, true, cx));
+            .update(cx, |list, cx| list.renew(episodes, Moves::Slide, cx));
         self.measure(cx);
     }
 
@@ -223,23 +215,6 @@ impl Downloads {
             let space = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.space = Some((folder, space.map_err(|_| ())));
-                cx.notify();
-            });
-        });
-    }
-
-    fn count_elsewhere(&mut self, words: SharedString, cx: &mut Context<Self>) {
-        self.elsewhere = 0;
-        if words.trim().is_empty() {
-            self.counting = Task::ready(());
-            return;
-        }
-        let entries = self.shelf.read(cx).songs().clone();
-        let work = cx.background_spawn(async move { count_found(&entries, &words) });
-        self.counting = cx.spawn(async move |this, cx| {
-            let found = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.elsewhere = found;
                 cx.notify();
             });
         });
@@ -268,7 +243,7 @@ impl Downloads {
         cx.notify();
     }
 
-    fn list(&self) -> &Entity<SongList> {
+    pub fn list(&self) -> &Entity<SongList> {
         match self.tab {
             Tab::Songs => &self.songs,
             Tab::Episodes => &self.episodes,
@@ -285,14 +260,6 @@ impl Downloads {
         };
         self.turn_to(tab, cx);
         self.list().read(cx).show_playing(cx);
-    }
-
-    pub fn play_all(&self, cx: &mut Context<Self>) {
-        self.list().update(cx, |list, cx| list.play_all(cx));
-    }
-
-    pub fn is_playing(&self, cx: &App) -> bool {
-        services(cx).playback.read(cx).plays_from(Origin::Downloads) == Some(true)
     }
 
     /// The largest first, to see what one could do without.
@@ -380,11 +347,8 @@ impl Downloads {
                 (shelf.downloaded().len(), shelf.episodes().len())
             };
             header = header.fact(format!("{} 首歌", thousands(songs)));
-            let time: Duration = (self.shelf.read(cx).downloaded().iter())
-                .filter_map(|entry| Some(entry.song.as_ref()?.duration))
-                .sum();
             if songs > 0 {
-                header = header.fact(length(time));
+                header = header.fact(length(self.songs.read(cx).known().length));
             }
             if episodes > 0 {
                 header = header.fact(format!("{} 期播客", thousands(episodes)));
@@ -393,46 +357,17 @@ impl Downloads {
             let bar = lapis_ui::Skeleton::new().w(px(160.)).h(px(10.));
             header = header.line(bar.rounded_full());
         }
-        let is_silent = !self
-            .list()
-            .read(cx)
-            .songs(cx)
-            .any(|song| song.access.play == Playability::Playable);
-        let (label, icon) = if self.is_playing(cx) {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
+        let list = self.list().read(cx);
+        let (is_empty, is_silent) = (list.is_empty(), list.known().blocked == list.len());
+        let list = Some(self.list());
         let header = header
+            .action(play_button(list, cx).disabled(is_silent))
+            .action(shuffle_button(list, cx).disabled(is_silent))
             .action(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(is_silent)
-                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
-            )
-            .action(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(is_silent)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.list().update(cx, |list, cx| list.play_shuffled(cx));
-                    })),
-            )
-            .action(
-                IconButton::new("pick", IconName::ListChecks)
-                    .tooltip("多选")
-                    .disabled(self.list().read(cx).is_empty())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.list().update(cx, |list, cx| {
-                            if list.is_picking() {
-                                list.drop_picks(cx);
-                            } else {
-                                list.start_picking(cx);
-                            }
-                        });
-                    })),
+                pick_button(cx.listener(|this, _, _, cx| {
+                    this.list().update(cx, SongList::toggle_picking);
+                }))
+                .disabled(is_empty),
             );
         match self.meter(window, cx) {
             Some(meter) => header.aside(meter),
@@ -587,7 +522,7 @@ impl Downloads {
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = self.shelf.read(cx).downloads().clone();
         if !state.loaded {
-            return pending(&self.scroll, 960., "下载时间");
+            return DOWNLOADED.pending(&self.scroll);
         }
         let list = self.list().clone();
         if list.read(cx).is_empty() {
@@ -613,17 +548,8 @@ impl Downloads {
             };
             return message.into_any_element();
         }
-        let elsewhere = (self.tab == Tab::Songs).then(|| {
-            let words = self.find.read(cx).value();
-            let open = cx.listener(move |_, _: &ClickEvent, _, cx| {
-                cx.emit(Cross(words.clone()));
-            });
-            found_elsewhere(LOCAL, self.elsewhere, open, cx)
-        });
-        div()
-            .children(elsewhere.flatten())
-            .child(list)
-            .into_any_element()
+        let elsewhere = (self.tab == Tab::Songs).then(|| self.elsewhere.clone());
+        div().children(elsewhere).child(list).into_any_element()
     }
 
     pub fn view(
@@ -631,7 +557,7 @@ impl Downloads {
         moved: Option<Instant>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Half {
+    ) -> View {
         let state = self.shelf.read(cx).downloads().clone();
         let has_files = !state.files().is_empty();
         let is_gone = (self.space.as_ref()).is_some_and(|(_, space)| space.is_err())
@@ -686,16 +612,16 @@ impl Downloads {
         };
         if let Some(message) = whole {
             let body = div().child(message.below(px(96.)));
-            return Half {
+            return View {
                 header: self.header(true, window, cx),
-                body: coming(body, moved, window, cx),
+                body: come(body, moved, window, cx),
                 guide: None,
                 above: Vec::new(),
             };
         }
         let narrow = ListHeader::is_narrow(window, cx);
         let header = self.header(false, window, cx);
-        let content = coming(div().child(self.content(cx)), self.turned, window, cx);
+        let content = come(div().child(self.content(cx)), self.turned, window, cx);
         let body = div()
             .children(self.left_behind(narrow, cx))
             .child(self.transfers.clone())
@@ -708,9 +634,9 @@ impl Downloads {
             .child(content);
         let list = self.list().clone();
         let is_listed = state.loaded && !list.read(cx).is_empty();
-        Half {
+        View {
             header,
-            body: coming(body, moved, window, cx),
+            body: come(body, moved, window, cx),
             guide: is_listed.then(|| list.read(cx).guide(cx)),
             above: SongList::above(&list, window, cx),
         }

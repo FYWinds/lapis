@@ -58,7 +58,7 @@ impl Engine {
         let queue = self.player.snapshot().queue;
         if !kept.as_ref().is_some_and(|old| Arc::ptr_eq(old, &queue)) {
             let at = self.player.position().at;
-            save(&lock(&self.profile), &queue, at);
+            save(&self.profile(), &queue, at);
             *kept = Some(queue);
         }
     }

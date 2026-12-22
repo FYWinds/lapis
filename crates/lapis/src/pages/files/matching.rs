@@ -191,7 +191,7 @@ impl Matching {
             });
         let mut under = names(&song.artists);
         if !album.name.is_empty() {
-            under = format!("{under} · {}", album.name);
+            under = format!("{under} · {}", album.name).into();
         }
         div()
             .id(("candidate", at))
