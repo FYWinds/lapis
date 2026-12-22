@@ -21,8 +21,8 @@ use lapis_model::{
 use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Cover, Icon, IconName, SearchField, Skeleton, Toast, close_menu,
-    has_suggestions, on_suggestions_left, open_suggestions, text_width, toast,
+    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, Toast,
+    close_menu, has_suggestions, on_suggestions_left, open_suggestions, text_width, toast,
 };
 
 use super::hits;
@@ -166,8 +166,8 @@ impl SearchPanel {
         this
     }
 
-    fn is_open(&self, cx: &App) -> bool {
-        has_suggestions(&ID.into(), cx)
+    fn is_open(&self, window: &Window, cx: &App) -> bool {
+        has_suggestions(&ID.into(), window, cx)
     }
 
     // The field.
@@ -193,7 +193,7 @@ impl SearchPanel {
             });
         }
         if window.is_a11y_active() {
-            this.update(cx, |this, cx| this.announce(cx));
+            this.update(cx, |this, cx| this.announce(window, cx));
         }
         let (field, at) = {
             let this = this.read(cx);
@@ -225,7 +225,7 @@ impl SearchPanel {
                 let this = this.clone();
                 move |_, window, cx| {
                     this.update(cx, |this, cx| {
-                        if this.is_in && !this.is_open(cx) {
+                        if this.is_in && !this.is_open(window, cx) {
                             this.open(window, cx);
                         }
                     });
@@ -235,7 +235,7 @@ impl SearchPanel {
             .on_mouse_down_out(move |event, window, cx| {
                 pressed.update(cx, |this, cx| {
                     let is_inside =
-                        this.is_open(cx) && this.scroll.bounds().contains(&event.position);
+                        this.is_open(window, cx) && this.scroll.bounds().contains(&event.position);
                     if !is_inside && this.field.focus_handle(cx).is_focused(window) {
                         window.blur(cx);
                     }
@@ -276,7 +276,7 @@ impl SearchPanel {
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.collect();
-        if self.is_open(cx) {
+        if self.is_open(window, cx) {
             return;
         }
         self.scroll.set_offset(point(px(0.), px(0.)));
@@ -285,7 +285,7 @@ impl SearchPanel {
         at.size.width = px(FIELD);
         let this = cx.entity();
         window.defer(cx, move |window, cx| {
-            let glass = (px(RADIUS), BACKING);
+            let glass = Glass::small(px(RADIUS)).backing(BACKING);
             open_suggestions(&ID.into(), at, glass, move |_, _| this.clone(), window, cx);
         });
         cx.notify();
@@ -294,7 +294,7 @@ impl SearchPanel {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.choose(None, window, cx);
         window.defer(cx, |window, cx| {
-            if has_suggestions(&ID.into(), cx) {
+            if has_suggestions(&ID.into(), window, cx) {
                 close_menu(window, cx);
             }
         });
@@ -482,7 +482,7 @@ impl SearchPanel {
             }
             return;
         }
-        let is_open = self.is_open(cx);
+        let is_open = self.is_open(window, cx);
         match event.keystroke.key.as_str() {
             "escape" if is_open => self.close(window, cx),
             "up" | "down" if !is_open => self.open(window, cx),
@@ -503,7 +503,7 @@ impl SearchPanel {
     /// The same for the keys the field has bound to something. Whether it was
     /// taken.
     pub fn sideways(&mut self, right: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.at.filter(|_| self.is_open(cx)) else {
+        let Some(at) = self.at.filter(|_| self.is_open(window, cx)) else {
             return false;
         };
         let past = self.items.iter().filter(|item| item.is_past()).count();
@@ -528,7 +528,7 @@ impl SearchPanel {
     }
 
     pub fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let item = self.at.filter(|_| self.is_open(cx));
+        let item = self.at.filter(|_| self.is_open(window, cx));
         let item = item.and_then(|at| self.items.get(at)).cloned();
         let Some(Item::Past(past)) = item else {
             return false;
@@ -731,7 +731,7 @@ impl SearchPanel {
 
     /// Tells a screen reader that the field has a list, and what is chosen in
     /// that: the focus stays in the field, so only the field can say it.
-    fn announce(&self, cx: &mut App) {
+    fn announce(&self, window: &Window, cx: &mut App) {
         let chosen = self.at.and_then(|at| self.name(at));
         let label = match chosen {
             Some(name) => {
@@ -742,7 +742,7 @@ impl SearchPanel {
         };
         let told = InputAccessibility::new(Some(Role::ComboBox))
             .with_label(Some(label.into()))
-            .with_expanded(Some(self.is_open(cx)));
+            .with_expanded(Some(self.is_open(window, cx)));
         self.field
             .update(cx, |field, _| field.set_accessibility(told));
     }
@@ -1327,7 +1327,7 @@ mod window_tests {
 
     #[gpui::test]
     fn only_going_to_another_window_closes_it(cx: &mut TestAppContext) {
-        cx.update(gpui_base::init);
+        cx.update(|cx| lapis_ui::init(cx, lapis_ui::Looks::default()));
         let (view, cx) = cx.add_window_view(|window, cx| {
             on_suggestions_left(ID.into(), window, cx, Beside::close).detach();
             Beside(0)
@@ -1338,7 +1338,7 @@ mod window_tests {
         };
         let open = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
-                let look = (px(RADIUS), BACKING);
+                let look = Glass::small(px(RADIUS)).backing(BACKING);
                 open_suggestions(
                     &ID.into(),
                     Bounds::default(),
@@ -1349,8 +1349,9 @@ mod window_tests {
                 );
             });
         };
-        let is_open =
-            |cx: &mut VisualTestContext| cx.update(|_, cx| has_suggestions(&ID.into(), cx));
+        let is_open = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| has_suggestions(&ID.into(), window, cx))
+        };
 
         // Behind the window in use, which another one gives way to for a moment.
         cx.deactivate_window();

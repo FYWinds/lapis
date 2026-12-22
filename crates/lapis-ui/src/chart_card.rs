@@ -158,7 +158,7 @@ impl RenderOnce for ChartCard {
         let hover = hovered(&self.id, window, cx);
         let focus = focus_of(&self.id, window, cx).tab_stop(true);
         let menu_id = ElementId::from((self.id.clone(), "context"));
-        let is_hovered = *hover.read(cx) || floating::is_open(&menu_id, cx);
+        let is_hovered = *hover.read(cx) || floating::is_open(&menu_id, window, cx);
         let is_reached = focus.is_focused(window) && window.last_input_was_keyboard();
         let is_from = self.playing.is_some();
         let shown = is_hovered || is_reached || is_from;

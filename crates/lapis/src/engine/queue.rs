@@ -94,7 +94,15 @@ impl Engine {
                 count,
                 position: position.at,
             };
-            drop(profile.save_list(source.origin, spot));
+            let is_over = position.length.is_some_and(|length| {
+                position.at + EpisodeProgress::REST > length
+                    && snapshot.queue.upcoming().next().is_none()
+            });
+            drop(if is_over {
+                profile.forget_list(source.origin)
+            } else {
+                profile.save_list(source.origin, spot)
+            });
         }
     }
 

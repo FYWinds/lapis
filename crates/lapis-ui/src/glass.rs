@@ -137,6 +137,10 @@ impl Glass {
         }
     }
 
+    pub(crate) fn radius(self) -> Pixels {
+        self.radius
+    }
+
     /// For what lies on something with text, from 0 to 1.
     pub fn shaded(mut self, amount: f32) -> Self {
         self.shade = amount;

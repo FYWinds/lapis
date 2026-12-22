@@ -43,7 +43,7 @@ pub fn covers(state: &LibraryState) -> Covers {
         if !albums.contains(&&*song.tags.album) {
             albums.push(&song.tags.album);
             let album = song.song().album;
-            found.push((album.artwork, album.id.0));
+            found.push((album.artwork.clone(), artwork::seed(&album)));
         }
     }
     covers
@@ -200,7 +200,8 @@ fn card(
     let context = ("folder-context", id.0);
     let theme = cx.theme();
     let (rest, lit) = (theme.ink(0.04), theme.ink(0.07));
-    let held = ContextMenu::is_open(context, cx) || ContextMenu::is_open(("folder-menu", id.0), cx);
+    let held = ContextMenu::is_open(context, window, cx)
+        || ContextMenu::is_open(("folder-menu", id.0), window, cx);
     let play = is_open_to.then(|| {
         let (icon, tip) = match playing {
             Some(true) => (IconName::PauseFilled, "暂停"),

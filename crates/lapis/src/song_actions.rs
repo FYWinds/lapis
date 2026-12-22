@@ -212,31 +212,25 @@ pub fn keep_item(picks: &[Pick], why_not: Option<&'static str>, cx: &App) -> Men
     needs_account(keep, cx).on_select(move |_, cx| dialogs::collect(ids.clone(), cx))
 }
 
+/// Greyed out if there is no such page.
+fn lead(item: MenuItem, page: Option<Route>) -> MenuItem {
+    match page {
+        Some(page) => item.on_select(move |_, cx| navigator::go(page, cx)),
+        None => item.disabled(true),
+    }
+}
+
 /// The ways from a song to its album and to who made it.
 pub fn leads(menu: Menu, song: &Song) -> Menu {
-    let album = song.album.id;
-    let menu = menu.item(
-        MenuItem::new("查看专辑")
-            .icon(IconName::Album)
-            .disabled(album.0 == 0)
-            .on_select(move |_, cx| navigator::go(Route::Album(album), cx)),
-    );
+    let album = MenuItem::new("查看专辑").icon(IconName::Album);
+    let menu = menu.item(lead(album, song.album.id.map(Route::Album)));
     let artist = MenuItem::new("查看歌手").icon(IconName::MicVocal);
     menu.item(match &*song.artists {
-        [] => artist.disabled(true),
-        [one] => {
-            let id = one.id;
-            artist
-                .disabled(id.0 == 0)
-                .on_select(move |_, cx| navigator::go(Route::Artist(id), cx))
-        }
+        [] => lead(artist, None),
+        [one] => lead(artist, one.id.map(Route::Artist)),
         many => artist.submenu(many.iter().fold(Menu::new(), |list, artist| {
-            let id = artist.id;
-            list.item(
-                MenuItem::new(artist.name.clone())
-                    .disabled(id.0 == 0)
-                    .on_select(move |_, cx| navigator::go(Route::Artist(id), cx)),
-            )
+            let item = MenuItem::new(artist.name.clone());
+            list.item(lead(item, artist.id.map(Route::Artist)))
         })),
     })
 }

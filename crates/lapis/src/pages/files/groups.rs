@@ -186,7 +186,7 @@ pub fn picture(songs: &[Arc<LocalSong>]) -> (Artwork, u64) {
         return (Artwork::None, 0);
     };
     let album = song.song().album;
-    (album.artwork, album.id.0)
+    (album.artwork.clone(), artwork::seed(&album))
 }
 
 /// An album or an artist among many.
