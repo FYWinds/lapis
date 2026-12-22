@@ -54,17 +54,22 @@ struct Applied(Looks);
 
 impl Global for Applied {}
 
+/// Call once, before there is a window.
+pub fn init(settings: &Appearance, cx: &mut App) {
+    let looks = of(settings);
+    lapis_ui::init(cx, looks);
+    cx.set_global(Applied(looks));
+}
+
 /// Has everything look as the user has chosen.
 pub fn apply(cx: &mut App) {
     let looks = of(&services(cx).settings.read(cx).appearance);
     // Most changes of the settings are none of the looks.
-    if cx.try_global::<Applied>().is_some_and(|it| it.0 == looks) {
+    if cx.global::<Applied>().0 == looks {
         return;
     }
-    let is_first = !cx.has_global::<Applied>();
     cx.set_global(Applied(looks));
-    let is_chosen_now = settings::is_open(cx) || onboarding::is_open(cx);
-    if is_chosen_now && !is_first {
+    if settings::is_open(cx) || onboarding::is_open(cx) {
         lapis_ui::fade_to_looks(cx, looks);
     } else {
         lapis_ui::set_looks(cx, looks);

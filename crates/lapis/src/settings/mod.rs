@@ -762,3 +762,28 @@ impl Render for SettingsLayer {
             .tag(root)
     }
 }
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_store::settings::{Motion, Theme};
+
+    use super::*;
+    use crate::made_up::{self, until};
+
+    #[gpui::test]
+    fn the_first_colours_that_are_chosen_fade_in_as_well(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let (layer, cx) = cx.add_window_view(SettingsLayer::new);
+        cx.update(|window, cx| {
+            layer.update(cx, |layer, cx| layer.open(None, window, cx));
+            change(cx, |settings| {
+                settings.appearance.motion = Motion::Full;
+                settings.appearance.theme = Theme::Light;
+            });
+        });
+        until(cx, "the way to other colours", |cx| {
+            lapis_ui::fading_from(cx).is_some()
+        });
+    }
+}
