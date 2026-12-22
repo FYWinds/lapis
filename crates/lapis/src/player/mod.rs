@@ -4,6 +4,7 @@
 mod bake;
 mod geometry;
 mod grounds;
+mod hold;
 mod stage;
 mod travel;
 
@@ -21,6 +22,7 @@ use lapis_ui::{ActiveTheme, BarButton, Cover, CoverArt, IconName, motion};
 use self::{
     geometry::{Geometry, Rect, STRIP},
     grounds::{Drive, Grounds},
+    hold::Hold,
     stage::{Plan, Stage},
     travel::Travel,
 };
@@ -104,6 +106,7 @@ pub struct PlayerPage {
     laid_out: Option<(Geometry, PageStyle)>,
     /// How many pages the shell had turned when this one opened.
     turns: usize,
+    hold: Hold,
     _watching: [Subscription; 4],
 }
 
@@ -135,6 +138,12 @@ pub fn leave(cx: &mut App) {
             page.close(cx);
         }
     });
+}
+
+/// Whether it is there or on its way: the keys are not for what is below.
+pub fn is_open(cx: &App) -> bool {
+    let page = cx.try_global::<Installed>().and_then(|it| it.0.upgrade());
+    page.is_some_and(|page| page.read(cx).is_open())
 }
 
 fn with(cx: &mut App, change: impl FnOnce(&mut PlayerPage, &mut Context<PlayerPage>) + 'static) {
@@ -245,6 +254,7 @@ impl PlayerPage {
             comments: None,
             laid_out: None,
             turns: navigator::installed(cx).map_or(0, |it| it.read(cx).turns()),
+            hold: Hold::new(cx),
             _watching: watching
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("the page is made after the navigator")),
@@ -596,6 +606,7 @@ fn window_on(
 
 impl Render for PlayerPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold.follow(self.is_open(), window, cx);
         let done = self.way.value();
         let is_travelling = self.way.is_moving();
         if self.flying && !is_travelling {
@@ -901,7 +912,11 @@ impl Render for PlayerPage {
             .child(strip)
             .children(sheet)
             .into_any_element();
-        let page = div().absolute().inset_0().occlude();
+        let page = div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .track_focus(self.hold.focus());
         if done >= 1. {
             return page.child(content).children(flyer);
         }

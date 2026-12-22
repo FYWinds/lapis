@@ -3,10 +3,10 @@
 
 use std::collections::HashSet;
 
-use gpui::{App, Context, Global, KeyDownEvent, Subscription, WeakEntity, Window};
+use gpui::{App, Context, Global, KeyContext, KeyDownEvent, Subscription, WeakEntity, Window};
 
 use super::{SongList, row};
-use crate::navigator;
+use crate::{desktop, keys::SHELL, navigator, player, settings};
 
 /// The lists there are, for the keys that work outside of them.
 struct Lists {
@@ -26,7 +26,7 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
             let key = &event.keystroke;
             let select_all = key.key == "a" && key.modifiers.secondary(cx);
             let escape = key.key == "escape" && !key.modifiers.modified();
-            if (select_all || escape) && !is_elsewhere(window) && on_page(select_all, cx) {
+            if (select_all || escape) && !is_elsewhere(window, cx) && on_page(select_all, cx) {
                 cx.stop_propagation();
             }
         });
@@ -40,10 +40,19 @@ pub(super) fn listen(cx: &mut Context<SongList>) {
     lists.all.push(this);
 }
 
-/// Whether whoever has the focus has a use for keys of its own.
-pub fn is_elsewhere(window: &Window) -> bool {
-    let stack = window.context_stack();
-    (stack.iter()).any(|context| ELSEWHERE.iter().any(|name| context.contains(name)))
+/// Whether the keys are not for the page on screen: they are pressed in another
+/// window, something covers it, or whoever has the focus has a use for them.
+pub fn is_elsewhere(window: &Window, cx: &App) -> bool {
+    !desktop::is_main(window, cx)
+        || player::is_open(cx)
+        || settings::is_open(cx)
+        || !is_page(&window.context_stack())
+}
+
+/// Whether what has the focus is, or stands beside, the page of the shell.
+fn is_page(stack: &[KeyContext]) -> bool {
+    let is_in = |name: &str| stack.iter().any(|context| context.contains(name));
+    is_in(SHELL) && !ELSEWHERE.into_iter().any(is_in)
 }
 
 /// Picks everything in the list on screen, or drops what is picked. Whether
@@ -195,4 +204,25 @@ pub fn report(cx: &App) -> String {
         list.places.len(),
         names.join("\n"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_are_for_the_page_unless_somebody_else_has_a_use_for_them() {
+        let is_page = |names: &[&str]| {
+            let context = |name: &&str| KeyContext::parse(name).expect("a name is a context");
+            is_page(&names.iter().map(context).collect::<Vec<_>>())
+        };
+        assert!(is_page(&["Shell"]));
+        assert!(is_page(&["Shell", "Pressed"]));
+        for name in ELSEWHERE {
+            assert!(!is_page(&["Shell", name]));
+        }
+        // The first start, which is beside the shell.
+        assert!(!is_page(&[]));
+        assert!(!is_page(&["Pressed"]));
+    }
 }

@@ -9,6 +9,7 @@ use gpui::{
     img, point, prelude::*, px, radians, rgb, with_effect,
 };
 use gpui_base::{Easing, transition};
+use image::RgbaImage;
 use lapis_ui::{ArcLight, motion};
 
 use super::{Place, timed};
@@ -16,6 +17,8 @@ use super::{Place, timed};
 /// Drawn by a program once: layered noise for the clouds and the veins, flecks
 /// of pyrite, light from the upper right.
 const FILE: &[u8] = include_bytes!("../../assets/stone.webp");
+/// So much along its edge is not quite solid.
+const RIM: f32 = 6.;
 
 /// How much of the rim is lit at the end of the way.
 const TURN: f32 = 117.8 / 360.;
@@ -29,7 +32,8 @@ const FADES_AFTER: Duration = Duration::from_millis(120);
 
 /// Takes a while.
 pub fn load() -> Option<Arc<RenderImage>> {
-    let picture = image::load_from_memory(FILE).ok()?.into_rgba8();
+    let mut picture = image::load_from_memory(FILE).ok()?.into_rgba8();
+    fill(&mut picture);
     let (width, height) = picture.dimensions();
     let mut pixels = picture.into_raw();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -37,6 +41,27 @@ pub fn load() -> Option<Arc<RenderImage>> {
     }
     let frame = ImageFrame::from_bgra(width, height, pixels, Duration::ZERO).ok()?;
     Some(Arc::new(RenderImage::from_frames([frame])))
+}
+
+/// Carries the colours of the rim on to the corners. The picture ends in steps,
+/// with what its compression left of a soft edge; it is made round when it is
+/// drawn, as sharp as the screen is.
+fn fill(picture: &mut RgbaImage) {
+    let side = picture.width().min(picture.height());
+    let middle = side as f32 / 2.;
+    let sound = middle - RIM;
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (x as f32 + 0.5 - middle, y as f32 + 0.5 - middle);
+            let away = dx.hypot(dy);
+            if away > sound {
+                let on_rim = |by: f32| (middle + by * sound / away) as u32;
+                let mut color = *picture.get_pixel(on_rim(dx), on_rim(dy));
+                color.0[3] = 0xff;
+                picture.put_pixel(x, y, color);
+            }
+        }
+    }
 }
 
 /// `at` is how many of the `steps` there are one has come to, none on the
@@ -103,7 +128,7 @@ pub fn draw(
         .size(px(drawn))
         .rounded_full()
         .shadow(vec![shadow])
-        .child(img(picture.clone()).size_full())
+        .child(img(picture.clone()).size_full().rounded_full())
         .child(ArcLight::new(TURN, lit).opacity(shown));
     let opacity = arrived * (1. - gone);
     if opacity < 1. {
@@ -111,5 +136,17 @@ pub fn draw(
         with_effect(stone, Effect::new().opacity(opacity).rotate(turned)).into_any_element()
     } else {
         stone.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stone_is_solid_up_to_where_it_is_cut() {
+        let picture = load().expect("a picture");
+        let pixels = picture.as_bytes(0).expect("its pixels").as_chunks::<4>().0;
+        assert!(pixels.iter().all(|pixel| pixel[3] == 0xff));
     }
 }
