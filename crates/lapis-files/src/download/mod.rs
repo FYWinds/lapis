@@ -292,11 +292,7 @@ impl Downloads {
     /// Takes them off the list. What has come so far is thrown away a little
     /// later, or when this is closed.
     pub fn cancel(&self, jobs: Vec<JobId>) {
-        self.worker.tell(move |hub| hub.cancel(Some(jobs)));
-    }
-
-    pub fn cancel_all(&self) {
-        self.worker.tell(|hub| hub.cancel(None));
+        self.worker.tell(move |hub| hub.cancel(jobs));
     }
 
     /// Takes back a cancellation. Those go on where they were, unless that was

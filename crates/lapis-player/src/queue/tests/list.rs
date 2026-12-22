@@ -74,22 +74,6 @@ fn play_next_goes_right_behind_the_current_song_in_every_order() {
 }
 
 #[test]
-fn play_last_goes_to_the_end_of_the_list() {
-    let mut queue = playing(PlayMode::Sequence, 1..=4, 1);
-    let _ = queue.play_last(candidates([3, 8]), playlist(2));
-    assert_eq!(upcoming(&queue), [4, 3, 8]);
-
-    // Going round, the beginning comes after the end.
-    queue.set_mode(PlayMode::LoopAll);
-    assert_eq!(upcoming(&queue), [4, 3, 8, 1]);
-
-    let mut queue = playing(PlayMode::Shuffle, 1..=4, 1);
-    let _ = queue.play_last(candidates([8]), playlist(2));
-    assert_eq!(upcoming(&queue).last(), Some(&8));
-    assert_eq!(queue.lineup.list.last(), Some(&song(8)));
-}
-
-#[test]
 fn adding_to_an_empty_queue_plays_the_first() {
     let mut queue = Queue::new(1);
     queue.set_mode(PlayMode::Shuffle);

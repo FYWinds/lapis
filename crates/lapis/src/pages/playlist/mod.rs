@@ -146,7 +146,7 @@ impl PlaylistPage {
                 }
                 cx.notify();
             }
-            LibraryEvent::Refused(song) => {
+            LibraryEvent::StillLiked(song) => {
                 if let (Some((gone, said)), Some(songs)) = (self.unliked.remove(song), &self.songs)
                 {
                     said.withdraw(cx);

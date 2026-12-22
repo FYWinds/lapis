@@ -58,10 +58,7 @@ pub struct Config {
     pub files: Option<Arc<dyn LocalFiles>>,
     /// For statistics that are kept on this machine.
     pub on_heard: Option<OnHeard>,
-    /// A new one, or one that was saved. That is paused.
-    pub queue: Queue,
-    /// Where in its current track to go on.
-    pub from: Duration,
+    pub queue: Paused,
     pub settings: Settings,
 }
 
@@ -165,12 +162,23 @@ pub enum Timer {
     At(Instant),
 }
 
-/// What played before another account came.
+/// A queue that does not play: a new one, one that was saved, or one that made
+/// way for that of another account.
 #[derive(Debug, Clone)]
-pub struct Left {
+pub struct Paused {
     pub queue: Arc<Queue>,
-    /// In its current track.
+    /// Where in its current track it goes on.
     pub at: Duration,
+}
+
+impl From<Queue> for Paused {
+    /// At the beginning of its current track.
+    fn from(queue: Queue) -> Self {
+        Self {
+            queue: queue.into(),
+            at: Duration::ZERO,
+        }
+    }
 }
 
 /// Something the user asked for that did not work out, while playing goes on
@@ -189,8 +197,10 @@ pub enum SetbackKind {
     Heartbeat,
     /// There are no songs to roam. What played before goes on.
     Roam,
-    /// The service did not take a dislike, or not take it back.
+    /// The service did not take a dislike.
     Dislike,
+    /// Or did not take it back.
+    UndoDislike,
 }
 
 impl PartialEq for Snapshot {
@@ -316,7 +326,6 @@ impl Player {
                 engine,
                 config.listener,
                 config.queue,
-                config.from,
                 config.settings,
                 (reports, unreported),
             )),
@@ -424,13 +433,7 @@ impl Player {
     /// As [`Settings::adding`] says: right after the current track, as in
     /// [`Queue::play_next`], or at the end of the line, as in [`Queue::line_up`].
     pub fn play_next(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
-        self.shared.update(|core| core.add(tracks, source, true));
-    }
-
-    /// At the end of the list, whatever [`Settings::adding`] says; see
-    /// [`Queue::play_last`].
-    pub fn play_last(&self, tracks: impl IntoIterator<Item = Candidate>, source: Source) {
-        self.shared.update(|core| core.add(tracks, source, false));
+        self.shared.update(|core| core.add(tracks, source));
     }
 
     /// See [`Queue::remove`].
@@ -518,10 +521,11 @@ impl Player {
         self.shared.update(|core| core.dislike(reason))
     }
 
-    /// Goes back to the song disliked last, and tells the service if the reason
-    /// is one that can be taken back.
-    pub fn undo_dislike(&self) {
-        self.shared.update(Core::undo_dislike);
+    /// Takes back the dislike of a song, and goes back to it if that can be:
+    /// not while something else plays. The service is told in any case if the
+    /// reason is one that can be taken back. Whether it went back.
+    pub fn undo_dislike(&self, song: SongId) -> bool {
+        self.shared.update(|core| core.undo_dislike(song))
     }
 
     /// The details of a song the service chose, if they came along.
@@ -536,12 +540,12 @@ impl Player {
     }
 
     /// Puts what plays aside for another account, or nobody, and gets out what
-    /// that one had: its queue, paused at `from`. Nothing of the account that
-    /// was there stays, also not what was played and not reported yet. What was
-    /// heard is told before this returns. Gives back what is to be saved.
-    pub fn switch_account(&self, listener: Option<Listener>, queue: Queue, from: Duration) -> Left {
+    /// that one had. Nothing of the account that was there stays, also not what
+    /// was played and not reported yet. What was heard is told before this
+    /// returns. Gives back what is to be saved.
+    pub fn switch_account(&self, listener: Option<Listener>, queue: Paused) -> Paused {
         self.shared
-            .update(|core| core.switch_account(listener, queue, from))
+            .update(|core| core.switch_account(listener, queue))
     }
 
     /// Who is signed in, and with what membership, when the current track is to

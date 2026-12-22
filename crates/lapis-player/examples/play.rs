@@ -135,8 +135,7 @@ fn run(options: &Options) -> Outcome<()> {
             .then(|| CacheConfig::new(options.data.join("audio"))),
         files: None,
         on_heard: None,
-        queue: Queue::new(seed()),
-        from: Duration::ZERO,
+        queue: Queue::new(seed()).into(),
         settings: Settings {
             volume: options.volume,
             quality: options.quality,

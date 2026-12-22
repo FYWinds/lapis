@@ -108,16 +108,11 @@ impl Run {
                 let tracks = self.some(4);
                 let mut added = self.playable(&tracks);
                 added.retain(|track| Some(*track) != current);
-                let next = self.rng.bool();
-                let step = if next {
-                    self.queue.play_next(tracks, playlist(2))
-                } else {
-                    self.queue.play_last(tracks, playlist(2))
-                };
+                let step = self.queue.play_next(tracks, playlist(2));
                 if !roaming {
                     if current.is_none() {
                         assert_eq!(step, added.first().map_or(Step::Stay, |t| Step::Play(*t)));
-                    } else if next && !added.is_empty() {
+                    } else if !added.is_empty() {
                         assert_eq!(self.queue.next_track(), Some(added[0]));
                     }
                     if let Some((_, own)) = &mut self.before {
@@ -218,7 +213,7 @@ impl Run {
                     let _ = self
                         .queue
                         .dislike(self.now, |track| id(track).is_multiple_of(5));
-                    let _ = self.queue.undo_dislike();
+                    let _ = self.queue.undo_dislike(current.unwrap_or(song(1)));
                 }
             }
             _ => {

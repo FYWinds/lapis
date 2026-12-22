@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Context, Task};
 use lapis_model::{
-    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Origin, Page,
-    Person, Phase, PlaylistKind, PodcastId, PodcastSummary, UserId,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Error, Load, Origin,
+    Page, Person, Phase, PlaylistKind, PodcastId, PodcastSummary, UserId,
 };
 use lapis_store::{CacheKey, Collected as Piece, CollectedState, Update};
 use lapis_ui::{IconName, Toast, ToastTone, toast};
@@ -16,6 +16,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::playback::Turned;
 use crate::route::Route;
+use crate::switch::{self, Switch, Telling};
 use crate::{network, services::services, words};
 
 /// One kind of them.
@@ -47,9 +48,7 @@ pub struct Shelf<T> {
     wanted: HashMap<u64, bool>,
     /// Where those stood that were taken out.
     places: HashMap<u64, usize>,
-    /// What the service is being told. It hears of a change that comes
-    /// meanwhile when it has answered.
-    telling: HashMap<u64, Task<()>>,
+    telling: Telling<u64>,
 }
 
 impl<T> Default for Shelf<T> {
@@ -60,7 +59,7 @@ impl<T> Default for Shelf<T> {
             asking: Task::ready(()),
             wanted: HashMap::new(),
             places: HashMap::new(),
-            telling: HashMap::new(),
+            telling: Telling::default(),
         }
     }
 }
@@ -297,44 +296,34 @@ impl Collection {
             None => {}
         }
     }
+}
 
-    fn set<T: Collected>(&mut self, item: &T, on: bool, cx: &mut Context<Self>) {
-        let shelf = T::shelf_mut(self);
-        shelf.put(item, on);
-        if !shelf.telling.contains_key(&item.id()) {
-            self.tell(item.clone(), on, cx);
-        }
-        cx.notify();
+impl<T: Collected> Switch for T {
+    type Owner = Collection;
+    type Key = u64;
+
+    fn key(&self) -> u64 {
+        self.id()
     }
 
-    fn tell<T: Collected>(&mut self, item: T, on: bool, cx: &mut Context<Self>) {
-        let id = item.id();
-        let answer = T::tell(services(cx).backend(), id, on);
-        let telling = cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                let shelf = T::shelf_mut(this);
-                // This is the end of that task, which must not be dropped
-                // while it runs.
-                shelf.telling.remove(&id).into_iter().for_each(Task::detach);
-                let wanted = shelf.changed(id).unwrap_or(on);
-                match answer {
-                    Ok(()) if wanted != on => this.tell(item, wanted, cx),
-                    Ok(()) => {}
-                    Err(error) => {
-                        if wanted == on {
-                            shelf.put(&item, !on);
-                        }
-                        let failed = Toast::new(T::refused(on));
-                        let failed = failed.description(words::trouble(&error));
-                        toast(cx, failed.tone(ToastTone::Error));
-                        cx.notify();
-                    }
-                }
-            });
-        });
-        T::shelf_mut(self).telling.insert(id, telling);
+    fn telling(collection: &mut Collection) -> &mut Telling<u64> {
+        &mut T::shelf_mut(collection).telling
+    }
+
+    /// The service hears of it even if it looks like that already: not all of
+    /// them may be known.
+    fn turn(&self, on: bool, collection: &mut Collection) -> bool {
+        T::shelf_mut(collection).put(self, on);
+        true
+    }
+
+    fn tell(&self, on: bool, cx: &App) -> Answer<()> {
+        T::tell(services(cx).backend(), self.id(), on)
+    }
+
+    fn refused(&self, on: bool, error: Error, _: &mut Collection, cx: &mut Context<Collection>) {
+        let failed = Toast::new(T::refused(on)).description(words::trouble(&error));
+        toast(cx, failed.tone(ToastTone::Error));
     }
 }
 
@@ -344,8 +333,8 @@ impl<T: Collected> Shelf<T> {
         let before = self.items.value_mut().map(std::mem::take);
         self.items = Load::ready(all);
         self.is_whole = true;
-        self.wanted.retain(|id, _| self.telling.contains_key(id));
-        let changing: Vec<(u64, bool)> = self.wanted.iter().map(|(id, on)| (*id, *on)).collect();
+        self.wanted.retain(|&id, _| self.telling.contains(id));
+        let changing: Vec<(u64, bool)> = self.telling.wanted().collect();
         for (id, on) in changing {
             let old = before.iter().flatten();
             let new = self.items.value().into_iter().flatten();
@@ -413,13 +402,13 @@ pub fn opened(route: Route, cx: &mut App) {
 /// Takes something into the collection or out of it, and says so.
 pub fn keep<T: Collected>(item: T, on: bool, cx: &mut App) {
     let collection = services(cx).collection.clone();
-    collection.update(cx, |this, cx| this.set(&item, on, cx));
+    collection.update(cx, |this, cx| switch::set(item.clone(), on, this, cx));
     let said = item.said(on);
     let said = if on {
         said
     } else {
         said.action("撤销", move |_, cx| {
-            collection.update(cx, |this, cx| this.set(&item, true, cx));
+            collection.update(cx, |this, cx| switch::set(item.clone(), true, this, cx));
         })
     };
     toast(cx, said);

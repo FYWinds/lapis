@@ -16,6 +16,9 @@ use toml_edit::{Array, Item, Table, TableLike, Value as Toml};
 
 /// What one key of the file holds.
 pub(super) trait Value: Sized {
+    /// Has to be encrypted; see [`seal`](super::seal), which only finds those
+    /// that are fields of a [`Group`].
+    const SECRET: bool = false;
     /// `None` if it makes no sense.
     fn read(value: &Toml) -> Option<Self>;
     fn write(&self) -> Toml;
@@ -33,6 +36,8 @@ pub(super) trait Value: Sized {
 
 /// Settings that share a table of the file.
 pub(super) trait Group: Default {
+    /// The names of the settings, and which are [`Value::SECRET`].
+    const FIELDS: &[(&str, bool)];
     fn read(name: &str, table: &dyn TableLike) -> Self;
     /// Writes what is different from `known`, which is what the table says
     /// already. A default is not written: it may be another one some day.
@@ -141,6 +146,11 @@ macro_rules! group {
         }
 
         impl $crate::settings::value::Group for $name {
+            const FIELDS: &[(&str, bool)] = &[$((
+                stringify!($field),
+                <$type as $crate::settings::value::Value>::SECRET,
+            ),)*];
+
             fn read(name: &str, table: &dyn toml_edit::TableLike) -> Self {
                 let mut group = Self::default();
                 $(
@@ -216,6 +226,11 @@ macro_rules! record {
         }
 
         impl $crate::settings::value::Value for $name {
+            const SECRET: bool = {
+                $(assert!(!<$type as $crate::settings::value::Value>::SECRET);)*
+                false
+            };
+
             fn read(value: &toml_edit::Value) -> Option<Self> {
                 let table = value.as_inline_table()?;
                 Some(Self {
@@ -306,6 +321,8 @@ impl Value for PathBuf {
 
 /// Empty text stands for nothing.
 impl<V: Value> Value for Option<V> {
+    const SECRET: bool = V::SECRET;
+
     fn read(value: &Toml) -> Option<Self> {
         if value.as_str() == Some("") {
             return Some(None);
@@ -326,6 +343,11 @@ impl<V: Value> Value for Option<V> {
 
 /// Entries that make no sense are left out, but stay in the file.
 impl<V: Value + PartialEq> Value for Vec<V> {
+    const SECRET: bool = {
+        assert!(!V::SECRET);
+        false
+    };
+
     fn read(value: &Toml) -> Option<Self> {
         Some(value.as_array()?.iter().filter_map(V::read).collect())
     }

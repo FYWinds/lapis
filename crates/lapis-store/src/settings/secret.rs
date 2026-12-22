@@ -10,10 +10,8 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use lapis_disk::{protect, unprotect};
 use toml_edit::{InlineTable, Item, TableLike, Value as Toml};
 
-use super::value::Value;
+use super::{Settings, value::Value};
 
-/// Every setting that is a [`Secret`], as table and key of the file.
-const SECRETS: [(&str, &str); 2] = [("proxy", "password"), ("signing", "token")];
 const SEALED: &str = "sealed";
 
 /// A password or the like. It does not get into logs, and into the file only
@@ -66,6 +64,8 @@ impl fmt::Debug for Secret {
 }
 
 impl Value for Secret {
+    const SECRET: bool = true;
+
     fn read(value: &Toml) -> Option<Self> {
         if let Some(text) = value.as_str() {
             return Some(Self::new(text));
@@ -94,7 +94,7 @@ impl Value for Secret {
 /// written. Returns whether there were any.
 pub(crate) fn seal(file: &mut dyn TableLike) -> io::Result<bool> {
     let mut any = false;
-    for (group, key) in SECRETS {
+    for (group, key) in Settings::secrets() {
         let table = file.get_mut(group).and_then(Item::as_table_like_mut);
         let value = table
             .and_then(|table| table.get_mut(key))
@@ -129,7 +129,7 @@ fn open(sealed: &str) -> Option<String> {
 pub(crate) fn mask(text: &str) -> String {
     let mut masked = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        let end = SECRETS.iter().filter_map(|(_, key)| secret_in(line, key));
+        let end = Settings::secrets().filter_map(|(_, key)| secret_in(line, key));
         match end.min() {
             Some(at) => {
                 masked.push_str(&line[..at]);

@@ -280,7 +280,7 @@ impl Shortcuts {
     }
 
     /// What a shortcut is for.
-    pub fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
+    fn user_of(&self, shortcut: &Shortcut) -> Option<(Action, Reach)> {
         places().find(|(action, reach)| self.get(*action, *reach) == Some(shortcut))
     }
 }
@@ -303,6 +303,8 @@ impl Default for Shortcuts {
 }
 
 impl Group for Shortcuts {
+    const FIELDS: &[(&str, bool)] = &[];
+
     fn read(name: &str, table: &dyn TableLike) -> Self {
         let mut group = Self::default();
         if let Some(value) = read_value(name, "global_enabled", table) {

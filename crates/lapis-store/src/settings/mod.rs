@@ -8,7 +8,7 @@ mod shortcuts;
 mod tests;
 mod value;
 
-use std::{mem, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 use lapis_model::Quality;
 use toml_edit::{Array, DocumentMut, TableLike};
@@ -45,6 +45,15 @@ macro_rules! settings {
             pub(crate) fn tidy(&mut self) {
                 $(value::Group::tidy(&mut self.$field);)*
             }
+
+            /// Every setting that is a [`Secret`], as table and key of the file.
+            fn secrets() -> impl Iterator<Item = (&'static str, &'static str)> {
+                let groups = [$((stringify!($field), <$type as value::Group>::FIELDS),)*];
+                groups.into_iter().flat_map(|(group, fields)| {
+                    let secrets = fields.iter().filter(|(_, is_secret)| *is_secret);
+                    secrets.map(move |(key, _)| (group, *key))
+                })
+            }
         }
     };
 }
@@ -78,22 +87,6 @@ impl Settings {
         onto.write(&Self::default(), file.as_table_mut());
         self.write(base, file.as_table_mut());
         Self::read(file.as_table())
-    }
-
-    /// Everything as it was in the beginning, but for what nobody could guess
-    /// back or did not choose on a settings page: the signing service, the
-    /// user's own equalizer presets and folders, and [`Remembered`].
-    pub fn reset(&mut self) {
-        *self = Self {
-            signing: mem::take(&mut self.signing),
-            remembered: mem::take(&mut self.remembered),
-            library: mem::take(&mut self.library),
-            equalizer: Equalizer {
-                presets: mem::take(&mut self.equalizer.presets),
-                ..Equalizer::default()
-            },
-            ..Self::default()
-        };
     }
 }
 

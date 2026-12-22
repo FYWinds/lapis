@@ -3,42 +3,31 @@
 use std::{sync::Arc, time::Duration};
 
 use lapis_model::{EpisodeId, Origin, PlayState, PodcastId, Track, UserId};
-use lapis_player::queue::Queue;
+use lapis_player::{Paused, queue::Queue};
 use lapis_store::{EpisodeProgress, ListSpot, Profile};
 
-use super::{Engine, lock, now};
+use super::{Engine, lock};
 
 /// Episodes that are known to go on where they were left. Whoever begins more
 /// than this has forgotten the first ones as well.
 const PLACES: u32 = 200;
 
-/// A queue to go on with.
-pub struct Restored {
-    pub queue: Queue,
-    pub at: Duration,
-}
-
-impl Restored {
-    pub async fn from(profile: &Profile) -> Self {
-        let saved = profile.queue().await.unwrap_or_else(|error| {
-            log::error!("the queue of the last time cannot be read: {error}");
-            None
-        });
-        let read = saved.and_then(|saved| {
-            serde_json::from_slice::<Queue>(&saved.data)
-                .inspect_err(|error| log::error!("the saved queue makes no sense: {error}"))
-                .ok()
-                .map(|queue| (queue, saved.position))
-        });
-        let Some((mut queue, at)) = read else {
-            return Self {
-                queue: Queue::new(fastrand::u64(..)),
-                at: Duration::ZERO,
-            };
-        };
-        queue.expire_roam(now());
-        Self { queue, at }
-    }
+/// The queue to go on with, or an empty one.
+pub async fn restore(profile: &Profile) -> Paused {
+    let saved = profile.queue().await.unwrap_or_else(|error| {
+        log::error!("the queue of the last time cannot be read: {error}");
+        None
+    });
+    let read = saved.and_then(|saved| {
+        let queue = serde_json::from_slice::<Queue>(&saved.data)
+            .inspect_err(|error| log::error!("the saved queue makes no sense: {error}"))
+            .ok()?;
+        Some(Paused {
+            queue: queue.into(),
+            at: saved.position,
+        })
+    });
+    read.unwrap_or_else(|| Queue::new(fastrand::u64(..)).into())
 }
 
 /// Writes it down for whoever `profile` belongs to.
@@ -105,7 +94,15 @@ impl Engine {
                 count,
                 position: position.at,
             };
-            drop(profile.save_list(source.origin, spot));
+            let is_over = position.length.is_some_and(|length| {
+                position.at + EpisodeProgress::REST > length
+                    && snapshot.queue.upcoming().next().is_none()
+            });
+            drop(if is_over {
+                profile.forget_list(source.origin)
+            } else {
+                profile.save_list(source.origin, spot)
+            });
         }
     }
 

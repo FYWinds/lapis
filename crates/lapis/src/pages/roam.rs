@@ -8,16 +8,15 @@ use gpui::{
     AnyElement, App, Context, Effect, Entity, FontWeight, IntoElement, Render, SharedString,
     Window, black, div, point, prelude::*, px, radians, relative, with_effect,
 };
-use lapis_model::{Artwork, DislikeReason, PlayState, Song, SongId, Track};
+use lapis_model::{Artwork, PlayState, Song, SongId, Track};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt,
     DropdownMenu, IconButton, IconName, LargeButton, ListHeader, Menu, Message, PageFrame,
     PageScroll, PlayButton, Select, SelectOption, Skeleton, Toast, component_meta, metrics, motion,
-    page_width, refresh_menu, tipped, toast,
+    page_width, tipped, toast,
 };
 
 use crate::account::{self, Act};
-use crate::asked::Asked;
 use crate::navigator::{Headline, Page};
 use crate::roaming::{self, Way};
 use crate::route::Route;
@@ -117,15 +116,13 @@ struct Leaving {
     since: Instant,
 }
 
-type Reasons = Entity<Asked<Vec<DislikeReason>>>;
-
 pub struct RoamPage {
     song: Option<Arc<Song>>,
     leaving: Vec<Leaving>,
     /// When the song on screen came, and how.
     came: Option<(Instant, Way)>,
     popped: Option<Instant>,
-    reasons: Option<(SongId, Reasons)>,
+    reasons: Option<(SongId, roaming::Reasons)>,
     is_over: bool,
     scroll: PageScroll,
 }
@@ -194,14 +191,7 @@ impl RoamPage {
         }
         let song = now.filter(|_| Self::is_on(cx));
         if self.reasons.as_ref().map(|(song, _)| *song) != song {
-            self.reasons = song.map(|song| {
-                let reasons = roaming::dislike_reasons(song, cx);
-                cx.observe(&reasons, |_, _, cx| {
-                    cx.defer(|cx| navigator::in_window(cx, refresh_menu));
-                })
-                .detach();
-                (song, reasons)
-            });
+            self.reasons = song.map(|song| (song, roaming::dislike_reasons(song, cx)));
         }
         cx.notify();
     }
