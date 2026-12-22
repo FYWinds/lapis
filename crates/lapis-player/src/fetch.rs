@@ -146,7 +146,10 @@ impl Sound {
     fn local(file: LocalFile, known: Option<Track>) -> Self {
         Self {
             stream: Stream {
-                quality: file.quality.unwrap_or_else(|| nearest(file.bitrate)),
+                quality: file
+                    .quality
+                    .or_else(|| Quality::of_rate(file.bitrate))
+                    .unwrap_or(Quality::Standard),
                 bitrate: file.bitrate,
                 trial: None,
             },
@@ -172,17 +175,6 @@ fn loudness(gain: Option<f32>, peak: Option<f32>) -> Option<Loudness> {
         integrated: GAIN_REFERENCE - gain,
         peak,
     })
-}
-
-/// The level that a file of this many bits per second comes closest to.
-fn nearest(bitrate: u32) -> Quality {
-    match bitrate {
-        0..=150_000 => Quality::Standard,
-        150_001..=300_000 => Quality::Higher,
-        300_001..=400_000 => Quality::ExHigh,
-        400_001..1_999_000 => Quality::Lossless,
-        1_999_000.. => Quality::HiRes,
-    }
 }
 
 pub(crate) struct Fetcher {
