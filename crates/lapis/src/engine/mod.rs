@@ -26,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use async_channel::{Receiver, Sender};
@@ -58,7 +58,6 @@ pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
 
 use local::Files;
-use queue::Restored;
 use settings::Applied;
 
 /// Where everything comes from.
@@ -192,13 +191,6 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Milliseconds since the epoch.
-fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as i64)
-}
-
 fn listener(account: &Account) -> Listener {
     Listener {
         user: account.user.id,
@@ -310,7 +302,7 @@ impl Engine {
         if let Err(error) = backend.set_reporting(settings.privacy.report_plays).await {
             log::warn!("what is played goes unreported: {error}");
         }
-        let restored = Restored::from(&profile).await;
+        let queue = queue::restore(&profile).await;
 
         // Until there is a window, nobody knows on which screen.
         let display_scale = 1.0;
@@ -342,8 +334,7 @@ impl Engine {
                 downloads: downloads.clone(),
             })),
             on_heard: Some(note_plays(profile.clone())),
-            queue: restored.queue,
-            from: restored.at,
+            queue,
             settings: settings::player(&settings),
         };
         let player = start_player(&source, config)
