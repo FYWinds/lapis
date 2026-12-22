@@ -47,10 +47,7 @@ fn block(why: Block) -> &'static str {
 
 /// What stops a song from playing first, then what it costs, then its quality,
 /// each with a word about it. `is_free`: nothing about what it costs.
-pub fn marks(
-    song: &Song,
-    is_free: bool,
-) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
+pub fn marks(song: &Song, is_free: bool) -> impl Iterator<Item = (Badge, Option<SharedString>)> {
     rights(song, is_free).chain(quality(song))
 }
 

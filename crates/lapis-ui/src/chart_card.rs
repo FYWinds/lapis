@@ -198,6 +198,7 @@ impl RenderOnce for ChartCard {
             .min_w_0()
             .flex()
             .flex_col()
+            .line_height(relative(1.4))
             .child(
                 div()
                     .truncate()

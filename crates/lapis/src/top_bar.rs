@@ -5,8 +5,8 @@ use gpui::{
 use gpui_base::{Presence, spring, transition};
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, Glass, IconButton, IconName,
-    InputState, ScrollEdge, SearchField, component_meta, motion,
+    ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt, Glass, IconButton,
+    IconName, InputState, ScrollEdge, SearchField, component_meta, motion,
 };
 
 use crate::account::AccountCapsule;
@@ -131,6 +131,10 @@ impl TopBar {
                 .tooltip(tip)
                 .on_click(move |_, window, cx| play(window, cx))
         });
+        // Many pages have none, and never get one.
+        let bare = matches!(headline.cover, CoverArt::Loading);
+        let cover =
+            (!bare).then(|| Cover::new(headline.cover, px(HEADLINE_COVER)).radius(theme.radius_sm));
         let capsule = div()
             .relative()
             .top(px(8. * (1. - raised)))
@@ -160,12 +164,13 @@ impl TopBar {
                         scroll.to_top();
                         cx.notify();
                     }))
-                    .child(Cover::new(headline.cover, px(HEADLINE_COVER)).radius(theme.radius_sm))
+                    .children(cover)
                     .child(
                         div()
                             .min_w_0()
                             .truncate()
                             .pr(px(6.))
+                            .when(bare, |title| title.pl(px(8.)))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(headline.title.clone()),
                     ),

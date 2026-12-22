@@ -3,6 +3,7 @@
 mod account;
 mod arrangement;
 mod artwork;
+mod asked;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod cards;
 mod comments;

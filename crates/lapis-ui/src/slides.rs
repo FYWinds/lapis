@@ -1,5 +1,5 @@
-//! Rows of a list that glide to their new places when the user changes it, and
-//! only then: scrolling, resizing and everything else moves them at once.
+//! Rows of a list, or cards in columns, that glide to their new places when the
+//! user changes them, and only then: scrolling, resizing and everything else moves them at once.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Window, canvas, div, point, prelude::*, px,
+    LayoutId, Pixels, Point, Window, canvas, div, point, prelude::*, px,
 };
 
 use crate::motion;
@@ -22,11 +22,11 @@ const RISE: f32 = 4.;
 #[derive(Default)]
 struct State {
     /// Where the list begins, which moves when it is scrolled.
-    top: Pixels,
-    /// How far below that every row is seen.
-    places: HashMap<ElementId, Pixels>,
+    origin: Point<Pixels>,
+    /// How far from that every row is seen.
+    places: HashMap<ElementId, Point<Pixels>>,
     /// The same when the user changed something, and when that was.
-    before: Option<(HashMap<ElementId, Pixels>, Instant)>,
+    before: Option<(HashMap<ElementId, Point<Pixels>>, Instant)>,
 }
 
 /// Remembers where the rows of one list are. The owner of the list keeps it.
@@ -46,7 +46,7 @@ impl Slides {
         canvas(
             move |bounds: Bounds<Pixels>, _, _| {
                 let mut state = state.borrow_mut();
-                state.top = bounds.top();
+                state.origin = bounds.origin;
                 // Rows that are gone leave no trace.
                 state.places.clear();
             },
@@ -128,9 +128,9 @@ impl Element for Row {
     ) {
         let aside = {
             let mut state = self.state.borrow_mut();
-            let place = bounds.top() - state.top;
-            let mut aside = self.aside;
-            if aside == px(0.)
+            let place = bounds.origin - state.origin;
+            let mut aside = point(px(0.), self.aside);
+            if self.aside == px(0.)
                 && !self.entering
                 && let Some((before, since)) = &state.before
                 && let Some(&before) = before.get(&self.id)
@@ -141,7 +141,7 @@ impl Element for Row {
             state.places.insert(self.id.clone(), place + aside);
             aside
         };
-        window.with_element_offset(point(px(0.), aside), |window| {
+        window.with_element_offset(aside, |window| {
             self.child.prepaint(window, cx);
         });
     }

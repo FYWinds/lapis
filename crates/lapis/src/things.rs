@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{App, AsyncApp};
 use lapis_model::{
     AlbumId, ArtistId, Artwork, EpisodeOrder, Origin, PlayMode, Playability, PlaylistId,
-    PlaylistKind, PlaylistSummary, PodcastId, Result, Scene, Song, Track, UserId,
+    PlaylistKind, PlaylistSummary, PodcastId, Result, Scene, Song, SongId, Track, UserId,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::Pin;
@@ -101,17 +101,23 @@ impl Kind {
     }
 }
 
+impl Thing {
+    /// Where what is played from it comes from.
+    pub fn source(&self) -> Source {
+        Source {
+            origin: self.kind.origin(),
+            name: self.title.clone(),
+            scene: Scene::Elsewhere,
+        }
+    }
+}
+
 /// Asks for everything that is in it.
 async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
-    let source = |scene| Source {
-        origin: thing.kind.origin(),
-        name: thing.title.clone(),
-        scene,
-    };
     let of_songs = |songs: Vec<Song>| Contents {
         list: songs.iter().map(Candidate::from).collect(),
         songs,
-        source: source(Scene::Elsewhere),
+        source: thing.source(),
     };
     match thing.kind {
         Kind::Playlist(id) | Kind::Chart(id) => {
@@ -157,7 +163,7 @@ async fn contents(thing: Thing, cx: &mut AsyncApp) -> Result<Contents> {
                     })
                     .collect(),
                 songs: Vec::new(),
-                source: source(Scene::Elsewhere),
+                source: thing.source(),
             })
         }
         Kind::Person(_) => Ok(of_songs(Vec::new())),
@@ -213,6 +219,25 @@ pub fn play_anew(thing: &Thing, shuffled: bool, cx: &mut App) {
                 let songs = services(cx).songs.clone();
                 songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
                 playback.play_list(contents.list, None, contents.source, cx);
+            });
+        },
+        cx,
+    );
+}
+
+/// Plays it from one of its songs on.
+pub fn play_from(thing: &Thing, song: SongId, cx: &mut App) {
+    with_contents(
+        thing,
+        "没能播放",
+        move |contents, cx| {
+            let track = Track::Song(song);
+            let at = (contents.list.iter()).position(|candidate| candidate.track == track);
+            let songs = services(cx).songs.clone();
+            songs.update(cx, |songs, cx| songs.add(contents.songs, cx));
+            let playback = services(cx).playback.clone();
+            playback.update(cx, |playback, cx| {
+                playback.play_list(contents.list, at, contents.source, cx);
             });
         },
         cx,

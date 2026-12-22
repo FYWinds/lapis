@@ -893,7 +893,8 @@ impl TrackRow {
     /// How large its file is, in words, and of what kind.
     pub fn file(mut self, size: impl Into<SharedString>, format: impl Into<SharedString>) -> Self {
         self.size = size.into();
-        self.format.get_or_insert_with(|| (Badge::new(format), None));
+        self.format
+            .get_or_insert_with(|| (Badge::new(format), None));
         self
     }
 

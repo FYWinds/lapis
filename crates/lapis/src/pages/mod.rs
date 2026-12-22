@@ -1,3 +1,4 @@
+mod charts;
 #[cfg(feature = "devtools")]
 mod gallery;
 mod liked;
@@ -24,6 +25,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Settings | Route::Person(_) => {
             let page = cx.new(|_| unbuilt::UnbuiltPage::new(route));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Charts => {
+            let page = cx.new(charts::ChartsPage::new);
             OpenPage::new(route, page, cx)
         }
         Route::Playlist(id) => {
@@ -73,10 +78,12 @@ fn failure(error: &Error, retry: impl Fn(&mut Window, &mut App) + 'static) -> Me
                 .on_click(|_, _, cx| login::open(cx)),
         ),
         ErrorKind::Denied | ErrorKind::NotFound => message,
-        _ => message.action(
-            Button::new("retry", "重试")
-                .icon(IconName::RotateCw)
-                .on_click(move |_, window, cx| retry(window, cx)),
-        ),
+        _ => message.action(self::retry(retry)),
     }
+}
+
+fn retry(again: impl Fn(&mut Window, &mut App) + 'static) -> Button {
+    Button::new("retry", "重试")
+        .icon(IconName::RotateCw)
+        .on_click(move |_, window, cx| again(window, cx))
 }
