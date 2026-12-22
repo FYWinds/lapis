@@ -69,6 +69,8 @@ pub(crate) struct DevTools {
     pub(crate) state: DevState,
     main_window: Option<AnyWindowHandle>,
     panel_window: Option<AnyWindowHandle>,
+    /// Those besides the main one that a script can work.
+    windows: Vec<(&'static str, AnyWindowHandle)>,
     pub(crate) picker: Option<Entity<picker::Picker>>,
     /// The pick tool's side panel is showing in the main window.
     pub(crate) picker_open: bool,
@@ -118,6 +120,7 @@ pub fn init(cx: &mut App, info: AppInfo) {
         dir,
         main_window: None,
         panel_window: None,
+        windows: Vec::new(),
         picker: None,
         picker_open: false,
         choices: Vec::new(),
@@ -254,6 +257,13 @@ pub fn set_route(cx: &mut App, route: &str) {
 pub fn attach_main_window(window: &mut Window, cx: &mut App) {
     cx.global_mut::<DevTools>().main_window = Some(window.window_handle());
     remote::listen(window.window_handle(), cx);
+}
+
+/// Lets a script find another window by this name. Call while building it.
+pub fn name_window(name: &'static str, window: &Window, cx: &mut App) {
+    let windows = &mut cx.global_mut::<DevTools>().windows;
+    windows.retain(|(own, _)| *own != name);
+    windows.push((name, window.window_handle()));
 }
 
 /// Remembers the frame of the main window. Call when that closes.
