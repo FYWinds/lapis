@@ -10,7 +10,7 @@ use super::{
     Bench, STILL, block_on, eventually, identity, open,
     server::{Listener, Say, Service},
 };
-use crate::{SignServer, SignerConfig, signer::Signer};
+use crate::{SignServer, SignerConfig, SignerKind, SigningStatus, SigningTrouble, signer::Signer};
 
 pub fn serve(service: &Service) {
     service.on("/api/key", |_| {
@@ -92,6 +92,10 @@ impl PretendSigner {
         *self.alive.lock().expect("a switch") = false;
     }
 
+    fn revive(&self) {
+        *self.alive.lock().expect("a switch") = true;
+    }
+
     fn calls(&self, operation: &str) -> usize {
         self.listener
             .seen()
@@ -150,6 +154,11 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
     assert!(signed.cookie().contains("; MUSIC_U="));
 
     // Halfway through, the signer is gone.
+    let mut watch = bench.api.watch_signing();
+    assert_eq!(
+        bench.api.signing(),
+        SigningStatus::Working(SignerKind::Server)
+    );
     signer.die();
     let before = signer.calls("seal-request");
     songs();
@@ -163,6 +172,76 @@ fn signing_starts_with_a_key_and_ends_with_the_signer() {
         2,
         "given up for good"
     );
+    let trouble = || match bench.api.signing() {
+        SigningStatus::Degraded { trouble, .. } => Some(trouble),
+        _ => None,
+    };
+    assert!(block_on(Box::pin(watch.changed())));
+    assert_eq!(trouble(), Some(SigningTrouble::Failed));
+
+    // The user has another look.
+    block_on(bench.api.retry_signing()).expect("a status");
+    assert_eq!(trouble(), Some(SigningTrouble::Unreachable));
+    songs();
+    assert!(last().target.starts_with("/eapi/"));
+    signer.revive();
+    block_on(bench.api.retry_signing()).expect("a status");
+    eventually("requests are signed again", || {
+        songs();
+        last().target.starts_with("/xeapi/")
+    });
+    assert_eq!(
+        bench.api.signing(),
+        SigningStatus::Working(SignerKind::Server)
+    );
+}
+
+#[test]
+fn another_signer_takes_over_at_once() {
+    let bench = Bench::signed_in();
+    assert_eq!(bench.api.signing(), SigningStatus::NotSetUp);
+    let mut watch = bench.api.watch_signing();
+    let signer = PretendSigner::start();
+    let set = |config| block_on(bench.api.set_signer(config)).expect("a status");
+    set(signer.config());
+    assert!(block_on(Box::pin(watch.changed())));
+    let songs = || block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
+    let is_signed = || {
+        songs();
+        let last = bench.service.last("/api/v3/song/detail");
+        last.target.starts_with("/xeapi/")
+    };
+    eventually("it works", || {
+        bench.api.signing() == SigningStatus::Working(SignerKind::Server)
+    });
+    assert!(is_signed());
+
+    // A device of its own gets a key of its own.
+    let keys = bench.service.count("/api/key");
+    block_on(bench.api.set_random_device(true)).expect("another device");
+    eventually("it works for the other device", is_signed);
+    let seen = bench.service.seen();
+    let mut asked = seen.iter().filter(|request| request.path == "/api/key");
+    let key = asked.nth(keys).expect("another key");
+    assert_eq!(key.params["known"], "false");
+
+    let trouble = |status| match status {
+        SigningStatus::Degraded {
+            trouble, probing, ..
+        } => Some((trouble, probing)),
+        _ => None,
+    };
+    let mut wrong = signer.config();
+    wrong.server.as_mut().expect("a server").url = "http://sign.example".to_owned();
+    let unsuitable = Some((SigningTrouble::Unsuitable, false));
+    assert_eq!(trouble(set(wrong)), unsuitable);
+    let missing = SignerConfig {
+        library: Some(r"C:\nowhere\sign.dll".into()),
+        server: None,
+    };
+    assert_eq!(trouble(set(missing)), unsuitable);
+    assert!(!is_signed());
+    assert_eq!(set(SignerConfig::default()), SigningStatus::NotSetUp);
 }
 
 #[test]
@@ -255,6 +334,14 @@ fn turned_down_signatures_cost_no_answer() {
             (false, "AutoDegrade"),
         ]
     );
+    let status = bench.api.signing();
+    let SigningStatus::Degraded {
+        trouble, probing, ..
+    } = status
+    else {
+        panic!("{status:?}");
+    };
+    assert_eq!((trouble, probing), (SigningTrouble::TurnedDown, true));
 }
 
 #[test]

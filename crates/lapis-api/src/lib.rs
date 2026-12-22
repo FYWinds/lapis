@@ -24,10 +24,12 @@ mod playback;
 mod podcasts;
 #[cfg(feature = "probe")]
 pub mod probe;
+mod proxy;
 mod records;
 mod refusal;
 mod search;
 mod signer;
+mod signing;
 mod social;
 mod store;
 #[cfg(test)]
@@ -44,22 +46,26 @@ use std::{
     task::{Context, Poll},
 };
 
-use lapis_device::Identity;
+use lapis_disk::Watch;
 use lapis_model::{Answer, Backend, Error, ErrorKind, Result};
 use tokio::{
     runtime::{Builder, Runtime},
-    task::JoinHandle,
+    task::{JoinHandle, block_in_place},
 };
 
 use crate::client::{Client, Tuning};
 
+pub use proxy::{Proxy, ProxyProtocol, ProxyServer};
 pub use signer::{SignServer, SignerConfig};
-pub use store::saved_identity;
+pub use signing::{SignerKind, SigningStatus, SigningTrouble};
 
 pub struct Config {
-    /// Has to be the same every time: a session belongs to a device.
-    pub identity: Identity,
-    /// Holds the session, readable only by this Windows user.
+    /// Shows the service a made-up device instead of this one. Changes while the
+    /// client runs go through [`Api::set_random_device`]; a session that was
+    /// signed in on the other device ends at the start.
+    pub random_device: bool,
+    pub proxy: Proxy,
+    /// Holds the session and the devices, readable only by this Windows user.
     pub data_dir: PathBuf,
     pub signer: SignerConfig,
     pub upkeep: Upkeep,
@@ -96,9 +102,12 @@ pub struct Api {
 }
 
 impl Api {
-    /// Fails when the saved session cannot be read, or cannot be removed
-    /// although it belongs to another device, or when the system has no threads
-    /// or TLS to give.
+    /// Fails when the saved session or device cannot be read, or the session
+    /// cannot be removed although it belongs to another device, or when the
+    /// system has no threads or TLS to give.
+    ///
+    /// The first time it asks drivers what this machine is, which takes a while:
+    /// not something for the interface thread.
     pub fn new(config: Config) -> io::Result<Self> {
         Self::with_tuning(config, Tuning::default())
     }
@@ -115,20 +124,77 @@ impl Api {
         })
     }
 
+    /// Another way out from the next request on. What is under way goes on as it
+    /// began. Fails when the system has no TLS to give.
+    pub fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
+        let _runtime = self.runtime().enter();
+        self.client.set_proxy(proxy)
+    }
+
+    /// Whether the music service can be reached through a proxy, without using
+    /// it for anything else. Says nothing about the user.
+    pub fn try_proxy(&self, proxy: Proxy) -> Answer<()> {
+        self.run(async move |client: Arc<Client>| client.try_proxy(proxy).await)
+    }
+
+    /// Goes on as a made-up device, or as this machine again. That signs out
+    /// first; whoever wants to go on has to sign in as the other device. Both
+    /// devices are kept, so that each stays the same one however often this
+    /// changes.
+    ///
+    /// Everything happens in the right order here, and the setting is to be
+    /// kept once this has answered. When it fails nothing has changed.
+    pub fn set_random_device(&self, random: bool) -> Answer<()> {
+        self.run(async move |client: Arc<Client>| {
+            block_in_place(|| client.set_random_device(random))
+                .map_err(|error| Error::new(ErrorKind::Storage, format!("the device: {error}")))
+        })
+    }
+
+    pub fn signing(&self) -> SigningStatus {
+        self.client.signing_status()
+    }
+
+    /// Tells when [`signing`](Self::signing) says something else.
+    pub fn watch_signing(&self) -> Watch {
+        self.client.board.watch()
+    }
+
+    /// Looks for the sign service again, and starts over with it. Answers with
+    /// what came of it, which can still be
+    /// [`Connecting`](SigningStatus::Connecting).
+    pub fn retry_signing(&self) -> Answer<SigningStatus> {
+        self.run(async |client: Arc<Client>| {
+            // A task of its own: it goes on when nobody waits for it.
+            let _ = tokio::spawn(client.clone().reconnect()).await;
+            Ok(client.signing_status())
+        })
+    }
+
+    /// Another sign service, from as soon as it is found.
+    pub fn set_signer(&self, signer: SignerConfig) -> Answer<SigningStatus> {
+        self.client.set_signer(signer);
+        self.retry_signing()
+    }
+
+    fn runtime(&self) -> &Runtime {
+        self.runtime.as_ref().expect("taken only by the drop")
+    }
+
     /// Has the runtime do the work. Its answer is how every method answers.
     pub(crate) fn run<T, F>(&self, work: impl FnOnce(Arc<Client>) -> F) -> Answer<T>
     where
         T: Send + 'static,
         F: Future<Output = Result<T>> + Send + 'static,
     {
-        let runtime = self.runtime.as_ref().expect("taken only by the drop");
-        Box::pin(Task(runtime.spawn(work(self.client.clone()))))
+        Box::pin(Task(self.runtime().spawn(work(self.client.clone()))))
     }
 }
 
 impl Drop for Api {
     fn drop(&mut self) {
         self.client.ending.close();
+        self.client.board.close();
         if let Some(runtime) = self.runtime.take() {
             // Waiting for the threads is not allowed in every place this may be
             // dropped in, and there is nothing to wait for.

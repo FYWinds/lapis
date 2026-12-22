@@ -402,7 +402,8 @@ impl Client {
     async fn size_limit(self: &Arc<Self>) -> u64 {
         let version =
             |version: &str| json!({"version": version, "bitArchitecture": 64}).to_string();
-        let appver = &self.start().await.version.appver;
+        let engine = self.start().await;
+        let appver = &engine.version.appver;
         let request = Request::new(
             "/api/pc/version",
             Params::default()
@@ -576,7 +577,7 @@ impl Client {
         query.extend(escape(bucket));
         for balancer in BALANCERS {
             let url = self.reach(&format!("{balancer}{query}"))?;
-            let request = self.transport.files.get(url).timeout(REQUEST_LIMIT);
+            let request = self.lines().files.get(url).timeout(REQUEST_LIMIT);
             let body = match receive(request).await {
                 Ok(body) => body,
                 Err(error) => {
@@ -773,10 +774,12 @@ impl Client {
         let mut number = [0; 4];
         getrandom::fill(&mut number)
             .map_err(|_| refused(ErrorKind::Storage, "the system has no random numbers"))?;
+        let engine = self.start().await;
+        let identity = &engine.device.identity;
         params["header"] = json!({
-            "appver": self.start().await.version.appver,
-            "clientSign": self.identity.client_sign,
-            "deviceId": self.identity.device_id,
+            "appver": engine.version.appver,
+            "clientSign": identity.client_sign,
+            "deviceId": identity.device_id,
             "os": "pc",
             "requestId": format!("{:08}", u32::from_le_bytes(number) % 100_000_000),
         });

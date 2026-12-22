@@ -5,7 +5,7 @@ use std::{
     borrow::Cow,
     fmt::{Display, Write},
     io,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -19,7 +19,7 @@ use reqwest::{
     },
 };
 use serde::{Deserialize, Serialize};
-use tokio::time::sleep;
+use tokio::{sync::Mutex as AsyncMutex, time::sleep};
 
 use crate::{
     client::{Client, Engine, Tuning},
@@ -27,9 +27,9 @@ use crate::{
     crypto, endpoints,
     gate::{Health, Keys},
     params::{Extras, Params},
+    proxy::{Exit, Lines, Proxy},
     records::json::{Head, what_is_wrong, without_repetition},
     refusal,
-    version::Version,
 };
 
 /// How often one request is sent before the service counts as out of reach.
@@ -209,49 +209,17 @@ struct Received {
 }
 
 pub struct Transport {
-    http: reqwest::Client,
-    /// For the hosts that serve files. Without a limit on silence, which
-    /// must not count while nobody is reading.
-    pub files: reqwest::Client,
     /// The system of this run; unlike the identity it may be new every time.
     osver: String,
-    /// What does not change about the cookies in this process.
-    device: String,
     /// Made up when a page of the service's own client opens; once per run here.
     visit: String,
+    exit: Mutex<Exit>,
     #[cfg(feature = "probe")]
     pub care: crate::probe::Care,
 }
 
 impl Transport {
-    pub fn new(identity: &Identity, tuning: &Tuning) -> io::Result<Self> {
-        let builder = || {
-            let builder = reqwest::Client::builder()
-                .connect_timeout(tuning.connect_timeout)
-                .redirect(reqwest::redirect::Policy::none());
-            if tuning.proxy {
-                builder
-            } else {
-                builder.no_proxy()
-            }
-        };
-        let http = builder().read_timeout(tuning.read_timeout);
-        let files = builder();
-        #[cfg(test)]
-        let files = crate::tests::divert(files, tuning);
-
-        // Whatever its maker called the machine must not end the cookie.
-        let mode: String = identity
-            .mode
-            .chars()
-            .filter(|c| !c.is_control() && *c != ';')
-            .collect();
-        let osver = lapis_device::os_version();
-        let device = format!(
-            "os=pc; deviceId={}; channel=netease; clientSign={}; mode={mode}; osver={}",
-            identity.device_id, identity.client_sign, osver
-        );
-
+    pub fn new(proxy: Proxy, tuning: &Tuning) -> io::Result<Self> {
         let mut letters = [0; 6];
         getrandom::fill(&mut letters).map_err(io::Error::other)?;
         let letters: String = letters
@@ -259,14 +227,74 @@ impl Transport {
             .map(|byte| char::from(b'a' + byte % 26))
             .collect();
         Ok(Self {
-            http: http.build().map_err(io::Error::other)?,
-            files: files.build().map_err(io::Error::other)?,
-            osver,
-            device,
+            osver: lapis_device::os_version(),
             visit: format!("WEVNSM=1.0.0; WNMCID={letters}.{}.01.0", cookies::now()),
+            exit: Mutex::new(Exit::new(proxy, tuning)?),
             #[cfg(feature = "probe")]
             care: Default::default(),
         })
+    }
+}
+
+/// Who the service takes this machine for.
+pub struct Device {
+    pub identity: Identity,
+    /// What does not change about its cookies.
+    cookies: String,
+    /// Held while it registers; says whether that was turned down.
+    pub visitor: AsyncMutex<bool>,
+}
+
+impl Device {
+    pub fn new(identity: Identity, transport: &Transport) -> Self {
+        // Whatever its maker called the machine must not end the cookie.
+        let mode: String = identity
+            .mode
+            .chars()
+            .filter(|c| !c.is_control() && *c != ';')
+            .collect();
+        let cookies = format!(
+            "os=pc; deviceId={}; channel=netease; clientSign={}; mode={mode}; osver={}",
+            identity.device_id, identity.client_sign, transport.osver
+        );
+        Self {
+            identity,
+            cookies,
+            visitor: AsyncMutex::new(false),
+        }
+    }
+}
+
+impl Client {
+    pub fn lines(&self) -> Arc<Lines> {
+        let exit = &self.transport.exit;
+        exit.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .lines(&self.tuning)
+    }
+
+    /// What is under way goes on as it began.
+    pub fn set_proxy(&self, proxy: Proxy) -> io::Result<()> {
+        let new = Exit::new(proxy, &self.tuning)?;
+        let exit = &self.transport.exit;
+        *exit.lock().unwrap_or_else(PoisonError::into_inner) = new;
+        Ok(())
+    }
+
+    pub async fn try_proxy(&self, proxy: Proxy) -> Result<()> {
+        let unusable = |error: io::Error| Error::new(ErrorKind::Refused, error.to_string());
+        let lines = Exit::new(proxy, &self.tuning)
+            .map_err(unusable)?
+            .lines(&self.tuning);
+        let answer = lines.http.head(&self.tuning.base).send().await;
+        // Any answer has come all the way, but for that of the proxy itself.
+        match answer {
+            Ok(answer) if answer.status() == StatusCode::PROXY_AUTHENTICATION_REQUIRED => Err(
+                Error::new(ErrorKind::Denied, "the proxy wants another login"),
+            ),
+            Ok(_) => Ok(()),
+            Err(error) => Err(Error::new(ErrorKind::Offline, describe(&error))),
+        }
     }
 
     /// Repeats a request whose connection failed, and says "offline" when that
@@ -283,8 +311,8 @@ impl Transport {
                 .try_clone()
                 .expect("a body that is text can be sent again");
             #[cfg(feature = "probe")]
-            let turn = self.care.turn().await?;
-            let answer = self.attempt(copy).await;
+            let turn = self.transport.care.turn().await?;
+            let answer = self.go_out(copy).await;
             #[cfg(feature = "probe")]
             if let Some(turn) = turn {
                 let answer = answer.as_ref().ok();
@@ -314,11 +342,11 @@ impl Transport {
         }
     }
 
-    async fn attempt(
+    async fn go_out(
         &self,
         request: reqwest::Request,
     ) -> Result<(StatusCode, HeaderMap, Vec<u8>), reqwest::Error> {
-        let mut response = self.http.execute(request).await?;
+        let mut response = self.lines().http.execute(request).await?;
         let status = response.status();
         let headers = std::mem::take(response.headers_mut());
         let body = response.bytes().await?.into();
@@ -331,7 +359,7 @@ impl Client {
     /// here; new ones are left to the caller either way.
     pub async fn exchange(
         self: &Arc<Self>,
-        engine: &Engine,
+        engine: &Arc<Engine>,
         request: &Request,
         jar: Option<&Jar>,
     ) -> Result<Reply> {
@@ -351,7 +379,7 @@ impl Client {
 
     async fn round_trip(
         self: &Arc<Self>,
-        engine: &Engine,
+        engine: &Arc<Engine>,
         request: &Request,
         jar: Option<&Jar>,
     ) -> Result<Received> {
@@ -376,15 +404,14 @@ impl Client {
             }
             let signed = sealed.is_some();
             let body = sealed.unwrap_or_else(|| {
-                let header = self.device_header(&engine.version, check_token);
+                let header = self.device_header(engine, check_token);
                 crypto::unsigned_body(&request.path, &request.params.json(extras, &header))
             });
             let form = if signed { "xeapi" } else { "eapi" };
             let target = format!("/{form}/{path}");
 
             let health = engine
-                .signing
-                .as_ref()
+                .signing()
                 .map_or(Health::Local, |signing| signing.gate().health());
             let reason = if signed { None } else { Some(health.reason()) };
             let headers = self.headers(engine, request, jar, &target, reason)?;
@@ -401,10 +428,7 @@ impl Client {
             *http.body_mut() = Some(body.into());
 
             let started = Instant::now();
-            let (headers, body) = self
-                .transport
-                .deliver(http, request.label, request.once)
-                .await?;
+            let (headers, body) = self.deliver(http, request.label, request.once).await?;
             let note = format!(
                 "{form} {}, {} ms",
                 reason.unwrap_or("signed"),
@@ -442,12 +466,12 @@ impl Client {
         epoch: u64,
         form: impl FnOnce(RequestBuilder) -> RequestBuilder,
     ) -> Result<Reply> {
-        let version = &self.start().await.version;
+        let engine = self.start().await;
         let path = target.split_once('?').map_or(target, |(path, _)| path);
-        let mut cookie = header(self.cookies_of(version, Some(epoch), path)?)?;
+        let mut cookie = header(self.cookies_of(&engine, Some(epoch), path)?)?;
         cookie.set_sensitive(true);
         let request = self
-            .transport
+            .lines()
             .files
             .post(self.reach(&format!("{host}{target}"))?)
             .header(COOKIE, cookie);
@@ -467,7 +491,7 @@ impl Client {
         extras: Extras<'_>,
         route: Route,
     ) -> Option<String> {
-        let signing = engine.signing.as_ref()?;
+        let signing = engine.signing()?;
         let Keys {
             blob,
             session,
@@ -491,7 +515,7 @@ impl Client {
             Ok(body) => Some(body),
             Err(error) => {
                 log::warn!("the sign service failed, going on without: {error}");
-                self.stop_signing(signing);
+                self.stop_signing(engine);
                 None
             }
         }
@@ -499,8 +523,8 @@ impl Client {
 
     /// Takes in what came with the answer to a signed request. Tells whether
     /// the request was accepted.
-    fn judge(self: &Arc<Self>, engine: &Engine, headers: &HeaderMap) -> bool {
-        let Some(signing) = &engine.signing else {
+    fn judge(self: &Arc<Self>, engine: &Arc<Engine>, headers: &HeaderMap) -> bool {
+        let Some(signing) = engine.signing() else {
             return true;
         };
         let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
@@ -516,24 +540,23 @@ impl Client {
             log::warn!("a signed request was turned down: status {status:?}");
         }
         if verdict.refresh_key {
-            self.renew_key(KeyRequestType::Passive);
+            self.renew_key(engine, KeyRequestType::Passive);
         }
         if verdict.start_probing {
-            self.probe();
+            self.probe(engine);
         }
+        self.tell_signing();
         verdict.accepted
     }
 
     /// Tries a signed request now and then until signing works again.
-    fn probe(self: &Arc<Self>) {
-        let client = self.clone();
+    fn probe(self: &Arc<Self>, engine: &Arc<Engine>) {
+        let (client, engine) = (self.clone(), engine.clone());
         tokio::spawn(async move {
-            let engine = client.start().await;
             let degraded = || {
-                engine
-                    .signing
-                    .as_ref()
-                    .is_some_and(|signing| signing.gate().health() == Health::Auto)
+                let signing = engine.signing();
+                client.is_current(&engine)
+                    && signing.is_some_and(|signing| signing.gate().health() == Health::Auto)
             };
             let mut interval = PROBE_FIRST;
             loop {
@@ -541,10 +564,10 @@ impl Client {
                 if !degraded() {
                     return;
                 }
-                let params = Params::default().with("deviceId", client.identity.device_id.as_str());
+                let params = Params::default().with("deviceId", &*engine.device.identity.device_id);
                 let request = Request::new("/api/sniff/health", params).routed(Route::Signed);
                 // Its headers bring the state back; the answer itself says nothing.
-                if client.round_trip(engine, &request, None).await.is_err() {
+                if client.round_trip(&engine, &request, None).await.is_err() {
                     interval = (interval * 2).min(PROBE_LAST);
                 }
                 if !degraded() {
@@ -571,8 +594,8 @@ impl Client {
             version.mconfig_key, version.appver
         );
         let mut cookie = header(match jar {
-            Some(jar) => self.cookie_line(version, jar, target),
-            None => self.cookies_of(version, request.epoch, target)?,
+            Some(jar) => self.cookie_line(engine, jar, target),
+            None => self.cookies_of(engine, request.epoch, target)?,
         })?;
         cookie.set_sensitive(true);
 
@@ -625,13 +648,9 @@ impl Client {
         Ok(headers)
     }
 
-    /// The cookies kept here, unless `epoch` is over.
-    pub fn cookies_of(
-        &self,
-        version: &Version,
-        epoch: Option<u64>,
-        target: &str,
-    ) -> Result<String> {
+    /// The cookies kept here, unless `epoch` is over or they are for another
+    /// device by now.
+    pub fn cookies_of(&self, engine: &Engine, epoch: Option<u64>, target: &str) -> Result<String> {
         // Compared under the same lock: whoever signs in next is not to be
         // the one who asks.
         let state = self.state();
@@ -639,21 +658,26 @@ impl Client {
             let detail = "somebody else is signed in by now";
             return Err(Error::new(ErrorKind::SignedOut, detail));
         }
-        Ok(self.cookie_line(version, &state.saved.cookies, target))
+        if !Arc::ptr_eq(&state.device, &engine.device) {
+            let detail = "the device is another one by now";
+            return Err(Error::new(ErrorKind::Server, detail));
+        }
+        Ok(self.cookie_line(engine, &state.saved.cookies, target))
     }
 
-    fn cookie_line(&self, version: &Version, jar: &Jar, target: &str) -> String {
-        let Transport { device, visit, .. } = &self.transport;
+    fn cookie_line(&self, engine: &Engine, jar: &Jar, target: &str) -> String {
+        let device = &engine.device.cookies;
+        let visit = &self.transport.visit;
         let mut line = String::with_capacity(2048);
         // Writing to a string cannot fail.
-        let _ = write!(line, "{device}; appver={}; {visit}", version.appver);
+        let _ = write!(line, "{device}; appver={}; {visit}", engine.version.appver);
         let now = cookies::now();
         jar.write(target, now, &mut line);
         line
     }
 
     /// The device as unsigned requests describe it in their body.
-    fn device_header(&self, version: &Version, check_token: Option<&str>) -> String {
+    fn device_header(&self, engine: &Engine, check_token: Option<&str>) -> String {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Header<'a> {
@@ -668,10 +692,10 @@ impl Client {
         }
 
         let header = Header {
-            client_sign: &self.identity.client_sign,
+            client_sign: &engine.device.identity.client_sign,
             os: "pc",
-            appver: &version.appver,
-            device_id: &self.identity.device_id,
+            appver: &engine.version.appver,
+            device_id: &engine.device.identity.device_id,
             request_id: 0,
             osver: &self.transport.osver,
             check_token,

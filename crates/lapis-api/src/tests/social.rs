@@ -212,19 +212,23 @@ fn a_profile_is_read_with_what_is_missing() {
     let reply = json!({"code": 200, "level": 9, "listenSongs": 100, "createTime": 6,
         "peopleCanSeeMyPlayRecord": true,
         "profile": {"userId": 8, "nickname": "a", "vipType": 11, "followeds": 3, "follows": 4,
-                    "followMe": true, "createTime": 5}});
+                    "followMe": true, "createTime": 5,
+                    "mainAuthType": {"type": 1, "desc": "somebody"}}});
     bench.service.say(path, Say::json(reply));
     let read = block_on(bench.api.user(UserId(8))).expect("a profile");
     let expected = json!({"all": "true", "userId": "8"});
     assert_eq!(bench.service.last(path).business(), expected);
     assert!(read.is_member && read.shows_ranking && read.person.follows_back);
     assert_eq!((read.level, read.joined_at), (9, Some(5)));
+    assert_eq!(read.verified_as.as_deref(), Some("somebody"));
     assert_eq!((read.follow_count, read.listened_count), (4, 100));
 
-    let reply = json!({"code": 200, "createTime": -1, "profile": {"userId": 8}});
+    let reply = json!({"code": 200, "createTime": -1, "profile": {"userId": 8},
+        "identify": {"imageUrl": "i", "imageDesc": "a singer"}});
     bench.service.say(path, Say::json(reply));
     let read = block_on(bench.api.user(UserId(8))).expect("a profile");
     assert_eq!((read.joined_at, read.level), (None, 0));
+    assert_eq!(read.verified_as.as_deref(), Some("a singer"));
     assert!(!read.shows_ranking);
 
     bench.service.say(path, Say::json(json!({"code": 404})));

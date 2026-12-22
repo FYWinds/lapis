@@ -15,11 +15,18 @@ use crate::{cookies::Jar, version::Version};
 
 const SESSION: &str = "session.dat";
 const DEVICE: &str = "device.dat";
+const RANDOM_DEVICE: &str = "device-random.dat";
 
-/// The identity kept in `dir`; the first time, or when the file is unreadable,
-/// the one `make` returns, which is kept from then on.
-pub fn saved_identity(dir: &Path, make: impl FnOnce() -> Identity) -> io::Result<Identity> {
-    let path = dir.join(DEVICE);
+/// One of the two identities kept in `dir`, each in a file of its own. The first
+/// time, or when the file is unreadable, it is `machine` that makes the one of
+/// this machine; the other is made up. From then on they stay the same.
+pub fn identity(dir: &Path, random: bool, machine: fn() -> Identity) -> io::Result<Identity> {
+    let (name, make) = if random {
+        (RANDOM_DEVICE, Identity::random as fn() -> Identity)
+    } else {
+        (DEVICE, machine)
+    };
+    let path = dir.join(name);
     if let Some(identity) = read(&path)? {
         return Ok(identity);
     }
@@ -38,6 +45,17 @@ pub struct Saved {
     /// What the sign service last said to be.
     pub version: Option<Version>,
     pub key: Option<SavedKey>,
+}
+
+impl Saved {
+    /// For a device nobody has signed in on yet.
+    pub fn of_device(device_id: String, version: Option<Version>) -> Self {
+        Self {
+            device_id,
+            version,
+            ..Self::default()
+        }
+    }
 }
 
 /// Key material of the sign service, good for one device and one version.
@@ -127,9 +145,12 @@ mod tests {
     #[test]
     fn an_identity_is_made_once() {
         let dir = tempfile::tempdir().expect("a directory");
-        let first = saved_identity(dir.path(), Identity::random).expect("saved");
-        let again = saved_identity(dir.path(), Identity::random).expect("loaded");
-        assert!(first == again);
+        let get = |random| identity(dir.path(), random, Identity::random).expect("an identity");
+        let first = get(false);
+        assert!(first == get(false));
+        // The other one is another one, also the next time.
+        let other = get(true);
+        assert!(other == get(true) && other != first && first == get(false));
 
         let raw = fs::read(dir.path().join(DEVICE)).expect("the file");
         let id = first.device_id.as_bytes();

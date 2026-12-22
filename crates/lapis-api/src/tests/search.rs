@@ -3,8 +3,8 @@
 use std::sync::PoisonError;
 
 use lapis_model::{
-    AlbumId, BestMatch, Cursor, ErrorKind, Exact, Page, PlaylistId, PodcastId, Search, SearchQuery,
-    Song, SongId, Suggestions, Tag,
+    AlbumId, BestMatch, Cursor, ErrorKind, Exact, HotMark, HotSearch, Page, PlaylistId, PodcastId,
+    Search, SearchQuery, Song, SongId, Suggestions, Tag,
 };
 use serde_json::{Value, json};
 
@@ -273,15 +273,20 @@ fn hot_words_are_those_of_the_first_chart() {
     let answer = json!({"code": 200, "data": {
         "tabInfo": {"list": [{"id": "one#@#"}, {"id": "two#@#"}]},
         "items": {"two#@#": [{"searchWord": "other"}],
-                  "one#@#": [{"searchWord": "b"}, {"searchWord": null}, {"searchWord": "a"}]},
+                  "one#@#": [{"searchWord": "b", "iconType": 4}, {"searchWord": null},
+                            {"searchWord": "a", "iconType": 6}]},
     }});
     bench.service.say(path, Say::json(answer));
     let words = block_on(bench.api.hot_searches()).expect("words");
-    assert_eq!(words, ["b".into(), "a".into()]);
+    let hot = |words: &str, mark| HotSearch {
+        words: words.into(),
+        mark,
+    };
+    assert_eq!(words, [hot("b", Some(HotMark::Blazing)), hot("a", None)]);
 
     let answer = json!({"code": 200, "data": {"itemInfo": {"itemList": [{"searchWord": "c"}]}}});
     bench.service.say(path, Say::json(answer));
-    assert_eq!(block_on(bench.api.hot_searches()), Ok(vec!["c".into()]));
+    assert_eq!(block_on(bench.api.hot_searches()), Ok(vec![hot("c", None)]));
 }
 
 #[test]

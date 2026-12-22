@@ -37,7 +37,7 @@ native-tls = "0.2.18"
 num-bigint = "0.4.8"
 percent-encoding = "2.3.2"
 # The system's own TLS: no C code to build, and the certificates the user trusts.
-reqwest = { version = "0.13.5", default-features = false, features = ["http2", "native-tls", "system-proxy"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "native-tls", "socks", "system-proxy"] }
 # "raw_value": one malformed record must not take the whole list with it.
 serde_json = { workspace = true, features = ["raw_value"] }
 serde.workspace = true

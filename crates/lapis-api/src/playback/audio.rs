@@ -109,7 +109,7 @@ impl Client {
     ) -> Result<Sound, Failed> {
         let here = |detail: &str| Failed::Here(refused(ErrorKind::Offline, detail));
 
-        let request = self.transport.files.get(url).headers(headers).send();
+        let request = self.lines().files.get(url).headers(headers).send();
         let mut response = timeout(self.tuning.connect_timeout, request)
             .await
             .map_err(|_| here("timed out"))?
@@ -159,7 +159,8 @@ impl Client {
         duration: Duration,
         purpose: Purpose,
     ) -> Result<HeaderMap> {
-        let version = &self.start().await.version;
+        let engine = self.start().await;
+        let version = &engine.version;
         let membership = self
             .state()
             .account()

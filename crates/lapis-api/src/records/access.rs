@@ -23,6 +23,9 @@ pub struct Privilege {
     pub flag: i64,
     #[serde(default, deserialize_with = "lax")]
     pub toast: bool,
+    /// Its album is sold ahead of it.
+    #[serde(default, deserialize_with = "lax")]
+    pub pre_sell: bool,
     /// In the user's cloud drive.
     #[serde(default, deserialize_with = "lax")]
     pub cs: bool,
@@ -64,6 +67,9 @@ const FLAG_UNKNOWN: i64 = 1 << 22;
 
 const FEE_MEMBERS: i64 = 1;
 pub const FEE_ALBUM: i64 = 4;
+/// The bits of `payed` that stand for having bought the song or its album. The
+/// first one is also there for what comes with a membership.
+const PAYED_FOR: i64 = 6;
 const FEE_DOWNLOAD_ONLY: i64 = 16;
 const FEE_MEMBERS_ONLY: i64 = 32;
 const FEE_UNKNOWN: i64 = 64;
@@ -148,13 +154,22 @@ pub fn access(privilege: Option<&Privilege>, is_member: bool) -> Access {
 /// Whether the service's own client keeps this file only in its container.
 /// Both are from the answer with the address, not from the song's privilege.
 pub fn is_sealed(flag: i64, payed: i64) -> bool {
-    flag & 4 != 0 && payed & 6 == 0 || flag & 32 != 0
+    flag & 4 != 0 && payed & PAYED_FOR == 0 || flag & 32 != 0
+}
+
+/// Whether an album is bought, going by its songs; `None` when it is not sold by
+/// itself.
+pub fn is_bought(songs: &[Privilege]) -> Option<bool> {
+    let is_sold = songs.iter().any(|song| song.fee & FEE_ALBUM != 0);
+    is_sold.then(|| songs.iter().any(|song| song.payed & PAYED_FOR != 0))
 }
 
 /// The first rule that applies decides.
 fn playability(p: &Privilege) -> Playability {
     let block = if p.pl > 0 || p.flag & FLAG_TRIAL != 0 {
         return Playability::Playable;
+    } else if p.pre_sell {
+        Block::Unreleased
     } else if p.fee >= FEE_UNKNOWN || p.flag >= FLAG_UNKNOWN {
         Block::Unsupported
     } else if p.fee & FEE_DOWNLOAD_ONLY != 0 || p.flag & FLAG_DOWNLOAD_ONLY != 0 || p.payed != 0 {
@@ -265,6 +280,26 @@ mod tests {
             assert_eq!(access.greyed, st < 0, "{row:?}");
         }
         assert_eq!(access(None, false), Access::FREE);
+        for (pl, expected) in [(0, Blocked(Unreleased)), (320_000, Playable)] {
+            let text = format!(r#"{{"id":1,"fee":4,"st":-200,"pl":{pl},"preSell":true}}"#);
+            let privilege: Privilege = serde_json::from_str(&text).expect("a privilege");
+            assert_eq!(access(Some(&privilege), false).play, expected);
+        }
+    }
+
+    #[test]
+    fn what_a_membership_brings_is_not_bought() {
+        let songs = |parts: &[(i64, i64)]| -> Vec<_> {
+            let song = |&(fee, payed)| Privilege {
+                fee,
+                payed,
+                ..Privilege::default()
+            };
+            parts.iter().map(song).collect()
+        };
+        assert_eq!(is_bought(&songs(&[(1, 1), (8, 0)])), None);
+        assert_eq!(is_bought(&songs(&[(4, 0), (4, 1)])), Some(false));
+        assert_eq!(is_bought(&songs(&[(4, 0), (4, 4)])), Some(true));
     }
 
     #[test]

@@ -137,7 +137,7 @@ fn an_album_is_put_together_from_three_answers() {
     }, "songs": [
         {"id": 1, "name": "One", "cd": "01", "no": 1},
         {"id": 2, "name": "Two", "cd": "02", "no": 1},
-    ]});
+    ], "preSellSongIds": []});
     bench.service.say(page, Say::json(album));
     let privileges = json!([{"id": 2, "st": -200}, {"id": 1, "pl": 320000}]);
     bench
@@ -156,6 +156,7 @@ fn an_album_is_put_together_from_three_answers() {
         Playability::Blocked(Block::NoCopyright)
     );
     assert_eq!((album.songs[1].disc, album.songs[1].number), (2, 1));
+    assert_eq!((album.unreleased, album.bought), (0, None));
     let stats = album.stats.expect("numbers");
     assert!(stats.saved);
     assert_eq!(
@@ -332,4 +333,29 @@ fn files_get_their_songs_by_place() {
 
     bench.service.say(path, Say::json(json!({"code": 500})));
     block_on(bench.api.identify(vec![file("1001")])).expect_err("nobody knows");
+}
+
+#[test]
+fn an_album_can_be_sold_before_all_of_it_is_out() {
+    let bench = Bench::signed_in();
+    let songs = [1, 2, 3].map(|id| json!({"id": id, "name": "S"}));
+    let album = json!({"code": 200, "album": {"id": 6, "name": "B"}, "songs": songs,
+        "preSellSongIds": [2, 3]});
+    bench.service.say("/api/album/v3/detail", Say::json(album));
+    let ask = |payed: i64| {
+        let rights = json!([{"id": 1, "fee": 4, "payed": payed, "pl": 320000},
+            {"id": 2, "fee": 4, "payed": payed, "st": -200}, {"id": 3, "fee": 4, "pl": 320000}]);
+        let reply = json!({"code": 200, "data": rights});
+        bench.service.say("/api/album/privilege", Say::json(reply));
+        block_on(bench.api.album(AlbumId(6))).expect("an album")
+    };
+    let album = ask(0);
+    assert_eq!((album.unreleased, album.bought), (2, Some(false)));
+    let play: Vec<_> = album.songs.iter().map(|song| song.access.play).collect();
+    let blocked = Playability::Blocked(Block::Unreleased);
+    assert_eq!(
+        play,
+        [Playability::Playable, blocked, Playability::Playable]
+    );
+    assert_eq!(ask(4).bought, Some(true));
 }

@@ -40,9 +40,18 @@ pub struct UserRecord {
     pub follows: Option<u64>,
     #[serde(default, deserialize_with = "loose")]
     pub create_time: Option<i64>,
+    /// What the service confirms somebody to be.
+    #[serde(default, deserialize_with = "loose")]
+    pub main_auth_type: Option<AuthRecord>,
     /// Of a podcast host.
     #[serde(default, deserialize_with = "loose")]
     pub brand: Option<Arc<str>>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct AuthRecord {
+    #[serde(default, deserialize_with = "loose")]
+    pub desc: Option<Arc<str>>,
 }
 
 impl UserRecord {

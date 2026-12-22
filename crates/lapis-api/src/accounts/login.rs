@@ -60,11 +60,14 @@ impl Client {
             "/api/login/qrcode/unikey",
             Params::default().with("type", CLIENT_KIND),
         );
-        let signed_in = self.state().account().is_some();
+        let (signed_in, device) = {
+            let state = self.state();
+            (state.account().is_some(), state.device.clone())
+        };
         let (reply, jar) = if signed_in {
             let engine = self.start().await;
-            let jar = self.visitor_jar(engine).await?;
-            let reply = self.exchange(engine, &request, Some(&jar)).await?;
+            let jar = self.visitor_jar(&engine).await?;
+            let reply = self.exchange(&engine, &request, Some(&jar)).await?;
             (reply.accept()?, jar)
         } else {
             let reply = self.call(&request).await?.accept()?;
@@ -72,7 +75,12 @@ impl Client {
         };
         let key = reply.read::<LoginKey>()?.unikey;
         let content = format!("https://music.163.com/login?codekey={key}").into();
-        self.state().attempt = Some(self.attempt(key.clone(), jar));
+        let mut state = self.state();
+        if !Arc::ptr_eq(&state.device, &device) {
+            let detail = "the device is another one by now";
+            return Err(Error::new(ErrorKind::Server, detail));
+        }
+        state.attempt = Some(self.attempt(key.clone(), jar));
         Ok(LoginCode { key, content })
     }
 
@@ -149,7 +157,7 @@ impl Client {
                 .with("type", CLIENT_KIND)
                 .with("secureCaptcha", ""),
         );
-        let reply = self.exchange(engine, &request, Some(&jar)).await?;
+        let reply = self.exchange(&engine, &request, Some(&jar)).await?;
 
         let step = match reply.code {
             WAITING => LoginStep::Waiting,
@@ -209,7 +217,7 @@ impl Client {
 
         let request = Request::new(ACCOUNT, Params::default());
         let reply = self
-            .exchange(engine, &request, Some(&jar))
+            .exchange(&engine, &request, Some(&jar))
             .await?
             .accept()?;
         let Some(mut account) = reply.read::<AccountReply>()?.into_account() else {
@@ -219,7 +227,7 @@ impl Client {
         jar.absorb(reply.set_cookies.iter().map(String::as_str), now);
         jar.remove(VISITOR);
         let request = membership::request(&account.user);
-        let answer = self.exchange(engine, &request, Some(&jar));
+        let answer = self.exchange(&engine, &request, Some(&jar));
         if let Some(membership) = membership::read(answer).await {
             account.membership = membership;
         }

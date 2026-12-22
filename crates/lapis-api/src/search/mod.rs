@@ -5,9 +5,9 @@ mod overview;
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use lapis_model::{
-    AlbumSummary, Answer, ArtistSummary, Cursor, Episode, Exact, LyricMatch, Page, Person,
-    PlaylistSummary, PodcastSummary, Result, Search, SearchOverview, SearchQuery, Song, Suggestion,
-    Suggestions,
+    AlbumSummary, Answer, ArtistSummary, Cursor, Episode, Exact, HotMark, HotSearch, LyricMatch,
+    Page, Person, PlaylistSummary, PodcastSummary, Result, Search, SearchOverview, SearchQuery,
+    Song, Suggestion, Suggestions,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Deserializer, value::RawValue};
@@ -31,7 +31,7 @@ use crate::{
 };
 
 impl Search for Api {
-    fn hot_searches(&self) -> Answer<Vec<Arc<str>>> {
+    fn hot_searches(&self) -> Answer<Vec<HotSearch>> {
         self.run(Client::hot_searches)
     }
 
@@ -139,6 +139,22 @@ struct HotItems {
 #[serde(rename_all = "camelCase")]
 struct HotRecord {
     search_word: Arc<str>,
+    #[serde(default, deserialize_with = "loose")]
+    icon_type: i64,
+}
+
+impl HotRecord {
+    fn mark(&self) -> Option<HotMark> {
+        Some(match self.icon_type {
+            1 => HotMark::Hot,
+            2 => HotMark::New,
+            3 => HotMark::Recommended,
+            4 => HotMark::Blazing,
+            5 => HotMark::Rising,
+            7 => HotMark::Advert,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -283,7 +299,7 @@ fn turn<T, U>(page: Page<T>, items: impl FnOnce(Vec<T>) -> Vec<U>) -> Page<U> {
 }
 
 impl Client {
-    async fn hot_searches(self: Arc<Self>) -> Result<Vec<Arc<str>>> {
+    async fn hot_searches(self: Arc<Self>) -> Result<Vec<HotSearch>> {
         let request = Request::new("/api/search/pc/chart/list", Params::default());
         let mut data = self.ask::<HotReply>(&request).await?.data;
         let first = data.tab_info.list.items.first();
@@ -293,8 +309,11 @@ impl Client {
             .usable(request.label())?;
         Ok(words
             .into_iter()
-            .map(|record| record.search_word)
-            .filter(|word| !word.is_empty())
+            .filter(|record| !record.search_word.is_empty())
+            .map(|record| HotSearch {
+                mark: record.mark(),
+                words: record.search_word,
+            })
             .collect())
     }
 

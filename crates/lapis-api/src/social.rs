@@ -172,6 +172,9 @@ struct ReactionsRecord {
 #[serde(rename_all = "camelCase")]
 struct UserReply {
     profile: UserRecord,
+    /// Only there for those who are somebody.
+    #[serde(default, deserialize_with = "loose")]
+    identify: Option<IdentityRecord>,
     #[serde(default, deserialize_with = "loose")]
     level: u32,
     #[serde(default, deserialize_with = "loose")]
@@ -180,6 +183,13 @@ struct UserReply {
     create_time: Option<i64>,
     #[serde(default, deserialize_with = "loose")]
     people_can_see_my_play_record: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdentityRecord {
+    #[serde(default, deserialize_with = "loose")]
+    image_desc: Option<Arc<str>>,
 }
 
 #[derive(Deserialize)]
@@ -475,7 +485,9 @@ impl Client {
                 .with("userId", id.to_string()),
         );
         let reply: UserReply = self.ask(&request).await?;
-        let profile = reply.profile;
+        let mut profile = reply.profile;
+        let main = profile.main_auth_type.take().and_then(|main| main.desc);
+        let verified_as = text(reply.identify.and_then(|who| who.image_desc)).or(text(main));
         let is_member = profile.is_member();
         // Accounts of the service itself have a date before all time.
         let joined_at = profile.create_time.or(reply.create_time);
@@ -487,6 +499,7 @@ impl Client {
         Ok(UserProfile {
             person,
             is_member,
+            verified_as,
             level: reply.level,
             joined_at: joined_at.filter(|&at| at > 0),
             follow_count,

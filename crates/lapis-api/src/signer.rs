@@ -10,8 +10,8 @@ use std::{
 };
 
 use lapis_signer_api::{
-    ABI_VERSION, API_VERSION, Describe, ErrorBody, Op, OpenKeyResponseIn, OpenKeyResponseOut,
-    SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
+    ABI_VERSION, API_VERSION, Describe, ErrorBody, ErrorCode, Op, OpenKeyResponseIn,
+    OpenKeyResponseOut, SealRequestIn, TOKEN_HEADER, TOKEN_SCHEME,
 };
 use libloading::os::windows::{
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
@@ -21,6 +21,8 @@ use reqwest::{
     header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue},
 };
 use serde::{Serialize, de::DeserializeOwned};
+
+use crate::signing::{SignerKind, SigningTrouble};
 
 /// Revisions of the rules on this side of the sign service that this crate
 /// implements.
@@ -32,7 +34,7 @@ const CALL_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Where a sign service may be found. With none, every request goes out
 /// unsigned, which the server accepts.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignerConfig {
     /// Absolute path of a sign library. Without one, `ext/lapis_sign.dll` in the
     /// data directory is used if it is there.
@@ -41,7 +43,18 @@ pub struct SignerConfig {
     pub server: Option<SignServer>,
 }
 
-#[derive(Clone)]
+impl SignerConfig {
+    /// Whether there is anything to look for.
+    pub fn is_set(&self, data_dir: &Path) -> bool {
+        self.library.is_some() || self.server.is_some() || bundled(data_dir).is_file()
+    }
+}
+
+fn bundled(data_dir: &Path) -> PathBuf {
+    data_dir.join("ext").join("lapis_sign.dll")
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignServer {
     /// `https`, or `http` on this machine: what is to be signed is readable.
     pub url: String,
@@ -63,30 +76,44 @@ pub enum Signer {
 
 /// Why the sign service did not do its work. Never holds what it was given.
 #[derive(Debug)]
-pub struct SignError(String);
+pub struct SignError {
+    text: String,
+    /// What a sign service calls it.
+    code: Option<ErrorCode>,
+}
 
 impl fmt::Display for SignError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.text)
     }
 }
 
 impl SignError {
     fn new(error: impl fmt::Display) -> Self {
-        Self(error.to_string())
+        Self {
+            text: error.to_string(),
+            code: None,
+        }
     }
 }
 
 impl Signer {
-    /// Picks a backend and asks which version it acts as. `None` when there is
-    /// none, or none this crate can work with.
-    pub async fn connect(config: &SignerConfig, data_dir: &Path) -> Option<(Self, Describe)> {
+    /// Picks a backend and asks which version it acts as. Fails without a reason
+    /// when none was set up.
+    pub async fn connect(
+        config: &SignerConfig,
+        data_dir: &Path,
+    ) -> Result<(Self, Describe), Option<SigningTrouble>> {
         let signer = Self::pick(config, data_dir)?;
         let describe: Describe = match signer.ask(Op::Describe, Vec::new()).await {
             Ok(describe) => describe,
             Err(error) => {
                 log::warn!("the sign service does not answer: {error}");
-                return None;
+                return Err(Some(match (&signer, error.code) {
+                    (_, Some(ErrorCode::Unauthorized)) => SigningTrouble::WrongToken,
+                    (Self::Library(_), _) => SigningTrouble::Unsuitable,
+                    (Self::Server(_), _) => SigningTrouble::Unreachable,
+                }));
             }
         };
         let known = describe.api == API_VERSION
@@ -99,28 +126,38 @@ impl Signer {
                 describe.platform,
                 describe.algo_rev
             );
-            return None;
+            return Err(Some(SigningTrouble::Unsuitable));
         }
-        Some((signer, describe))
+        Ok((signer, describe))
     }
 
-    fn pick(config: &SignerConfig, data_dir: &Path) -> Option<Self> {
-        let bundled = data_dir.join("ext").join("lapis_sign.dll");
+    pub fn kind(&self) -> SignerKind {
+        match self {
+            Self::Library(_) => SignerKind::Library,
+            Self::Server(_) => SignerKind::Server,
+        }
+    }
+
+    fn pick(config: &SignerConfig, data_dir: &Path) -> Result<Self, Option<SigningTrouble>> {
+        let bundled = bundled(data_dir);
         let candidates = config.library.iter().chain([&bundled]);
         // Anything but an absolute path would be searched for.
         for path in candidates.filter(|path| path.is_absolute() && path.is_file()) {
             match Module::load(path) {
-                Ok(module) => return Some(Self::Library(module)),
+                Ok(module) => return Ok(Self::Library(module)),
                 Err(error) => log::warn!("the sign library cannot be used: {error}"),
             }
         }
-        match Remote::new(config.server.as_ref()?) {
-            Ok(remote) => Some(Self::Server(remote)),
-            Err(error) => {
-                log::warn!("the sign server cannot be used: {error}");
-                None
-            }
-        }
+        let Some(server) = &config.server else {
+            let unusable = config
+                .is_set(data_dir)
+                .then_some(SigningTrouble::Unsuitable);
+            return Err(unusable);
+        };
+        Remote::new(server).map(Self::Server).map_err(|error| {
+            log::warn!("the sign server cannot be used: {error}");
+            Some(SigningTrouble::Unsuitable)
+        })
     }
 
     pub async fn request<T: DeserializeOwned>(
@@ -195,7 +232,9 @@ impl Module {
                 .map_err(SignError::new)?;
             let version = abi();
             if version != ABI_VERSION {
-                return Err(SignError(format!("unknown interface version {version}")));
+                return Err(SignError::new(format!(
+                    "unknown interface version {version}"
+                )));
             }
             Ok(Self {
                 call: *library
@@ -302,7 +341,7 @@ impl Remote {
         } else if let Ok(body) = serde_json::from_slice::<ErrorBody>(&output) {
             Err(describe_refusal(&body))
         } else {
-            Err(SignError(format!("HTTP {}", status.as_u16())))
+            Err(SignError::new(format!("HTTP {}", status.as_u16())))
         }
     }
 }
@@ -332,7 +371,10 @@ fn refusal(output: &[u8]) -> SignError {
 }
 
 fn describe_refusal(body: &ErrorBody) -> SignError {
-    SignError(format!("{:?}: {}", body.error.code, body.error.message))
+    SignError {
+        text: format!("{:?}: {}", body.error.code, body.error.message),
+        code: Some(body.error.code),
+    }
 }
 
 #[cfg(test)]

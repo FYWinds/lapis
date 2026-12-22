@@ -65,6 +65,8 @@ impl AlbumRecord {
             description: text(self.description),
             company: text(self.company),
             songs,
+            unreleased: 0,
+            bought: None,
             stats,
         }
     }

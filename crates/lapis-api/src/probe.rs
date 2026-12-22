@@ -34,7 +34,7 @@ impl Api {
                 });
             let engine = client.prepare().await?;
             let request = Request::to(path.into(), "probe", params);
-            client.send(engine, &request).await?.read()
+            client.send(&engine, &request).await?.read()
         })
     }
 

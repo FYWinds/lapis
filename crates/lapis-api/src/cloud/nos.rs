@@ -241,7 +241,7 @@ impl Client {
         let mut token: HeaderValue = header(target.token.to_owned())?;
         token.set_sensitive(true);
         Ok(self
-            .transport
+            .lines()
             .files
             .request(method, self.reach(&address)?)
             .timeout(REQUEST_LIMIT)

@@ -16,8 +16,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use lapis_api::{Api, Config, SignServer, SignerConfig, Upkeep, saved_identity};
-use lapis_device::Identity;
+use lapis_api::{Api, Config, Proxy, SignServer, SignerConfig, Upkeep};
 use lapis_model::{Answer, ErrorKind};
 
 pub type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
@@ -61,7 +60,8 @@ pub fn open(data: Option<PathBuf>, refresh: bool) -> Outcome<Api> {
         token: env::var("LAPIS_SIGN_TOKEN").unwrap_or_default(),
     });
     Ok(Api::new(Config {
-        identity: saved_identity(&data, Identity::from_machine)?,
+        random_device: false,
+        proxy: Proxy::System,
         data_dir: data,
         signer: SignerConfig {
             library: env::var_os("LAPIS_SIGN_LIBRARY").map(PathBuf::from),

@@ -4,8 +4,9 @@
 use std::{
     io,
     path::PathBuf,
+    ptr,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use lapis_device::Identity;
@@ -13,7 +14,7 @@ use lapis_model::{Account, Error, ErrorKind, Membership, Result, SessionEnd, Ses
 use lapis_signer_api::{KeyRequestIn, KeyRequestOut, KeyRequestType, Op, OpenKeyResponseIn};
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
-    sync::{Mutex as AsyncMutex, OnceCell},
+    sync::Mutex as AsyncMutex,
     task::{AbortHandle, block_in_place},
     time::sleep,
 };
@@ -32,8 +33,9 @@ use crate::{
     playback::Reports,
     refusal,
     signer::{Signer, SignerConfig},
-    store::{Saved, SavedKey, Store},
-    transport::{Reply, Request, Route, Transport},
+    signing::{Board, SigningTrouble},
+    store::{self, Saved, SavedKey, Store},
+    transport::{Device, Reply, Request, Route, Transport},
     version::Version,
 };
 
@@ -56,7 +58,8 @@ const VISITOR_WINDOW: Duration = Duration::from_secs(60);
 /// Times and places that only tests change.
 pub struct Tuning {
     pub base: String,
-    pub proxy: bool,
+    /// Takes a while.
+    pub machine: fn() -> Identity,
     pub connect_timeout: Duration,
     /// Without a single byte; an answer may take longer as a whole.
     pub read_timeout: Duration,
@@ -82,7 +85,7 @@ impl Default for Tuning {
     fn default() -> Self {
         Self {
             base: "https://interfacepc.music.163.com".to_owned(),
-            proxy: true,
+            machine: Identity::from_machine,
             connect_timeout: Duration::from_secs(10),
             read_timeout: Duration::from_secs(15),
             poll_interval: Duration::from_secs(1),
@@ -98,21 +101,19 @@ impl Default for Tuning {
 }
 
 pub struct Client {
-    pub identity: Identity,
     pub transport: Transport,
     pub tuning: Tuning,
     pub ending: Ending,
     pub reports: Reports,
     pub home: Waiting,
     pub uploads: Unfinished,
-    signer: SignerConfig,
-    data_dir: PathBuf,
+    pub board: Board,
+    pub data_dir: PathBuf,
     upkeep: Upkeep,
-    store: Store,
+    pub store: Store,
     state: Mutex<State>,
-    engine: OnceCell<Engine>,
-    /// Held while a device registers; says whether that was turned down.
-    visitor: AsyncMutex<bool>,
+    /// Held while a sign service is looked for.
+    pub connecting: AsyncMutex<()>,
     /// Held while the sign-in is checked or refreshed: the answer to one would
     /// be about a token the other has just replaced.
     watch: AsyncMutex<Watch>,
@@ -120,8 +121,12 @@ pub struct Client {
     pub login: Arc<AsyncMutex<()>>,
 }
 
-#[derive(Default)]
 pub struct State {
+    /// Everything here is for this one.
+    pub device: Arc<Device>,
+    pub signer: SignerConfig,
+    /// Missing until the first request.
+    pub engine: Option<Arc<Engine>>,
     pub saved: Saved,
     /// Goes up whenever somebody signs in or out: answers to questions asked
     /// before that must not leave anything behind.
@@ -157,6 +162,11 @@ impl State {
         }
     }
 
+    fn is_current(&self, engine: &Engine) -> bool {
+        let current = self.engine.as_deref();
+        current.is_some_and(|current| ptr::eq(current, engine))
+    }
+
     fn token(&self) -> Option<&str> {
         self.saved.cookies.value(USER, cookies::now())
     }
@@ -167,10 +177,21 @@ impl State {
     }
 }
 
-/// Settled once per process, before the first request.
+/// How requests are made up. Settled before the first one, and again when the
+/// user wants another sign service or device.
 pub struct Engine {
+    pub device: Arc<Device>,
     pub version: Version,
-    pub signing: Option<Signing>,
+    pub signing: Result<Signing, NotSigning>,
+}
+
+/// When and why no sign service was found; no reason if none was set up.
+pub type NotSigning = Option<(SigningTrouble, SystemTime)>;
+
+impl Engine {
+    pub fn signing(&self) -> Option<&Signing> {
+        self.signing.as_ref().ok()
+    }
 }
 
 pub struct Signing {
@@ -220,22 +241,36 @@ struct Watch {
     visitor_streak: u32,
 }
 
+/// Signs the device in without an account.
+fn registration(device: &Device) -> Request {
+    let name = crypto::visitor_name(&device.identity.device_id);
+    Request::new(
+        "/api/register/anonimous",
+        Params::default().with("username", name),
+    )
+}
+
 impl Client {
     pub fn new(config: Config, tuning: Tuning) -> io::Result<Self> {
         let store = Store::new(&config.data_dir);
+        let transport = Transport::new(config.proxy, &tuning)?;
+        let identity = store::identity(&config.data_dir, config.random_device, tuning.machine)?;
         let mut state = State {
+            device: Arc::new(Device::new(identity, &transport)),
+            signer: config.signer,
+            engine: None,
             saved: store.load()?,
-            ..State::default()
+            epoch: 0,
+            attempt: None,
+            known: Known::default(),
+            refresher: None,
         };
         let ending = Ending::default();
-        if state.saved.device_id != config.identity.device_id {
+        let device_id = &state.device.identity.device_id;
+        if state.saved.device_id != *device_id {
             // Everything was handed out to another device.
             let signed_in = state.account().is_some();
-            state.saved = Saved {
-                device_id: config.identity.device_id.clone(),
-                version: state.saved.version.take(),
-                ..Saved::default()
-            };
+            state.saved = Saved::of_device(device_id.clone(), state.saved.version.take());
             store.save(|| state.saved.clone())?;
             if signed_in {
                 log::warn!("signed out: the session belongs to another device");
@@ -246,20 +281,18 @@ impl Client {
             }
         }
         Ok(Self {
-            transport: Transport::new(&config.identity, &tuning)?,
-            reports: Reports::new(&config.data_dir, &tuning)?,
+            transport,
+            reports: Reports::new(&config.data_dir),
             home: Waiting::default(),
             uploads: Unfinished::default(),
-            identity: config.identity,
             tuning,
             ending,
-            signer: config.signer,
+            board: Board::default(),
             data_dir: config.data_dir,
             upkeep: config.upkeep,
             store,
             state: Mutex::new(state),
-            engine: OnceCell::new(),
-            visitor: AsyncMutex::new(false),
+            connecting: AsyncMutex::default(),
             watch: AsyncMutex::default(),
             login: Arc::default(),
         })
@@ -277,54 +310,122 @@ impl Client {
         result
     }
 
-    /// The first caller finds the sign service; the others wait for it, so that
-    /// one process never shows two versions.
-    pub async fn start(self: &Arc<Self>) -> &Engine {
-        self.engine.get_or_init(|| self.build_engine()).await
+    /// What requests are made up with. The first caller finds the sign service;
+    /// the others wait for it, so that nobody sees two versions at once.
+    pub async fn start(self: &Arc<Self>) -> Arc<Engine> {
+        if let Some(engine) = &self.state().engine {
+            return engine.clone();
+        }
+        let engine = {
+            let _turn = self.connecting.lock().await;
+            if let Some(engine) = &self.state().engine {
+                return engine.clone();
+            }
+            let engine = self.connect().await;
+            if self.state().account().is_some() {
+                self.keep_signed_in(Duration::ZERO);
+            }
+            engine
+        };
+        self.tell_signing();
+        engine
     }
 
-    async fn build_engine(self: &Arc<Self>) -> Engine {
-        let connected = Signer::connect(&self.signer, &self.data_dir).await;
-        let engine = match connected {
-            Some((signer, describe)) => {
-                let version = Version::from(describe);
-                let (key, news) = {
-                    let saved = &mut self.state().saved;
-                    saved.key.take_if(|key| key.appver != version.appver);
-                    let news = saved.version.as_ref() != Some(&version);
-                    saved.version = Some(version.clone());
-                    (saved.key.as_ref().map(|key| key.blob.as_str().into()), news)
-                };
-                if news {
-                    // Only a head start for the next run; `save` logs failures.
-                    let _ = self.save();
-                }
-                Engine {
-                    version,
-                    signing: Some(Signing {
-                        signer,
-                        gate: Mutex::new(Gate::new(key)),
-                    }),
-                }
-            }
-            None => Engine {
-                version: self
-                    .state()
-                    .saved
-                    .version
-                    .clone()
-                    .unwrap_or_else(Version::builtin),
-                signing: None,
-            },
-        };
+    /// Looks for the sign service again. Requests go on as before until it is
+    /// settled.
+    pub async fn reconnect(self: Arc<Self>) {
+        {
+            let _turn = self.connecting.lock().await;
+            self.tell_signing();
+            self.connect().await;
+        }
+        self.tell_signing();
+    }
 
-        if engine.signing.is_some() {
-            self.renew_key(KeyRequestType::Active);
+    /// The caller holds `connecting`.
+    async fn connect(self: &Arc<Self>) -> Arc<Engine> {
+        loop {
+            let (config, device) = {
+                let state = self.state();
+                (state.signer.clone(), state.device.clone())
+            };
+            let connected = Signer::connect(&config, &self.data_dir).await;
+
+            let (engine, news) = {
+                let mut state = self.state();
+                if state.signer != config || !Arc::ptr_eq(&state.device, &device) {
+                    // It was for something else. Once more.
+                    continue;
+                }
+                let before = state.saved.version.clone();
+                let (version, signing) = match connected {
+                    Ok((signer, describe)) => {
+                        let version = Version::from(describe);
+                        let saved = &mut state.saved;
+                        saved.key.take_if(|key| key.appver != version.appver);
+                        saved.version = Some(version.clone());
+                        let key = saved.key.as_ref().map(|key| key.blob.as_str().into());
+                        let gate = Mutex::new(Gate::new(key));
+                        (version, Ok(Signing { signer, gate }))
+                    }
+                    Err(trouble) => (
+                        before.clone().unwrap_or_else(Version::builtin),
+                        Err(trouble.map(|trouble| (trouble, SystemTime::now()))),
+                    ),
+                };
+                let engine = Arc::new(Engine {
+                    device,
+                    version,
+                    signing,
+                });
+                state.engine = Some(engine.clone());
+                (engine, state.saved.version != before)
+            };
+            if news {
+                // Only a head start for the next run; `save` logs failures.
+                let _ = self.save();
+            }
+            if engine.signing.is_ok() {
+                self.renew_key(&engine, KeyRequestType::Active);
+            }
+            return engine;
         }
-        if self.state().account().is_some() {
-            self.keep_signed_in(Duration::ZERO);
+    }
+
+    /// Whether new requests are made up with it.
+    pub fn is_current(&self, engine: &Engine) -> bool {
+        self.state().is_current(engine)
+    }
+
+    /// Goes on as another device, with nobody signed in. Fails when that cannot
+    /// be written down; then nothing has changed.
+    /// Makes the caller wait for the disk.
+    pub fn set_random_device(&self, random: bool) -> io::Result<()> {
+        let identity = store::identity(&self.data_dir, random, self.tuning.machine)?;
+        let id = identity.device_id.clone();
+        let version = {
+            let state = self.state();
+            if state.device.identity == identity {
+                return Ok(());
+            }
+            state.saved.version.clone()
+        };
+        // Before anything else: a session on the disk that belongs to the
+        // other device would come back with it.
+        self.store
+            .save(|| Saved::of_device(id.clone(), version.clone()))?;
+        {
+            let mut state = self.state();
+            state.end_sign_in();
+            state.saved = Saved::of_device(id, version);
+            state.device = Arc::new(Device::new(identity, &self.transport));
+            state.engine = None;
         }
-        engine
+        // Something under way may have written the old state in between;
+        // `save` logs failures.
+        let _ = self.save();
+        self.tell_signing();
+        Ok(())
     }
 
     /// Asks for something, as whoever is signed in, and reads the answer. This
@@ -359,7 +460,7 @@ impl Client {
             let state = self.state();
             (state.epoch, state.token().map(str::to_owned))
         };
-        let reply = self.send(engine, request).await?;
+        let reply = self.send(&engine, request).await?;
         if reply.code == refusal::SIGN_IN_OVER && self.upkeep.recover {
             // A task of its own: giving up on the answer must not stop it
             // halfway. The caller learns of the failure once it is settled
@@ -370,13 +471,13 @@ impl Client {
     }
 
     /// Everything that has to be in place before a request.
-    pub async fn prepare(self: &Arc<Self>) -> Result<&Engine> {
+    pub async fn prepare(self: &Arc<Self>) -> Result<Arc<Engine>> {
         let engine = self.start().await;
         if !self.is_known() {
-            let mut turned_down = self.visitor.lock().await;
+            let mut turned_down = engine.device.visitor.lock().await;
             if !*turned_down && !self.is_known() {
-                let request = self.registration();
-                let reply = self.send(engine, &request).await?;
+                let request = registration(&engine.device);
+                let reply = self.send(&engine, &request).await?;
                 *turned_down = !self.is_registered(reply)?;
             }
         }
@@ -388,15 +489,6 @@ impl Client {
         let now = cookies::now();
         let cookies = &state.saved.cookies;
         cookies.has(USER, now) || cookies.has(VISITOR, now)
-    }
-
-    /// Signs the device in without an account.
-    fn registration(&self) -> Request {
-        let name = crypto::visitor_name(&self.identity.device_id);
-        Request::new(
-            "/api/register/anonimous",
-            Params::default().with("username", name),
-        )
     }
 
     /// `false` when the device is turned down; much of the service answers all
@@ -413,10 +505,10 @@ impl Client {
     }
 
     /// What a visitor on this device would send, while somebody is signed in.
-    pub async fn visitor_jar(self: &Arc<Self>, engine: &Engine) -> Result<Jar> {
+    pub async fn visitor_jar(self: &Arc<Self>, engine: &Arc<Engine>) -> Result<Jar> {
         let mut jar = self.state().saved.cookies.clone();
         jar.end_sign_in();
-        let request = self.registration();
+        let request = registration(&engine.device);
         let reply = self.exchange(engine, &request, Some(&jar)).await?;
         jar.absorb(reply.set_cookies.iter().map(String::as_str), cookies::now());
         self.is_registered(reply)?;
@@ -424,7 +516,7 @@ impl Client {
     }
 
     /// Sends with the cookies kept here, and keeps those that come back.
-    pub async fn send(self: &Arc<Self>, engine: &Engine, request: &Request) -> Result<Reply> {
+    pub async fn send(self: &Arc<Self>, engine: &Arc<Engine>, request: &Request) -> Result<Reply> {
         let epoch = self.state().epoch;
         let reply = self.exchange(engine, request, None).await?;
         let changed = {
@@ -473,7 +565,7 @@ impl Client {
             return;
         }
         let request = Request::new("/api/middle/account/token/refresh", Params::default());
-        let Ok(reply) = self.send(self.start().await, &request).await else {
+        let Ok(reply) = self.send(&self.start().await, &request).await else {
             return;
         };
         if self.state().epoch != epoch {
@@ -584,26 +676,33 @@ impl Client {
         // Once only: whether the old token is still good after an answer that
         // was lost, nobody knows.
         let request = Request::new("/api/login/token/refresh", Params::default()).once();
-        let reply = self.send(self.start().await, &request).await?;
+        let reply = self.send(&self.start().await, &request).await?;
         reply.accept().map(drop)
     }
 
     /// Gets key material in the background. A failure leaves things as they
     /// are: with an old key it goes on being used, without one requests stay
     /// unsigned.
-    pub fn renew_key(self: &Arc<Self>, kind: KeyRequestType) {
-        let client = self.clone();
+    pub fn renew_key(self: &Arc<Self>, engine: &Arc<Engine>, kind: KeyRequestType) {
+        let (client, engine) = (self.clone(), engine.clone());
         tokio::spawn(async move {
-            if let Err(error) = client.request_key(kind).await {
+            if let Err(error) = client.request_key(&engine, kind).await {
                 log::warn!("no new key material: {error}");
+                if let Some(signing) = engine.signing() {
+                    signing.gate().no_key();
+                }
             }
+            client.tell_signing();
         });
     }
 
-    async fn request_key(self: &Arc<Self>, kind: KeyRequestType) -> Result<()> {
+    async fn request_key(
+        self: &Arc<Self>,
+        engine: &Arc<Engine>,
+        kind: KeyRequestType,
+    ) -> Result<()> {
         let refused = |error| Error::new(ErrorKind::Server, format!("sign service: {error}"));
-        let engine = self.start().await;
-        let Some(signing) = &engine.signing else {
+        let Some(signing) = engine.signing() else {
             return Ok(());
         };
         let key_blob = {
@@ -621,7 +720,7 @@ impl Client {
         let input = KeyRequestIn {
             key_blob,
             request_type: kind,
-            device_id: self.identity.device_id.clone(),
+            device_id: engine.device.identity.device_id.clone(),
             uid,
         };
         let wanted: KeyRequestOut = signing
@@ -657,22 +756,39 @@ impl Client {
             .map_err(refused)?;
 
         let key = opened.key_blob.as_str().into();
-        self.state().saved.key = Some(SavedKey {
-            appver: engine.version.appver.clone(),
-            blob: opened.key_blob,
-        });
-        // Only a head start for the next run; `save` logs failures.
-        let _ = self.save();
+        let is_current = {
+            let mut state = self.state();
+            let is_current = state.is_current(engine);
+            if is_current {
+                state.saved.key = Some(SavedKey {
+                    appver: engine.version.appver.clone(),
+                    blob: opened.key_blob,
+                });
+            }
+            is_current
+        };
+        if is_current {
+            // Only a head start for the next run; `save` logs failures.
+            let _ = self.save();
+        }
         signing.gate().set_key(key);
         Ok(())
     }
 
     /// The sign service failed for good. Its key goes too: if that was the
     /// cause, the next run would fail the same way.
-    pub fn stop_signing(&self, signing: &Signing) {
-        signing.gate().give_up();
-        self.state().saved.key = None;
-        // `save` logs failures.
-        let _ = self.save();
+    pub fn stop_signing(&self, engine: &Engine) {
+        if let Some(signing) = engine.signing() {
+            signing.gate().give_up();
+        }
+        let had_key = {
+            let mut state = self.state();
+            state.is_current(engine) && state.saved.key.take().is_some()
+        };
+        if had_key {
+            // `save` logs failures.
+            let _ = self.save();
+        }
+        self.tell_signing();
     }
 }

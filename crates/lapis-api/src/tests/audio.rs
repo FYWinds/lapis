@@ -3,26 +3,25 @@
 use std::{ops::Range, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
-use lapis_device::Identity;
 use lapis_model::{
     AudioRequest, AudioStream, Container, ErrorKind, Media, Playback, Purpose, Quality, SongId,
     Track,
 };
 
 use super::{
-    LOG, STILL, block_on, collect_logs, eventually, identity,
+    LOG, block_on, config, eventually,
     server::{Listener, Say, Seen},
     tuning,
 };
-use crate::{Api, Config, SignerConfig};
+use crate::Api;
 
 const SIZE: u64 = 1000;
 
-fn file(range: Range<u64>) -> Vec<u8> {
+pub fn file(range: Range<u64>) -> Vec<u8> {
     range.map(|at| (at % 251) as u8).collect()
 }
 
-fn media(size: u64) -> Media {
+pub fn media(size: u64) -> Media {
     Media {
         track: Track::Song(SongId(1)),
         url: "http://m7.music.126.net/20260101/S3CRET-PATH/x.m4a?vuutv=S3CRET".into(),
@@ -39,7 +38,7 @@ fn media(size: u64) -> Media {
     }
 }
 
-fn request(size: u64, range: Range<u64>) -> AudioRequest {
+pub fn request(size: u64, range: Range<u64>) -> AudioRequest {
     AudioRequest {
         media: media(size),
         range,
@@ -49,7 +48,7 @@ fn request(size: u64, range: Range<u64>) -> AudioRequest {
 }
 
 /// A well-behaved answer with `range` of a file of `size` bytes.
-fn part(range: Range<u64>, size: u64) -> Say {
+pub fn part(range: Range<u64>, size: u64) -> Say {
     Say::Part {
         range: format!("bytes {}-{}/{size}", range.start, range.end - 1),
         length: (range.end - range.start) as usize,
@@ -66,20 +65,13 @@ struct Hosts {
 
 impl Hosts {
     fn start(handler: impl Fn(&Seen) -> Say + Send + Sync + 'static) -> Self {
-        collect_logs();
         let listener = Arc::new(Listener::start(handler));
         let port = listener.base.rsplit(':').next().expect("a port");
         let mut tuning = tuning("http://127.0.0.1:1");
         tuning.files = Some(port.parse().expect("a number"));
         let dir = tempfile::tempdir().expect("a directory");
-        let config = Config {
-            identity: Identity { ..identity() },
-            data_dir: dir.path().to_owned(),
-            signer: SignerConfig::default(),
-            upkeep: STILL,
-        };
         Self {
-            api: Api::with_tuning(config, tuning).expect("an API"),
+            api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
             listener,
             _dir: dir,
         }
@@ -99,7 +91,7 @@ impl Hosts {
 }
 
 /// Everything up to the end or the first error.
-fn read(stream: &mut AudioStream) -> (Vec<u8>, Option<ErrorKind>) {
+pub fn read(stream: &mut AudioStream) -> (Vec<u8>, Option<ErrorKind>) {
     let mut bytes = Vec::new();
     while let Some(piece) = block_on(stream.next()) {
         match piece {

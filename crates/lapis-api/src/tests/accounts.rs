@@ -7,7 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lapis_device::Identity;
 use lapis_model::{
     Accounts, Catalog, DeviceKey, DeviceKind, ErrorKind, Library, LoginStep, Membership,
     SessionEnd, SessionEndCause, SongId,
@@ -15,10 +14,11 @@ use lapis_model::{
 use serde_json::json;
 
 use super::{
-    Bench, SECRET, STILL, block_on, eventually, glance, identity, open, open_as,
+    Bench, SECRET, STILL, block_on, config, eventually, glance, identity, open,
     server::{Say, Service},
+    tuning,
 };
-use crate::{SignerConfig, Upkeep};
+use crate::{Api, Config, SignerConfig, Upkeep};
 
 const MEMBERSHIP: &str = "/api/music-vip-membership/client/vip/info";
 
@@ -301,23 +301,68 @@ fn a_session_stays_with_its_device() {
     let bench = Bench::signed_in();
     let Bench { api, service, dir } = bench;
     drop(api);
-    let other = Identity {
-        device_id: "F".repeat(52),
-        ..identity()
+    // The setting was changed by hand.
+    let other = Config {
+        random_device: true,
+        ..config(dir.path())
     };
-    let signer = SignerConfig::default();
-    let api = open_as(other, dir.path(), &service.base, signer.clone(), STILL);
+    let api = Api::with_tuning(other, tuning(&service.base)).expect("an API");
     assert_eq!(block_on(api.account()), Ok(None));
     let end = block_on(api.session_ended()).expect("the news");
     assert_eq!(end.cause, SessionEndCause::OtherDevice);
     block_on(api.songs(vec![SongId(1)])).expect("songs");
     let seen = service.seen();
-    assert!(!seen.last().expect("a request").cookie().contains("MUSIC_U"));
+    let cookie = seen.last().expect("a request").cookie();
+    assert!(!cookie.contains("MUSIC_U") && !cookie.contains(&identity().device_id));
 
     // It does not come back with the first device either.
     drop(api);
-    let api = open(dir.path(), &service.base, signer, STILL);
+    let api = open(dir.path(), &service.base, SignerConfig::default(), STILL);
     assert_eq!(block_on(api.account()), Ok(None));
+}
+
+#[test]
+fn another_device_starts_over_and_stays_the_same_one() {
+    let mut bench = Bench::signed_in();
+    let device = |bench: &Bench| {
+        block_on(bench.api.songs(vec![SongId(1)])).expect("songs");
+        let last = bench.service.last("/api/v3/song/detail");
+        let body = last.params["header"].as_str().map(str::to_owned);
+        let of = |text: &str| {
+            let (_, rest) = text.split_once("; deviceId=").expect("a device");
+            rest.split(';').next().expect("its number").to_owned()
+        };
+        let id = of(last.cookie());
+        assert!(body.expect("a header").contains(&id));
+        (id, last.cookie().contains("MUSIC_U="))
+    };
+    let real = identity().device_id;
+    assert_eq!(device(&bench), (real.clone(), true));
+
+    let set = |bench: &Bench, random| block_on(bench.api.set_random_device(random));
+    // Nothing to do.
+    assert_eq!(set(&bench, false), Ok(()));
+    assert_eq!(device(&bench), (real.clone(), true));
+
+    let registered = bench.service.count("/api/register/anonimous");
+    assert_eq!(set(&bench, true), Ok(()));
+    assert_eq!(block_on(bench.api.account()), Ok(None));
+    let (made_up, signed_in) = device(&bench);
+    assert!(made_up != real && !signed_in);
+    assert_eq!(
+        bench.service.count("/api/register/anonimous"),
+        registered + 1
+    );
+    bench.sign_in();
+    assert_eq!(device(&bench), (made_up.clone(), true));
+
+    // Back, and there once more: neither session is left, both devices are.
+    assert_eq!(set(&bench, false), Ok(()));
+    assert_eq!(device(&bench), (real.clone(), false));
+    bench.reopen(SignerConfig::default(), STILL);
+    assert_eq!(device(&bench), (real, false));
+    assert_eq!(set(&bench, true), Ok(()));
+    assert_eq!(device(&bench), (made_up, false));
 }
 
 #[test]

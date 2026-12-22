@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use futures_util::future::{try_join, try_join3};
 use lapis_model::{
-    Album, AlbumId, AlbumStats, AlbumSummary, Artist, ArtistId, Cursor, Page, Result, Song,
+    Album, AlbumId, AlbumStats, AlbumSummary, Artist, ArtistId, Block, Cursor, Page, Playability,
+    Result, Song,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 
@@ -13,6 +14,7 @@ use crate::{
     client::{Client, aside},
     params::Params,
     records::{
+        access::is_bought,
         albums::AlbumRecord,
         artists::ArtistRecord,
         json::{List, loose},
@@ -31,6 +33,9 @@ struct AlbumReply {
     album: AlbumRecord,
     #[serde(default)]
     songs: List<SongRecord>,
+    /// Those that are still to come out.
+    #[serde(default, rename = "preSellSongIds", deserialize_with = "loose")]
+    unreleased: List<u64>,
 }
 
 #[derive(Deserialize)]
@@ -93,17 +98,26 @@ impl Client {
             self.ask_aside::<AlbumNowReply>(&now),
         )
         .await?;
-        let songs = self.songs_from(
-            reply.songs.usable(page.label())?,
-            privileges.unwrap_or_default().data,
-        );
+        let privileges = privileges.unwrap_or_default().data;
+        let bought = is_bought(&privileges.items);
+        let mut songs = self.songs_from(reply.songs.usable(page.label())?, privileges);
+        let unreleased = reply.unreleased.items;
+        for song in &mut songs {
+            if unreleased.contains(&song.id.0) && song.access.play != Playability::Playable {
+                song.access.play = Playability::Blocked(Block::Unreleased);
+            }
+        }
         let stats = now.map(|now| AlbumStats {
             saved: now.is_sub,
             save_count: now.sub_count,
             share_count: now.share_count,
             comment_count: now.comment_count,
         });
-        Ok(reply.album.into_album(songs, stats))
+        Ok(Album {
+            unreleased: u32::try_from(unreleased.len()).unwrap_or(u32::MAX),
+            bought,
+            ..reply.album.into_album(songs, stats)
+        })
     }
 
     pub(super) async fn artist(self: Arc<Self>, id: ArtistId) -> Result<Artist> {

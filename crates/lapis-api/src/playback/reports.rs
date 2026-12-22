@@ -33,10 +33,9 @@ use tokio::{
 use super::{
     line::{Context, line, with_fee},
     ncbl::{self, Secrets},
-    post::Post,
 };
 use crate::{
-    client::{Client, Engine, Tuning},
+    client::{Client, Engine},
     cookies,
     known::Terms,
     params::Params,
@@ -72,7 +71,6 @@ const DOUBLINGS: u32 = 6;
 
 pub struct Reports {
     path: PathBuf,
-    post: Post,
     desk: Mutex<Desk>,
     news: Notify,
 }
@@ -181,13 +179,12 @@ impl Journal {
 }
 
 impl Reports {
-    pub fn new(dir: &Path, tuning: &Tuning) -> io::Result<Self> {
-        Ok(Self {
+    pub fn new(dir: &Path) -> Self {
+        Self {
             path: dir.join(JOURNAL),
-            post: Post::new(&tuning.logs, tuning)?,
             desk: Mutex::default(),
             news: Notify::new(),
-        })
+        }
     }
 
     fn desk(&self) -> MutexGuard<'_, Desk> {
@@ -405,10 +402,10 @@ impl Client {
         }
         self.learn_fees(&files).await;
 
-        let jar = self.cookies_of(&engine.version, Some(epoch), PATH)?;
+        let jar = self.cookies_of(&engine, Some(epoch), PATH)?;
         let jar = LogCookies::from_line(&jar);
         let body = self.report_body(&files, &jar)?;
-        let headers = self.report_headers(engine, &jar, body.len())?;
+        let headers = self.report_headers(&engine, &jar, body.len())?;
         if whose() != (owner, epoch) {
             return Err(unsent(ErrorKind::SignedOut, "somebody else is signed in"));
         }
@@ -483,8 +480,9 @@ impl Client {
     /// An answer that is no success is one that takes nothing.
     async fn send_files(&self, headers: HeaderMap, body: Vec<u8>) -> Result<UploadRecord> {
         let url = format!("{}{PATH}?multiupload=true", self.tuning.logs);
-        let post = &self.reports.post;
-        let (status, body) = post
+        let lines = self.lines();
+        let (status, body) = lines
+            .logs
             .send(&url, headers, body)
             .await
             .map_err(|why| unsent(ErrorKind::Offline, why))?;

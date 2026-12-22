@@ -1,0 +1,191 @@
+//! Everything that leaves the machine takes the same way.
+
+use std::{
+    io::{Read, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+    thread,
+};
+
+use lapis_model::{Catalog, ErrorKind, Playback, SongId};
+
+use super::{Bench, audio, block_on, eventually, reports::started, server::Listener};
+use crate::{Proxy, ProxyProtocol, ProxyServer};
+
+const USER: &str = "somebody";
+const PASSWORD: &str = "p:@/ss";
+
+/// A proxy of both kinds. Whatever it is asked for, it finds on this machine.
+struct Relay {
+    port: u16,
+    /// Where it was asked to go.
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Relay {
+    fn start() -> Self {
+        let socket = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = socket.local_addr().expect("an address").port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        thread::spawn(move || {
+            for stream in socket.incoming().flatten() {
+                let log = log.clone();
+                thread::spawn(move || relay(stream, &log));
+            }
+        });
+        Self { port, seen }
+    }
+
+    fn proxy(&self, protocol: ProxyProtocol, password: &str) -> Proxy {
+        let server = ProxyServer::new(protocol, "127.0.0.1", self.port, Some(USER), Some(password));
+        Proxy::Custom(server.expect("a proxy"))
+    }
+
+    /// What it was asked for since the last time.
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.seen.lock().expect("no panic"))
+    }
+}
+
+/// Reads until the empty line, or what there is of it.
+fn head(stream: &mut TcpStream, mut start: Vec<u8>) -> std::io::Result<String> {
+    let mut byte = [0];
+    while !start.ends_with(b"\r\n\r\n") && stream.read(&mut byte)? > 0 {
+        start.push(byte[0]);
+    }
+    Ok(String::from_utf8_lossy(&start).into_owned())
+}
+
+fn relay(mut from: TcpStream, log: &Mutex<Vec<String>>) -> std::io::Result<()> {
+    let mut first = [0];
+    from.read_exact(&mut first)?;
+    let (target, start) = if first == [5] {
+        let mut methods = [0; 2];
+        from.read_exact(&mut methods)?;
+        assert_eq!(methods, [1, 2], "with a password, and nothing else");
+        from.write_all(&[5, 2])?;
+        let field = |from: &mut TcpStream| -> std::io::Result<String> {
+            let mut length = [0];
+            from.read_exact(&mut length)?;
+            let mut text = vec![0; length[0].into()];
+            from.read_exact(&mut text)?;
+            Ok(String::from_utf8(text).expect("text"))
+        };
+        from.read_exact(&mut first)?;
+        let login = (field(&mut from)?, field(&mut from)?);
+        let is_right = login.0 == USER && login.1 == PASSWORD;
+        from.write_all(&[1, u8::from(!is_right)])?;
+        if !is_right {
+            return Ok(());
+        }
+        let mut request = [0; 4];
+        from.read_exact(&mut request)?;
+        let host = match request[3] {
+            1 => {
+                let mut address = [0; 4];
+                from.read_exact(&mut address)?;
+                address.map(|part| part.to_string()).join(".")
+            }
+            3 => field(&mut from)?,
+            other => panic!("an address of kind {other}"),
+        };
+        let mut port = [0; 2];
+        from.read_exact(&mut port)?;
+        from.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?;
+        (
+            format!("{host}:{}", u16::from_be_bytes(port)),
+            String::new(),
+        )
+    } else {
+        let head = head(&mut from, first.to_vec())?;
+        // "somebody:p:@/ss"
+        if !head.contains("Basic c29tZWJvZHk6cDpAL3Nz") {
+            from.write_all(b"HTTP/1.1 407 x\r\ncontent-length: 0\r\n\r\n")?;
+            return Ok(());
+        }
+        let mut words = head.split(' ');
+        let (method, target) = (words.next(), words.next().expect("a target"));
+        if method == Some("CONNECT") {
+            from.write_all(b"HTTP/1.1 200 x\r\n\r\n")?;
+            (target.to_owned(), String::new())
+        } else {
+            let rest = target.strip_prefix("http://").expect("a whole address");
+            let host = rest.split('/').next().expect("a host");
+            // One request, so that all are seen here.
+            let start = head.replacen(&format!("http://{host}"), "", 1);
+            (
+                host.to_owned(),
+                start.replacen("\r\n", "\r\nconnection: close\r\n", 1),
+            )
+        }
+    };
+    log.lock().expect("no panic").push(target.clone());
+    let (_, port) = target.rsplit_once(':').expect("a port");
+    let mut to = TcpStream::connect(format!("127.0.0.1:{port}"))?;
+    to.write_all(start.as_bytes())?;
+    let (mut back, mut answer) = (from.try_clone()?, to.try_clone()?);
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut answer, &mut back);
+        let _ = back.shutdown(Shutdown::Both);
+    });
+    std::io::copy(&mut from, &mut to)?;
+    Ok(())
+}
+
+#[test]
+fn everything_goes_through_the_proxy_that_is_set() {
+    let files = Listener::start(|_| audio::part(0..100, 100));
+    let bench = Bench::with_files(&files);
+    bench.sign_in();
+    block_on(bench.api.set_reporting(true)).expect("on");
+    let relay = Relay::start();
+    let address = |listener: &Listener| listener.base.replace("http://", "");
+    let service = address(&bench.service);
+    let file_port = files.base.rsplit(':').next().expect("a port");
+    let songs = || block_on(bench.api.songs(vec![SongId(1)]));
+    let reports = || bench.service.count("/api/clientlog/encrypt/upload");
+
+    for protocol in [ProxyProtocol::Http, ProxyProtocol::Socks5] {
+        let set = |password| {
+            let proxy = relay.proxy(protocol, password);
+            block_on(bench.api.try_proxy(proxy.clone()))
+                .map(|()| bench.api.set_proxy(proxy).expect("set"))
+        };
+        assert_eq!(set(PASSWORD), Ok(()));
+        relay.asked();
+
+        songs().expect("songs");
+        assert_eq!(relay.asked().join(" "), service, "{protocol:?}");
+        let mut stream = block_on(bench.api.audio(audio::request(100, 0..100))).expect("a stream");
+        assert_eq!(audio::read(&mut stream).0.len(), 100);
+        // By its name: the proxy finds it, not this machine.
+        let host = relay.asked().remove(0);
+        assert!(
+            host.ends_with(&format!(".music.126.net:{file_port}")),
+            "{host}"
+        );
+
+        let sent = reports();
+        block_on(bench.api.report(started(1))).expect("written down");
+        eventually("the report", || reports() > sent);
+        assert!(relay.asked().contains(&service));
+
+        // Without the right login there is no way out, and none around it.
+        assert!(set("wrong").is_err());
+        let wrong = relay.proxy(protocol, "wrong");
+        bench.api.set_proxy(wrong).expect("set");
+        let seen = bench.service.seen().len();
+        songs().expect_err("no way out");
+        assert_eq!(bench.service.seen().len(), seen);
+        assert!(relay.asked().is_empty());
+    }
+
+    bench.api.set_proxy(Proxy::None).expect("set");
+    songs().expect("songs");
+    assert!(relay.asked().is_empty());
+    let nobody = ProxyServer::new(ProxyProtocol::Socks5, "127.0.0.1", 1, None, None);
+    let nobody = Proxy::Custom(nobody.expect("a proxy"));
+    let error = block_on(bench.api.try_proxy(nobody)).expect_err("nobody there");
+    assert_eq!(error.kind, ErrorKind::Offline);
+}

@@ -4,7 +4,12 @@ A gpui desktop music client. Work in progress: there is the shell of the main
 window (a sidebar whose sections fold and reorder, a top bar with its own
 window buttons, a player bar with a seek line), a component library, and a
 playlist page. All of it is fed with made-up data; the player bar counts
-seconds and plays nothing. Nothing talks to a network yet.
+seconds and plays nothing.
+
+What is to stand behind the window is there and not connected to it yet: the
+client of the music service, the player, the user's own files and what is kept
+between two runs. The examples of `lapis-api` and `lapis-player` try them out on
+the terminal. They talk to the real service with the user's own account.
 
 This repository builds on its own. It holds no request-signing material; signed
 requests go through a separate sign backend reached via `crates/lapis-signer-api`.
@@ -26,7 +31,8 @@ of its main branch through `[patch.crates-io]` in `Cargo.toml`.
 |---|---|
 | `lapis` | The application: window, pages, routing |
 | `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
-| `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. `cargo run -p lapis-api --example console` tries it on the terminal |
+| `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. Takes care of the proxy, of the sign backend and of which device the service sees. `cargo run -p lapis-api --example console` tries it on the terminal |
+| `lapis-disk` | What everything that keeps files needs: writing them safely, encrypting them for the Windows user, one process at a time, and telling others of changes |
 | `lapis-device` | The device identity shown to the service, derived from the machine or made up |
 | `lapis-player` | The play queue and play modes, and getting the sound of the current song |
 | `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |

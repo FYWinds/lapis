@@ -182,7 +182,7 @@ impl Client {
                 headers.insert(name, value);
             }
             let request = self
-                .transport
+                .lines()
                 .files
                 .request(method.clone(), url.clone())
                 .timeout(REQUEST_LIMIT)

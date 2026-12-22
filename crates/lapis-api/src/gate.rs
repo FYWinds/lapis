@@ -3,11 +3,13 @@
 use std::{
     collections::VecDeque,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use lapis_signer_api::Session;
+
+use crate::signing::{SignerKind, SigningStatus, SigningTrouble};
 
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const FAILURE_LIMIT: usize = 3;
@@ -64,6 +66,10 @@ pub struct Gate {
     key_requested: Option<Instant>,
     /// The signer failed: nothing brings signing back in this process.
     broken: bool,
+    /// Since when it is as it is.
+    since: SystemTime,
+    /// When the first key was refused.
+    keyless: Option<SystemTime>,
 }
 
 impl Gate {
@@ -80,11 +86,38 @@ impl Gate {
             spare: None,
             key_requested: None,
             broken: false,
+            since: SystemTime::now(),
+            keyless: None,
         }
     }
 
     pub fn health(&self) -> Health {
         self.health
+    }
+
+    pub fn status(&self, by: SignerKind) -> SigningStatus {
+        let degraded = |trouble, since| SigningStatus::Degraded {
+            trouble,
+            since,
+            probing: trouble == SigningTrouble::TurnedDown,
+        };
+        match self.health {
+            Health::Normal => SigningStatus::Working(by),
+            Health::Local if self.broken => degraded(SigningTrouble::Failed, self.since),
+            Health::Local => match self.keyless {
+                Some(since) => degraded(SigningTrouble::NoKey, since),
+                None => SigningStatus::Connecting,
+            },
+            Health::Global => degraded(SigningTrouble::Paused, self.since),
+            Health::Auto => degraded(SigningTrouble::TurnedDown, self.since),
+        }
+    }
+
+    /// Asking for a key has failed.
+    pub fn no_key(&mut self) {
+        if self.key.is_none() {
+            self.keyless.get_or_insert_with(SystemTime::now);
+        }
     }
 
     /// `None` when there is nothing to sign with, whatever the state of health.
@@ -152,7 +185,7 @@ impl Gate {
 
     pub fn give_up(&mut self) {
         self.broken = true;
-        self.health = Health::Local;
+        self.enter(Health::Local);
     }
 
     /// Takes in the status header of an answer to a signed request.
@@ -201,7 +234,7 @@ impl Gate {
 
     fn degrade(&mut self, to: Health) {
         if !self.broken {
-            self.health = to;
+            self.enter(to);
         }
     }
 
@@ -212,8 +245,15 @@ impl Gate {
     }
 
     fn recover(&mut self) {
-        self.health = Health::Normal;
+        self.enter(Health::Normal);
         self.failures.clear();
+    }
+
+    fn enter(&mut self, health: Health) {
+        if self.health != health {
+            self.health = health;
+            self.since = SystemTime::now();
+        }
     }
 }
 

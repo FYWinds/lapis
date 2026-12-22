@@ -14,6 +14,7 @@ mod playback;
 mod podcasts;
 #[cfg(feature = "probe")]
 mod probe;
+mod proxy;
 mod reports;
 mod search;
 mod server;
@@ -32,7 +33,9 @@ use lapis_device::Identity;
 use lapis_model::{Accounts, LoginStep, MediaRequest, Quality, Scene, SongId, Track};
 use server::{Listener, Service};
 
-use crate::{Api, Config, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS};
+use crate::{
+    Api, Config, Proxy, SignerConfig, Upkeep, client::Tuning, playback::audio::HOST_GROUPS,
+};
 
 /// Part of everything that must not show up in logs and errors.
 const SECRET: &str = "5EC2E7";
@@ -95,7 +98,7 @@ fn identity() -> Identity {
 fn tuning(base: &str) -> Tuning {
     Tuning {
         base: base.to_owned(),
-        proxy: false,
+        machine: identity,
         connect_timeout: Duration::from_secs(5),
         read_timeout: Duration::from_millis(300),
         poll_interval: Duration::from_millis(20),
@@ -119,23 +122,22 @@ pub fn divert(files: reqwest::ClientBuilder, tuning: &Tuning) -> reqwest::Client
         })
 }
 
-fn open(dir: &Path, base: &str, signer: SignerConfig, upkeep: Upkeep) -> Api {
-    open_as(identity(), dir, base, signer, upkeep)
+fn config(dir: &Path) -> Config {
+    collect_logs();
+    Config {
+        random_device: false,
+        proxy: Proxy::None,
+        data_dir: dir.to_owned(),
+        signer: SignerConfig::default(),
+        upkeep: STILL,
+    }
 }
 
-fn open_as(
-    identity: Identity,
-    dir: &Path,
-    base: &str,
-    signer: SignerConfig,
-    upkeep: Upkeep,
-) -> Api {
-    collect_logs();
+fn open(dir: &Path, base: &str, signer: SignerConfig, upkeep: Upkeep) -> Api {
     let config = Config {
-        identity,
-        upkeep,
-        data_dir: dir.to_owned(),
         signer,
+        upkeep,
+        ..config(dir)
     };
     Api::with_tuning(config, tuning(base)).expect("an API")
 }
@@ -186,13 +188,7 @@ impl Bench {
             files: Some(port.parse().expect("a number")),
             ..tuning(&service.base)
         };
-        let config = Config {
-            identity: identity(),
-            upkeep: STILL,
-            data_dir: dir.path().to_owned(),
-            signer: SignerConfig::default(),
-        };
-        let api = Api::with_tuning(config, tuning).expect("an API");
+        let api = Api::with_tuning(config(dir.path()), tuning).expect("an API");
         Self { api, service, dir }
     }
 

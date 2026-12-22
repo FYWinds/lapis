@@ -121,7 +121,7 @@ impl Client {
     }
 
     pub(super) async fn remove_device(self: Arc<Self>, device: DeviceKey) -> Result<()> {
-        if *device.0 == *self.identity.device_id {
+        if *device.0 == *self.state().device.identity.device_id {
             let detail = "this is the device itself; signing out is what it takes";
             return Err(Error::new(ErrorKind::Refused, detail));
         }
