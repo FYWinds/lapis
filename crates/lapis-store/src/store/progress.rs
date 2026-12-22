@@ -8,7 +8,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use super::{
     Profile,
-    cache::{album_key, episode_key, playlist_key, podcast_key},
+    cache::{CacheKey, episode_key, playlist_key},
     duration, millis,
 };
 use crate::Reply;
@@ -285,8 +285,8 @@ impl Profile {
             let mut lists = lists.await?;
             let keys = lists.iter().map(|list| match list.origin {
                 Origin::Playlist(id) => playlist_key(id),
-                Origin::Album(id) => album_key(id),
-                Origin::Podcast(id) => podcast_key(id),
+                Origin::Album(id) => CacheKey::album(id).name,
+                Origin::Podcast(id) => CacheKey::podcast(id).name,
                 // Nothing has this one.
                 _ => String::new(),
             });

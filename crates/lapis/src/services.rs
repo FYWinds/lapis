@@ -186,9 +186,6 @@ pub fn change_account(change: Change, cx: &App) {
     let _ = services(cx).changes.try_send(change);
 }
 
-/// The name in the cache for when the account was last seen.
-const SEEN: &str = "account-seen";
-
 /// Asks the service who is signed in now and what they may do, and has
 /// everything follow.
 pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
@@ -206,7 +203,7 @@ pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
             Err(error) => error,
         };
         log::warn!("the account may have changed: {error}");
-        let kept = profile.cached(CacheKey::<()>::other(SEEN)).await;
+        let kept = profile.cached(CacheKey::account_seen()).await;
         let kept = kept.ok().flatten().map(|kept| kept.saved_at);
         cx.update(|cx| {
             let library = services(cx).library.clone();
@@ -223,7 +220,12 @@ fn note_seen(cx: &mut App) {
     let services = services(cx);
     let library = services.library.clone();
     // It is written whether or not anybody waits.
-    drop(services.engine.profile().cache(CacheKey::other(SEEN), ()));
+    drop(
+        services
+            .engine
+            .profile()
+            .cache(CacheKey::account_seen(), ()),
+    );
     let now = jiff::Timestamp::now().as_millisecond();
     library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
 }

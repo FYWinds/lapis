@@ -167,7 +167,7 @@ fn is_reported(cx: &App) -> bool {
 impl RecentPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         fn records<T>(
-            name: &'static str,
+            key: fn() -> CacheKey<Vec<Played<T>>>,
             ask: impl Fn(&dyn lapis_model::Backend) -> lapis_model::Answer<Vec<Played<T>>> + 'static,
             came: impl Fn(&mut RecentPage, &mut Context<RecentPage>) + 'static,
             cx: &mut Context<RecentPage>,
@@ -175,7 +175,7 @@ impl RecentPage {
         where
             T: Clone + serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
         {
-            let records = cx.new(|cx| Asked::new(move || CacheKey::other(name), ask, cx));
+            let records = cx.new(|cx| Asked::new(key, ask, cx));
             cx.observe(&records, |_, _, cx| cx.notify()).detach();
             cx.subscribe(&records, move |this, _, _: &Answered, cx| came(this, cx))
                 .detach();
@@ -208,17 +208,32 @@ impl RecentPage {
             tab: Tab::Songs,
             turned: None,
             range: Range::All,
-            songs: records("recent_songs", |it| it.recent_songs(), Self::list_songs, cx),
+            songs: records(
+                CacheKey::recent_songs,
+                |it| it.recent_songs(),
+                Self::list_songs,
+                cx,
+            ),
             playlists: records(
-                "recent_playlists",
+                CacheKey::recent_playlists,
                 |it| it.recent_playlists(),
                 |_, _| {},
                 cx,
             ),
-            albums: records("recent_albums", |it| it.recent_albums(), |_, _| {}, cx),
-            podcasts: records("recent_podcasts", |it| it.recent_podcasts(), |_, _| {}, cx),
+            albums: records(
+                CacheKey::recent_albums,
+                |it| it.recent_albums(),
+                |_, _| {},
+                cx,
+            ),
+            podcasts: records(
+                CacheKey::recent_podcasts,
+                |it| it.recent_podcasts(),
+                |_, _| {},
+                cx,
+            ),
             episodes: records(
-                "recent_episodes",
+                CacheKey::recent_episodes,
                 |it| it.recent_episodes(),
                 Self::list_episodes,
                 cx,

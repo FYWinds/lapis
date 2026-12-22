@@ -255,8 +255,8 @@ impl HomeData {
     /// New episodes of the podcasts one subscribed to.
     pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
         let updates = self.updates.get_or_insert_with(|| {
-            let key = || CacheKey::other("podcast-updates");
-            let updates = cx.new(|cx| Asked::new(key, |it| it.podcast_updates(None), cx));
+            let updates = cx
+                .new(|cx| Asked::new(CacheKey::podcast_updates, |it| it.podcast_updates(None), cx));
             cx.observe(&updates, |_, _, cx| cx.notify()).detach();
             updates
         });
