@@ -18,7 +18,7 @@ use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast
 use crate::{
     engine::{Engine, EpisodeSpot},
     introduction::Chapters,
-    navigator, network, roaming,
+    navigator, roaming,
     route::Route,
     services::services,
     words,
@@ -170,9 +170,9 @@ impl Playback {
         self.look_up(cx);
         let songs = services(cx).songs.clone();
         cx.observe(&songs, |this, songs, cx| {
-            let song = this.current().and_then(|id| songs.read(cx).song(id));
-            if let Some(song) = song.filter(|&song| this.song.as_ref() != Some(song)) {
-                this.song = Some(song.clone());
+            let song = this.current().and_then(|id| songs.read(cx).shown(id));
+            if let Some(song) = song.filter(|song| this.song.as_ref() != Some(song)) {
+                this.song = Some(song);
                 cx.emit(Turned);
                 cx.notify();
             }
@@ -214,7 +214,7 @@ impl Playback {
         }
         match &now.state {
             PlayState::Failed(error) if error.kind == ErrorKind::Offline => {
-                network::heard::<()>(&Err(error.clone()), cx);
+                services(cx).engine.heard(error);
             }
             _ => {}
         }
@@ -339,11 +339,11 @@ impl Playback {
         self.looking = Task::ready(());
         self.lost = false;
         let track = self.snapshot.queue.current().map(|entry| entry.track);
+        if !matches!(track, Some(Track::Episode(_))) {
+            self.set_episode(None, cx);
+        }
         let everything = services(cx);
         let engine = &everything.engine;
-        if !matches!(track, Some(Track::Episode(_))) {
-            self.set_episode(None);
-        }
         let (track, id) = match track {
             Some(track @ Track::Song(id)) => (track, id),
             Some(Track::File(id)) => {
@@ -358,16 +358,15 @@ impl Playback {
                     Item::Song(_) | Item::Cloud(_) => None,
                 });
                 if own.is_some() {
-                    self.set_episode(own);
+                    self.set_episode(own, cx);
                     return;
                 }
-                let episode = everything.backend().episode(id);
+                let episode = everything.ask(|it| it.episode(id));
                 self.looking = cx.spawn(async move |this, cx| {
                     let episode = episode.await;
                     let _ = this.update(cx, |this, cx| {
-                        network::heard(&episode, cx);
                         this.lost = episode.is_err();
-                        this.set_episode(episode.ok().map(Arc::new));
+                        this.set_episode(episode.ok().map(Arc::new), cx);
                         cx.emit(Turned);
                         cx.notify();
                     });
@@ -420,7 +419,11 @@ impl Playback {
         });
     }
 
-    fn set_episode(&mut self, episode: Option<Arc<Episode>>) {
+    fn set_episode(&mut self, episode: Option<Arc<Episode>>, cx: &mut Context<Self>) {
+        if let Some(episode) = &episode {
+            let known = services(cx).episodes.clone();
+            known.update(cx, |known, cx| known.add([episode.clone()], cx));
+        }
         self.chapters = episode.as_deref().map(Chapters::of);
         self.episode = episode;
     }

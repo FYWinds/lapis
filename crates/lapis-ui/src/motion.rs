@@ -37,6 +37,18 @@ pub fn paced(length: Duration) -> Duration {
     length * PACE.load(Ordering::Relaxed)
 }
 
+/// Part of the way from one to the other.
+pub fn mix(from: f32, to: f32, part: f32) -> f32 {
+    from + (to - from) * part
+}
+
+/// From 0 to 1 between the two, which may be the wrong way round, and gently at
+/// both ends.
+pub fn smoothstep(from: f32, to: f32, at: f32) -> f32 {
+    let part = ((at - from) / (to - from)).clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
 /// Seconds since something began, as far as it moves.
 pub fn passed(since: Instant) -> f32 {
     elapsed(since, Instant::now()).as_secs_f32()

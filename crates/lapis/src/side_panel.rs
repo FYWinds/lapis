@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Global, IntoElement, Pixels, Render, SharedString,
-    Subscription, Task, WeakEntity, Window, canvas, div, prelude::*, px, white,
+    Subscription, WeakEntity, Window, canvas, div, prelude::*, px, white,
 };
 use gpui_base::Easing;
-use lapis_model::Track;
+use lapis_model::{Reactions, Track};
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
@@ -16,12 +16,13 @@ use lapis_ui::{
     motion,
 };
 
+use crate::asked::Asked;
 use crate::comments::{self, Comments, CommentsPane};
 use crate::episode_view::{self, EpisodeView};
 use crate::lyrics::{self, CurrentLyrics, FocusPoint, Island, LyricsView, Metrics};
 use crate::now::{self, Now};
 use crate::playback::{Playback, Turned};
-use crate::player::{self, From};
+use crate::player::{self, Door};
 use crate::queue_pane::QueuePane;
 use crate::services::services;
 use crate::{artwork, track_menu};
@@ -63,13 +64,12 @@ pub struct SidePanel {
     about_episode: Entity<EpisodeView>,
     /// Made when it is first looked at.
     written: Option<Entity<CommentsPane>>,
-    comments: Option<u64>,
+    reactions: Option<Entity<Asked<Reactions>>>,
     /// The track that is about.
     about: Option<Track>,
     palette: Palette,
     /// How high the head is, for the colours behind it.
     head: Pixels,
-    asking: Task<()>,
     /// Where it was drawn last, and its cover; that is not drawn while it is on
     /// its way to the full page.
     place: FloatRegion,
@@ -121,11 +121,10 @@ impl SidePanel {
             about_episode: cx
                 .new(|cx| EpisodeView::new(episode_view::Surface::Panel, Metrics::PANEL, cx)),
             written: None,
-            comments: None,
+            reactions: None,
             about: None,
             palette: Palette::NEUTRAL,
             head: px(0.),
-            asking: Task::ready(()),
             place: FloatRegion::new(),
             cover_place: FloatRegion::new(),
             is_away: false,
@@ -237,29 +236,14 @@ impl SidePanel {
             return;
         }
         self.about = track;
-        self.comments = None;
-        let Some(track) = track else {
-            return;
+        let about = match track {
+            Some(Track::File(_)) => Now::get(cx).and_then(|now| now.song).map(Track::Song),
+            track => track,
         };
-        let backend = services(cx).backend();
-        let song = match track {
-            Track::Song(id) => Some(id),
-            Track::File(_) => Now::get(cx).and_then(|now| now.song),
-            Track::Episode(_) => None,
-        };
-        let reactions = match track {
-            Track::Episode(_) => Some(backend.reactions(track)),
-            _ => song.map(|id| backend.reactions(Track::Song(id))),
-        };
-        self.asking = cx.spawn(async move |this, cx| {
-            if let Some(reactions) = reactions
-                && let Ok(reactions) = reactions.await
-            {
-                let _ = this.update(cx, |this, cx| {
-                    this.comments = Some(reactions.comment_count);
-                    cx.notify();
-                });
-            }
+        self.reactions = about.map(|track| {
+            let reactions = cx.new(|cx| Asked::fleeting(move |it| it.reactions(track), cx));
+            cx.observe(&reactions, |_, _, cx| cx.notify()).detach();
+            reactions
         });
     }
 
@@ -286,7 +270,7 @@ impl SidePanel {
                     .icon_size(px(15.))
                     .tooltip("放大")
                     .act(|_, cx| {
-                        player::open(From::Panel, cx);
+                        player::open(Door::Panel, cx);
                         None
                     }),
             )
@@ -565,7 +549,10 @@ impl SidePanel {
             .written
             .as_ref()
             .and_then(|pane| pane.read(cx).count(cx));
-        listed.or(self.comments)
+        listed.or_else(|| {
+            let reactions = self.reactions.as_ref()?.read(cx).value()?;
+            Some(reactions.comment_count)
+        })
     }
 
     fn written(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CommentsPane> {

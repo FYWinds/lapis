@@ -55,6 +55,7 @@ mod song_marks;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]
 mod song_rows;
 mod songs;
+mod stock;
 mod switch;
 mod tag_picker;
 #[allow(dead_code, reason = "the pages that need all of it are not built yet")]

@@ -114,8 +114,10 @@ pub fn queued(
     cx: &mut App,
 ) -> Menu {
     let is_first = pane.read_with(cx, |pane, _| pane.is_first(key));
-    let episode = pane.read_with(cx, |pane, _| pane.episode(key.1));
-    let episode = episode.ok().flatten();
+    let episode = match key.1 {
+        Track::Episode(id) => services(cx).episodes.read(cx).item(id).cloned(),
+        Track::Song(_) | Track::File(_) => None,
+    };
     let (play, remove) = (pane.clone(), pane.clone());
     let menu = Menu::new()
         .item(

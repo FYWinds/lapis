@@ -328,10 +328,12 @@ fn transfers_wait_for_the_network_and_for_an_account() -> Outcome {
     let held = || engine.downloads().state().held;
     until("somebody to load for", || !held());
 
-    engine.set_offline(true);
+    engine.heard(&lapis_model::Error::new(ErrorKind::Offline, "made up"));
+    engine.follow_network();
     until("a pause", held);
     let _ = block_on(engine.change(Change::SignOut));
-    engine.set_offline(false);
+    block_on(engine.ask(|it| it.playlist_tags()))?;
+    engine.follow_network();
     // The network alone is not enough.
     let _ = block_on(
         engine

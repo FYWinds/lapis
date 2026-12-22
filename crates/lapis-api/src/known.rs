@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use lapis_model::{EpisodeId, PlaylistId, PlaylistKind, Quality, SongId};
+use serde::{Deserialize, Serialize};
 
 use crate::records::access::Privilege;
 
@@ -28,7 +29,7 @@ pub struct KnownSong {
 }
 
 /// What reports repeat about a song, as the service sent it.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Terms {
     pub fee: i64,
     pub right_source: i64,

@@ -5,11 +5,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Global, Pixels, Window};
+use gpui::{App, Pixels, Window};
 use lapis_files::Item;
 use lapis_model::{
-    Artwork, Block, Episode, EpisodeId, EpisodeMark, Origin, Playability, PodcastId, Scene, Song,
-    Track,
+    Answer, Artwork, Backend, Block, Episode, EpisodeId, EpisodeMark, Origin, Playability,
+    PodcastId, Scene, Song, Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, length};
@@ -20,7 +20,23 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_actions::{self, Pick, copy_link, next_words};
 use crate::song_list::{Entry, Start};
+use crate::stock::{Item as Stocked, Stock};
 use crate::{artwork, navigator};
+
+/// The ones known so far.
+pub type Episodes = Stock<Episode>;
+
+impl Stocked for Episode {
+    type Id = EpisodeId;
+
+    fn id(&self) -> EpisodeId {
+        self.id
+    }
+
+    fn ask(backend: &dyn Backend, ids: Vec<EpisodeId>) -> Answer<Vec<Self>> {
+        backend.episodes(ids)
+    }
+}
 
 /// Where episodes of one podcast are played from.
 pub fn source(podcast: PodcastId, title: &Arc<str>) -> Source {
@@ -233,23 +249,11 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         .on_select(move |_, cx| mark(&marked, !all, cx))
 }
 
-/// What a list knew of the episode whose page is about to open.
-struct Opening(Arc<Episode>);
-
-impl Global for Opening {}
-
 /// Opens its page, which has something to show then before it has asked.
 pub fn open(episode: &Arc<Episode>, cx: &mut App) {
-    cx.set_global(Opening(episode.clone()));
+    let known = services(cx).episodes.clone();
+    known.update(cx, |known, cx| known.add([episode.clone()], cx));
     navigator::go(Route::Episode(episode.id), cx);
-}
-
-/// What is known of an episode without asking for it.
-pub fn known(id: EpisodeId, cx: &App) -> Option<Arc<Episode>> {
-    let opening = cx.try_global::<Opening>().map(|opening| &opening.0);
-    let playing = services(cx).playback.read(cx).episode();
-    let mut known = opening.into_iter().chain(playing);
-    known.find(|episode| episode.id == id).cloned()
 }
 
 /// Of one episode or of several. `start` plays them.

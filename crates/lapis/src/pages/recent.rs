@@ -8,7 +8,6 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, Render,
     SharedString, Window, div, prelude::*, px,
 };
-use gpui_base::input::InputState;
 use lapis_model::{
     AlbumSummary, Episode, Origin, Played, PlaylistSummary, PodcastSummary, Scene, Song,
 };
@@ -16,20 +15,21 @@ use lapis_player::queue::Source;
 use lapis_store::CacheKey;
 use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Card, CardGrid, CardShape, ComponentMeta, ComponentUse,
-    CoverArt, FindField, IconButton, IconName, ListHeader, Message, PageFrame, PageScroll, Section,
-    Select, SelectOption, Shelf, Tabs, TrackColumn, TrackRow, TrackTable, component_meta, metrics,
+    ActiveTheme, Button, Card, CardGrid, CardShape, ComponentMeta, ComponentUse, CoverArt,
+    IconName, ListHeader, Message, PageFrame, PageScroll, Section, Select, SelectOption, Shelf,
+    Tabs, TrackColumn, TrackRow, TrackTable, component_meta, metrics,
 };
 
 use super::common;
+use super::listing::{self, Listing};
 use super::search::Episodes;
 use crate::asked::{Answered, Asked};
-use crate::navigator::{self, Action, Headline, Page};
+use crate::navigator::{self, Headline, Page};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::services::services;
 use crate::settings;
-use crate::song_list::{Entry, Group, Headed, ListSpec, SongList};
+use crate::song_list::{Entry, Group, Headed, ListSpec};
 use crate::things::Thing;
 use crate::{account, cards, episodes};
 
@@ -92,11 +92,9 @@ pub struct RecentPage {
     albums: Records<AlbumSummary>,
     podcasts: Records<PodcastSummary>,
     episodes: Records<Episode>,
-    song_list: Option<Entity<SongList>>,
-    episode_list: Option<Entity<SongList>>,
+    song_list: Listing,
+    episode_list: Listing,
     episode_kind: Episodes,
-    find: Entity<InputState>,
-    shows_playing: bool,
     scroll: PageScroll,
 }
 
@@ -136,24 +134,6 @@ fn spec() -> ListSpec {
     spec
 }
 
-/// Puts records into the list, which is made with the first of them.
-fn fill(
-    list: &mut Option<Entity<SongList>>,
-    entries: Arc<[Entry]>,
-    spec: impl FnOnce() -> ListSpec,
-    scroll: &PageScroll,
-    cx: &mut Context<RecentPage>,
-) {
-    match list {
-        Some(list) => list.update(cx, |list, cx| list.replace(entries, cx)),
-        None => {
-            let made = cx.new(|cx| SongList::new(entries, spec(), scroll.clone(), cx));
-            cx.observe(&made, |_, _, cx| cx.notify()).detach();
-            *list = Some(made);
-        }
-    }
-}
-
 /// Where the user can have what is played here be noted.
 fn to_reporting() -> Button {
     Button::new("report-setting", "去设置里打开")
@@ -168,7 +148,8 @@ impl RecentPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         fn records<T>(
             name: &'static str,
-            ask: impl Fn(&dyn lapis_model::Backend) -> lapis_model::Answer<Vec<Played<T>>> + 'static,
+            ask: impl Fn(&Arc<dyn lapis_model::Backend>) -> lapis_model::Answer<Vec<Played<T>>>
+            + 'static,
             came: impl Fn(&mut RecentPage, &mut Context<RecentPage>) + 'static,
             cx: &mut Context<RecentPage>,
         ) -> Records<T>
@@ -195,15 +176,9 @@ impl RecentPage {
             this.list_episodes(cx);
         };
         common::on_return(Route::Recent, back, cx);
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("在记录里找"));
-        cx.observe(&find, |this, find, cx| {
-            let words = find.read(cx).value();
-            if let Some(songs) = &this.song_list {
-                songs.update(cx, |songs, cx| songs.look_for(words, cx));
-            }
-            cx.notify();
-        })
-        .detach();
+        let scroll = PageScroll::new();
+        let mut episode_list = Listing::new(&scroll);
+        episode_list.set_shown(false, cx);
         Self {
             tab: Tab::Songs,
             turned: None,
@@ -223,12 +198,10 @@ impl RecentPage {
                 Self::list_episodes,
                 cx,
             ),
-            song_list: None,
-            episode_list: None,
+            song_list: Listing::new(&scroll).searched("在记录里找", window, cx),
+            episode_list,
             episode_kind: Episodes::new(source()),
-            find,
-            shows_playing: false,
-            scroll: PageScroll::new(),
+            scroll,
         }
     }
 
@@ -261,7 +234,7 @@ impl RecentPage {
             .collect();
         let shared = services(cx).songs.clone();
         shared.update(cx, |shared, cx| shared.add(songs, cx));
-        let spec = || {
+        let spec = |_: &mut Context<Self>| {
             let mut spec = spec();
             spec.columns = Rc::new(|_, _| {
                 use TrackColumn::*;
@@ -269,17 +242,7 @@ impl RecentPage {
             });
             spec
         };
-        let is_new = self.song_list.is_none();
-        fill(&mut self.song_list, entries, spec, &self.scroll, cx);
-        if let Some(list) = self.song_list.clone().filter(|_| is_new) {
-            let words = self.find.read(cx).value();
-            list.update(cx, |list, cx| {
-                list.look_for(words, cx);
-                if self.shows_playing {
-                    list.show_playing(cx);
-                }
-            });
-        }
+        self.song_list.show(entries, spec, cx);
         cx.notify();
     }
 
@@ -296,7 +259,7 @@ impl RecentPage {
             .collect();
         self.episode_kind.add(all.iter().map(|played| &played.item));
         let kind = self.episode_kind.clone();
-        let spec = || {
+        let spec = |_: &mut Context<Self>| {
             let mut spec = spec();
             spec.columns = Rc::new(|_, _| {
                 use TrackColumn::*;
@@ -307,7 +270,7 @@ impl RecentPage {
             spec.kind = Some(Rc::new(kind));
             spec
         };
-        fill(&mut self.episode_list, entries, spec, &self.scroll, cx);
+        self.episode_list.show(entries, spec, cx);
         cx.notify();
     }
 
@@ -317,14 +280,8 @@ impl RecentPage {
         }
         self.tab = tab;
         self.turned = Some(Instant::now());
-        for (list, its) in [
-            (&self.song_list, Tab::Songs),
-            (&self.episode_list, Tab::Podcasts),
-        ] {
-            if let Some(list) = list {
-                list.update(cx, |list, cx| list.set_shown(tab == its, cx));
-            }
-        }
+        self.song_list.set_shown(tab == Tab::Songs, cx);
+        self.episode_list.set_shown(tab == Tab::Podcasts, cx);
         cx.notify();
     }
 
@@ -339,12 +296,6 @@ impl RecentPage {
         (self.songs.read(cx).value()).is_some_and(|songs| !songs.is_empty())
     }
 
-    fn with_songs(&self, cx: &mut App, act: impl FnOnce(&mut SongList, &mut Context<SongList>)) {
-        if let Some(songs) = self.song_list.clone() {
-            songs.update(cx, act);
-        }
-    }
-
     // Drawing.
 
     fn header(&self, cx: &mut Context<Self>) -> ListHeader {
@@ -352,48 +303,14 @@ impl RecentPage {
         if self.tab != Tab::Songs || !self.has_songs(cx) {
             return header;
         }
-        let nothing = (self.song_list.as_ref()).is_none_or(|list| list.read(cx).is_empty());
-        let playback = services(cx).playback.read(cx);
-        let (label, icon) = if playback.is_from(Origin::Recent) && playback.is_playing() {
-            ("暂停", IconName::PauseFilled)
-        } else {
-            ("播放全部", IconName::PlayFilled)
-        };
+        let pick = cx.listener(|this, _, _, cx| this.song_list.toggle_picking(cx));
         let actions = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(
-                Button::new("play-all", label)
-                    .icon(icon)
-                    .variant(ButtonVariant::Primary)
-                    .min_width(px(102.))
-                    .disabled(nothing)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, |songs, cx| songs.play_all(cx));
-                    })),
-            )
-            .child(
-                Button::new("shuffle-all", "随机播放")
-                    .icon(IconName::Shuffle)
-                    .disabled(nothing)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, |songs, cx| songs.play_shuffled(cx));
-                    })),
-            )
-            .child(
-                IconButton::new("pick", IconName::ListChecks)
-                    .tooltip("多选")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.with_songs(cx, |songs, cx| {
-                            if songs.is_picking() {
-                                songs.drop_picks(cx);
-                            } else {
-                                songs.start_picking(cx);
-                            }
-                        });
-                    })),
-            );
+            .child(self.song_list.play_button(cx))
+            .child(self.song_list.shuffle_button(cx))
+            .child(Listing::pick_button(pick));
         header.aside(actions)
     }
 
@@ -431,7 +348,7 @@ impl RecentPage {
                 .items_center()
                 .gap(px(4.))
                 .child(range)
-                .child(FindField::new("find", &self.find));
+                .children(self.song_list.find_field());
             row = row.tools(tools);
         }
         common::section().child(row)
@@ -498,9 +415,8 @@ impl RecentPage {
                 if let Some(missing) = self.missing(&self.songs, || self.rows_pending(), cx) {
                     return div().child(missing);
                 }
-                let list = self.song_list.clone();
-                if list.as_ref().is_some_and(|list| !list.read(cx).is_empty()) {
-                    return div().children(list);
+                if self.song_list.len(cx) > 0 {
+                    return div().children(self.song_list.songs().cloned());
                 }
                 let all = cx.listener(|this, _, _, cx| this.look_back(Range::All, cx));
                 let none = Message::new(IconName::History, "这段时间里没有听过歌")
@@ -566,7 +482,7 @@ impl RecentPage {
                 });
                 let heard = Section::new("episodes", "听过的节目");
                 let heard = if self.episodes.read(cx).load().error().is_some()
-                    && self.episode_list.is_none()
+                    && self.episode_list.songs().is_none()
                 {
                     let records = self.episodes.clone();
                     Some(heard.child(common::part_failed(
@@ -576,7 +492,7 @@ impl RecentPage {
                         },
                     )))
                 } else {
-                    let list = self.episode_list.clone();
+                    let list = self.episode_list.songs().cloned();
                     let list = list.filter(|list| !list.read(cx).is_empty());
                     list.map(|list| heard.child(list))
                 };
@@ -606,31 +522,17 @@ impl Page for RecentPage {
     }
 
     fn headline(this: &Entity<Self>, _: &mut Window, cx: &mut App) -> Option<Headline> {
-        let page = this.clone();
-        let playback = services(cx).playback.read(cx);
-        Some(Headline {
-            title: TITLE.into(),
-            cover: CoverArt::Sign(IconName::History),
-            playing: playback.is_from(Origin::Recent) && playback.is_playing(),
-            play: this.read(cx).has_songs(cx).then(|| {
-                let play: Action = Rc::new(move |_, cx| {
-                    page.update(cx, |page, cx| {
-                        page.with_songs(cx, |songs, cx| songs.play_all(cx));
-                    });
-                });
-                play
-            }),
-        })
+        let this = this.read(cx);
+        let songs = this.song_list.songs().filter(|_| this.has_songs(cx));
+        let cover = CoverArt::Sign(IconName::History);
+        Some(listing::headline(TITLE, cover, songs.cloned(), cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {
         this.update(cx, |this, cx| {
             this.turn_to(Tab::Songs, cx);
             this.look_back(Range::All, cx);
-            match &this.song_list {
-                Some(songs) => songs.read(cx).show_playing(cx),
-                None => this.shows_playing = true,
-            }
+            this.song_list.show_playing(cx);
         });
     }
 }
@@ -650,24 +552,16 @@ impl Render for RecentPage {
             div().px(px(metrics::GUTTER)).pb(px(8.)).child(notice)
         });
         let body = self.body(cx);
-        let mut frame = frame
+        let frame = frame
             .child(self.header(cx))
             .children(notice)
             .child(self.tabs(cx))
             .child(common::come(body, self.turned, window, cx));
-        let list = match self.tab {
-            Tab::Songs => self.song_list.clone(),
-            Tab::Podcasts => self.episode_list.clone(),
-            Tab::Playlists | Tab::Albums => None,
+        let frame = match self.tab {
+            Tab::Songs => self.song_list.frame(frame, window, cx),
+            Tab::Podcasts => self.episode_list.over(frame, window, cx),
+            Tab::Playlists | Tab::Albums => frame,
         };
-        if let Some(list) = list {
-            if self.tab == Tab::Songs {
-                frame = frame.guide(list.read(cx).guide(cx));
-            }
-            for floating in SongList::above(&list, window, cx) {
-                frame = frame.above(floating);
-            }
-        }
         ComponentUse::new(&META).tag(frame)
     }
 }
