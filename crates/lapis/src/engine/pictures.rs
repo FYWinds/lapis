@@ -555,7 +555,6 @@ async fn load(client: &Client, url: Url) -> Result<Bytes> {
         return Err(Error::new(kind, status.to_string()));
     }
     let length = answer.content_length().unwrap_or(0) as usize;
-    log::debug!("a picture, {size}: {length} bytes to come");
     let mut file = BytesMut::with_capacity(length.min(LARGEST));
     while let Some(piece) = answer.chunk().await.map_err(broken)? {
         if file.len() + piece.len() > LARGEST {

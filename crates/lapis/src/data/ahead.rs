@@ -2,6 +2,7 @@
 //! at once on a bad network and also without one.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,10 +15,11 @@ use lapis_store::{Pin, Profile};
 
 use crate::services::services;
 
-/// So many songs are asked for at once, and on a slow line: what has come so far
-/// is kept, whatever becomes of the rest.
-const LOT: usize = 500;
-const SMALL_LOT: usize = 60;
+/// How many songs are asked for at once.
+const LOTS: RangeInclusive<f32> = 60.0..=500.0;
+/// How long one answer is to take: what has come so far is kept, whatever
+/// becomes of the rest.
+const TAKES: Duration = Duration::from_secs(3);
 /// A page that opens asks for what is on screen first.
 const SETTLED: Duration = Duration::from_secs(2);
 /// The start has enough to load.
@@ -38,16 +40,16 @@ pub fn complete<P: 'static>(playlist: &Playlist, cx: &mut Context<P>) -> Task<()
     cx.spawn(async move |_, cx| {
         cx.background_executor().timer(SETTLED).await;
         let mut rest = &entries[..];
+        let mut lot = Lot::new();
         while !rest.is_empty() && has_room(false, cx).await {
+            let ids = lot.take(&mut rest);
+            let (count, since) = (ids.len(), Instant::now());
             let asked = cx.update(|cx| {
-                let lot = rest.split_off(..lot(cx).min(rest.len()))?;
-                let ids = lot.iter().map(|entry| entry.song).collect();
                 let songs = services(cx).songs.clone();
-                Some(songs.update(cx, |songs, cx| songs.fetch(ids, cx)))
+                songs.update(cx, |songs, cx| songs.fetch(ids, cx))
             });
-            if let Some(asked) = asked {
-                asked.await;
-            }
+            asked.await;
+            lot.took(count, since.elapsed());
         }
     })
 }
@@ -70,7 +72,7 @@ async fn has_room(after_pages: bool, cx: &mut AsyncApp) -> bool {
     }
 }
 
-/// Whether what plays is still loading on a line that may not do for more.
+/// Whether what plays is still loading and may need all of the line.
 fn is_hungry(cx: &App) -> bool {
     let engine = &services(cx).engine;
     let position = engine.player().position();
@@ -78,17 +80,30 @@ fn is_hungry(cx: &App) -> bool {
         PlayState::Loading => true,
         PlayState::Playing => {
             let end = position.length.unwrap_or_default();
-            engine.is_slow() && position.buffered.end + Duration::from_secs(1) < end
+            position.buffered.end + Duration::from_secs(1) < end
         }
         _ => false,
     }
 }
 
-fn lot(cx: &App) -> usize {
-    if services(cx).engine.is_slow() {
-        SMALL_LOT
-    } else {
-        LOT
+/// How many songs to ask for next.
+struct Lot(f32);
+
+impl Lot {
+    fn new() -> Self {
+        Self(*LOTS.start())
+    }
+
+    /// Takes them from the beginning of `rest`.
+    fn take(&self, rest: &mut &[TrackEntry]) -> Vec<SongId> {
+        let (lot, left) = rest.split_at(rest.len().min(self.0 as usize));
+        *rest = left;
+        lot.iter().map(|entry| entry.song).collect()
+    }
+
+    fn took(&mut self, count: usize, time: Duration) {
+        let share = TAKES.as_secs_f32() / time.as_secs_f32().max(0.001);
+        self.0 = (count as f32 * share).clamp(*LOTS.start(), *LOTS.end());
     }
 }
 
@@ -212,12 +227,12 @@ async fn keep(
         }
     };
     let mut rest = &entries[..];
+    let mut lot = Lot::new();
     while !rest.is_empty() {
         if !has_room(true, cx).await {
             return Err(Error::new(ErrorKind::Offline, "the network is gone"));
         }
-        let lot = cx.update(|cx| rest.split_off(..lot(cx).min(rest.len())));
-        let ids: Vec<SongId> = lot.into_iter().flatten().map(|entry| entry.song).collect();
+        let ids = lot.take(&mut rest);
         // A page may have got them by now.
         let known = profile.cached_songs(ids.clone()).await.unwrap_or_default();
         let known: HashSet<SongId> = known.iter().map(|song| song.value.id).collect();
@@ -226,8 +241,10 @@ async fn keep(
             continue;
         }
         asked += 1;
+        let (count, since) = (missing.len(), Instant::now());
         let songs = cx.update(|cx| services(cx).ask(|it| it.songs(missing)));
         drop(profile.cache_songs(songs.await?));
+        lot.took(count, since.elapsed());
     }
     Ok(asked)
 }

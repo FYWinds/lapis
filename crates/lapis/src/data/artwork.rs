@@ -21,7 +21,7 @@ use crate::services::services;
 const AT_ONCE: usize = 16;
 /// The same while the service takes long to answer: its answers come over one
 /// connection, which would get as much of the line as one picture.
-const FEW: usize = 3;
+const FEW: usize = 4;
 /// And so many more that are larger than all of those: a cover that fills half
 /// of the page does not wait for a shelf of small ones.
 const LARGER: usize = 2;
@@ -488,7 +488,7 @@ impl ArtworkCache {
 
     fn start(&mut self, cx: &mut Context<Self>) {
         self.give_up();
-        self.at_once = if services(cx).engine.is_slow() {
+        self.at_once = if services(cx).engine.is_waiting() {
             FEW
         } else {
             AT_ONCE

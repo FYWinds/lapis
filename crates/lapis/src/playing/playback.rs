@@ -383,11 +383,26 @@ impl Playback {
             return self.set_episode(own, cx);
         }
         let episode = services.ask(|it| it.episode(id));
+        let profile = services.engine.profile();
+        let kept = profile.cached_episodes(vec![id]);
         self.looking = cx.spawn(async move |this, cx| {
+            let kept = kept.await.unwrap_or_default().into_iter().next();
+            let is_kept = kept.is_some();
+            if let Some(kept) = kept {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_episode(Arc::new(kept.value), cx);
+                    cx.emit(Turned);
+                    cx.notify();
+                });
+            }
             let episode = episode.await;
             let _ = this.update(cx, |this, cx| {
                 match episode {
-                    Ok(episode) => this.set_episode(Arc::new(episode), cx),
+                    Ok(episode) => {
+                        drop(profile.cache_episodes(vec![episode.clone()]));
+                        this.set_episode(Arc::new(episode), cx);
+                    }
+                    Err(_) if is_kept => return,
                     Err(_) => this.details = Details::Lost,
                 }
                 cx.emit(Turned);

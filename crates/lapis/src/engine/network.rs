@@ -21,31 +21,20 @@ const SLOW: Duration = Duration::from_millis(1_200);
 /// One that takes longer than this waits for something else than the line.
 const STUCK: Duration = Duration::from_secs(30);
 
+#[derive(Default)]
 pub(super) struct Line {
     reach: Mutex<Reach>,
     changed: Signal,
     pace: Mutex<Pace>,
 }
 
-/// How quickly answers come.
+/// Whether answers come.
+#[derive(Default)]
 struct Pace {
     /// When the questions were asked that have no answer yet.
     open: Vec<Instant>,
-    was_slow: bool,
-}
-
-impl Default for Line {
-    fn default() -> Self {
-        Self {
-            reach: Mutex::default(),
-            changed: Signal::default(),
-            pace: Mutex::new(Pace {
-                open: Vec::new(),
-                // Nobody knows before the first answer.
-                was_slow: true,
-            }),
-        }
-    }
+    /// There was one before.
+    has_answered: bool,
 }
 
 /// A question without an answer.
@@ -80,10 +69,10 @@ impl Line {
         }
     }
 
-    fn is_slow(&self) -> bool {
+    fn is_waiting(&self) -> bool {
         let pace = lock(&self.pace);
         let waits = |since: &Instant| (SLOW..STUCK).contains(&since.elapsed());
-        pace.was_slow || pace.open.iter().any(waits)
+        !pace.has_answered || pace.open.iter().any(waits)
     }
 }
 
@@ -93,21 +82,18 @@ impl Engine {
     pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
         let (answer, line) = (ask(&self.backend), self.line.clone());
         Box::pin(async move {
-            let open = Open::new(line.clone());
+            let _open = Open::new(line.clone());
             let answer = answer.await;
-            let took = open.1.elapsed();
-            if answer.is_ok() && took < STUCK {
-                lock(&line.pace).was_slow = took > SLOW;
-            }
+            lock(&line.pace).has_answered |= answer.is_ok();
             line.heard(answer.as_ref().err());
             answer
         })
     }
 
-    /// Whether answers take long, so that whatever can wait should leave the
-    /// line to them.
-    pub fn is_slow(&self) -> bool {
-        self.line.is_slow()
+    /// Whether an answer takes long to come, so that whatever can wait should
+    /// leave the line to it. Before the first one nobody knows how long that is.
+    pub fn is_waiting(&self) -> bool {
+        self.line.is_waiting()
     }
 
     /// The player could not go on, for this reason.
