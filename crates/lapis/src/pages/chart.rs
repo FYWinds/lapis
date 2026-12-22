@@ -17,8 +17,8 @@ use lapis_model::{
 use lapis_store::CacheKey;
 use lapis_ui::format::{self, thousands};
 use lapis_ui::{
-    Button, Chip, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Message,
-    PageFrame, PageHeader, PageScroll, PlaceCard, PlaceSize, Tabs, TrackColumn, TrackRow,
+    Button, Cell, Chip, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Message,
+    Moved, PageFrame, PageHeader, PageScroll, PlaceCard, PlaceSize, Tabs, TrackColumn, TrackRow,
     TrackTable, component_meta, metrics, page_width,
 };
 
@@ -228,7 +228,11 @@ impl ChartPage {
             let Some((rank, last)) = place.ok().flatten() else {
                 return row;
             };
-            row.moved(moved(rank, last)).leads(rank <= APART as u32)
+            let row = row.leads(rank <= APART as u32);
+            match moved(rank, last) {
+                Some(way) => row.cell(TrackColumn::Move, Cell::Any(Moved(way).into_any_element())),
+                None => row,
+            }
         }));
         spec
     }

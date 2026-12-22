@@ -86,7 +86,7 @@ mod tip;
 mod toast;
 mod toggle;
 mod toned;
-mod track_row;
+mod track;
 mod unveil;
 mod window_controls;
 
@@ -175,7 +175,7 @@ pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};
 pub use toggle::Toggle;
 pub use toned::Toned;
-pub use track_row::{Picked, TrackColumn, TrackRow, TrackTable};
+pub use track::{Cell, Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
 
