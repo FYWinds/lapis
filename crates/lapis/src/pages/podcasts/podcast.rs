@@ -789,20 +789,22 @@ impl PodcastPage {
     }
 
     fn tab_row(&self, podcast: &Podcast, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = TABS.iter().position(|(tab, _)| *tab == self.tab);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(TABS.iter().map(|(_, name)| *name))
-            .count(0, thousands(podcast.summary.episode_count as usize))
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx));
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
+            .count(
+                Tab::Episodes,
+                thousands(podcast.summary.episode_count as usize),
+            )
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         // Once they are there they know better.
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .or(podcast.comment_count);
         if let Some(comments) = comments.filter(|count| *count > 0) {
-            row = row.count(1, count(comments));
+            row = row.count(Tab::Comments, count(comments));
         }
         if self.tab == Tab::Episodes {
             row = row.tools(FindField::new("find", &self.find));
@@ -1249,7 +1251,7 @@ impl Render for PodcastPage {
             }
             _ => frame
                 .child(PageHeader::loading(window, cx))
-                .child(section().child(Tabs::new("tabs", 0).divider(true).items(["节目", "评论"])))
+                .child(section().child(Tabs::new("tabs", Tab::Episodes).divider(true).items(TABS)))
                 .child(self.pending()),
         };
         ComponentUse::new(&META).tag(page)

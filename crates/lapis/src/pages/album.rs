@@ -45,7 +45,6 @@ const PENDING: usize = 12;
 const OTHERS: usize = 12;
 /// How often a download that goes on is looked at.
 const LOOK: Duration = Duration::from_millis(300);
-const TABS: [&str; 3] = ["歌曲", "评论", "详情"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -54,7 +53,11 @@ enum Tab {
     Details,
 }
 
-const ORDER: [Tab; 3] = [Tab::Songs, Tab::Comments, Tab::Details];
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Songs, "歌曲"),
+    (Tab::Comments, "评论"),
+    (Tab::Details, "详情"),
+];
 
 /// How much of the album is on this machine.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -484,14 +487,13 @@ impl AlbumPage {
     }
 
     fn tab_row(&self, album: &Album, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = ORDER.iter().position(|tab| *tab == self.tab);
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
+        let mut row = Tabs::new("tabs", self.tab)
             .items(TABS)
-            .count(0, thousands(album.songs.len()))
+            .count(Tab::Songs, thousands(album.songs.len()))
             .divider(true)
             .on_change({
                 let this = cx.entity();
-                move |index, _, cx| this.update(cx, |this, cx| this.turn_to(ORDER[index], cx))
+                move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         // Once they are there they know better.
         let comments = (self.comments.as_ref())
@@ -499,7 +501,7 @@ impl AlbumPage {
             .or(album.stats.map(|stats| stats.comment_count))
             .unwrap_or(0);
         if comments > 0 {
-            row = row.count(1, format::count(comments));
+            row = row.count(Tab::Comments, format::count(comments));
         }
         if let Some(find) = self.listing.find_field() {
             row = row.tools(find);
@@ -682,7 +684,10 @@ impl Render for AlbumPage {
                 }
                 _ => frame
                     .child(PageHeader::loading(window, cx))
-                    .child(common::section().child(Tabs::new("tabs", 0).items(TABS).divider(true)))
+                    .child(
+                        common::section()
+                            .child(Tabs::new("tabs", Tab::Songs).items(TABS).divider(true)),
+                    )
                     .child(
                         TrackTable::new("pending", PENDING, &self.scroll, |index, _, _| {
                             TrackRow::loading(index, index)

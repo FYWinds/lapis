@@ -166,12 +166,7 @@ impl Card {
             CardShape::Row => px(8.),
             _ => px(12.),
         };
-        let bar = |part: f32, height: f32| {
-            Skeleton::new()
-                .w(relative(part))
-                .h(px(height))
-                .rounded_full()
-        };
+        let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
         let part = |offset: usize| 0.44 + 0.1 * ((index * 3 + offset) % 5) as f32;
         let words = div()
             .min_w_0()

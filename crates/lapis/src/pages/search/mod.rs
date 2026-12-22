@@ -84,8 +84,10 @@ const TABS: [(Tab, &str, &str); 9] = [
 ];
 
 impl Tab {
-    fn place(self) -> usize {
-        TABS.iter().position(|(tab, ..)| *tab == self).unwrap_or(0)
+    /// Its name, and what one counts in it.
+    fn words(self) -> (&'static str, &'static str) {
+        let words = TABS.iter().find(|(tab, ..)| *tab == self);
+        words.map_or(("", ""), |(_, label, unit)| (*label, *unit))
     }
 
     fn of(kind: SearchKind) -> Self {
@@ -648,13 +650,13 @@ impl SearchPage {
 
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_narrow = page_width(window, cx) < px(NARROW);
-        let row = Tabs::new("tabs", self.tab.place())
-            .items(TABS.map(|(_, label, _)| label))
+        let row = Tabs::new("tabs", self.tab)
+            .items(TABS.map(|(tab, label, _)| (tab, label)))
             .divider(true)
             .tight(is_narrow)
             .on_change({
                 let this = cx.entity();
-                move |index, _, cx| this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx))
+                move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         let row = match self.tools(is_narrow, cx) {
             Some(tools) => row.tools(tools),
@@ -676,7 +678,7 @@ impl SearchPage {
         let total = total.filter(|total| *total > 0 && !is_narrow);
         let theme = cx.theme();
         let total = total.map(|total| {
-            let unit = TABS[self.tab.place()].2;
+            let (_, unit) = self.tab.words();
             div()
                 .flex_none()
                 .whitespace_nowrap()
@@ -856,7 +858,7 @@ impl SearchPage {
     }
 
     fn section(&self, tab: Tab, all: &SearchOverview, cx: &mut Context<Self>) -> Section {
-        let (_, label, unit) = TABS[tab.place()];
+        let (label, unit) = tab.words();
         let more = match tab.total(all) {
             Some(total) => format!("全部 {} {unit}", thousands(total as usize)),
             None => "查看全部".into(),
@@ -880,11 +882,9 @@ impl SearchPage {
             return None;
         }
         let shape = shape(tab);
-        let shelf = Shelf::new(
-            TABS[tab.place()].1,
-            items.len(),
-            move |at, width, window, cx| card(&items[at], width, window, cx),
-        );
+        let shelf = Shelf::new(tab.words().0, items.len(), move |at, width, window, cx| {
+            card(&items[at], width, window, cx)
+        });
         Some(self.section(tab, all, cx).child(shelf.shape(shape)))
     }
 
@@ -915,7 +915,7 @@ impl SearchPage {
             Some(correction) => correction.words.clone(),
             None => self.shown.words(),
         };
-        let (_, label, _) = TABS[self.tab.place()];
+        let (label, _) = self.tab.words();
         let this = cx.entity();
         Message::new(IconName::Search, format!("没有和「{words}」有关的{label}"))
             .text("别的类别里有")

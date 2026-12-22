@@ -366,7 +366,7 @@ impl Render for FormsDemo {
         )
         .child(
             Tabs::new("sections", self.section)
-                .items(SECTIONS)
+                .items((0..).zip(SECTIONS))
                 .divider(true)
                 .on_change(Self::set(cx, |this, index| this.section = index)),
         )
@@ -374,7 +374,7 @@ impl Render for FormsDemo {
         .child(
             div().pt(px(8.)).child(
                 Tabs::new("library", self.library)
-                    .items(LIBRARY)
+                    .items((0..).zip(LIBRARY))
                     .on_change(Self::set(cx, |this, index| this.library = index)),
             ),
         );

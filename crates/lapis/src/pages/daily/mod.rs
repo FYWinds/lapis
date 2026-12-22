@@ -433,7 +433,7 @@ impl DailyPage {
                         .h(px(17.))
                         .flex()
                         .items_center()
-                        .child(Skeleton::new().w(px(130.)).h(px(9.)).rounded_full()),
+                        .child(Skeleton::bar(px(130.), px(9.))),
                 )
                 .child(
                     div()

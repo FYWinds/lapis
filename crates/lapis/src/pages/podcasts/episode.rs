@@ -39,7 +39,8 @@ use crate::{artwork, login, navigator, now, transport};
 
 static META: ComponentMeta = component_meta!("EpisodePage");
 
-const TABS: [&str; 2] = ["介绍", "评论"];
+/// Whether it is the one with the comments.
+const TABS: [(bool, &str); 2] = [(false, "介绍"), (true, "评论")];
 /// A longer introduction folds, to this; one that is only a little longer than
 /// that does not.
 const LONG: f32 = 520.;
@@ -521,10 +522,10 @@ impl EpisodePage {
 
     fn tab_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let row = Tabs::new("tabs", usize::from(self.shows_comments))
+        let row = Tabs::new("tabs", self.shows_comments)
             .items(TABS)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(index == 1, cx));
+            .on_change(move |comments, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(comments, cx));
             });
         // Once they are there they know better.
         let known = services(cx).thumbs.read(cx).of(self.id);
@@ -532,7 +533,7 @@ impl EpisodePage {
             .and_then(|comments| comments.read(cx).count())
             .or(known.map(|it| it.comment_count));
         let row = match comments.filter(|count| *count > 0) {
-            Some(comments) => row.count(1, count(comments)),
+            Some(comments) => row.count(true, count(comments)),
             None => row,
         };
         section().child(row.divider(true))
@@ -865,7 +866,7 @@ fn pending() -> impl IntoElement {
     let line = Skeleton::new().w_full().h(px(4.)).mt(px(8.));
     div()
         .child(div().h(px(52.)).px(px(metrics::GUTTER)).child(line))
-        .child(section().child(Tabs::new("tabs", 0).divider(true).items(TABS)))
+        .child(section().child(Tabs::new("tabs", false).divider(true).items(TABS)))
         .child(
             div()
                 .max_w(px(680.))

@@ -48,6 +48,8 @@ enum Tab {
     Comments,
 }
 
+const TABS: [(Tab, &str); 2] = [(Tab::Songs, "歌曲"), (Tab::Comments, "评论")];
+
 /// Which places are shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Which {
@@ -359,16 +361,15 @@ impl ChartPage {
             .and_then(|comments| comments.read(cx).count())
             .unwrap_or(chart.comment_count);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", usize::from(self.tab == Tab::Comments))
-            .items(["歌曲", "评论"])
-            .count(0, thousands(chart.entries.len()))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
+            .count(Tab::Songs, thousands(chart.entries.len()))
             .divider(true)
-            .on_change(move |index, _, cx| {
-                let tab = [Tab::Songs, Tab::Comments][index];
+            .on_change(move |tab, _, cx| {
                 this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         if comments > 0 {
-            row = row.count(1, format::count(comments));
+            row = row.count(Tab::Comments, format::count(comments));
         }
         if let Some(find) = self.listing.find_field() {
             row = row.tools(find);
@@ -579,7 +580,7 @@ impl Render for ChartPage {
                     let sizes = place_sizes(window, cx);
                     let cards = (1..).zip(sizes);
                     let cards = cards.map(|(rank, size)| PlaceCard::loading(rank, size));
-                    let tabs = Tabs::new("tabs", 0).items(["歌曲", "评论"]).divider(true);
+                    let tabs = Tabs::new("tabs", Tab::Songs).items(TABS).divider(true);
                     frame
                         .child(PageHeader::loading(window, cx))
                         .child(common::section().child(tabs))

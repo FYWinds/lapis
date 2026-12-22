@@ -629,12 +629,7 @@ impl Render for RoamPage {
                         lie.effect(side, (1., 0.5), 1.),
                     ))
                 };
-                let bar = |part: f32, height: f32| {
-                    Skeleton::new()
-                        .w(relative(part))
-                        .h(px(height))
-                        .rounded_full()
-                };
+                let bar = |part: f32, height: f32| Skeleton::bar(relative(part), px(height));
                 let card = div()
                     .relative()
                     .flex_none()

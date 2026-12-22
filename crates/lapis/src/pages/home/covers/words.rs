@@ -274,7 +274,7 @@ pub(super) fn tertiary(cx: &App) -> gpui::Hsla {
 /// Where songs will be.
 pub(super) fn waiting_rows(count: usize, sizes: &Sizes) -> impl Iterator<Item = Div> {
     let row = sizes.row;
-    let bar = |width: f32| Skeleton::new().w(px(width)).h(px(9.)).rounded_full();
+    let bar = |width: f32| Skeleton::bar(px(width), px(9.));
     let widths = [120., 84., 150., 96., 132., 70., 110., 90.];
     widths.into_iter().cycle().take(count).map(move |width| {
         div()

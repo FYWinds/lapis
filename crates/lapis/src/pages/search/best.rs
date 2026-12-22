@@ -213,7 +213,7 @@ fn frame(beside: bool) -> gpui::Div {
 /// The same while nothing is known.
 pub fn pending(beside: bool, cx: &App) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let bar = |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
+    let bar = |width: f32, height: f32| Skeleton::bar(px(width), px(height));
     let button = |width: f32| Skeleton::new().w(px(width)).h(px(32.)).rounded(px(8.));
     let words = div()
         .flex()

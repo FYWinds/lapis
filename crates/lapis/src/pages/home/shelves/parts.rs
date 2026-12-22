@@ -69,7 +69,7 @@ fn chart_frame(cx: &App) -> Div {
 }
 
 pub(super) fn chart_loading(at: usize, cx: &App) -> AnyElement {
-    let bar = |part: f32, high: f32| Skeleton::new().w(relative(part)).h(px(high)).rounded_full();
+    let bar = |part: f32, high: f32| Skeleton::bar(relative(part), px(high));
     let cover = Skeleton::new().flex_none().size(px(44.)).rounded(px(6.));
     let words = div()
         .flex_1()
@@ -104,7 +104,7 @@ pub(super) fn chart_loading(at: usize, cx: &App) -> AnyElement {
 /// The name of a song that is still to come.
 fn line_bar(at: usize) -> Skeleton {
     let part = 0.42 + 0.11 * (at * 2 % 4) as f32;
-    Skeleton::new().w(relative(part)).h(px(9.)).rounded_full()
+    Skeleton::bar(relative(part), px(9.))
 }
 
 /// A chart with its first places, each of which plays.
@@ -282,7 +282,7 @@ fn talk_frame(cx: &App) -> Div {
 }
 
 pub(super) fn talk_loading(cx: &App) -> AnyElement {
-    let bar = |part: f32, high: f32| Skeleton::new().w(relative(part)).h(px(high)).rounded_full();
+    let bar = |part: f32, high: f32| Skeleton::bar(relative(part), px(high));
     talk_frame(cx)
         .gap(px(12.))
         .child(bar(0.86, 13.))

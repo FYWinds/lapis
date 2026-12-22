@@ -61,7 +61,6 @@ const PENDING: usize = 12;
 /// More years than this can be chosen from.
 const YEARS: usize = 3;
 const FADE: Duration = Duration::from_millis(200);
-const TABS: [&str; 4] = ["主页", "歌曲", "专辑", "简介"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -71,7 +70,12 @@ enum Tab {
     About,
 }
 
-const ORDER: [Tab; 4] = [Tab::Home, Tab::Songs, Tab::Albums, Tab::About];
+const TABS: [(Tab, &str); 4] = [
+    (Tab::Home, "主页"),
+    (Tab::Songs, "歌曲"),
+    (Tab::Albums, "专辑"),
+    (Tab::About, "简介"),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SongOrder {
@@ -559,19 +563,18 @@ impl ArtistPage {
     }
 
     fn tab_row(&self, artist: &Artist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = ORDER.iter().position(|tab| *tab == self.tab);
         let songs = self.songs.read(cx).count();
         let songs = songs.unwrap_or(artist.song_count as usize);
         let albums = self.albums.read(cx).count();
         let albums = albums.unwrap_or(artist.summary.album_count as usize);
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
+        let mut row = Tabs::new("tabs", self.tab)
             .items(TABS)
-            .count(1, thousands(songs))
-            .count(2, thousands(albums))
+            .count(Tab::Songs, thousands(songs))
+            .count(Tab::Albums, thousands(albums))
             .divider(true)
             .on_change({
                 let this = cx.entity();
-                move |index, _, cx| this.update(cx, |this, cx| this.turn_to(ORDER[index], cx))
+                move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         row = match self.tab {
             Tab::Songs => row.tools(self.song_tools(cx)),
@@ -1017,7 +1020,7 @@ fn pending_songs(scroll: &PageScroll) -> impl IntoElement + use<> {
 /// The page while nothing is known: everything where it will be.
 fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
     let page = page_width(window, cx);
-    let line = |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
+    let line = |width: f32, height: f32| Skeleton::bar(px(width), px(height));
     let button = |width: f32| Skeleton::new().w(px(width)).h(px(32.)).rounded(px(8.));
     let hero = div()
         .h(hero_height(true, page))
@@ -1044,7 +1047,7 @@ fn pending(window: &Window, cx: &App) -> impl IntoElement + use<> {
         .children((0..HOT).map(SongRow::loading));
     div()
         .child(hero)
-        .child(common::section().child(Tabs::new("tabs", 0).items(TABS).divider(true)))
+        .child(common::section().child(Tabs::new("tabs", Tab::Home).items(TABS).divider(true)))
         .child(
             div()
                 .pt(px(6.))

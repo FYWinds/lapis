@@ -383,9 +383,7 @@ impl Covers {
     pub(super) fn loading(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let width = page_width(window, cx).as_f32();
         let sizes = Sizes::of(width, window.viewport_size().height.as_f32());
-        let bar = |width: gpui::DefiniteLength, height: f32| {
-            Skeleton::new().w(width).h(px(height)).rounded_full()
-        };
+        let bar = |width: gpui::DefiniteLength, height: f32| Skeleton::bar(width, px(height));
         let line = (sizes.title * 1.22).round();
         let used = sizes.drop + 17. + 10. + line + 18. + sizes.above_acts + 32. + sizes.above_list;
         let fit = ((sizes.words() - used) / sizes.row).floor().max(0.) as usize;

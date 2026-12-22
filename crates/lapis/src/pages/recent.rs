@@ -324,13 +324,12 @@ impl RecentPage {
     }
 
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = TABS.iter().position(|(tab, _)| *tab == self.tab);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(TABS.map(|(_, label)| label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         let counts = [
             self.songs.read(cx).value().map(Vec::len),
@@ -338,9 +337,9 @@ impl RecentPage {
             self.albums.read(cx).value().map(Vec::len),
             self.podcasts.read(cx).value().map(Vec::len),
         ];
-        for (index, count) in counts.into_iter().enumerate() {
+        for ((tab, _), count) in TABS.into_iter().zip(counts) {
             if let Some(count) = count.filter(|count| *count > 0) {
-                row = row.count(index, thousands(count));
+                row = row.count(tab, thousands(count));
             }
         }
         if self.tab == Tab::Songs && self.has_songs(cx) {

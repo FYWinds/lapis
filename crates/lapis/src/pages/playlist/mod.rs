@@ -548,27 +548,21 @@ impl PlaylistPage {
 
     fn tab_row(&self, playlist: &Playlist, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = Self::tabs(playlist.summary.kind);
-        let selected = (tabs.iter()).position(|(tab, _)| *tab == self.tab);
         let count = self.listing.len(cx);
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(tabs.iter().map(|(_, name)| *name))
-            .count(0, thousands(count))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(tabs.iter().copied())
+            .count(Tab::Songs, thousands(count))
             .divider(true)
             .on_change({
                 let this = cx.entity();
-                move |index, _, cx| {
-                    this.update(cx, |this, cx| {
-                        let tab = tabs[index].0;
-                        this.turn_to(tab, cx);
-                    });
-                }
+                move |tab, _, cx| this.update(cx, |this, cx| this.turn_to(tab, cx))
             });
         // Once they are there they know better.
         let comments = (self.comments.as_ref())
             .and_then(|comments| comments.read(cx).count())
             .unwrap_or(playlist.comment_count);
-        if comments > 0 && tabs.len() == 3 {
-            row = row.count(1, format::count(comments));
+        if comments > 0 {
+            row = row.count(Tab::Comments, format::count(comments));
         }
         if self.tab == Tab::Songs && count > 0 {
             row = row.tools(self.tools(playlist, cx));
@@ -861,8 +855,8 @@ impl Render for PlaylistPage {
                     .child(PageHeader::loading(window, cx))
                     .child(
                         common::section().child(
-                            Tabs::new("tabs", 0)
-                                .items(["歌曲", "评论", "详情"])
+                            Tabs::new("tabs", Tab::Songs)
+                                .items(Self::tabs(PlaylistKind::Other).iter().copied())
                                 .divider(true),
                         ),
                     )

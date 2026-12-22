@@ -700,19 +700,18 @@ impl CloudPage {
         let files = self.files.value().map_or(0, Vec::len);
         let count = self.total.unwrap_or(files).max(files);
         let unmatched = self.unmatched.read(cx).len();
-        let mut row = Tabs::new("tabs", usize::from(self.tab == Tab::Unmatched))
-            .items(["全部", "没匹配上"])
+        let mut row = Tabs::new("tabs", self.tab)
+            .items([(Tab::All, "全部"), (Tab::Unmatched, "没匹配上")])
             .divider(true);
         if count > 0 {
-            row = row.count(0, thousands(count));
+            row = row.count(Tab::All, thousands(count));
         }
         // Before all of them are there nobody knows.
         if unmatched > 0 && self.is_whole() {
-            row = row.count(1, thousands(unmatched));
+            row = row.count(Tab::Unmatched, thousands(unmatched));
         }
         let this = cx.entity();
-        row.on_change(move |index, _, cx| {
-            let tab = [Tab::All, Tab::Unmatched][index];
+        row.on_change(move |tab, _, cx| {
             this.update(cx, |this, cx| this.turn_to(tab, cx));
         })
         .tools(FindField::new("find", &self.find))

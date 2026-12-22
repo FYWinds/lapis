@@ -668,18 +668,18 @@ impl CollectionPage {
 
     fn tabs(&self, has_tools: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", self.tab as usize)
-            .items(TABS.map(Tab::label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS.map(|tab| (tab, tab.label())))
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index], cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
-        for (index, tab) in TABS.into_iter().enumerate() {
+        for (tab, is_fresh) in TABS.into_iter().zip(self.fresh) {
             if let Some(count) = Self::count(tab, cx).filter(|count| *count > 0) {
-                row = row.count(index, thousands(count));
+                row = row.count(tab, thousands(count));
             }
-            if self.fresh[index] {
-                row = row.fresh(index);
+            if is_fresh {
+                row = row.fresh(tab);
             }
         }
         if has_tools {

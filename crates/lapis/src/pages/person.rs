@@ -342,16 +342,15 @@ impl PersonPage {
     }
 
     fn tabs(&self, follows: Option<u64>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = TABS.iter().position(|(tab, _)| *tab == self.tab);
         let this = cx.entity();
-        let mut row = Tabs::new("tabs", selected.unwrap_or(0))
-            .items(TABS.map(|(_, label)| label))
+        let mut row = Tabs::new("tabs", self.tab)
+            .items(TABS)
             .divider(true)
-            .on_change(move |index, _, cx| {
-                this.update(cx, |this, cx| this.turn_to(TABS[index].0, cx));
+            .on_change(move |tab, _, cx| {
+                this.update(cx, |this, cx| this.turn_to(tab, cx));
             });
         if let Some(follows) = follows.filter(|count| *count > 0) {
-            row = row.count(2, thousands(follows as usize));
+            row = row.count(Tab::Follows, thousands(follows as usize));
         }
         let has_people = (self.follows.as_ref())
             .and_then(|it| it.read(cx).value())
@@ -623,7 +622,7 @@ impl PersonPage {
 const HEADER: f32 = 250.;
 
 fn numbers_pending() -> impl IntoElement {
-    let bar = |width: f32, height: f32| Skeleton::new().w(px(width)).h(px(height)).rounded_full();
+    let bar = |width: f32, height: f32| Skeleton::bar(px(width), px(height));
     let number = move || {
         div()
             .w(px(72.))
