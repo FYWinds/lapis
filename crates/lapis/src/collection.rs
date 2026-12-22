@@ -1,5 +1,5 @@
 //! What the account collected besides playlists: albums, the artists it
-//! follows, the podcasts it subscribed to. Whoever shows one of them asks here
+//! follows, the podcasts it subscribed to, other people. Whoever shows one of them asks here
 //! whether it is in there, and changes that here, so all of them agree.
 
 use std::collections::HashMap;
@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Task};
 use lapis_model::{
-    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Page, Phase,
-    PodcastId, PodcastSummary, UserId,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Page, Person,
+    Phase, PodcastId, PodcastSummary, UserId,
 };
 use lapis_store::CacheKey;
 use lapis_ui::{IconName, Toast, ToastTone, toast};
@@ -22,7 +22,8 @@ pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'stati
     fn shelf(collection: &Collection) -> &Shelf<Self>;
     fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self>;
     fn key() -> CacheKey<Vec<Self>>;
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>>;
+    /// `me` is whose they are.
+    fn ask(backend: &dyn Backend, me: UserId, from: Option<Cursor>) -> Answer<Page<Self>>;
     fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()>;
     /// What is said once it is in or out.
     fn said(&self, on: bool) -> Toast;
@@ -109,6 +110,7 @@ pub struct Collection {
     albums: Shelf<AlbumSummary>,
     artists: Shelf<ArtistSummary>,
     podcasts: Shelf<PodcastSummary>,
+    people: Shelf<Person>,
 }
 
 impl Collection {
@@ -138,15 +140,15 @@ impl Collection {
     /// Asks for all of a kind. What is known of it stays until all pieces are
     /// there.
     pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
-        if self.user.is_none() {
+        let Some(me) = self.user else {
             return;
-        }
+        };
         let profile = services(cx).engine.profile();
         let shelf = T::shelf_mut(self);
         let is_new = shelf.items.value().is_none();
         shelf.items.begin();
         let kept = is_new.then(|| profile.cached(T::key()));
-        let first = T::ask(services(cx).backend(), None);
+        let first = T::ask(services(cx).backend(), me, None);
         shelf.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
                 && let Ok(Some(kept)) = kept.await
@@ -186,7 +188,7 @@ impl Collection {
                         shelf.items.begin();
                     }
                     cx.notify();
-                    next.map(|next| T::ask(services(cx).backend(), Some(next)))
+                    next.map(|next| T::ask(services(cx).backend(), me, Some(next)))
                 });
                 match asked {
                     Ok(Some(asked)) => piece = asked.await,
@@ -292,7 +294,7 @@ impl Collected for AlbumSummary {
         CacheKey::saved_albums()
     }
 
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, from: Option<Cursor>) -> Answer<Page<Self>> {
         backend.saved_albums(from)
     }
 
@@ -334,7 +336,7 @@ impl Collected for ArtistSummary {
         CacheKey::followed_artists()
     }
 
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, from: Option<Cursor>) -> Answer<Page<Self>> {
         backend.followed_artists(from)
     }
 
@@ -385,7 +387,7 @@ impl Collected for PodcastSummary {
         CacheKey::my_podcasts()
     }
 
-    fn ask(backend: &dyn Backend, _: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {
         let all = backend.my_podcasts();
         Box::pin(async move {
             Ok(Page {
@@ -414,5 +416,46 @@ impl Collected for PodcastSummary {
         } else {
             "没能取消订阅"
         }
+    }
+}
+
+impl Collected for Person {
+    fn id(&self) -> u64 {
+        self.user.id.0
+    }
+
+    fn shelf(collection: &Collection) -> &Shelf<Self> {
+        &collection.people
+    }
+
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self> {
+        &mut collection.people
+    }
+
+    fn key() -> CacheKey<Vec<Self>> {
+        CacheKey::other("followed-people")
+    }
+
+    fn ask(backend: &dyn Backend, me: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {
+        let all = backend.followed_users(me);
+        Box::pin(async move {
+            Ok(Page {
+                items: all.await?,
+                total: None,
+                next: None,
+            })
+        })
+    }
+
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()> {
+        backend.set_user_followed(UserId(id), on)
+    }
+
+    fn said(&self, on: bool) -> Toast {
+        followed(&self.user.name, on)
+    }
+
+    fn refused(on: bool) -> &'static str {
+        not_followed(on)
     }
 }

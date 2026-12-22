@@ -26,6 +26,7 @@ mod network;
 mod now;
 mod now_bar;
 mod pages;
+mod people;
 mod playback;
 mod qr_code;
 mod queue_pane;

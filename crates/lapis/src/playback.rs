@@ -372,7 +372,8 @@ impl Playback {
     pub fn is_from_list(&self, list: &Source) -> bool {
         let source = self.snapshot.queue.source();
         source.is_some_and(|source| {
-            let is_told_apart = matches!(list.origin, Origin::Local | Origin::Other);
+            let is_told_apart =
+                matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
             source.origin == list.origin && (!is_told_apart || source.name == list.name)
         })
     }

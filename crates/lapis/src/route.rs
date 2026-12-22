@@ -1,5 +1,7 @@
 use lapis_model::{AlbumId, ArtistId, EpisodeId, PlaylistId, PodcastCategoryId, PodcastId, UserId};
 
+use crate::search::Term;
+
 /// A page of the app.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum Route {
@@ -17,8 +19,8 @@ pub enum Route {
     Roam,
     Charts,
     Settings,
-    /// What was typed into the search field is in there.
-    Search,
+    /// What was found for these words.
+    Search(Term),
     /// What plays, over the whole window.
     NowPlaying,
     Playlist(PlaylistId),
@@ -75,7 +77,7 @@ impl Route {
 
 #[cfg(feature = "devtools")]
 impl Route {
-    const PLACES: [(Self, &str); 17] = [
+    const PLACES: [(Self, &str); 16] = [
         (Self::Home, "home"),
         (Self::Podcasts, "podcasts"),
         (Self::Liked, "liked"),
@@ -87,7 +89,6 @@ impl Route {
         (Self::Roam, "roam"),
         (Self::Charts, "charts"),
         (Self::Settings, "settings"),
-        (Self::Search, "search"),
         (Self::NowPlaying, "now-playing"),
         (Self::PodcastUpdates, "podcast-updates"),
         (Self::PodcastChart, "podcast-chart"),
@@ -106,6 +107,7 @@ impl Route {
             Self::PodcastCategory(number) => format!("podcast-category/{}", number.0),
             Self::Episode(id) => format!("episode/{id}"),
             Self::Person(id) => format!("person/{id}"),
+            Self::Search(term) => format!("search/{}", term.words()),
             place => {
                 let named = Self::PLACES.iter().find(|(route, _)| *route == place);
                 named.map_or("home", |(_, name)| name).to_owned()
@@ -118,6 +120,9 @@ impl Route {
             return Some(*route);
         }
         let (kind, number) = id.split_once('/')?;
+        if kind == "search" {
+            return Some(Self::Search(Term::named(number)));
+        }
         let number = number.parse().ok()?;
         Some(match kind {
             "playlist" => Self::Playlist(PlaylistId(number)),

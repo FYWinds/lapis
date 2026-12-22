@@ -6,6 +6,7 @@ mod gallery;
 mod liked;
 mod pieces;
 mod playlist;
+mod search;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -40,6 +41,10 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Artist(id) => {
             let page = cx.new(|cx| artist::ArtistPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Search(term) => {
+            let page = search::open(term, cx);
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

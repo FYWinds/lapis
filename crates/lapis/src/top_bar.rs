@@ -1,18 +1,17 @@
 use gpui::{
-    AnyElement, Context, ElementId, Entity, Focusable as _, FontWeight, IntoElement, KeyDownEvent,
-    Render, Subscription, Window, WindowControlArea, div, prelude::*, px,
+    AnyElement, Context, ElementId, Entity, Focusable as _, FontWeight, IntoElement, Render,
+    Subscription, Window, WindowControlArea, div, prelude::*, px,
 };
 use gpui_base::{Presence, spring, transition};
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, Glass, IconButton, IconName,
-    InputState, ScrollEdge, SearchField, component_meta, motion,
+    InputState, ScrollEdge, component_meta, motion,
 };
 
 use crate::account::AccountCapsule;
-use crate::navigator::{self, HEADLINE_COVER, Navigator};
-use crate::route::Route;
-use crate::search;
+use crate::navigator::{HEADLINE_COVER, Navigator};
+use crate::search::{self, SearchPanel};
 
 static META: ComponentMeta = component_meta!("TopBar");
 static HEADLINE: ComponentMeta = component_meta!("CollapsedTitle");
@@ -26,6 +25,7 @@ const GAP: f32 = 10.;
 pub struct TopBar {
     navigator: Entity<Navigator>,
     search: Entity<InputState>,
+    panel: Entity<SearchPanel>,
     account: Entity<AccountCapsule>,
     _watching: Subscription,
 }
@@ -33,9 +33,11 @@ pub struct TopBar {
 impl TopBar {
     pub fn new(navigator: Entity<Navigator>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索音乐、歌手、歌单"));
-        search::install(&search, cx);
+        let panel = cx.new(|cx| SearchPanel::new(&search, &navigator, window, cx));
+        search::install(&panel, cx);
         Self {
             search,
+            panel,
             account: cx.new(AccountCapsule::new),
             _watching: cx.observe(&navigator, |_, _, cx| cx.notify()),
             navigator,
@@ -43,22 +45,7 @@ impl TopBar {
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search
-            .update(cx, |search, cx| search.focus(window, cx));
-    }
-
-    /// Enter in the search field; Esc is the field's own.
-    fn searching(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let search = self.search.read(cx);
-        // An input method uses the same keys for itself.
-        if event.keystroke.modifiers.modified() || search.is_composing() {
-            return;
-        }
-        if event.keystroke.key == "enter" && !search.value().trim().is_empty() {
-            navigator::go(Route::Search, cx);
-            window.blur(cx);
-            cx.stop_propagation();
-        }
+        self.panel.update(cx, |panel, cx| panel.focus(window, cx));
     }
 
     fn arrows(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -196,6 +183,7 @@ impl Render for TopBar {
             window,
             cx,
         );
+        let field = SearchPanel::draw_field(&self.panel, window, cx);
         let headline = self.headline(window, cx);
         let arrows = self.arrows(cx);
 
@@ -223,16 +211,7 @@ impl Render for TopBar {
                     .items_center()
                     .gap(px(GAP))
                     .child(arrows)
-                    .child(
-                        div()
-                            .flex_none()
-                            .occlude()
-                            .w(px(width))
-                            .capture_key_down(cx.listener(|this, event, window, cx| {
-                                this.searching(event, window, cx);
-                            }))
-                            .child(SearchField::new("search", &self.search).glass()),
-                    )
+                    .child(div().flex_none().occlude().w(px(width)).child(field))
                     .children(headline)
                     .child(div().flex_1())
                     .child(div().flex_none().occlude().child(self.account.clone())),

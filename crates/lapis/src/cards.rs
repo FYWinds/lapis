@@ -9,7 +9,7 @@ use lapis_model::{
     PlaylistSummary, PodcastSummary,
 };
 use lapis_ui::format::{count, thousands};
-use lapis_ui::{Card, CardShape, ChartCard, IconName};
+use lapis_ui::{Card, CardShape, ChartCard, CoverArt, IconName};
 
 use crate::things::{self, Kind, Thing};
 use crate::{artwork, episodes, navigator, song_marks};
@@ -25,11 +25,7 @@ pub fn of(
     let kind = thing.kind;
     let (name, seed) = key(kind);
     let id = ElementId::NamedInteger(name.into(), seed);
-    let side = Card::cover_size(shape, width);
-    let cover = match kind {
-        Kind::Podcast(_) => episodes::art(&thing.artwork, side, window, cx),
-        _ => artwork::cover(&thing.artwork, seed, side, window, cx),
-    };
+    let cover = art(&thing, Card::cover_size(shape, width), window, cx);
     let card = Card::new(id, shape, width, thing.title.clone())
         .cover(cover)
         .playing(kind.playing(cx))
@@ -41,6 +37,14 @@ pub fn of(
         card.on_play(move |_, _, cx| things::play(&thing, cx))
     };
     card.menu(move |_, cx| things::menu(&thing, cx))
+}
+
+/// The picture of anything.
+pub fn art(thing: &Thing, side: Pixels, window: &mut Window, cx: &mut App) -> CoverArt {
+    match thing.kind {
+        Kind::Podcast(_) => episodes::art(&thing.artwork, side, window, cx),
+        kind => artwork::cover(&thing.artwork, key(kind).1, side, window, cx),
+    }
 }
 
 /// What sets one apart from all others, also for a picture it does not have.
@@ -139,12 +143,7 @@ pub fn chart(
 }
 
 pub fn person(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
-    let thing = Thing {
-        kind: Kind::Person(person.user.id),
-        title: person.user.name.clone(),
-        artwork: person.user.avatar.clone(),
-    };
-    let card = of(thing, CardShape::Round, width, window, cx);
+    let card = of(Thing::from(person), CardShape::Round, width, window, cx);
     match (&person.signature, person.fan_count) {
         (Some(signature), _) if !signature.is_empty() => card.details(signature.clone()),
         (_, Some(fans)) => card.details(format!("{} 粉丝", count(fans))),
@@ -232,5 +231,15 @@ impl From<&PodcastSummary> for Thing {
 impl From<&Chart> for Thing {
     fn from(it: &Chart) -> Self {
         thing(Kind::Chart(it.id), &it.title, &it.artwork)
+    }
+}
+
+impl From<&Person> for Thing {
+    fn from(person: &Person) -> Self {
+        Self {
+            kind: Kind::Person(person.user.id),
+            title: person.user.name.clone(),
+            artwork: person.user.avatar.clone(),
+        }
     }
 }

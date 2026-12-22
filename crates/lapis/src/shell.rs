@@ -134,11 +134,14 @@ impl Shell {
         };
         if self.page.0 != turns {
             let (_, before) = std::mem::replace(&mut self.page, (turns, view.clone()));
-            // Through several pages at once only the last one is seen to come.
-            if self.leaving.is_none() {
-                self.leaving = Some((before, Instant::now()));
+            // A page can stay for something else to be on it.
+            if before != view {
+                // Through several pages at once only the last one is seen to come.
+                if self.leaving.is_none() {
+                    self.leaving = Some((before, Instant::now()));
+                }
+                self.arrived = None;
             }
-            self.arrived = None;
         }
         let shown = |view: AnyView, opacity: f32, below: f32, cx: &App| {
             let page = if draws_all(cx) || !still {

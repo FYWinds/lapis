@@ -9,6 +9,7 @@ use gpui::{
 };
 use gpui_base::Easing;
 use lapis_model::{Lyrics, Track};
+use lapis_player::queue::Source;
 use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, Glass, Icon,
@@ -20,6 +21,7 @@ use crate::now::{self, Now};
 use crate::playback::{Playback, Turned};
 use crate::queue_pane::QueuePane;
 use crate::route::Route;
+use crate::search::Term;
 use crate::services::services;
 use crate::{artwork, navigator, track_menu};
 
@@ -247,10 +249,14 @@ impl SidePanel {
                     lapis_model::Origin::Album(_) => "专辑",
                     lapis_model::Origin::Artist(_) => "歌手",
                     lapis_model::Origin::Podcast(_) => "播客",
+                    lapis_model::Origin::Search => "搜索",
                     _ => "",
                 };
-                let name = SharedString::from(source.name.clone());
-                (kind, name, now_route(source.origin))
+                let name = match source.origin {
+                    lapis_model::Origin::Search => format!("「{}」", source.name).into(),
+                    _ => SharedString::from(source.name.clone()),
+                };
+                (kind, name, now_route(&source))
             });
         let from = if queue.is_roaming() {
             Some(("", "私人漫游".into(), Some(Route::Roam)))
@@ -584,13 +590,15 @@ impl SidePanel {
 }
 
 /// The page of what something was played from.
-fn now_route(origin: lapis_model::Origin) -> Option<Route> {
+fn now_route(source: &Source) -> Option<Route> {
     use lapis_model::Origin;
-    match origin {
+    match source.origin {
         Origin::Playlist(id) => Some(Route::Playlist(id)),
         Origin::Album(id) => Some(Route::Album(id)),
         Origin::Artist(id) => Some(Route::Artist(id)),
         Origin::Podcast(id) => Some(Route::Podcast(id)),
+        Origin::Search => Some(Route::Search(Term::named(&source.name))),
+        Origin::Recent => Some(Route::Recent),
         _ => None,
     }
 }
