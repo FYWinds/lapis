@@ -35,7 +35,9 @@ use crate::{
     onboarding,
     pages::files::download_folder,
     playback::Playback,
-    roaming, settings,
+    roaming,
+    search::History,
+    settings,
     songs::Songs,
     thumbs::Thumbs,
     updates,
@@ -64,6 +66,8 @@ pub struct Services {
     /// The words of what plays.
     pub lyrics: Entity<CurrentLyrics>,
     pub network: Entity<Network>,
+    /// What was searched for before.
+    pub searches: Entity<History>,
     /// How the user has arranged the sidebar.
     pub arrangement: Entity<Arrangement>,
     changes: Sender<Change>,
@@ -124,6 +128,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         playback: playback.clone(),
         lyrics: lyrics.clone(),
         network: cx.new(|_| Network::new()),
+        searches: cx.new(|_| History::new()),
         arrangement: arrangement.clone(),
         changes,
         era: 0,
@@ -131,6 +136,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
+    let searches = services.searches.clone();
     let collection = services.collection.clone();
     let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
@@ -166,6 +172,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let user = engine.account().map(|account| account.user.id);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
+    searches.update(cx, History::follow);
     collection::watch(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
@@ -324,9 +331,11 @@ pub fn reload(cx: &mut App) {
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     let listened = services.listened.clone();
+    let searches = services.searches.clone();
     let lyrics = services.lyrics.clone();
     roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
+    searches.update(cx, History::follow);
     songs.update(cx, Songs::clear);
     episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);

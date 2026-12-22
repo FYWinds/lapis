@@ -16,16 +16,16 @@ use gpui::{
 };
 use gpui_base::input::{Delete, InputAccessibility, InputEvent, InputState, MoveLeft, MoveRight};
 use lapis_model::{
-    BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Suggestion, Suggestions, UserId,
+    BestMatch, Error, HotMark, HotSearch, Load, Phase, SearchQuery, Suggestion, Suggestions,
 };
 use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, Toast,
-    close_menu, has_suggestions, on_suggestions_left, open_suggestions, text_width, toast,
+    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, close_menu,
+    has_suggestions, on_suggestions_left, open_suggestions, text_width,
 };
 
-use super::hits;
+use super::{History, hits};
 use crate::navigator::{self, Navigator};
 use crate::route::Route;
 use crate::services::services;
@@ -98,8 +98,7 @@ pub struct SearchPanel {
     /// Whether the field had the focus when it was last drawn. It keeps it while
     /// another window is in use, which its own events do not tell apart.
     is_in: bool,
-    user: Option<UserId>,
-    past: Vec<PastSearch>,
+    history: Entity<History>,
     hot: Load<Vec<HotSearch>>,
     hot_since: Option<Instant>,
     /// `None` while nothing was typed.
@@ -115,7 +114,7 @@ pub struct SearchPanel {
     field_at: Rc<RefCell<Bounds<Pixels>>>,
     scroll: ScrollHandle,
     turns: usize,
-    asking: [Task<()>; 3],
+    asking: [Task<()>; 2],
 }
 
 impl SearchPanel {
@@ -138,13 +137,18 @@ impl SearchPanel {
         })
         .detach();
         on_suggestions_left(ID.into(), window, cx, Self::close).detach();
-        let mut this = Self {
+        let history = services(cx).searches.clone();
+        cx.observe(&history, |this, _, cx| {
+            this.collect(cx);
+            cx.notify();
+        })
+        .detach();
+        let this = Self {
             field: field.clone(),
             typed: SharedString::default(),
             touched: false,
             is_in: false,
-            user: None,
-            past: Vec::new(),
+            history,
             hot: Load::default(),
             hot_since: None,
             found: None,
@@ -155,14 +159,13 @@ impl SearchPanel {
             field_at: Rc::default(),
             scroll: ScrollHandle::new(),
             turns: navigator.read(cx).turns(),
-            asking: [Task::ready(()), Task::ready(()), Task::ready(())],
+            asking: [Task::ready(()), Task::ready(())],
         };
         let page = navigator.read(cx).current().route;
         if let Route::Search(term) = page {
             let words = term.words();
             field.update(cx, |field, cx| field.set_value(&*words, window, cx));
         }
-        this.recall(cx);
         this
     }
 
@@ -264,7 +267,6 @@ impl SearchPanel {
         self.typed = self.field.read(cx).value();
         self.touched = false;
         self.found = None;
-        self.recall(cx);
         self.ask_for_hot(cx);
         self.open(window, cx);
         // A press still puts the cursor somewhere.
@@ -275,7 +277,7 @@ impl SearchPanel {
     }
 
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.collect();
+        self.collect(cx);
         if self.is_open(window, cx) {
             return;
         }
@@ -312,7 +314,7 @@ impl SearchPanel {
     fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
         self.at = None;
-        self.asking[2] = Task::ready(());
+        self.asking[1] = Task::ready(());
         let page = navigator::installed(cx).map(|it| it.read(cx).current().route);
         let words = match page {
             Some(Route::Search(term)) => term.words(),
@@ -351,30 +353,6 @@ impl SearchPanel {
 
     // Getting it.
 
-    /// What was searched for before.
-    fn recall(&mut self, cx: &mut Context<Self>) {
-        let services = services(cx);
-        let user = services.library.read(cx).user_id();
-        if self.user != user {
-            self.user = user;
-            self.past.clear();
-        }
-        let past = services.engine.profile().searches();
-        self.asking[0] = cx.spawn(async move |this, cx| {
-            let past = past.await;
-            let _ = this.update(cx, |this, cx| match past {
-                Ok(past) => {
-                    if this.past != past {
-                        this.past = past;
-                        this.collect();
-                        cx.notify();
-                    }
-                }
-                Err(error) => log::warn!("the searches before are not known: {error}"),
-            });
-        });
-    }
-
     fn ask_for_hot(&mut self, cx: &mut Context<Self>) {
         let is_old = self.hot_since.is_none_or(|at| at.elapsed() > HOT_STAYS);
         let is_wanted = match self.hot.phase() {
@@ -387,13 +365,13 @@ impl SearchPanel {
         }
         self.hot.begin();
         let answer = services(cx).backend().hot_searches();
-        self.asking[1] = cx.spawn(async move |this, cx| {
+        self.asking[0] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
                 network::heard(&answer, cx);
                 this.hot_since = answer.is_ok().then(Instant::now);
                 this.hot.finish(answer);
-                this.collect();
+                this.collect(cx);
                 cx.notify();
             });
         });
@@ -405,11 +383,11 @@ impl SearchPanel {
         let words: Arc<str> = self.typed.trim().into();
         if words.is_empty() {
             self.found = None;
-            self.asking[2] = Task::ready(());
-            self.collect();
+            self.asking[1] = Task::ready(());
+            self.collect(cx);
             return;
         }
-        self.asking[2] = cx.spawn(async move |this, cx| {
+        self.asking[1] = cx.spawn(async move |this, cx| {
             if waits {
                 cx.background_executor().timer(PAUSE).await;
             }
@@ -432,7 +410,7 @@ impl SearchPanel {
                     }
                 });
                 this.at = None;
-                this.collect();
+                this.collect(cx);
                 this.scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             });
@@ -440,10 +418,10 @@ impl SearchPanel {
     }
 
     /// Lists what there is to choose, in the order the arrows go through it.
-    fn collect(&mut self) {
+    fn collect(&mut self, cx: &App) {
         self.items = match &self.found {
             None => {
-                let past = self.past.iter().cloned().map(Item::Past);
+                let past = self.past(cx).iter().cloned().map(Item::Past);
                 let hot = self.hot.value().into_iter().flatten().take(HOT);
                 past.chain(hot.map(|hot| Item::Hot(hot.words.clone())))
                     .collect()
@@ -637,11 +615,10 @@ impl SearchPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let removed = services(cx).engine.profile().remove_search(&past.words);
-        cx.background_executor().spawn(removed).detach();
-        self.past.retain(|it| it.words != past.words);
-        self.collect();
-        let count = self.past.len();
+        self.history
+            .update(cx, |history, cx| history.remove(past, cx));
+        self.collect(cx);
+        let count = self.past(cx).len();
         let next = self.at.filter(|at| *at < count);
         if by_pointer {
             self.at = next;
@@ -649,36 +626,14 @@ impl SearchPanel {
         } else {
             self.choose(next, window, cx);
         }
-        let said = format!("已删除「{}」", past.words);
-        self.say_gone(said, vec![past], cx);
+        cx.notify();
     }
 
     fn forget_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cleared = services(cx).engine.profile().clear_searches();
-        cx.background_executor().spawn(cleared).detach();
-        let past = std::mem::take(&mut self.past);
+        self.history.update(cx, History::clear);
         self.at = None;
         self.write(self.typed.clone(), window, cx);
-        self.collect();
-        self.say_gone("已清空搜索历史".into(), past, cx);
-    }
-
-    fn say_gone(&self, said: String, gone: Vec<PastSearch>, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let said = Toast::new(said)
-            .icon(IconName::Trash)
-            .action("撤销", move |_, cx| {
-                let restored = services(cx).engine.profile().restore_searches(gone.clone());
-                let this = this.clone();
-                cx.spawn(async move |cx| {
-                    if let Err(error) = restored.await {
-                        log::warn!("searches did not come back: {error}");
-                    }
-                    let _ = this.update(cx, |this, cx| this.recall(cx));
-                })
-                .detach();
-            });
-        toast(cx, said);
+        self.collect(cx);
         cx.notify();
     }
 
@@ -747,12 +702,17 @@ impl SearchPanel {
             .update(cx, |field, _| field.set_accessibility(told));
     }
 
-    fn past(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.past.is_empty() {
+    fn past<'a>(&self, cx: &'a App) -> &'a [PastSearch] {
+        self.history.read(cx).past().unwrap_or_default()
+    }
+
+    fn chips(&self, window: &Window, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        let past = self.past(cx);
+        if past.is_empty() {
             return None;
         }
         let theme = cx.theme();
-        let words = self.past.iter().enumerate().map(|(at, past)| {
+        let words = past.iter().enumerate().map(|(at, past)| {
             let is_at = self.at == Some(at);
             let label = SharedString::from(past.words.clone());
             let long = text_width(
@@ -891,7 +851,7 @@ impl SearchPanel {
                 .rounded(theme.radius_md)
         };
         if let Some(hot) = self.hot.value() {
-            let before = self.past.len();
+            let before = self.past(cx).len();
             let rows = hot.iter().take(HOT).enumerate().map(|(place, hot)| {
                 let at = before + place;
                 let color = if place < 3 {
@@ -1099,7 +1059,7 @@ impl Render for SearchPanel {
         let content = if self.found.is_some() {
             self.suggested(window, cx)
         } else {
-            let past = self.past(window, cx);
+            let past = self.chips(window, cx);
             let is_below = past.is_some();
             let hot = div()
                 .when(is_below, |hot| hot.mt(px(8.)))

@@ -1,5 +1,6 @@
 //! Looking for words from anywhere in the app.
 
+mod history;
 mod panel;
 
 use std::ops::Range;
@@ -8,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use gpui::{App, Entity, Global, Window};
 use lapis_model::SearchQuery;
 
+pub use self::history::History;
 pub use self::panel::SearchPanel;
 use crate::navigator;
 use crate::route::Route;
@@ -76,14 +78,8 @@ pub fn go(words: &str, cx: &mut App) {
 
 /// Opens what is found, and remembers the words.
 pub fn open(query: SearchQuery, cx: &mut App) {
-    let added = services(cx).engine.profile().add_search(&query.words);
-    cx.background_executor()
-        .spawn(async move {
-            if let Err(error) = added.await {
-                log::warn!("a search was not remembered: {error}");
-            }
-        })
-        .detach();
+    let history = services(cx).searches.clone();
+    history.update(cx, |history, cx| history.add(&query.words, cx));
     let term = Term::of(query);
     *ASKED_ANEW.lock().unwrap_or_else(PoisonError::into_inner) = Some(term);
     navigator::go(Route::Search(term), cx);
