@@ -249,7 +249,10 @@ fn thing(kind: Kind, title: &Arc<str>, artwork: &Artwork) -> Thing {
 
 impl From<&PlaylistSummary> for Thing {
     fn from(it: &PlaylistSummary) -> Self {
-        thing(Kind::Playlist(it.id), &it.title, &it.artwork)
+        Self {
+            summary: Summary::Playlist(Arc::new(it.clone())),
+            ..thing(Kind::Playlist(it.id), &it.title, &it.artwork)
+        }
     }
 }
 
