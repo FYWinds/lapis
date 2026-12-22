@@ -217,7 +217,7 @@ impl Turn {
                 motion::since(since, TURN, Easing::EaseOut, window, cx)
             })
         };
-        let color = page.tint();
+        let color = page.look().tint;
         if self.page.as_ref() != Some(page) || self.color != color {
             let left = self.page.as_ref().map_or(px(0.), |page| page.offset());
             let strength = done(self.since, window);
@@ -258,7 +258,7 @@ impl Light {
         cx: &App,
     ) -> [Option<([Rgb; 4], f32)>; 2] {
         let now = Instant::now();
-        let field = page.field();
+        let field = page.look().field;
         if self.page.as_ref() != Some(page) || field.is_none() {
             if let Some((colors, strength)) = self.shown.take() {
                 self.before = Some((colors, strength, now));

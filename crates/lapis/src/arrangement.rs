@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use futures_lite::FutureExt as _;
 use gpui::{App, Context, Entity, SharedString, Task};
-use lapis_model::{Answer, PlaylistId, UserId};
+use lapis_model::{Answer, Backend, PlaylistId};
 use lapis_store::{CacheKey, Layout, Pin, SidebarSection};
 use lapis_ui::{IconName, MenuItem, Toast, toast};
 
@@ -13,8 +13,8 @@ use crate::services::services;
 
 pub struct Arrangement {
     layout: Layout,
-    /// Whose it is, once that has been read.
-    owner: Option<Option<UserId>>,
+    /// What is there is still that of the account before, if there was one.
+    is_reading: bool,
     reading: Task<()>,
     /// What the pinned things are called that nothing else here knows.
     names: HashMap<Pin, SharedString>,
@@ -26,29 +26,25 @@ impl Arrangement {
     pub fn new() -> Self {
         Self {
             layout: Layout::default(),
-            owner: None,
+            is_reading: true,
             reading: Task::ready(()),
             names: HashMap::new(),
             looking: HashMap::new(),
         }
     }
 
-    /// Reads that of whoever is signed in now, if it is not there yet.
+    /// Reads that of whoever is signed in now.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
-        let engine = &services(cx).engine;
-        let owner = Some(engine.account().map(|account| account.user.id));
-        if self.owner == owner {
-            return;
-        }
-        self.owner = owner;
+        self.is_reading = true;
         self.looking.clear();
-        let layout = engine.profile().layout();
+        let layout = services(cx).engine.profile().layout();
         self.reading = cx.spawn(async move |this, cx| {
             let layout = layout.await.unwrap_or_else(|error| {
                 log::error!("how the sidebar is arranged cannot be read: {error}");
                 Layout::default()
             });
             let _ = this.update(cx, |this, cx| {
+                this.is_reading = false;
                 this.layout = layout;
                 this.look_up(cx);
                 cx.notify();
@@ -67,7 +63,7 @@ impl Arrangement {
 
     /// Remembers it, also for the next start.
     fn set_name(&mut self, pin: Pin, name: SharedString, cx: &mut Context<Self>) {
-        if let Some(key) = name_key(pin) {
+        if let Some(key) = CacheKey::pin_name(pin) {
             let profile = services(cx).engine.profile();
             drop(profile.cache(key, name.to_string()));
             self.names.insert(pin, name);
@@ -75,11 +71,17 @@ impl Arrangement {
         }
     }
 
+    /// Asks again for the names that could not be had.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        self.looking.clear();
+        self.look_up(cx);
+    }
+
     /// Finds out what pinned things are called: from the last time, or else
     /// from the service.
     fn look_up(&mut self, cx: &mut Context<Self>) {
         for &pin in &self.layout.pins {
-            let Some(key) = name_key(pin) else {
+            let Some(key) = CacheKey::pin_name(pin) else {
                 continue;
             };
             if self.names.contains_key(&pin) || self.looking.contains_key(&pin) {
@@ -91,7 +93,7 @@ impl Arrangement {
                 let name = match kept {
                     Some(name) => name,
                     None => {
-                        let asked = cx.update(|cx| ask_name(pin, cx));
+                        let asked = cx.update(|cx| services(cx).ask(|it| ask_name(pin, &**it)));
                         match asked.await {
                             Ok(name) => name.to_string(),
                             Err(error) => {
@@ -114,8 +116,12 @@ impl Arrangement {
         self.layout.folded.contains(&section)
     }
 
-    /// Changes something and writes it down.
+    /// Changes something and writes it down. Not before it is there: it would
+    /// be written down over what this account had.
     pub fn change(&mut self, change: impl FnOnce(&mut Layout), cx: &mut Context<Self>) {
+        if self.is_reading {
+            return;
+        }
         let mut layout = self.layout.clone();
         change(&mut layout);
         if layout != self.layout {
@@ -138,20 +144,7 @@ impl Arrangement {
     }
 }
 
-/// Where the name of a pinned thing is kept. The places of the app have theirs.
-fn name_key(pin: Pin) -> Option<CacheKey<String>> {
-    let (kind, id) = match pin {
-        Pin::Playlist(id) | Pin::Chart(id) => ("playlist", id.0),
-        Pin::Album(id) => ("album", id.0),
-        Pin::Artist(id) => ("artist", id.0),
-        Pin::Podcast(id) => ("podcast", id.0),
-        _ => return None,
-    };
-    Some(CacheKey::other(&format!("name/{kind}/{id}")))
-}
-
-fn ask_name(pin: Pin, cx: &App) -> Answer<Arc<str>> {
-    let backend = services(cx).backend();
+fn ask_name(pin: Pin, backend: &dyn Backend) -> Answer<Arc<str>> {
     match pin {
         Pin::Playlist(id) | Pin::Chart(id) => {
             let playlist = backend.playlist(id);

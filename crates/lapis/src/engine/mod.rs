@@ -14,6 +14,7 @@
 mod around;
 pub mod instance;
 mod local;
+mod network;
 mod pictures;
 mod queue;
 mod session;
@@ -24,7 +25,7 @@ mod tests;
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
     time::Duration,
 };
@@ -58,6 +59,7 @@ pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
 
 use local::Files;
+use network::Line;
 use settings::Applied;
 
 /// Where everything comes from.
@@ -178,7 +180,7 @@ pub struct Engine {
     /// The queue that was written down last. Held while the queue and the
     /// profile it is kept in change together.
     kept: Mutex<Option<Arc<Queue>>>,
-    offline: AtomicBool,
+    line: Arc<Line>,
     applied: Mutex<Applied>,
     /// Where the downloads are, which the music library leaves alone.
     excluded: Mutex<Vec<PathBuf>>,
@@ -342,7 +344,7 @@ impl Engine {
 
         let engine = Self {
             kept: Mutex::new(Some(player.snapshot().queue)),
-            offline: AtomicBool::new(false),
+            line: Arc::default(),
             player,
             uploads: Mutex::new(None),
             downloads,
@@ -399,6 +401,8 @@ impl Engine {
         lock(&self.account).clone()
     }
 
+    /// For what goes on by itself. To ask for something there is
+    /// [`Self::ask`].
     pub fn backend(&self) -> &Arc<dyn Backend> {
         &self.backend
     }
@@ -425,9 +429,11 @@ impl Engine {
         &self.downloads
     }
 
-    /// Has the music library leave alone what the downloads are in now. To be
-    /// called when those tell about a change. Goes through all of them.
+    /// Has the player know what was downloaded, and the music library leave
+    /// alone what the downloads are in now. To be called when those tell about
+    /// a change. Goes through all of them.
     pub fn follow_downloads(&self) {
+        self.player.downloads_changed();
         let folders = self.downloads.state().folders();
         let mut excluded = lock(&self.excluded);
         if *excluded != folders {

@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::Easing;
 use gpui_base::input::InputState;
 use lapis_model::{
-    AlbumSummary, ArtistId, ArtistSummary, Episode, Error, ErrorKind, Load, Phase, PlaylistKind,
+    AlbumSummary, ArtistId, ArtistSummary, Episode, Error, Load, Phase, PlaylistKind,
     PlaylistSummary, PodcastSummary,
 };
 use lapis_store::Collected as Piece;
@@ -31,7 +31,7 @@ use crate::route::Route;
 use crate::services::services;
 use crate::song_list::sort_by_name;
 use crate::things::{self, Thing};
-use crate::{account, cards, collection, episodes, network};
+use crate::{account, cards, collection, episodes};
 
 static META: ComponentMeta = component_meta!("CollectionPage");
 
@@ -553,11 +553,10 @@ impl CollectionPage {
             let mut load = Load::default();
             load.begin();
             self.releases.insert(id, load);
-            let answer = services(cx).backend().artist_albums(id, None);
+            let answer = services(cx).ask(|it| it.artist_albums(id, None));
             self.asking.push(cx.spawn(async move |this, cx| {
                 let answer = answer.await.map(|page| page.items);
                 let _ = this.update(cx, |this, cx| {
-                    network::heard(&answer, cx);
                     if let Some(load) = this.releases.get_mut(&id) {
                         load.finish(answer);
                     }
@@ -567,11 +566,10 @@ impl CollectionPage {
         }
         if !news(Tab::Podcasts, cx).is_empty() && matches!(self.episodes.phase(), Phase::Idle) {
             self.episodes.begin();
-            let answer = services(cx).backend().podcast_updates(None);
+            let answer = services(cx).ask(|it| it.podcast_updates(None));
             self.asking.push(cx.spawn(async move |this, cx| {
                 let answer = answer.await;
                 let _ = this.update(cx, |this, cx| {
-                    network::heard(&answer, cx);
                     let episodes = answer.map(|page| page.items.into_iter().map(Arc::new));
                     this.episodes.finish(episodes.map(Iterator::collect));
                     cx.notify();
@@ -890,8 +888,7 @@ impl Render for CollectionPage {
                 .child(self.tabs(has_tools, cx))
                 .child(body)
         } else {
-            let nobody = Error::new(ErrorKind::SignedOut, "nobody is signed in");
-            frame.child(super::failure(&nobody, |_, _| {}))
+            frame.child(common::signed_out(common::SYNCED))
         };
         ComponentUse::new(&META).tag(page)
     }

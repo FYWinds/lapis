@@ -13,12 +13,10 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
-use async_executor::Task;
-use async_io::Timer;
 use blocking::unblock;
+use lapis_disk::Signal;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +26,11 @@ use super::{
     naming,
     transfer::{self, SPARE, digest},
 };
-use crate::{Failure, Progress, paths, transfers::Meter, worker::Hub as _};
+use crate::{
+    Failure, Progress, paths, text,
+    transfers::{Meter, Reason as _},
+    worker::Hub as _,
+};
 
 /// Files moved in one go within a disk. Writing down where they go takes longer
 /// than moving them.
@@ -69,7 +71,31 @@ pub(super) enum Step {
     To(Arc<Path>),
 }
 
-/// What is wanted of the move that is going on.
+pub(super) struct Mover {
+    now: Now,
+    moved: usize,
+    failed: Vec<(DownloadId, Failure)>,
+}
+
+enum Now {
+    Running(Work),
+    Resting(MoveState),
+}
+
+/// A move that is going on.
+struct Work {
+    wish: Wish,
+    /// Something is done with these at the moment.
+    busy: HashSet<DownloadId>,
+    /// Others want to do something with these.
+    leave: HashSet<DownloadId>,
+    /// Ends the copy that is being made.
+    abort: Arc<AtomicBool>,
+    /// Tells when nothing is done any more with one of them.
+    released: Signal,
+}
+
+/// What is wanted of it.
 #[derive(Clone, Copy, PartialEq)]
 enum Wish {
     Go,
@@ -77,37 +103,45 @@ enum Wish {
     Cancel,
 }
 
-pub(super) struct Mover {
-    state: MoveState,
-    wish: Wish,
-    task: Option<Task<()>>,
-    moved: usize,
-    failed: Vec<(DownloadId, Failure)>,
-    /// Something is done with these at the moment.
-    busy: HashSet<DownloadId>,
-    /// Others want to do something with these.
-    leave: HashSet<DownloadId>,
-    /// Ends the copy that is being made.
-    abort: Arc<AtomicBool>,
-}
-
-impl Mover {
-    pub fn new(state: MoveState) -> Self {
+impl Work {
+    fn new() -> Self {
         Self {
-            state,
             wish: Wish::Go,
-            task: None,
-            moved: 0,
-            failed: Vec::new(),
             busy: HashSet::new(),
             leave: HashSet::new(),
             abort: Arc::default(),
+            released: Signal::new(),
+        }
+    }
+
+    fn end(&mut self, wish: Wish) {
+        self.wish = wish;
+        self.abort.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Mover {
+    pub fn resting(state: MoveState) -> Self {
+        Self {
+            now: Now::Resting(state),
+            moved: 0,
+            failed: Vec::new(),
+        }
+    }
+
+    fn work(&mut self) -> Option<&mut Work> {
+        match &mut self.now {
+            Now::Running(work) => Some(work),
+            Now::Resting(_) => None,
         }
     }
 
     pub fn shown(&self, files: &[Arc<Downloaded>]) -> Moving {
         Moving {
-            state: self.state.clone(),
+            state: match &self.now {
+                Now::Running(_) => MoveState::Running,
+                Now::Resting(state) => state.clone(),
+            },
             moved: self.moved,
             left: files.iter().filter(|file| file.moving.is_some()).count(),
             failed: self.failed.iter().cloned().collect(),
@@ -214,21 +248,24 @@ impl Hub {
                     marked.push(file.clone());
                 }
             }
-            let is_over = |mover: &Mover| {
-                mover.task.is_none() && mover.state == MoveState::Done || mover.wish == Wish::Cancel
+            let is_over = |mover: &Mover| match &mover.now {
+                Now::Running(work) => work.wish == Wish::Cancel,
+                Now::Resting(state) => *state == MoveState::Done,
             };
-            if lists.mover.as_ref().is_none_or(is_over) {
-                let old = lists.mover.take();
-                let mover = lists.mover.insert(Mover::new(MoveState::Running));
-                // The end of the old one is the beginning of this one.
-                if let Some(old) = old {
-                    (mover.task, mover.busy) = (old.task, old.busy);
-                    (mover.leave, mover.abort) = (old.leave, old.abort);
+            match lists.mover.take() {
+                Some(mut mover) if !is_over(&mover) => {
+                    mover.failed.retain(|(id, _)| !ids.contains(id));
+                    lists.mover = Some(mover);
                 }
-                *lock(&self.tally) = Tally::default();
-            }
-            if let Some(mover) = &mut lists.mover {
-                mover.failed.retain(|(id, _)| !ids.contains(id));
+                old => {
+                    let mut mover = Mover::resting(MoveState::Paused);
+                    // The end of the old one is the beginning of this one.
+                    if let Some(old) = old {
+                        mover.now = old.now;
+                    }
+                    lists.mover = Some(mover);
+                    *lock(&self.tally) = Tally::default();
+                }
             }
             marked
         };
@@ -237,22 +274,26 @@ impl Hub {
     }
 
     pub fn go_on_moving(self: &Rc<Self>) {
+        let mut is_new = false;
         if let Some(mover) = &mut self.lists().mover {
-            mover.wish = Wish::Go;
-            mover.state = MoveState::Running;
-            if mover.task.is_none() {
-                mover.task = Some(self.executor().spawn(self.clone().move_all()));
+            match &mut mover.now {
+                Now::Running(work) => work.wish = Wish::Go,
+                Now::Resting(_) => {
+                    mover.now = Now::Running(Work::new());
+                    is_new = true;
+                }
             }
+        }
+        if is_new {
+            self.spawn(Self::move_all);
         }
         self.show();
     }
 
     pub fn pause_move(&self) {
-        if let Some(mover) = &mut self.lists().mover
-            && mover.task.is_some()
-        {
-            mover.wish = Wish::Pause;
-            mover.abort.store(true, Ordering::Relaxed);
+        let mut lists = self.lists();
+        if let Some(work) = lists.mover.as_mut().and_then(Mover::work) {
+            work.end(Wish::Pause);
         }
     }
 
@@ -260,15 +301,20 @@ impl Hub {
         let left: Vec<_> = {
             let mut guard = self.lists();
             let lists = &mut *guard;
-            let Some(mover) = &mut lists.mover else {
-                return;
+            let busy = match &mut lists.mover {
+                None => return,
+                Some(Mover {
+                    now: Now::Running(work),
+                    ..
+                }) => {
+                    work.end(Wish::Cancel);
+                    work.busy.clone()
+                }
+                resting => {
+                    *resting = None;
+                    HashSet::new()
+                }
             };
-            mover.abort.store(true, Ordering::Relaxed);
-            mover.wish = Wish::Cancel;
-            let busy = mover.busy.clone();
-            if mover.task.is_none() {
-                lists.mover = None;
-            }
             let files = lists.files.edit().iter_mut();
             let left = files.filter(|file| file.moving.is_some() && !busy.contains(&file.id));
             left.map(|file| {
@@ -284,9 +330,15 @@ impl Hub {
     /// Waits until nothing is moved any more.
     pub async fn end_move(&self) {
         self.pause_move();
-        let task = self.lists().mover.as_mut().and_then(|m| m.task.take());
-        if let Some(task) = task {
-            task.await;
+        loop {
+            let mut released = {
+                let mut lists = self.lists();
+                let Some(work) = lists.mover.as_mut().and_then(Mover::work) else {
+                    return;
+                };
+                work.released.watch()
+            };
+            released.changed().await;
         }
     }
 
@@ -295,19 +347,20 @@ impl Hub {
     pub async fn keep_from_moving(&self, ids: &[DownloadId]) {
         let ids: HashSet<_> = ids.iter().copied().collect();
         loop {
-            {
+            let mut released = {
                 let mut lists = self.lists();
-                let Some(mover) = &mut lists.mover else {
-                    return;
+                let Some(work) = lists.mover.as_mut().and_then(Mover::work) else {
+                    break;
                 };
-                if ids.is_disjoint(&mover.busy) {
-                    mover.leave.retain(|id| !ids.contains(id));
+                if ids.is_disjoint(&work.busy) {
+                    work.leave.retain(|id| !ids.contains(id));
                     break;
                 }
-                mover.leave.extend(&ids);
-                mover.abort.store(true, Ordering::Relaxed);
-            }
-            Timer::after(Duration::from_millis(10)).await;
+                work.leave.extend(&ids);
+                work.abort.store(true, Ordering::Relaxed);
+                work.released.watch()
+            };
+            released.changed().await;
         }
         for file in self.lists().files.edit() {
             if file.moving.is_some() && ids.contains(&file.id) {
@@ -323,9 +376,9 @@ impl Hub {
         let marked = {
             let mut guard = self.lists();
             let lists = &mut *guard;
-            let goes_on = lists.mover.as_ref().is_some_and(|mover| {
-                mover.wish == Wish::Go
-                    && matches!(mover.state, MoveState::Running | MoveState::Done)
+            let goes_on = lists.mover.as_ref().is_some_and(|mover| match &mover.now {
+                Now::Running(work) => work.wish == Wish::Go,
+                Now::Resting(state) => *state == MoveState::Done,
             });
             let mut files = lists.files.edit().iter_mut();
             let file = files.find(|file| goes_on && file.id == id && !file.is_in(&folder));
@@ -349,21 +402,19 @@ impl Hub {
             let Some(mover) = &mut lists.mover else {
                 return;
             };
-            // This runs in it.
-            if let Some(task) = mover.task.take() {
-                task.detach();
-            }
-            mover.state = match (result, mover.wish) {
+            let wish = mover.work().map_or(Wish::Cancel, |work| work.wish);
+            let state = match (result, wish) {
                 (Err(failure), Wish::Go) => MoveState::Stopped(failure),
                 (_, Wish::Pause) => MoveState::Paused,
                 _ => MoveState::Done,
             };
-            if mover.state == MoveState::Done {
+            if state == MoveState::Done {
                 let mut tally = lock(&self.tally);
                 tally.size = tally.done;
             }
-            if mover.wish == Wish::Cancel {
-                lists.mover = None;
+            match wish {
+                Wish::Cancel => lists.mover = None,
+                _ => mover.now = Now::Resting(state),
             }
         }
         self.show();
@@ -418,10 +469,11 @@ impl Hub {
     /// nobody wants it any more.
     fn waiting_files(&self) -> Option<Vec<Arc<Downloaded>>> {
         let mut lists = self.lists();
-        let mover = lists.mover.as_mut().filter(|m| m.wish == Wish::Go)?;
+        let work = lists.mover.as_mut()?.work();
+        let work = work.filter(|work| work.wish == Wish::Go)?;
         // Whatever it was meant for is over.
-        mover.abort = Arc::default();
-        let leave = mover.leave.clone();
+        work.abort = Arc::default();
+        let leave = work.leave.clone();
         let files = lists.files.list.iter();
         let waiting = files
             .filter(|file| file.moving == Some(Step::Waiting) && !leave.contains(&file.id))
@@ -446,7 +498,8 @@ impl Hub {
         let files = {
             let mut guard = self.lists();
             let lists = &mut *guard;
-            let mover = lists.mover.as_mut().filter(|m| m.wish == Wish::Go)?;
+            let work = lists.mover.as_mut()?.work();
+            let work = work.filter(|work| work.wish == Wish::Go)?;
             let mut files = Vec::with_capacity(plans.len());
             for plan in plans {
                 let mut all = lists.files.edit().iter_mut();
@@ -454,12 +507,12 @@ impl Hub {
                 let is_wanted = |file: &&mut Arc<Downloaded>| {
                     file.moving == Some(Step::Waiting)
                         && file.path == plan.from
-                        && !mover.leave.contains(&plan.id)
+                        && !work.leave.contains(&plan.id)
                 };
                 if let Some(file) = file.filter(is_wanted) {
                     Arc::make_mut(file).moving = Some(Step::To(plan.to.clone()));
                     files.push(file.clone());
-                    mover.busy.insert(plan.id);
+                    work.busy.insert(plan.id);
                     going.push(plan);
                 }
             }
@@ -483,12 +536,13 @@ impl Hub {
             let Some(mover) = &mut lists.mover else {
                 return Ok(());
             };
-            mover.busy.remove(&plan.id);
-            let again = match mover.wish {
-                Wish::Cancel => None,
-                _ if mover.leave.contains(&plan.id) => None,
-                _ => Some(Step::Waiting),
+            let Now::Running(work) = &mut mover.now else {
+                return Ok(());
             };
+            work.busy.remove(&plan.id);
+            let is_wanted = work.wish != Wish::Cancel && !work.leave.contains(&plan.id);
+            let again = is_wanted.then_some(Step::Waiting);
+            work.released.notify();
             let mut files = lists.files.edit().iter_mut();
             if let Some(file) = files.find(|file| file.id == plan.id) {
                 let file = Arc::make_mut(file);
@@ -526,8 +580,9 @@ impl Hub {
     /// of it is on the new one, and at every moment one of them is shown.
     async fn copy_over(&self, plan: &Plan, folder: &Path) -> Outcome<Moved> {
         let abort = {
-            let lists = self.lists();
-            lists.mover.as_ref().map(|mover| mover.abort.clone())
+            let mut lists = self.lists();
+            let work = lists.mover.as_mut().and_then(Mover::work);
+            work.map(|work| work.abort.clone())
         };
         let Some(abort) = abort else {
             return Ok(Moved::Aborted);
@@ -743,12 +798,7 @@ fn copy(plan: &Plan, temporary: &Path, abort: &AtomicBool, tally: &Mutex<Tally>)
         }
         to.sync_all()?;
         drop(to);
-        let expected: String = hash
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        if digest(temporary)? != expected {
+        if digest(temporary)? != text::hex(&hash.finalize()) {
             let detail = "the copy is not like the file";
             return Err(Failure::new(FailureKind::Damaged, detail));
         }

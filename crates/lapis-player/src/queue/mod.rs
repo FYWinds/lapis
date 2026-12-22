@@ -49,23 +49,17 @@ const FAILURES: usize = 100;
 pub enum Step {
     /// Play this from the start, even if it is what played before.
     Play(Track),
+    /// The same, and [ask for more songs](Self::Restock) meanwhile.
+    PlayAndRestock(Track),
     /// Ask for more songs to roam and hand the answer to [`Queue::restock`],
-    /// which says what to do then. The track, if there is one, plays from the
-    /// start in the meantime. Without one, whatever plays goes on, unless the
-    /// roaming [is exhausted](Roam::is_exhausted): then there is nothing to
-    /// play.
-    Restock(Option<Track>),
+    /// which says what to do then. Whatever plays goes on.
+    Restock,
+    /// The same, but nothing can play until they are there.
+    RunDry,
     /// Go on with whatever is going on.
     Stay,
-    Stop(Stop),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stop {
-    /// Nothing comes after the last track.
-    End,
-    /// Too many tracks in a row failed.
-    Failures,
+    /// Nothing comes after the last track, or too many in a row failed.
+    Stop,
 }
 
 /// Why a list was not started. The queue is as it was.
@@ -117,6 +111,14 @@ pub enum Section {
     Line,
     /// What [`Queue::upcoming`] shows.
     List,
+}
+
+/// How it was with the track that is left. "Previous" leads back only to one
+/// that was heard, and only such a one starts over when it is alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Heard,
+    Unheard,
 }
 
 /// A queue can be saved and loaded with serde; it goes on where it was, except
@@ -434,7 +436,7 @@ impl Queue {
         if self.starts_over() {
             Step::Play(track)
         } else {
-            self.advance(true).unwrap_or(Step::Stop(Stop::End))
+            self.advance(Left::Heard).unwrap_or(Step::Stop)
         }
     }
 
@@ -458,9 +460,9 @@ impl Queue {
             self.lineup.list.len()
         };
         if self.next_in_line().is_none() && self.failures >= tracks.min(FAILURES) {
-            Step::Stop(Stop::Failures)
+            Step::Stop
         } else {
-            self.advance(false).unwrap_or(Step::Stop(Stop::End))
+            self.advance(Left::Unheard).unwrap_or(Step::Stop)
         }
     }
 
@@ -472,7 +474,7 @@ impl Queue {
             return Step::Stay;
         }
         self.failures = 0;
-        self.advance(true).unwrap_or(Step::Stay)
+        self.advance(Left::Heard).unwrap_or(Step::Stay)
     }
 
     /// The user wants the track before. The one that played comes next again
@@ -516,9 +518,9 @@ impl Queue {
         match section {
             Section::Line => {
                 self.line.skip_to(track);
-                self.go_in_line(track, true);
+                self.go_in_line(track, Left::Heard);
             }
-            Section::List => self.go(track, true),
+            Section::List => self.go(track, Left::Heard),
         }
         Step::Play(track)
     }
@@ -595,7 +597,7 @@ impl Queue {
         let is_idle = self.track().is_none() || self.roaming && self.roam.is_exhausted();
         match self.next_in_line() {
             Some(first) if is_idle => {
-                self.go_in_line(first, false);
+                self.go_in_line(first, Left::Unheard);
                 Step::Play(first)
             }
             _ => Step::Stay,
@@ -690,6 +692,11 @@ impl Queue {
                 self.past.retain(|past| matches!(past, Past::Line(_)));
             }
         }
+    }
+
+    /// The tracks that are passed over.
+    pub fn blocked(&self) -> impl Iterator<Item = Track> {
+        self.blocked.keys().copied()
     }
 
     /// What became known about playing some tracks. Blocked ones stay in the
@@ -796,15 +803,7 @@ impl Queue {
         seen.insert(Track::Song(seed.song));
         for pick in picks {
             let track = Track::Song(pick.song);
-            let play = pick.play;
-            if self
-                .judge(Candidate {
-                    play,
-                    ..track.into()
-                })
-                .is_none()
-                && seen.insert(track)
-            {
+            if self.judge((&pick).into()).is_none() && seen.insert(track) {
                 list.push(track);
                 let note = Note {
                     source: None,
@@ -882,16 +881,16 @@ impl Queue {
     /// and what comes after it is asked for anew.
     pub fn start_roam(&mut self, like: Vec<SongId>) -> Step {
         if self.roaming {
-            return if self.roam.set_like(like, true) {
-                Step::Restock(None)
-            } else {
-                Step::Stay
+            return match self.roam.set_like(like, true) {
+                true if self.roam.is_exhausted() => Step::RunDry,
+                true => Step::Restock,
+                false => Step::Stay,
             };
         }
         self.roam.set_like(like, false);
         let Some(track) = self.roam.track() else {
             self.roam.wait_to_start();
-            return Step::Restock(None);
+            return Step::Restock;
         };
         self.enter_roam();
         Step::Play(track)
@@ -905,17 +904,9 @@ impl Queue {
             let given = picks.len();
             let mut songs = Vec::with_capacity(given);
             for pick in picks {
-                let track = Track::Song(pick.song);
-                let play = pick.play;
-                if self
-                    .judge(Candidate {
-                        play,
-                        ..track.into()
-                    })
-                    .is_none()
-                {
+                if self.judge((&pick).into()).is_none() {
                     songs.push(Stopover {
-                        track,
+                        track: Track::Song(pick.song),
                         alg: pick.alg,
                         source: None,
                         disliked: false,
@@ -925,7 +916,7 @@ impl Queue {
             (given, songs)
         });
         if self.roam.stock(answer, now) {
-            return Step::Restock(None);
+            return Step::Restock;
         }
         let Some(waiting) = self.roam.take_waiting() else {
             return Step::Stay;
@@ -940,7 +931,7 @@ impl Queue {
         if waiting == Waiting::Next
             && let Some(track) = self.next_in_line()
         {
-            self.go_in_line(track, false);
+            self.go_in_line(track, Left::Unheard);
             return Step::Play(track);
         }
         self.roam.resume(waiting, &self.blocked)
@@ -955,7 +946,7 @@ impl Queue {
         }
         self.failures = 0;
         self.roam.dislike(goes);
-        self.advance(false).unwrap_or(Step::Stay)
+        self.advance(Left::Unheard).unwrap_or(Step::Stay)
     }
 
     /// Lets a disliked song come up again, and goes back to it if roaming still
@@ -1114,9 +1105,9 @@ impl Queue {
     }
 
     /// `None` with nowhere to go.
-    fn advance(&mut self, heard: bool) -> Option<Step> {
+    fn advance(&mut self, left: Left) -> Option<Step> {
         if let Some(track) = self.next_in_line() {
-            self.go_in_line(track, heard);
+            self.go_in_line(track, left);
             return Some(Step::Play(track));
         }
         if self.roaming {
@@ -1125,24 +1116,26 @@ impl Queue {
         }
         let track = match self.next_track() {
             Some(track) => {
-                self.go(track, heard);
+                self.go(track, left);
                 track
             }
-            None => self.wraps_to_itself().filter(|_| heard)?,
+            None => self.wraps_to_itself().filter(|_| left == Left::Heard)?,
         };
         Some(Step::Play(track))
     }
 
     /// To a track of the list.
-    fn go(&mut self, track: Track, heard: bool) {
-        self.pass(heard && self.lineup.current() != Some(track));
+    fn go(&mut self, track: Track, left: Left) {
+        if self.lineup.current() != Some(track) {
+            self.leave(left);
+        }
         self.lineup.go(track);
         self.settle();
     }
 
     /// To a track that waits in line.
-    fn go_in_line(&mut self, track: Track, heard: bool) {
-        self.pass(heard);
+    fn go_in_line(&mut self, track: Track, left: Left) {
+        self.leave(left);
         self.line.current = self.line.take(track);
         if self.roaming {
             self.roam.is_helped_out();
@@ -1152,12 +1145,11 @@ impl Queue {
         self.settle();
     }
 
-    /// Leaves the current track.
-    fn pass(&mut self, remember: bool) {
+    fn leave(&mut self, left: Left) {
         let added = self.line.current.take().map(Past::Line);
         let past = added.or_else(|| self.lineup.current().map(Past::List));
         // There is no way back while roaming.
-        if let Some(past) = past.filter(|_| remember && !self.roaming) {
+        if let Some(past) = past.filter(|_| left == Left::Heard && !self.roaming) {
             if self.past.len() >= PAST {
                 self.past.pop_front();
             }
@@ -1196,7 +1188,7 @@ impl Queue {
         if self.track().is_none()
             && let Some(track) = self.next_in_line()
         {
-            self.go_in_line(track, false);
+            self.go_in_line(track, Left::Unheard);
         }
         self.settle();
     }

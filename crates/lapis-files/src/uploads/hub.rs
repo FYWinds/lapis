@@ -25,17 +25,15 @@ use crate::{
     Failure, Progress,
     note::Note,
     paths,
+    queue::{self, Queue, Queued},
     records::{self, Records},
     signal::Shown,
     tags::{self, FileInfo},
-    transfers::{Meter, Pace},
+    transfers::{Pace, Reason as _},
     worker::{self, Hub as _},
 };
 
 const JOBS: &str = "upload_jobs";
-/// A file that cannot be sent this many times in a row is given up, so that the
-/// others get their turn.
-const OUTAGES: u32 = 3;
 /// How many files the service may be busy with before no more are sent.
 const PROCESSING: usize = 4;
 /// More than any drive has, for a list that does not end.
@@ -53,54 +51,45 @@ fn key(path: &Path, size: u64) -> Key {
     (name.to_string_lossy().to_lowercase(), size)
 }
 
-/// What is written down about an upload. Records of older versions have to stay
+/// A file that is to be in the drive. Records of older versions have to stay
 /// readable: whatever is added here needs a default.
 #[derive(Clone, Serialize, Deserialize)]
-struct Row {
+struct Outgoing {
     account: UserId,
     path: Arc<Path>,
-    size: u64,
-    state: UploadState,
-    /// The first to go has the lowest.
-    place: i64,
 }
 
-struct Entry {
-    id: UploadId,
-    row: Row,
-    sent: u64,
+#[derive(Default)]
+struct Sent {
+    so_far: u64,
     /// The most of it that ever was there. What comes up to here may only have
     /// been found there.
     most: u64,
-    outages: u32,
-    running: Option<Task<()>>,
-    meter: Meter,
 }
 
+impl Queued for Outgoing {
+    type Id = UploadId;
+    type Failure = Kind;
+    type Now = Sent;
+
+    fn id(number: u64) -> UploadId {
+        UploadId(number)
+    }
+
+    fn number(id: UploadId) -> u64 {
+        id.0
+    }
+
+    fn done(entry: &Entry) -> u64 {
+        entry.now.so_far
+    }
+}
+
+type Entry = queue::Entry<Outgoing>;
+
 impl Entry {
-    fn new(id: UploadId, row: Row) -> Self {
-        Self {
-            id,
-            row,
-            sent: 0,
-            most: 0,
-            outages: 0,
-            running: None,
-            meter: Meter::default(),
-        }
-    }
-
     fn key(&self) -> Key {
-        key(&self.row.path, self.row.size)
-    }
-
-    fn progress(&self) -> Progress {
-        let running = self.row.state == UploadState::Running;
-        Progress {
-            done: self.sent,
-            size: self.row.size,
-            speed: if running { self.meter.speed() } else { 0 },
-        }
+        key(&self.row.what.path, self.row.size)
     }
 }
 
@@ -109,15 +98,9 @@ struct Drive {
     space: CloudSpace,
 }
 
-#[derive(Default)]
 struct Lists {
-    entries: Vec<Entry>,
+    queue: Queue<Outgoing>,
     finished: Vec<Arc<Uploaded>>,
-    /// Taken off the list, to be put back.
-    cancelled: HashMap<UploadId, Row>,
-    last_id: u64,
-    held: bool,
-    stopped: Option<Failure<Kind>>,
     /// Not known, or no longer.
     drive: Option<Drive>,
     looking: Option<Task<()>>,
@@ -125,14 +108,6 @@ struct Lists {
 }
 
 impl Lists {
-    fn entry(&mut self, id: UploadId) -> Option<&mut Entry> {
-        self.entries.iter_mut().find(|entry| entry.id == id)
-    }
-
-    fn next_id(&mut self) -> UploadId {
-        UploadId(paths::next_id(&mut self.last_id))
-    }
-
     fn forget_drive(&mut self) {
         self.drive = None;
         self.looking = None;
@@ -142,7 +117,6 @@ impl Lists {
 pub(super) struct Hub {
     config: UploadsConfig,
     pace: Pace,
-    at_once: RefCell<usize>,
     /// Never borrowed while something is waited for.
     lists: RefCell<Lists>,
     shown: Arc<Shown<UploadsState>>,
@@ -169,17 +143,15 @@ impl worker::Hub for Hub {
     }
 
     async fn write_all(self: &Rc<Self>) {
-        self.save(&self.which(None, |_| true));
+        let all = self.lists().queue.which(None, |_| true);
+        self.save(&all);
         let opened = self.config.database.opened().await.ok();
         self.lists().opened = opened;
         self.show();
     }
 
     async fn close(self: &Rc<Self>) {
-        let running = self.which(None, |state| {
-            matches!(state, UploadState::Running | UploadState::Processing)
-        });
-        self.stop(&running, &UploadState::Paused);
+        self.stop_busy(None, &UploadState::Paused);
         // Everything handed to the database before is done after this.
         let _ = self.config.database.flush().await;
     }
@@ -193,11 +165,17 @@ impl Hub {
         progress: ProgressMap,
         executor: &Rc<LocalExecutor<'static>>,
     ) -> Rc<Self> {
+        let lists = Lists {
+            queue: Queue::new(config.at_once),
+            finished: Vec::new(),
+            drive: None,
+            looking: None,
+            opened: None,
+        };
         Rc::new(Self {
-            at_once: RefCell::new(config.at_once),
             config,
             pace,
-            lists: RefCell::default(),
+            lists: RefCell::new(lists),
             shown,
             progress,
             executor: Rc::downgrade(executor),
@@ -208,10 +186,6 @@ impl Hub {
         self.lists.borrow_mut()
     }
 
-    fn at_once(&self) -> usize {
-        self.at_once.borrow().clamp(1, 5)
-    }
-
     // What is written down.
 
     async fn load(&self) {
@@ -219,74 +193,42 @@ impl Hub {
         let mut lists = self.lists();
         lists.opened = Some(opened);
         for (id, record) in loaded.unwrap_or_default() {
-            lists.last_id = lists.last_id.max(id);
-            let row = serde_json::from_str::<Row>(&record).ok();
-            let Some(mut row) = row.filter(|row| row.account == self.config.account) else {
+            lists.queue.saw(id);
+            let row = records::parse::<queue::Row<Outgoing>>(id, &record);
+            let Some(mut row) = row.filter(|row| row.what.account == self.config.account) else {
                 continue;
             };
             if !matches!(row.state, UploadState::Failed(_)) {
                 row.state = UploadState::Paused;
             }
-            lists.entries.push(Entry::new(UploadId(id), row));
+            lists.queue.load(UploadId(id), row);
         }
     }
 
-    fn write(
-        &self,
-        work: impl FnOnce(&mut rusqlite::Connection) -> rusqlite::Result<()> + Send + 'static,
-    ) {
-        // Whoever has the database tells what went wrong.
-        drop(self.config.database.run(work));
-    }
-
+    /// Whoever has the database tells what went wrong with it.
     fn save(&self, ids: &[UploadId]) {
-        if ids.is_empty() {
-            return;
-        }
-        let ids: HashSet<_> = ids.iter().collect();
-        let rows: Records = {
-            let lists = self.lists();
-            let entries = lists.entries.iter().filter(|entry| ids.contains(&entry.id));
-            let rows = entries
-                .filter_map(|entry| Some((entry.id.0, serde_json::to_string(&entry.row).ok()?)));
-            rows.collect()
-        };
-        self.write(move |file| {
-            let change = file.transaction()?;
-            for (id, record) in &rows {
-                records::put(&change, JOBS, *id, record)?;
-            }
-            change.commit()
-        });
+        let rows = self.lists().queue.texts(ids);
+        drop(records::save(&self.config.database, JOBS, rows));
     }
 
-    fn forget(&self, ids: Vec<UploadId>) {
-        if ids.is_empty() {
-            return;
-        }
-        self.write(move |file| {
-            let change = file.transaction()?;
-            for id in ids {
-                records::delete(&change, JOBS, id.0)?;
-            }
-            change.commit()
-        });
+    fn forget(&self, ids: &[UploadId]) {
+        let numbers = ids.iter().map(|id| id.0).collect();
+        drop(records::forget(&self.config.database, JOBS, numbers));
     }
 
     // What is shown.
 
     fn show(&self) {
         let mut lists = self.lists();
-        lists
-            .entries
-            .sort_by_key(|entry| (entry.row.place, entry.id));
-        let entries = lists.entries.iter();
-        let progress = entries.map(|entry| (entry.id, entry.progress())).collect();
+        lists.queue.sort();
+        let entries = &lists.queue.entries;
+        let progress = entries.iter().map(|entry| (entry.id, entry.progress()));
+        let progress = progress.collect();
         *self.progress.lock().unwrap_or_else(PoisonError::into_inner) = progress;
-        let jobs = lists.entries.iter().map(|entry| {
+        let jobs = entries.iter().map(|entry| {
             Arc::new(UploadJob {
                 id: entry.id,
-                path: entry.row.path.clone(),
+                path: entry.row.what.path.clone(),
                 size: entry.row.size,
                 state: entry.row.state.clone(),
             })
@@ -296,8 +238,8 @@ impl Hub {
             opened: lists.opened.clone().unwrap_or(Opened::AsLeft),
             jobs: jobs.collect(),
             finished: lists.finished.iter().cloned().collect(),
-            stopped: lists.stopped.clone(),
-            held: lists.held,
+            stopped: lists.queue.stopped.clone(),
+            held: lists.queue.held,
         });
     }
 
@@ -312,11 +254,7 @@ impl Hub {
                 let result = send(&hub, id).await;
                 hub.finish(id, result);
             });
-            if let Some(entry) = self.lists().entry(id) {
-                entry.row.state = UploadState::Running;
-                entry.meter = Meter::default();
-                entry.running = Some(task);
-            }
+            self.lists().queue.begin(id, task);
             self.save(&[id]);
         }
         self.show();
@@ -331,12 +269,13 @@ impl Hub {
                 return;
             };
             let is_known =
-                |entry: &mut Entry| is_waiting(entry) && drive.files.contains_key(&entry.key());
-            let known: Vec<_> = lists.entries.extract_if(.., is_known).collect();
+                |entry: &mut Entry| entry.is_waiting() && drive.files.contains_key(&entry.key());
+            let known = lists.queue.entries.extract_if(.., is_known);
+            let known: Vec<_> = known.collect();
             let done = known.iter().map(|entry| {
                 Arc::new(Uploaded {
                     id: entry.id,
-                    path: entry.row.path.clone(),
+                    path: entry.row.what.path.clone(),
                     file: drive.files[&entry.key()].clone(),
                     already: true,
                 })
@@ -344,12 +283,12 @@ impl Hub {
             lists.finished.extend(done);
             known.iter().map(|entry| entry.id).collect()
         };
-        self.forget(ids);
+        self.forget(&ids);
     }
 
     fn next(self: &Rc<Self>) -> Option<UploadId> {
         let mut lists = self.lists();
-        if lists.held || lists.stopped.is_some() || !lists.entries.iter().any(is_waiting) {
+        if !lists.queue.goes_on() || lists.queue.waiting().next().is_none() {
             return None;
         }
         let Some(drive) = &lists.drive else {
@@ -358,24 +297,18 @@ impl Hub {
             }
             return None;
         };
-        let running = lists.entries.iter().filter(|entry| entry.running.is_some());
-        let running: Vec<_> = running.collect();
-        let sending = running
-            .iter()
-            .filter(|e| e.row.state == UploadState::Running);
-        if sending.count() >= self.at_once() || running.len() >= self.at_once() + PROCESSING {
+        let busy: Vec<_> = lists.queue.busy().collect();
+        if !lists.queue.has_room() || busy.len() >= lists.queue.at_once() + PROCESSING {
             return None;
         }
         // One that is just like another waits for it, and is known then.
-        let is_twin = |entry: &Entry| running.iter().any(|other| other.key() == entry.key());
-        let waiting = lists.entries.iter().filter(|entry| is_waiting(entry));
-        let next = waiting
-            .filter(|entry| !is_twin(entry))
-            .min_by_key(|entry| (entry.row.place, entry.id))?;
-        let coming: u64 = running.iter().map(|entry| entry.row.size).sum();
+        let is_twin = |entry: &Entry| busy.iter().any(|other| other.key() == entry.key());
+        let waiting = lists.queue.waiting().filter(|entry| !is_twin(entry));
+        let next = waiting.min_by_key(|entry| entry.turn())?;
+        let coming: u64 = busy.iter().map(|entry| entry.row.size).sum();
         if !fits(drive.space, coming.saturating_add(next.row.size)) {
             let detail = "the drive has no room for the next file";
-            lists.stopped = Some(Failure::new(Kind::DriveFull, detail));
+            lists.queue.stopped = Some(Failure::new(Kind::DriveFull, detail));
             return None;
         }
         Some(next.id)
@@ -397,7 +330,7 @@ impl Hub {
                 }
                 Err(failure) => {
                     log::warn!("the cloud drive is not known: {}", failure.detail);
-                    lists.stopped = Some(failure.clone());
+                    lists.queue.stopped = Some(failure.clone());
                     Some(failure.kind)
                 }
             }
@@ -410,41 +343,34 @@ impl Hub {
 
     async fn try_again_later(self: Rc<Self>) {
         Timer::after(self.pace.outage).await;
-        {
-            let mut lists = self.lists();
-            let stopped = lists.stopped.as_ref();
-            if !stopped.is_some_and(|failure| failure.kind.passes()) {
-                return;
-            }
-            lists.stopped = None;
+        if self.lists().queue.try_again() {
+            self.pump();
         }
-        self.pump();
     }
 
     fn sent(&self, id: UploadId, sent: u64) {
         let mut lists = self.lists();
-        let Some(entry) = lists.entry(id) else {
+        let Some(entry) = lists.queue.entry(id) else {
             return;
         };
-        let known = if sent >= entry.most {
-            entry.most
+        let known = if sent >= entry.now.most {
+            entry.now.most
         } else {
-            entry.sent
+            entry.now.so_far
         };
         if sent > known {
-            entry.meter.add(sent - known);
-            entry.outages = 0;
+            entry.arrived(sent - known);
         }
-        entry.sent = sent;
-        entry.most = entry.most.max(sent);
+        entry.now.so_far = sent;
+        entry.now.most = entry.now.most.max(sent);
         let now = entry.progress();
         let mut progress = self.progress.lock().unwrap_or_else(PoisonError::into_inner);
         progress.insert(id, now);
     }
 
     fn processing(self: &Rc<Self>, id: UploadId) {
-        if let Some(entry) = self.lists().entry(id) {
-            entry.sent = entry.row.size;
+        if let Some(entry) = self.lists().queue.entry(id) {
+            entry.now.so_far = entry.row.size;
             entry.row.state = UploadState::Processing;
         }
         self.pump();
@@ -452,13 +378,10 @@ impl Hub {
 
     fn finish(self: &Rc<Self>, id: UploadId, result: Outcome<CloudFile>) {
         let mut lists = self.lists();
-        let Some(entry) = lists.entry(id) else {
+        lists.queue.end(id);
+        let Some(entry) = lists.queue.entry(id) else {
             return;
         };
-        // This runs in it. It has nothing more to do.
-        if let Some(task) = entry.running.take() {
-            task.detach();
-        }
         match result {
             Ok(file) => {
                 let (key, size) = (entry.key(), entry.row.size);
@@ -474,22 +397,10 @@ impl Hub {
             }
             Err(failure) => {
                 log::warn!("an upload failed: {:?}: {}", failure.kind, failure.detail);
-                let unreachable = failure.kind == Kind::Network && {
-                    entry.outages += 1;
-                    entry.outages <= OUTAGES
-                };
-                let stops = unreachable || failure.kind.stops_all();
-                entry.row.state = if stops {
-                    UploadState::Waiting
-                } else {
-                    UploadState::Failed(failure.clone())
-                };
-                if stops {
-                    lists.stopped = Some(failure);
-                }
+                let is_outage = lists.queue.fail(id, failure);
                 drop(lists);
                 self.save(&[id]);
-                if unreachable {
+                if is_outage {
                     self.spawn(Self::try_again_later);
                 }
             }
@@ -500,32 +411,31 @@ impl Hub {
     /// A file is in the drive.
     fn keep(&self, id: UploadId, file: CloudFile) {
         let mut lists = self.lists();
-        let Some(at) = lists.entries.iter().position(|entry| entry.id == id) else {
+        let entries = &mut lists.queue.entries;
+        let Some(at) = entries.iter().position(|entry| entry.id == id) else {
             return;
         };
-        let entry = lists.entries.remove(at);
+        let entry = entries.remove(at);
         lists.finished.push(Arc::new(Uploaded {
             id,
-            path: entry.row.path,
+            path: entry.row.what.path,
             file,
             already: false,
         }));
         drop(lists);
-        self.forget(vec![id]);
+        self.forget(&[id]);
     }
 
     /// Ends transfers. The service knows how far they came.
     fn stop(&self, ids: &[UploadId], state: &UploadState) {
-        let wanted: HashSet<_> = ids.iter().collect();
-        let mut tasks = Vec::new();
-        for entry in &mut self.lists().entries {
-            if wanted.contains(&entry.id) {
-                entry.row.state = state.clone();
-                tasks.extend(entry.running.take());
-            }
-        }
+        let tasks = self.lists().queue.halt(ids, state);
         drop(tasks);
         self.save(ids);
+    }
+
+    fn stop_busy(&self, ids: Option<Vec<UploadId>>, state: &UploadState) {
+        let busy = self.lists().queue.which(ids, UploadState::is_busy);
+        self.stop(&busy, state);
     }
 
     // What the user does.
@@ -534,31 +444,21 @@ impl Hub {
         let mut added = UploadsAdded::default();
         {
             let mut lists = self.lists();
-            let paths = lists
-                .entries
-                .iter()
-                .map(|entry| paths::key(&entry.row.path));
-            let mut there: HashSet<_> = paths.collect();
-            let last = lists.entries.iter().map(|entry| entry.row.place).max();
-            let mut place = last.map_or(0, |last| last + 1);
+            let entries = lists.queue.entries.iter();
+            let mut there: HashSet<_> = entries.map(|it| paths::key(&it.row.what.path)).collect();
             for file in files {
                 if !there.insert(paths::key(&file.path)) {
                     added.already += 1;
                     continue;
                 }
-                let id = lists.next_id();
-                let row = Row {
+                let state = file
+                    .problem
+                    .map_or(UploadState::Waiting, UploadState::Failed);
+                let outgoing = Outgoing {
                     account: self.config.account,
                     path: file.path.into(),
-                    size: file.size,
-                    state: file
-                        .problem
-                        .map_or(UploadState::Waiting, UploadState::Failed),
-                    place,
                 };
-                place += 1;
-                lists.entries.push(Entry::new(id, row));
-                added.jobs.push(id);
+                added.jobs.push(lists.queue.add(outgoing, file.size, state));
             }
             // The user may have been there since.
             lists.drive = None;
@@ -569,129 +469,75 @@ impl Hub {
     }
 
     pub fn pause(self: &Rc<Self>, ids: Option<Vec<UploadId>>) {
-        let ids = self.which(ids, |state| {
-            matches!(state, UploadState::Waiting | UploadState::Running)
-        });
+        let ids = self.lists().queue.which(ids, UploadState::goes_on);
         self.stop(&ids, &UploadState::Paused);
         self.pump();
     }
 
     pub fn resume(self: &Rc<Self>, ids: Option<Vec<UploadId>>) {
-        let all = ids.is_none();
-        let ids = self.which(ids, |state| match state {
-            UploadState::Paused => true,
-            UploadState::Failed(_) => !all,
-            _ => false,
-        });
+        let ids = self.lists().queue.which_stand(ids);
         self.wait_again(&ids);
     }
 
     pub fn retry_failed(self: &Rc<Self>) {
-        let ids = self.which(
-            None,
-            |state| matches!(state, UploadState::Failed(failure) if failure.kind.can_retry()),
-        );
+        let ids = self.lists().queue.which_can_be_tried_again();
         self.wait_again(&ids);
     }
 
     fn wait_again(self: &Rc<Self>, ids: &[UploadId]) {
-        let mut lists = self.lists();
-        // Whatever it was, the user thinks that it is better now.
-        lists.stopped = None;
-        lists.forget_drive();
-        let wanted: HashSet<_> = ids.iter().collect();
-        for entry in &mut lists.entries {
-            if wanted.contains(&entry.id) {
-                entry.row.state = UploadState::Waiting;
-                entry.outages = 0;
-            }
+        {
+            let mut lists = self.lists();
+            lists.queue.wait_again(ids);
+            lists.forget_drive();
         }
-        drop(lists);
         self.save(ids);
         self.pump();
     }
 
-    fn which(
-        &self,
-        ids: Option<Vec<UploadId>>,
-        fits: impl Fn(&UploadState) -> bool,
-    ) -> Vec<UploadId> {
-        let ids: Option<HashSet<_>> = ids.map(|ids| ids.into_iter().collect());
-        let lists = self.lists();
-        let wanted = lists.entries.iter().filter(|entry| {
-            fits(&entry.row.state) && ids.as_ref().is_none_or(|ids| ids.contains(&entry.id))
-        });
-        wanted.map(|entry| entry.id).collect()
-    }
-
     /// Sends this one now, if need be instead of another.
     pub fn first(self: &Rc<Self>, id: UploadId) {
-        let last = {
-            let mut lists = self.lists();
-            let first = lists.entries.iter().map(|entry| entry.row.place).min();
-            let Some(entry) = lists.entry(id).filter(|entry| entry.running.is_none()) else {
-                return;
-            };
-            entry.row.place = first.unwrap_or(0) - 1;
-            let entries = lists.entries.iter();
-            let sending = entries.filter(|entry| entry.row.state == UploadState::Running);
-            let sending: Vec<_> = sending.collect();
-            let last = sending.iter().max_by_key(|e| (e.row.place, e.id));
-            last.map(|entry| entry.id)
-                .filter(|_| sending.len() >= self.at_once())
-        };
-        if let Some(last) = last {
-            self.stop(&[last], &UploadState::Waiting);
+        if !self.lists().queue.put_first(id) {
+            return;
         }
+        let last = self.lists().queue.last_to_run();
+        self.stop(last.as_slice(), &UploadState::Waiting);
         self.wait_again(&[id]);
     }
 
     pub fn cancel(self: &Rc<Self>, ids: Vec<UploadId>) {
-        let wanted: HashSet<_> = ids.into_iter().collect();
-        let (mut gone, mut tasks) = (Vec::new(), Vec::new());
-        {
-            let mut guard = self.lists();
-            let lists = &mut *guard;
-            let entries = lists
-                .entries
-                .extract_if(.., |entry| wanted.contains(&entry.id));
-            for entry in entries {
-                gone.push(entry.id);
-                tasks.extend(entry.running);
-                lists.cancelled.insert(entry.id, entry.row);
-            }
-        }
-        drop(tasks);
-        self.forget(gone);
+        self.stop_busy(Some(ids.clone()), &UploadState::Paused);
+        let gone = self.lists().queue.cancel(&ids);
+        self.forget(&gone);
         self.pump();
     }
 
-    pub fn restore_jobs(self: &Rc<Self>, ids: Vec<UploadId>) {
+    /// Takes back a cancellation, unless the same was asked for again since.
+    pub fn restore_jobs(self: &Rc<Self>, ids: &[UploadId]) {
         {
             let mut lists = self.lists();
-            for id in &ids {
-                if let Some(mut row) = lists.cancelled.remove(id) {
-                    if !matches!(row.state, UploadState::Failed(_)) {
-                        row.state = UploadState::Waiting;
-                    }
-                    lists.entries.push(Entry::new(*id, row));
+            let entries = lists.queue.entries.iter();
+            let there: HashSet<_> = entries.map(|it| paths::key(&it.row.what.path)).collect();
+            for id in ids {
+                let row = lists.queue.cancelled(*id);
+                if row.is_some_and(|row| !there.contains(&paths::key(&row.what.path)))
+                    && let Some(entry) = lists.queue.restore(*id)
+                    && !matches!(entry.row.state, UploadState::Failed(_))
+                {
+                    entry.row.state = UploadState::Waiting;
                 }
             }
         }
-        self.save(&ids);
+        self.save(ids);
         self.pump();
     }
 
     pub fn hold(self: &Rc<Self>, held: bool) {
-        self.lists().held = held;
+        self.lists().queue.held = held;
         if held {
-            let running = self.which(None, |state| {
-                matches!(state, UploadState::Running | UploadState::Processing)
-            });
-            self.stop(&running, &UploadState::Waiting);
+            self.stop_busy(None, &UploadState::Waiting);
         } else {
             // Something is different now.
-            self.lists().stopped = None;
+            self.lists().queue.stopped = None;
         }
         self.pump();
     }
@@ -701,19 +547,15 @@ impl Hub {
             let mut lists = self.lists();
             lists.forget_drive();
             let full = |failure: &mut Failure<Kind>| failure.kind == Kind::DriveFull;
-            lists.stopped.take_if(full);
+            lists.queue.stopped.take_if(full);
         }
         self.pump();
     }
 
     pub fn set_at_once(self: &Rc<Self>, at_once: usize) {
-        self.at_once.replace(at_once);
+        self.lists().queue.set_at_once(at_once);
         self.pump();
     }
-}
-
-fn is_waiting(entry: &Entry) -> bool {
-    entry.row.state == UploadState::Waiting && entry.running.is_none()
 }
 
 /// A drive that does not say how large it is has room for everything.
@@ -744,12 +586,13 @@ async fn read_drive(cloud: &dyn Cloud) -> Outcome<Drive> {
 async fn send(hub: &Rc<Hub>, id: UploadId) -> Outcome<CloudFile> {
     let path = {
         let mut lists = hub.lists();
-        lists.entry(id).map(|entry| entry.row.path.clone())
+        let entry = lists.queue.entry(id);
+        entry.map(|entry| entry.row.what.path.clone())
     };
     let path = path.ok_or_else(|| Failure::new(Kind::Service, "the upload was given up"))?;
     let (size, upload) = unblock(move || prepare(&path)).await?;
     // It may be another one than when it was added.
-    if let Some(entry) = hub.lists().entry(id) {
+    if let Some(entry) = hub.lists().queue.entry(id) {
         entry.row.size = size;
     }
     let mut steps = hub.config.cloud.upload(upload);

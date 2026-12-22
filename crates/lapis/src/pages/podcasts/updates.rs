@@ -10,7 +10,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window,
     div, prelude::*, px,
 };
-use lapis_model::{Episode, Page as Piece, PodcastId, PodcastSummary};
+use lapis_model::{Episode, PodcastId, PodcastSummary};
 use lapis_store::{CacheKey, Cached};
 use lapis_ui::format::Calendar;
 use lapis_ui::{
@@ -71,7 +71,7 @@ impl UpdatesPage {
         let pieces = cx.new(|_| {
             Pieces::new(
                 |episode: &Episode| episode.id.0,
-                |from, cx| services(cx).backend().podcast_updates(from),
+                |from, cx| services(cx).ask(|it| it.podcast_updates(from)),
             )
         });
         cx.observe(&pieces, |this, _, cx| this.sort_out(cx))
@@ -88,7 +88,7 @@ impl UpdatesPage {
             collection.update(cx, |collection, cx| collection.reload::<PodcastSummary>(cx));
             pieces.update(cx, |pieces, cx| pieces.more(cx));
             let profile = self::services(cx).engine.profile();
-            let kept = profile.cached(CacheKey::<Piece<Episode>>::other("podcast_updates"));
+            let kept = profile.cached(CacheKey::podcast_updates());
             cx.spawn(async move |this, cx| {
                 if let Ok(Some(Cached { value, .. })) = kept.await {
                     let _ = this.update(cx, |this: &mut Self, cx| {

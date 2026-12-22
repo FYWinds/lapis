@@ -165,24 +165,25 @@ impl Listened {
             return;
         }
         let found = services(cx).engine.profile().episodes(new.clone());
+        let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
-                // Not those of an account that has left meanwhile.
-                let new = new.into_iter().filter(|id| this.asking.remove(id));
-                let new: Vec<_> = new.collect();
-                match found {
-                    Ok(found) => {
-                        let found: HashMap<_, _> =
-                            found.into_iter().map(|it| (it.episode, it)).collect();
-                        for id in new {
-                            // What was done meanwhile is newer.
-                            if !this.known.contains_key(&id) {
-                                this.know(id, found.get(&id).copied(), cx);
-                            }
-                        }
+                if services(cx).era() != era {
+                    return;
+                }
+                let found = found.unwrap_or_else(|error| {
+                    log::warn!("nobody knows how far it was heard: {error}");
+                    // It goes on as if nothing was.
+                    Vec::new()
+                });
+                let found: HashMap<_, _> = found.into_iter().map(|it| (it.episode, it)).collect();
+                for id in new {
+                    this.asking.remove(&id);
+                    // What was done meanwhile is newer.
+                    if !this.known.contains_key(&id) {
+                        this.know(id, found.get(&id).copied(), cx);
                     }
-                    Err(error) => log::warn!("nobody knows how far it was heard: {error}"),
                 }
                 cx.notify();
             });
@@ -196,12 +197,14 @@ impl Listened {
             return;
         }
         let found = services(cx).engine.profile().episodes_of(podcast);
+        let era = services(cx).era();
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
-                if !this.asking_podcasts.remove(&podcast) {
+                if services(cx).era() != era {
                     return;
                 }
+                this.asking_podcasts.remove(&podcast);
                 match found {
                     Ok(found) => {
                         for progress in found {
@@ -374,7 +377,6 @@ impl Listened {
 
     pub fn look_for_unfinished(&mut self, cx: &mut Context<Self>) {
         let profile = services(cx).engine.profile();
-        let backend = services(cx).engine.backend().clone();
         self.looking = Some(cx.spawn(async move |this, cx| {
             let found = profile.unfinished_episodes(UNFINISHED).await;
             let found = found.unwrap_or_else(|error| {
@@ -388,7 +390,8 @@ impl Listened {
             let mut asked = Vec::new();
             if !missing.is_empty() {
                 // Without the network those are left out.
-                asked = backend.episodes(missing).await.unwrap_or_default();
+                let answer = cx.update(|cx| services(cx).ask(|it| it.episodes(missing)));
+                asked = answer.await.unwrap_or_default();
                 drop(profile.cache_episodes(asked.clone()));
             }
             let _ = this.update(cx, |this, cx| {
@@ -434,7 +437,7 @@ impl Listened {
         if !is_question || self.playable.contains_key(&id) {
             return;
         }
-        let answer = services(cx).backend().can_play_episode(id);
+        let answer = services(cx).ask(|it| it.can_play_episode(id));
         let answer = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| match answer {
@@ -510,7 +513,7 @@ mod tests {
 
     #[gpui::test]
     fn what_one_account_may_hear_is_not_left_to_the_next(cx: &mut TestAppContext) {
-        let _dir = made_up::start(cx);
+        let _world = made_up::start(cx);
         let listened = cx.read(|cx| services(cx).listened.clone());
         // It says it is paid for, and the service says that it was.
         let paid = |id| Episode {
@@ -528,5 +531,32 @@ mod tests {
         // It was asked about later.
         made_up::until(cx, "an answer", |cx| can(&second, cx));
         assert!(!cx.read(|cx| can(&first, cx)));
+    }
+
+    #[gpui::test]
+    fn what_one_account_has_heard_is_nothing_to_the_next(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let id = EpisodeId(10_127);
+        let heard = EpisodeProgress {
+            episode: id,
+            podcast: PodcastId(1),
+            position: Duration::from_secs(60),
+            duration: Duration::from_secs(600),
+            finished: false,
+            at: 1,
+        };
+        let listened = cx.read(|cx| services(cx).listened.clone());
+        cx.update(|cx| {
+            drop(services(cx).engine.profile().restore_episode(heard));
+            listened.update(cx, |it, cx| it.want([id], cx));
+            // The next one has not heard it, and asks before that is answered.
+            drop(services(cx).engine.profile().forget_episode(id));
+            crate::services::reload(cx);
+            listened.update(cx, |it, cx| it.want([id], cx));
+        });
+        made_up::until(cx, "an answer", |cx| {
+            listened.read(cx).known.contains_key(&id)
+        });
+        assert_eq!(listened.read_with(cx, |it, cx| it.of(id, cx)), None);
     }
 }

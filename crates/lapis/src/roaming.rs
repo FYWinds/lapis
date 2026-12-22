@@ -1,5 +1,7 @@
 //! Private roaming as the pages see it: the home pages and its own.
 
+use std::sync::Arc;
+
 use gpui::{App, Context, Entity, Global, prelude::*};
 use lapis_model::{Backend, DislikeAbout, DislikeReason, Error, MetIn, SongId, Track};
 use lapis_player::queue::Roam;
@@ -51,6 +53,11 @@ pub fn failed(error: Error, cx: &mut App) -> bool {
     let about = cx.default_global::<About>();
     about.failure = Some(error);
     !std::mem::take(&mut about.is_quiet)
+}
+
+/// Somebody else is signed in.
+pub fn forget(cx: &mut App) {
+    cx.set_global(About::default());
 }
 
 /// How many of the liked songs stand for all of them.
@@ -150,7 +157,7 @@ pub type Reasons = Entity<Asked<Vec<DislikeReason>>>;
 /// They are asked for before the menu opens, for a menu cannot wait. One that is
 /// open by then gets them when they are there.
 pub fn dislike_reasons<V: 'static>(song: SongId, met: MetIn, cx: &mut Context<V>) -> Reasons {
-    let ask = move |service: &dyn Backend| service.dislike_reasons(song, met);
+    let ask = move |service: &Arc<dyn Backend>| service.dislike_reasons(song, met);
     let reasons = cx.new(|cx| Asked::fleeting(ask, cx));
     cx.observe(&reasons, |_, _, cx| {
         cx.defer(|cx| navigator::in_window(cx, refresh_menu));
@@ -239,9 +246,7 @@ pub fn dislike_song(cx: &mut App) {
     let Some(disliked) = song(cx) else {
         return;
     };
-    let reasons = services(cx)
-        .backend()
-        .dislike_reasons(disliked, MetIn::Roam);
+    let reasons = services(cx).ask(|it| it.dislike_reasons(disliked, MetIn::Roam));
     cx.spawn(async move |cx| {
         // The first one is about the song alone.
         let reason = reasons.await.ok().and_then(|all| all.into_iter().next());

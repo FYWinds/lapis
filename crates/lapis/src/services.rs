@@ -11,7 +11,7 @@ use async_channel::{Receiver, Sender};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Account, Backend, Error, SessionEnd, Track};
+use lapis_model::{Account, Answer, Backend, Error, SessionEnd, Track};
 use lapis_store::{
     CacheKey, Settings,
     settings::{Accent, Appearance, Motion, TextSize, Theme},
@@ -24,6 +24,7 @@ use crate::{
     collection::{self, Collection},
     desktop,
     engine::{Change, Changed, Engine, Notice},
+    episodes::Episodes,
     keys,
     library::Library,
     listened::Listened,
@@ -33,7 +34,7 @@ use crate::{
     network::Network,
     onboarding,
     playback::Playback,
-    settings,
+    roaming, settings,
     songs::Songs,
     thumbs::Thumbs,
     updates,
@@ -49,8 +50,9 @@ pub struct Services {
     pub library: Entity<Library>,
     /// Its albums, artists and podcasts, once somebody asks for them.
     pub collection: Entity<Collection>,
-    /// The songs known so far.
+    /// The songs and the episodes known so far.
     pub songs: Entity<Songs>,
+    pub episodes: Entity<Episodes>,
     /// The episodes the account likes.
     pub thumbs: Entity<Thumbs>,
     /// How far the episodes were heard.
@@ -64,13 +66,21 @@ pub struct Services {
     /// How the user has arranged the sidebar.
     pub arrangement: Entity<Arrangement>,
     changes: Sender<Change>,
+    era: usize,
 }
 
 impl Global for Services {}
 
 impl Services {
-    pub fn backend(&self) -> &dyn Backend {
-        &**self.engine.backend()
+    /// The way to ask the service something; see [`Engine::ask`].
+    pub fn ask<T: 'static>(&self, ask: impl FnOnce(&Arc<dyn Backend>) -> Answer<T>) -> Answer<T> {
+        self.engine.ask(ask)
+    }
+
+    /// Another one once everything that was loaded is forgotten. Answers to
+    /// questions from before are about an account that has left.
+    pub fn era(&self) -> usize {
+        self.era
     }
 }
 
@@ -100,6 +110,8 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
             cx.notify();
         }
     });
+    let network = cx.new(|_| Network::new());
+    follow(&network, engine.watch_network(), cx, Network::follow);
     let lyrics = cx.new(|_| CurrentLyrics::new());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
@@ -107,23 +119,23 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         library: cx.new(|_| Library::new(engine.account())),
         collection: cx.new(|_| Collection::default()),
         songs: cx.new(|_| Songs::new()),
+        episodes: cx.new(|_| Episodes::new()),
         thumbs: cx.new(|_| Thumbs::default()),
         listened: cx.new(|_| Listened::default()),
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         lyrics: lyrics.clone(),
-        network: cx.new(|_| Network::new()),
+        network: network.clone(),
         arrangement: arrangement.clone(),
         changes,
+        era: 0,
         engine,
     };
     let engine = services.engine.clone();
     let library = services.library.clone();
     let collection = services.collection.clone();
+    let thumbs = services.thumbs.clone();
     let settings = services.settings.clone();
-    let network = services.network.clone();
-    let artwork = services.artwork.clone();
-    let songs = services.songs.clone();
     let listened = services.listened.clone();
     cx.set_global(services);
 
@@ -135,10 +147,9 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         apply_looks(cx);
     })
     .detach();
-    cx.observe(&network, move |network, cx| {
+    cx.observe(&network, |network, cx| {
         if !network.read(cx).is_offline() {
-            artwork.update(cx, ArtworkCache::reconnected);
-            songs.update(cx, Songs::retry);
+            reconnected(cx);
         }
     })
     .detach();
@@ -157,6 +168,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     arrangement.update(cx, Arrangement::follow);
     collection::watch(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
+    thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
@@ -179,13 +191,10 @@ pub fn change_account(change: Change, cx: &App) {
     let _ = services(cx).changes.try_send(change);
 }
 
-/// The name in the cache for when the account was last seen.
-const SEEN: &str = "account-seen";
-
 /// Asks the service who is signed in now and what they may do, and has
 /// everything follow.
 pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
-    let answer = services(cx).backend().refresh_account();
+    let answer = services(cx).ask(|it| it.refresh_account());
     let profile = services(cx).engine.profile();
     cx.spawn(async move |cx| {
         let error = match answer.await {
@@ -199,7 +208,7 @@ pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
             Err(error) => error,
         };
         log::warn!("the account may have changed: {error}");
-        let kept = profile.cached(CacheKey::<()>::other(SEEN)).await;
+        let kept = profile.cached(CacheKey::account_seen()).await;
         let kept = kept.ok().flatten().map(|kept| kept.saved_at);
         cx.update(|cx| {
             let library = services(cx).library.clone();
@@ -216,7 +225,12 @@ fn note_seen(cx: &mut App) {
     let services = services(cx);
     let library = services.library.clone();
     // It is written whether or not anybody waits.
-    drop(services.engine.profile().cache(CacheKey::other(SEEN), ()));
+    drop(
+        services
+            .engine
+            .profile()
+            .cache(CacheKey::account_seen(), ()),
+    );
     let now = jiff::Timestamp::now().as_millisecond();
     library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
 }
@@ -284,19 +298,39 @@ pub fn apply_looks(cx: &mut App) {
     }
 }
 
+/// Asks again for what could not be had without the network.
+fn reconnected(cx: &mut App) {
+    let services = services(cx);
+    let artwork = services.artwork.clone();
+    let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
+    let (library, collection) = (services.library.clone(), services.collection.clone());
+    let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
+    artwork.update(cx, ArtworkCache::reconnected);
+    songs.update(cx, Songs::retry);
+    episodes.update(cx, Episodes::retry);
+    library.update(cx, Library::reload);
+    collection.update(cx, Collection::retry);
+    arrangement.update(cx, Arrangement::retry);
+    thumbs.update(cx, Thumbs::retry);
+}
+
 /// Forgets everything that was loaded, and asks for what is always there
-/// again.
+/// again. What the pages have goes with them; see [`navigator::restart`].
 pub fn reload(cx: &mut App) {
+    cx.global_mut::<Services>().era += 1;
     let services = services(cx);
     let account = services.engine.account();
-    let (library, songs) = (services.library.clone(), services.songs.clone());
+    let library = services.library.clone();
+    let (songs, episodes) = (services.songs.clone(), services.episodes.clone());
     let collection = services.collection.clone();
     let user = account.as_ref().map(|account| account.user.id);
     let (arrangement, thumbs) = (services.arrangement.clone(), services.thumbs.clone());
     let listened = services.listened.clone();
     let lyrics = services.lyrics.clone();
+    roaming::forget(cx);
     arrangement.update(cx, Arrangement::follow);
-    songs.update(cx, |songs, cx| songs.clear(cx));
+    songs.update(cx, Songs::clear);
+    episodes.update(cx, Episodes::clear);
     thumbs.update(cx, Thumbs::clear);
     listened.update(cx, Listened::clear);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
@@ -465,4 +499,49 @@ fn words(notice: Notice) -> Toast {
         Notice::BadProxy => Toast::new("代理的地址或端口不对").description("改好之前不会连接网络"),
     };
     toast.tone(ToastTone::Error)
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use std::time::Duration;
+
+    use gpui::TestAppContext;
+    use lapis_model::EpisodeId;
+
+    use super::*;
+    use crate::asked::Asked;
+    use crate::fixtures::Scene;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn what_could_not_be_had_comes_with_the_network(cx: &mut TestAppContext) {
+        const EPISODE: EpisodeId = EpisodeId(10_122);
+        let world = made_up::start_in(Scene::Offline, cx);
+        let section = cx.new(|cx| Asked::fleeting(|it| it.charts(), cx));
+        cx.update(|cx| {
+            let thumbs = services(cx).thumbs.clone();
+            thumbs.update(cx, |thumbs, cx| thumbs.want(EPISODE, cx));
+            let episodes = services(cx).episodes.clone();
+            episodes.update(cx, |it, cx| it.want([EPISODE].into_iter(), cx));
+        });
+        made_up::until(cx, "all the failures", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlists().error().is_some()
+                && section.read(cx).load().error().is_some()
+                && services(cx).thumbs.read(cx).has_failed(EPISODE)
+                && services(cx).episodes.read(cx).get(EPISODE).is_some()
+        });
+
+        world.backend.set_scene(Scene::Usual);
+        // Then it is tried again.
+        cx.executor().advance_clock(Duration::from_secs(16));
+        made_up::until(cx, "all the answers", |cx| {
+            let library = services(cx).library.read(cx);
+            library.playlists().value().is_some()
+                && library.liked().next().is_some()
+                && section.read(cx).value().is_some()
+                && services(cx).thumbs.read(cx).of(EPISODE).is_some()
+                && services(cx).episodes.read(cx).item(EPISODE).is_some()
+        });
+    }
 }

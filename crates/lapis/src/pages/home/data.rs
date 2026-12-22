@@ -195,9 +195,8 @@ impl HomeData {
     /// A playlist, or a chart, with the first of its songs.
     pub fn playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Entity<Asked<Playlist>> {
         let playlist = self.playlists.entry(id).or_insert_with(|| {
-            let backend = services(cx).engine.backend().clone();
-            let ask = move |_: &dyn Backend| -> Answer<Playlist> {
-                Box::pin(with_first_songs(backend.clone(), id))
+            let ask = move |it: &Arc<dyn Backend>| -> Answer<Playlist> {
+                Box::pin(with_first_songs(it.clone(), id))
             };
             let playlist = cx.new(|cx| Asked::fleeting(ask, cx));
             cx.observe(&playlist, |_, _, cx| cx.notify()).detach();
@@ -255,8 +254,8 @@ impl HomeData {
     /// New episodes of the podcasts one subscribed to.
     pub fn updates(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Page<Episode>>> {
         let updates = self.updates.get_or_insert_with(|| {
-            let key = || CacheKey::other("podcast-updates");
-            let updates = cx.new(|cx| Asked::new(key, |it| it.podcast_updates(None), cx));
+            let updates = cx
+                .new(|cx| Asked::new(CacheKey::podcast_updates, |it| it.podcast_updates(None), cx));
             cx.observe(&updates, |_, _, cx| cx.notify()).detach();
             updates
         });
@@ -293,7 +292,7 @@ impl HomeData {
     /// Kinds of music there are playlists of, one of each group in turn.
     pub fn tags(&mut self, cx: &mut Context<Self>) -> Entity<Asked<Vec<Arc<str>>>> {
         let tags = self.tags.get_or_insert_with(|| {
-            let ask = |it: &dyn lapis_model::Backend| -> lapis_model::Answer<Vec<Arc<str>>> {
+            let ask = |it: &Arc<dyn lapis_model::Backend>| -> lapis_model::Answer<Vec<Arc<str>>> {
                 let groups = it.playlist_tags();
                 Box::pin(async move { Ok(in_turn(&groups.await?)) })
             };
@@ -312,7 +311,7 @@ impl HomeData {
     ) -> Entity<Asked<Vec<PlaylistSummary>>> {
         let asked = tag.clone();
         let tagged = self.tagged.entry(tag).or_insert_with(|| {
-            let ask = move |it: &dyn lapis_model::Backend| it.tagged_playlists(asked.clone());
+            let ask = move |it: &Arc<dyn lapis_model::Backend>| it.tagged_playlists(asked.clone());
             let tagged = cx.new(|cx| Asked::fleeting(ask, cx));
             cx.observe(&tagged, |_, _, cx| cx.notify()).detach();
             tagged

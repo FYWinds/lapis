@@ -9,7 +9,7 @@ use gpui::{
     linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, white, with_effect,
 };
 use gpui_base::{Easing, Spring, Transition, spring, transition};
-use lapis_model::{PlayState, Track};
+use lapis_model::PlayState;
 use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, Appearance, BarButton, BarState, ContextMenu, CoverArt, CoverSwap, DropdownMenu,
@@ -18,7 +18,7 @@ use lapis_ui::{
 };
 
 use super::{
-    COME, GO, Mini, Morph, Said,
+    COME, GO, Mini, Said,
     frame::{FOOT, Frame, HEAD, LYRICS_TOP, Layout, ROOM, Shape, Size, Slot, Square},
     ground::{Paper, TURN},
     has_queue, menu,
@@ -180,11 +180,14 @@ impl Mini {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let placement = self.placement.read(cx);
+        let is_changing = placement.morph.is_some();
         // Asked for in the size it is going to have, not in all in between.
-        let wanted = match (&self.morph, &self.grip) {
-            (Some(Morph { from, .. }), _) => from.cover.side.max(self.frame.cover.side),
-            (_, Some(super::Grip::Stretching { .. })) if self.picture > 0. => self.picture,
-            _ => self.frame.cover.side,
+        let full = placement.frame.cover.side;
+        let wanted = match placement.morph {
+            Some(morph) => morph.from.cover.side.max(full),
+            None if placement.is_stretched() && self.picture > 0. => self.picture,
+            None => full,
         };
         self.picture = wanted;
         let art = match &about.now {
@@ -217,7 +220,7 @@ impl Mini {
             .shadow(shadow)
             .child(CoverSwap::new("mini-cover", art, px(small), px(radius)));
         // On its way it would slip from under a pointer that is still.
-        if !is_small || self.morph.is_some() {
+        if !is_small || is_changing {
             return cover.into_any_element();
         }
         let open = div()
@@ -407,7 +410,7 @@ impl Mini {
             .child(still(is_idle, controls.back(&fit, cx)))
             .child(self.play("mini-play", about, 48., 22., cx))
             .child(still(is_idle, controls::forward(&fit, cx)))
-            .child(kept(controls.volume(&fit, cx)))
+            .child(kept(controls.volume(&fit)))
     }
 
     // --------------------------------------------------------------- shapes
@@ -477,7 +480,7 @@ impl Mini {
                 .child(still(is_idle, controls.back(&fit, cx)))
                 .child(self.play("strip-play", about, 36., 17., cx))
                 .child(still(is_idle, controls::forward(&fit, cx)))
-                .child(kept(controls.volume(&fit, cx)))
+                .child(kept(controls.volume(&fit)))
                 .child(rule)
                 .child(self.sizes("strip-sizes", sizes, cx))
                 .child(self.close_button("strip-close", 30., cx));
@@ -927,13 +930,13 @@ impl Mini {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let layout = self.layout;
+        let placement = self.placement.read(cx);
+        let (layout, full) = (placement.layout, placement.frame.size);
+        let since = placement
+            .morph
+            .map(|morph| (morph.since, morph.before, morph.from.size));
         let ground = self.ground(&frame, window, cx);
         let cover = self.cover(about, frame.cover, layout, window, cx);
-        let since = self
-            .morph
-            .as_ref()
-            .map(|it| (it.since, it.before, it.from.size));
         let gone = since.map_or(1., |(since, ..)| {
             motion::since(since, OUT, Easing::EaseIn, window, cx)
         });
@@ -973,8 +976,8 @@ impl Mini {
             });
             layers.push(hung(before, size, 1. - gone, old));
         }
-        let new = self.layer(about, layout, self.frame.size, window, cx);
-        layers.push(hung(layout, self.frame.size, there, new));
+        let new = self.layer(about, layout, full, window, cx);
+        layers.push(hung(layout, full, there, new));
         let said = self.said(layout.shape, window, cx);
 
         let is_dark = cx.theme().is_dark() || layout.shape == Shape::Cover;
@@ -1057,7 +1060,8 @@ impl Mini {
             edges(true, false, false, true),
             edges(false, false, true, true),
         ];
-        let rest = (self.layout.shape != Shape::Bar).then_some(rest);
+        let is_bar = self.placement.read(cx).layout.shape == Shape::Bar;
+        let rest = (!is_bar).then_some(rest);
         sides
             .into_iter()
             .chain(rest.into_iter().flatten())
@@ -1088,7 +1092,9 @@ impl Mini {
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
-                            this.stretch(held, event.position, window, cx);
+                            let scale = window.scale_factor();
+                            this.placement
+                                .update(cx, |it, cx| it.stretch(held, event.position, scale, cx));
                         }),
                     )
             })
@@ -1102,7 +1108,10 @@ impl Mini {
             |_, _, _| {},
             move |_, (), window, cx| {
                 // Everything has its place now.
-                let _ = this.update(cx, |this, cx| this.limit(window, cx));
+                let _ = this.update(cx, |this, cx| {
+                    let (open, scale) = (this.room.taken(), window.scale_factor());
+                    (this.placement).update(cx, |it, cx| it.limit(open, scale, cx));
+                });
                 let (moved, left) = (this.clone(), this.clone());
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture() {
@@ -1128,11 +1137,9 @@ impl Mini {
     /// Draws again when the progress along the edge has come a pixel further.
     fn tick(&mut self, about: &About, window: &Window, cx: &mut Context<Self>) {
         self.ticking = gpui::Task::ready(());
-        let Some(now) = about
-            .now
-            .as_ref()
-            .filter(|_| self.layout.shape == Shape::Bar)
-        else {
+        let placement = self.placement.read(cx);
+        let is_bar = placement.layout.shape == Shape::Bar;
+        let Some(now) = about.now.as_ref().filter(|_| is_bar) else {
             return;
         };
         let progress = now.progress(cx);
@@ -1140,7 +1147,7 @@ impl Mini {
         if progress.speed <= 0. || length <= 0. {
             return;
         }
-        let pixels = self.frame.size.0 * window.scale_factor() / length;
+        let pixels = placement.frame.size.0 * window.scale_factor() / length;
         let at = progress.at.as_secs_f32() * pixels;
         let rest = (1. - at.fract()) / (pixels * progress.speed);
         // The rest it hears of every second.
@@ -1186,34 +1193,22 @@ impl Render for Mini {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(feature = "devtools")]
         lapis_devtools::count_frame(window, cx);
-        if self.morph.is_some() {
-            if self.come(cx) < 1. {
-                window.request_animation_frame();
-            } else if self
-                .morph
-                .as_ref()
-                .is_some_and(|it| it.since.elapsed() >= motion::paced(IN + LATE))
-            {
-                self.morph = None;
-            }
+        if (self.placement).update(cx, |placement, cx| placement.moves(IN + LATE, cx)) {
+            window.request_animation_frame();
         }
         let about = About::get(cx);
-        if let Some(Track::Episode(id)) = about.now.as_ref().map(|now| now.track) {
-            let thumbs = services(cx).thumbs.clone();
-            thumbs.update(cx, |thumbs, cx| thumbs.want(id, cx));
-        }
         self.tick(&about, window, cx);
-        self.room.set_area(self.on_screen(window));
-        let (frame, slot) = self.current(cx);
-        let second = self
-            .second
-            .map(|slot| self.card(&about, frame, slot, false, window, cx));
+        let placement = self.placement.read(cx);
+        self.room
+            .set_area(placement.on_screen(window.scale_factor()));
+        let ((frame, slot), second) = (placement.current(cx), placement.second);
+        let second = second.map(|slot| self.card(&about, frame, slot, false, window, cx));
         let card = self.card(&about, frame, slot, true, window, cx);
         // It comes a little larger every frame, and only fades when it goes.
         let come = self.came.map_or(0., |since| {
             motion::since(since, COME, motion::EMPHASIZED_OUT, window, cx)
         });
-        let gone = self.went.map_or(0., |since| {
+        let gone = self.going.as_ref().map_or(0., |&(since, _)| {
             motion::since(since, GO, Easing::EaseIn, window, cx)
         });
         let whole = div().absolute().inset_0().child(card);

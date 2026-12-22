@@ -60,7 +60,7 @@ pub struct Content {
 impl Content {
     pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
         let library = services(cx).library.clone();
-        let user = library.read(cx).user().map(|account| account.user.id);
+        let user = library.read(cx).user_id();
         Self {
             user,
             is_refreshing: false,
@@ -73,7 +73,7 @@ impl Content {
             row: Rc::default(),
             ticking: Task::ready(()),
             _watching: cx.observe(&library, |this, library, cx| {
-                let user = library.read(cx).user().map(|account| account.user.id);
+                let user = library.read(cx).user_id();
                 if this.user != user {
                     this.user = user;
                     this.forget();
@@ -112,7 +112,7 @@ impl Content {
     }
 
     fn ask_for_devices(&mut self, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().devices();
+        let answer = services(cx).ask(|it| it.devices());
         self.list.is_asking = true;
         self.refused = None;
         cx.notify();
@@ -137,7 +137,7 @@ impl Content {
     }
 
     fn remove(&mut self, device: Device, cx: &mut Context<Self>) {
-        let answer = services(cx).backend().remove_device(&device.key);
+        let answer = services(cx).ask(|it| it.remove_device(&device.key));
         let user = self.user;
         self.removing = Some(device.key.clone());
         self.refused = None;

@@ -37,6 +37,18 @@ pub fn paced(length: Duration) -> Duration {
     length * PACE.load(Ordering::Relaxed)
 }
 
+/// Part of the way from one to the other.
+pub fn mix(from: f32, to: f32, part: f32) -> f32 {
+    from + (to - from) * part
+}
+
+/// From 0 to 1 between the two, which may be the wrong way round, and gently at
+/// both ends.
+pub fn smoothstep(from: f32, to: f32, at: f32) -> f32 {
+    let part = ((at - from) / (to - from)).clamp(0., 1.);
+    part * part * (3. - 2. * part)
+}
+
 /// Seconds since something began, as far as it moves.
 pub fn passed(since: Instant) -> f32 {
     elapsed(since, Instant::now()).as_secs_f32()
@@ -138,4 +150,22 @@ pub fn since(
     }
     window.request_animation_frame();
     easing.sample(elapsed.as_secs_f32() / length.as_secs_f32())
+}
+
+/// The size of something that jumped at `start`, such as a heart that was given:
+/// smaller, larger, and back to `1`.
+pub fn pop(start: Instant, window: &mut Window, cx: &App) -> f32 {
+    let done = since(
+        start,
+        Duration::from_millis(320),
+        Easing::Linear,
+        window,
+        cx,
+    );
+    let part = |from: f32, to: f32, at: f32| from + (to - from) * Easing::EaseOut.sample(at);
+    if done < 0.5 {
+        part(0.82, 1.16, done * 2.)
+    } else {
+        part(1.16, 1., done * 2. - 1.)
+    }
 }

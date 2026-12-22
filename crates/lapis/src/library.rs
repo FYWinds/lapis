@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 use async_lock::Mutex;
 use gpui::{App, Context, EventEmitter, Task};
 use lapis_model::{
-    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId,
+    Account, Answer, Error, ErrorKind, Load, Playlist, PlaylistId, PlaylistSummary, SongId, UserId,
 };
 use lapis_store::CacheKey;
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::switch::{self, Switch, Telling};
-use crate::{network, services::services, words};
+use crate::{services::services, words};
 
 mod changes;
 
@@ -72,6 +72,10 @@ impl Library {
         self.account.as_ref()
     }
 
+    pub fn user_id(&self) -> Option<UserId> {
+        self.user().map(|account| account.user.id)
+    }
+
     pub fn seen_at(&self) -> Option<i64> {
         self.seen_at
     }
@@ -95,8 +99,7 @@ impl Library {
     }
 
     pub fn set_account(&mut self, account: Option<Account>, cx: &mut Context<Self>) {
-        let id = |account: &Option<Account>| account.as_ref().map(|it| it.user.id);
-        if id(&self.account) != id(&account) {
+        if self.user_id() != account.as_ref().map(|account| account.user.id) {
             self.playlists.clear();
             self.liked.clear();
             self.telling.clear();
@@ -114,7 +117,7 @@ impl Library {
         }
         self.playlists.begin();
         cx.notify();
-        let playlists = services(cx).backend().my_playlists();
+        let playlists = services(cx).ask(|it| it.my_playlists());
         let profile = services(cx).engine.profile();
         let known = self.playlists.value().is_some();
         let kept = (!known).then(|| profile.cached(CacheKey::my_playlists()));
@@ -134,7 +137,6 @@ impl Library {
                 drop(profile.cache(CacheKey::my_playlists(), playlists.clone()));
             }
             let _ = this.update(cx, |this, cx| {
-                network::heard(&playlists, cx);
                 this.playlists.finish(playlists);
                 cx.notify();
             });
@@ -143,7 +145,7 @@ impl Library {
     }
 
     fn ask_for_liked(&self, cx: &mut Context<Self>) -> Task<()> {
-        let liked = services(cx).backend().liked_songs();
+        let liked = services(cx).ask(|it| it.liked_songs());
         let profile = services(cx).engine.profile();
         let kept = (self.liked.is_empty()).then(|| profile.cached(CacheKey::liked_songs()));
         cx.spawn(async move |this, cx| {
@@ -205,7 +207,7 @@ impl Switch for SongId {
     }
 
     fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
-        services(cx).backend().set_liked(*self, liked)
+        services(cx).ask(|it| it.set_liked(*self, liked))
     }
 
     fn refused(&self, liked: bool, error: Error, library: &mut Library, cx: &mut Context<Library>) {
@@ -236,17 +238,17 @@ mod tests {
 
     use super::*;
     use crate::fixtures::Scene;
-    use crate::testing::World;
+    use crate::made_up;
 
     #[gpui::test]
     fn a_heart_goes_back_when_the_service_refuses(cx: &mut TestAppContext) {
         let song = SongId(100_001);
-        let mut world = World::new(Scene::Usual, cx);
-        world.until("the playlists", |cx| {
+        let world = made_up::start(cx);
+        made_up::until(cx, "the playlists", |cx| {
             services(cx).library.read(cx).playlists().value().is_some()
         });
         world.backend.set_scene(Scene::Denied);
-        let was = world.cx.update(|cx| {
+        let was = cx.update(|cx| {
             let library = services(cx).library.clone();
             library.update(cx, |library, cx| {
                 let was = library.is_liked(song);
@@ -255,10 +257,10 @@ mod tests {
                 was
             })
         });
-        world.until("the answer", |cx| {
+        made_up::until(cx, "the answer", |cx| {
             !services(cx).library.read(cx).telling.contains(song)
         });
         let is_liked = |cx: &App| services(cx).library.read(cx).is_liked(song);
-        assert_eq!(world.cx.read(is_liked), was);
+        assert_eq!(cx.read(is_liked), was);
     }
 }

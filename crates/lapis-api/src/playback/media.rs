@@ -14,7 +14,7 @@ use crate::{
     params::{Params, id_list},
     records::{
         access::{is_special, quality_name, quality_named, quality_to_ask},
-        files::{container, encrypted, quality_of_rate},
+        files::{container, encrypted},
         json::{Code, lax, loose},
     },
     refusal,
@@ -206,7 +206,7 @@ impl MediaRecord {
             quality: match self.level.as_deref() {
                 Some(level) => quality_named(level).unwrap_or(asked),
                 // Seen with episodes.
-                None => quality_of_rate(self.br).unwrap_or(asked),
+                None => Quality::of_rate(self.br).unwrap_or(asked),
             },
             container: self.container.as_deref().map(container),
             size: self.size,

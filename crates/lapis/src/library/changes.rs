@@ -10,7 +10,7 @@ use lapis_model::{
 };
 
 use super::{Library, LibraryEvent};
-use crate::{network, services::services};
+use crate::services::services;
 
 /// What is done to the songs of a playlist.
 #[derive(Debug, Clone)]
@@ -84,6 +84,26 @@ impl Library {
         self.alter(id, add, cx);
     }
 
+    /// Asks the service, and does something with its answer unless the account
+    /// it is about has left.
+    fn ask<T: 'static>(
+        &self,
+        answer: impl Future<Output = Result<T>> + 'static,
+        then: impl FnOnce(&mut Self, &Result<T>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<T>> {
+        let era = services(cx).era();
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            let _ = this.update(cx, |this, cx| {
+                if services(cx).era() == era {
+                    then(this, &answer, cx);
+                }
+            });
+            answer
+        })
+    }
+
     /// Several changes to one playlist reach the service in the order they
     /// were made in. The task has to be kept.
     pub fn change_songs(
@@ -95,19 +115,19 @@ impl Library {
         let more = change.more();
         self.count(id, more, cx);
         let turn = self.turns.entry(id).or_default().clone();
-        let backend = services(cx).engine.backend().clone();
-        cx.spawn(async move |this, cx| {
-            let turn = turn.lock().await;
-            let answer = change.make(id, &*backend).await;
-            drop(turn);
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                if answer.is_err() {
-                    this.count(id, -more, cx);
-                }
-            });
-            answer
-        })
+        let answer = services(cx).ask(|it| {
+            let backend = it.clone();
+            Box::pin(async move {
+                let _turn = turn.lock().await;
+                change.make(id, &*backend).await
+            })
+        });
+        let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if answer.is_err() {
+                this.count(id, -more, cx);
+            }
+        };
+        self.ask(answer, then, cx)
     }
 
     /// Tells the page of a playlist what that says about itself now.
@@ -126,27 +146,21 @@ impl Library {
         private: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<PlaylistSummary>> {
-        let answer = services(cx)
-            .backend()
-            .create_playlist(NewPlaylist { title, private });
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                let (Ok(made), Some(playlists)) = (&answer, this.playlists.value_mut()) else {
-                    return;
-                };
-                // New ones are at the top of the user's own.
-                let at = (playlists.iter()).position(|it| it.kind != PlaylistKind::Liked);
-                playlists.insert(at.unwrap_or(playlists.len()), made.clone());
-                cx.notify();
-            });
-            answer
-        })
+        let answer = services(cx).ask(|it| it.create_playlist(NewPlaylist { title, private }));
+        let then = |this: &mut Self, answer: &Result<PlaylistSummary>, cx: &mut Context<Self>| {
+            let (Ok(made), Some(playlists)) = (answer, this.playlists.value_mut()) else {
+                return;
+            };
+            // New ones are at the top of the user's own.
+            let at = (playlists.iter()).position(|it| it.kind != PlaylistKind::Liked);
+            playlists.insert(at.unwrap_or(playlists.len()), made.clone());
+            cx.notify();
+        };
+        self.ask(answer, then, cx)
     }
 
     pub fn delete_playlist(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let answer = services(cx).backend().delete_playlist(id);
+        let answer = services(cx).ask(|it| it.delete_playlist(id));
         let gone = self.take(id, cx);
         self.put_back_unless(answer, gone, cx)
     }
@@ -159,9 +173,7 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let id = playlist.id;
-        let answer = services(cx)
-            .backend()
-            .set_playlist_subscribed(id, subscribed);
+        let answer = services(cx).ask(|it| it.set_playlist_subscribed(id, subscribed));
         if !subscribed {
             let gone = self.take(id, cx);
             return self.put_back_unless(answer, gone, cx);
@@ -176,16 +188,12 @@ impl Library {
             playlists.insert(at.unwrap_or(playlists.len()), new);
             cx.notify();
         }
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                if answer.is_err() {
-                    this.take(id, cx);
-                }
-            });
-            answer
-        })
+        let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if answer.is_err() {
+                this.take(id, cx);
+            }
+        };
+        self.ask(answer, then, cx)
     }
 
     fn take(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Option<(usize, PlaylistSummary)> {
@@ -201,21 +209,15 @@ impl Library {
         gone: Option<(usize, PlaylistSummary)>,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        cx.spawn(async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
-                if answer.is_ok() {
-                    return;
-                }
-                if let (Some((at, playlist)), Some(playlists)) = (gone, this.playlists.value_mut())
-                {
-                    playlists.insert(at.min(playlists.len()), playlist);
-                    cx.notify();
-                }
-            });
-            answer
-        })
+        let then = |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if let (Err(_), Some((at, playlist)), Some(playlists)) =
+                (answer, gone, this.playlists.value_mut())
+            {
+                playlists.insert(at.min(playlists.len()), playlist);
+                cx.notify();
+            }
+        };
+        self.ask(answer, then, cx)
     }
 
     pub fn edit_playlist(
@@ -225,16 +227,13 @@ impl Library {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let title = edit.title.clone();
-        let answer = services(cx).backend().edit_playlist(id, edit);
-        cx.spawn(async move |this, cx| {
-            answer.await?;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(title) = title {
-                    this.alter(id, |playlist| playlist.title = title, cx);
-                }
-            });
-            Ok(())
-        })
+        let answer = services(cx).ask(|it| it.edit_playlist(id, edit));
+        let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if let (Ok(()), Some(title)) = (answer, title) {
+                this.alter(id, |playlist| playlist.title = title, cx);
+            }
+        };
+        self.ask(answer, then, cx)
     }
 
     pub fn set_cover(
@@ -243,25 +242,22 @@ impl Library {
         picture: bytes::Bytes,
         cx: &mut Context<Self>,
     ) -> Task<Result<Artwork>> {
-        let answer = services(cx).backend().set_playlist_cover(id, picture);
-        cx.spawn(async move |this, cx| {
-            let artwork = answer.await?;
-            let new = artwork.clone();
-            let _ = this.update(cx, |this, cx| {
-                this.alter(id, |playlist| playlist.artwork = new, cx);
-            });
-            Ok(artwork)
-        })
+        let answer = services(cx).ask(|it| it.set_playlist_cover(id, picture));
+        let then = move |this: &mut Self, answer: &Result<Artwork>, cx: &mut Context<Self>| {
+            if let Ok(artwork) = answer {
+                this.alter(id, |playlist| playlist.artwork = artwork.clone(), cx);
+            }
+        };
+        self.ask(answer, then, cx)
     }
 
     pub fn publish(&mut self, id: PlaylistId, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let answer = services(cx).backend().publish_playlist(id);
-        cx.spawn(async move |this, cx| {
-            answer.await?;
-            let _ = this.update(cx, |this, cx| {
+        let answer = services(cx).ask(|it| it.publish_playlist(id));
+        let then = move |this: &mut Self, answer: &Result<()>, cx: &mut Context<Self>| {
+            if answer.is_ok() {
                 this.alter(id, |playlist| playlist.private = false, cx);
-            });
-            Ok(())
-        })
+            }
+        };
+        self.ask(answer, then, cx)
     }
 }

@@ -17,7 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::playback::Turned;
 use crate::route::Route;
 use crate::switch::{self, Switch, Telling};
-use crate::{network, services::services, words};
+use crate::{services::services, words};
 
 /// One kind of them.
 pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
@@ -148,6 +148,19 @@ impl Collection {
         }
     }
 
+    /// Asks again for what could not be had.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        fn again<T: Collected>(this: &mut Collection, cx: &mut Context<Collection>) {
+            if this.shelf::<T>().items.error().is_some() {
+                this.reload::<T>(cx);
+            }
+        }
+        again::<AlbumSummary>(self, cx);
+        again::<ArtistSummary>(self, cx);
+        again::<PodcastSummary>(self, cx);
+        again::<Person>(self, cx);
+    }
+
     /// Asks for all of a kind. What is known of it stays until all pieces are
     /// there.
     pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
@@ -159,7 +172,7 @@ impl Collection {
         let is_new = shelf.items.value().is_none();
         shelf.items.begin();
         let kept = is_new.then(|| profile.cached(T::key()));
-        let first = T::ask(services(cx).backend(), me, None);
+        let first = services(cx).ask(|it| T::ask(&**it, me, None));
         shelf.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
                 && let Ok(Some(kept)) = kept.await
@@ -182,7 +195,6 @@ impl Collection {
                     }
                     Err(error) => {
                         let _ = this.update(cx, |this, cx| {
-                            network::heard(&Err::<(), _>(error.clone()), cx);
                             T::shelf_mut(this).items.finish(Err(error));
                             cx.notify();
                         });
@@ -201,7 +213,7 @@ impl Collection {
                         shelf.items.begin();
                     }
                     cx.notify();
-                    next.map(|next| T::ask(services(cx).backend(), me, Some(next)))
+                    next.map(|next| services(cx).ask(|it| T::ask(&**it, me, Some(next))))
                 });
                 match asked {
                     Ok(Some(asked)) => piece = asked.await,
@@ -318,7 +330,7 @@ impl<T: Collected> Switch for T {
     }
 
     fn tell(&self, on: bool, cx: &App) -> Answer<()> {
-        T::tell(services(cx).backend(), self.id(), on)
+        services(cx).ask(|it| T::tell(&**it, self.id(), on))
     }
 
     fn refused(&self, on: bool, error: Error, _: &mut Collection, cx: &mut Context<Collection>) {
@@ -578,7 +590,7 @@ impl Collected for Person {
     }
 
     fn key() -> CacheKey<Vec<Self>> {
-        CacheKey::other("followed-people")
+        CacheKey::followed_users()
     }
 
     fn ask(backend: &dyn Backend, me: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {

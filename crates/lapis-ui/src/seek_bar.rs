@@ -1,22 +1,21 @@
 //! The progress of what plays as a plain bar, for where there is room for one,
 //! and along the lower edge of something small.
 
-use std::cell::Cell;
 use std::panic::Location;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Corners, CursorStyle, CustomShader, DispatchPhase, Element, ElementId, EntityId,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, RenderOnce, Rgba,
+    App, Bounds, Corners, CustomShader, Element, ElementId, EntityId, GlobalElementId, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, RenderOnce, Rgba,
     ShaderUniforms, SharedString, Style, Window, canvas, div, fill, point, prelude::*, px,
     relative, size,
 };
 use gpui_base::transition;
 
-use crate::{ActiveTheme, floating, format, motion};
+use crate::scrub::{Dragged, Grip, Naming, Scrub, SeekHandler, Straight, TimeTip};
+use crate::{ActiveTheme, format, motion};
 
 const HEIGHT: f32 = 16.;
 /// The knob reaches this far beyond the ends.
@@ -75,8 +74,6 @@ pub fn prepare(window: &Window, cx: &App) {
 const EDGE: f32 = 3.;
 const REACH: f32 = 9.;
 
-type SeekHandler = Rc<dyn Fn(f32, &mut Window, &mut App)>;
-
 /// Where a track is.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Progress {
@@ -101,19 +98,6 @@ impl Progress {
     pub(crate) fn rate(&self) -> f32 {
         let length = self.length.as_secs_f32();
         if length > 0. { self.speed / length } else { 0. }
-    }
-}
-
-/// Where it is dragged to, from 0 to 1, by whatever shows the same progress.
-pub(crate) type Dragged = Rc<Cell<Option<f32>>>;
-
-/// What a moment of the track is called, for the tip that says its time.
-pub(crate) type Naming = Rc<dyn Fn(Duration) -> Option<SharedString>>;
-
-pub(crate) fn time_tip(at: Duration, naming: Option<&Naming>) -> SharedString {
-    match naming.and_then(|naming| naming(at)) {
-        Some(name) => format!("{}  {name}", format::clock(at)).into(),
-        None => format::clock(at).into(),
     }
 }
 
@@ -166,17 +150,14 @@ impl SeekBar {
 
 impl RenderOnce for SeekBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (near, own) = window
-            .use_keyed_state(self.id.clone(), cx, |_, _| {
-                (Rc::new(Cell::new(false)), Dragged::default())
-            })
-            .read(cx)
-            .clone();
-        let dragged = self.dragged.unwrap_or(own);
-        let drag = dragged.get();
+        let grip = window.use_keyed_state(self.id.clone(), cx, |_, _| Grip::default());
+        let mut grip = grip.read(cx).clone();
+        if let Some(dragged) = self.dragged {
+            grip.dragged = dragged;
+        }
         let hot = transition(
             (self.id.clone(), "hot"),
-            if near.get() || drag.is_some() { 1. } else { 0. },
+            f32::from(grip.is_hot()),
             motion::fade(),
             window,
             cx,
@@ -186,8 +167,7 @@ impl RenderOnce for SeekBar {
             ink: self.ink,
             progress: self.progress,
             hot,
-            near,
-            dragged,
+            grip,
             naming: self.naming,
             view: window.current_view(),
             on_seek: self.on_seek,
@@ -200,8 +180,7 @@ struct SeekElement {
     ink: Option<Hsla>,
     progress: Progress,
     hot: f32,
-    near: Rc<Cell<bool>>,
-    dragged: Dragged,
+    grip: Grip,
     naming: Option<Naming>,
     view: EntityId,
     on_seek: SeekHandler,
@@ -255,8 +234,7 @@ impl Element for SeekElement {
         cx: &mut App,
     ) {
         let width = bounds.size.width.as_f32();
-        let drag = self.dragged.get();
-        let (fraction, rate) = match drag {
+        let (fraction, rate) = match self.grip.dragged.get() {
             Some(fraction) => (fraction, 0.),
             None => (self.progress.fraction(), self.progress.rate()),
         };
@@ -285,72 +263,19 @@ impl Element for SeekElement {
             size(bounds.size.width + px(2. * MARGIN), bounds.size.height),
         );
         window.paint_shader(drawn, Corners::default(), &SHADER, uniforms, cx);
-        window.set_cursor_style(CursorStyle::PointingHand, area);
-
-        let place = move |position: Point<Pixels>| {
-            ((position.x - bounds.left()).as_f32() / width.max(1.)).clamp(0., 1.)
+        let scrub = Scrub {
+            grip: self.grip.clone(),
+            view: self.view,
+            tip: Some(TimeTip {
+                id: self.id.clone(),
+                length: self.progress.length,
+                naming: self.naming.clone(),
+            }),
+            focus: None,
+            on_seek: self.on_seek.clone(),
         };
-        let (id, length) = (self.id.clone(), self.progress.length);
-        let naming = self.naming.clone();
-        let say = Rc::new(move |fraction: f32, window: &mut Window, cx: &mut App| {
-            let at = point(
-                bounds.left() + bounds.size.width * fraction,
-                bounds.top() + px(2.),
-            );
-            let text = time_tip(length.mul_f32(fraction), naming.as_ref());
-            floating::point_tip(&id, at, text, window, cx);
-        });
-        let (near, dragged, view) = (self.near.clone(), self.dragged.clone(), self.view);
-        {
-            let (near, dragged, say, area) =
-                (near.clone(), dragged.clone(), say.clone(), area.clone());
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let is_near = area.is_hovered(window);
-                let was_near = near.replace(is_near);
-                if dragged.get().is_some() {
-                    dragged.set(Some(place(event.position)));
-                } else if !is_near && !was_near {
-                    return;
-                }
-                if is_near || dragged.get().is_some() {
-                    say(place(event.position), window, cx);
-                } else {
-                    floating::hide_tip(window, cx);
-                }
-                cx.notify(view);
-            });
-        }
-        {
-            let (dragged, area) = (dragged.clone(), area.clone());
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.button == MouseButton::Left
-                    && area.is_hovered(window)
-                {
-                    let fraction = place(event.position);
-                    dragged.set(Some(fraction));
-                    say(fraction, window, cx);
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            });
-        }
-        let on_seek = self.on_seek.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                return;
-            }
-            if let Some(fraction) = dragged.take() {
-                if !near.get() {
-                    floating::hide_tip(window, cx);
-                }
-                on_seek(fraction, window, cx);
-                cx.notify(view);
-            }
-        });
+        let tip = px(2.);
+        scrub.listen(Straight { bounds, tip }, [area.clone()].into(), window);
     }
 }
 
@@ -449,12 +374,18 @@ impl RenderOnce for SeekEdge {
             on_seek,
             ..
         } = self.bar;
-        let own = window
-            .use_keyed_state(id, cx, |_, _| Dragged::default())
-            .read(cx)
-            .clone();
-        let dragged = dragged.unwrap_or(own);
-        let view = window.current_view();
+        let grip = window.use_keyed_state(id, cx, |_, _| Grip::default());
+        let mut grip = grip.read(cx).clone();
+        if let Some(dragged) = dragged {
+            grip.dragged = dragged;
+        }
+        let scrub = Scrub {
+            grip: grip.clone(),
+            view: window.current_view(),
+            tip: None,
+            focus: None,
+            on_seek,
+        };
         let theme = cx.theme();
         let (groove, done) = (theme.track, ink.unwrap_or(theme.accent));
         let radius = self.radius;
@@ -466,8 +397,7 @@ impl RenderOnce for SeekEdge {
                 window.insert_hitbox(area, HitboxBehavior::BlockMouseExceptScroll)
             },
             move |bounds, area: Hitbox, window, _| {
-                let width = bounds.size.width.as_f32();
-                let fraction = dragged.get().unwrap_or(progress.fraction());
+                let fraction = grip.dragged.get().unwrap_or(progress.fraction());
                 // Only the lowest part of the whole shape is seen.
                 let part = |width: Pixels| {
                     let height = px(EDGE);
@@ -485,36 +415,8 @@ impl RenderOnce for SeekEdge {
                         window.paint_quad(shape(color));
                     });
                 }
-                window.set_cursor_style(CursorStyle::PointingHand, &area);
-                let place = move |position: Point<Pixels>| {
-                    ((position.x - bounds.left()).as_f32() / width.max(1.)).clamp(0., 1.)
-                };
-                let (held, moved) = (dragged.clone(), dragged.clone());
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble
-                        && event.button == MouseButton::Left
-                        && area.is_hovered(window)
-                    {
-                        held.set(Some(place(event.position)));
-                        cx.stop_propagation();
-                        cx.notify(view);
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && moved.get().is_some() {
-                        moved.set(Some(place(event.position)));
-                        cx.notify(view);
-                    }
-                });
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture
-                        && event.button == MouseButton::Left
-                        && let Some(fraction) = dragged.take()
-                    {
-                        on_seek(fraction, window, cx);
-                        cx.notify(view);
-                    }
-                });
+                let tip = px(0.);
+                scrub.listen(Straight { bounds, tip }, [area].into(), window);
             },
         )
         .absolute()

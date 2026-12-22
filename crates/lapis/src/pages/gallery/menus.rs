@@ -431,7 +431,6 @@ impl Render for MenusDemo {
             "volume-popover",
             &self.volume,
             &self.region,
-            self.muted,
             move |cx| asked.upgrade().is_some_and(|demo| demo.read(cx).muted),
             move |muted, _, cx| {
                 let _ = changed.update(cx, |demo, cx| {

@@ -197,7 +197,7 @@ fn episodes_play_in_order_to_the_end_whatever_the_mode() {
         assert_eq!(queue.finished(), Step::Play(episode(2)));
         assert_eq!(queue.previous(), Step::Play(episode(3)));
         let _ = queue.jump(Section::List, episode(1));
-        assert_eq!(queue.finished(), Step::Stop(Stop::End));
+        assert_eq!(queue.finished(), Step::Stop);
         // The mode is still there for the next songs.
         assert_eq!(queue.mode(), mode);
         assert_eq!(queue.start_heartbeat(candidates([1])), None);

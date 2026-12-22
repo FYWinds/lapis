@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::controls::{self, Controls, Fit};
 use crate::now::{self, Now};
-use crate::player::{self, From};
+use crate::player::{self, Door};
 use crate::route::Route;
 use crate::services::services;
 use crate::side_panel::SidePanel;
@@ -74,7 +74,7 @@ impl NowBar {
             lapis_model::Track::Episode(id) => Link::new(now.title.clone(), move |_, cx| {
                 navigator::go(Route::Episode(id), cx);
             }),
-            _ => Link::new(now.title.clone(), |_, cx| player::open(From::Bar, cx)),
+            _ => Link::new(now.title.clone(), |_, cx| player::open(Door::Bar, cx)),
         };
         NowPlaying {
             cover,
@@ -83,7 +83,7 @@ impl NowBar {
             progress: now.progress(cx),
             state,
             marks,
-            open: Rc::new(|_, cx| player::open(From::Bar, cx)),
+            open: Rc::new(|_, cx| player::open(Door::Bar, cx)),
             menu: Rc::new(track_menu::current),
             place: self.cover.clone(),
             is_away: self.is_away,
@@ -147,7 +147,7 @@ impl Render for NowBar {
             .mode(controls.mode(&fit, cx))
             .back(controls.back(&fit, cx))
             .forward(controls::forward(&fit, cx))
-            .volume(controls.volume(&fit, cx))
+            .volume(controls.volume(&fit))
             .on_play_pause(|_, cx| services(cx).playback.read(cx).toggle(cx))
             .on_seek(|to, _, cx| transport::seek(to, cx));
         let chapters = services(cx).playback.read(cx).chapters().cloned();

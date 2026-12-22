@@ -13,9 +13,11 @@ use gpui::{
     KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
     TextRun, Window, div, point, prelude::*, px, relative,
 };
-use gpui_base::Easing;
+
 use gpui_base::input::Input;
-use lapis_model::{Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread};
+use lapis_model::{
+    Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread, UserId,
+};
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
@@ -26,10 +28,11 @@ use lapis_ui::{
 pub use pane::{CommentsPane, Surface};
 
 use crate::account::{self, Act};
+use crate::library::Library;
 use crate::route::Route;
 use crate::services::services;
 use crate::switch::{self, Switch, Telling};
-use crate::{login, navigator, network, words};
+use crate::{login, navigator, words};
 
 /// Longer texts are folded to so many lines.
 const FOLDED: usize = 5;
@@ -54,6 +57,8 @@ pub struct Comments {
     order: CommentOrder,
     count: u64,
     asking: [Task<()>; 2],
+    /// Whose likes are shown.
+    user: Option<UserId>,
     telling: Telling<(Thread, CommentId)>,
     unfolded: HashSet<CommentId>,
     popped: Option<(CommentId, Instant)>,
@@ -88,8 +93,7 @@ impl Comments {
         let library = services(cx).library.clone();
         let watching = [
             cx.observe(&input, |_, _, cx| cx.notify()),
-            // Signing in changes what one can do here.
-            cx.observe(&library, |_, _, cx| cx.notify()),
+            cx.observe_in(&library, window, Self::follow_account),
         ];
         Self {
             thread: None,
@@ -98,6 +102,7 @@ impl Comments {
             order: CommentOrder::Hot,
             count: 0,
             asking: [Task::ready(()), Task::ready(())],
+            user: services(cx).library.read(cx).user_id(),
             telling: Telling::default(),
             unfolded: HashSet::new(),
             popped: None,
@@ -111,6 +116,23 @@ impl Comments {
             scroll: ScrollHandle::new(),
             _watching: watching,
         }
+    }
+
+    /// Signing in changes what one can do here, and which of them one likes.
+    fn follow_account(
+        &mut self,
+        library: Entity<Library>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let user = library.read(cx).user_id();
+        if self.user != user {
+            self.user = user;
+            self.telling.clear();
+            let thread = self.thread.take();
+            self.turn_to(thread, window, cx);
+        }
+        cx.notify();
     }
 
     /// Goes on with what people wrote about something else, from the
@@ -160,11 +182,10 @@ impl Comments {
         };
         self.lane(order).items.begin();
         cx.notify();
-        let answer = services(cx).backend().comments(thread, order, None);
+        let answer = services(cx).ask(|it| it.comments(thread, order, None));
         self.asking[order as usize] = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 let answer = answer.map(|comments| {
                     this.count = comments.count;
                     this.lane(order).next = comments.page.next;
@@ -205,11 +226,10 @@ impl Comments {
         let (Some(from), Some(thread)) = (lane.next.clone(), thread) else {
             return;
         };
-        let answer = services(cx).backend().comments(thread, order, Some(from));
+        let answer = services(cx).ask(|it| it.comments(thread, order, Some(from)));
         let more = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 let lane = this.lane(order);
                 lane.more.take().into_iter().for_each(Task::detach);
                 match answer {
@@ -264,16 +284,14 @@ impl Comments {
         };
         self.sending = true;
         cx.notify();
-        let backend = services(cx).backend();
-        let answer = match &self.answering {
-            Some((comment, _)) => backend.reply_to_comment(thread, *comment, text),
-            None => backend.add_comment(thread, text),
-        };
+        let answer = services(cx).ask(|it| match &self.answering {
+            Some((comment, _)) => it.reply_to_comment(thread, *comment, text),
+            None => it.add_comment(thread, text),
+        });
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.sending = false;
-                network::heard(&answer, cx);
                 match answer {
                     Ok(comment) => {
                         this.input
@@ -307,11 +325,10 @@ impl Comments {
         let (Some(id), Some(thread)) = (self.deleting, self.thread) else {
             return;
         };
-        let answer = services(cx).backend().delete_comment(thread, id);
+        let answer = services(cx).ask(|it| it.delete_comment(thread, id));
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |this, cx| {
-                network::heard(&answer, cx);
                 match answer {
                     Ok(()) => {
                         for lane in [&mut this.hot, &mut this.latest] {
@@ -496,15 +513,7 @@ impl Comments {
             .map(|(_, at)| motion::since(at, ENTER, motion::EMPHASIZED_OUT, window, cx));
         let scale = (self.popped)
             .filter(|(popped, _)| *popped == id)
-            .map_or(1., |(_, at)| {
-                let done = motion::since(at, POP, Easing::Linear, window, cx);
-                let ease = |part: f32| Easing::EaseOut.sample(part);
-                if done < 0.5 {
-                    0.82 + 0.34 * ease(done * 2.)
-                } else {
-                    1.16 - 0.16 * ease(done * 2. - 1.)
-                }
-            });
+            .map_or(1., |(_, at)| motion::pop(at, window, cx));
         let theme = cx.theme();
         let person = author.id;
         let go = move |_: &mut Window, cx: &mut App| {
@@ -844,7 +853,6 @@ enum Body {
     List(Div),
 }
 
-const POP: std::time::Duration = std::time::Duration::from_millis(320);
 const ENTER: std::time::Duration = std::time::Duration::from_millis(360);
 
 #[derive(Clone)]
@@ -878,9 +886,7 @@ impl Switch for LikedComment {
     }
 
     fn tell(&self, liked: bool, cx: &App) -> Answer<()> {
-        services(cx)
-            .backend()
-            .set_comment_liked(self.0, self.1, liked)
+        services(cx).ask(|it| it.set_comment_liked(self.0, self.1, liked))
     }
 
     fn refused(&self, liked: bool, error: Error, _: &mut Comments, cx: &mut Context<Comments>) {
@@ -908,5 +914,30 @@ impl Render for Comments {
             Body::List(list) => page.child(self.head(cx)).child(list.mx(px(-6.))),
         };
         page.child(self.question(cx))
+    }
+}
+
+#[cfg(all(test, feature = "devtools"))]
+mod tests {
+    use gpui::TestAppContext;
+    use lapis_model::SongId;
+
+    use super::*;
+    use crate::made_up;
+
+    #[gpui::test]
+    fn another_account_likes_other_comments(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let library = cx.read(|cx| services(cx).library.clone());
+        let thread = Thread::Song(SongId(100_001));
+        let (comments, cx) = cx.add_window_view(|window, cx| Comments::new(thread, window, cx));
+        let is_there = |it: &Comments, _: &App| it.hot.items.value().is_some();
+        made_up::until(cx, "the comments", |cx| comments.read_with(cx, is_there));
+
+        library.update(cx, |library, cx| library.set_account(None, cx));
+        assert!(!comments.read_with(cx, is_there));
+        made_up::until(cx, "those for nobody", |cx| {
+            comments.read_with(cx, is_there)
+        });
     }
 }
