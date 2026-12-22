@@ -262,6 +262,7 @@ fn source_route(cx: &mut App) -> Option<Route> {
         Origin::Roam => Some(Route::Roam),
         Origin::Search => Some(Route::Search(Term::named(&source.name))),
         Origin::Recent => Some(Route::Recent),
+        Origin::Ranking(id, _) => Some(Route::Person(id)),
         Origin::Other => None,
     }
 }
