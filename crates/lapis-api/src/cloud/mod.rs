@@ -147,7 +147,7 @@ struct LyricsReply {
 
 impl Client {
     async fn cloud_files(self: &Arc<Self>, from: Option<Cursor>) -> Result<CloudFiles> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let offset = pages::offset(from.as_ref())?;
         let request = Request::new(
             "/api/v1/cloud/get",
@@ -258,7 +258,7 @@ impl Client {
     }
 
     async fn cloud_lyrics(self: Arc<Self>, song: SongId) -> Result<Lyrics> {
-        let user = self.state().signed_in()?.user.id;
+        let user = self.signed_in()?.0.user.id;
         let request = Request::new(
             "/api/cloud/lyric/get",
             Params::default()
@@ -278,7 +278,7 @@ impl Client {
         size: u64,
         name: &str,
     ) -> Result<Media> {
-        self.state().signed_in()?;
+        self.signed_in()?;
         let request = Request::new(
             "/api/cloud/dowonload",
             Params::default().with("songId", song.to_string()),

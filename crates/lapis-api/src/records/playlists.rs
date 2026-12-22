@@ -197,11 +197,8 @@ impl Client {
         records
             .into_iter()
             .map(|record| {
-                let known = state
-                    .known
-                    .lists
-                    .as_ref()
-                    .and_then(|lists| lists.get(&PlaylistId(record.id)).copied());
+                let lists = state.known().lists.as_ref();
+                let known = lists.and_then(|lists| lists.kind(PlaylistId(record.id)));
                 let kind = known.unwrap_or_else(|| match user {
                     Some(user) if record.user_id == Some(user.0) => record.kind_in_list_of(user),
                     _ => PlaylistKind::Other,

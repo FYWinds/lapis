@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex as AsyncMutex, time::sleep};
 
 use crate::{
-    client::{Client, Engine, Tuning},
+    client::{Client, Engine, Epoch, Tuning},
     cookies::{self, Jar},
     crypto, endpoints,
     gate::{Health, Keys},
@@ -50,7 +50,7 @@ pub struct Request {
     /// Not to be repeated when the connection breaks.
     once: bool,
     /// Whose request it is; it does not go out as anybody else's.
-    epoch: Option<u64>,
+    epoch: Option<Epoch>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,12 +111,12 @@ impl Request {
 
     /// For the last step of several: only for whoever was signed in at the
     /// first one.
-    pub fn during(mut self, epoch: u64) -> Self {
+    pub fn during(mut self, epoch: Epoch) -> Self {
         self.epoch = Some(epoch);
         self
     }
 
-    pub fn epoch(&self) -> Option<u64> {
+    pub fn epoch(&self) -> Option<Epoch> {
         self.epoch
     }
 }
@@ -461,7 +461,7 @@ impl Client {
         host: &str,
         target: &str,
         label: &'static str,
-        epoch: u64,
+        epoch: Epoch,
         form: impl FnOnce(RequestBuilder) -> RequestBuilder,
     ) -> Result<Reply> {
         let engine = self.start().await;
@@ -656,11 +656,16 @@ impl Client {
 
     /// The cookies kept here, unless `epoch` is over or they are for another
     /// device by now.
-    pub fn cookies_of(&self, engine: &Engine, epoch: Option<u64>, target: &str) -> Result<String> {
+    pub fn cookies_of(
+        &self,
+        engine: &Engine,
+        epoch: Option<Epoch>,
+        target: &str,
+    ) -> Result<String> {
         // Compared under the same lock: whoever signs in next is not to be
         // the one who asks.
         let state = self.state();
-        if epoch.is_some_and(|epoch| epoch != state.epoch) {
+        if epoch.is_some_and(|epoch| epoch != state.epoch()) {
             let detail = "somebody else is signed in by now";
             return Err(Error::new(ErrorKind::SignedOut, detail));
         }
