@@ -85,6 +85,12 @@ fn mark(progress: &EpisodeProgress) -> Option<HeardMark> {
     })
 }
 
+fn add(episode: Arc<Episode>, to: &mut Vec<Arc<Episode>>) {
+    if to.iter().all(|known| known.id != episode.id) {
+        to.push(episode);
+    }
+}
+
 impl Listened {
     /// Follows what plays, once the services are there.
     pub fn follow(&mut self, cx: &mut Context<Self>) {
@@ -98,10 +104,8 @@ impl Listened {
             };
             let profile = services(cx).engine.profile();
             drop(profile.cache_episodes(vec![(*episode).clone()]));
-            if let Some(unfinished) = &mut this.unfinished
-                && unfinished.iter().all(|known| known.id != episode.id)
-            {
-                unfinished.push(episode);
+            if let Some(unfinished) = &mut this.unfinished {
+                add(episode, unfinished);
             }
         })
         .detach();
@@ -397,6 +401,10 @@ impl Listened {
                         given.or_else(|| asked.iter().find(|episode| episode.id == id).cloned());
                     episodes.extend(given.map(Arc::new));
                 }
+                // What has just begun is not written down yet.
+                if let Some(playing) = services(cx).playback.read(cx).episode() {
+                    add(playing.clone(), &mut episodes);
+                }
                 this.unfinished = Some(episodes);
                 cx.emit(Heard::Changed);
             });
@@ -478,6 +486,8 @@ fn progress_of(current: &Current) -> Option<EpisodeProgress> {
 #[cfg(all(test, feature = "devtools"))]
 mod tests {
     use gpui::TestAppContext;
+    use lapis_model::{Origin, Scene};
+    use lapis_player::queue::{Candidate, Source};
 
     use super::*;
     use crate::made_up;
@@ -529,5 +539,39 @@ mod tests {
             listened.read(cx).known.contains_key(&id)
         });
         assert_eq!(listened.read_with(cx, |it, cx| it.of(id, cx)), None);
+    }
+
+    #[gpui::test]
+    fn what_has_just_begun_is_among_the_unfinished(cx: &mut TestAppContext) {
+        let _world = made_up::start(cx);
+        let id = EpisodeId(10_127);
+        let playback = cx.read(|cx| services(cx).playback.clone());
+        let source = Source {
+            origin: Origin::Other,
+            name: "list".into(),
+            scene: Scene::Elsewhere,
+        };
+        let episode = Candidate {
+            track: Track::Episode(id),
+            play: None,
+            podcast: Some(PodcastId(1)),
+        };
+        playback.update(cx, |it, cx| {
+            it.play_list(vec![episode], Some(0), source, cx)
+        });
+        made_up::until(cx, "the episode", |cx| {
+            playback.read(cx).episode().is_some()
+        });
+
+        let listened = cx.read(|cx| services(cx).listened.clone());
+        listened.update(cx, |it, cx| {
+            it.unfinished = None;
+            it.look_for_unfinished(cx);
+        });
+        made_up::until(cx, "what is unfinished", |cx| {
+            listened.read(cx).unfinished.is_some()
+        });
+        let is_there = |it: &Listened| it.unfinished.iter().flatten().any(|one| one.id == id);
+        assert!(listened.read_with(cx, |it, _| is_there(it)));
     }
 }
