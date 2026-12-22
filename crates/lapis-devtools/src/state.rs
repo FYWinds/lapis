@@ -15,10 +15,6 @@ pub struct DevState {
     /// Frame of the main window, `[x, y, width, height]` in logical pixels.
     pub window: Option<[f32; 4]>,
     pub maximized: bool,
-    /// The colour scheme that was chosen.
-    pub scheme: Option<String>,
-    /// Light, dark or following the system.
-    pub appearance: Option<String>,
     /// Debug switches that are on.
     pub flags: BTreeMap<String, bool>,
     /// What was chosen of what the app offers.
@@ -61,8 +57,6 @@ mod tests {
             route: Some("playlist".into()),
             window: Some([120., 80., 1180., 760.]),
             maximized: true,
-            scheme: Some("azure".into()),
-            appearance: Some("light".into()),
             flags: BTreeMap::from([("component-outlines".into(), true)]),
             choices: BTreeMap::from([("scene".into(), "empty".into())]),
         };

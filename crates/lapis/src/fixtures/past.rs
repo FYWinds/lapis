@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use lapis_model::{AlbumId, Artwork, EpisodeId, Origin, PlaylistId, SongId, Track};
+use lapis_model::{AlbumId, Artwork, Origin, PlaylistId, SongId, Track};
 use lapis_store::{
     EpisodeProgress, ListFace, ListProgress, ListSpot, SongPlays, UnfinishedEpisode,
 };
@@ -87,7 +87,7 @@ pub fn past() -> Option<Past> {
             listened: song.duration * 5,
         })
         .collect();
-    let episodes = (0..).filter_map(|number| podcasts::episode(EpisodeId(120 + number * 37), now));
+    let episodes = (0..).map(|number| podcasts::some_episode(120 + number * 37, now));
     let heard = [0.42, 0.7, 0.18];
     let unfinished = episodes
         .zip(heard)

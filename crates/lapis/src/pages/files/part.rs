@@ -18,8 +18,9 @@ use lapis_ui::{
 use super::groups::{self, Opened, opened, page_of};
 use super::local::{pending, spec};
 use super::shelf::{Renewed, Shelf, shelf};
-use super::{open_folder, shown};
+use super::shown;
 use crate::navigator::{self, HEADLINE_COVER, Headline, Page};
+use crate::outside::open_folder;
 use crate::playback::Turned;
 use crate::route::{LocalPart, Route};
 use crate::services::services;
@@ -231,7 +232,7 @@ impl PartPage {
             header = header.action(
                 Button::new("explore", "在资源管理器里打开")
                     .icon(IconName::FolderOpen)
-                    .on_click(move |_, _, cx| open_folder(&path, cx)),
+                    .on_click(move |_, _, cx| open_folder(path.to_path_buf(), cx)),
             );
         }
         header.action(
@@ -308,7 +309,7 @@ impl Render for PartPage {
         let is_ready = shelf(cx).read(cx).is_ready();
         let is_there = self.opened.as_ref().is_some_and(|it| !it.songs.is_empty());
         let page = match self.list.clone() {
-            _ if !is_ready => frame.child(pending(&self.scroll, cx)),
+            _ if !is_ready => frame.child(pending(&self.scroll, 960., "加入时间")),
             Some(list) if is_there => {
                 let mut frame = frame
                     .child(div().child(list.clone()))

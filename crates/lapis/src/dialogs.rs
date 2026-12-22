@@ -9,7 +9,7 @@ use gpui::{
     AnyView, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, FontWeight, Global,
     IntoElement, ParentElement as _, Render, SharedString, Window, div, prelude::*, px,
 };
-use lapis_model::{ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongId};
+use lapis_model::{Error, ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongId};
 use lapis_ui::format::thousands;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Icon, IconName,
@@ -234,35 +234,58 @@ fn reopen(edit: Entity<EditPlaylist>, cx: &mut App) {
     });
 }
 
-/// Puts songs into a playlist and says how that went.
-fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
-    let (id, title) = (playlist.id, playlist.title.clone());
+/// How it went to put songs into a playlist.
+pub enum Kept {
+    Yes,
+    /// They were in there before.
+    Already,
+    No(Error),
+}
+
+/// Puts songs into a playlist, and has `then` say how that went.
+pub fn keep(
+    playlist: PlaylistId,
+    songs: Vec<SongId>,
+    cx: &mut App,
+    then: impl FnOnce(Kept, &mut App) + 'static,
+) {
     let library = services(cx).library.clone();
     let change = SongsChange::Add(songs);
-    let answer = library.update(cx, |library, cx| library.change_songs(id, change, cx));
+    let answer = library.update(cx, |library, cx| library.change_songs(playlist, change, cx));
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| {
-            let said = match answer {
+            let kept = match answer {
                 Ok(()) => {
-                    library.update(cx, |library, cx| library.tell_songs(id, cx));
-                    Toast::new(format!("已收藏到「{title}」")).icon(IconName::Check)
+                    library.update(cx, |library, cx| library.tell_songs(playlist, cx));
+                    Kept::Yes
                 }
-                Err(error) if error.kind == ErrorKind::Duplicate => {
-                    Toast::new(format!("已经在「{title}」里了")).icon(IconName::Check)
-                }
-                Err(error) => {
-                    let failed = Toast::new("没能收藏到歌单").tone(ToastTone::Error);
-                    return toast(cx, failed.description(words::trouble(&error)));
-                }
+                Err(error) if error.kind == ErrorKind::Duplicate => Kept::Already,
+                Err(error) => Kept::No(error),
             };
-            let go = move |_: &mut Window, cx: &mut App| {
-                navigator::go(Route::Playlist(id), cx);
-            };
-            toast(cx, said.action("查看", go));
+            then(kept, cx);
         });
     })
     .detach();
+}
+
+/// Puts songs into a playlist and says how that went.
+fn put_into(playlist: &PlaylistSummary, songs: Vec<SongId>, cx: &mut App) {
+    let (id, title) = (playlist.id, playlist.title.clone());
+    keep(id, songs, cx, move |kept, cx| {
+        let said = match kept {
+            Kept::Yes => Toast::new(format!("已收藏到「{title}」")).icon(IconName::Check),
+            Kept::Already => Toast::new(format!("已经在「{title}」里了")).icon(IconName::Check),
+            Kept::No(error) => {
+                let failed = Toast::new("没能收藏到歌单").tone(ToastTone::Error);
+                return toast(cx, failed.description(words::trouble(&error)));
+            }
+        };
+        let go = move |_: &mut Window, cx: &mut App| {
+            navigator::go(Route::Playlist(id), cx);
+        };
+        toast(cx, said.action("查看", go));
+    });
 }
 
 /// The same for a playlist that was made for them.

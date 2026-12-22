@@ -438,12 +438,20 @@ fn count_of(id: PodcastId) -> u32 {
     by_hand(id).map_or(8 + (mix(id.0) % 90) as u32, |outline| outline.count)
 }
 
+/// How many come out when something does.
+fn news_of(id: PodcastId) -> u32 {
+    if matches!(id.0, 1 | 3) { 2 } else { 0 }
+}
+
 /// When an episode came out. The whole hour, so that asking again gives the
 /// same.
 fn published_at(podcast: PodcastId, number: u32, now: i64) -> i64 {
     let (many, days) = by_hand(podcast).map_or((1, 7), |outline| outline.pace);
-    let before = i64::from(count_of(podcast) - number);
     let latest = now / HOUR * HOUR - (1 + podcast.0 as i64 * 5 % 31) * HOUR;
+    let before = i64::from(count_of(podcast)) - i64::from(number);
+    if before < 0 {
+        return latest - before * 60_000;
+    }
     // Those that come out together do so within the hours before the first.
     latest - before / many * days * DAY - before % many * 60_000
 }
@@ -548,7 +556,7 @@ fn split(id: EpisodeId) -> (PodcastId, u32) {
 
 /// As a list has it: without the songs.
 fn episode_at(podcast: PodcastId, number: u32, now: i64) -> Option<Episode> {
-    if number == 0 || number > count_of(podcast) {
+    if number == 0 || number > count_of(podcast) + news_of(podcast) {
         return None;
     }
     let of = summary(podcast, now)?;
@@ -639,7 +647,11 @@ pub fn about_music(now: i64) -> Vec<Episode> {
 }
 
 fn listed(podcast: PodcastId, now: i64) -> impl DoubleEndedIterator<Item = Episode> {
-    (1..=count_of(podcast))
+    listed_to(podcast, count_of(podcast), now)
+}
+
+fn listed_to(podcast: PodcastId, last: u32, now: i64) -> impl DoubleEndedIterator<Item = Episode> {
+    (1..=last)
         .rev()
         .filter_map(move |number| episode_at(podcast, number, now))
 }
@@ -664,11 +676,18 @@ fn category_id(category: usize, part: Option<usize>) -> PodcastCategoryId {
     PodcastCategoryId(format!("{:04}", category * 100 + part).into())
 }
 
+/// The number of the last episode that is out.
+fn last(podcast: PodcastId, asking: Asking<'_>) -> u32 {
+    let news = if asking.news { news_of(podcast) } else { 0 };
+    count_of(podcast) + news
+}
+
 /// As it is after something came out, if that is so.
 fn with_news(mut podcast: PodcastSummary, asking: Asking<'_>) -> PodcastSummary {
-    if asking.news && matches!(podcast.id.0, 1 | 3) {
-        podcast.episode_count += 2;
-        podcast.updated_at = podcast.updated_at.map(|at| at + 60_000);
+    let last = last(podcast.id, asking);
+    if last > podcast.episode_count {
+        podcast.episode_count = last;
+        podcast.updated_at = Some(published_at(podcast.id, last, asking.now));
     }
     podcast
 }
@@ -712,10 +731,11 @@ impl Booth {
         from: Option<&Cursor>,
         asking: Asking<'_>,
     ) -> Answered<Page<Episode>> {
+        let all = listed_to(podcast, last(podcast, asking), asking.now);
         let all: Vec<_> = match order {
             _ if asking.is_empty => Vec::new(),
-            EpisodeOrder::Latest => listed(podcast, asking.now).collect(),
-            EpisodeOrder::Earliest => listed(podcast, asking.now).rev().collect(),
+            EpisodeOrder::Latest => all.collect(),
+            EpisodeOrder::Earliest => all.rev().collect(),
         };
         Ok(piece(all, from, PIECE))
     }
@@ -723,7 +743,7 @@ impl Booth {
     pub fn updates(&self, from: Option<&Cursor>, asking: Asking<'_>) -> Answered<Page<Episode>> {
         const MOST: usize = 90;
         let mut all: Vec<_> = Self::subscriptions(asking)
-            .flat_map(|id| listed(id, asking.now).take(MOST))
+            .flat_map(|id| listed_to(id, last(id, asking), asking.now).take(MOST))
             .collect();
         all.sort_by_key(|episode| std::cmp::Reverse(episode.published_at));
         all.truncate(MOST);

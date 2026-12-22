@@ -18,7 +18,8 @@ use lapis_ui::{
 use super::groups;
 use super::rows::leave_folder;
 use super::shelf::{Shelf, shelf};
-use super::{Choose, choose_paths, name_of, open_folder, shown, tile};
+use super::{choose_paths, name_of, shown, tile};
+use crate::outside::{Wanted, open_folder};
 use crate::route::{LocalPart, Route};
 use crate::{artwork, navigator};
 
@@ -50,7 +51,7 @@ pub fn covers(state: &LibraryState) -> Covers {
 
 /// Asks for a folder, and takes it into the library.
 pub fn choose(cx: &mut App) {
-    choose_paths(Choose::Folder, "选择文件夹", cx, |paths, cx| {
+    choose_paths(Wanted::Folder, "选择文件夹", cx, |paths, cx| {
         shelf(cx).update(cx, |shelf, cx| {
             for path in paths {
                 shelf.add_folder(path, cx);
@@ -67,7 +68,7 @@ fn menu(folder: &Folder, cx: &mut App) -> Menu {
             MenuItem::new("在资源管理器里打开")
                 .icon(IconName::FolderOpen)
                 .disabled(!folder.here)
-                .on_select(move |_, cx| open_folder(&path, cx)),
+                .on_select(move |_, cx| open_folder(path.to_path_buf(), cx)),
         )
         .item(
             MenuItem::new("重新扫描")

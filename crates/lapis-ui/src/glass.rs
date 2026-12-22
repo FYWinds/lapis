@@ -82,6 +82,25 @@ impl GlassTheme {
     }
 }
 
+impl GlassTheme {
+    /// On the way from one to the other.
+    pub(crate) fn mix(from: &Self, to: &Self, amount: f32) -> Self {
+        let mix = |from: f32, to: f32| from + (to - from) * amount;
+        let body = |from: &GlassBody, to: &GlassBody| GlassBody {
+            black: mix(from.black, to.black),
+            white: mix(from.white, to.white),
+            ..*to
+        };
+        Self {
+            small: body(&from.small, &to.small),
+            large: body(&from.large, &to.large),
+            rim: mix(from.rim, to.rim),
+            glint: mix(from.glint, to.glint),
+            ..*to
+        }
+    }
+}
+
 /// A piece of glass: which body, how round, and how much of the window's
 /// colour it carries.
 ///
@@ -96,6 +115,7 @@ pub struct Glass {
     large: bool,
     radius: Pixels,
     backing: f32,
+    tint: Option<Hsla>,
     /// Extra light on the edge, from 0 to 1.
     lift: f32,
     /// How much darker its shadow is than that of other glass.
@@ -110,6 +130,7 @@ impl Glass {
             large: false,
             radius,
             backing: 0.,
+            tint: None,
             lift: 0.,
             shade: 0.,
             touch: None,
@@ -137,6 +158,13 @@ impl Glass {
         self
     }
 
+    /// Lays this colour over it instead of the usual one, for what is on
+    /// something with colours of its own.
+    pub fn tinted(mut self, tint: Hsla) -> Self {
+        self.tint = Some(tint);
+        self
+    }
+
     fn material(self, theme: &Theme) -> Backdrop {
         let glass = &theme.glass;
         let body = if self.large { glass.large } else { glass.small };
@@ -147,10 +175,10 @@ impl Glass {
             saturation: body.saturation,
             black: body.black,
             white: body.white,
-            tint: if self.backing > 0. {
-                glass.window.opacity(self.backing)
-            } else {
-                glass.fill
+            tint: match self.tint {
+                Some(tint) => tint,
+                None if self.backing > 0. => glass.window.opacity(self.backing),
+                None => glass.fill,
             },
             corner_radii: Corners::all(self.radius),
             refraction: Some(Refraction {

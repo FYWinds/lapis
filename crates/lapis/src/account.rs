@@ -13,7 +13,12 @@ use lapis_ui::{
     IconName, Menu, MenuItem,
 };
 
-use crate::{artwork, login, navigator, route::Route, services::services};
+use crate::{
+    artwork, login, navigator,
+    route::Route,
+    services::{self, services},
+    settings,
+};
 
 /// What only somebody who is signed in can do.
 #[allow(dead_code, reason = "the pages that need the others are not built yet")]
@@ -61,8 +66,13 @@ pub fn needs_account(item: MenuItem, cx: &App) -> MenuItem {
     }
 }
 
-/// The mark behind the name of the account. Of anybody else it is only known
-/// whether they are a member at all.
+/// The mark behind the name of anybody else: of them it is only known whether
+/// they are a member at all.
+pub fn member() -> Badge {
+    Badge::new("会员").tone(BadgeTone::Accent)
+}
+
+/// The mark behind the name of the account.
 pub fn membership(level: Membership) -> Option<Badge> {
     match level {
         Membership::None => None,
@@ -135,7 +145,7 @@ impl Render for AccountCapsule {
                     MenuItem::new("设置")
                         .icon(IconName::Settings)
                         .hint("Ctrl ,")
-                        .on_select(|_, cx| navigator::go(Route::Settings, cx)),
+                        .on_select(|_, cx| settings::open(cx)),
                 )
                 .separator()
                 .item(
@@ -163,7 +173,7 @@ fn appearance_item(cx: &App) -> MenuItem {
 }
 
 /// Changes the colours of the whole interface, from now on.
-pub fn set_appearance(mode: AppearanceMode, cx: &mut App) {
+fn set_appearance(mode: AppearanceMode, cx: &mut App) {
     let theme = match mode {
         AppearanceMode::System => Theme::System,
         AppearanceMode::Dark => Theme::Dark,
@@ -171,8 +181,6 @@ pub fn set_appearance(mode: AppearanceMode, cx: &mut App) {
     };
     let preferences = services(cx).engine.preferences();
     preferences.update(|settings| settings.appearance.theme = theme);
-    #[cfg(feature = "devtools")]
-    lapis_devtools::set_appearance_mode(cx, mode);
-    #[cfg(not(feature = "devtools"))]
-    lapis_ui::set_appearance_mode(cx, mode);
+    // The menu is drawn again before anybody is told of the change.
+    services::apply_looks(cx);
 }

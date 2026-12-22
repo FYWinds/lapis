@@ -23,7 +23,7 @@ use lapis_model::{Playability, Song, Track};
 use lapis_ui::focus::STEERED;
 use lapis_ui::{
     ActiveTheme, ContextMenu, Cover, CoverArt, DropdownMenu, Icon, IconButton, IconName, Menu,
-    PlayButton, Skeleton, floating_is_open, format, metrics, motion, page_width, tipped,
+    PlayButton, Skeleton, format, is_anything_open, metrics, motion, page_width, tipped,
 };
 
 use crate::account::{self, Act};
@@ -302,10 +302,10 @@ impl Spines {
         self.moving.then = None;
     }
 
-    fn hovered(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+    fn hovered(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
         // What is scrolled under a pointer that rests is not what it is at.
         if self.pointer.replace(event.position.x) == Some(event.position.x)
-            || floating_is_open(cx)
+            || is_anything_open(window, cx)
             || event.pressed_button.is_some()
         {
             return;
@@ -697,7 +697,7 @@ impl Render for Spines {
             .track_focus(&self.focus)
             .key_context(STEERED)
             .on_key_down(cx.listener(|this, event, _, cx| this.pressed(event, cx)))
-            .on_mouse_move(cx.listener(|this, event, _, cx| this.hovered(event, cx)))
+            .on_mouse_move(cx.listener(|this, event, window, cx| this.hovered(event, window, cx)))
             .on_scroll(cx.listener(|this, event, _, cx| this.scrolled(event, cx)))
             .on_mouse_down(
                 MouseButton::Right,

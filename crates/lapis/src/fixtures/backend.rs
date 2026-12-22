@@ -12,28 +12,31 @@ use futures_lite::stream;
 use lapis_model::{
     Account, Accounts, Album, AlbumId, AlbumSummary, Answer, Artist, ArtistId, ArtistSummary,
     Artwork, AudioRequest, AudioStream, Catalog, ChartGroup, Cloud, CloudFile, CloudFiles, Comment,
-    CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, Devices, Discovery,
-    DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error, ErrorKind, FileTags,
-    HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep, LyricMatch, Lyrics,
-    Media, MediaRequest, Membership, NewPlaylist, Page, Person, Picks, PlayReport, Playability,
-    Playback, Played, Playlist, PlaylistEdit, PlaylistId, PlaylistKind, PlaylistSummary, Podcast,
-    PodcastCategory, PodcastCategoryId, PodcastId, PodcastSummary, Podcasts, Quality, RankedSong,
-    RankingSpan, Reactions, Result, Roamed, Search, SearchOverview, SearchQuery, SessionEnd,
-    Social, Song, SongId, SongTagGroup, Suggestions, Tag, TagGroup, Thread, Track, TrackEntry,
-    Upload, UploadStep, Uploading, UserId, UserProfile,
+    CommentId, CommentOrder, Comments, Container, Cursor, DailySong, DeviceKey, DeviceKind,
+    Devices, Discovery, DislikeReason, Download, Episode, EpisodeId, EpisodeOrder, Error,
+    ErrorKind, FileTags, HomeKind, HomeSection, HotSearch, LastRank, Library, LoginCode, LoginStep,
+    LyricMatch, Lyrics, Media, MediaRequest, Membership, NewPlaylist, Page, Person, Picks,
+    PlayEvent, PlayReport, Playability, Playback, Played, Playlist, PlaylistEdit, PlaylistId,
+    PlaylistKind, PlaylistSummary, Podcast, PodcastCategory, PodcastCategoryId, PodcastId,
+    PodcastSummary, Podcasts, Quality, RankedSong, RankingSpan, Reactions, Result, Roamed, Search,
+    SearchOverview, SearchQuery, SessionEnd, Social, Song, SongId, SongTagGroup, Suggestions, Tag,
+    TagGroup, Thread, Track, TrackEntry, Upload, UploadStep, Uploading, UserId, UserProfile,
 };
 
 use super::{
     albums,
     catalogue::{self, Size},
+    connection::Signing,
+    devices::SignedIn,
     files::{self, Drive, Traffic},
     history, home, people,
     playlists::{self, Shelf},
     podcasts::{self, Asking, Booth},
     search,
     session::{Ends, Look, Phone},
-    sound,
+    sound::{self, Silence},
     talk::Talk,
+    trials::Trials,
     verses::Verses,
     world::World,
 };
@@ -159,6 +162,10 @@ pub struct FakeBackend(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
+    signing: Arc<Signing>,
+    silence: Silence,
+    trials: Arc<Trials>,
+    devices: SignedIn,
     scene: Scene,
     /// What was liked or no longer liked since the start, the latest last.
     hearts: Vec<(SongId, bool)>,
@@ -176,21 +183,15 @@ struct State {
     talk: Talk,
     booth: Booth,
     world: World,
-    verses: Verses,
     traffic: Traffic,
     drive: Drive,
+    verses: Verses,
+    /// The songs that were reported as played, the latest last.
+    heard: Vec<Played<Song>>,
 }
 
 fn failed(kind: ErrorKind) -> Error {
     Error::new(kind, "made up")
-}
-
-/// For what no page shows yet.
-fn nothing_yet<T: Send + 'static>() -> Answer<T> {
-    Box::pin(future::ready(Err(Error::new(
-        ErrorKind::Refused,
-        "nobody has made this up yet",
-    ))))
 }
 
 pub(super) fn now() -> i64 {
@@ -207,7 +208,7 @@ fn verses(verses: Verses, song: SongId) -> Answer<Lyrics> {
 }
 
 /// Answers after so many milliseconds.
-fn after<T: Send + 'static>(
+pub(super) fn after<T: Send + 'static>(
     delay: u64,
     answer: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Answer<T> {
@@ -287,6 +288,30 @@ impl FakeBackend {
     pub fn end_session(&self, end: SessionEnd) {
         self.set_scene(Scene::SignedOut);
         self.state().ends.happen(end);
+    }
+
+    /// What there is to play on.
+    pub fn silence(&self) -> Silence {
+        self.state().silence.clone()
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn listing(&self) -> super::devices::Listing {
+        self.state().devices.how
+    }
+
+    #[cfg(feature = "devtools")]
+    pub fn set_listing(&self, how: super::devices::Listing) {
+        self.state().devices.how = how;
+    }
+
+    /// Who signs what is asked for.
+    pub fn signer(&self) -> Arc<Signing> {
+        self.state().signing.clone()
+    }
+
+    pub fn trials(&self) -> Arc<Trials> {
+        self.state().trials.clone()
     }
 
     /// Who is signed in.
@@ -467,7 +492,13 @@ impl Accounts for FakeBackend {
 
     fn refresh_account(&self) -> Answer<Account> {
         let me = self.me();
-        after(300, || me.ok_or_else(|| failed(ErrorKind::SignedOut)))
+        let is_offline = self.scene() == Scene::Offline;
+        after(300, move || {
+            if is_offline {
+                return Err(failed(ErrorKind::Offline));
+            }
+            me.ok_or_else(|| failed(ErrorKind::SignedOut))
+        })
     }
 
     fn login_code(&self) -> Answer<LoginCode> {
@@ -540,11 +571,14 @@ impl Accounts for FakeBackend {
     }
 
     fn devices(&self) -> Answer<Devices> {
-        nothing_yet()
+        match self.me() {
+            Some(me) => self.state().devices.list(me.membership),
+            None => after(10, || Err(failed(ErrorKind::SignedOut))),
+        }
     }
 
-    fn remove_device(&self, _: &DeviceKey) -> Answer<()> {
-        nothing_yet()
+    fn remove_device(&self, device: &DeviceKey) -> Answer<()> {
+        self.state().devices.remove(device)
     }
 }
 
@@ -692,7 +726,8 @@ impl Library for FakeBackend {
     }
 
     fn recent_songs(&self) -> Answer<Vec<Played<Song>>> {
-        self.list(|_| history::songs(now()))
+        let heard = self.state().heard.clone();
+        self.list(|_| history::with(heard, history::songs(now())))
     }
 
     fn recent_playlists(&self) -> Answer<Vec<Played<PlaylistSummary>>> {
@@ -775,12 +810,13 @@ impl Catalog for FakeBackend {
         self.part(move || albums::artist_albums(id, from.as_ref()))
     }
 
-    fn lyric_text(&self, _: SongId) -> Answer<Option<Arc<str>>> {
-        nothing_yet()
+    fn lyric_text(&self, song: SongId) -> Answer<Option<Arc<str>>> {
+        files::lyric_text(song)
     }
 
     fn identify(&self, files: Vec<FileTags>) -> Answer<Vec<Option<Song>>> {
-        self.suggest(true, move |_| Ok(files::identified(&files)))
+        // As long as it takes to see how far it is.
+        after(700, move || Ok(files::identified(&files)))
     }
 }
 
@@ -1018,7 +1054,14 @@ impl Playback for FakeBackend {
         self.change()
     }
 
-    fn report(&self, _: PlayReport) -> Answer<()> {
+    fn report(&self, report: PlayReport) -> Answer<()> {
+        if let (PlayEvent::Ended { .. }, Track::Song(id)) = (report.event, report.track)
+            && let Some(item) = catalogue::song(id)
+        {
+            let device = Some(DeviceKind::Computer);
+            let at = now();
+            self.state().heard.push(Played { item, at, device });
+        }
         after(1, || Ok(()))
     }
 
@@ -1220,7 +1263,12 @@ impl Cloud for FakeBackend {
     fn upload(&self, upload: Upload) -> Uploading {
         let size = std::fs::metadata(&upload.path).map_or(0, |file| file.len());
         let traffic = self.state().traffic;
-        if !self.state().drive.has_room(size) {
+        let has_room = {
+            let state = &mut *self.state();
+            state.drive.fill(traffic, now());
+            state.drive.has_room(size)
+        };
+        if !has_room {
             return Box::pin(stream::once(Err(failed(ErrorKind::Limit))));
         }
         let state = self.0.clone();

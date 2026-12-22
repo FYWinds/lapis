@@ -1,5 +1,7 @@
 //! What the pages about podcasts have in common.
 
+use std::rc::Rc;
+
 use gpui::{App, AppContext as _, Context, Entity, Pixels, Window, div, prelude::*, px};
 use lapis_model::{Episode, PodcastCategory, PodcastFee, PodcastSummary, Thread};
 use lapis_store::CacheKey;
@@ -34,10 +36,17 @@ pub fn top_episodes(cx: &mut Context<Asked<Vec<Episode>>>) -> Asked<Vec<Episode>
     Asked::new(key, |service| service.top_episodes(), cx)
 }
 
-/// A card that says what a podcast is about.
-pub fn card(podcast: &PodcastSummary, width: Pixels, window: &mut Window, cx: &mut App) -> Card {
+/// A card that says what a podcast is about. `fresh` is how many episodes came
+/// out since the user last looked.
+pub fn card(
+    podcast: &PodcastSummary,
+    fresh: u32,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Card {
     let about = podcast.description.clone().unwrap_or_default();
-    let card = cards::podcast(podcast, None, 0, CardShape::Square, width, window, cx);
+    let card = cards::podcast(podcast, None, fresh, CardShape::Square, width, window, cx);
     let card = card.details(about);
     match podcast.fee {
         PodcastFee::Free => card,
@@ -54,6 +63,9 @@ pub fn is_subscribed(podcast: &PodcastSummary, told: bool, cx: &App) -> bool {
     changed.unwrap_or(told)
 }
 
+/// What the button of the headline does.
+pub type Play = Rc<dyn Fn(&mut Window, &mut App)>;
+
 pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     let subscribed = is_subscribed(podcast, told, cx);
     let (label, icon) = if subscribed {
@@ -65,10 +77,16 @@ pub fn subscribe(podcast: &PodcastSummary, told: bool, cx: &App) -> Button {
     Button::new("subscribe", label)
         .icon(icon)
         .locked(account::locked(Act::Subscribe, cx))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            collection::keep(podcast.clone(), !subscribed, cx);
-        })
+        .on_click(move |_, _, cx| collection::keep(podcast.clone(), !subscribed, cx))
+}
+
+/// The same on something that opens the podcast: a click on it never does.
+pub fn subscribe_within(button: Button) -> impl IntoElement {
+    div()
+        .id("subscribe-room")
+        .flex_none()
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(button)
 }
 
 /// The line that says the most about an episode.

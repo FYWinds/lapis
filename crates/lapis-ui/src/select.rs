@@ -71,6 +71,7 @@ pub struct Select {
     selected: usize,
     disabled: bool,
     quiet: bool,
+    width: Option<Pixels>,
     on_change: Option<ChangeHandler>,
     usage: ComponentUse,
 }
@@ -84,6 +85,7 @@ impl Select {
             selected,
             disabled: false,
             quiet: false,
+            width: None,
             on_change: None,
             usage: ComponentUse::new(&META),
         }
@@ -102,6 +104,12 @@ impl Select {
     /// Lower and without a ground, to stand at the end of a row of tabs.
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+
+    /// Otherwise it is as wide as its longest label.
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -242,6 +250,7 @@ impl RenderOnce for Select {
                     trigger
                         .gap(px(8.))
                         .h(px(32.))
+                        .when_some(self.width, |trigger, width| trigger.w(width))
                         .pl(px(12.))
                         .pr(px(8.))
                         .text_size(theme.text_body)
@@ -277,10 +286,11 @@ impl RenderOnce for Select {
                 // Without a ground that would only look like a gap.
                 div()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .whitespace_nowrap()
-                    .children(current.clone())
+                    .child(div().truncate().children(current.clone()))
                     .when(!quiet, |label| {
                         label.child(
                             div()

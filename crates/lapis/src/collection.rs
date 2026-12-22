@@ -1,19 +1,21 @@
 //! What the account collected besides playlists: albums, the artists it
-//! follows, the podcasts it subscribed to. Whoever shows one of them asks here
+//! follows, the podcasts it subscribed to, other people. Whoever shows one of them asks here
 //! whether it is in there, and changes that here, so all of them agree.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use gpui::{App, Context, Task};
+use gpui::{App, AppContext as _, Context, Task};
 use lapis_model::{
-    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Page, Phase,
-    PodcastId, PodcastSummary, UserId,
+    AlbumId, AlbumSummary, Answer, ArtistId, ArtistSummary, Backend, Cursor, Load, Origin, Page,
+    Person, Phase, PlaylistKind, PodcastId, PodcastSummary, UserId,
 };
-use lapis_store::CacheKey;
+use lapis_store::{CacheKey, Collected as Piece, CollectedState, Update};
 use lapis_ui::{IconName, Toast, ToastTone, toast};
 use serde::{Serialize, de::DeserializeOwned};
 
+use crate::playback::Turned;
+use crate::route::Route;
 use crate::{network, services::services, words};
 
 /// One kind of them.
@@ -22,12 +24,17 @@ pub trait Collected: Clone + Serialize + DeserializeOwned + Send + Sync + 'stati
     fn shelf(collection: &Collection) -> &Shelf<Self>;
     fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self>;
     fn key() -> CacheKey<Vec<Self>>;
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>>;
+    /// `me` is whose they are.
+    fn ask(backend: &dyn Backend, me: UserId, from: Option<Cursor>) -> Answer<Page<Self>>;
     fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()>;
     /// What is said once it is in or out.
     fn said(&self, on: bool) -> Toast;
     /// What is said when the service did not take it.
     fn refused(on: bool) -> &'static str;
+    /// What tells whether others added to it.
+    fn state(&self) -> Option<CollectedState> {
+        None
+    }
 }
 
 /// All of one kind, the latest first.
@@ -109,6 +116,13 @@ pub struct Collection {
     albums: Shelf<AlbumSummary>,
     artists: Shelf<ArtistSummary>,
     podcasts: Shelf<PodcastSummary>,
+    people: Shelf<Person>,
+    /// What others added to since the user last looked.
+    news: HashMap<Piece, Update>,
+    /// Looked at before it was known whether there is anything new.
+    looked_at: HashSet<Piece>,
+    /// The playlists as they were compared last.
+    compared: Vec<CollectedState>,
 }
 
 impl Collection {
@@ -138,15 +152,15 @@ impl Collection {
     /// Asks for all of a kind. What is known of it stays until all pieces are
     /// there.
     pub fn reload<T: Collected>(&mut self, cx: &mut Context<Self>) {
-        if self.user.is_none() {
+        let Some(me) = self.user else {
             return;
-        }
+        };
         let profile = services(cx).engine.profile();
         let shelf = T::shelf_mut(self);
         let is_new = shelf.items.value().is_none();
         shelf.items.begin();
         let kept = is_new.then(|| profile.cached(T::key()));
-        let first = T::ask(services(cx).backend(), None);
+        let first = T::ask(services(cx).backend(), me, None);
         shelf.asking = cx.spawn(async move |this, cx| {
             if let Some(kept) = kept
                 && let Ok(Some(kept)) = kept.await
@@ -180,13 +194,15 @@ impl Collection {
                     let shelf = T::shelf_mut(this);
                     if next.is_none() {
                         shelf.take(all.clone());
+                        let states = all.iter().filter_map(T::state).collect();
+                        this.compare(states, cx);
                     } else if !shelf.is_whole {
                         // Better than nothing while the rest is on its way.
                         shelf.items = Load::ready(all.clone());
                         shelf.items.begin();
                     }
                     cx.notify();
-                    next.map(|next| T::ask(services(cx).backend(), Some(next)))
+                    next.map(|next| T::ask(services(cx).backend(), me, Some(next)))
                 });
                 match asked {
                     Ok(Some(asked)) => piece = asked.await,
@@ -199,6 +215,87 @@ impl Collection {
             }
         });
         cx.notify();
+    }
+
+    /// What is new in something since the user last looked.
+    pub fn news(&self, piece: Piece) -> Option<&Update> {
+        self.news.get(&piece)
+    }
+
+    /// Finds out in which of these there is something new.
+    fn compare(&mut self, states: Vec<CollectedState>, cx: &mut Context<Self>) {
+        let profile = services(cx).engine.profile();
+        let (seen, others): (Vec<_>, Vec<_>) =
+            (states.into_iter()).partition(|state| self.looked_at.remove(&state.item));
+        for state in seen {
+            self.note(state, cx);
+        }
+        let pieces: Vec<Piece> = others.iter().map(|state| state.item).collect();
+        let updates = profile.updates(others);
+        cx.spawn(async move |this, cx| {
+            let updates = match updates.await {
+                Ok(updates) => updates,
+                Err(error) => return log::warn!("what is new is not known: {error}"),
+            };
+            let _ = this.update(cx, |this, cx| {
+                for piece in pieces {
+                    this.news.remove(&piece);
+                }
+                for update in updates {
+                    this.news.insert(update.item, update);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn note(&self, state: CollectedState, cx: &mut Context<Self>) {
+        let noted = services(cx).engine.profile().see(state);
+        cx.background_spawn(async move {
+            if let Err(error) = noted.await {
+                log::warn!("it was not noted what the user has seen: {error}");
+            }
+        })
+        .detach();
+    }
+
+    /// The playlists may be others now.
+    fn compare_playlists(&mut self, playlists: Vec<CollectedState>, cx: &mut Context<Self>) {
+        if self.compared != playlists {
+            self.compared = playlists.clone();
+            self.compare(playlists, cx);
+        }
+    }
+
+    /// The user opened or played it. Nothing in it is new any more.
+    fn look_at(&mut self, piece: Piece, is_noted: bool, cx: &mut Context<Self>) {
+        if self.news.remove(&piece).is_some() {
+            cx.notify();
+        }
+        if is_noted {
+            return;
+        }
+        fn find<T: Collected>(shelf: &Shelf<T>, piece: Piece) -> Option<CollectedState> {
+            let items = shelf.items.value().filter(|_| shelf.is_whole);
+            let mut states = items.into_iter().flatten().filter_map(T::state);
+            states.find(|state| state.item == piece)
+        }
+        let (state, is_known) = match piece {
+            Piece::Artist(_) => (find(&self.artists, piece), self.artists.is_whole),
+            Piece::Podcast(_) => (find(&self.podcasts, piece), self.podcasts.is_whole),
+            Piece::Playlist(_) => {
+                let state = self.compared.iter().find(|state| state.item == piece);
+                (state.copied(), !self.compared.is_empty())
+            }
+        };
+        match state {
+            Some(state) => self.note(state, cx),
+            None if !is_known => {
+                self.looked_at.insert(piece);
+            }
+            None => {}
+        }
     }
 
     fn set<T: Collected>(&mut self, item: &T, on: bool, cx: &mut Context<Self>) {
@@ -260,6 +357,59 @@ impl<T: Collected> Shelf<T> {
     }
 }
 
+/// Follows the playlists, and what is played.
+pub fn watch(cx: &mut App) {
+    let (library, playback) = {
+        let services = services(cx);
+        (services.library.clone(), services.playback.clone())
+    };
+    cx.observe(&library, |library, cx| {
+        let playlists = library.read(cx).playlists();
+        if !matches!(playlists.phase(), Phase::Ready) {
+            return;
+        }
+        let states = (playlists.value().into_iter().flatten())
+            .filter(|playlist| playlist.kind == PlaylistKind::Subscribed)
+            .map(CollectedState::from)
+            .collect();
+        let collection = services(cx).collection.clone();
+        collection.update(cx, |this, cx| this.compare_playlists(states, cx));
+    })
+    .detach();
+    cx.subscribe(&playback, |playback, _: &Turned, cx| {
+        let origin = playback.read(cx).snapshot().queue.source();
+        let piece = match origin.map(|source| source.origin) {
+            Some(Origin::Playlist(id)) => Piece::Playlist(id),
+            Some(Origin::Artist(id)) => Piece::Artist(id),
+            Some(Origin::Podcast(id)) => Piece::Podcast(id),
+            _ => return,
+        };
+        look_at(piece, false, cx);
+    })
+    .detach();
+}
+
+fn look_at(piece: Piece, is_noted: bool, cx: &mut App) {
+    let collection = services(cx).collection.clone();
+    collection.update(cx, |this, cx| this.look_at(piece, is_noted, cx));
+}
+
+/// The user sees what is new in it without going to its page.
+pub fn seen(piece: Piece, cx: &mut App) {
+    look_at(piece, false, cx);
+}
+
+/// A page was opened.
+pub fn opened(route: Route, cx: &mut App) {
+    match route {
+        Route::Playlist(id) => look_at(Piece::Playlist(id), false, cx),
+        Route::Artist(id) => look_at(Piece::Artist(id), false, cx),
+        // That page says itself what is new, and notes that it was seen.
+        Route::Podcast(id) => look_at(Piece::Podcast(id), true, cx),
+        _ => {}
+    }
+}
+
 /// Takes something into the collection or out of it, and says so.
 pub fn keep<T: Collected>(item: T, on: bool, cx: &mut App) {
     let collection = services(cx).collection.clone();
@@ -292,7 +442,7 @@ impl Collected for AlbumSummary {
         CacheKey::saved_albums()
     }
 
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, from: Option<Cursor>) -> Answer<Page<Self>> {
         backend.saved_albums(from)
     }
 
@@ -334,7 +484,7 @@ impl Collected for ArtistSummary {
         CacheKey::followed_artists()
     }
 
-    fn ask(backend: &dyn Backend, from: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, from: Option<Cursor>) -> Answer<Page<Self>> {
         backend.followed_artists(from)
     }
 
@@ -348,6 +498,10 @@ impl Collected for ArtistSummary {
 
     fn refused(on: bool) -> &'static str {
         not_followed(on)
+    }
+
+    fn state(&self) -> Option<CollectedState> {
+        Some(self.into())
     }
 }
 
@@ -385,7 +539,7 @@ impl Collected for PodcastSummary {
         CacheKey::my_podcasts()
     }
 
-    fn ask(backend: &dyn Backend, _: Option<Cursor>) -> Answer<Page<Self>> {
+    fn ask(backend: &dyn Backend, _: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {
         let all = backend.my_podcasts();
         Box::pin(async move {
             Ok(Page {
@@ -414,5 +568,50 @@ impl Collected for PodcastSummary {
         } else {
             "没能取消订阅"
         }
+    }
+
+    fn state(&self) -> Option<CollectedState> {
+        Some(self.into())
+    }
+}
+
+impl Collected for Person {
+    fn id(&self) -> u64 {
+        self.user.id.0
+    }
+
+    fn shelf(collection: &Collection) -> &Shelf<Self> {
+        &collection.people
+    }
+
+    fn shelf_mut(collection: &mut Collection) -> &mut Shelf<Self> {
+        &mut collection.people
+    }
+
+    fn key() -> CacheKey<Vec<Self>> {
+        CacheKey::other("followed-people")
+    }
+
+    fn ask(backend: &dyn Backend, me: UserId, _: Option<Cursor>) -> Answer<Page<Self>> {
+        let all = backend.followed_users(me);
+        Box::pin(async move {
+            Ok(Page {
+                items: all.await?,
+                total: None,
+                next: None,
+            })
+        })
+    }
+
+    fn tell(backend: &dyn Backend, id: u64, on: bool) -> Answer<()> {
+        backend.set_user_followed(UserId(id), on)
+    }
+
+    fn said(&self, on: bool) -> Toast {
+        followed(&self.user.name, on)
+    }
+
+    fn refused(on: bool) -> &'static str {
+        not_followed(on)
     }
 }

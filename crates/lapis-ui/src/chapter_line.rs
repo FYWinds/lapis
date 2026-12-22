@@ -7,16 +7,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, ElementId, EntityId, Hitbox, HitboxBehavior,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, RenderOnce, SharedString, Window, canvas, div, point, prelude::*, px, relative,
+    App, Bounds, CursorStyle, DispatchPhase, ElementId, EntityId, FocusHandle, Hitbox,
+    HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, RenderOnce, SharedString, Window, canvas, div, point, prelude::*,
+    px, relative,
 };
 use gpui_base::transition;
 
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, floating, format, motion};
 
-static META: ComponentMeta = component_meta!("SeekLine");
+static META: ComponentMeta = component_meta!("ChapterLine");
 
 const HEIGHT: f32 = 20.;
 /// Between two parts.
@@ -36,7 +37,7 @@ pub struct Part {
 }
 
 #[derive(IntoElement)]
-pub struct SeekLine {
+pub struct ChapterLine {
     id: ElementId,
     at: Duration,
     length: Duration,
@@ -48,7 +49,7 @@ pub struct SeekLine {
     usage: ComponentUse,
 }
 
-impl SeekLine {
+impl ChapterLine {
     #[track_caller]
     pub fn new(
         id: impl Into<ElementId>,
@@ -96,7 +97,7 @@ fn part_of(at: Duration, length: Duration) -> f32 {
     }
 }
 
-impl RenderOnce for SeekLine {
+impl RenderOnce for ChapterLine {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (near, drag) = window
             .use_keyed_state(self.id.clone(), cx, |_, _| {
@@ -165,6 +166,7 @@ impl RenderOnce for SeekLine {
             drag,
             view: window.current_view(),
             on_seek: self.on_seek.clone(),
+            focus: focus.clone(),
         };
         let (on_seek, from) = (self.on_seek, self.at);
         let line = div()
@@ -237,6 +239,7 @@ struct Pointer {
     drag: Drag,
     view: EntityId,
     on_seek: SeekHandler,
+    focus: FocusHandle,
 }
 
 impl Pointer {
@@ -250,6 +253,7 @@ impl Pointer {
             drag,
             view,
             on_seek,
+            focus,
         } = self;
         let place = move |position: Point<Pixels>| {
             let width = bounds.size.width.as_f32().max(1.);
@@ -299,6 +303,8 @@ impl Pointer {
                     && area.is_hovered(window)
                 {
                     let fraction = place(event.position);
+                    // The keys go on from here.
+                    window.focus(&focus, cx);
                     drag.set(Some(fraction));
                     say(fraction, window, cx);
                     cx.stop_propagation();

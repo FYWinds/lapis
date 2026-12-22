@@ -3,20 +3,25 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*, px};
-use lapis_model::{
-    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, PlayMode, PlayState, Quality,
-    Song, SongId, Track,
+use gpui::{
+    AnyElement, App, Div, FontWeight, Hsla, IntoElement, SharedString, Window, div, prelude::*, px,
 };
+use lapis_model::{
+    ArtistRef, Artwork, Episode, EpisodeId, ErrorKind, Membership, Origin, PlayMode, PlayState,
+    Quality, Song, SongId, Track,
+};
+use lapis_player::queue::Queue;
 use lapis_ui::{
     ActiveTheme, BarButton, FloatRegion, IconName, LikeButton, Liking, Link, Menu, MenuItem,
     Palette, Progress, QualityMark, Trouble, format,
 };
 
+use crate::pages::files;
 use crate::playback::{MODES, QUALITIES, no_heartbeat};
 use crate::route::Route;
+use crate::search::Term;
 use crate::services::services;
-use crate::{account, artwork, navigator, words};
+use crate::{account, artwork, navigator, player, things, words};
 
 /// A track as the interface tells of it.
 pub struct Now {
@@ -56,6 +61,15 @@ pub fn artists_text(song: &Song) -> SharedString {
             .collect::<Vec<_>>()
             .join(" / ")
             .into(),
+    }
+}
+
+/// Which one of its podcast an episode is, and from when.
+pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
+    let day = calendar.date(episode.published_at);
+    match episode.number {
+        Some(number) => format!("第 {number} 期 · {day}").into(),
+        None => day.into(),
     }
 }
 
@@ -209,6 +223,50 @@ impl Now {
     }
 }
 
+/// What the current track was started from: what kind of thing that is, and
+/// what it is called. Not for what the user put into the queue.
+pub fn source(queue: &Queue) -> Option<(&'static str, SharedString)> {
+    if queue.is_from_line() {
+        return None;
+    }
+    if queue.is_roaming() {
+        return Some(("", "私人漫游".into()));
+    }
+    let source = queue.current()?.source?;
+    let kind = match source.origin {
+        Origin::Playlist(_) => "歌单",
+        Origin::Album(_) => "专辑",
+        Origin::Artist(_) => "歌手",
+        Origin::Podcast(_) => "播客",
+        Origin::Search => return Some(("搜索", format!("「{}」", source.name).into())),
+        _ => "",
+    };
+    Some((kind, source.name.clone().into()))
+}
+
+/// The page of what the current track was started from.
+fn source_route(cx: &mut App) -> Option<Route> {
+    let queue = services(cx).playback.read(cx).snapshot().queue.clone();
+    if queue.is_roaming() {
+        return Some(Route::Roam);
+    }
+    let source = queue.current()?.source?;
+    match source.origin {
+        Origin::Local => Some(files::route_of(source, cx)),
+        Origin::Cloud => Some(Route::Cloud),
+        Origin::Playlist(id) => Some(things::playlist_route(id, cx)),
+        Origin::Album(id) => Some(Route::Album(id)),
+        Origin::Artist(id) => Some(Route::Artist(id)),
+        Origin::Podcast(id) => Some(Route::Podcast(id)),
+        Origin::Daily => Some(Route::Daily),
+        Origin::Roam => Some(Route::Roam),
+        Origin::Search => Some(Route::Search(Term::named(&source.name))),
+        Origin::Recent => Some(Route::Recent),
+        Origin::Ranking(id, _) => Some(Route::Person(id)),
+        Origin::Other => None,
+    }
+}
+
 /// Likes a song or takes that back, and says which it was.
 fn give(song: SongId, cx: &mut App) -> &'static str {
     let library = services(cx).library.clone();
@@ -284,7 +342,7 @@ pub fn quality_name(quality: Quality) -> &'static str {
 }
 
 /// Who may listen in it.
-fn needs(quality: Quality) -> Membership {
+pub fn needs(quality: Quality) -> Membership {
     match quality {
         Quality::Standard | Quality::Higher | Quality::ExHigh => Membership::None,
         Quality::Lossless | Quality::HiRes | Quality::JyEffect => Membership::Vip,
@@ -294,21 +352,24 @@ fn needs(quality: Quality) -> Membership {
 
 /// What the account lacks to have songs in it, if it lacks something.
 pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
-    let account = services(cx).library.read(cx).user();
-    let has = account.map_or(Membership::None, |account| account.membership);
     let needs = needs(quality);
     match needs {
-        _ if needs <= has => None,
+        _ if needs <= membership(cx) => None,
         Membership::None => None,
         Membership::Vip => Some("VIP"),
         Membership::Svip => Some("SVIP"),
     }
 }
 
+/// What the account has. Nobody has none.
+pub fn membership(cx: &App) -> Membership {
+    let account = services(cx).library.read(cx).user();
+    account.map_or(Membership::None, |account| account.membership)
+}
+
 fn quality_menu(cx: &App) -> Menu {
     let chosen = services(cx).settings.read(cx).sound.quality;
-    let account = services(cx).library.read(cx).user();
-    let has = account.map_or(Membership::None, |account| account.membership);
+    let has = membership(cx);
     let menu = Menu::new().label("音质");
     QUALITIES.into_iter().fold(menu, |menu, quality| {
         let needs = needs(quality);
@@ -418,4 +479,40 @@ pub fn comments(count: Option<u64>) -> SharedString {
         None | Some(0) => SharedString::default(),
         Some(count) => format::count(count).into(),
     }
+}
+
+/// Where what plays was started from, with the way there.
+pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
+    let queue = &services(cx).playback.read(cx).snapshot().queue;
+    let line = div().flex().min_w_0();
+    if queue.is_from_line() {
+        return Some(line.child("你加到队列里的"));
+    }
+    let (kind, name) = source(queue)?;
+    let leads = queue.is_roaming()
+        || (queue.current().and_then(|entry| entry.source))
+            .is_some_and(|source| source.origin != Origin::Other);
+    let name = div()
+        .id(id)
+        .ml(px(6.))
+        .min_w_0()
+        .truncate()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .child(name)
+        .when(leads, |name| {
+            name.occlude()
+                .cursor_pointer()
+                .hover(|style| style.underline())
+                .on_click(|_, _, cx| {
+                    if let Some(route) = source_route(cx) {
+                        player::leave(cx);
+                        navigator::show_playing(route, cx);
+                    }
+                })
+        });
+    Some(
+        line.child(div().flex_none().child(format!("来自{kind}")))
+            .child(name),
+    )
 }

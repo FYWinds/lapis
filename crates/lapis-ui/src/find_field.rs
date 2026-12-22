@@ -4,7 +4,9 @@ use gpui::{
 };
 use gpui_base::input::{Input, InputState};
 
-use crate::{ActiveTheme, ComponentMeta, ComponentUse, Icon, IconButton, IconName, component_meta};
+use crate::{
+    ActiveTheme, ComponentMeta, ComponentUse, Icon, IconButton, IconName, clipboard, component_meta,
+};
 
 static META: ComponentMeta = component_meta!("FindField");
 
@@ -82,7 +84,10 @@ impl RenderOnce for FindField {
                     .size(px(13.))
                     .color(theme.text_tertiary),
             )
-            .child(div().flex_1().min_w_0().child(Input::new(&self.state)))
+            .child(
+                clipboard::serve(div().flex_1().min_w_0(), &self.state, cx)
+                    .child(Input::new(&self.state)),
+            )
             .children(clear);
         self.usage.tag(field)
     }

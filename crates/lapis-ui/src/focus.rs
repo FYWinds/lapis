@@ -23,7 +23,7 @@ pub const STEERED: &str = "Steered";
 /// A menu, which takes every key there is a use for.
 pub(crate) const MENU: &str = "Menu";
 /// The context gpui-base gives to text fields.
-const INPUT: &str = "Input";
+pub const INPUT: &str = "Input";
 
 /// Keeps the plain keys of the focused control from what the application has
 /// bound them to outside of it. That has to be bound in a context of its own:
@@ -48,7 +48,7 @@ pub(crate) fn init(cx: &mut App) {
                 "backspace",
             ],
         ),
-        (INPUT, &["space", "delete", "shift-space"]),
+        (INPUT, &["space", "shift-space"]),
     ];
     for (context, keys) in keys {
         cx.bind_keys(

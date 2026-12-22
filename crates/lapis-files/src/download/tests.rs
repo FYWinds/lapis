@@ -554,6 +554,12 @@ fn failures_are_told_apart() {
     assert_eq!(state_of(&state, waiting), Some(JobState::Waiting));
     home.service
         .change(|shop| assert_eq!(shop.asked(track(4)), 0));
+    // The one that says so was taken away: another one may say it.
+    home.downloads().cancel(vec![job]);
+    home.until("the next try", |state| {
+        state.stopped.is_none() || state_of(state, waiting) != Some(JobState::Waiting)
+    });
+    home.downloads().restore_jobs(vec![job]);
     home.downloads().resume_all();
     home.until("the waiting one", |state| state.files().len() == 1);
     home.downloads().retry_all();
@@ -689,6 +695,27 @@ fn a_cancelled_download_goes_on_where_it_was() {
     home.done(1);
     home.service
         .change(|shop| assert_eq!(shop.ranges(track(1))[1].start, 100_000));
+}
+
+#[test]
+fn asking_for_what_stands_goes_on_with_it() {
+    let home = Home::new();
+    home.sell(1);
+    home.service.change(|shop| {
+        shop.stop_at.insert(track(1), 100_000);
+    });
+    let job = home.add([1])[0];
+    home.stopped_at(job, 100_000);
+    let twice = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((twice.jobs.len(), twice.coming), (0, 1));
+    home.service.change(|shop| shop.stop_at.clear());
+    home.downloads().pause(vec![job]);
+    home.until("the pause", |state| {
+        state_of(state, job) == Some(JobState::Paused)
+    });
+    let again = home.add_items(vec![Item::Song(song(1, "x"))]);
+    assert_eq!((again.jobs, again.coming), (vec![job], 0));
+    home.done(1);
 }
 
 #[test]

@@ -7,6 +7,7 @@ default-members = ["crates/lapis"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/FYWinds/lapis"
 publish = false
 
 [workspace.dependencies]
@@ -18,6 +19,7 @@ lapis-device = { path = "crates/lapis-device" }
 lapis-disk = { path = "crates/lapis-disk" }
 lapis-experiments = { path = "crates/lapis-experiments" }
 lapis-files = { path = "crates/lapis-files" }
+lapis-licenses = { path = "crates/lapis-licenses" }
 lapis-model = { path = "crates/lapis-model" }
 lapis-player = { path = "crates/lapis-player" }
 lapis-signer-api = { path = "crates/lapis-signer-api" }

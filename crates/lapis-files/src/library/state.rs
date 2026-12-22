@@ -207,9 +207,17 @@ fn finish(groups: HashMap<String, Gathered>, album: bool) -> Arc<[Group]> {
 
 fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
     let mut groups: HashMap<String, Gathered> = HashMap::new();
+    let mut only_online = Vec::new();
     for song in songs {
         let tags = &song.tags;
         let name = text::fold(&tags.album);
+        if name.is_empty()
+            && let Some(online) = song.online.song()
+            && online.album.id.0 > 0
+        {
+            only_online.push((song, online));
+            continue;
+        }
         // Many albums have the same name. Whose it is tells them apart, or else
         // where the files are.
         let key = if name.is_empty() {
@@ -237,6 +245,27 @@ fn albums(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
         }
         group.songs.push(song.clone());
     }
+    // Files that do not say are with those that do.
+    let mut pages: HashMap<Origin, String> = (groups.iter())
+        .filter_map(|(key, group)| Some((group.page?, key.clone())))
+        .collect();
+    for (song, online) in only_online {
+        let page = Origin::Album(online.album.id);
+        let key = pages.entry(page).or_insert_with(|| {
+            // No name can begin like this.
+            format!("\n{}", online.album.id.0)
+        });
+        let group = groups.entry(key.clone()).or_insert_with(|| {
+            let names: Vec<_> = online.artists.iter().map(|it| it.name.clone()).collect();
+            Gathered {
+                name: online.album.name.clone(),
+                artist: joined(&names).into(),
+                page: Some(page),
+                ..Gathered::default()
+            }
+        });
+        group.songs.push(song.clone());
+    }
     finish(groups, true)
 }
 
@@ -244,9 +273,14 @@ fn artists(songs: &[Arc<LocalSong>]) -> Arc<[Group]> {
     let mut groups: HashMap<String, Gathered> = HashMap::new();
     let nobody: [Arc<str>; 1] = ["".into()];
     for song in songs {
-        let names = match &*song.tags.artists {
-            [] => &nobody[..],
-            names => names,
+        let online = song.online.song();
+        let online: Vec<_> = (online.iter())
+            .flat_map(|online| online.artists.iter().map(|artist| artist.name.clone()))
+            .collect();
+        let names = match (&*song.tags.artists, &*online) {
+            ([], []) => &nobody[..],
+            ([], online) => online,
+            (names, _) => names,
         };
         for name in names {
             let key = text::fold(name);

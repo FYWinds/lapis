@@ -21,14 +21,14 @@ struct Change<T> {
 }
 
 /// One frame of a change.
-pub(crate) struct Swapped<T> {
+pub struct Swapped<T> {
     pub value: T,
     pub opacity: f32,
     pub below: Pixels,
 }
 
 /// What to show for `value` at this moment.
-pub(crate) fn swap<T: Clone + PartialEq + 'static>(
+pub fn swap<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: &T,
     window: &mut Window,
@@ -85,6 +85,22 @@ pub(crate) fn swap<T: Clone + PartialEq + 'static>(
             }
         }
     }
+}
+
+/// What `draw` makes of `value`. When that changes, the old one fades and the
+/// new one rises a little into its place.
+pub fn swapped<T: Clone + PartialEq + 'static>(
+    id: impl Into<ElementId>,
+    value: &T,
+    window: &mut Window,
+    cx: &mut App,
+    draw: impl FnOnce(T) -> gpui::Div,
+) -> gpui::Div {
+    let now = swap(id, value, window, cx);
+    draw(now.value)
+        .relative()
+        .top(now.below)
+        .opacity(now.opacity)
 }
 
 struct Exchange {

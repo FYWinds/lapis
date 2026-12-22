@@ -5,10 +5,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{App, Pixels, Window};
+use gpui::{App, Global, Pixels, Window};
 use lapis_files::Item;
 use lapis_model::{
-    Artwork, Block, Episode, EpisodeMark, Origin, Playability, PodcastId, Scene, Song, Track,
+    Artwork, Block, Episode, EpisodeId, EpisodeMark, Origin, Playability, PodcastId, Scene, Song,
+    Track,
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_ui::format::{Calendar, length};
@@ -212,6 +213,25 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         .on_select(move |_, cx| mark(&others, !all, cx))
 }
 
+/// What a list knew of the episode whose page is about to open.
+struct Opening(Arc<Episode>);
+
+impl Global for Opening {}
+
+/// Opens its page, which has something to show then before it has asked.
+pub fn open(episode: &Arc<Episode>, cx: &mut App) {
+    cx.set_global(Opening(episode.clone()));
+    navigator::go(Route::Episode(episode.id), cx);
+}
+
+/// What is known of an episode without asking for it.
+pub fn known(id: EpisodeId, cx: &App) -> Option<Arc<Episode>> {
+    let opening = cx.try_global::<Opening>().map(|opening| &opening.0);
+    let playing = services(cx).playback.read(cx).episode();
+    let mut known = opening.into_iter().chain(playing);
+    known.find(|episode| episode.id == id).cloned()
+}
+
 /// Of one episode or of several. `start` plays them.
 pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut App) -> Menu {
     let is_blocked = episodes.iter().all(|it| blocked(it, cx).is_some());
@@ -239,12 +259,12 @@ pub fn menu(episodes: Vec<Arc<Episode>>, source: Source, start: Start, cx: &mut 
     let Some(episode) = one else {
         return menu;
     };
-    let (id, podcast) = (episode.id, episode.podcast.id);
+    let (for_page, podcast) = (episode.clone(), episode.podcast.id);
     menu.separator()
         .item(
             MenuItem::new("查看这一期")
                 .icon(IconName::Info)
-                .on_select(move |_, cx| navigator::go(Route::Episode(id), cx)),
+                .on_select(move |_, cx| open(&for_page, cx)),
         )
         .item(open_podcast(podcast))
         .item(share(&episode))
@@ -338,14 +358,14 @@ impl Group {
         let id = episode.id;
         let listened = services(cx).listened.clone();
         listened.update(cx, |listened, cx| listened.want([id], cx));
-        let (play, for_menu) = (self.clone(), self.clone());
+        let (play, for_menu, for_page) = (self.clone(), self.clone(), episode.clone());
         let why = blocked(&episode, cx);
         EpisodeRow::new(("episode", id.0), episode.title.clone())
             .mark(why.and_then(|_| badge(&episode)))
             .blocked(why.map(Into::into))
             .heard(listened.read(cx).mark(id, cx))
             .playing(is_playing(id, cx))
-            .on_open(move |_, _, cx| navigator::go(Route::Episode(id), cx))
+            .on_open(move |_, _, cx| open(&for_page, cx))
             .on_play(move |_, _, cx| play.play(at, cx))
             .menu(move |_, cx| {
                 let group = for_menu.clone();

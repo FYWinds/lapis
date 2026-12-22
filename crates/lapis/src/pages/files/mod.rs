@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, PathPromptOptions, Pixels,
-    RenderOnce, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, ClickEvent, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
+    SharedString, Window, div, prelude::*, px, relative,
 };
 use lapis_model::Error;
 use lapis_ui::{
@@ -31,6 +31,7 @@ pub use self::cloud::CloudPage;
 pub use self::groups::route_of;
 pub use self::halves::{Half, HalvesPage};
 pub use self::part::PartPage;
+use crate::outside::{self, Wanted};
 use crate::route::Route;
 use crate::{navigator, words};
 
@@ -59,61 +60,17 @@ fn disk_of(path: &Path) -> String {
     }
 }
 
-/// For development: a file that stands in for whoever chooses files. Its lines
-/// are what is chosen, and no window of the system opens.
-#[cfg(feature = "devtools")]
-fn stand_in() -> Option<Vec<PathBuf>> {
-    let lines = std::fs::read_to_string(std::env::var_os("LAPIS_DEV_CHOSEN")?);
-    Some(lines.ok()?.lines().map(PathBuf::from).collect())
-}
-
-/// Shows a file in the file manager.
-fn reveal(path: &Path, cx: &mut App) {
-    #[cfg(feature = "devtools")]
-    if stand_in().is_some() {
-        return log::info!("shows {}", path.display());
-    }
-    cx.reveal_path(path);
-}
-
-/// Opens a folder in the file manager.
-fn open_folder(path: &Path, cx: &mut App) {
-    #[cfg(feature = "devtools")]
-    if stand_in().is_some() {
-        return log::info!("opens {}", path.display());
-    }
-    cx.open_with_system(path);
-}
-
-/// What the user chooses in a window of the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Choose {
-    Folder,
-    File,
-    Files,
-}
-
 /// Has the user choose, and calls `then` unless nothing was chosen.
 fn choose_paths(
-    what: Choose,
+    wanted: Wanted,
     button: &'static str,
     cx: &mut App,
     then: impl FnOnce(Vec<PathBuf>, &mut App) + 'static,
 ) {
-    #[cfg(feature = "devtools")]
-    if let Some(paths) = stand_in() {
-        return cx.defer(move |cx| then(paths, cx));
-    }
-    let paths = cx.prompt_for_paths(PathPromptOptions {
-        files: what != Choose::Folder,
-        directories: what == Choose::Folder,
-        multiple: what == Choose::Files,
-        prompt: Some(button.into()),
-    });
+    let chosen = outside::choose(wanted, button, cx);
     cx.spawn(async move |cx| {
-        if let Ok(Ok(Some(paths))) = paths.await
-            && !paths.is_empty()
-        {
+        let paths = chosen.await;
+        if !paths.is_empty() {
             cx.update(|cx| then(paths, cx));
         }
     })

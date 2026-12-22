@@ -28,6 +28,12 @@ const INTRODUCTION: f32 = 640.;
 const LINE: f32 = 1.4;
 const OPEN_LINE: f32 = 1.6;
 
+/// The picture of a person, and in a page with little width.
+const PORTRAIT: f32 = 116.;
+const SMALL_PORTRAIT: f32 = 96.;
+/// A page area narrower than this has no room beside what is told of a person.
+const NO_ASIDE: f32 = 700.;
+
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
 /// The introduction: folded to one line, unfolded by the user.
@@ -67,6 +73,9 @@ pub struct PageHeader {
     small: bool,
     bare: bool,
     back: Option<AnyElement>,
+    portrait: Option<AnyElement>,
+    marks: Vec<AnyElement>,
+    aside: Option<AnyElement>,
     usage: ComponentUse,
 }
 
@@ -98,6 +107,9 @@ impl PageHeader {
             small: false,
             bare: false,
             back: None,
+            portrait: None,
+            marks: Vec::new(),
+            aside: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -147,6 +159,34 @@ impl PageHeader {
 
     pub fn small_cover_size(window: &Window, cx: &App) -> Pixels {
         px(if is_narrow(window, cx) { 96. } else { 112. })
+    }
+
+    /// For a person: their picture, [this large](Self::portrait_size), in place
+    /// of a cover.
+    pub fn portrait(mut self, picture: impl IntoElement) -> Self {
+        self.portrait = Some(picture.into_any_element());
+        self
+    }
+
+    pub fn portrait_size(window: &Window, cx: &App) -> f32 {
+        if is_narrow(window, cx) {
+            SMALL_PORTRAIT
+        } else {
+            PORTRAIT
+        }
+    }
+
+    /// A mark behind the title, or before the numbers if that is so long that
+    /// it takes two lines.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.marks.push(mark.into_any_element());
+        self
+    }
+
+    /// At the right end, or below all else where there is no room for that.
+    pub fn aside(mut self, aside: impl IntoElement) -> Self {
+        self.aside = Some(aside.into_any_element());
+        self
     }
 
     /// It has no cover.
@@ -261,6 +301,52 @@ impl PageHeader {
                     .child(line(17., bar(170.)))
                     .child(actions(window, cx).child(button()).child(button())),
             )
+    }
+}
+
+impl PageHeader {
+    /// The header of a person while nothing is known yet.
+    pub fn loading_portrait(
+        aside: AnyElement,
+        window: &Window,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let line = |height: f32, bar: Skeleton| {
+            div()
+                .h(px(height))
+                .flex()
+                .items_center()
+                .child(bar.h(px((height * 0.52).min(20.))).rounded_full())
+        };
+        let size = px(Self::portrait_size(window, cx));
+        let button = Skeleton::new().w(px(102.)).h(px(32.)).rounded(px(8.));
+        let head = frame(window, cx)
+            .items_center()
+            .child(Skeleton::new().flex_none().size(size).rounded_full())
+            .child(
+                column()
+                    .child(line(31., Skeleton::new().w(px(180.))))
+                    .child(line(18., Skeleton::new().w(px(220.))))
+                    .child(line(17., Skeleton::new().w(px(90.))))
+                    .child(actions(window, cx).child(button)),
+            );
+        beside(head, Some(aside), window, cx)
+    }
+}
+
+/// Puts something at the right end of a header, or below it.
+fn beside(header: gpui::Div, aside: Option<AnyElement>, window: &Window, cx: &App) -> gpui::Div {
+    let page = window.viewport_size().width - px(metrics::PAGE_LEFT) - PageRoom::get(cx).right;
+    match aside {
+        Some(aside) if page < px(NO_ASIDE) => div().child(header.pb(px(10.))).child(
+            div()
+                .px(px(metrics::GUTTER))
+                .pb(px(22.))
+                .flex()
+                .child(aside),
+        ),
+        Some(aside) => header.child(div().flex_none().child(aside)),
+        None => header,
     }
 }
 
@@ -446,10 +532,19 @@ impl RenderOnce for PageHeader {
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
             .child(self.scroll.title_marker());
-        let title = if letters(&self.title) > 34 {
+        let is_long = letters(&self.title) > 34;
+        let mut marks = (!self.marks.is_empty()).then(|| {
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .children(self.marks)
+        });
+        let title = if is_long {
             title.child(
                 div()
-                    .text_size(px(21.))
+                    .text_size(theme.text_of(21.))
                     .line_clamp(2)
                     .text_ellipsis()
                     .child(self.title.clone()),
@@ -457,7 +552,7 @@ impl RenderOnce for PageHeader {
         } else {
             title.child(
                 div()
-                    .text_size(if self.small {
+                    .text_size(if self.small || self.portrait.is_some() {
                         px(24.)
                     } else {
                         theme.text_display
@@ -465,6 +560,20 @@ impl RenderOnce for PageHeader {
                     .truncate()
                     .child(self.title.clone()),
             )
+        };
+        let title = match marks.take_if(|_| !is_long) {
+            // Long marks give way to the name.
+            Some(mut marks) => {
+                marks.style().flex_shrink = Some(1000.);
+                div()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(title.min_w_0())
+                    .child(marks)
+            }
+            None => title,
         };
         let text = theme.text;
         let by = (self.owner.is_some() || self.made.is_some()).then(|| {
@@ -512,35 +621,39 @@ impl RenderOnce for PageHeader {
                 .children(self.made.map(|made| div().flex_none().child(made)))
         });
         let facts = (!self.facts.is_empty()).then(|| {
-            small(div()).child(
-                self.facts
-                    .iter()
-                    .map(SharedString::as_ref)
-                    .collect::<Vec<_>>()
-                    .join("  ·  "),
-            )
+            let facts = self.facts.iter().map(SharedString::as_ref);
+            let facts = facts.collect::<Vec<_>>().join("  ·  ");
+            small(div())
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .children(marks)
+                .child(div().flex_none().child(facts))
         });
         let badges = (!self.badges.is_empty())
             .then(|| div().flex().flex_wrap().gap(px(6.)).children(self.badges));
+        // That it is a person goes without saying.
+        let kind = self.portrait.is_none().then(|| {
+            div()
+                .text_size(theme.text_small)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.accent)
+                .child(self.kind)
+                .into_any_element()
+        });
         let meta = column()
-            .child(self.back.unwrap_or_else(|| {
-                div()
-                    .text_size(theme.text_small)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.accent)
-                    .child(self.kind)
-                    .into_any_element()
-            }))
+            .children(self.back.or(kind))
             .child(title)
             .children(by)
             .children(introduction)
             .children(facts)
             .children(badges)
             .child(actions(window, cx).children(self.actions));
+        let has_cover = !self.bare && self.portrait.is_none();
         let header = frame
-            .id(self.id)
-            .when(open, |header| header.items_start())
-            .when(!self.bare, |header| {
+            .when(self.portrait.is_some(), Styled::items_center)
+            .when(open, Styled::items_start)
+            .when(has_cover, |header| {
                 header.child(
                     div()
                         .flex_none()
@@ -549,7 +662,15 @@ impl RenderOnce for PageHeader {
                         .child(Cover::new(self.cover, size).radius(theme.radius_lg)),
                 )
             })
+            .children(self.portrait.map(|portrait| {
+                div()
+                    .flex_none()
+                    .rounded_full()
+                    .shadow(theme.shadow_cover())
+                    .child(portrait)
+            }))
             .child(meta);
+        let header = beside(header, self.aside, window, cx).id(self.id);
         let title = self.title;
         self.usage.text(|| title).tag(header)
     }

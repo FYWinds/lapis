@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use futures_lite::future::or;
 use gpui::{
-    AnyElement, App, Div, IntoElement, SharedString, Window, div, prelude::*, px, relative,
+    AnyElement, App, Context, Div, IntoElement, SharedString, Window, div, prelude::*, px, relative,
 };
 use lapis_model::{Answer, Error, ErrorKind, Result};
 use lapis_store::{Cached, Reply};
@@ -49,6 +49,32 @@ pub async fn ask<T>(
     }
 }
 
+/// Calls `back` whenever the user comes back to a page that was left.
+pub fn on_return<T: 'static>(
+    route: Route,
+    back: impl Fn(&mut T, &mut Context<T>) + 'static,
+    cx: &mut Context<T>,
+) {
+    // The very first page is made before there is anything to go back with.
+    cx.spawn(async move |this, cx| {
+        let _ = this.update(cx, |_, cx| {
+            let Some(navigator) = navigator::installed(cx) else {
+                return;
+            };
+            let mut is_away = navigator.read(cx).current().route != route;
+            cx.observe(&navigator, move |this, navigator, cx| {
+                let was_away = is_away;
+                is_away = navigator.read(cx).current().route != route;
+                if was_away && !is_away {
+                    back(this, cx);
+                }
+            })
+            .detach();
+        });
+    })
+    .detach();
+}
+
 /// Whether what a page shows is of no use any more after this error.
 pub fn is_gone(error: &Error) -> bool {
     matches!(error.kind, ErrorKind::NotFound | ErrorKind::Denied)
@@ -62,11 +88,6 @@ pub fn stale(error: &Error, cx: &mut App) {
         let old = old.description(words::trouble(error));
         toast(cx, old.tone(ToastTone::Error));
     }
-}
-
-pub fn complain(title: &'static str, error: &Error, cx: &mut App) {
-    let failed = Toast::new(title).description(words::trouble(error));
-    toast(cx, failed.tone(ToastTone::Error));
 }
 
 /// What stands there when the content of a page could not be had. `gone` is

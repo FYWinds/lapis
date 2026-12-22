@@ -11,6 +11,8 @@ use gpui::{
 use crate::modal::{Handler, Shown, hold_focus, shown};
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion, window_controls};
 
+type Escape = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+
 static META: ComponentMeta = component_meta!("Overlay");
 
 /// What the box leaves of the window at least, on both sides together.
@@ -27,6 +29,7 @@ pub struct Overlay {
     size: Size<Pixels>,
     children: Vec<AnyElement>,
     on_close: Option<Handler>,
+    on_escape: Option<Escape>,
     usage: ComponentUse,
 }
 
@@ -41,6 +44,7 @@ impl Overlay {
             size: gpui::size(px(880.), px(620.)),
             children: Vec::new(),
             on_close: None,
+            on_escape: None,
             usage: ComponentUse::new(&META),
         }
     }
@@ -54,6 +58,13 @@ impl Overlay {
     /// Called when it asks to close: Esc, or a press outside of the box.
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(handler));
+        self
+    }
+
+    /// For something inside that Esc ends first. If this returns `true`, it
+    /// did, and the overlay stays.
+    pub fn on_escape(mut self, handler: impl Fn(&mut Window, &mut App) -> bool + 'static) -> Self {
+        self.on_escape = Some(Rc::new(handler));
         self
     }
 }
@@ -134,12 +145,16 @@ impl RenderOnce for Overlay {
 
             // Above what is behind, so the window can still be moved and closed.
             let title_bar = window_controls::title_bar_overlay(window, cx);
-            let close = self.on_close;
+            let (close, escape) = (self.on_close, self.on_escape);
             let modal = gpui_base::Dialog::new(cx)
                 .focus_handle(focus)
                 .accessibility_label(self.label.clone())
                 .on_open_change(move |open, _, window, cx| {
-                    if !open && let Some(close) = &close {
+                    let stays = |escape: &Escape| escape(window, cx);
+                    if open || escape.as_ref().is_some_and(stays) {
+                        return;
+                    }
+                    if let Some(close) = &close {
                         close(window, cx);
                     }
                 })

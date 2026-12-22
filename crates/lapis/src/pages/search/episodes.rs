@@ -1,0 +1,89 @@
+//! Episodes of several podcasts in one list: what was found, what was played.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{App, IntoElement, SharedString};
+use lapis_model::{Episode, EpisodeId, Track};
+use lapis_player::queue::Source;
+use lapis_ui::format::{Calendar, count};
+use lapis_ui::{Menu, TrackRow};
+
+use crate::episodes;
+use crate::navigator;
+use crate::route::Route;
+use crate::services::services;
+use crate::song_actions::Pick;
+use crate::song_list::{Drawn, Kind, Start};
+
+/// Keeps what the rows need besides what songs have.
+#[derive(Clone)]
+pub struct Episodes {
+    all: Rc<RefCell<HashMap<EpisodeId, Arc<Episode>>>>,
+    source: Source,
+}
+
+impl Episodes {
+    pub fn new(source: Source) -> Self {
+        Self {
+            all: Rc::default(),
+            source,
+        }
+    }
+
+    pub fn add<'a>(&self, episodes: impl IntoIterator<Item = &'a Episode>) {
+        let mut all = self.all.borrow_mut();
+        for episode in episodes {
+            all.entry(episode.id)
+                .or_insert_with(|| Arc::new(episode.clone()));
+        }
+    }
+
+    fn get(&self, track: Track) -> Option<Arc<Episode>> {
+        match track {
+            Track::Episode(id) => self.all.borrow().get(&id).cloned(),
+            Track::Song(_) | Track::File(_) => None,
+        }
+    }
+}
+
+impl Kind for Episodes {
+    fn dress(&self, row: TrackRow, drawn: &Drawn<'_>, cx: &mut App) -> TrackRow {
+        let Some(episode) = self.get(drawn.track) else {
+            return row;
+        };
+        let id = episode.id;
+        let listened = services(cx).listened.clone();
+        listened.update(cx, |listened, cx| listened.want([id], cx));
+        let day = Calendar::now().date(episode.published_at);
+        let mut row = row
+            .under(episodes::podcast_link(&episode).into_any_element())
+            .plays(count(episode.play_count))
+            .heard(listened.read(cx).mark(id, cx))
+            .published(day, false)
+            .on_title(move |_, _, cx| navigator::go(Route::Episode(id), cx));
+        if let Some(badge) = episodes::badge(&episode) {
+            row = row.mark(badge, None::<SharedString>);
+        }
+        match episodes::blocked(&episode, cx) {
+            Some(why) => row.blocked(why),
+            None => row,
+        }
+    }
+
+    fn stops(&self, track: Track, cx: &mut App) -> bool {
+        (self.get(track)).is_some_and(|episode| episodes::stops(&episode, cx))
+    }
+
+    fn menu(&self, picks: Vec<Pick>, start: Start, cx: &mut App) -> Menu {
+        let episodes: Vec<_> = (picks.iter())
+            .filter_map(|pick| self.get(pick.track))
+            .collect();
+        if episodes.is_empty() {
+            return Menu::new();
+        }
+        episodes::menu(episodes, self.source.clone(), start, cx)
+    }
+}

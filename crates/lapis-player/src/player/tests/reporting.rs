@@ -1,4 +1,6 @@
-use lapis_model::{AlbumId, Membership, PlayEnd, PlayEvent, PlayReport, Trial, UserId};
+use lapis_model::{
+    AlbumId, Membership, PlayEnd, PlayEvent, PlayReport, RankingSpan, Trial, UserId,
+};
 
 use super::*;
 
@@ -187,20 +189,24 @@ fn a_playlist_counts_once_each_time_it_is_started() {
 
 #[test]
 fn one_search_is_not_the_other() {
-    for (origin, expected) in [
-        (Origin::Search, PlayEnd::Replaced),
-        (Origin::Local, PlayEnd::Replaced),
-        (Origin::Recent, PlayEnd::Skipped),
+    let [week, all_time] =
+        [RankingSpan::Week, RankingSpan::AllTime].map(|span| Origin::Ranking(UserId(1), span));
+    for (origins, expected) in [
+        ([Origin::Search; 2], PlayEnd::Replaced),
+        ([Origin::Local; 2], PlayEnd::Replaced),
+        ([Origin::Recent; 2], PlayEnd::Skipped),
+        ([week; 2], PlayEnd::Skipped),
+        ([week, all_time], PlayEnd::Replaced),
     ] {
         let rig = Rig::with_songs(1..=2);
-        for song in 1..=2 {
+        for (song, origin) in (1..).zip(origins) {
             let source = Source { origin, ..album() };
             let list = [SongId(song).into()];
             rig.player.play(list, Some(0), source).unwrap();
             rig.until_playing();
         }
         let [end, _] = rig.reports(3);
-        assert_eq!(end.event, ended(expected, Duration::ZERO), "{origin:?}");
+        assert_eq!(end.event, ended(expected, Duration::ZERO), "{origins:?}");
     }
 }
 

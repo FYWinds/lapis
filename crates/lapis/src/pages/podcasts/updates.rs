@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render,
-    SharedString, Window, div, prelude::*, px,
+    App, AppContext as _, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window,
+    div, prelude::*, px,
 };
 use lapis_model::{Episode, Page as Piece, PodcastId, PodcastSummary};
 use lapis_store::{CacheKey, Cached};
@@ -43,6 +43,8 @@ const MONTH: i32 = 31;
 /// No more podcasts are offered before somebody asks for all.
 const CHIPS: usize = 16;
 const PENDING: usize = 8;
+/// The title, the button and what one can filter by.
+const HEADER: f32 = 150.;
 /// So close to the end more is asked for.
 const AHEAD: f32 = 800.;
 
@@ -82,7 +84,8 @@ impl UpdatesPage {
         cx.observe(&listened, |this, _, cx| this.heard(cx)).detach();
         cx.observe(&collection, |_, _, cx| cx.notify()).detach();
         if account::is_signed_in(cx) {
-            collection.update(cx, |collection, cx| collection.want::<PodcastSummary>(cx));
+            // Some may have been subscribed to elsewhere.
+            collection.update(cx, |collection, cx| collection.reload::<PodcastSummary>(cx));
             pieces.update(cx, |pieces, cx| pieces.more(cx));
             let profile = self::services(cx).engine.profile();
             let kept = profile.cached(CacheKey::<Piece<Episode>>::other("podcast_updates"));
@@ -339,9 +342,10 @@ impl UpdatesPage {
         if let Some(error) = pieces.error().filter(|_| self.all(cx).is_empty()) {
             let gone = Message::new(IconName::Podcast, "没有更新");
             let pieces = self.pieces.clone();
-            return Some(trouble(error, gone, move |_, cx| {
+            let trouble = trouble(error, gone, move |_, cx| {
                 pieces.update(cx, |pieces, cx| pieces.retry(cx));
-            }));
+            });
+            return Some(trouble.below(px(HEADER)));
         }
         if !pieces.is_whole() && !self.goes_far(cx) {
             // There may be some further on.

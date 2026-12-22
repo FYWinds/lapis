@@ -246,10 +246,14 @@ impl RenderOnce for Tabs {
                                 .justify_center()
                                 .when(chosen, |label| label.font_weight(FontWeight::MEDIUM))
                                 .child(label.clone()),
-                        )
-                        .children(fresh),
+                        ),
                 )
                 .children(amount)
+                .children(fresh.map(|dot| {
+                    // At the corner of the label with its count.
+                    let line = theme.text_body * 1.5;
+                    div().relative().h(line).child(dot)
+                }))
                 .child(place)
         });
 

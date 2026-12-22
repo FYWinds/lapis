@@ -13,7 +13,7 @@ use lapis_player::{
     queue::{Candidate, Refused, Source},
 };
 use lapis_store::EpisodeProgress;
-use lapis_ui::{IconName, Toast, ToastTone, format, toast};
+use lapis_ui::{IconName, ShownToast, Toast, ToastTone, format, show_toast, toast};
 
 use crate::{
     engine::{Engine, EpisodeSpot},
@@ -32,12 +32,18 @@ pub const MODES: [PlayMode; 5] = [
     PlayMode::Shuffle,
     PlayMode::Heartbeat,
 ];
-pub const QUALITIES: [Quality; 5] = [
+/// The ones that need less of a membership first.
+pub const QUALITIES: [Quality; 10] = [
     Quality::Standard,
     Quality::Higher,
     Quality::ExHigh,
     Quality::Lossless,
     Quality::HiRes,
+    Quality::JyEffect,
+    Quality::Dolby,
+    Quality::JyMaster,
+    Quality::Sky,
+    Quality::Vivid,
 ];
 /// How often it is written down how far a song has come, in seconds.
 const KEEP_EVERY: u32 = 5;
@@ -65,6 +71,8 @@ pub struct Playback {
     /// Where the current episode was last seen, and from where it went on.
     spot: Option<EpisodeSpot>,
     resumed: Option<Duration>,
+    /// The message about that.
+    said: Option<ShownToast>,
     /// The user has said where this one is to begin.
     placed: Option<Track>,
     lost: bool,
@@ -146,6 +154,7 @@ impl Playback {
             is_new: false,
             spot: None,
             resumed: None,
+            said: None,
             placed: None,
             lost: false,
             chosen: None,
@@ -226,6 +235,9 @@ impl Playback {
             self.tick(cx);
         }
         if is_other {
+            if let Some(said) = self.said.take() {
+                said.withdraw(cx);
+            }
             if let Some(spot) = self.spot.take() {
                 let engine = &services(cx).engine;
                 engine.leave_episode(&spot, self.resumed);
@@ -237,6 +249,13 @@ impl Playback {
             if let Some(spot) = &self.spot {
                 services(cx).engine.keep_episode(spot);
             }
+        }
+        if moves
+            && turned
+            && let Some(track @ Track::Episode(_)) = self.track()
+        {
+            // Should it be repeated, that is from its beginning.
+            services(cx).engine.player().set_start(track, None);
         }
         if moves && std::mem::take(&mut self.is_new) {
             self.begin(cx);
@@ -255,10 +274,7 @@ impl Playback {
         let Some(track @ Track::Episode(id)) = self.track() else {
             return;
         };
-        let player = services(cx).engine.player();
-        let at = player.position().at;
-        // Should it be repeated, that is from its beginning.
-        player.set_start(track, None);
+        let at = services(cx).engine.player().position().at;
         if at < EpisodeProgress::BEGUN {
             return;
         }
@@ -274,10 +290,10 @@ impl Playback {
                 services.engine.player().seek(Duration::ZERO);
             }
         };
-        toast(
+        self.said = Some(show_toast(
             cx,
             resumed.icon(IconName::History).action("从头播放", again),
-        );
+        ));
     }
 
     /// The next track to begin is one the user has chosen a place in.
@@ -514,7 +530,8 @@ impl Playback {
     pub fn is_from_list(&self, list: &Source) -> bool {
         let source = self.snapshot.queue.source();
         source.is_some_and(|source| {
-            let is_told_apart = matches!(list.origin, Origin::Local | Origin::Other);
+            let is_told_apart =
+                matches!(list.origin, Origin::Local | Origin::Search | Origin::Other);
             source.origin == list.origin && (!is_told_apart || source.name == list.name)
         })
     }

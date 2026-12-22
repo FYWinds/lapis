@@ -341,6 +341,19 @@ pub fn cover(
         .unwrap_or(without)
 }
 
+/// A picture that something else shows already, in the largest size there is of
+/// it. For small drawings that are not worth asking for anything.
+pub fn held(artwork: &Artwork, cx: &App) -> Option<Arc<RenderImage>> {
+    let cache = services(cx).artwork.read(cx);
+    let of_it = cache.slots.iter().filter(|((it, _), _)| it == artwork);
+    let ready = of_it.filter_map(|((_, pixels), slot)| match slot {
+        Slot::Ready { picture, .. } => Some((*pixels, picture)),
+        _ => None,
+    });
+    let largest = ready.max_by_key(|(pixels, _)| *pixels);
+    largest.map(|(_, picture)| picture.clone())
+}
+
 /// The colours of a picture, once it was drawn in any size.
 pub fn palette(artwork: &Artwork, seed: u64, cx: &App) -> Option<Palette> {
     match artwork {

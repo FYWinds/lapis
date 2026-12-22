@@ -13,7 +13,7 @@ use gpui_base::transition;
 use crate::Spinner;
 use crate::bar_button::tipped;
 use crate::rim::ProgressRim;
-use crate::seek_bar::{Dragged, Naming, Progress, SeekBar};
+use crate::seek_bar::{Dragged, Naming, Progress, SeekBar, SeekLine};
 use crate::swap::{CoverSwap, swap};
 use crate::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverArt, FloatRegion, Glass, Icon,
@@ -152,6 +152,10 @@ pub struct NowPlaying {
     pub marks: Vec<AnyElement>,
     /// What a click on the cover does.
     pub open: Act,
+    /// Where the cover is, for what takes it from there; it is not drawn while
+    /// it is away.
+    pub place: FloatRegion,
+    pub is_away: bool,
 }
 
 impl PlayerBar {
@@ -241,8 +245,38 @@ impl PlayerBar {
     }
 }
 
+/// How the large button in the middle looks.
+struct Disc {
+    size: f32,
+    icon: f32,
+    ink: Hsla,
+    /// At rest, under the pointer and pressed.
+    grounds: [Hsla; 3],
+    /// Around it under the pointer.
+    halo: Option<Hsla>,
+}
+
+impl Disc {
+    fn of_bar(is_there: bool, cx: &App) -> Self {
+        let theme = cx.theme();
+        let (ink, ground) = if is_there {
+            (theme.on_accent, theme.accent)
+        } else {
+            (theme.text, theme.ink(0.1))
+        };
+        Self {
+            size: 40.,
+            icon: 17.,
+            ink,
+            grounds: [ground, theme.accent_hover, theme.accent_pressed],
+            halo: None,
+        }
+    }
+}
+
 /// The large button in the middle. `None` for `playing`: nothing to play.
 fn play_button(
+    look: Disc,
     playing: Option<bool>,
     loading: bool,
     failed: bool,
@@ -270,13 +304,9 @@ fn play_button(
         elapsed >= PATIENCE
     });
     let handle = focus::focus_of(&"play-pause".into(), window, cx);
-    let ring = focus::focus_ring(&handle, px(20.), window, cx);
-    let theme = cx.theme();
-    let (ink, background) = match playing {
-        Some(_) => (theme.on_accent, theme.accent),
-        None => (theme.text, theme.ink(0.1)),
-    };
-    let (hover, pressed) = (theme.accent_hover, theme.accent_pressed);
+    let ring = focus::focus_ring(&handle, px(look.size / 2.), window, cx);
+    let Disc { ink, icon, .. } = look;
+    let [ground, hover, pressed] = look.grounds;
     let is_playing = playing == Some(true);
     let button = gpui_base::Button::new("play-pause")
         .relative()
@@ -284,12 +314,23 @@ fn play_button(
         .key_context(focus::PRESSED)
         .children(ring)
         .flex_none()
-        .size(px(40.))
+        .size(px(look.size))
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
-        .bg(background)
+        .bg(ground)
+        .group("play-pause")
+        .children(look.halo.map(|halo| {
+            div()
+                .absolute()
+                .inset(px(-5.))
+                .rounded_full()
+                .border(px(5.))
+                .border_color(halo)
+                .invisible()
+                .group_hover("play-pause", |style| style.visible())
+        }))
         .map(|button| {
             if playing.is_some() {
                 button
@@ -303,16 +344,16 @@ fn play_button(
             button.on_click(move |_, window, cx| act(window, cx))
         })
         .child(if waits {
-            Spinner::new(px(18.), ink).into_any_element()
+            Spinner::new(px(icon + 1.), ink).into_any_element()
         } else if is_playing {
             Icon::new(IconName::PauseFilled)
-                .size(px(17.))
+                .size(px(icon))
                 .color(ink)
                 .into_any_element()
         } else {
             div()
                 .ml(px(2.))
-                .child(Icon::new(IconName::PlayFilled).size(px(17.)).color(ink))
+                .child(Icon::new(IconName::PlayFilled).size(px(icon)).color(ink))
                 .into_any_element()
         });
     let text = playing.map(|playing| {
@@ -325,6 +366,65 @@ fn play_button(
         text.into()
     });
     tipped("play-pause-tip".into(), button, text).0
+}
+
+/// The button that plays and pauses, as a disc in the colour of the text around
+/// it: for where the background has colours of its own.
+#[derive(IntoElement)]
+pub struct PlayDisc {
+    look: Disc,
+    playing: Option<bool>,
+    state: BarState,
+    act: Act,
+}
+
+impl PlayDisc {
+    /// `ink` is the colour of what is behind it. `None` for `playing`: nothing
+    /// to play.
+    pub fn new(
+        size: Pixels,
+        ink: Hsla,
+        playing: Option<bool>,
+        state: BarState,
+        act: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &App,
+    ) -> Self {
+        let theme = cx.theme();
+        let size = size.as_f32();
+        Self {
+            look: Disc {
+                size,
+                icon: (size * 0.42).round(),
+                ink,
+                grounds: [theme.text, theme.text, theme.ink(0.78)],
+                halo: Some(theme.ink(0.12)),
+            },
+            playing,
+            state,
+            act: Rc::new(act),
+        }
+    }
+
+    pub fn icon_size(mut self, size: Pixels) -> Self {
+        self.look.icon = size.as_f32();
+        self
+    }
+}
+
+impl RenderOnce for PlayDisc {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_loading = matches!(self.state, BarState::Loading);
+        let has_failed = matches!(self.state, BarState::Failed(_));
+        play_button(
+            self.look,
+            self.playing,
+            is_loading && self.playing == Some(true),
+            has_failed,
+            Some(self.act),
+            window,
+            cx,
+        )
+    }
 }
 
 /// The reason a track does not play, with a way to try again.
@@ -375,6 +475,8 @@ fn about(now: NowPlaying, window: &mut Window, cx: &mut App) -> impl IntoElement
         .size(px(48.))
         .cursor_pointer()
         .on_click(move |_, window, cx| open(window, cx))
+        .when(now.is_away, |cover| cover.invisible())
+        .child(now.place.measure())
         .child(CoverSwap::new("now-cover", now.cover, px(48.), radius))
         .child(
             div()
@@ -444,21 +546,7 @@ fn seeker(
     dragged: &Dragged,
     naming: Option<Naming>,
     on_seek: SeekHandler,
-    cx: &App,
 ) -> impl IntoElement + use<> {
-    let theme = cx.theme();
-    let at = dragged
-        .get()
-        .map_or(progress.at, |fraction| progress.length.mul_f32(fraction));
-    let time = |time: Duration| {
-        div()
-            .flex_none()
-            .min_w(px(28.))
-            .text_size(theme.text_caption)
-            .text_color(theme.text_on_glass)
-            .font_features(format::tabular())
-            .child(format::clock(time))
-    };
     let bar = SeekBar::new("seek", progress, move |to, window, cx| {
         on_seek(to, window, cx);
     })
@@ -472,10 +560,7 @@ fn seeker(
         .pl(px(12.))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .child(time(at))
-        .child(div().flex_1().min_w_0().max_w(px(360.)).child(bar))
-        .child(time(progress.length))
+        .child(SeekLine::new(bar).widest(px(360.)))
 }
 
 impl RenderOnce for PlayerBar {
@@ -507,6 +592,7 @@ impl RenderOnce for PlayerBar {
         let progress = self.now.as_ref().map(|now| now.progress);
 
         let play = play_button(
+            Disc::of_bar(self.now.is_some(), cx),
             self.now.as_ref().map(|_| self.playing),
             is_loading && self.playing,
             has_failed,
@@ -518,7 +604,7 @@ impl RenderOnce for PlayerBar {
             let (on_seek, naming) = (self.on_seek.clone(), self.naming.clone());
             let seeker = on_seek
                 .filter(|_| beside > 0.)
-                .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek, cx));
+                .map(|on_seek| seeker(now.progress, &dragged, naming, on_seek));
             let about = (beside < 1.).then(|| about(now, window, cx));
             div()
                 .relative()

@@ -10,14 +10,14 @@ mod transfer;
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, PoisonError},
 };
 
 use blocking::unblock;
 use bytes::Bytes;
 use lapis_disk::Watch;
-use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Track};
+use lapis_model::{Answer, Catalog, Cloud, Error, Playback, Quality, Result, Song, Track};
 use lapis_store::{
     Database, Opened, Schema,
     settings::{FileName, Subfolders},
@@ -154,9 +154,12 @@ impl DownloadsState {
 /// What became of a list to download.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
+    /// The new ones, and those of the list that go on again.
     pub jobs: Vec<JobId>,
-    /// How many are downloaded or on their way already.
+    /// How many are here already.
     pub already: usize,
+    /// How many are on their way already.
+    pub coming: usize,
 }
 
 /// In bytes.
@@ -247,7 +250,7 @@ impl Downloads {
     // What is on its way.
 
     /// Puts songs at the end of the queue. What is here already or on its way
-    /// is left out.
+    /// is left out; what was paused or has failed goes on where it stands.
     pub fn add(&self, items: Vec<Item>, quality: Quality) -> Answer<Added> {
         self.worker.ask(move |hub| hub.add(items, quality))
     }
@@ -373,6 +376,20 @@ impl Downloads {
             Ok(Space { used, free, total })
         })
     }
+}
+
+/// What the file of a song is called, from the folder of the downloads on, to
+/// show what the settings mean.
+pub fn name_of(
+    song: &Song,
+    file_name: FileName,
+    subfolders: Subfolders,
+    extension: &str,
+) -> PathBuf {
+    let names = transfer::names_of(song, String::new());
+    let folder = Path::new("");
+    let path = naming::path(folder, &names, file_name, subfolders, false, extension);
+    naming::numbered(&path, 0, extension)
 }
 
 /// Whether songs can be downloaded into a folder, for when the user chooses

@@ -5,7 +5,9 @@
 mod arrange;
 pub(super) mod below;
 mod covers;
+#[allow(dead_code, reason = "comes with the home page of shelves")]
 mod data;
+#[allow(dead_code, reason = "comes with the home page of shelves")]
 mod going;
 mod item;
 mod shelves;

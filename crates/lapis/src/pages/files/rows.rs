@@ -14,10 +14,11 @@ use lapis_ui::{Badge, BadgeTone, IconName, Menu, MenuItem, Toast, ToastTone, Tra
 
 use super::dialogs::{self, Facts, Question, Removal};
 use super::shelf::{format_name, shelf};
-use super::{Choose, choose_paths, complain, matching, name_of, reveal, shown};
+use super::{choose_paths, complain, matching, name_of, shown};
 use crate::account;
 use crate::episodes;
 use crate::now::{self, quality_name};
+use crate::outside::{Wanted, reveal};
 use crate::services::services;
 use crate::song_actions::{self, Pick};
 use crate::song_list::{Drawn, Kind, Start};
@@ -93,7 +94,7 @@ pub fn match_file(song: Arc<LocalSong>, cx: &mut App) {
 
 /// Has the user show where a file is now that is not where it was.
 pub fn find_again(song: Arc<LocalSong>, cx: &mut App) {
-    choose_paths(Choose::File, "就是它", cx, move |paths, cx| {
+    choose_paths(Wanted::File, "就是它", cx, move |paths, cx| {
         let Some(path) = paths.into_iter().next() else {
             return;
         };
@@ -209,7 +210,7 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
                 cx,
                 said.action("撤销", move |_, cx| {
                     let answer = services(cx).engine.local().restore(gone.clone());
-                    not_back(answer, cx);
+                    not_back(answer, files, cx);
                 }),
             );
         });
@@ -217,16 +218,17 @@ pub fn take_out(songs: &[Arc<LocalSong>], files: bool, word: &'static str, cx: &
     .detach();
 }
 
-/// Says so when files did not come back.
+/// Says so when files did not come back that went into the recycle bin.
 fn not_back<T: Send + 'static>(
     answer: lapis_model::Answer<Vec<(T, lapis_model::Error)>>,
+    went: bool,
     cx: &mut App,
 ) {
     cx.spawn(async move |cx| {
         let answer = answer.await;
         cx.update(|cx| match answer {
             Ok(failed) => {
-                if let Some((_, error)) = failed.first() {
+                if let Some((_, error)) = failed.first().filter(|_| went) {
                     let said = format!("有 {} 个文件没能从回收站拿回来", failed.len());
                     complain(said, error, cx);
                 }
@@ -442,7 +444,10 @@ pub struct DownloadKind {
 
 impl DownloadKind {
     fn file(track: Track, cx: &mut App) -> Option<Arc<Downloaded>> {
-        shelf(cx).read(cx).downloads().file_of(track).cloned()
+        let state = shelf(cx).read(cx).downloads();
+        // Those that are gone are not found by what they play.
+        let gone = || (state.files().iter()).find(|it| it.missing && it.item.track() == track);
+        state.file_of(track).or_else(gone).cloned()
     }
 
     pub fn files(picks: &[Pick], cx: &mut App) -> Vec<Arc<Downloaded>> {
@@ -542,7 +547,7 @@ fn delete(files: &[Arc<Downloaded>], with_files: bool, noun: &'static str, cx: &
                 cx,
                 said.action("撤销", move |_, cx| {
                     let answer = services(cx).engine.downloads().restore(gone.clone());
-                    not_back(answer, cx);
+                    not_back(answer, with_files && is_there, cx);
                 }),
             );
         });

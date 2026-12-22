@@ -163,6 +163,7 @@ pub struct Badge {
     label: SharedString,
     tone: BadgeTone,
     small: bool,
+    gives_way: bool,
 }
 
 impl Badge {
@@ -171,7 +172,14 @@ impl Badge {
             label: label.into(),
             tone: BadgeTone::default(),
             small: false,
+            gives_way: false,
         }
+    }
+
+    /// May be cut short where there is little room, for words of any length.
+    pub fn gives_way(mut self) -> Self {
+        self.gives_way = true;
+        self
     }
 
     /// For the second line of a list row.
@@ -204,8 +212,19 @@ impl RenderOnce for Badge {
             BadgeTone::Accent => theme.accent,
             BadgeTone::Gold => theme.gold,
         };
+        let label = if self.gives_way {
+            div().min_w_0().truncate().child(self.label)
+        } else {
+            div().child(self.label)
+        };
         div()
-            .flex_none()
+            .map(|badge| {
+                if self.gives_way {
+                    badge.min_w_0()
+                } else {
+                    badge.flex_none()
+                }
+            })
             .h(px(if self.small { 14. } else { 16. }))
             .px(px(if self.small { 4. } else { 5. }))
             .flex()
@@ -220,6 +239,6 @@ impl RenderOnce for Badge {
             .text_size(px(if self.small { 9.5 } else { 10. }))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
-            .child(self.label)
+            .child(label)
     }
 }

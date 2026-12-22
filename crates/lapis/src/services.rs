@@ -8,27 +8,35 @@
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender};
-use gpui::{App, AppContext as _, Context, Entity, Global};
+use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use gpui_base::ReduceMotionPreference;
 use lapis_disk::Watch;
-use lapis_model::{Account, Backend, SessionEnd, Track};
-use lapis_store::{Settings, settings::Motion};
-use lapis_ui::{Toast, ToastTone, toast};
+use lapis_model::{Account, Backend, Error, SessionEnd, Track};
+use lapis_store::{
+    CacheKey, Settings,
+    settings::{Accent, Appearance, Motion, TextSize, Theme},
+};
+use lapis_ui::{AppearanceMode, ColorScheme, IconName, Looks, Toast, ToastTone, toast};
 
 use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
-    collection::Collection,
+    collection::{self, Collection},
+    desktop,
     engine::{Change, Changed, Engine, Notice},
+    keys,
     library::Library,
     listened::Listened,
     login,
     lyrics::CurrentLyrics,
     navigator,
     network::Network,
+    onboarding,
     playback::Playback,
+    settings,
     songs::Songs,
     thumbs::Thumbs,
+    updates,
 };
 
 pub struct Services {
@@ -118,8 +126,15 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
 
     keep_records(&engine, cx);
     apply_motion(cx);
-    cx.observe(&settings, |_, cx| apply_motion(cx)).detach();
+    cx.observe(&settings, |settings, cx| {
+        keys::bind(settings.read(cx).clone(), cx);
+        apply_motion(cx);
+        apply_looks(cx);
+    })
+    .detach();
     follow_account(&engine, happened, cx);
+    desktop::autostart::start(cx);
+    updates::start(cx);
     cx.spawn(async move |cx| {
         while let Ok(notice) = notices.recv().await {
             cx.update(|cx| toast(cx, words(notice)));
@@ -130,6 +145,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let user = engine.account().map(|account| account.user.id);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
+    collection::watch(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     listened.update(cx, Listened::follow);
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
@@ -153,6 +169,48 @@ pub fn change_account(change: Change, cx: &App) {
     let _ = services(cx).changes.try_send(change);
 }
 
+/// The name in the cache for when the account was last seen.
+const SEEN: &str = "account-seen";
+
+/// Asks the service who is signed in now and what they may do, and has
+/// everything follow.
+pub fn refresh_account(cx: &App) -> Task<Result<(), Error>> {
+    let answer = services(cx).backend().refresh_account();
+    let profile = services(cx).engine.profile();
+    cx.spawn(async move |cx| {
+        let error = match answer.await {
+            Ok(account) => {
+                cx.update(|cx| {
+                    change_account(Change::Refreshed(account), cx);
+                    note_seen(cx);
+                });
+                return Ok(());
+            }
+            Err(error) => error,
+        };
+        log::warn!("the account may have changed: {error}");
+        let kept = profile.cached(CacheKey::<()>::other(SEEN)).await;
+        let kept = kept.ok().flatten().map(|kept| kept.saved_at);
+        cx.update(|cx| {
+            let library = services(cx).library.clone();
+            library.update(cx, |library, cx| {
+                let at = library.seen_at().or(kept);
+                library.set_seen_at(at, cx);
+            });
+        });
+        Err(error)
+    })
+}
+
+fn note_seen(cx: &mut App) {
+    let services = services(cx);
+    let library = services.library.clone();
+    // It is written whether or not anybody waits.
+    drop(services.engine.profile().cache(CacheKey::other(SEEN), ()));
+    let now = jiff::Timestamp::now().as_millisecond();
+    library.update(cx, |library, cx| library.set_seen_at(Some(now), cx));
+}
+
 /// Has things move as much as the user wants them to, or as the system says.
 /// It does not tell when that changes, so call this whenever it may have.
 pub fn apply_motion(cx: &mut App) {
@@ -162,6 +220,58 @@ pub fn apply_motion(cx: &mut App) {
         Motion::Reduced => ReduceMotionPreference::Reduce,
     };
     gpui_base::set_reduce_motion_preference(preference, cx);
+}
+
+/// The colours and the size of words the user has chosen.
+pub fn looks(settings: &Appearance) -> Looks {
+    let mode = match settings.theme {
+        Theme::System => AppearanceMode::System,
+        Theme::Light => AppearanceMode::Light,
+        Theme::Dark => AppearanceMode::Dark,
+    };
+    let scheme = match settings.accent {
+        Accent::Coral => ColorScheme::CORAL,
+        Accent::Orange => ColorScheme::ORANGE,
+        Accent::Amber => ColorScheme::AMBER,
+        Accent::Green => ColorScheme::GREEN,
+        Accent::Teal => ColorScheme::TEAL,
+        Accent::Blue => ColorScheme::BLUE,
+        Accent::Violet => ColorScheme::VIOLET,
+        Accent::Pink => ColorScheme::PINK,
+        Accent::Graphite => ColorScheme::GRAPHITE,
+    };
+    let text_scale = match settings.text_size {
+        TextSize::Small => 0.93,
+        TextSize::Standard => 1.,
+        TextSize::Large => 1.09,
+        TextSize::ExtraLarge => 1.18,
+    };
+    Looks {
+        mode,
+        scheme,
+        text_scale,
+    }
+}
+
+struct Applied(Looks);
+
+impl Global for Applied {}
+
+/// Has everything look as the user has chosen.
+pub fn apply_looks(cx: &mut App) {
+    let looks = looks(&services(cx).engine.preferences().get().appearance);
+    // Most changes of the settings are none of the looks.
+    if cx.try_global::<Applied>().is_some_and(|it| it.0 == looks) {
+        return;
+    }
+    let is_first = !cx.has_global::<Applied>();
+    cx.set_global(Applied(looks));
+    let is_chosen_now = settings::is_open(cx) || onboarding::is_open(cx);
+    if is_chosen_now && !is_first {
+        lapis_ui::fade_to_looks(cx, looks);
+    } else {
+        lapis_ui::set_looks(cx, looks);
+    }
 }
 
 /// Forgets everything that was loaded, and asks for what is always there
@@ -253,20 +363,11 @@ fn keep_records(engine: &Arc<Engine>, cx: &App) {
 fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
     let changes = services(cx).changes.clone();
     let backend = engine.backend();
-    let refreshed = engine.account().map(|_| backend.refresh_account());
     let mut ended = backend.session_ended();
+    if engine.account().is_some() {
+        refresh_account(cx).detach();
+    }
     let engine = Arc::downgrade(engine);
-    cx.spawn({
-        let changes = changes.clone();
-        async move |_| match refreshed?.await {
-            Ok(account) => changes.try_send(Change::Refreshed(account)).ok(),
-            Err(error) => {
-                log::warn!("the account may have changed: {error}");
-                None
-            }
-        }
-    })
-    .detach();
     cx.spawn({
         let engine = engine.clone();
         async move |_| {
@@ -290,9 +391,19 @@ fn follow_account(engine: &Arc<Engine>, happened: Receiver<Change>, cx: &App) {
                 Change::Ended(end) => Some((end.clone(), engine.account())),
                 _ => None,
             };
+            let is_other_device = matches!(change, Change::RandomDevice(_));
             let work = cx.background_spawn(async move { engine.change(change).await });
             let changed = work.await;
-            cx.update(|cx| show(changed, end, cx));
+            let is_signed_out = matches!(changed, Changed::Account { .. });
+            cx.update(|cx| {
+                show(changed, end, cx);
+                if is_other_device && is_signed_out {
+                    let switched = Toast::new("设备标识已切换，请重新登录")
+                        .icon(IconName::LogOut)
+                        .action("登录", |_, cx| login::open(cx));
+                    toast(cx, switched);
+                }
+            });
         }
     })
     .detach();
@@ -317,6 +428,9 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
         }
         Changed::Account { session_left } => {
             reload(cx);
+            if services(cx).engine.account().is_some() {
+                note_seen(cx);
+            }
             navigator::restart(None, cx);
             if session_left {
                 let left = Toast::new("退出了，但登录信息没能删掉，下次打开时可能还在");
@@ -325,7 +439,7 @@ fn show(changed: Changed, end: Option<(SessionEnd, Option<Account>)>, cx: &mut A
         }
     }
     if let Some((end, who)) = end {
-        login::session_ended(end, who, cx);
+        onboarding::after(cx, move |cx| login::session_ended(end, who, cx));
     }
 }
 
