@@ -1,4 +1,4 @@
-//! Episodes in a list of what was found.
+//! Episodes of several podcasts in one list: what was found, what was played.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,7 +33,7 @@ impl Episodes {
         }
     }
 
-    pub fn add(&self, episodes: &[Episode]) {
+    pub fn add<'a>(&self, episodes: impl IntoIterator<Item = &'a Episode>) {
         let mut all = self.all.borrow_mut();
         for episode in episodes {
             all.entry(episode.id)

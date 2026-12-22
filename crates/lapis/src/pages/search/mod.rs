@@ -29,7 +29,7 @@ use lapis_ui::{
     component_meta, metrics, motion, page_width,
 };
 
-use self::episodes::Episodes;
+pub use self::episodes::Episodes;
 use super::common;
 use super::pieces::{self, Pieces};
 use crate::episodes as podcast_episodes;
@@ -871,7 +871,8 @@ impl SearchPage {
                     let users: Vec<_> = all.users.items.iter().take(ROWS).cloned().collect();
                     let grid =
                         CardGrid::new(people::SHAPE, users.len(), move |at, width, window, cx| {
-                            people::row(&users[at], width, window, cx).into_any_element()
+                            people::row(&users[at], people::Among::Found, width, window, cx)
+                                .into_any_element()
                         });
                     Some(self.section(tab, all, cx).child(grid))
                 }
@@ -1054,7 +1055,7 @@ impl SearchPage {
                 div().child(table.labels([(Title, "节目".into())]))
             }
             Tab::Users => div().child(CardGrid::new(people::SHAPE, 12, |at, width, _, _| {
-                people::pending(width, at).into_any_element()
+                people::pending(people::Among::Found, width, at).into_any_element()
             })),
             tab => {
                 let shape = shape(tab);
@@ -1150,7 +1151,7 @@ fn podcast_card(
 }
 
 fn user_card(person: &Person, width: Pixels, window: &mut Window, cx: &mut App) -> AnyElement {
-    people::row(person, width, window, cx).into_any_element()
+    people::row(person, people::Among::Found, width, window, cx).into_any_element()
 }
 
 fn episode_card(

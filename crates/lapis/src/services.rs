@@ -18,7 +18,7 @@ use lapis_ui::{Toast, ToastTone, toast};
 use crate::{
     arrangement::Arrangement,
     artwork::ArtworkCache,
-    collection::Collection,
+    collection::{self, Collection},
     engine::{Change, Changed, Engine, Notice},
     library::Library,
     listened::Listened,
@@ -130,6 +130,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     let user = engine.account().map(|account| account.user.id);
     collection.update(cx, |collection, cx| collection.follow(user, cx));
     arrangement.update(cx, Arrangement::follow);
+    collection::watch(cx);
     playback.update(cx, |playback, cx| playback.start(cx));
     listened.update(cx, Listened::follow);
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));

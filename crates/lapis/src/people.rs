@@ -5,7 +5,7 @@ use gpui::{
 };
 use lapis_model::Person;
 use lapis_ui::format::count;
-use lapis_ui::{ActiveTheme, Button, CardShape, ContextMenu, Skeleton};
+use lapis_ui::{ActiveTheme, Button, ButtonVariant, CardShape, ContextMenu, IconName, Skeleton};
 
 use crate::account::{self, Act};
 use crate::route::Route;
@@ -14,7 +14,22 @@ use crate::things::{self, Thing};
 use crate::{collection, navigator};
 
 pub const ROW: f32 = 64.;
-const PICTURE: f32 = 48.;
+/// Among whom somebody is listed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Among {
+    Found,
+    /// Those somebody follows.
+    Friends,
+}
+
+impl Among {
+    fn picture(self) -> f32 {
+        match self {
+            Self::Found => 48.,
+            Self::Friends => 44.,
+        }
+    }
+}
 
 /// Whether the account follows somebody, also when that changed since a page
 /// was told.
@@ -30,27 +45,44 @@ pub fn is_me(person: &Person, cx: &App) -> bool {
         .is_some_and(|me| me.user.id == person.user.id)
 }
 
+/// Follows somebody or no longer does, and tells which of both it is. In a
+/// list if `among` is given.
+pub fn follow_button(person: &Person, among: Option<Among>, cx: &App) -> Button {
+    let is_followed = is_followed(person, cx);
+    let (icon, label) = match (is_followed, person.follows_back) {
+        (true, true) if among != Some(Among::Found) => (IconName::Check, "互相关注"),
+        (true, _) => (IconName::Check, "已关注"),
+        (false, _) => (IconName::Plus, "关注"),
+    };
+    let person = person.clone();
+    let button = Button::new("follow", label)
+        .when(among != Some(Among::Found), |button| button.icon(icon))
+        .locked(account::locked(Act::Follow, cx))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            collection::keep(person.clone(), !is_followed, cx);
+        });
+    if among.is_some() {
+        button.small()
+    } else if is_followed {
+        button
+    } else {
+        button.variant(ButtonVariant::Primary)
+    }
+}
+
 /// Somebody in a grid of [rows](CardShape::Row): their picture says little,
 /// following them is what one does.
 pub fn row(
     person: &Person,
+    among: Among,
     width: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
     let id = person.user.id;
-    let picture = account::avatar(&person.user, PICTURE, window, cx);
-    let follow = (!is_me(person, cx)).then(|| {
-        let is_followed = is_followed(person, cx);
-        let person = person.clone();
-        Button::new("follow", if is_followed { "已关注" } else { "关注" })
-            .small()
-            .locked(account::locked(Act::Follow, cx))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                collection::keep(person.clone(), !is_followed, cx);
-            })
-    });
+    let picture = account::avatar(&person.user, among.picture(), window, cx);
+    let follow = (!is_me(person, cx)).then(|| follow_button(person, Some(among), cx));
     let line = match (&person.signature, person.fan_count) {
         (Some(signature), _) => SharedString::from(signature.clone()),
         (None, Some(fans)) => format!("{} 粉丝", count(fans)).into(),
@@ -100,7 +132,7 @@ pub fn row(
 }
 
 /// Such a row while nobody is known.
-pub fn pending(width: Pixels, index: usize) -> impl IntoElement {
+pub fn pending(among: Among, width: Pixels, index: usize) -> impl IntoElement {
     const NAMES: [f32; 4] = [90., 120., 76., 104.];
     let name = NAMES[index % NAMES.len()];
     let bar = |bar: Skeleton, height: f32| bar.h(px(height)).rounded_full();
@@ -110,7 +142,12 @@ pub fn pending(width: Pixels, index: usize) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(Skeleton::new().flex_none().size(px(PICTURE)).rounded_full())
+        .child(
+            Skeleton::new()
+                .flex_none()
+                .size(px(among.picture()))
+                .rounded_full(),
+        )
         .child(
             div()
                 .flex_1()
