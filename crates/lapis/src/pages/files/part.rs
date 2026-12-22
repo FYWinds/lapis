@@ -309,7 +309,7 @@ impl Render for PartPage {
         let is_ready = shelf(cx).read(cx).is_ready();
         let is_there = self.opened.as_ref().is_some_and(|it| !it.songs.is_empty());
         let page = match self.list.clone() {
-            _ if !is_ready => frame.child(pending(&self.scroll, cx)),
+            _ if !is_ready => frame.child(pending(&self.scroll, 960., "加入时间")),
             Some(list) if is_there => {
                 let mut frame = frame
                     .child(div().child(list.clone()))

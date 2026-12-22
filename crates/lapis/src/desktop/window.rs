@@ -100,6 +100,15 @@ impl Handle {
         }
     }
 
+    /// Above the other windows, without the focus. Windows does not let a
+    /// program in the background go there by the straight way.
+    #[cfg(feature = "devtools")]
+    pub fn raise(self) {
+        for on_top in [true, false] {
+            _ = self.set_on_top(on_top);
+        }
+    }
+
     /// Whether the user works with it.
     pub fn is_in_front(self) -> bool {
         unsafe { GetForegroundWindow() == self.0 }

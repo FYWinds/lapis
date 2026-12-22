@@ -113,7 +113,7 @@ pub fn open(view: MiniView, cx: &mut App) {
         return cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = mini.update(cx, |mini, cx| {
-                    mini.stay();
+                    mini.stay(window, cx);
                     mini.show(view, window, cx);
                     mini.come_back(window, cx);
                     let handle = mini.handle;
@@ -223,6 +223,7 @@ async fn place_first(cx: &mut gpui::AsyncApp) {
                 None => frame::first_place(mini.frame.size, work, scale),
             };
             let card = kept_within(card, work);
+            super::set_mini_place(Some(card), cx);
             mini.slot = Slot::nearest(card, work);
             mini.parts = vec![mini.around_card(scale)];
             (mini.slot.window(card, scale), mini.parts.clone())
@@ -729,13 +730,14 @@ impl Mini {
     }
 
     /// Remembers where the card is.
-    fn placed(&self, card: RECT, cx: &App) {
+    fn placed(&self, card: RECT, cx: &mut App) {
         let place = Place {
             x: card.left as f32,
             y: card.top as f32,
         };
         let preferences = services(cx).engine.preferences();
         preferences.update(|settings| settings.remembered.mini_player = Some(place));
+        super::set_mini_place(Some(card), cx);
     }
 
     /// Has it hang in the corner it is to grow from next, after it was moved.
@@ -1032,6 +1034,7 @@ impl Mini {
         }
         close_menu(window, cx);
         self.went = Some(Instant::now());
+        super::set_mini_place(None, cx);
         self.going = cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(motion::paced(GO)).await;
             let _ = cx.update(|window, cx| {
@@ -1044,9 +1047,11 @@ impl Mini {
     }
 
     /// It was to go, and is wanted again.
-    fn stay(&mut self) {
+    fn stay(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.went.take().is_some() {
             self.going = Task::ready(());
+            let card = self.on_desktop(window, cx);
+            super::set_mini_place(Some(card), cx);
         }
     }
 }

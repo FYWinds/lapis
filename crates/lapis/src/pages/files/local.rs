@@ -472,7 +472,7 @@ impl Local {
 
     fn songs(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.shelf.read(cx).is_ready() {
-            return pending(&self.scroll, cx);
+            return pending(&self.scroll, ADDED, "加入时间");
         }
         if self.list.read(cx).is_empty() {
             let is_scanning = self.shelf.read(cx).local().scan.is_some();
@@ -518,14 +518,8 @@ impl Local {
         let is_bare = state.loaded && state.folders.is_empty();
         let header = self.header(is_bare, cx);
         if is_bare {
-            let message = if state.opened != Opened::AsLeft {
-                Message::new(IconName::TriangleAlert, "本地音乐的记录打不开")
-                    .text("重新添加放歌的文件夹就能恢复，你的文件没有变")
-            } else {
-                Message::new(IconName::FolderPlus, "把电脑里的歌放进来")
-                    .text("选一个文件夹，里面的歌会出现在这里。文件留在原来的地方")
-            };
-            let message = message
+            let message = Message::new(IconName::FolderPlus, "把电脑里的歌放进来")
+                .text("选一个文件夹，里面的歌会出现在这里。文件留在原来的地方")
                 .action(
                     Button::new("add-first", "添加文件夹")
                         .icon(IconName::FolderPlus)
@@ -592,11 +586,17 @@ fn shelf_scan(cx: &mut App) {
     shelf(cx).update(cx, |shelf, cx| shelf.scan(None, cx));
 }
 
-/// Nothing of the library is written down, and one should know.
+/// What was known is lost, or nothing is written down from now on.
 fn forgetful(state: &lapis_files::LibraryState, cx: &App) -> Option<AnyElement> {
-    if !matches!(state.opened, Opened::InMemory(_)) {
-        return None;
-    }
+    let said = match state.opened {
+        Opened::AsLeft => return None,
+        // Which folders there are is written down elsewhere.
+        Opened::Replaced(_) if state.scan.is_some() => {
+            "本地音乐的记录打不开，正在重新扫描。你的文件没有变"
+        }
+        Opened::Replaced(_) => "本地音乐的记录打不开，已经重新扫描了一遍。你的文件没有变",
+        Opened::InMemory(_) => "本地音乐的记录打不开，这次的改动关掉以后不会记住。你的文件没有变",
+    };
     let theme = cx.theme();
     Some(
         div()
@@ -604,16 +604,19 @@ fn forgetful(state: &lapis_files::LibraryState, cx: &App) -> Option<AnyElement> 
             .pb(px(8.))
             .text_size(theme.text_small)
             .text_color(theme.text_secondary)
-            .child("本地音乐的记录打不开，这次的改动关掉以后不会记住，你的文件没有变")
+            .child(said)
             .into_any_element(),
     )
 }
 
 /// Bars where the rows will be.
-pub fn pending(scroll: &PageScroll, _: &App) -> AnyElement {
+pub fn pending(scroll: &PageScroll, added: f32, time: &'static str) -> AnyElement {
+    let columns = file_columns(added);
     TrackTable::new("pending", PENDING, scroll, |index, _, _| {
         TrackRow::loading(index, index)
     })
+    .columns(move |width| columns(width, PENDING))
+    .labels([(TrackColumn::Added, time.into())])
     .into_any_element()
 }
 

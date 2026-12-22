@@ -31,7 +31,7 @@ use crate::{playback::Playback, services::services};
 const SINGING: Pull = Pull(150., 0.8);
 const SCROLLED: Pull = Pull(320., 1.);
 /// Every line starts so much later than the one above it, up to the ninth.
-const WAVE: f32 = 0.045;
+const WAVE: f64 = 0.045;
 const RISE: f32 = 0.8;
 /// How fast lines change their looks, per second.
 const TURN: f32 = 9.;
@@ -110,7 +110,7 @@ struct Item {
     y: Spring,
     /// Where it goes once `moves_at` has passed.
     goal: f32,
-    moves_at: f32,
+    moves_at: f64,
     opacity: f32,
     blur: f32,
     scale: f32,
@@ -184,7 +184,8 @@ pub struct LyricsView {
     at: f32,
     clock: Instant,
     /// The whole time it has run, which the waves go by.
-    elapsed: f32,
+    /// Runs for days, in steps of milliseconds.
+    elapsed: f64,
     breath: f32,
     /// The next step goes there at once.
     snaps: bool,
@@ -580,7 +581,7 @@ impl LyricsView {
         let focus = self.focus.unwrap_or(0);
         for (at, item) in self.items.iter_mut().enumerate() {
             item.goal = base + item.top;
-            let later = at.saturating_sub(focus).min(9) as f32 * WAVE;
+            let later = at.saturating_sub(focus).min(9) as f64 * WAVE;
             item.moves_at = if wave { self.elapsed + later } else { 0. };
         }
     }
@@ -625,7 +626,7 @@ impl LyricsView {
         let real = (now - self.clock).as_secs_f32();
         let dt = (real / motion::paced(Duration::from_secs(1)).as_secs_f32()).min(0.05);
         self.clock = now;
-        self.elapsed += dt;
+        self.elapsed += f64::from(dt);
         let mut moving = false;
 
         if let Some(since) = self.leaving {
@@ -723,10 +724,12 @@ impl LyricsView {
                 continue;
             }
             if elapsed >= item.moves_at {
-                item.y.target = item.goal;
+                item.y.aim(item.goal);
+            } else {
+                moving = true;
             }
             item.y.step(pull, dt);
-            moving |= !item.y.is_resting() || item.y.target != item.goal;
+            moving |= !item.y.is_resting();
             moving |= approach(&mut item.opacity, look.opacity, TURN, dt);
             moving |= approach(&mut item.blur, look.blur, TURN, dt);
             moving |= approach(&mut item.scale, look.scale, TURN, dt);
@@ -756,7 +759,9 @@ impl LyricsView {
     /// Looks again when the next thing happens.
     fn wake(&mut self, next: Option<f32>, cx: &mut Context<Self>) {
         let next = next.map(|next| Duration::from_secs_f32(next.max(0.)));
-        let back = (self.scrolled.is_some() && !self.hovered)
+        // Lyrics without times are always where the user has put them.
+        let is_timed = self.shown.as_ref().is_some_and(|sheet| sheet.timed);
+        let back = (is_timed && self.scrolled.is_some() && !self.hovered)
             .then(|| PATIENCE.saturating_sub(self.touched.elapsed()));
         let Some(rest) = next.into_iter().chain(back).min() else {
             self.waking = Task::ready(());
@@ -822,7 +827,7 @@ impl LyricsView {
         }
         self.items.iter().position(|item| {
             let is_line = matches!(item.kind, Kind::Line { .. });
-            let (top, height) = (item.y.value, item.height);
+            let (top, height) = (item.y.value(), item.height);
             is_line && y >= top && y < top + height && self.visible(item) > 0.3
         })
     }
@@ -846,7 +851,7 @@ impl LyricsView {
         };
         let Metrics { top, zone, .. } = self.metrics;
         let bottom = layout.room.height.as_f32() - zone;
-        let (y, height) = (item.y.value, item.height);
+        let (y, height) = (item.y.value(), item.height);
         smooth(top - height * 0.35, top + self.em * 1.5, y)
             * smooth(bottom + height * 0.3, bottom - self.em * 1.6, y + height)
     }
@@ -870,7 +875,7 @@ impl LyricsView {
                     }
                     _ => (room * align, 0.),
                 };
-                (item.y.value + edge, inset, length)
+                (item.y.value() + edge, inset, length)
             }
             None => (self.anchor(), room * align, 0.),
         };
@@ -894,7 +899,7 @@ impl LyricsView {
         };
         let height = bounds.size.height.as_f32();
         for (at, item) in self.items.iter().enumerate() {
-            let y = item.y.value;
+            let y = item.y.value();
             let opacity = item.opacity * self.visible(item) * fade.clamp(0., 1.);
             if opacity < 0.004 || y > height || y + item.height < 0. {
                 continue;
@@ -922,11 +927,11 @@ impl LyricsView {
         let (left, room) = self.inner(align);
         // Text snaps to whole pixels; the layer carries it the rest of the way.
         let scale = window.scale_factor();
-        let whole = (item.y.value * scale).floor() / scale;
+        let whole = (item.y.value() * scale).floor() / scale;
         let rest = if item.y.is_resting() {
             0.
         } else {
-            item.y.value - whole
+            item.y.value() - whole
         };
         let width = self.column.end - self.column.start + 2. * pad;
         let area = Bounds::new(
@@ -1068,7 +1073,7 @@ impl LyricsView {
         let room = self.layout.as_ref()?.room.width.as_f32();
         let time = div()
             .absolute()
-            .top(px(item.y.value + (em * 0.3).max(6.)))
+            .top(px(item.y.value() + (em * 0.3).max(6.)))
             .h(px(em * 1.28))
             .flex()
             .items_center()

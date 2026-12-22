@@ -251,6 +251,7 @@ fn offer_choices(source: &Source, cx: &mut App) {
         },
     );
     if let Source::MadeUp { backend, .. } = source {
+        lapis_ui::clipboard::pretend(cx);
         offer_scenes(backend.clone(), cx);
         offer_verses(backend.clone(), cx);
         offer_places(cx);
@@ -379,7 +380,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
     let downloads = services.engine.downloads().state();
     format!(
         "track={} state={:?} at={:.1} mode={:?}/{:?} heart={} roam={}/{}\n\
-         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\n\
+         line={} [{}]\nlist={} [{}]\nvolume={}/{} speed={} timer={:?} room={:?} offline={} drawn={}\nclipboard={:?}\n\
          downloads={} jobs={:?} held={}\nsound={:?}\noutput={:?}\n{}\n{}",
         playback.track().map(name).unwrap_or_default(),
         snapshot.state,
@@ -400,6 +401,7 @@ fn report(_: &mut gpui::Window, cx: &mut App) -> String {
         lapis_ui::PageRoom::get(cx),
         services.network.read(cx).is_offline(),
         lapis_devtools::drawn(cx),
+        lapis_ui::clipboard::read(cx),
         downloads.files().len(),
         downloads
             .jobs

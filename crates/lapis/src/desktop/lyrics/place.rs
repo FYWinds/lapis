@@ -70,14 +70,21 @@ pub fn physical(length: f32, scale: f32) -> i32 {
 }
 
 /// The window with the text. `place` is its middle, in physical pixels, and
-/// its length along the lines, if anybody has moved it.
+/// its length along the lines, if anybody has moved it. Until then it stays
+/// clear of `mini`, the mini player.
 pub fn text(
     place: Option<&LyricsPlace>,
+    mini: Option<RECT>,
     thickness: f32,
     is_vertical: bool,
     work: RECT,
     scale: f32,
 ) -> RECT {
+    let mini = mini.filter(|mini| place.is_none() && overlap(*mini, work));
+    let work = match mini {
+        Some(mini) => beside_mini(mini, thickness, is_vertical, work, scale),
+        None => work,
+    };
     let area = size_of_rect(work);
     let length = place.map_or(if is_vertical { 600. } else { 780. }, |place| place.length);
     let whole = if is_vertical { area.y } else { area.x } as f32 / scale;
@@ -117,6 +124,48 @@ pub fn text(
         bottom: top + size.y,
     };
     kept_within(rect, work)
+}
+
+fn overlap(one: RECT, other: RECT) -> bool {
+    one.left < other.right
+        && other.left < one.right
+        && one.top < other.bottom
+        && other.top < one.bottom
+}
+
+/// What is left of the screen for text that nobody has moved yet: that beside
+/// the mini player, if it is in the way.
+fn beside_mini(mini: RECT, thickness: f32, is_vertical: bool, work: RECT, scale: f32) -> RECT {
+    let area = size_of_rect(work);
+    let in_the_way = if is_vertical {
+        mini.right > work.right - physical(28. + thickness, scale)
+    } else {
+        let low = work.bottom - physical(30. + thickness + 56., scale);
+        let middle = work.left + area.x / 2;
+        let half = physical(780. / 2. + 12., scale);
+        mini.bottom > low && mini.left < middle + half && mini.right > middle - half
+    };
+    if !in_the_way {
+        return work;
+    }
+    let before = RECT {
+        right: mini.left,
+        ..work
+    };
+    let after = RECT {
+        left: mini.right,
+        ..work
+    };
+    let least = if is_vertical {
+        thickness + 28.
+    } else {
+        shortest(is_vertical) + 24.
+    };
+    // Where there is no room on either side it lies over the text.
+    [before, after]
+        .into_iter()
+        .find(|part| size_of_rect(*part).x >= physical(least, scale))
+        .unwrap_or(work)
 }
 
 /// The place to remember for a window that is there.
@@ -378,12 +427,51 @@ mod tests {
 
     #[test]
     fn it_begins_low_in_the_middle_or_upright_at_the_right() {
-        let rect = text(None, 110., false, WORK, 1.5);
+        let rect = text(None, None, 110., false, WORK, 1.5);
         assert_eq!((rect.left, rect.right), (695, 1865));
         assert_eq!((rect.top, rect.bottom), (1182, 1347));
-        let rect = text(None, 110., true, WORK, 1.);
+        let rect = text(None, None, 110., true, WORK, 1.);
         assert_eq!((rect.right, rect.right - rect.left), (2532, 110));
         assert_eq!((rect.top, rect.bottom), (396, 996));
+    }
+
+    #[test]
+    fn it_begins_beside_the_mini_player() {
+        let mini = |left, top, width, height| {
+            Some(RECT {
+                left,
+                top,
+                right: left + width,
+                bottom: top + height,
+            })
+        };
+        // At the upper right, where that opens: upright text goes to its left.
+        let rect = text(None, mini(2160, 28, 372, 56), 110., true, WORK, 1.);
+        assert_eq!((rect.right, rect.top), (2132, 396));
+        let rect = text(None, mini(2160, 28, 372, 56), 110., false, WORK, 1.);
+        assert_eq!((rect.left, rect.right), (890, 1670));
+        // Low and near the middle, lines are shorter as well.
+        let rect = text(None, mini(1500, 1000, 320, 380), 110., false, WORK, 1.);
+        assert_eq!((rect.left, rect.right), (360, 1140));
+        let rect = text(None, mini(1300, 1000, 320, 380), 110., false, WORK, 2.);
+        assert_eq!((rect.left, rect.right), (24, 1276));
+        // Before the middle, and with no room but behind it.
+        let rect = text(None, mini(1000, 1000, 320, 380), 110., false, WORK, 1.);
+        assert_eq!((rect.left, rect.right), (110, 890));
+        let rect = text(None, mini(300, 1000, 1200, 380), 110., false, WORK, 1.);
+        assert_eq!((rect.left, rect.right), (1640, 2420));
+        // Out of the way, on another screen, or moved by hand before.
+        for mini in [mini(28, 300, 320, 380), mini(2700, 28, 372, 56)] {
+            let rect = text(None, mini, 110., true, WORK, 1.);
+            assert_eq!(rect.right, 2532);
+        }
+        let place = LyricsPlace {
+            x: 2400.,
+            y: 600.,
+            length: 600.,
+        };
+        let rect = text(Some(&place), mini(2160, 28, 372, 900), 110., true, WORK, 1.);
+        assert_eq!(place_of(rect, true, 1.), place);
     }
 
     #[test]
@@ -394,7 +482,7 @@ mod tests {
             length: 600.,
         };
         for thick in [80., 110., 200.] {
-            let rect = text(Some(&place), thick, false, WORK, 1.);
+            let rect = text(Some(&place), None, thick, false, WORK, 1.);
             assert_eq!(place_of(rect, false, 1.), place);
         }
         // From a larger screen that is gone.
@@ -403,14 +491,14 @@ mod tests {
             y: -900.,
             length: 3000.,
         };
-        let rect = text(Some(&place), 110., false, WORK, 1.);
+        let rect = text(Some(&place), None, 110., false, WORK, 1.);
         assert_eq!((rect.left, rect.right, rect.top), (24, 2560, 0));
     }
 
     #[test]
     fn pulling_across_the_lines_goes_from_size_to_size() {
         let scale = 1.25;
-        let start = text(None, thickness(34, true), false, WORK, scale);
+        let start = text(None, None, thickness(34, true), false, WORK, scale);
         let pull = |edges, x, y| pulled(edges, (start, POINT { x, y }), true, false, WORK, scale);
         let bottom = Edges {
             bottom: true,

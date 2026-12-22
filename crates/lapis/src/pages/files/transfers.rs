@@ -110,7 +110,7 @@ pub struct Stuck {
 /// What moves the things: the downloads, or the uploads.
 pub trait Carrier: 'static {
     /// What it does, what the things are counted in, and the icon for going on.
-    fn words(&self) -> (&'static str, &'static str, IconName);
+    fn words(&self, cx: &App) -> (&'static str, &'static str, IconName);
     fn lines(&self, cx: &App) -> Vec<Line>;
     fn stuck(&self, cx: &App) -> Option<Stuck>;
     fn progress(&self, cx: &App) -> HashMap<u64, Progress>;
@@ -271,7 +271,7 @@ impl Transfers {
     }
 
     fn menu(this: &Entity<Self>, cx: &App) -> Menu {
-        let (verb, ..) = this.read(cx).carrier.words();
+        let (verb, ..) = this.read(cx).carrier.words(cx);
         let has_failed = !this.read(cx).failed().is_empty();
         let item = |label: SharedString, icon, act: fn(&mut Self, &mut Context<Self>)| {
             let this = this.clone();
@@ -288,7 +288,7 @@ impl Transfers {
             )
             .item(
                 item("去掉失败的".into(), IconName::X, |this, cx| {
-                    let (failed, (_, unit, _)) = (this.failed(), this.carrier.words());
+                    let (failed, (_, unit, _)) = (this.failed(), this.carrier.words(cx));
                     let said = format!("已去掉 {} {unit}", failed.len());
                     this.cancel(failed, said, cx);
                 })
@@ -301,7 +301,7 @@ impl Transfers {
                     IconName::CircleX,
                     |this, cx| {
                         let all: Vec<u64> = this.lines().map(|line| line.id).collect();
-                        let (_, unit, _) = this.carrier.words();
+                        let (_, unit, _) = this.carrier.words(cx);
                         let said = format!("已取消 {} {unit}", thousands(all.len()));
                         this.cancel(all, said, cx);
                     },
@@ -313,7 +313,7 @@ impl Transfers {
     // Drawing.
 
     fn head(&self, stuck: Option<&Stuck>, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (verb, unit, go) = self.carrier.words();
+        let (verb, unit, go) = self.carrier.words(cx);
         let (mut running, mut waiting, mut paused, mut failed) = (0, 0, 0, 0);
         let (mut speed, mut left) = (0, 0);
         for line in self.lines() {
@@ -497,7 +497,7 @@ impl Transfers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let (verb, _, go) = self.carrier.words();
+        let (verb, _, go) = self.carrier.words(cx);
         let id = line.id;
         let picture = match &line.picture {
             Some((artwork, seed)) => {
@@ -576,7 +576,7 @@ impl Transfers {
                     let Some(title) = line.map(|line| line.title.clone()) else {
                         return;
                     };
-                    let (verb, ..) = this.carrier.words();
+                    let (verb, ..) = this.carrier.words(cx);
                     let said = if is_failed {
                         format!("已去掉《{title}》")
                     } else {
@@ -733,7 +733,7 @@ impl Transfers {
             }
         }
         if quiet > 0 {
-            let (_, unit, _) = self.carrier.words();
+            let (_, unit, _) = self.carrier.words(cx);
             let (text, icon) = if self.is_open {
                 ("收起".to_owned(), IconName::ChevronUp)
             } else {
@@ -962,8 +962,12 @@ fn picture(song: &Song) -> (Artwork, u64) {
 }
 
 impl Carrier for DownloadCarrier {
-    fn words(&self) -> (&'static str, &'static str, IconName) {
-        ("下载", "首", IconName::Download)
+    fn words(&self, cx: &App) -> (&'static str, &'static str, IconName) {
+        let state = services(cx).engine.downloads().state();
+        let is_episode = |job: &Arc<lapis_files::Job>| matches!(*job.item, Item::Episode(_));
+        let has_songs = state.jobs.iter().any(|job| !is_episode(job));
+        let unit = if has_songs { "首" } else { "期" };
+        ("下载", unit, IconName::Download)
     }
 
     fn lines(&self, cx: &App) -> Vec<Line> {
@@ -1103,7 +1107,7 @@ impl UploadCarrier {
 }
 
 impl Carrier for UploadCarrier {
-    fn words(&self) -> (&'static str, &'static str, IconName) {
+    fn words(&self, _: &App) -> (&'static str, &'static str, IconName) {
         ("上传", "个", IconName::Upload)
     }
 

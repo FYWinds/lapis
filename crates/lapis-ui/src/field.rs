@@ -12,8 +12,8 @@ use gpui_base::{Input, InputBase, SliderIndicator, SliderThumb, SliderTrack, Tex
 
 use crate::focus::{STEERED, focus_of, focus_ring};
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconButton, IconName, component_meta,
-    metrics::CAPSULE,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconButton, IconName, clipboard,
+    component_meta, metrics::CAPSULE,
 };
 
 static SEARCH: ComponentMeta = component_meta!("SearchField");
@@ -103,7 +103,10 @@ impl RenderOnce for SearchField {
                     .size(px(15.))
                     .color(theme.text_tertiary),
             )
-            .child(div().flex_1().min_w_0().child(Input::new(&self.state)))
+            .child(
+                clipboard::serve(div().flex_1().min_w_0(), &self.state, cx)
+                    .child(Input::new(&self.state)),
+            )
             .children(self.hint.map(|hint| {
                 div()
                     .flex_none()
@@ -306,7 +309,9 @@ impl RenderOnce for TextField {
         };
         let field = frame.render(
             self.id,
-            Input::new(&self.state).into_any_element(),
+            clipboard::serve(div().w_full(), &self.state, cx)
+                .child(Input::new(&self.state))
+                .into_any_element(),
             window,
             cx,
         );
@@ -371,7 +376,7 @@ impl RenderOnce for TextArea {
             clear: None,
         };
         // The lines of 13 with a height of 1.55.
-        let input = div()
+        let input = clipboard::serve(div(), &self.state, cx)
             .h(px(20.) * self.rows as f32)
             .line_height(px(20.))
             .child(Textarea::new(&self.state))

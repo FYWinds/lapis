@@ -57,8 +57,9 @@ pub fn start(cx: &mut App) {
     desk.update(cx, |desk, cx| desk.apply(cx));
 }
 
-/// A screen has come or gone, or has another size.
-pub fn screens_changed(cx: &mut App) {
+/// A screen has come or gone, or has another size, or the mini player is
+/// somewhere else.
+pub fn surroundings_changed(cx: &mut App) {
     if let Some(Shared(desk)) = cx.try_global() {
         desk.clone().update(cx, |desk, cx| {
             if desk.hold.is_none() {
@@ -386,7 +387,9 @@ impl DesktopLyrics {
             y: place.y as i32,
         });
         let thickness = place::thickness(self.look.size, self.has_second());
-        self.text = place::text(place, thickness, is_vertical, work_area(on), self.scale);
+        let mini = super::mini_place(cx);
+        let work = work_area(on);
+        self.text = place::text(place, mini, thickness, is_vertical, work, self.scale);
         self.put(cx);
     }
 

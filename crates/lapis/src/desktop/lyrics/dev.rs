@@ -13,12 +13,7 @@ use super::Shared;
 use crate::services::{are_installed, services};
 
 thread_local! {
-    static FRAMES: Cell<u32> = const { Cell::new(0) };
     static COVERED: Cell<bool> = const { Cell::new(false) };
-}
-
-pub(super) fn count_frame() {
-    FRAMES.set(FRAMES.get() + 1);
 }
 
 /// Whether something is to be taken to fill the screen.
@@ -217,7 +212,7 @@ pub fn offer(cx: &mut App) {
     );
 }
 
-/// Where everything is, in physical pixels, and how many frames were drawn.
+/// Where everything is, in physical pixels.
 pub fn report(cx: &App) -> String {
     let Some(Shared(desk)) = cx.try_global() else {
         return String::new();
@@ -229,7 +224,7 @@ pub fn report(cx: &App) -> String {
     let strip = desk.tools.part(desk.tools.strip, 1.);
     format!(
         "desk open={} visible={} covered={} shown={:?} text={} real={} tools={} strip={} part={} \
-         panel={:?} size={} scale={} frames={} places={:?}",
+         panel={:?} size={} scale={} places={:?}",
         desk.windows.is_some(),
         desk.is_visible,
         desk.is_covered,
@@ -242,7 +237,6 @@ pub fn report(cx: &App) -> String {
         desk.panel,
         desk.look.size,
         desk.scale,
-        FRAMES.get(),
         desk.places,
     )
 }

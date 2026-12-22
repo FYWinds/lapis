@@ -53,7 +53,6 @@ const LISTS: [&str; 12] = [
     "倒数第二站",
 ];
 
-const ME: UserId = UserId(1);
 /// The second account, whose owner keeps the ranking to themselves.
 const OTHER_ME: u64 = 2;
 const FOLLOWS_BACK: u64 = 3;

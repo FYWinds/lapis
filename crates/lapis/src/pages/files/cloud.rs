@@ -11,6 +11,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, Render, SharedString, Task,
     Window, div, prelude::*, px,
 };
+use lapis_files::UploadFailureKind;
 use lapis_model::{
     CloudFile, CloudFiles, CloudSpace, Cursor, ErrorKind, Load, Origin, Phase, Scene, SongId, Track,
 };
@@ -72,6 +73,8 @@ pub struct CloudPage {
     transfers: Entity<Transfers>,
     /// The uploads that were heard of when they were done.
     finished: usize,
+    /// The service said that there is no room.
+    is_full: bool,
     following: Option<Task<()>>,
     tab: Tab,
     turned: Option<Instant>,
@@ -268,6 +271,7 @@ impl CloudPage {
             unmatched,
             transfers,
             finished: uploads(cx).map_or(0, |state| state.finished.len()),
+            is_full: false,
             following: None,
             tab: Tab::All,
             turned: None,
@@ -449,6 +453,13 @@ impl CloudPage {
         let Some(state) = uploads(cx) else {
             return;
         };
+        let stopped = state.stopped.as_ref().map(|failure| failure.kind);
+        let is_full = stopped == Some(UploadFailureKind::DriveFull);
+        if is_full && !self.is_full && self.room() > LITTLE {
+            // Somebody else has put something in.
+            self.load(cx);
+        }
+        self.is_full = is_full;
         let new = state.finished.get(self.finished..).unwrap_or_default();
         self.finished = state.finished.len();
         if new.is_empty() {
@@ -746,7 +757,7 @@ impl CloudPage {
 
     fn content(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.files.value().is_none() {
-            return pending(&self.scroll, cx);
+            return pending(&self.scroll, 720., "上传时间");
         }
         let list = self.list().clone();
         if !list.read(cx).is_empty() {
@@ -757,7 +768,7 @@ impl CloudPage {
         }
         let message = match self.tab {
             Tab::Unmatched if self.is_asking || self.next.is_some() => {
-                return pending(&self.scroll, cx);
+                return pending(&self.scroll, 720., "上传时间");
             }
             Tab::Unmatched => Message::new(IconName::CircleCheck, "都匹配上了")
                 .text("新传的文件对不上线上的歌时，会放在这里"),
