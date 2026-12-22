@@ -542,6 +542,8 @@ fn offer_listened(cx: &mut App) {
                 if index == 0 || !services::are_installed(cx) {
                     return;
                 }
+                // What the home page has of its own is heard then neither.
+                fixtures::set_past(index != 3);
                 let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_or(0, |since| since.as_millis() as i64);

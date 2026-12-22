@@ -164,8 +164,8 @@ pub use swap::{CoverSwap, Swapped, swap, swapped};
 pub use tabs::Tabs;
 pub use takeover::Takeover;
 pub use theme::{
-    ActiveTheme, Appearance, AppearanceMode, ColorScheme, Looks, Theme, fade_to_looks,
-    set_appearance_mode, set_color_scheme, set_looks, system_appearance_changed,
+    ActiveTheme, Appearance, AppearanceMode, ColorScheme, Looks, Theme, fade_to_looks, fading_from,
+    on_dark_or_light, set_appearance_mode, set_color_scheme, set_looks, system_appearance_changed,
 };
 pub use tip::{Tipped, tipped};
 pub use toast::{ShownToast, Toast, ToastLayer, ToastTone, show_toast, toast};

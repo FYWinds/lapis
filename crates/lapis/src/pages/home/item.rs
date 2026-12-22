@@ -466,7 +466,11 @@ fn podcast(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Optio
     let lines = rest.iter().take(12).map(|episode| Line {
         track: Track::Episode(episode.id),
         title: episode.title.clone().into(),
-        by: LinkText::new("date").text(calendar.date(episode.published_at)),
+        // Some do not tell when they came out.
+        by: match episode.published_at {
+            ..=0 => LinkText::new("date"),
+            at => LinkText::new("date").text(calendar.date(at)),
+        },
         end: End::Text(clock(episode.duration).into()),
         blocked: None,
     });

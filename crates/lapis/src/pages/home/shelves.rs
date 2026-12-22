@@ -1807,10 +1807,10 @@ fn talk(
     let group = episodes::Group::new([episode.clone()], source);
     let (played, opened) = (group.clone(), episode.clone());
     let about = episode.description.clone().unwrap_or_default();
-    let mut note = calendar.ago(episode.published_at);
-    if !episode.duration.is_zero() {
-        note = format!("{} · {note}", length(episode.duration));
-    }
+    let long = (!episode.duration.is_zero()).then(|| length(episode.duration));
+    let ago = (episode.published_at > 0).then(|| calendar.ago(episode.published_at));
+    let note: Vec<String> = long.into_iter().chain(ago).collect();
+    let note = note.join(" · ");
     let theme = cx.theme();
     let over = theme.ink(0.07);
     let foot = div()

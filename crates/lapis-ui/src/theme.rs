@@ -602,17 +602,46 @@ pub fn fade_to_looks(cx: &mut App, looks: Looks) {
     let _ = window.update(cx, |_, window, cx| go_on_fading(window, cx));
 }
 
+impl Fading {
+    /// From 0 to 1.
+    fn done(&self) -> f32 {
+        let gone = self.since.elapsed().as_secs_f32() / motion::paced(FADE).as_secs_f32();
+        let gone = gone.min(1.);
+        gone * gone * (3. - 2. * gone)
+    }
+}
+
+/// While the colours go over to new ones: what they come from, and how far they
+/// are from 0 to 1. For colours that are not of the theme.
+pub fn fading_from(cx: &App) -> Option<(Appearance, f32)> {
+    let fading = cx.try_global::<Fading>()?;
+    Some((fading.from.appearance, fading.done()))
+}
+
+/// A colour of its own that goes over together with those of the theme.
+pub fn on_dark_or_light(dark: Hsla, light: Hsla, cx: &App) -> Hsla {
+    let of = |appearance| match appearance {
+        Appearance::Dark => dark,
+        Appearance::Light => light,
+    };
+    let now = of(cx.theme().appearance);
+    match fading_from(cx) {
+        Some((from, done)) => mix(of(from), now, done),
+        None => now,
+    }
+}
+
 fn go_on_fading(window: &mut Window, cx: &mut App) {
     let Some(fading) = cx.try_global::<Fading>() else {
         return;
     };
-    let gone = fading.since.elapsed().as_secs_f32() / motion::paced(FADE).as_secs_f32();
-    let theme = if gone < 1. {
-        Theme::mix(&fading.from, &fading.to, gone * gone * (3. - 2. * gone))
+    let done = fading.done();
+    let theme = if done < 1. {
+        Theme::mix(&fading.from, &fading.to, done)
     } else {
         fading.to.clone()
     };
-    if gone < 1. {
+    if done < 1. {
         window.on_next_frame(go_on_fading);
     } else {
         cx.remove_global::<Fading>();

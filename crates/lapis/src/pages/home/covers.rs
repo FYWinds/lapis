@@ -569,6 +569,7 @@ impl Covers {
 
     fn colors(&self, window: &mut Window, cx: &App) -> Option<[Rgb; 4]> {
         let appearance = cx.theme().appearance;
+        let fading = lapis_ui::fading_from(cx);
         let mut sum = [[0.; 3]; 4];
         let mut all = 0.;
         for (item, &mix) in self.items.iter().zip(&self.mix) {
@@ -580,6 +581,11 @@ impl Covers {
                 continue;
             };
             let mut colors = palette.field(appearance);
+            if let Some((before, done)) = fading {
+                for (color, before) in colors.iter_mut().zip(palette.field(before)) {
+                    *color = before.mix(*color, done);
+                }
+            }
             if let Some(swapped) = &self.swapped
                 && swapped.slot == item.slot
             {
@@ -1301,17 +1307,13 @@ impl Covers {
 
 /// Words on the colours of a cover are firmer than on a plain page.
 fn secondary(cx: &App) -> gpui::Hsla {
-    match cx.theme().appearance {
-        Appearance::Dark => hsla(240. / 360., 0.08, 0.82, 1.),
-        Appearance::Light => hsla(240. / 360., 0.08, 0.28, 1.),
-    }
+    let dark = hsla(240. / 360., 0.08, 0.82, 1.);
+    lapis_ui::on_dark_or_light(dark, hsla(240. / 360., 0.08, 0.28, 1.), cx)
 }
 
 fn tertiary(cx: &App) -> gpui::Hsla {
-    match cx.theme().appearance {
-        Appearance::Dark => hsla(240. / 360., 0.08, 0.72, 1.),
-        Appearance::Light => hsla(240. / 360., 0.06, 0.38, 1.),
-    }
+    let dark = hsla(240. / 360., 0.08, 0.72, 1.);
+    lapis_ui::on_dark_or_light(dark, hsla(240. / 360., 0.06, 0.38, 1.), cx)
 }
 
 /// Where songs will be.
