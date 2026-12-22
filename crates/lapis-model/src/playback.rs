@@ -56,7 +56,8 @@ pub trait Playback: Send + Sync + 'static {
     fn report(&self, report: PlayReport) -> Answer<()>;
 
     /// Counts one more play of a playlist, for everybody to see. Belongs to
-    /// starting it as a whole. While reporting is off nothing happens.
+    /// starting to play from it, not to every song. While reporting is off
+    /// nothing happens.
     fn count_playlist_play(&self, id: PlaylistId) -> Answer<()>;
 
     /// Turning it off throws away what was not sent yet.
