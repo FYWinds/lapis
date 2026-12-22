@@ -554,6 +554,12 @@ fn failures_are_told_apart() {
     assert_eq!(state_of(&state, waiting), Some(JobState::Waiting));
     home.service
         .change(|shop| assert_eq!(shop.asked(track(4)), 0));
+    // The one that says so was taken away: another one may say it.
+    home.downloads().cancel(vec![job]);
+    home.until("the next try", |state| {
+        state.stopped.is_none() || state_of(state, waiting) != Some(JobState::Waiting)
+    });
+    home.downloads().restore_jobs(vec![job]);
     home.downloads().resume_all();
     home.until("the waiting one", |state| state.files().len() == 1);
     home.downloads().retry_all();

@@ -600,10 +600,6 @@ impl Hub {
         let mut again = Vec::new();
         {
             let mut lists = self.lists();
-            if lists.entries.is_empty() {
-                // Nobody is left who would ask to try again.
-                lists.stopped = None;
-            }
             let entries = lists.entries.iter();
             let mut coming: HashMap<_, _> = entries
                 .map(|entry| {
@@ -781,13 +777,24 @@ impl Hub {
         let gone: Vec<JobId> = {
             let mut guard = self.lists();
             let lists = &mut *guard;
+            let stopped = lists.stopped.as_ref().map(|failure| failure.kind);
+            let is_why = |entry: &Entry| match &entry.row.state {
+                JobState::Failed(failure) => Some(failure.kind) == stopped,
+                _ => false,
+            };
+            let had_why = lists.entries.iter().any(is_why);
             let gone = |entry: &mut Entry| ids.contains(&entry.id) && entry.running.is_none();
             let gone = lists.entries.extract_if(.., gone);
             let gone = gone.map(|entry| {
                 lists.cancelled.insert(entry.id, entry.row);
                 entry.id
             });
-            gone.collect()
+            let gone = gone.collect();
+            if lists.entries.is_empty() || had_why && !lists.entries.iter().any(is_why) {
+                // Nothing is left to try again for the others.
+                lists.stopped = None;
+            }
+            gone
         };
         self.forget(JOBS, gone.iter().map(|id| id.0).collect());
         if gone.is_empty() {
