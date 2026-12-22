@@ -438,7 +438,8 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
         .text_color(ink)
         .child(name)
         .when_some(route, |name, route| {
-            name.cursor_pointer()
+            name.occlude()
+                .cursor_pointer()
                 .hover(|style| style.underline())
                 .on_click(move |_, _, cx| {
                     player::leave(cx);
