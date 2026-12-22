@@ -462,6 +462,11 @@ impl SongList {
         self.order.len()
     }
 
+    /// Whether these are what it was given, in that order.
+    pub fn is_of(&self, tracks: impl IntoIterator<Item = Track>) -> bool {
+        self.entries.iter().map(|entry| entry.track).eq(tracks)
+    }
+
     /// Whether nothing is left to show, also no row on its way out.
     pub fn is_empty(&self) -> bool {
         self.order.is_empty() && self.leaving.is_none()

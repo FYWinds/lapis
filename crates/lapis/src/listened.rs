@@ -44,6 +44,9 @@ pub struct Listened {
     looking: Option<Task<()>>,
     /// What the service says about episodes that have to be paid for.
     playable: HashMap<EpisodeId, bool>,
+    /// Goes up with everything that is not just a second more of the current
+    /// episode.
+    version: u64,
 }
 
 fn now() -> i64 {
@@ -159,6 +162,7 @@ impl Listened {
 
     fn know(&mut self, id: EpisodeId, progress: Option<EpisodeProgress>, cx: &App) {
         let start = progress.filter(is_begun).map(|it| it.resume_at());
+        self.version += 1;
         self.known.insert(id, progress);
         if self.current.as_ref().is_none_or(|it| it.episode != id) {
             let player = services(cx).engine.player();
@@ -225,6 +229,7 @@ impl Listened {
                 }
                 // Without an answer it goes on as if nothing was.
                 this.podcasts.insert(podcast);
+                this.version += 1;
                 cx.notify();
             });
         })
@@ -249,6 +254,17 @@ impl Listened {
 
     pub fn is_current(&self, id: EpisodeId) -> bool {
         self.current.as_ref().is_some_and(|it| it.episode == id)
+    }
+
+    /// The one the current episode is of.
+    pub fn current_podcast(&self) -> Option<PodcastId> {
+        self.current.as_ref()?.podcast
+    }
+
+    /// Another one whenever there may be more to draw than how far the current
+    /// episode has come.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Of the current episode, at this moment.
@@ -403,6 +419,7 @@ impl Listened {
                     episodes.extend(given.map(Arc::new));
                 }
                 this.unfinished = Some(episodes);
+                this.version += 1;
                 cx.notify();
             });
         }));
@@ -434,6 +451,7 @@ impl Listened {
             Ok(can) => {
                 let _ = this.update(cx, |this, cx| {
                     this.playable.insert(id, can);
+                    this.version += 1;
                     cx.notify();
                 });
             }
@@ -444,7 +462,10 @@ impl Listened {
 
     /// Somebody else is signed in.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        *self = Self::default();
+        *self = Self {
+            version: self.version + 1,
+            ..Self::default()
+        };
         self.look(cx);
         self.look_for_unfinished(cx);
         cx.notify();

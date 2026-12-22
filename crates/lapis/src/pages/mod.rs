@@ -2,6 +2,7 @@
 mod gallery;
 mod liked;
 mod playlist;
+mod podcasts;
 mod unbuilt;
 
 use gpui::{App, AppContext as _, Window};
@@ -28,6 +29,11 @@ pub fn open(route: Route, window: &mut Window, cx: &mut App) -> OpenPage {
         }
         Route::Playlist(id) => {
             let page = cx.new(|cx| playlist::PlaylistPage::new(id, window, cx));
+            OpenPage::new(route, page, cx)
+        }
+        Route::Podcast(id) | Route::FreeEpisodes(id) => {
+            let free = matches!(route, Route::FreeEpisodes(_));
+            let page = cx.new(|cx| podcasts::PodcastPage::new(id, free, window, cx));
             OpenPage::new(route, page, cx)
         }
         #[cfg(feature = "devtools")]

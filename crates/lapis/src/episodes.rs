@@ -151,13 +151,19 @@ pub fn download(episodes: &[Arc<Episode>], cx: &mut App) {
 }
 
 /// Says that episodes were heard to their end, or not at all, and offers to
-/// take it back. `who` stands before that.
-pub fn mark(episodes: &[Arc<Episode>], who: &str, finished: bool, cx: &mut App) {
+/// take it back.
+pub fn mark(episodes: &[Arc<Episode>], finished: bool, cx: &mut App) {
     let listened = services(cx).listened.clone();
     let before = listened.update(cx, |listened, cx| listened.set(episodes, finished, cx));
-    if before.is_empty() {
-        return;
-    }
+    let who = match &*before {
+        [] => return,
+        [(id, _)] => {
+            let one = episodes.iter().find(|episode| episode.id == *id);
+            let number = one.and_then(|episode| episode.number);
+            number.map_or_else(String::new, |number| format!("第 {number} 期"))
+        }
+        many => format!("{} 期", many.len()),
+    };
     let done = if finished {
         "标成听完了"
     } else {
@@ -177,15 +183,6 @@ pub fn mark(episodes: &[Arc<Episode>], who: &str, finished: bool, cx: &mut App) 
     );
 }
 
-fn who(episodes: &[Arc<Episode>]) -> String {
-    match episodes {
-        [one] => one
-            .number
-            .map_or_else(String::new, |number| format!("第 {number} 期")),
-        many => format!("{} 期", many.len()),
-    }
-}
-
 /// Changes how far episodes were heard: to nothing if all of them were heard
 /// to the end, else to that.
 pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
@@ -201,7 +198,7 @@ pub fn marking(episodes: &[Arc<Episode>], cx: &App) -> MenuItem {
         MenuItem::new("标成听完").icon(IconName::Check)
     };
     item.disabled(others.is_empty())
-        .on_select(move |_, cx| mark(&others, &who(&others), !all, cx))
+        .on_select(move |_, cx| mark(&others, !all, cx))
 }
 
 /// Of one episode or of several. `start` plays them.
