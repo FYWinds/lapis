@@ -198,9 +198,10 @@ fn with_window(
     let Some(navigator) = cx.try_global::<Installed>().map(|it| it.0.clone()) else {
         return;
     };
-    let window = navigator.read(cx).window;
-    // Called from the window's own handlers, which hold it.
+    // Called from the window's own handlers, which hold it, and from pages
+    // that are being made, while the navigator is held.
     cx.defer(move |cx| {
+        let window = navigator.read(cx).window;
         let _ = window.update(cx, |_, window, cx| {
             navigator.update(cx, |navigator, cx| change(navigator, window, cx));
         });
