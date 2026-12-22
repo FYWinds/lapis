@@ -13,6 +13,7 @@ use lapis_store::{Cached, Profile, Reply};
 
 use crate::data::stock::{Item, Known, Stock};
 use crate::services::services;
+use crate::text::data as text;
 
 pub type Songs = Stock<Song>;
 
@@ -86,7 +87,7 @@ const NOT_THERE: Playability = Playability::Blocked(Block::NoCopyright);
 fn gone(id: SongId) -> Song {
     Song {
         id,
-        title: "这首歌已经不在了".into(),
+        title: text::song_gone().into(),
         subtitle: None,
         artists: [].into(),
         album: AlbumRef {
@@ -129,7 +130,7 @@ mod tests {
             assert!(songs.song(GONE).is_none());
             assert_eq!(
                 &*songs.shown(GONE).expect("it stands there").title,
-                "这首歌已经不在了"
+                text::song_gone()
             );
         });
     }

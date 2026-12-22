@@ -18,6 +18,7 @@ use crate::lyrics::Metrics;
 use crate::playing::introduction::Introduction;
 use crate::playing::playback::Playback;
 use crate::services::services;
+use crate::text::{common, playing as text};
 
 /// For so long after the user has scrolled it stays where that led.
 const HANDS_OFF: Duration = Duration::from_secs(6);
@@ -335,11 +336,11 @@ impl Render for EpisodeView {
                 vec![div().child(text).children(songs).into_any_element()]
             }
             None if self.playback.read(cx).has_lost_episode() => {
-                let again = Button::new("again", "重试").on_click(|_, _, cx| {
+                let again = Button::new("again", common::retry()).on_click(|_, _, cx| {
                     let playback = services(cx).playback.clone();
                     playback.update(cx, Playback::look_up);
                 });
-                let message = Message::new(IconName::CircleAlert, "这一期没能加载出来")
+                let message = Message::new(IconName::CircleAlert, text::episode_not_loaded())
                     .action(again)
                     .into_any_element();
                 vec![div().my_auto().child(message).into_any_element()]

@@ -14,6 +14,7 @@ use crate::playing::transport::{player, queue};
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, playing_controls as text, playing_queue};
 use crate::things::song_actions::{self, Pick};
 
 fn song_of(track: Track, cx: &App) -> Option<Arc<Song>> {
@@ -40,7 +41,7 @@ fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> M
         let (id, podcast) = (episode.id, episode.podcast.id);
         return menu
             .item(
-                MenuItem::new("复制链接")
+                MenuItem::new(common::copy_link())
                     .icon(IconName::Link)
                     .on_select(move |_, cx| {
                         song_actions::copy_link("program", episode.id.0, &episode.title, cx);
@@ -48,12 +49,12 @@ fn about(menu: Menu, track: Track, episode: Option<Arc<Episode>>, cx: &App) -> M
             )
             .separator()
             .item(
-                MenuItem::new("查看这一期")
+                MenuItem::new(text::see_episode())
                     .icon(IconName::Info)
                     .on_select(move |_, cx| navigator::go(Route::Episode(id), cx)),
             )
             .item(
-                MenuItem::new("查看播客")
+                MenuItem::new(text::see_podcast())
                     .icon(IconName::Podcast)
                     .on_select(move |_, cx| navigator::go(Route::Podcast(podcast), cx)),
             );
@@ -80,7 +81,7 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     };
     let episode = playback.episode().cloned();
     if episode.is_none() {
-        let sleep = MenuItem::new("定时关闭").icon(IconName::Timer);
+        let sleep = MenuItem::new(text::sleep()).icon(IconName::Timer);
         return about(Menu::new(), track, None, cx)
             .item(sleep.submenu(sleep_menu(cx)))
             .separator()
@@ -88,13 +89,13 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
     }
     let menu = Menu::new()
         .item(
-            MenuItem::new("上一期")
+            MenuItem::new(text::previous_episode())
                 .icon(IconName::SkipBackFilled)
                 .disabled(queue(cx).preceding().is_none())
                 .on_select(|_, cx| player(cx).previous()),
         )
         .item(
-            MenuItem::new("下一期")
+            MenuItem::new(text::next_episode())
                 .icon(IconName::SkipForwardFilled)
                 .disabled(queue(cx).following().is_none())
                 .on_select(|_, cx| player(cx).next()),
@@ -107,8 +108,8 @@ pub fn current(_: &mut Window, cx: &mut App) -> Menu {
 
 fn mini_player(cx: &App) -> MenuItem {
     let label = match mini::window(cx) {
-        Some(_) => "关闭迷你播放器",
-        None => "打开迷你播放器",
+        Some(_) => text::close_mini(),
+        None => text::open_mini(),
     };
     MenuItem::new(label)
         .icon(IconName::PictureInPicture)
@@ -130,14 +131,14 @@ pub fn queued(
     let (play, remove) = (pane.clone(), pane.clone());
     let menu = Menu::new()
         .item(
-            MenuItem::new("播放")
+            MenuItem::new(common::play())
                 .icon(IconName::Play)
                 .on_select(move |_, cx| {
                     let _ = play.update(cx, |pane, cx| pane.play(key, cx));
                 }),
         )
         .item(
-            MenuItem::new("移到最前")
+            MenuItem::new(playing_queue::move_first())
                 .icon(IconName::ArrowUp)
                 .disabled(is_first.unwrap_or(true))
                 .on_select(move |_, cx| {
@@ -146,7 +147,7 @@ pub fn queued(
         )
         .separator();
     about(menu, key.1, episode, cx).separator().item(
-        MenuItem::new("从队列移除")
+        MenuItem::new(playing_queue::remove())
             .icon(IconName::X)
             .danger()
             .on_select(move |_, cx| {

@@ -15,6 +15,7 @@ use lapis_player::queue::Source;
 use lapis_ui::{ActiveTheme, format};
 
 use crate::services::services;
+use crate::text::playing as text;
 use crate::things::episodes;
 use crate::things::song_rows::Group;
 
@@ -268,7 +269,7 @@ impl Introduction {
         if self.blocks.is_empty() {
             return div()
                 .text_color(cx.theme().text_tertiary)
-                .child("主播没有写介绍。")
+                .child(text::no_introduction())
                 .into_any_element();
         }
         let now = self.current(cx).map(|at| self.chapters[at].start);
@@ -414,7 +415,7 @@ impl Introduction {
             .flex()
             .items_baseline()
             .gap(px(6.))
-            .child("用到的歌曲")
+            .child(text::songs_used())
             .child(
                 div()
                     .text_size(theme.text_small)

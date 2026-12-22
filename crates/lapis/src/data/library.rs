@@ -13,6 +13,7 @@ use lapis_ui::toast;
 
 use crate::data::asked::or_kept;
 use crate::data::switch::{self, Switch, Telling};
+use crate::text::data as text;
 use crate::{services::services, words};
 
 mod changes;
@@ -261,9 +262,9 @@ impl Switch for SongId {
         if (library.complained).is_none_or(|last| now - last > TOGETHER) {
             library.complained = Some(now);
             let title = if liked {
-                "没能添加到我喜欢的音乐"
+                text::not_liked()
             } else {
-                "没能取消喜欢"
+                text::not_unliked()
             };
             toast(cx, words::failed(title, &error));
         }

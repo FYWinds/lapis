@@ -29,6 +29,7 @@ use crate::playing::track_menu;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
+use crate::text::{common, playing, playing_queue as text};
 use crate::things::episodes;
 use crate::things::song_marks::names;
 
@@ -327,8 +328,14 @@ impl QueuePane {
     }
 
     fn fixed(&self, line: Line, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let count = format::thousands(self.plan.count() + 1);
-        let unit = self.plan.unit;
+        let counted = |count: usize| {
+            let count = format::thousands(count);
+            if self.plan.only_episodes {
+                common::episodes(count)
+            } else {
+                common::songs(count)
+            }
+        };
         match line {
             Line::Title => {
                 let split = !self.plan.line.is_empty();
@@ -347,10 +354,10 @@ impl QueuePane {
                         div()
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
-                            .child("播放队列"),
+                            .child(common::queue()),
                     )
                     .when(self.plan.count() > 0, |title| {
-                        title.child(format!("{count} {unit}"))
+                        title.child(counted(self.plan.count() + 1))
                     })
                     .child(div().flex_1())
                     .children(clear)
@@ -358,7 +365,7 @@ impl QueuePane {
                         BarButton::new("close-queue", IconName::X)
                             .size(px(28.))
                             .icon_size(px(15.))
-                            .tooltip("关闭")
+                            .tooltip(common::close())
                             .act(move |window, cx| {
                                 close(window, cx);
                                 None
@@ -366,19 +373,19 @@ impl QueuePane {
                     }))
                     .into_any_element()
             }
-            Line::Now => self.heading("正在播放".into(), None, cx),
+            Line::Now => self.heading(text::now().into(), None, cx),
             Line::Heading(section) => {
-                let count = format::thousands(self.plan.tracks(section).len());
+                let count = counted(self.plan.tracks(section).len());
                 let split = !self.plan.line.is_empty();
                 let title = match section {
-                    Section::Line => "接下来播放".to_owned(),
-                    Section::List if !split => "接下来".to_owned(),
+                    Section::Line => text::added().to_owned(),
+                    Section::List if !split => text::rest().to_owned(),
                     Section::List if self.plan.queue.heartbeat().is_some() => {
-                        "来自心动模式".to_owned()
+                        text::from_heartbeat().to_owned()
                     }
                     Section::List => match self.plan.queue.source() {
-                        Some(source) => format!("来自《{}》", source.name),
-                        None => "接下来".to_owned(),
+                        Some(source) => text::from(&source.name),
+                        None => text::rest().to_owned(),
                     },
                 };
                 let clear = (split || self.plan.is_brief).then(|| {
@@ -388,33 +395,35 @@ impl QueuePane {
                     };
                     self.clear_button(id, section, cx)
                 });
-                self.heading(format!("{title} · {count} {unit}").into(), clear, cx)
+                self.heading(format!("{title} · {count}").into(), clear, cx)
             }
-            Line::End => self.heading("后面没有了".into(), None, cx),
+            Line::End => self.heading(text::end().into(), None, cx),
             Line::Current => self.current(window, cx),
             Line::Heart => {
                 let seed = self.plan.queue.heartbeat();
+                let mode = playing::mode_heartbeat();
                 let title = seed.and_then(|seed| {
                     let song = services(cx).songs.read(cx).song(seed.song)?;
-                    Some(if seed.was_playing {
-                        format!("心动模式 · 从《{}》开始", song.title)
+                    let why = if seed.was_playing {
+                        text::heartbeat_from(&song.title)
                     } else {
-                        format!("心动模式 · 按你喜欢的《{}》推荐", song.title)
-                    })
+                        text::heartbeat_like(&song.title)
+                    };
+                    Some(format!("{mode} · {why}").into())
                 });
-                let title = title.unwrap_or_else(|| "心动模式".to_owned());
-                let stop = now::text_button("heart-stop", "退出", cx, |_, cx| {
+                let title = title.unwrap_or_else(|| mode.into());
+                let stop = now::text_button("heart-stop", text::leave_heartbeat(), cx, |_, cx| {
                     services(cx).engine.player().leave_heartbeat();
                 });
-                self.note(IconName::HeartPulse, title.into(), stop, px(4.), cx)
+                self.note(IconName::HeartPulse, title, stop, px(4.), cx)
             }
             Line::Hidden => {
-                let go = now::text_button("to-roam", "去漫游页", cx, |_, cx| {
+                let go = now::text_button("to-roam", text::to_roaming(), cx, |_, cx| {
                     navigator::go(Route::Roam, cx);
                 });
                 self.note(
                     IconName::Radio,
-                    "私人漫游里看不到后面的歌".into(),
+                    text::roaming_hidden().into(),
                     go,
                     px(10.),
                     cx,
@@ -430,7 +439,7 @@ impl QueuePane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let this = cx.entity().downgrade();
-        now::text_button(id, "清空", cx, move |_, cx| {
+        now::text_button(id, text::clear(), cx, move |_, cx| {
             let _ = this.update(cx, |this, cx| this.clear(section, cx));
         })
     }
@@ -513,7 +522,8 @@ impl QueuePane {
         {
             let is_recommended =
                 self.plan.queue.heartbeat().is_some() && self.plan.recommended.contains(&track);
-            entry.mark = is_recommended.then(|| Badge::new("推荐").tone(BadgeTone::Line));
+            entry.mark =
+                is_recommended.then(|| Badge::new(text::recommended()).tone(BadgeTone::Line));
         }
         let of = match section {
             Section::Line => 0_usize,

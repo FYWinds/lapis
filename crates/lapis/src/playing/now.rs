@@ -23,6 +23,7 @@ use crate::search::Term;
 use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{account, navigator};
+use crate::text::{common, playing as text};
 use crate::things::{episodes, song_actions};
 use crate::{player, words};
 
@@ -55,7 +56,7 @@ fn artist(artist: &ArtistRef) -> Link {
 
 /// Which one of its podcast an episode is, and from when.
 pub fn issue(episode: &Episode, calendar: &format::Calendar) -> SharedString {
-    let number = episode.number.map(|number| format!("第 {number} 期"));
+    let number = episode.number.map(common::episode_number);
     let words = number.into_iter().chain(episodes::date(episode, calendar));
     words.collect::<Vec<_>>().join(" · ").into()
 }
@@ -177,7 +178,11 @@ impl Now {
                 .on(is_on)
                 .disabled(liked.is_none() && locked.is_none())
                 .locked(locked)
-                .tooltip(if is_on { "取消点赞" } else { "点赞" })
+                .tooltip(if is_on {
+                    text::unthumb()
+                } else {
+                    text::thumb()
+                })
                 .act(move |_, cx| like_episode(episode, cx)),
         )
     }
@@ -211,15 +216,15 @@ pub fn source(queue: &Queue) -> Option<(&'static str, SharedString)> {
         return None;
     }
     if queue.is_roaming() {
-        return Some(("", "私人漫游".into()));
+        return Some(("", common::roaming().into()));
     }
     let source = queue.current()?.source?;
     let kind = match source.origin {
-        Origin::Playlist(_) => "歌单",
-        Origin::Album(_) => "专辑",
-        Origin::Artist(_) => "歌手",
-        Origin::Podcast(_) => "播客",
-        Origin::Search => return Some(("搜索", format!("「{}」", source.name).into())),
+        Origin::Playlist(_) => common::playlist(),
+        Origin::Album(_) => common::album(),
+        Origin::Artist(_) => common::artist(),
+        Origin::Podcast(_) => common::podcast(),
+        Origin::Search => return Some((common::search(), common::quoted(&source.name).into())),
         _ => "",
     };
     Some((kind, source.name.clone().into()))
@@ -278,9 +283,9 @@ pub fn like_episode(episode: EpisodeId, cx: &mut App) -> Option<SharedString> {
     thumbs.update(cx, |thumbs, cx| thumbs.set(episode, liked, cx));
     Some(
         if liked {
-            "已点赞"
+            text::thumb_said()
         } else {
-            "已取消点赞"
+            text::unthumb_said()
         }
         .into(),
     )
@@ -294,7 +299,7 @@ pub fn trouble(cx: &App) -> Option<Trouble> {
     };
     let (icon, text) = match (error.kind, &error.notice) {
         (_, Some(notice)) => (IconName::CircleAlert, notice.clone().into()),
-        (ErrorKind::Offline, None) => (IconName::WifiOff, "网络断开了，放不了".into()),
+        (ErrorKind::Offline, None) => (IconName::WifiOff, text::offline().into()),
         (ErrorKind::NoOutput, None) => (IconName::VolumeX, words::trouble(error)),
         _ => (IconName::CircleAlert, words::trouble(error)),
     };
@@ -307,16 +312,16 @@ pub fn trouble(cx: &App) -> Option<Trouble> {
 
 pub fn quality_name(quality: Quality) -> &'static str {
     match quality {
-        Quality::Standard => "标准",
-        Quality::Higher => "较高",
-        Quality::ExHigh => "极高",
-        Quality::Lossless => "无损",
-        Quality::HiRes => "Hi-Res",
-        Quality::Dolby => "杜比全景声",
-        Quality::JyEffect => "高清环绕声",
-        Quality::JyMaster => "超清母带",
-        Quality::Sky => "沉浸环绕声",
-        Quality::Vivid => "臻音全景声",
+        Quality::Standard => text::quality_standard(),
+        Quality::Higher => text::quality_higher(),
+        Quality::ExHigh => text::quality_exhigh(),
+        Quality::Lossless => text::quality_lossless(),
+        Quality::HiRes => text::quality_hires(),
+        Quality::Dolby => text::quality_dolby(),
+        Quality::JyEffect => text::quality_effect(),
+        Quality::JyMaster => text::quality_master(),
+        Quality::Sky => text::quality_sky(),
+        Quality::Vivid => text::quality_vivid(),
     }
 }
 
@@ -335,8 +340,8 @@ pub fn missing_membership(quality: Quality, cx: &App) -> Option<&'static str> {
     match needs {
         _ if needs <= membership(cx) => None,
         Membership::None => None,
-        Membership::Vip => Some("VIP"),
-        Membership::Svip => Some("SVIP"),
+        Membership::Vip => Some(text::vip()),
+        Membership::Svip => Some(text::svip()),
     }
 }
 
@@ -349,7 +354,7 @@ pub fn membership(cx: &App) -> Membership {
 fn quality_menu(cx: &App) -> Menu {
     let chosen = services(cx).settings.read(cx).sound.quality;
     let has = membership(cx);
-    let menu = Menu::new().label("音质");
+    let menu = Menu::new().label(common::quality());
     QUALITIES.into_iter().fold(menu, |menu, quality| {
         let needs = needs(quality);
         let item = MenuItem::new(quality_name(quality))
@@ -359,8 +364,8 @@ fn quality_menu(cx: &App) -> Menu {
                 crate::settings::change(cx, |settings| settings.sound.quality = quality);
             });
         menu.item(match needs {
-            Membership::Vip if needs > has => item.hint("VIP"),
-            Membership::Svip if needs > has => item.hint("SVIP"),
+            Membership::Vip if needs > has => item.hint(text::vip()),
+            Membership::Svip if needs > has => item.hint(text::svip()),
             _ => item,
         })
     })
@@ -378,11 +383,11 @@ pub fn mode_icon(mode: PlayMode) -> IconName {
 
 pub fn mode_name(mode: PlayMode) -> &'static str {
     match mode {
-        PlayMode::Sequence => "顺序播放",
-        PlayMode::LoopAll => "列表循环",
-        PlayMode::LoopOne => "单曲循环",
-        PlayMode::Shuffle => "随机播放",
-        PlayMode::Heartbeat => "心动模式",
+        PlayMode::Sequence => text::mode_sequence(),
+        PlayMode::LoopAll => text::mode_loop_all(),
+        PlayMode::LoopOne => text::mode_loop_one(),
+        PlayMode::Shuffle => text::mode_shuffle(),
+        PlayMode::Heartbeat => text::mode_heartbeat(),
     }
 }
 
@@ -397,8 +402,8 @@ pub fn mode_menu(cx: &App) -> Menu {
                 .on_select(move |_, cx| services(cx).engine.player().set_roam_repeat(repeat))
         };
         return Menu::new()
-            .item(item("继续漫游", IconName::Radio, false))
-            .item(item("单曲循环", IconName::RepeatOne, true));
+            .item(item(text::keep_roaming(), IconName::Radio, false))
+            .item(item(text::mode_loop_one(), IconName::RepeatOne, true));
     }
     let chosen = services(cx).playback.read(cx).mode();
     PlayMode::ALL.into_iter().fold(Menu::new(), |menu, mode| {
@@ -464,7 +469,7 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
     let queue = &services(cx).playback.read(cx).snapshot().queue;
     let line = div().flex().min_w_0();
     if queue.is_from_line() {
-        return Some(line.child("你加到队列里的"));
+        return Some(line.child(text::source_added()));
     }
     let (kind, name) = source(queue)?;
     let leads = queue.is_roaming()
@@ -489,8 +494,10 @@ pub fn source_line(id: &'static str, ink: Hsla, cx: &App) -> Option<Div> {
                     }
                 })
         });
-    Some(
-        line.child(div().flex_none().child(format!("来自{kind}")))
-            .child(name),
-    )
+    let from = if kind.is_empty() {
+        text::source_other().into()
+    } else {
+        text::source(kind)
+    };
+    Some(line.child(div().flex_none().child(from)).child(name))
 }

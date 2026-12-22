@@ -14,6 +14,7 @@ use lapis_ui::{HeardMark, format};
 use crate::data::days;
 use crate::playing::playback::Turned;
 use crate::services::services;
+use crate::text::data as text;
 
 /// More than the front page shows, for when some of them are heard meanwhile.
 const UNFINISHED: u32 = 8;
@@ -81,7 +82,7 @@ fn mark(progress: &EpisodeProgress) -> Option<HeardMark> {
     is_begun(progress).then(|| {
         let rest = progress.duration.saturating_sub(progress.position);
         let rest = rest.max(Duration::from_secs(60));
-        HeardMark::partly(part(progress), format!("剩 {}", format::length(rest)))
+        HeardMark::partly(part(progress), text::time_left(format::length(rest)))
     })
 }
 

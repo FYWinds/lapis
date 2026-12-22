@@ -13,6 +13,7 @@ use crate::app::keys::{
 };
 use crate::playing::roaming;
 use crate::services::services;
+use crate::text::{common, playing_controls as text};
 
 /// How fast a podcast can play by one press.
 pub const SPEEDS: [f32; 5] = [0.75, 1., 1.25, 1.5, 2.];
@@ -90,25 +91,25 @@ impl Buttons {
 
     pub fn back_face(self) -> (IconName, &'static str) {
         match self.back {
-            Back::Previous => (IconName::SkipBackFilled, "上一首"),
-            Back::Dislike => (IconName::ThumbsDown, "不喜欢"),
-            Back::Leap => (IconName::Rewind, "退 15 秒"),
+            Back::Previous => (IconName::SkipBackFilled, common::previous()),
+            Back::Dislike => (IconName::ThumbsDown, common::dislike()),
+            Back::Leap => (IconName::Rewind, text::leap_back_short()),
         }
     }
 
     pub fn play_face(self) -> (IconName, &'static str) {
         match self.play {
-            Play::Start => (IconName::PlayFilled, "播放"),
-            Play::Pause => (IconName::PauseFilled, "暂停"),
-            Play::Retry => (IconName::PlayFilled, "再试一次"),
+            Play::Start => (IconName::PlayFilled, common::play()),
+            Play::Pause => (IconName::PauseFilled, common::pause()),
+            Play::Retry => (IconName::PlayFilled, common::try_again()),
         }
     }
 
     pub fn on_face(self) -> (IconName, &'static str) {
         if self.is_episode() {
-            (IconName::FastForward, "进 15 秒")
+            (IconName::FastForward, text::leap_on_short())
         } else {
-            (IconName::SkipForwardFilled, "下一首")
+            (IconName::SkipForwardFilled, common::next())
         }
     }
 }
@@ -193,9 +194,9 @@ pub fn toggle_desktop_lyrics(cx: &mut App) -> &'static str {
     let shown = !services(cx).settings.read(cx).desktop_lyrics.shown;
     crate::settings::change(cx, |settings| settings.desktop_lyrics.shown = shown);
     if shown {
-        "桌面歌词已打开"
+        text::show_lyrics_said()
     } else {
-        "桌面歌词已关闭"
+        text::hide_lyrics_said()
     }
 }
 

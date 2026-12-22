@@ -50,8 +50,8 @@ pub struct Plan {
     /// Where the rows of the line and of the list begin.
     starts: [f32; 2],
     pub height: f32,
-    /// What tracks are counted in.
-    pub unit: &'static str,
+    /// Tracks are counted as episodes, not as songs.
+    pub only_episodes: bool,
     /// It begins with what is to come.
     pub is_brief: bool,
 }
@@ -113,7 +113,7 @@ impl Plan {
             fixed,
             starts,
             height: at + BOTTOM,
-            unit: if only_episodes { "期" } else { "首" },
+            only_episodes,
             is_brief,
             queue,
         }

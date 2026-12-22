@@ -19,6 +19,7 @@ use crate::engine::{Engine, EpisodeSpot};
 use crate::playing::{introduction::Chapters, roaming};
 use crate::services::services;
 use crate::shell::{navigator, route::Route};
+use crate::text::{common, playing as text};
 use crate::words;
 
 /// The ones that need less of a membership first.
@@ -108,22 +109,23 @@ fn is_moving(state: &PlayState) -> bool {
 
 /// Roaming came to the last song there was, and to no other.
 fn no_next(error: &Error, again: fn(&Player)) -> Toast {
-    words::failed("下一首没能加载出来", error)
-        .action("重试", move |_, cx| again(services(cx).engine.player()))
+    words::failed(text::next_not_loaded(), error).action(common::retry(), move |_, cx| {
+        again(services(cx).engine.player())
+    })
 }
 
 fn setback(setback: &Setback) -> Toast {
     let title = match setback.kind {
         SetbackKind::Heartbeat => {
-            return Toast::new("心动模式没能开启，先用列表循环").tone(ToastTone::Error);
+            return Toast::new(text::heartbeat_failed()).tone(ToastTone::Error);
         }
-        SetbackKind::Roam => "没能开始漫游",
-        SetbackKind::Dislike => "没能告诉服务器你不喜欢这首歌",
-        SetbackKind::UndoDislike => "没能撤销",
+        SetbackKind::Roam => text::roaming_failed(),
+        SetbackKind::Dislike => text::dislike_failed(),
+        SetbackKind::UndoDislike => common::not_undone(),
     };
     Toast::new(title)
         .description(if setback.error.kind == ErrorKind::NotFound {
-            "暂时没有可以漫游的歌".into()
+            text::nothing_to_roam().into()
         } else {
             words::trouble(&setback.error)
         })
@@ -145,11 +147,11 @@ pub fn no_heartbeat(cx: &gpui::App) -> Option<&'static str> {
     let services = services(cx);
     let library = services.library.read(cx);
     if library.user().is_none() {
-        Some("登录后可用")
+        Some(text::needs_account())
     } else if services.network.read(cx).is_offline() {
-        Some("离线时不可用")
+        Some(text::needs_network())
     } else if library.liked().next().is_none() {
-        Some("先喜欢几首歌")
+        Some(text::needs_likes())
     } else {
         None
     }
@@ -226,7 +228,7 @@ impl Playback {
             _ => {}
         }
         if is_time_up(&before, now) {
-            let stopped = Toast::new("时间到了，已停止播放");
+            let stopped = Toast::new(text::time_up());
             toast(cx, stopped.icon(IconName::Timer));
         }
         let track = |snapshot: &Snapshot| snapshot.queue.current().map(|entry| entry.track);
@@ -292,7 +294,7 @@ impl Playback {
         if placed == Some(track) || navigator::is_at(Route::Episode(id), cx) {
             return;
         }
-        let resumed = Toast::new(format!("从 {} 接着听", format::clock(at)));
+        let resumed = Toast::new(text::resumed(format::clock(at)));
         let again = move |_: &mut gpui::Window, cx: &mut App| {
             let services = services(cx);
             if services.playback.read(cx).track() == Some(track) {
@@ -301,7 +303,9 @@ impl Playback {
         };
         self.said = Some(show_toast(
             cx,
-            resumed.icon(IconName::History).action("从头播放", again),
+            resumed
+                .icon(IconName::History)
+                .action(text::resumed_again(), again),
         ));
     }
 
@@ -642,7 +646,7 @@ impl Playback {
         if let Err(why) = services(cx).engine.player().play(list, start, source) {
             let words = match (why, start) {
                 // What is wrong with the first says little about the rest.
-                (Refused::Blocked(_), None) => "这里没有能播放的歌",
+                (Refused::Blocked(_), None) => text::nothing_playable(),
                 _ => words::refused(why),
             };
             toast(cx, Toast::new(words));

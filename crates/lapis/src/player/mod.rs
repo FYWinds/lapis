@@ -44,6 +44,7 @@ use crate::playing::{
 };
 use crate::services::services;
 use crate::shell::{installed, navigator::Navigator, side_panel::SidePanel};
+use crate::text::common;
 
 const OPEN: Duration = Duration::from_millis(560);
 const SWITCH: Duration = Duration::from_millis(600);
@@ -425,7 +426,7 @@ impl PlayerPage {
             .size(px(36.))
             .icon_size(px(20.))
             .color(theme.text)
-            .tooltip("收起")
+            .tooltip(common::collapse())
             .act({
                 let this = cx.weak_entity();
                 move |_, cx| {
