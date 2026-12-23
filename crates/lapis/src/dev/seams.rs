@@ -94,9 +94,9 @@ pub fn space(real: Space, cx: &App) -> Space {
 /// `LAPIS_DEV_DISCORD_ID` names another application, and
 /// `LAPIS_DEV_DISCORD_PIPE` what the pipe is called before its number. What is
 /// made up only goes to a pipe that was named.
-pub fn discord(application: Option<&str>, cx: &App) -> Option<Place> {
+pub fn discord(application: &str, cx: &App) -> Option<Place> {
     let named = std::env::var("LAPIS_DEV_DISCORD_ID").ok();
-    let usual = Place::usual(named.or_else(|| application.map(Into::into))?);
+    let usual = Place::usual(named.as_deref().unwrap_or(application));
     match std::env::var("LAPIS_DEV_DISCORD_PIPE") {
         Ok(pipe) => Some(Place { pipe, ..usual }),
         Err(_) => (!cx.has_global::<MadeUp>()).then_some(usual),

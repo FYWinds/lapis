@@ -91,8 +91,8 @@ pub fn space(real: Space, _: &App) -> Space {
 }
 
 /// Where Discord is told what plays, as this application. `None` if nowhere.
-pub fn discord(application: Option<&str>, _: &App) -> Option<Place> {
-    application.map(Place::usual)
+pub fn discord(application: &str, _: &App) -> Option<Place> {
+    Some(Place::usual(application))
 }
 
 /// What was heard on this machine, for a profile that has nothing yet.

@@ -23,8 +23,7 @@ use crate::things::{
 };
 
 /// The number of the application at Discord that the activity is shown under.
-/// Without one there is nothing to turn on, and nobody sees the setting.
-const APPLICATION: Option<&str> = None;
+const APPLICATION: &str = "1585186974376132722";
 
 /// How wide a cover Discord gets, in pixels.
 const COVER: u32 = 400;
