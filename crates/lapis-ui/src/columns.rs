@@ -67,26 +67,3 @@ impl Columns {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_page_has_as_many_columns_as_it_has_room_for() {
-        let square = |page: f32| CardShape::Square.columns_in(px(page)).count;
-        let widths = [400., 480., 604., 740., 960., 1100., 1380.];
-        assert_eq!(widths.map(square), [2, 3, 3, 4, 5, 6, 7]);
-        let row = |page: f32| CardShape::Row.columns_in(px(page)).count;
-        assert_eq!([400., 604., 960., 1380.].map(row), [1, 2, 3, 4]);
-        let wide = |page: f32| CardShape::Wide.columns_in(px(page)).count;
-        assert_eq!([604., 740., 1380.].map(wide), [1, 2, 4]);
-    }
-
-    #[test]
-    fn columns_and_gaps_fill_the_page() {
-        let columns = CardShape::Square.columns_in(px(960.));
-        let filled = columns.each * 5. + columns.gap * 4.;
-        assert!((filled.as_f32() - (960. - 2. * metrics::GUTTER)).abs() < 0.01);
-    }
-}

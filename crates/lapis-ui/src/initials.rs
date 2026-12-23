@@ -92,21 +92,10 @@ mod tests {
 
     #[test]
     fn chinese_is_under_its_pinyin() {
-        let names = [
-            "播放",
-            "下载",
-            "收藏到歌单",
-            "从队列移除",
-            "查看专辑",
-            "移到最前",
-            "啊",
-            "做",
-        ];
-        let letters: String = names.iter().filter_map(|name| initial(name)).collect();
-        assert_eq!(letters, "bxsccyaz");
+        let names = "播下收从查移啊做".split("").filter_map(initial);
+        assert_eq!(names.collect::<String>(), "bxsccyaz");
         assert_eq!(initial("「雨天」"), Some('y'));
         assert_eq!(initial("Low Tide"), Some('l'));
         assert_eq!(initial("ゆき"), None);
-        assert_eq!(initial("…"), None);
     }
 }

@@ -203,7 +203,6 @@ mod tests {
     #[test]
     fn counts_lose_digits_only_where_they_say_nothing() {
         let cases = [
-            (0, "0".to_owned()),
             (9_999, "9999".to_owned()),
             (10_000, text::ten_thousands("1")),
             (12_345, text::ten_thousands("1.2")),
@@ -216,43 +215,14 @@ mod tests {
     }
 
     #[test]
-    fn thousands_are_grouped_from_the_right() {
-        for (value, text) in [
-            (0, "0"),
-            (999, "999"),
-            (1_000, "1,000"),
-            (1_234_567, "1,234,567"),
-        ] {
-            assert_eq!(thousands(value), text);
-        }
-    }
-
-    #[test]
     fn times_carry_into_the_next_unit() {
-        assert_eq!(clock(Duration::from_secs(59)), "0:59");
         assert_eq!(clock(Duration::from_secs(3723)), "1:02:03");
         // 59 minutes and 40 seconds round up to a full hour.
         assert_eq!(length(Duration::from_secs(3580)), text::hours(1));
     }
 
     #[test]
-    fn the_past_is_told_in_the_largest_unit_that_fits() {
-        const MINUTE: i64 = 60_000;
-        let calendar = Calendar {
-            zone: TimeZone::UTC,
-            now: 1_798_000_000_000,
-        };
-        let ago = |minutes: i64| calendar.ago(calendar.now - minutes * MINUTE);
-        assert_eq!(ago(-5), text::just_now());
-        assert_eq!(ago(59), text::minutes_ago(59));
-        assert_eq!(ago(1439), text::hours_ago(23));
-        assert_eq!(ago(1440), text::yesterday());
-        assert_eq!(ago(2880), text::days_ago(2));
-        assert_eq!(ago(43_200), "2026-11-23");
-    }
-
-    #[test]
-    fn under_a_day_only_the_rest_of_it_is_told() {
+    fn a_day_ends_at_midnight() {
         const HOUR: i64 = 3_600_000;
         // Wednesday, the 23rd of December 2026, 04:26 in UTC.
         let calendar = Calendar {

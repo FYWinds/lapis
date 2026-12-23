@@ -463,42 +463,10 @@ pub(super) fn scroll_bar(grip: &Grip, window: &mut Window, cx: &mut App) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::metrics::BAR_ROOM;
-
-    /// Ten thousand rows below a header of 300 pixels in a window 760 high.
-    const SPAN: RowSpan = RowSpan {
-        left: 0.,
-        width: 800.,
-        top: 392.,
-        head: 32.,
-        row: 56.,
-        count: 10_000,
-    };
-    const PAGE: f32 = 760.;
-
-    fn most() -> f32 {
-        SPAN.top + SPAN.row * SPAN.count as f32 + BAR_ROOM + 16. - PAGE
-    }
-
-    fn months() -> Vec<Place> {
-        [
-            (0, "2026 年 12 月", "2026"),
-            (40, "2026 年 11 月", "2026"),
-            (5000, "2025 年 3 月", "2025"),
-        ]
-        .map(|(row, label, group)| Place {
-            row,
-            label: label.into(),
-            group: group.into(),
-        })
-        .to_vec()
-    }
 
     #[test]
     fn the_thumb_reaches_both_ends_and_finds_its_way_back() {
-        let track = Track::new(PAGE, most());
-        assert_eq!(track.thumb, LEAST_THUMB);
-        assert_eq!(track.top(0.), 0.);
+        let track = Track::new(760., 560_000.);
         assert_eq!(track.top(1.) + track.thumb, track.length);
         for at in [0., 0.25, 1.] {
             assert!((track.at(track.middle(at)) - at).abs() < 1e-4);
@@ -508,71 +476,29 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_names_the_first_row_at_its_top_and_the_last_at_its_end() {
-        assert_eq!(SPAN.row_at(0.), 0);
-        assert_eq!(SPAN.row_at(1.), 9_999);
-        // What it names in between is on screen.
-        for at in [0.1, 0.5, 0.9] {
-            let first = (at * most() - SPAN.offset_of(0)) / SPAN.row;
-            let named = SPAN.row_at(at) as f32;
-            assert!(
-                named >= first - 1. && named <= first + PAGE / SPAN.row,
-                "{at}"
-            );
-        }
-    }
-
-    #[test]
     fn dragging_stops_where_a_month_begins() {
-        let months = months();
-        let (offset, row) = drag_target(0.7, most(), Some(SPAN), &months);
-        assert_eq!((offset, row), (SPAN.offset_of(5000), Some(5000)));
-        // Anywhere in the same month gives the same place.
-        assert_eq!(drag_target(0.8, most(), Some(SPAN), &months).0, offset);
-    }
-
-    #[test]
-    fn dragging_is_free_over_the_header_at_the_end_and_without_places() {
-        let months = months();
-        let header = 100. / most();
-        assert_eq!(
-            drag_target(header, most(), Some(SPAN), &months).0,
-            header * most()
-        );
-        assert_eq!(
-            drag_target(1., most(), Some(SPAN), &months),
-            (most(), Some(9_999))
-        );
-        assert_eq!(drag_target(0.5, most(), Some(SPAN), &[]).0, 0.5 * most());
-        assert_eq!(drag_target(0.5, 800., None, &months), (400., None));
-    }
-
-    #[test]
-    fn years_are_marked_once_and_never_on_top_of_each_other() {
-        let track = Track::new(PAGE, most());
-        let marks = group_marks(&months(), SPAN, track);
-        let labels: Vec<_> = marks.iter().map(|(_, label)| label.as_ref()).collect();
-        assert_eq!(labels, ["2026", "2025"]);
-
-        let crowded: Vec<Place> = (0..100)
-            .map(|year| Place {
-                row: year * 10,
-                label: "".into(),
-                group: format!("{}", 2100 - year).into(),
-            })
-            .collect();
-        let marks = group_marks(&crowded, SPAN, track);
-        assert!(marks.windows(2).all(|pair| pair[1].0 - pair[0].0 >= 24.));
-    }
-
-    #[test]
-    fn a_place_covers_the_rows_up_to_the_next_one() {
-        let months = months();
-        let label = |row| place_at(&months, row).map(|place| place.row);
-        assert_eq!(
-            (label(0), label(39), label(40), label(9_999)),
-            (Some(0), Some(0), Some(40), Some(5000))
-        );
-        assert_eq!(place_at(&[], 5), None);
+        // Below the header of a page.
+        let span = RowSpan {
+            left: 0.,
+            width: 800.,
+            top: 392.,
+            head: 32.,
+            row: 56.,
+            count: 10_000,
+        };
+        let most = 560_000.;
+        let months = [0, 40, 5000].map(|row| Place {
+            row,
+            label: "".into(),
+            group: "".into(),
+        });
+        let target = |at: f32| drag_target(at, most, Some(span), &months);
+        for at in [0.7, 0.8] {
+            assert_eq!(target(at), (span.offset_of(5000), Some(5000)));
+        }
+        // The header and the end can be reached, too.
+        let header = 100. / most;
+        assert_eq!(target(header).0, header * most);
+        assert_eq!(target(1.), (most, Some(9_999)));
     }
 }

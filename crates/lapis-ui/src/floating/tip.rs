@@ -117,22 +117,6 @@ fn next_number(window: &Window, cx: &mut App) -> usize {
     floats.tips
 }
 
-/// Where what a tooltip is about is, unless that is on its way out.
-#[cfg(test)]
-pub(super) fn anchor(window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-    let tip = shown_in(window, cx)?.tip.as_ref()?;
-    (!matches!(tip.state, TipState::Leaving(_))).then_some(tip.anchor)
-}
-
-/// What is said in this window.
-#[cfg(test)]
-pub(crate) fn tip_text(window: &Window, cx: &App) -> Option<SharedString> {
-    shown_in(window, cx)?
-        .tip
-        .as_ref()
-        .map(|tip| tip.text.text().clone())
-}
-
 /// Shows a tooltip at once: at a point the pointer is choosing, such as a time
 /// on the progress rim, until [`hide_tip`].
 pub fn point_tip(

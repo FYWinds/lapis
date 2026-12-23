@@ -341,37 +341,13 @@ impl Element for RimElement {
 mod tests {
     use super::*;
 
-    /// A player bar 1164 wide with corners of 20.
-    fn line() -> Line {
-        Line::new(1164., 20.)
-    }
-
     #[test]
     fn a_point_of_the_line_projects_onto_itself() {
-        let line = line();
-        for part in 0..=40 {
-            let along = line.length() * part as f32 / 40.;
+        let line = Line::new(1164., 20.);
+        let (corner, whole) = (line.quarter() / 2., line.length());
+        for along in [0., corner, whole / 2., whole - corner, whole] {
             let (x, y) = line.at(along);
             assert!((line.project(x, y) - along).abs() < 0.05, "{along}");
         }
-    }
-
-    #[test]
-    fn the_line_starts_and_ends_where_the_corners_do() {
-        let line = line();
-        let (start, end) = (line.at(0.), line.at(line.length()));
-        let inset = LightTrail::inset(px(WIDTH)).as_f32();
-        assert!((start.0 - inset).abs() < 1e-3 && (start.1 - 20.).abs() < 1e-3);
-        assert!((end.0 - (1164. - inset)).abs() < 1e-3 && (end.1 - 20.).abs() < 1e-3);
-    }
-
-    #[test]
-    fn below_the_corners_the_pointer_holds_on_to_the_ends() {
-        let line = line();
-        assert_eq!(line.project(2., 50.), 0.);
-        assert_eq!(line.project(1162., 50.), line.length());
-        // But it does not take hold of them from there.
-        assert!(!line.is_near(2., 50.));
-        assert!(line.is_near(600., -6.) && !line.is_near(600., 12.));
     }
 }

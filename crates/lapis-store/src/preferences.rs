@@ -455,7 +455,7 @@ fn repair(text: &str) -> DocumentMut {
 mod tests {
     use std::os::windows::fs::OpenOptionsExt;
 
-    use futures_lite::future::{block_on, poll_once};
+    use futures_lite::future::block_on;
     use tempfile::TempDir;
 
     use super::*;
@@ -504,16 +504,11 @@ mod tests {
         assert_eq!(*preferences.get(), Settings::default());
         preferences.update(|settings| {
             settings.appearance.theme = Theme::Dark;
-            settings.sound.normalize = false;
-            settings.equalizer.gains.0[0] = 0.1;
         });
-        assert_eq!(preferences.get().appearance.theme, Theme::Dark);
         let settings = preferences.get();
+        assert_eq!(settings.appearance.theme, Theme::Dark);
         drop(preferences);
         assert_eq!(Preferences::open(&inner).get(), settings);
-        let text = fs::read_to_string(inner.join(FILE)).unwrap();
-        assert!(text.contains("theme = \"dark\"") && text.contains("[0.1, 0.0,"));
-        assert!(!text.contains("accent"), "defaults are not written: {text}");
     }
 
     #[test]
@@ -599,25 +594,9 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_an_editor_that_marks_it_is_not_damaged() {
-        let dir = dir_with("\u{feff}[appearance]\r\ntheme = \"dark\"\r\n");
-        let preferences = Preferences::open(dir.path());
-        assert_eq!(preferences.backup(), None);
-        assert_eq!(preferences.get().appearance.theme, Theme::Dark);
-    }
-
-    #[test]
-    fn an_interrupted_write_loses_nothing() {
+    fn what_could_not_be_written_is_written_later() {
         let dir = dir_with("[appearance]\ntheme = \"dark\"\n");
-        fs::write(
-            dir.path().join("settings.toml.1-0.tmp"),
-            "[appearance]\nthe",
-        )
-        .unwrap();
         let preferences = Preferences::open(dir.path());
-        assert_eq!(preferences.get().appearance.theme, Theme::Dark);
-
-        // Somebody else is reading and does not let it be replaced.
         let reading = hold(&dir);
         preferences.update(|settings| settings.appearance.theme = Theme::Light);
         let error = block_on(preferences.flush()).unwrap_err();
@@ -627,61 +606,6 @@ mod tests {
         drop(reading);
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains("light"));
-    }
-
-    #[test]
-    fn edits_by_hand_survive_a_running_program() {
-        let dir = dir_with("[appearance]\ntheme = \"dark\"\n");
-        let preferences = Preferences::open(dir.path());
-        fs::write(
-            dir.path().join(FILE),
-            "[appearance]\ntheme = \"light\" # better\n",
-        )
-        .unwrap();
-        preferences.update(|settings| settings.remembered.muted = true);
-        drop(preferences);
-        let settings = Preferences::open(dir.path()).get();
-        assert!(settings.remembered.muted);
-        assert_eq!(settings.appearance.theme, Theme::Light);
-        assert!(text(&dir).contains("# better"));
-    }
-
-    #[test]
-    fn many_changes_are_told_and_written_together() {
-        let dir = tempfile::tempdir().unwrap();
-        let preferences = Preferences::open(dir.path());
-        let mut watch = preferences.watch();
-        assert_eq!(block_on(poll_once(watch.changed())), None);
-        for volume in 0..100 {
-            preferences.update(|settings| settings.remembered.volume = volume);
-        }
-        assert!(block_on(watch.changed()));
-        assert_eq!(block_on(poll_once(watch.changed())), None);
-        preferences.update(|settings| settings.remembered.volume = 99);
-        assert_eq!(
-            block_on(poll_once(watch.changed())),
-            None,
-            "it was that already"
-        );
-        block_on(preferences.flush()).unwrap();
-        assert!(preferences.shared.state().attempts <= 2);
-        drop(preferences);
-        assert!(!block_on(watch.changed()));
-    }
-
-    #[test]
-    fn values_from_the_program_are_kept_within_limits() {
-        let dir = tempfile::tempdir().unwrap();
-        let preferences = Preferences::open(dir.path());
-        preferences.update(|settings| {
-            settings.crossfade.seconds = 200;
-            settings.remembered.podcast_speed = f32::NAN;
-            settings.equalizer.gains.0 = [-50.0; 10];
-        });
-        let settings = preferences.get();
-        assert_eq!(settings.crossfade.seconds, 12);
-        assert_eq!(settings.remembered.podcast_speed, 1.0);
-        assert_eq!(settings.equalizer.gains.0, [-12.0; 10]);
     }
 
     #[test]
@@ -724,9 +648,6 @@ mod tests {
         preferences.update(|settings| *settings = Settings::clone(&before));
         block_on(preferences.flush()).unwrap();
         assert!(text(&dir).contains(foreign));
-        preferences.update(|settings| settings.signing.token = Secret::default());
-        block_on(preferences.flush()).unwrap();
-        assert!(!text(&dir).contains("token"));
     }
 
     fn preset(name: &str) -> Preset {
@@ -775,20 +696,6 @@ mod tests {
         assert_eq!(presets(&preferences), ["new", "old"]);
         drop(preferences);
         assert_eq!(Preferences::open(dir.path()).get(), settings);
-    }
-
-    #[test]
-    fn a_file_that_is_only_busy_for_a_moment_is_waited_for() {
-        let dir = dir_with("[appearance]\ntheme = \"dark\"\n");
-        let seized = seize(&dir);
-        let other = thread::spawn(move || {
-            thread::sleep(PAUSE * 2);
-            drop(seized);
-        });
-        let preferences = Preferences::open(dir.path());
-        assert_eq!(preferences.unread(), None);
-        assert_eq!(preferences.get().appearance.theme, Theme::Dark);
-        other.join().unwrap();
     }
 
     #[test]

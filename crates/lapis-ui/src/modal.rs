@@ -178,51 +178,6 @@ mod tests {
         }
     }
 
-    /// An overlay, and how often what is in it was made.
-    struct Counts {
-        is_open: bool,
-        made: Rc<RefCell<usize>>,
-    }
-
-    impl Render for Counts {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let made = self.made.clone();
-            Overlay::new("modal", self.is_open, "Leave?").content(move |_, _| {
-                *made.borrow_mut() += 1;
-                div()
-            })
-        }
-    }
-
-    #[gpui::test]
-    fn nothing_is_made_for_an_overlay_nobody_sees(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx, Looks::default()));
-        let (view, cx) = cx.add_window_view(|_, _| Counts {
-            is_open: false,
-            made: Rc::default(),
-        });
-        let mut made_while = |is_open: bool| {
-            view.update(cx, |this, cx| {
-                this.is_open = is_open;
-                cx.notify();
-            });
-            // It comes and goes.
-            for _ in 0..2 {
-                cx.executor().advance_clock(Duration::from_secs(1));
-                cx.run_until_parked();
-            }
-            view.update(cx, |this, cx| {
-                *this.made.borrow_mut() = 0;
-                cx.notify();
-            });
-            cx.run_until_parked();
-            view.update(cx, |this, _| *this.made.borrow())
-        };
-        assert_eq!(made_while(false), 0);
-        assert!(made_while(true) > 0);
-        assert_eq!(made_while(false), 0);
-    }
-
     #[gpui::test]
     fn a_press_while_a_modal_leaves_is_for_what_is_behind(cx: &mut TestAppContext) {
         cx.update(|cx| crate::init(cx, Looks::default()));

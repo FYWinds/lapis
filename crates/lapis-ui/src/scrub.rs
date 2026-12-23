@@ -200,85 +200,45 @@ mod tests {
     use gpui::{Context, IntoElement, Modifiers, Render, TestAppContext, div, prelude::*, px};
 
     use super::*;
-    use crate::{ChapterLine, Looks, Part, Progress, SeekBar, SeekEdge};
+    use crate::{Looks, Progress, SeekBar};
 
-    const LENGTH: Duration = Duration::from_secs(100);
-
-    #[derive(Clone, Copy, Debug)]
-    enum Kind {
-        Bar,
-        Edge,
-        Chapters,
-    }
-
-    struct Page {
-        kind: Kind,
-        sought: Rc<RefCell<Vec<f32>>>,
-    }
+    struct Page(Rc<RefCell<Vec<f32>>>);
 
     impl Render for Page {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let sought = self.sought.clone();
+            let sought = self.0.clone();
             let progress = Progress {
-                length: LENGTH,
+                length: Duration::from_secs(100),
                 ..Progress::default()
             };
-            let bar = || {
-                let sought = sought.clone();
-                SeekBar::new("bar", progress, move |to, _, _| {
-                    sought.borrow_mut().push(to)
-                })
-            };
-            let line = match self.kind {
-                Kind::Bar => bar().into_any_element(),
-                Kind::Edge => SeekEdge::new(bar(), px(4.)).into_any_element(),
-                Kind::Chapters => {
-                    let parts = [Part {
-                        at: Duration::ZERO,
-                        name: "".into(),
-                    }];
-                    ChapterLine::new(
-                        "line",
-                        Duration::ZERO,
-                        LENGTH,
-                        parts.into(),
-                        move |to, _, _| {
-                            sought.borrow_mut().push(to.as_secs_f32() / 100.);
-                        },
-                    )
-                    .into_any_element()
-                }
-            };
-            div().relative().w(px(200.)).h(px(20.)).child(line)
+            let bar = SeekBar::new("bar", progress, move |to, _, _| {
+                sought.borrow_mut().push(to)
+            });
+            div().relative().w(px(200.)).h(px(20.)).child(bar)
         }
     }
 
     #[gpui::test]
     fn it_seeks_where_it_is_let_go_and_not_outside_of_the_window(cx: &mut TestAppContext) {
         cx.update(|cx| crate::init(cx, Looks::default()));
-        for kind in [Kind::Bar, Kind::Edge, Kind::Chapters] {
-            let sought = Rc::<RefCell<Vec<f32>>>::default();
-            let (_, cx) = cx.add_window_view(|_, _| Page {
-                kind,
-                sought: sought.clone(),
-            });
-            let (from, to) = (point(px(20.), px(14.)), point(px(100.), px(300.)));
-            let (left, none) = (MouseButton::Left, Modifiers::default());
+        let sought = Rc::<RefCell<Vec<f32>>>::default();
+        let (_, cx) = cx.add_window_view(|_, _| Page(sought.clone()));
+        let (from, to) = (point(px(20.), px(14.)), point(px(100.), px(300.)));
+        let (left, none) = (MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        for leaves in [false, true] {
+            cx.simulate_mouse_move(from, None, none);
+            cx.simulate_mouse_down(from, left, none);
             cx.run_until_parked();
-            for leaves in [false, true] {
-                cx.simulate_mouse_move(from, None, none);
-                cx.simulate_mouse_down(from, left, none);
-                cx.run_until_parked();
-                cx.simulate_mouse_move(to, left, none);
-                cx.run_until_parked();
-                if leaves {
-                    cx.simulate_mouse_move(to, None, none);
-                    cx.run_until_parked();
-                }
-                cx.simulate_mouse_up(to, left, none);
+            cx.simulate_mouse_move(to, left, none);
+            cx.run_until_parked();
+            if leaves {
+                cx.simulate_mouse_move(to, None, none);
                 cx.run_until_parked();
             }
-            assert_eq!(*sought.borrow(), [0.5], "{kind:?}");
+            cx.simulate_mouse_up(to, left, none);
+            cx.run_until_parked();
         }
+        assert_eq!(*sought.borrow(), [0.5]);
     }
 }

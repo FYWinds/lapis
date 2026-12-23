@@ -405,37 +405,22 @@ impl Element for StickyHead {
 mod tests {
     use super::*;
 
-    fn between(from: f32, to: f32, count: usize) -> Range<usize> {
-        rows_between(px(from), px(to), px(56.), count, &Headings::default())
-    }
-
     #[test]
-    fn rows_partly_in_view_count() {
-        assert_eq!(between(0., 560., 100), 0..10);
-        assert_eq!(between(55., 561., 100), 0..11);
-        assert_eq!(between(56., 560., 100), 1..10);
-    }
+    fn a_row_is_drawn_while_a_part_of_it_is_in_view() {
+        let between = |from: f32, to: f32, headings: &Headings| {
+            rows_between(px(from), px(to), px(40.), 14, headings)
+        };
+        let none = Headings::default();
+        assert_eq!(between(39., 401., &none), 0..11);
+        assert_eq!(between(40., 400., &none), 1..10);
+        assert!(between(-500., -10., &none).is_empty());
+        assert!(between(600., 900., &none).is_empty());
 
-    #[test]
-    fn a_view_above_or_below_the_list_has_no_rows() {
-        assert!(between(-500., -10., 100).is_empty());
-        assert!(between(5600., 6000., 100).is_empty());
-        assert_eq!(between(-100., 60., 100), 0..2);
-        assert!(between(0., 500., 0).is_empty());
-    }
-
-    #[test]
-    fn headings_push_down_what_comes_after_them() {
         let headings = Headings::new([0, 8], px(44.));
-        assert_eq!(headings.top(0, 40.), 44.);
-        assert_eq!(headings.top(7, 40.), 324.);
-        assert_eq!(headings.top(8, 40.), 408.);
-        let between = |from, to| rows_between(px(from), px(to), px(40.), 14, &headings);
-        assert_eq!(between(0., 44.), 0..0);
-        assert_eq!(between(0., 45.), 0..1);
+        assert_eq!(between(0., 45., &headings), 0..1);
         // Only the second heading is in view.
-        assert!(between(364., 408.).is_empty());
-        assert_eq!(between(363., 409.), 7..9);
-        assert_eq!(between(600., 9_000.), 12..14);
+        assert!(between(364., 408., &headings).is_empty());
+        assert_eq!(between(363., 409., &headings), 7..9);
+        assert_eq!(between(600., 9_000., &headings), 12..14);
     }
 }

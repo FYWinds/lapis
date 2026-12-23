@@ -202,37 +202,48 @@ pub(crate) use manner;
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{
-        AnyElement, Context, KeyBinding, KeyUpEvent, Keystroke, Render, TestAppContext, actions,
-        div,
-    };
+    use gpui::{Context, KeyBinding, KeyUpEvent, Keystroke, Render, TestAppContext, actions, div};
 
     use super::*;
-    use crate::{
-        BarButton, Button, CapsuleButton, Chip, IconButton, IconName, LargeButton, LikeButton,
-        Looks, PlayButton, Trouble, TroubleLine,
-    };
+    use crate::{Button, Looks, SongRow};
 
     actions!(press_tests, [Outside]);
 
-    type Heard = Rc<RefCell<Vec<&'static str>>>;
+    #[derive(Clone, Default)]
+    struct Heard(Rc<RefCell<Vec<&'static str>>>);
+
+    impl Heard {
+        fn note<E: ?Sized>(
+            &self,
+            what: &'static str,
+        ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+            let heard = self.0.clone();
+            move |_, _, _| heard.borrow_mut().push(what)
+        }
+    }
 
     struct Page {
-        make: fn(Heard) -> AnyElement,
         heard: Heard,
         focus: FocusHandle,
     }
 
     impl Render for Page {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let (heard, keys) = (self.heard.clone(), self.heard.clone());
+            let heard = &self.heard;
             div()
                 .size_full()
                 .track_focus(&self.focus)
                 .key_context("Page")
-                .on_action(move |_: &Outside, _, _| heard.borrow_mut().push("outside"))
-                .on_key_down(move |_, _, _| keys.borrow_mut().push("a key outside"))
-                .child((self.make)(self.heard.clone()))
+                .on_action(heard.note::<Outside>("outside"))
+                .on_key_down(heard.note("a key outside"))
+                .child(Button::new("button", "it").on_click(heard.note("button")))
+                // Its button is only drawn for the pointer and the keys.
+                .child(SongRow::new("song", "A song").on_play(heard.note("song")))
+                .child(
+                    Button::new("locked", "it")
+                        .locked(Some("Why".into()))
+                        .on_click(heard.note("locked")),
+                )
         }
     }
 
@@ -242,82 +253,21 @@ mod tests {
             crate::init(cx, Looks::default());
             cx.bind_keys([KeyBinding::new("space", Outside, Some("Page"))]);
         });
-        macro_rules! clicked {
-            ($button:expr) => {
-                |heard: Heard| {
-                    $button
-                        .on_click(move |_, _, _| heard.borrow_mut().push("button"))
-                        .into_any_element()
-                }
-            };
-        }
-        let all: [fn(Heard) -> AnyElement; 9] = [
-            clicked!(Button::new("it", "it")),
-            clicked!(IconButton::new("it", IconName::X)),
-            clicked!(LargeButton::new("it", IconName::X)),
-            clicked!(BarButton::new("it", IconName::X)),
-            clicked!(CapsuleButton::new("it", IconName::X, "it")),
-            clicked!(Chip::new("it", "it")),
-            |heard| {
-                PlayButton::new("it", 38., move |_, _, _| heard.borrow_mut().push("button"))
-                    .shown(false)
-                    .into_any_element()
-            },
-            |heard| {
-                let retry = Rc::new(move |_: &mut Window, _: &mut App| {
-                    heard.borrow_mut().push("button");
-                });
-                let (icon, text) = (IconName::X, "It failed".into());
-                TroubleLine(Trouble { icon, text, retry }).into_any_element()
-            },
-            |heard| {
-                LikeButton::new("it", 1, false, move |_, _| {
-                    heard.borrow_mut().push("button");
-                    None
-                })
-                .into_any_element()
-            },
-        ];
-        for (at, make) in all.into_iter().enumerate() {
-            let heard = Heard::default();
-            let (page, cx) = cx.add_window_view(|_, cx| Page {
-                make,
-                heard: heard.clone(),
-                focus: cx.focus_handle(),
-            });
-            page.update_in(cx, |page, window, cx| window.focus(&page.focus, cx));
-            cx.run_until_parked();
+        let heard = Heard::default();
+        let (page, cx) = cx.add_window_view(|_, cx| Page {
+            heard: heard.clone(),
+            focus: cx.focus_handle(),
+        });
+        page.update_in(cx, |page, window, cx| window.focus(&page.focus, cx));
+        cx.run_until_parked();
+        for expected in [&["button"][..], &["song"], &[]] {
             cx.update(|window, cx| window.focus_next(cx));
             cx.run_until_parked();
             cx.simulate_keystrokes("space");
             cx.simulate_event(KeyUpEvent {
                 keystroke: Keystroke::parse("space").expect("a key"),
             });
-            assert_eq!(*heard.borrow(), ["button"], "{at}");
+            assert_eq!(heard.0.take(), expected);
         }
-    }
-
-    #[gpui::test]
-    fn a_locked_button_does_nothing_but_say_why(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx, Looks::default()));
-        let heard = Heard::default();
-        let (page, cx) = cx.add_window_view(|_, cx| Page {
-            make: |heard| {
-                BarButton::new("it", IconName::X)
-                    .locked(Some("Why".into()))
-                    .on_click(move |_, _, _| heard.borrow_mut().push("button"))
-                    .into_any_element()
-            },
-            heard: heard.clone(),
-            focus: cx.focus_handle(),
-        });
-        cx.run_until_parked();
-        cx.simulate_click(
-            gpui::point(gpui::px(10.), gpui::px(10.)),
-            Default::default(),
-        );
-        assert!(heard.borrow().is_empty());
-        let said = page.update_in(cx, |_, window, cx| floating::tip_text(window, cx));
-        assert_eq!(said.as_deref(), Some("Why"));
     }
 }

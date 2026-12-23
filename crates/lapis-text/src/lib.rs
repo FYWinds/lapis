@@ -25,7 +25,7 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-#[cfg(any(test, feature = "generate"))]
+#[cfg(feature = "generate")]
 pub mod generate;
 mod script;
 

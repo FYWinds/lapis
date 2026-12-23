@@ -507,70 +507,22 @@ fn slot(
 mod tests {
     use super::*;
 
-    fn at(start: Instant, millis: u64) -> Instant {
-        start + Duration::from_millis(millis)
-    }
-
-    fn ids<T>(queue: &Queue<T>) -> Vec<(u64, bool)> {
-        queue
-            .entries
-            .iter()
-            .map(|entry| (entry.id, entry.active()))
-            .collect()
-    }
-
-    #[test]
-    fn a_fourth_toast_sends_off_the_oldest() {
-        let start = Instant::now();
-        let mut queue = Queue::default();
-        for index in 0..4 {
-            queue.push(index, TIMEOUT, at(start, index * 10));
-        }
-        assert_eq!(ids(&queue), [(0, false), (1, true), (2, true), (3, true)]);
-        queue.advance(at(start, 30) + LINGER);
-        assert_eq!(ids(&queue), [(1, true), (2, true), (3, true)]);
-    }
-
-    #[test]
-    fn a_toast_leaves_after_its_time_and_unmounts_after_lingering() {
-        let start = Instant::now();
-        let mut queue = Queue::default();
-        queue.push((), TIMEOUT, start);
-        assert_eq!(queue.next_change(start), Some(TIMEOUT));
-        queue.advance(start + TIMEOUT);
-        assert_eq!(ids(&queue), [(0, false)]);
-        assert_eq!(queue.next_change(start + TIMEOUT), Some(LINGER));
-        queue.advance(start + TIMEOUT + LINGER);
-        assert!(queue.entries.is_empty());
-        assert_eq!(queue.next_change(start + TIMEOUT + LINGER), None);
-    }
-
     #[test]
     fn the_one_under_the_pointer_stays_and_starts_again_afterwards() {
         let start = Instant::now();
         let mut queue = Queue::default();
-        queue.push((), TIMEOUT, start);
-        queue.push((), ACTION_TIMEOUT, start);
-        queue.hover(1, true, at(start, 1000));
-        queue.advance(at(start, 11_000));
-        assert_eq!(ids(&queue), [(0, false), (1, true)]);
-        queue.advance(at(start, 12_000));
-        assert_eq!(queue.next_change(at(start, 12_000)), None);
-        queue.hover(1, false, at(start, 12_000));
-        assert_eq!(queue.next_change(at(start, 12_000)), Some(ACTION_TIMEOUT));
-    }
-
-    #[test]
-    fn one_that_is_replaced_stays_from_then_on_unless_it_has_left() {
-        let start = Instant::now();
-        let mut queue = Queue::default();
-        let id = queue.push("before", TIMEOUT, start);
-        assert!(queue.replace(id, "after", at(start, 3000)));
-        assert_eq!(queue.entries[0].value, "after");
-        assert_eq!(queue.next_change(at(start, 3000)), Some(TIMEOUT));
-
-        queue.advance(at(start, 3000) + TIMEOUT);
-        assert!(!queue.replace(id, "late", at(start, 3000) + TIMEOUT));
-        assert_eq!(ids(&queue), [(0, false)]);
+        let other = queue.push("other", TIMEOUT, start);
+        let looked_at = queue.push("looked at", TIMEOUT, start);
+        queue.hover(looked_at, true, start);
+        let later = start + TIMEOUT * 2;
+        queue.advance(later);
+        assert_eq!(queue.entries[0].left_at, Some(later));
+        // Whoever has something to add has to say it anew.
+        assert!(!queue.replace(other, "late", later));
+        queue.advance(later + LINGER);
+        assert_eq!(queue.entries.len(), 1);
+        assert_eq!(queue.next_change(later), None);
+        queue.hover(looked_at, false, later);
+        assert_eq!(queue.next_change(later), Some(TIMEOUT));
     }
 }

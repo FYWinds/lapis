@@ -24,8 +24,6 @@ mod component;
 mod cover;
 mod dialog;
 mod episode_row;
-#[cfg(test)]
-mod even;
 mod experiments;
 mod fading;
 mod field;
