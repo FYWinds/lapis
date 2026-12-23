@@ -5,8 +5,8 @@
 settings-look-theme = 主题
     .words = 深色 浅色 夜间 黑 白 暗色 模式
 
-settings-look-accent = 主色
-    .words = 颜色 配色 主题色 强调色
+settings-look-accent = 主题色
+    .words = 颜色 配色 主色 强调色
 
 # The logo of the program: what is on it.
 settings-look-icon = 应用图标
