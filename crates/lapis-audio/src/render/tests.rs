@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     Part,
     deck::{Deck, DeckEvent, Job},
-    testing::{Memory, db, fit, left, right, rms, tone, until, wav},
+    testing::{MadeUpTime, Memory, db, fit, left, right, rms, tone, until, wav},
 };
 
 const RATE: u32 = 48_000;
@@ -90,6 +90,7 @@ struct Bench {
     notices: Consumer<Notice>,
     retired: Consumer<Voice>,
     rings: Vec<Producer<f32>>,
+    time: Arc<MadeUpTime>,
 }
 
 impl Bench {
@@ -102,7 +103,8 @@ impl Bench {
             notices: notice_queue,
             retired: retired_queue,
         };
-        let shared = Arc::new(Shared::new());
+        let time = MadeUpTime::new();
+        let shared = Arc::new(Shared::new(time.clone()));
         let tuning = Tuning::new(&Equalizer::default(), RATE);
         Self {
             renderer: Renderer::new(RATE, shared, &tuning, 1.0, lines),
@@ -110,6 +112,7 @@ impl Bench {
             notices,
             retired,
             rings: Vec::new(),
+            time,
         }
     }
 
@@ -220,20 +223,20 @@ fn runs_dry(left: Duration, speed: f32, then: impl FnOnce(&Memory)) -> (Notice, 
         shared,
         after: None,
     });
-    source.until_waited_for();
+    source.until_waits(1);
     bench.send(Command::Cut(Some(voice)));
     let mut told = None;
-    while told != Some(Notice::Starved(1)) {
-        bench.play(450);
+    until(|| {
+        bench.play(480);
         told = bench.notices.pop().ok().or(told);
-    }
+        told == Some(Notice::Starved(1))
+    });
 
     then(&source);
     until(|| {
-        // It would look at the ring again only after some time.
-        deck.hurry();
-        if bench.renderer.is_ready(450) {
-            bench.play(450);
+        if bench.renderer.is_ready(480) {
+            bench.play(480);
+            bench.time.pass(Duration::from_millis(10));
         }
         told = bench.notices.pop().ok().or(told);
         matches!(told, Some(Notice::Ended(_) | Notice::Broken(_)))
@@ -390,8 +393,9 @@ fn the_position_is_what_is_heard_at_every_speed() {
         let out = bench.render(RATE as usize, Duration::from_millis(500));
         let (_, position) = bench.renderer.shared.clock().read();
         let made = (f64::from(out[out.len() - 1]) - 0.1) / 0.8 * seconds;
-        let heard = made - 0.51 * f64::from(speed);
+        // That and a block.
+        let heard = made - (0.5 + 450.0 / f64::from(RATE)) * f64::from(speed);
         let off = position as f64 / 1e9 - heard;
-        assert!(off.abs() < 0.1, "off by {off} s at {speed}");
+        assert!(off.abs() < 0.03, "off by {off} s at {speed}");
     }
 }

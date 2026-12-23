@@ -6,13 +6,17 @@ use std::{
     cell::Cell,
     f64::consts::TAU,
     io,
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, Sender},
+    },
     task::{Context, Poll, Waker},
-    thread,
+    thread::{self, Thread},
     time::{Duration, Instant},
 };
 
-use crate::ByteSource;
+use crate::{ByteSource, engine::Message, time::Time};
 
 pub const TONE: f64 = 1000.0;
 /// Where the tone in the files `first.*` and `second.*` is cut.
@@ -121,6 +125,108 @@ pub fn until(mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Goes on only when it is told to, and then at once.
+pub struct MadeUpTime {
+    start: Instant,
+    /// Nanoseconds since then.
+    gone: AtomicU64,
+    state: Mutex<Waiting>,
+    told: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    parked: Vec<(Instant, Thread)>,
+    /// When the engine wants to be woken.
+    engine: Option<Instant>,
+    /// The last probe the engine took, and the last one it was done with.
+    taken: u64,
+    done: u64,
+}
+
+/// Numbers of outputs there cannot be: the engine goes through all it has to do
+/// for such a message, and nothing else.
+const PROBES: u64 = 1 << 63;
+
+impl MadeUpTime {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            start: Instant::now(),
+            gone: AtomicU64::new(0),
+            state: Mutex::default(),
+            told: Condvar::new(),
+        })
+    }
+
+    pub fn pass(&self, time: Duration) {
+        self.gone
+            .fetch_add(time.as_nanos() as u64, Ordering::Relaxed);
+        let now = self.now();
+        let mut state = self.state.lock().unwrap();
+        for (_, thread) in state.parked.extract_if(.., |(until, _)| *until <= now) {
+            thread.unpark();
+        }
+    }
+
+    /// Waits until this many decks have decoded as much as they may.
+    pub fn until_parked(&self, decks: usize) {
+        let state = self.state.lock().unwrap();
+        let less = |state: &mut Waiting| state.parked.len() < decks;
+        let (_state, late) = self.told.wait_timeout_while(state, LIMIT, less).unwrap();
+        assert!(!late.timed_out(), "a deck is stuck");
+    }
+
+    /// Waits until the engine has done all that it was told or is due by now,
+    /// and tells when it has something to do next.
+    pub fn settle(&self, engine: &Sender<Message>) -> Option<Instant> {
+        let mut state = self.state.lock().unwrap();
+        let probe = state.done.max(PROBES) + 1;
+        engine.send(Message::OutputLost(probe)).unwrap();
+        let busy = |state: &mut Waiting| state.done < probe;
+        let late;
+        (state, late) = self.told.wait_timeout_while(state, LIMIT, busy).unwrap();
+        assert!(!late.timed_out(), "the engine is stuck");
+        state.engine
+    }
+}
+
+impl Time for MadeUpTime {
+    fn now(&self) -> Instant {
+        self.start + Duration::from_nanos(self.gone.load(Ordering::Relaxed))
+    }
+
+    fn park(&self, until: Instant) {
+        let me = thread::current();
+        let mut state = self.state.lock().unwrap();
+        if until <= self.now() {
+            return;
+        }
+        state.parked.push((until, me.clone()));
+        self.told.notify_all();
+        drop(state);
+        thread::park();
+        let mut state = self.state.lock().unwrap();
+        state.parked.retain(|(_, thread)| thread.id() != me.id());
+    }
+
+    fn receive(
+        &self,
+        inbox: &Receiver<Message>,
+        longest: Option<Duration>,
+    ) -> Result<Message, RecvTimeoutError> {
+        let mut state = self.state.lock().unwrap();
+        state.engine = longest.map(|longest| self.now() + longest);
+        state.done = state.taken;
+        self.told.notify_all();
+        drop(state);
+        let message = inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)?;
+        if let Message::OutputLost(probe @ PROBES..) = message {
+            self.state.lock().unwrap().taken = probe;
+        }
+        Ok(message)
+    }
+}
+
 /// A file of which only the first bytes have arrived so far, or a complete one.
 pub struct Memory {
     data: Vec<u8>,
@@ -135,6 +241,7 @@ struct Loading {
     waker: Option<Waker>,
     /// Bytes given out so far.
     given: u64,
+    waits: u32,
 }
 
 impl Memory {
@@ -151,6 +258,7 @@ impl Memory {
                 broken: false,
                 waker: None,
                 given: 0,
+                waits: 0,
             }),
             told: Condvar::new(),
         })
@@ -177,11 +285,17 @@ impl Memory {
         self.state.lock().unwrap().waker.is_some()
     }
 
-    /// Blocks until a reader has taken all that is there and waits for more.
-    pub fn until_waited_for(&self) {
+    /// How often somebody had to wait for bytes so far.
+    pub fn waits(&self) -> u32 {
+        self.state.lock().unwrap().waits
+    }
+
+    /// Blocks until somebody had to wait this often. By then all that was there
+    /// has been put to use.
+    pub fn until_waits(&self, count: u32) {
         let state = self.state.lock().unwrap();
-        let there = |state: &mut Loading| state.waker.is_none();
-        let (_state, late) = self.told.wait_timeout_while(state, LIMIT, there).unwrap();
+        let less = |state: &mut Loading| state.waits < count;
+        let (_state, late) = self.told.wait_timeout_while(state, LIMIT, less).unwrap();
         assert!(!late.timed_out(), "nobody reads");
     }
 
@@ -209,9 +323,12 @@ impl ByteSource for Memory {
                 return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
             }
             state.waker = Some(cx.waker().clone());
+            state.waits += 1;
             self.told.notify_all();
             return Poll::Pending;
         }
+        // Somebody may have been called away from waiting.
+        state.waker = None;
         let end = (start + buf.len()).min(state.there);
         buf[..end - start].copy_from_slice(&self.data[start..end]);
         state.given += (end - start) as u64;

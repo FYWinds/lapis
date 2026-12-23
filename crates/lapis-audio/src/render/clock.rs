@@ -1,7 +1,12 @@
 use std::{
-    sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering, fence},
+    sync::{
+        Arc,
+        atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering, fence},
+    },
     time::Instant,
 };
+
+use crate::time::Time;
 
 /// What the output thread shares with everybody, for as long as the engine
 /// lives.
@@ -14,12 +19,13 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    pub fn new() -> Self {
+    pub fn new(time: Arc<dyn Time>) -> Self {
         Self {
             volume: AtomicU32::new(1f32.to_bits()),
             speed: AtomicU32::new(1f32.to_bits()),
             clock: Clock {
-                epoch: Instant::now(),
+                epoch: time.now(),
+                time,
                 sequence: AtomicU64::new(0),
                 serial: AtomicU64::new(0),
                 position: AtomicI64::new(0),
@@ -50,11 +56,16 @@ impl Shared {
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
+
+    pub fn time(&self) -> &dyn Time {
+        &*self.clock.time
+    }
 }
 
 /// Which voice is heard and how far it is. Written by the output thread
 /// without ever waiting; a reader that gets in the way tries again.
 pub(crate) struct Clock {
+    time: Arc<dyn Time>,
     epoch: Instant,
     /// Odd while the rest is being written.
     sequence: AtomicU64,
@@ -98,6 +109,7 @@ impl Clock {
     }
 
     fn now(&self) -> i64 {
-        self.epoch.elapsed().as_nanos() as i64
+        let since = self.time.now().duration_since(self.epoch);
+        since.as_nanos() as i64
     }
 }

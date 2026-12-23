@@ -21,6 +21,7 @@ use crate::{
         Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Pace, Shared, Tuning,
         Voice, amplitude,
     },
+    time::{RealTime, Time},
 };
 
 /// Crossfades are at most this long.
@@ -30,11 +31,11 @@ pub const MAX_CROSSFADE: Duration = Duration::from_secs(12);
 const POLL: Duration = Duration::from_millis(50);
 /// After this long without playing the output is closed, so that the computer
 /// can sleep and a headset can switch over.
-const IDLE: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 5000 });
+const IDLE: Duration = Duration::from_secs(5);
 /// Changes of devices come in bursts.
 const SETTLE: Duration = Duration::from_millis(200);
 /// A device that just changed may refuse to open for a moment.
-const RETRY: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 300 });
+const RETRY: Duration = Duration::from_millis(300);
 const RETRIES: u32 = 10;
 /// An output that lasts no longer than this did not work.
 const BRIEF: Duration = Duration::from_secs(1);
@@ -230,7 +231,7 @@ impl Status {
     }
 }
 
-enum Message {
+pub(crate) enum Message {
     Play(Track, Option<Crossfade>),
     SetNext(Option<(Track, Option<Crossfade>)>),
     Pause,
@@ -263,8 +264,16 @@ impl Engine {
         host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
         on_event: impl FnMut(Event) + Send + 'static,
     ) -> Result<Self, OutputError> {
+        Self::with_time(Arc::new(RealTime), host, on_event)
+    }
+
+    fn with_time<H: Host + 'static>(
+        time: Arc<dyn Time>,
+        host: impl FnOnce() -> Result<H, OutputError> + Send + 'static,
+        on_event: impl FnMut(Event) + Send + 'static,
+    ) -> Result<Self, OutputError> {
         let (orders, inbox) = channel();
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(time));
         let status = Arc::new(Mutex::new(Status::default()));
         let (ready, is_ready) = channel();
 
@@ -548,11 +557,7 @@ impl Control {
 
     fn run(&mut self, inbox: &Receiver<Message>) {
         loop {
-            let message = match self.patience() {
-                Some(time) => inbox.recv_timeout(time),
-                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            match message {
+            match self.shared.time().receive(inbox, self.patience()) {
                 Ok(Message::Quit) | Err(RecvTimeoutError::Disconnected) => return,
                 Ok(message) => self.handle(message),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -567,7 +572,8 @@ impl Control {
     fn patience(&self) -> Option<Duration> {
         let timers = [self.timers.idle, self.timers.devices, self.timers.retry];
         let due = timers.into_iter().flatten().min();
-        let due = due.map(|due| due.saturating_duration_since(Instant::now()));
+        let now = self.shared.time().now();
+        let due = due.map(|due| due.saturating_duration_since(now));
         let poll = self.output.as_ref().map(|_| POLL);
         due.into_iter().chain(poll).min()
     }
@@ -616,7 +622,8 @@ impl Control {
             }
             Message::Deck(key, event) => self.deck_event(key, event),
             Message::DevicesChanged => {
-                self.timers.devices.get_or_insert(Instant::now() + SETTLE);
+                let due = self.shared.time().now() + SETTLE;
+                self.timers.devices.get_or_insert(due);
             }
             Message::OutputLost(number) => {
                 if self
@@ -1150,7 +1157,7 @@ impl Control {
                 self.output = Some(Output {
                     _stream: stream,
                     number,
-                    opened: Instant::now(),
+                    opened: self.shared.time().now(),
                     device: device.clone(),
                     rate,
                     lines,
@@ -1201,7 +1208,8 @@ impl Control {
         let Some(output) = &self.output else {
             return;
         };
-        let is_brief = output.opened.elapsed() < BRIEF;
+        let lasted = self.shared.time().now().duration_since(output.opened);
+        let is_brief = lasted < BRIEF;
         let device = output.device.id.clone();
         self.lost_chosen = Some(&device) == self.chosen.as_ref();
         self.close_output();
@@ -1218,7 +1226,7 @@ impl Control {
     fn no_output(&mut self, error: OutputError) {
         self.retries += 1;
         if self.retries < RETRIES {
-            self.timers.retry = Some(Instant::now() + RETRY);
+            self.timers.retry = Some(self.shared.time().now() + RETRY);
         } else {
             self.timers.retry = None;
             self.emit(Event::OutputFailed(error));
@@ -1277,7 +1285,7 @@ impl Control {
     // Time.
 
     fn check_timers(&mut self) {
-        let now = Instant::now();
+        let now = self.shared.time().now();
         let mut due = |timer: fn(&mut Timers) -> &mut Option<Instant>| {
             timer(&mut self.timers).take_if(|at| *at <= now).is_some()
         };
