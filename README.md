@@ -37,6 +37,49 @@ The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
 crates on the terminal. With `--live` they talk to the real service with the
 user's own account; without it they send nothing.
 
+## Packages
+
+`packaging/pack.ps1 -Notes changes.md` makes all packages of the version in
+`Cargo.toml` and puts what belongs to its release into `dist/<version>`. It also
+takes a .NET SDK, 8 or newer, for `vpk`, which it gets by itself. `changes.md` is a
+Markdown list; the same text is what the release on GitHub says, and what lapis
+shows about the new version.
+
+| Package | Where the program is | Where its data is | Who updates it |
+|---|---|---|---|
+| `…-setup.exe` | `%LOCALAPPDATA%\FYWinds.Lapis` | `%LOCALAPPDATA%\lapis` | lapis |
+| `…-portable.zip` | where it was unpacked, in `current` | beside that, in `data` | lapis |
+| `….zip`, `lapis.json` for scoop | up to the package manager or the user | `%LOCALAPPDATA%\lapis` | whoever put it there; lapis only says that there is a new version |
+
+The first two are made with [Velopack](https://velopack.io), whose `Update.exe`
+puts a new version in the place of the old one. lapis looks for one at the start,
+which can be turned off, and loads it only when asked to: what has changed since
+the version before, or all of it where that is not possible. If it cannot take
+over, the old one starts again.
+
+Uninstalling removes the program and leaves the data. A portable copy can be
+moved with all it has, but who is signed in is encrypted for the user of the
+computer: somewhere else one has to sign in again.
+
+An update is only small if the full `.nupkg` of the version before is in
+`dist/updates` when the new one is packed. After packing on another computer it
+has to be taken from the last release first.
+
+### Trying updates
+
+Updates can be tried on one computer, with development builds:
+
+```
+packaging/pack.ps1 -Development        # then raise the version in Cargo.toml, and once more
+packaging/mock-github.ps1              # answers like GitHub, with what is in dist
+```
+
+Unpack the portable package of the older version and start its `lapis dev.exe`
+with `LAPIS_DEV_RELEASES` set to the address that the second script prints, and with
+`LAPIS_DEV_DATA=made-up`. `Get-Help packaging/mock-github.ps1 -Detailed` tells
+which failures it can make up. A development build asks nobody for updates
+without that variable.
+
 ## Crates
 
 | Crate | Purpose |
@@ -57,6 +100,7 @@ user's own account; without it they send nothing.
 | `lapis-devtools` | Development mode. Linked only with the `devtools` feature |
 | `lapis-fixtures` | A made-up music service and an output nobody hears, for the development build and for tests |
 | `lapis-dev-bridge` | Client of the development feedback bridge, see `docs/dev-bridge.md` |
+| `no-ureq` | Stands in for the HTTP client that Velopack brings along: what lapis loads goes by its own, with the proxy of the user |
 | `lapis-signer-api` | Wire contract between the client and a sign backend: operation codes, message types, error codes |
 
 ## Development build

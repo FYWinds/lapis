@@ -1,0 +1,197 @@
+<#
+.SYNOPSIS
+Makes all packages of the version in Cargo.toml.
+
+.DESCRIPTION
+What belongs to the release of a version is in dist\<version> then:
+
+  lapis-<version>-x64-setup.exe      installs for the current user
+  lapis-<version>-x64-portable.zip   keeps its data beside itself
+  lapis-<version>-x64.zip            the program alone, for package managers
+  lapis.json                         the manifest for scoop
+  *.nupkg, releases.win.json         what the first two update themselves from
+  notes.md                           the text of the release
+
+An update from the version before is only small if the full .nupkg of that one
+is in dist\updates. It is there when that version was packed here; otherwise it
+has to be put there from its release.
+
+.PARAMETER Notes
+What has changed, a Markdown list.
+
+.PARAMETER Development
+Packs the development build, under another name, to try updates out by hand.
+
+.PARAMETER PackId
+The name of the folder it is installed to. For tests.
+
+.PARAMETER Output
+In place of dist.
+#>
+#Requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string] $Notes,
+    [switch] $Development,
+    [string] $PackId = $(if ($Development) { 'FYWinds.Lapis.Dev' } else { 'FYWinds.Lapis' }),
+    [string] $Output
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$root = Split-Path $PSScriptRoot
+$repository = 'https://github.com/FYWinds/lapis'
+if (-not $Output) { $Output = Join-Path $root 'dist' }
+# .NET has a current directory of its own.
+$Output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+if ($Notes) { $Notes = (Resolve-Path -LiteralPath $Notes).ProviderPath }
+
+# It is installed to %LOCALAPPDATA%\<id>, and removing it removes all of that
+# folder. It must be none that something else is kept in.
+# lapis has its data in "lapis", and its tools use names that begin like it.
+$taken = 'velopack', 'Programs', 'Microsoft', 'Packages', 'Temp'
+if ($PackId -match '^\W*lapis(\W|$)' -or $taken -contains $PackId.Trim(' .')) {
+    throw "'$PackId' cannot be the id: uninstalling would delete %LOCALAPPDATA%\$PackId with the data in it."
+}
+if ($PackId -notmatch '^[A-Za-z0-9]+([.-][A-Za-z0-9]+)*$') {
+    throw "'$PackId' is no id."
+}
+
+function Invoke-Tool([string] $name, [string[]] $arguments) {
+    # What a tool says on its error stream is no error.
+    $ErrorActionPreference = 'Continue'
+    & $name @arguments | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "$name has failed: $LASTEXITCODE" }
+}
+
+function Find-Version([string] $file, [string] $pattern) {
+    $text = [IO.File]::ReadAllText((Join-Path $root $file))
+    $found = [regex]::Match($text, $pattern)
+    if (-not $found.Success) { throw "There is no version in $file." }
+    $found.Groups[1].Value
+}
+
+$version = Find-Version 'Cargo.toml' '(?s)\[workspace\.package\].*?version = "([^"]+)"'
+$library = Find-Version 'Cargo.lock' 'name = "velopack"\r?\nversion = "([^"]+)"'
+$tool = Find-Version '.config\dotnet-tools.json' '(?s)"vpk".*?"version": "([^"]+)"'
+if ($library -ne $tool) {
+    throw "The program has velopack $library, but vpk is $tool. They have to be the same version."
+}
+
+$place = Join-Path $Output $version
+$updates = Join-Path $Output 'updates'
+$files = Join-Path $Output 'files'
+
+Push-Location $root
+try {
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    if ($Development) {
+        Invoke-Tool cargo @('build', '-p', 'lapis', '--features', 'lapis/devtools')
+        $built = Join-Path $target 'debug\lapis.exe'
+    } else {
+        # Not every computer has the C++ runtime of Visual Studio, and installing
+        # it takes an administrator. In a folder of its own, as all of it is
+        # built differently.
+        $flags = 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS'
+        $ours = @{ $flags = "$([Environment]::GetEnvironmentVariable($flags)) -C target-feature=+crt-static".Trim() }
+        # A cache may give out what was built with other settings. The variables
+        # would win over what cargo is told below.
+        'RUSTC_WRAPPER', 'RUSTC_WORKSPACE_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER' | ForEach-Object { $ours[$_] = $null }
+        $before = @{}
+        foreach ($name in $ours.Keys) {
+            $before[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $ours[$name])
+        }
+        try {
+            Invoke-Tool cargo @(
+                'build', '-p', 'lapis', '--profile', 'dist', '--target', 'x86_64-pc-windows-msvc',
+                '--config', "build.rustc-wrapper=''"
+            )
+        } finally {
+            foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) }
+        }
+        $built = Join-Path $target 'x86_64-pc-windows-msvc\dist\lapis.exe'
+    }
+    $program = [IO.File]::ReadAllBytes((Resolve-Path $built).ProviderPath)
+
+    if ($Development) {
+        # A program for the console gets a new one each time the updater starts
+        # it. This field says which of the two it is.
+        $header = [BitConverter]::ToInt32($program, 0x3C)
+        $program[$header + 0x5C] = 2
+    } else {
+        $text = [Text.Encoding]::ASCII.GetString($program)
+        if ($text.Contains('LAPIS_DEV_DATA')) { throw 'This is a development build.' }
+        if ($text.Contains('VCRUNTIME140')) { throw 'It would need the C++ runtime of Visual Studio.' }
+    }
+
+    foreach ($folder in $place, $files) {
+        if (Test-Path $folder) { Remove-Item $folder -Recurse }
+    }
+    $null = New-Item $place, $files, $updates -ItemType Directory -Force
+    [IO.File]::WriteAllBytes((Join-Path $files 'lapis.exe'), $program)
+    Copy-Item LICENSE (Join-Path $files 'LICENSE.txt')
+
+    # From an earlier try.
+    Remove-Item (Join-Path $updates "$PackId-$version-*.nupkg")
+
+    $arguments = @(
+        'vpk', '--skip-updates', 'pack',
+        '--packId', $PackId,
+        '--packVersion', $version,
+        '--packTitle', $(if ($Development) { 'lapis dev' } else { 'lapis' }),
+        '--packAuthors', 'FYWinds',
+        '--packDir', $files,
+        '--mainExe', 'lapis.exe',
+        '--icon', 'crates\lapis\assets\lapis.ico',
+        '--runtime', 'win-x64',
+        '--channel', 'win',
+        # The one the program goes by itself: the taskbar would show it beside
+        # its own shortcut otherwise. In one word, as vpk 1.3.39 does not
+        # understand two values that are the same.
+        "--aumid=$(if ($Development) { 'FYWinds.Lapis.Dev' } else { 'FYWinds.Lapis' })",
+        '--outputDir', $updates
+    )
+    if ($Notes) { $arguments += '--releaseNotes', $Notes }
+    Invoke-Tool dotnet @('tool', 'restore')
+    Invoke-Tool dotnet $arguments
+
+    $name = "lapis-$version-x64"
+    Copy-Item (Join-Path $updates "$PackId-win-Setup.exe") (Join-Path $place "$name-setup.exe")
+    Copy-Item (Join-Path $updates "$PackId-win-Portable.zip") (Join-Path $place "$name-portable.zip")
+    Copy-Item (Join-Path $updates "$PackId-$version-*.nupkg"), (Join-Path $updates 'releases.win.json') $place
+    if ($Notes) { Copy-Item $Notes (Join-Path $place 'notes.md') }
+
+    $zip = Join-Path $place "$name.zip"
+    Compress-Archive (Join-Path $files '*') $zip -CompressionLevel Optimal
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($zip))
+    $manifest = [ordered]@{
+        version      = $version
+        description  = 'A third-party desktop client for NetEase Cloud Music'
+        homepage     = $repository
+        license      = 'GPL-3.0-or-later'
+        notes        = 'Your data is in %LOCALAPPDATA%\lapis. It stays there when lapis is uninstalled.'
+        architecture = @{
+            '64bit' = [ordered]@{
+                url  = "$repository/releases/download/v$version/$name.zip"
+                hash = [BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+            }
+        }
+        shortcuts    = @(, @('lapis.exe', 'lapis'))
+        checkver     = 'github'
+        autoupdate   = @{
+            architecture = @{
+                '64bit' = @{ url = "$repository/releases/download/v`$version/lapis-`$version-x64.zip" }
+            }
+        }
+    }
+    # Without the mark at the beginning that Set-Content would write.
+    [IO.File]::WriteAllText((Join-Path $place 'lapis.json'), ($manifest | ConvertTo-Json -Depth 5) + "`n")
+    Remove-Item $files -Recurse
+} finally {
+    Pop-Location
+}
+
+Get-ChildItem $place | ForEach-Object { '{0,12:N0}  {1}' -f $_.Length, $_.Name }
+"`nin $place"
