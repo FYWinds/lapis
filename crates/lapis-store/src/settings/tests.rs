@@ -64,6 +64,7 @@ fn unusual() -> Settings {
                 name: "耳机".into(),
             }),
             normalize: false,
+            volume_curve: VolumeCurve::Logarithmic,
         },
         crossfade: Crossfade {
             seconds: 12,
@@ -102,6 +103,7 @@ fn unusual() -> Settings {
             autostart: true,
             start_hidden: false,
             close_button: CloseButton::Quit,
+            taskbar_progress: false,
             notify_song: true,
             notify_download: false,
             check_updates: false,
@@ -311,4 +313,23 @@ fn a_chosen_shortcut_goes_before_the_default_of_another_action() {
 fn secrets_are_known_by_their_type() {
     let secrets: Vec<_> = Settings::secrets().collect();
     assert_eq!(secrets, [("proxy", "password"), ("signing", "token")]);
+}
+
+#[test]
+fn a_volume_is_as_loud_on_the_other_curve() {
+    let decibels = |gain: f32| 20. * gain.log10();
+    for percent in 1..=100 {
+        let mut settings = Settings::default();
+        settings.remembered.volume = percent;
+        settings.sound.volume_curve = VolumeCurve::Logarithmic;
+        settings.keep_loudness(VolumeCurve::Linear);
+        let gain = VolumeCurve::Logarithmic.gain(settings.remembered.volume);
+        let off = decibels(gain) - decibels(VolumeCurve::Linear.gain(percent));
+        assert!(off.abs() <= 0.26, "{percent}: {off}");
+    }
+    for curve in [VolumeCurve::Linear, VolumeCurve::Logarithmic] {
+        assert_eq!((curve.gain(0), curve.gain(100)), (0., 1.));
+        let rises = (0..100).all(|percent| curve.gain(percent) < curve.gain(percent + 1));
+        assert!(rises);
+    }
 }

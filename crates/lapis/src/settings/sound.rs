@@ -8,7 +8,7 @@ use gpui::{App, Context, Window};
 use lapis_model::{Membership, PlayState, Quality};
 use lapis_player::Device;
 use lapis_store::Settings;
-use lapis_store::settings::{FadeCurve, Output};
+use lapis_store::settings::{FadeCurve, Output, VolumeCurve};
 use lapis_ui::SelectOption;
 
 use super::Shows;
@@ -260,6 +260,17 @@ impl Shows for Content {
         let normalize = Item::switch("normalize", text::normalize(), setting!(sound.normalize))
             .hint(text::normalize_hint())
             .words(text::normalize_words());
+        let volume = Item::segments(
+            "volume-curve",
+            text::volume_curve(),
+            setting!(sound.volume_curve),
+            &[
+                (VolumeCurve::Linear, text::volume_curve_linear()),
+                (VolumeCurve::Logarithmic, text::volume_curve_logarithmic()),
+            ],
+        )
+        .hint(text::volume_curve_hint())
+        .words(text::volume_curve_words());
 
         let is_on = fades.seconds > 0;
         let songs = self.songs;
@@ -311,7 +322,8 @@ impl Shows for Content {
             Group::titled(text::group_output())
                 .item(self.output(sound.output))
                 .item(unplugged)
-                .item(normalize),
+                .item(normalize)
+                .item(volume),
             Group::titled(text::group_fades())
                 .item(drawing)
                 .item(seconds)

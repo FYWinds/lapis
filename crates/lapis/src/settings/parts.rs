@@ -18,7 +18,12 @@ use crate::services::services;
 /// Changes the settings. Who goes by them hears of it.
 pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
     let preferences = services(cx).engine.preferences();
-    preferences.update(change);
+    preferences.update(|settings| {
+        let curve = settings.sound.volume_curve;
+        change(settings);
+        // Going back to the defaults changes the curve as well.
+        settings.keep_loudness(curve);
+    });
     let now = preferences.get();
     // Not once somebody is told that they are others: until then whatever is
     // drawn would show what was before.

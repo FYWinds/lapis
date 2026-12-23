@@ -364,6 +364,65 @@ group! {
         output: Option<Output> = None;
         /// Brings all songs to the same loudness.
         normalize: bool = true;
+        volume_curve: VolumeCurve = VolumeCurve::Linear;
+    }
+}
+
+choice! {
+    /// What a position of the volume slider stands for.
+    VolumeCurve {
+        /// The amplitude.
+        Linear = "linear",
+        /// Decibels, which is closer to how loudness is heard: the same way on
+        /// the slider makes the same difference everywhere.
+        Logarithmic = "logarithmic",
+    }
+}
+
+impl VolumeCurve {
+    /// From the start of the slider to its end, in decibels.
+    const RANGE: f32 = 50.;
+    /// Decibels never reach silence, so the first part goes there straight.
+    const START: f32 = 0.1;
+
+    fn decibels(at: f32) -> f32 {
+        10_f32.powf((at - 1.) * Self::RANGE / 20.)
+    }
+
+    /// The amplitude, from 0 to 1.
+    pub fn gain(self, percent: u8) -> f32 {
+        let at = f32::from(percent) / 100.;
+        match self {
+            Self::Linear => at,
+            Self::Logarithmic if at < Self::START => at / Self::START * Self::decibels(Self::START),
+            Self::Logarithmic => Self::decibels(at),
+        }
+    }
+
+    /// Where the slider is closest to an amplitude. Only silence is at its
+    /// start.
+    fn percent(self, gain: f32) -> u8 {
+        if gain <= 0. {
+            return 0;
+        }
+        let start = Self::decibels(Self::START);
+        let at = match self {
+            Self::Linear => gain,
+            Self::Logarithmic if gain < start => gain / start * Self::START,
+            Self::Logarithmic => 1. + 20. * gain.log10() / Self::RANGE,
+        };
+        (at * 100.).round().clamp(1., 100.) as u8
+    }
+}
+
+impl Settings {
+    /// Moves the volume to where it is as loud as it was on another curve.
+    pub fn keep_loudness(&mut self, before: VolumeCurve) {
+        let now = self.sound.volume_curve;
+        if now != before {
+            let volume = &mut self.remembered.volume;
+            *volume = now.percent(before.gain(*volume));
+        }
     }
 }
 
@@ -505,6 +564,8 @@ group! {
         /// Only when started by the system.
         start_hidden: bool = true;
         close_button: CloseButton = CloseButton::Hide;
+        /// How far the track is, on the button of the window.
+        taskbar_progress: bool = true;
         notify_song: bool = false;
         notify_download: bool = true;
         /// At every start.
