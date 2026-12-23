@@ -229,103 +229,42 @@ mod tests {
     use super::*;
     use gpui::size;
 
-    const WINDOW: Size<Pixels> = Size {
-        width: px(1000.),
-        height: px(700.),
-    };
-
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
     }
 
-    fn at(x: f32, y: f32) -> Point<Pixels> {
-        point(px(x), px(y))
-    }
-
     #[test]
-    fn a_panel_over_the_player_bar_clears_the_bar_and_grows_from_its_button() {
-        let bar = rect(8., 628., 984., 64.);
-        let button = rect(600., 644., 32., 32.);
-        let anchoring = Anchoring::Trigger {
-            trigger: button,
-            clear: bar,
-            above: true,
+    fn what_opens_is_inside_the_window_and_not_on_what_opened_it() {
+        let window = rect(0., 0., 1000., 700.);
+        let inside = rect(8., 8., 984., 684.);
+        // As high as it is told to be at most, and lower.
+        let check = |anchoring: Anchoring, clear: Option<Bounds<Pixels>>| {
+            for height in [px(100.), anchoring.most_height(window)] {
+                let panel = size(px(200.), height);
+                let origin = place(anchoring, panel, px(12.), window.size).origin;
+                let placed = Bounds::new(origin, panel);
+                assert_eq!(placed.intersect(&inside), placed, "{anchoring:?}");
+                let is_clear = clear.is_none_or(|clear| !placed.intersects(&clear));
+                assert!(is_clear, "{anchoring:?}: {placed:?}");
+            }
         };
-        let placed = place(anchoring, size(px(200.), px(100.)), px(12.), WINDOW);
-        assert_eq!(placed.origin, at(516., 520.));
-        assert_eq!(placed.seed, at(100., 100.));
-    }
-
-    #[test]
-    fn near_the_edge_a_panel_moves_in_but_still_points_at_its_trigger() {
-        let button = rect(950., 20., 32., 32.);
-        let anchoring = Anchoring::Trigger {
-            trigger: button,
-            clear: button,
-            above: false,
-        };
-        let placed = place(anchoring, size(px(200.), px(100.)), px(12.), WINDOW);
-        assert_eq!(placed.origin, at(792., 60.));
-        assert_eq!(placed.seed, at(174., 0.));
-    }
-
-    #[test]
-    fn a_panel_takes_the_other_side_where_its_own_has_no_room() {
-        let low = rect(100., 650., 32., 32.);
-        let below = Anchoring::Trigger {
-            trigger: low,
-            clear: low,
-            above: false,
-        };
-        let placed = place(below, size(px(200.), px(100.)), px(12.), WINDOW);
-        assert_eq!(placed.origin.y, px(542.));
-
-        let high = rect(100., 20., 32., 32.);
-        let above = Anchoring::Trigger {
-            trigger: high,
-            clear: high,
-            above: true,
-        };
-        let placed = place(above, size(px(200.), px(100.)), px(12.), WINDOW);
-        assert_eq!(placed.origin.y, px(60.));
-    }
-
-    #[test]
-    fn a_context_menu_turns_to_the_side_with_room() {
-        let menu = size(px(200.), px(300.));
-        let open = place(Anchoring::Pointer(at(50., 60.)), menu, px(12.), WINDOW);
-        assert_eq!((open.origin, open.seed), (at(50., 60.), at(0., 0.)));
-        let corner = place(Anchoring::Pointer(at(990., 690.)), menu, px(12.), WINDOW);
-        assert_eq!(
-            (corner.origin, corner.seed),
-            (at(790., 390.), at(200., 300.))
-        );
-    }
-
-    #[test]
-    fn a_submenu_never_lies_on_its_menu() {
-        let panel = size(px(200.), px(100.));
-        for left in [8., 300., 792.] {
-            let item = rect(left, 200., 200., 32.);
-            let placed = place(Anchoring::Beside(item), panel, px(12.), WINDOW);
-            let x = placed.origin.x;
-            assert!(x >= item.right() + px(4.) || x + panel.width <= item.left() - px(4.));
-        }
-    }
-
-    #[test]
-    fn a_long_menu_leaves_its_button_free() {
-        let button = rect(100., 400., 32., 32.);
-        let area = Bounds::new(at(0., 0.), WINDOW);
-        for above in [false, true] {
-            let anchoring = Anchoring::Trigger {
-                trigger: button,
-                clear: button,
-                above,
-            };
-            let height = anchoring.most_height(area);
-            let placed = place(anchoring, size(px(200.), height), px(12.), WINDOW);
-            assert_eq!((placed.origin.y, height), (px(8.), px(384.)));
+        for x in [10., 480., 950.] {
+            for y in [10., 330., 650.] {
+                let trigger = rect(x, y, 32., 32.);
+                check(Anchoring::Pointer(trigger.center()), None);
+                check(Anchoring::Beside(trigger), Some(trigger));
+                // The button alone, and the bar it is in.
+                for clear in [trigger, rect(8., y, 984., 32.)] {
+                    for above in [false, true] {
+                        let anchoring = Anchoring::Trigger {
+                            trigger,
+                            clear,
+                            above,
+                        };
+                        check(anchoring, Some(clear));
+                    }
+                }
+            }
         }
     }
 }

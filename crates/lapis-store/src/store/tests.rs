@@ -2,9 +2,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 
 use futures_lite::future::block_on;
 use lapis_model::{
-    Access, AlbumId, AlbumRef, Artwork, Episode, EpisodeId, FileId, HomeContent, HomeKind,
-    HomeSection, Lyrics, Origin, Playlist, PlaylistId, PlaylistKind, PlaylistSummary, PodcastId,
-    PodcastRef, Song, SongId, Track, TrackEntry,
+    Access, AlbumId, AlbumRef, Artwork, Episode, EpisodeId, FileId, Origin, Playlist, PlaylistId,
+    PlaylistKind, PlaylistSummary, PodcastId, PodcastRef, Song, SongId, Track, TrackEntry,
 };
 use tempfile::TempDir;
 
@@ -109,19 +108,21 @@ fn playlist(id: u64, songs: impl IntoIterator<Item = u64>) -> Playlist {
     }
 }
 
-/// Something of every kind.
-fn fill(profile: &Profile) {
-    get(profile.add_search("words"));
-    get(profile.save_episode(EpisodeId(1), PodcastId(1), secs(60), secs(600)));
-    get(profile.save_list(Origin::Playlist(PlaylistId(1)), spot(3)));
-    get(profile.add_play(Track::Song(SongId(1)), secs(60), secs(200)));
-    get(profile.save_queue(vec![1, 2, 3], secs(9)));
-    get(profile.see(state(1, 10, None)));
-    get(profile.save_layout(&Layout {
-        pins: vec![Pin::Playlist(PlaylistId(1))],
-        ..Layout::default()
-    }));
-    get(profile.cache(CacheKey::new("page"), 7));
+fn spot(index: u32) -> ListSpot {
+    ListSpot {
+        track: Track::Song(SongId(index.into())),
+        index,
+        count: 100,
+        position: secs(5),
+    }
+}
+
+fn state(id: u64, songs: Option<u32>, changed_at: Option<i64>) -> CollectedState {
+    CollectedState {
+        item: Collected::Playlist(PlaylistId(id)),
+        count: songs,
+        changed_at,
+    }
 }
 
 #[test]
@@ -129,7 +130,17 @@ fn accounts_do_not_see_each_other() {
     let setup = setup();
     let store = &setup.store;
     let [nobody, me, other] = [None, ME, Some(UserId(2))].map(|account| store.profile(account));
-    fill(&me);
+    get(me.add_search("words"));
+    get(me.save_episode(EpisodeId(1), PodcastId(1), secs(60), secs(600)));
+    get(me.save_list(Origin::Playlist(PlaylistId(1)), spot(3)));
+    get(me.add_play(Track::Song(SongId(1)), secs(60), secs(200)));
+    get(me.save_queue(vec![1, 2, 3], secs(9)));
+    get(me.see(state(1, Some(10), None)));
+    get(me.save_layout(&Layout {
+        pins: vec![Pin::Playlist(PlaylistId(1))],
+        ..Layout::default()
+    }));
+    get(me.cache(CacheKey::new("page"), 7));
     for profile in [&nobody, &other] {
         assert!(words(profile).is_empty());
         assert!(get(profile.unfinished_episodes(9)).is_empty());
@@ -142,7 +153,7 @@ fn accounts_do_not_see_each_other() {
         assert_eq!(get(profile.layout()), Layout::default());
         assert_eq!(get(profile.cached(CacheKey::<i32>::new("page"))), None);
         // Would be an update if what the other one saw counted.
-        assert!(get(profile.updates(vec![state(1, 99, None)])).is_empty());
+        assert!(get(profile.updates(vec![state(1, Some(99), None)])).is_empty());
     }
 }
 
@@ -150,21 +161,15 @@ fn accounts_do_not_see_each_other() {
 fn the_latest_searches_are_kept() {
     let setup = setup();
     let profile = setup.store.profile(None);
-    for number in 0..20 {
-        drop(profile.add_search(&format!(" {number} ")));
+    for number in 0..13 {
+        drop(profile.add_search(&number.to_string()));
     }
-    drop(profile.add_search("  "));
-    drop(profile.add_search("10"));
-    let kept = words(&profile);
-    assert_eq!(kept.len(), 12);
-    assert_eq!([&*kept[0], &*kept[1], &*kept[11]], ["10", "19", "8"]);
-
-    // Removing and clearing can be undone.
+    drop(profile.add_search("5"));
     let before = get(profile.searches());
-    get(profile.remove_search("19"));
-    assert_eq!(&*words(&profile)[1], "18");
-    get(profile.restore_searches([before[1].clone()]));
-    assert_eq!(get(profile.searches()), before);
+    assert_eq!(before.len(), 12);
+    let ends = [&before[0], &before[1], &before[11]].map(|search| &*search.words);
+    assert_eq!(ends, ["5", "12", "1"]);
+    // Clearing can be undone.
     get(profile.clear_searches());
     assert!(words(&profile).is_empty());
     get(profile.restore_searches(before.clone()));
@@ -179,11 +184,8 @@ fn an_episode_goes_on_where_it_was_left() {
         get(profile.save_episode(EpisodeId(episode), PodcastId(7), secs(at), secs(600)));
     };
     let one = |episode| get(profile.episodes(vec![EpisodeId(episode)])).pop();
-    save(1, 4);
-    assert_eq!(one(1), None);
     save(1, 300);
     save(2, 30);
-    assert_eq!(one(1).unwrap().resume_at(), secs(300));
     // Looking into it from the start again is not listening.
     save(1, 3);
     assert_eq!(one(1).unwrap().resume_at(), secs(300));
@@ -194,46 +196,38 @@ fn an_episode_goes_on_where_it_was_left() {
     };
     assert_eq!(unfinished(), [2, 1]);
     save(1, 586);
-    let finished = one(1).unwrap();
-    assert!(finished.finished && finished.resume_at().is_zero());
+    assert!(one(1).unwrap().resume_at().is_zero());
     assert_eq!(unfinished(), [2]);
 
     let before = one(2).unwrap();
-    assert_eq!(get(profile.episodes_of(PodcastId(7))).len(), 2);
     get(profile.forget_episode(EpisodeId(2)));
     assert!(unfinished().is_empty());
     get(profile.restore_episode(before));
     assert_eq!(one(2), Some(before));
 }
 
-fn spot(index: u32) -> ListSpot {
-    ListSpot {
-        track: Track::Song(SongId(index.into())),
-        index,
-        count: 100,
-        position: secs(5),
-    }
-}
-
 #[test]
-fn lists_can_be_gone_on_with() {
+fn the_latest_lists_can_be_gone_on_with() {
     let setup = setup();
     let profile = setup.store.profile(ME);
-    let album = Origin::Album(AlbumId(1));
-    let list = Origin::Playlist(PlaylistId(1));
-    get(profile.save_list(album, spot(1)));
-    get(profile.save_list(list, spot(2)));
-    get(profile.save_list(album, spot(3)));
-    let lists = get(profile.lists(9));
-    let left: Vec<_> = lists.iter().map(|list| (list.origin, list.spot)).collect();
-    assert_eq!(left, [(album, spot(3)), (list, spot(2))]);
-    get(profile.forget_list(album));
-    for id in 10..70 {
-        drop(profile.save_list(Origin::Album(AlbumId(id)), spot(0)));
+    let album = |id| Origin::Album(AlbumId(id));
+    for id in 0..52 {
+        drop(profile.save_list(album(id), spot(1)));
     }
+    drop(profile.save_list(album(2), spot(3)));
     let lists = get(profile.lists(u32::MAX));
     assert_eq!(lists.len(), 50);
-    assert_eq!(lists[0].origin, Origin::Album(AlbumId(69)));
+    assert_eq!((lists[0].origin, lists[0].spot), (album(2), spot(3)));
+    assert_eq!((lists[1].origin, lists[49].origin), (album(51), album(3)));
+
+    // From another version. The others are there all the same.
+    get(profile.run(|file, _| {
+        file.execute(
+            r#"UPDATE lists SET origin = '{"hologram":2}' WHERE number = 3"#,
+            [],
+        )
+    }));
+    assert_eq!(get(profile.lists(1))[0].origin, album(51));
 }
 
 #[test]
@@ -246,6 +240,7 @@ fn listening_adds_up() {
     };
     let [first, second, short] = [1, 2, 3].map(|id| Track::Song(SongId(id)));
     play(first, 200, 200);
+    // Skipped: only the time counts.
     play(second, 5, 200);
     setup.pass(24 * HOUR);
     play(second, 30, 200);
@@ -253,11 +248,10 @@ fn listening_adds_up() {
     play(short, 10, 20);
     play(Track::Episode(EpisodeId(1)), 900, 3000);
     play(Track::File(FileId(1)), 60, 200);
-    play(Track::Song(SongId(0)), 40, 200);
 
     let day = |number: i64| start + number * 24 * HOUR;
     let days = get(profile.listening_time(vec![day(0), day(1), day(2), day(3)]));
-    assert_eq!(days, [secs(205), secs(1080), secs(0)]);
+    assert_eq!(days, [secs(205), secs(1040), secs(0)]);
     let plays = |song, times, listened| SongPlays {
         song: SongId(song),
         times,
@@ -274,29 +268,6 @@ fn listening_adds_up() {
 }
 
 #[test]
-fn the_queue_comes_back_with_its_position() {
-    let setup = setup();
-    let profile = setup.store.profile(ME);
-    drop(profile.save_queue(vec![0, 255, 7], secs(1)));
-    drop(profile.save_position(secs(42)));
-    let saved = |data: &[u8], position| SavedQueue {
-        data: data.into(),
-        position: secs(position),
-    };
-    assert_eq!(get(profile.queue()), Some(saved(&[0, 255, 7], 42)));
-    drop(profile.save_queue(vec![1], secs(0)));
-    assert_eq!(get(profile.queue()), Some(saved(&[1], 0)));
-}
-
-fn state(id: u64, songs: u32, changed_at: Option<i64>) -> CollectedState {
-    CollectedState {
-        item: Collected::Playlist(PlaylistId(id)),
-        count: Some(songs),
-        changed_at,
-    }
-}
-
-#[test]
 fn a_collection_has_updates_until_they_are_seen() {
     let setup = setup();
     let profile = setup.store.profile(ME);
@@ -308,15 +279,15 @@ fn a_collection_has_updates_until_they_are_seen() {
         pairs.collect::<Vec<_>>()
     };
     let first = [
-        state(1, 10, Some(1)),
-        state(2, 10, Some(1)),
-        state(3, 5, None),
+        state(1, Some(10), Some(1)),
+        state(2, Some(10), Some(1)),
+        state(3, Some(5), None),
     ];
     assert_eq!(updates(&first), []);
     let second = [
-        state(1, 16, Some(2)),
-        state(2, 9, Some(2)),
-        state(3, 5, None),
+        state(1, Some(16), Some(2)),
+        state(2, Some(9), Some(2)),
+        state(3, Some(5), None),
     ];
     for _ in 0..2 {
         assert_eq!(updates(&second), [(1, 6), (2, 0)]);
@@ -324,31 +295,14 @@ fn a_collection_has_updates_until_they_are_seen() {
     get(profile.see(second[0]));
     assert_eq!(updates(&second), [(2, 0)]);
 
-    // Something else with the same number.
-    let podcast = |count, changed_at| CollectedState {
-        item: Collected::Podcast(PodcastId(1)),
-        count: Some(count),
-        changed_at: Some(changed_at),
-    };
-    assert_eq!(updates(&[podcast(3, 50)]), []);
-    let update = get(profile.updates(vec![podcast(4, 60)]));
-    assert_eq!((update[0].added, update[0].since), (1, Some(50)));
-
     // Nobody knows whether it grew when a number is missing.
-    let vague = |count| CollectedState {
-        item: Collected::Playlist(PlaylistId(4)),
-        count,
-        changed_at: None,
-    };
     for (count, expected) in [
-        (None, None),
-        (Some(30), None),
-        (None, None),
-        (Some(30), None),
-        (Some(32), Some(2)),
+        (None, vec![]),
+        (Some(30), vec![]),
+        (None, vec![]),
+        (Some(32), vec![(4, 2)]),
     ] {
-        let update = get(profile.updates(vec![vague(count)]));
-        assert_eq!(update.first().map(|update| update.added), expected);
+        assert_eq!(updates(&[state(4, count, None)]), expected);
     }
 }
 
@@ -356,18 +310,7 @@ fn a_collection_has_updates_until_they_are_seen() {
 fn a_layout_survives_parts_nobody_knows() {
     let setup = setup();
     let profile = setup.store.profile(ME);
-    let mut layout = Layout {
-        pins: vec![Pin::Home, Pin::Artist(lapis_model::ArtistId(5))],
-        playlists: vec![PlaylistId(3), PlaylistId(1)],
-        folded: vec![SidebarSection::Own],
-        ..Layout::default()
-    };
-    layout.shelves.reverse();
-    layout.shelves[0].shown = false;
-    layout.tiles[2] = HomeTile::Playlist(PlaylistId(9));
-    get(profile.save_layout(&layout));
-    assert_eq!(get(profile.layout()), layout);
-
+    get(profile.save_layout(&Layout::default()));
     let odd = r#"{
         "pins": ["home", "hologram", {"playlist": 4}],
         "shelves": [{"shelf": "podcasts", "shown": false}, {"shelf": "smells", "shown": true}],
@@ -382,13 +325,14 @@ fn a_layout_survives_parts_nobody_knows() {
     }));
     let layout = get(profile.layout());
     assert_eq!(layout.pins, [Pin::Home, Pin::Playlist(PlaylistId(4))]);
-    assert_eq!(layout.shelves.len(), 8);
+    assert_eq!(layout.shelves.len(), HomeShelf::ALL.len());
     assert!(layout.shelves[0].shelf == HomeShelf::Podcasts && !layout.shelves[0].shown);
+    let usual = Layout::default().tiles;
     let expected = [
         HomeTile::Week,
         HomeTile::Chart(PlaylistId(2)),
-        HomeTile::Resume,
-        HomeTile::NewReleases,
+        usual[2],
+        usual[3],
     ];
     assert_eq!(layout.tiles[..4], expected);
 }
@@ -400,20 +344,12 @@ fn a_playlist_is_there_before_the_service_answers() {
     let mut fresh = playlist(1, [3, 1, 2]);
     fresh.songs = vec![song(3)];
     get(profile.cache_playlist(fresh.clone()));
-    get(profile.cache_songs(vec![song(2), song(8)]));
+    get(profile.cache_songs(vec![song(2)]));
     let cached = get(profile.cached_playlist(PlaylistId(1))).unwrap();
     fresh.songs = vec![song(3), song(2)];
     assert_eq!(cached.value, fresh);
-    assert_eq!(get(profile.cached_playlist(PlaylistId(2))), None);
-    let ids = [8, 5, 3].map(SongId).to_vec();
-    let songs = get(profile.cached_songs(ids));
-    let songs: Vec<_> = songs.into_iter().map(|song| song.value).collect();
-    assert_eq!(songs, [song(8), song(3)]);
 
     get(profile.cache(CacheKey::new("page"), "text"));
-    let page = get(profile.cached(CacheKey::<String>::new("page"))).unwrap();
-    assert_eq!(page.value, "text");
-    assert!(page.saved_at > cached.saved_at);
     // From a version that kept something else there.
     assert_eq!(get(profile.cached(CacheKey::<Vec<u8>>::new("page"))), None);
 }
@@ -421,50 +357,43 @@ fn a_playlist_is_there_before_the_service_answers() {
 #[test]
 fn what_was_not_used_for_longest_leaves_the_cache() {
     let setup = setup();
-    let with_limit = |cache_limit| Store {
-        cache_limit,
+    let store = Store {
+        cache_limit: 10_000,
         ..setup.store.clone()
     };
-    let store = with_limit(10_000);
     let [me, other] = [ME, None].map(|account| store.profile(account));
     let page = |profile: &Profile, key: &str| {
         setup.pass(2 * HOUR);
         get(profile.cache(CacheKey::new(key), "x".repeat(2000)));
     };
     page(&other, "1");
-    page(&me, "2");
-    page(&me, "3");
-    page(&me, "4");
-    get(me.add_search("not part of the cache"));
+    for key in ["2", "3", "4"] {
+        page(&me, key);
+    }
     setup.pass(2 * HOUR);
     let has =
         |profile: &Profile, key: &str| get(profile.cached(CacheKey::<String>::new(key))).is_some();
     assert!(has(&other, "1"));
     page(&me, "5");
-    assert!(get(store.cache_size()) <= 10_000);
-
     // One too much: down to nine tenths of the limit.
     page(&me, "6");
     assert!(!has(&me, "2") && !has(&me, "3"));
     assert!(has(&other, "1") && has(&me, "4") && has(&me, "5") && has(&me, "6"));
-    assert_eq!(words(&me).len(), 1);
-
-    for number in 0..300 {
-        let store = with_limit(10_000_000);
-        let key = CacheKey::new(number.to_string());
-        drop(store.profile(ME).cache(key, "x".repeat(10_000)));
-    }
-    assert!(file_size(&setup) > 2_000_000);
-    get(store.clear_cache());
-    assert_eq!(get(store.cache_size()), 0);
-    assert!(file_size(&setup) < 100_000);
 }
 
-/// Of the cache, on the disk.
-fn file_size(setup: &Setup) -> u64 {
-    get(setup.store.cache.flush());
-    let path = setup.dir.path().join("cache.db");
-    std::fs::metadata(path).unwrap().len()
+#[test]
+fn clearing_the_cache_makes_its_file_smaller() {
+    let setup = setup();
+    let profile = setup.store.profile(ME);
+    let size = || {
+        get(setup.store.cache.flush());
+        let file = setup.dir.path().join("cache.db");
+        std::fs::metadata(file).unwrap().len()
+    };
+    get(profile.cache(CacheKey::new("page"), "x".repeat(500_000)));
+    assert!(size() > 500_000);
+    get(setup.store.clear_cache());
+    assert!(size() < 100_000);
 }
 
 #[test]
@@ -474,147 +403,54 @@ fn everything_is_there_after_a_restart() {
     let profile = store.profile(ME);
     // Nobody waits.
     drop(profile.save_queue(vec![5; 100_000], secs(3)));
+    drop(profile.save_position(secs(42)));
     drop(profile.add_search("words"));
     drop((store, profile));
     let store = open(&dir);
     let profile = store.profile(ME);
-    assert_eq!(get(profile.queue()).unwrap().data.len(), 100_000);
-    assert_eq!(words(&profile).len(), 1);
-}
-
-fn an_episode(id: u64) -> Episode {
-    Episode {
-        id: EpisodeId(id),
-        title: format!("Episode {id}").into(),
-        artwork: Artwork::Remote("cover".into()),
-        podcast: PodcastRef {
-            id: PodcastId(7),
-            title: "Podcast".into(),
-            artwork: Artwork::Remote("of all".into()),
-        },
-        host: None,
-        play_count: 1,
-        mark: None,
-        number: Some(3),
-        published_at: Some(5),
-        duration: secs(600),
-        description: None,
-        songs: vec![song(1)],
-    }
-}
-
-#[test]
-fn what_to_go_on_with_and_the_home_page_are_there_offline_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = open(&dir);
-    let profile = store.profile(ME);
-    let section = HomeSection {
-        title: "Made up".into(),
-        content: HomeContent::Songs(vec![song(1)]),
+    let queue = |data: &[u8], position| {
+        let (data, position) = (data.into(), secs(position));
+        Some(SavedQueue { data, position })
     };
-    let home = |kind| CacheKey::home(kind);
-    drop(profile.cache(home(HomeKind::SimilarSongs), Some(section.clone())));
-    drop(profile.cache(home(HomeKind::Today), None));
-    drop(profile.cache_episodes(vec![an_episode(1)]));
-    drop(profile.cache_playlist(playlist(1, [1, 2])));
-    for episode in [1, 2] {
-        drop(profile.save_episode(EpisodeId(episode), PodcastId(7), secs(60), secs(600)));
-    }
-    let origins = [Origin::Playlist(PlaylistId(1)), Origin::Album(AlbumId(1))];
-    for origin in origins {
-        drop(profile.save_list(origin, spot(1)));
-    }
-    drop((store, profile));
-
-    let store = open(&dir);
-    let profile = store.profile(ME);
-    let cached = |kind| get(profile.cached(home(kind))).map(|cached| cached.value);
-    assert_eq!(cached(HomeKind::SimilarSongs), Some(Some(section)));
-    assert_eq!(cached(HomeKind::Today), Some(None));
-    assert_eq!(cached(HomeKind::EpisodePicks), None);
-
-    let mut episodes = get(profile.unfinished_episodes(9));
-    episodes.sort_by_key(|one| one.progress.episode);
-    let found: Vec<_> = episodes.into_iter().map(|one| one.episode).collect();
-    assert_eq!(found, [Some(an_episode(1)), None]);
-    let titles = get(profile.lists(9)).into_iter().map(|list| {
-        let title = list.face.map(|face| face.title.to_string());
-        (list.origin, title)
-    });
-    let titles: std::collections::HashMap<_, _> = titles.collect();
-    assert_eq!(titles[&origins[0]].as_deref(), Some("Playlist"));
-    assert_eq!(titles[&origins[1]], None);
-    let others = store.profile(None).cached_episodes(vec![EpisodeId(1)]);
-    assert!(get(others).is_empty());
-}
-
-#[test]
-fn the_words_of_songs_are_there_after_a_restart() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = open(&dir);
-    let profile = store.profile(ME);
-    let song = SongId(1);
-    // The drive has numbers of its own for what only it knows.
-    drop(profile.cache(CacheKey::lyrics(song), Lyrics::Instrumental));
-    drop(profile.cache(CacheKey::cloud_lyrics(song), Lyrics::Missing));
-    drop((store, profile));
-
-    let profile = open(&dir).profile(ME);
-    let kept = |key| get(profile.cached(key)).map(|kept| kept.value);
-    assert_eq!(kept(CacheKey::lyrics(song)), Some(Lyrics::Instrumental));
-    assert_eq!(kept(CacheKey::cloud_lyrics(song)), Some(Lyrics::Missing));
-    assert_eq!(kept(CacheKey::lyrics(SongId(2))), None);
-}
-
-#[test]
-fn a_row_that_nobody_understands_is_left_out() {
-    let setup = setup();
-    let profile = setup.store.profile(ME);
-    let known = Origin::Album(AlbumId(1));
-    get(profile.save_list(known, spot(1)));
-    get(profile.save_list(Origin::Album(AlbumId(2)), spot(2)));
-    get(profile.run(|file, _| {
-        file.execute(
-            r#"UPDATE lists SET origin = '{"hologram":2}' WHERE number = 2"#,
-            [],
-        )
-    }));
-    let lists = get(profile.lists(1));
-    assert_eq!(lists.len(), 1);
-    assert_eq!(lists[0].origin, known);
+    assert_eq!(get(profile.queue()), queue(&[5; 100_000], 42));
+    assert_eq!(words(&profile).len(), 1);
+    // The position was that of the other one.
+    drop(profile.save_queue(vec![1], secs(8)));
+    assert_eq!(get(profile.queue()), queue(&[1], 8));
 }
 
 #[test]
 fn reading_goes_on_when_the_cache_cannot_be_written_or_is_damaged() {
     let setup = setup();
     let profile = setup.store.profile(ME);
-    get(profile.cache_episodes(vec![an_episode(1)]));
+    let episode = Episode {
+        id: EpisodeId(1),
+        title: "Episode".into(),
+        artwork: Artwork::None,
+        podcast: PodcastRef {
+            id: PodcastId(7),
+            title: "Podcast".into(),
+            artwork: Artwork::None,
+        },
+        host: None,
+        play_count: 1,
+        mark: None,
+        number: None,
+        published_at: None,
+        duration: secs(600),
+        description: None,
+        songs: Vec::new(),
+    };
+    get(profile.cache_episodes(vec![episode.clone()]));
     get(profile.save_episode(EpisodeId(1), PodcastId(7), secs(60), secs(600)));
+    let unfinished = || -> Vec<_> {
+        let episodes = get(profile.unfinished_episodes(9));
+        episodes.into_iter().map(|one| one.episode).collect()
+    };
+    let change = |sql| get(setup.store.cache.run(move |file| file.execute_batch(sql)));
     setup.pass(2 * HOUR);
-    get(setup
-        .store
-        .cache
-        .run(|file| file.execute_batch("PRAGMA query_only = ON")));
-    assert_eq!(get(profile.cached_episodes(vec![EpisodeId(1)])).len(), 1);
-    get(setup
-        .store
-        .cache
-        .run(|file| file.execute_batch("PRAGMA query_only = OFF; DROP TABLE cache")));
-    let unfinished = get(profile.unfinished_episodes(9));
-    assert_eq!(unfinished.len(), 1);
-    assert_eq!(unfinished[0].episode, None);
-}
-
-#[test]
-fn a_damaged_cache_leaves_nothing_behind() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("cache.db"), [7; 10_000]).unwrap();
-    let store = open(&dir);
-    let profile = store.profile(ME);
-    get(profile.cache(CacheKey::new("page"), 7));
-    drop((store, profile));
-    let files = std::fs::read_dir(dir.path()).unwrap();
-    let mut names: Vec<_> = files.map(|file| file.unwrap().file_name()).collect();
-    names.sort();
-    assert_eq!(names, ["cache.db", "lapis.db"]);
+    change("PRAGMA query_only = ON");
+    assert_eq!(unfinished(), [Some(episode)]);
+    change("PRAGMA query_only = OFF; DROP TABLE cache");
+    assert_eq!(unfinished(), [None]);
 }

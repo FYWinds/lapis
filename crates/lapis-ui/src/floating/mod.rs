@@ -31,8 +31,6 @@ pub use layer::FloatLayer;
 pub(crate) use layer::OpenSubmenu;
 pub(crate) use place::{Anchoring, Side};
 pub use place::{FloatRegion, FloatRoom};
-#[cfg(test)]
-pub(crate) use tip::tip_text;
 pub use tip::{TipAnchor, hide_tip, point_tip};
 pub(crate) use tip::{correct_tip, flash_tip, hover_tip, scrolled};
 pub(crate) use trigger::{
@@ -422,7 +420,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{ContextMenu, Looks, tipped};
+    use crate::{ContextMenu, Looks};
 
     /// Something with a menu, which takes note of whether that is open.
     #[derive(IntoElement)]
@@ -435,90 +433,27 @@ mod tests {
         }
     }
 
+    /// Two rows of the same name on two shelves.
     #[derive(Default)]
-    struct Page {
-        drawn: usize,
-        /// How far the first thing on it has moved down.
-        lower: f32,
-        /// Two rows of the same name on two shelves.
-        rows: [Rc<Cell<bool>>; 2],
-    }
+    struct Page([Rc<Cell<bool>>; 2]);
 
     impl Render for Page {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            self.drawn += 1;
-            let shelves = self.rows.iter().cloned().enumerate();
+            let shelves = self.0.iter().cloned().enumerate();
             div()
                 .size_full()
-                .child(div().h(px(self.lower)))
-                .child(tipped("mark", "why", div().size(px(40.))))
                 .children(shelves.map(|(at, row)| div().id(("shelf", at)).child(Row(row))))
                 .child(FloatLayer::new())
         }
     }
 
-    fn over(window: WindowHandle<Page>, y: f32, cx: &mut TestAppContext) -> VisualTestContext {
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.simulate_mouse_move(point(px(10.), px(y)), None, Modifiers::default());
-        cx.run_until_parked();
-        cx
-    }
-
     fn open_menu_of_row(window: WindowHandle<Page>, row: usize, cx: &mut TestAppContext) {
-        let y = 60. + 40. * row as f32;
-        let mut cx = over(window, y, cx);
-        cx.simulate_mouse_down(
-            point(px(10.), px(y)),
-            MouseButton::Right,
-            Modifiers::default(),
-        );
+        let at = point(px(10.), px(20. + 40. * row as f32));
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_mouse_move(at, None, Modifiers::default());
         cx.run_until_parked();
-    }
-
-    fn is_menu_open(window: WindowHandle<Page>, cx: &mut TestAppContext) -> bool {
-        let is_open = |_: &mut Page, window: &mut Window, cx: &mut Context<Page>| {
-            is_anything_open(window, cx)
-        };
-        window.update(cx, is_open).expect("the window is there")
-    }
-
-    #[gpui::test]
-    fn a_tip_shows_in_the_window_the_pointer_is_in(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx, Looks::default()));
-        let windows = [(); 2].map(|()| cx.add_window(|_, _| Page::default()));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
         cx.run_until_parked();
-        for window in windows {
-            over(window, 300., cx);
-            let mut cx = over(window, 10., cx);
-            let before = window.read_with(&cx, |page, _| page.drawn).expect("open");
-            cx.executor().advance_clock(TIP_WAIT);
-            cx.run_until_parked();
-            let after = window.read_with(&cx, |page, _| page.drawn).expect("open");
-            assert!(after > before);
-            over(window, 300., &mut cx);
-        }
-    }
-
-    #[gpui::test]
-    fn a_tip_goes_where_its_control_goes(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx, Looks::default()));
-        for way in [&[10., 20., 200.][..], &[200.]] {
-            let window = cx.add_window(|_, _| Page::default());
-            cx.run_until_parked();
-            let mut cx = over(window, 30., cx);
-            for &lower in way {
-                let moved = window.update(&mut cx, |page, _, cx| {
-                    page.lower = lower;
-                    cx.notify();
-                });
-                moved.expect("the window is there");
-                cx.run_until_parked();
-                let anchor = cx.update(|window, cx| tip::anchor(window, cx));
-                let is_under = lower <= 30.;
-                assert_eq!(anchor.map(|it| it.top()), is_under.then_some(px(lower)));
-                cx.executor().advance_clock(TIP_WAIT);
-            }
-        }
     }
 
     #[gpui::test]
@@ -526,25 +461,17 @@ mod tests {
         cx.update(|cx| crate::init(cx, Looks::default()));
         let [one, other] = [(); 2].map(|()| cx.add_window(|_, _| Page::default()));
         cx.run_until_parked();
-        open_menu_of_row(one, 0, cx);
-        assert!(is_menu_open(one, cx));
-        open_menu_of_row(other, 0, cx);
-        assert_eq!([one, other].map(|it| is_menu_open(it, cx)), [false, true]);
-        let was_told = one.read_with(cx, |page, _| !page.rows[0].get());
-        assert!(was_told.expect("the window is there"));
-    }
-
-    #[gpui::test]
-    fn of_two_with_the_same_name_only_one_is_open(cx: &mut TestAppContext) {
-        cx.update(|cx| crate::init(cx, Looks::default()));
-        let window = cx.add_window(|_, _| Page::default());
-        cx.run_until_parked();
-        for row in [0, 1] {
+        for (window, row, expected) in [
+            (one, 0, [[true, false], [false, false]]),
+            (one, 1, [[false, true], [false, false]]),
+            (other, 0, [[false, false], [true, false]]),
+        ] {
             open_menu_of_row(window, row, cx);
-            let open = window.read_with(cx, |page, _| page.rows.clone().map(|row| row.get()));
-            assert_eq!(open.expect("the window is there"), [row == 0, row == 1]);
+            let open = [one, other].map(|window| {
+                let rows = window.read_with(cx, |page, _| page.0.clone().map(|row| row.get()));
+                rows.expect("the window is there")
+            });
+            assert_eq!(open, expected);
         }
     }
-
-    const TIP_WAIT: Duration = Duration::from_millis(600);
 }

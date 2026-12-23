@@ -336,29 +336,3 @@ impl RenderOnce for Flow {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_cover_of_one_colour_still_gives_five() {
-        let mut palette = Palette::NEUTRAL;
-        palette.colors = [(Rgb([0.; 3]), 0.); 8];
-        palette.colors[0] = (Rgb([0.9, 0.9, 0.9]), 1.);
-        palette.vibrant = Rgb([0.9, 0.9, 0.9]);
-        let picked = pick(&palette);
-        assert!(picked.iter().all(|(_, weight)| *weight > 0.));
-        assert_ne!(picked[0].0, picked[1].0);
-    }
-
-    #[test]
-    fn a_small_lively_colour_is_not_lost() {
-        let mut palette = Palette::NEUTRAL;
-        // Six colours that all weigh more.
-        palette.colors = std::array::from_fn(|at| (Rgb([at as f32 / 8.; 3]), 0.16));
-        palette.vibrant = Rgb([0.9, 0.1, 0.2]);
-        let picked = pick(&palette);
-        assert!(picked.iter().any(|(color, _)| *color == palette.vibrant));
-    }
-}

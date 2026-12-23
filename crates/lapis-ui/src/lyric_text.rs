@@ -608,44 +608,30 @@ fn ease_out(t: f32) -> f32 {
 mod tests {
     use super::*;
 
-    fn rows(text: &str, wrap: f32) -> Vec<String> {
-        let words = split(text);
-        let lengths: Vec<_> = words
-            .iter()
-            .map(|word| {
-                let count = |text: &str| px(text.chars().count() as f32);
-                let text = &text[word.text.clone()];
-                (count(text.trim_end()), count(text))
-            })
-            .collect();
-        break_rows(text, &words, &lengths, Some(px(wrap)))
-            .into_iter()
-            .map(|row| text[words[row.start].text.start..words[row.end - 1].text.end].to_owned())
-            .collect()
-    }
-
     #[test]
-    fn rows_break_between_words_and_ideographs() {
-        assert_eq!(
-            rows("最后的列车开往哪里", 4.0),
-            ["最后的列", "车开往哪", "里"]
-        );
-        assert_eq!(
-            rows("over the hills 我们", 9.0),
-            ["over the ", "hills 我们"]
-        );
+    fn rows_break_between_words_and_ideographs_but_not_before_punctuation() {
+        // Every character is one wide.
+        let rows = |text: &str, wrap: f32| -> Vec<String> {
+            let words = split(text);
+            let length = |text: &str| px(text.chars().count() as f32);
+            let lengths = words.iter().map(|word| {
+                let text = &text[word.text.clone()];
+                (length(text.trim_end()), length(text))
+            });
+            let lengths: Vec<_> = lengths.collect();
+            break_rows(text, &words, &lengths, Some(px(wrap)))
+                .into_iter()
+                .map(|row| text[words[row.start].text.start..words[row.end - 1].text.end].into())
+                .collect()
+        };
         // The space at the end of a row does not count.
-        assert_eq!(rows("over the hills", 8.0), ["over the ", "hills"]);
+        assert_eq!(rows("over the hills 我们", 8.), ["over the ", "hills 我们"]);
         // Too long for any row.
         assert_eq!(
-            rows("a supercalifragilistic b", 5.0),
+            rows("a supercalifragilistic b", 5.),
             ["a ", "supercalifragilistic ", "b"]
         );
-    }
-
-    #[test]
-    fn punctuation_stays_with_its_word() {
-        assert_eq!(rows("你好，世界", 2.0), ["你", "好，", "世界"]);
-        assert_eq!(rows("他说「你好」", 3.0), ["他说", "「你", "好」"]);
+        assert_eq!(rows("你好，世界", 2.), ["你", "好，", "世界"]);
+        assert_eq!(rows("他说「你好」", 3.), ["他说", "「你", "好」"]);
     }
 }

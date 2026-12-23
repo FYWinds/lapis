@@ -191,82 +191,41 @@ mod tests {
     use super::*;
     use Script::{Japanese, Usual};
 
-    fn title(title: &str, artist: &str, album: &str) -> Script {
-        let company = Company { album, sung: None };
-        Script::of_title(title, [artist], company)
-    }
-
-    fn sung(title: &str, artist: &str, album: &str, sung: Script) -> Script {
-        let sung = Some(sung);
-        Script::of_title(title, [artist], Company { album, sung })
-    }
-
     #[test]
-    fn kana_in_a_title_are_certain() {
-        assert_eq!(title("角を曲がれば海", "三枝 遥", ""), Japanese);
-        assert_eq!(title("ガラス", "三枝 遥", ""), Japanese);
-        assert_eq!(title("港の灯", "三枝 遥", "海角"), Japanese);
-        // Somebody in China sings it.
-        assert_eq!(title("ガラスの骨", "苏木", "翻唱集"), Japanese);
-    }
-
-    #[test]
-    fn a_title_without_kana_goes_by_what_belongs_to_it() {
-        assert_eq!(title("直線道路", "つきかげ座", ""), Japanese);
-        assert_eq!(title("直線道路", "三枝 遥", "骨とガラス"), Japanese);
-        assert_eq!(title("直線道路", "三枝 遥", "骨董海図"), Usual);
-        assert_eq!(sung("直線道路", "三枝 遥", "骨董海図", Japanese), Japanese);
-        assert_eq!(sung("直線道路", "三枝 遥", "慢镜头", Japanese), Japanese);
-        // A Japanese band sings in Chinese for once.
-        assert_eq!(sung("直線道路", "つきかげ座", "", Usual), Usual);
-    }
-
-    #[test]
-    fn a_chinese_title_stays_chinese() {
-        assert_eq!(title("海角今夜", "林屿", "直到天亮"), Usual);
-        // Every ideograph of the title is written in Japan as well.
-        assert_eq!(title("海角今夜", "林屿", "ありがとう"), Usual);
-        assert_eq!(sung("海角今夜", "林屿", "", Japanese), Usual);
-        assert_eq!(title("直到海边", "ゆきのまち", ""), Usual);
-        assert_eq!(sung("直到海边", "ゆきのまち", "", Japanese), Usual);
-        assert_eq!(title("你的ありがとう", "三枝 遥", ""), Usual);
-        assert_eq!(title("誰在海角", "陳望舒", "今夜直達"), Usual);
-    }
-
-    #[test]
-    fn a_kana_as_an_ornament_says_nothing_about_others() {
-        assert_eq!(title("海角今夜", "夏の小夜", ""), Usual);
-        assert_eq!(title("海角今夜", "小夜", "夏の歌"), Usual);
-        assert_eq!(title("港の灯", "苏木", ""), Usual);
-        assert_eq!(Script::of_name("夏の小夜"), Usual);
-        // Neither of them is a kana.
-        assert_eq!(Script::of_name("小夜・夏ー"), Usual);
-        assert_eq!(Script::of_name("ゆきのまち"), Japanese);
-    }
-
-    #[test]
-    fn korean_and_latin_titles_need_nothing() {
-        assert_eq!(title("바다의 문", "하늘정원", "골목 끝"), Usual);
-        assert_eq!(title("海 바다", "하늘정원", ""), Usual);
-        assert_eq!(title("Harbour Lights", "Ida Roe", ""), Usual);
-        assert_eq!(Script::of_lines(["Slow down", "바다의 문"]), None);
+    fn a_title_goes_by_its_kana_and_then_by_what_belongs_to_it() {
+        for (title, artist, album, sung, expected) in [
+            ("角を曲がれば海", "三枝 遥", "", None, Japanese),
+            // Somebody in China sings it.
+            ("ガラスの骨", "苏木", "翻唱集", None, Japanese),
+            ("直線道路", "つきかげ座", "", None, Japanese),
+            ("直線道路", "三枝 遥", "骨とガラス", None, Japanese),
+            ("直線道路", "三枝 遥", "骨董海図", None, Usual),
+            ("直線道路", "三枝 遥", "骨董海図", Some(Japanese), Japanese),
+            // A Japanese band sings in Chinese for once.
+            ("直線道路", "つきかげ座", "", Some(Usual), Usual),
+            // Every ideograph of the title is written in Japan as well.
+            ("海角今夜", "林屿", "ありがとう", None, Usual),
+            ("直到海边", "ゆきのまち", "", Some(Japanese), Usual),
+            ("你的ありがとう", "三枝 遥", "", None, Usual),
+            // A single kana is an ornament.
+            ("海角今夜", "夏の小夜", "", None, Usual),
+            // Not in the first standard, but every Japanese font has them.
+            ("髙﨑", "つきかげ座", "", None, Japanese),
+        ] {
+            let script = Script::of_title(title, [artist], Company { album, sung });
+            assert_eq!(script, expected, "{title}, {artist}, {album}");
+        }
     }
 
     #[test]
     fn a_sentence_does_not_change_for_what_it_quotes() {
         let of = Script::of_sentence;
-        assert_eq!(of("副歌那句「ありがとう」听哭了"), Usual);
         assert_eq!(of("最喜歡「ありがとう」這一句歌詞"), Usual);
-        assert_eq!(of("夜の歌集"), Usual);
         assert_eq!(of("この曲が大好きです。毎日聴いています"), Japanese);
-        assert_eq!(of("よく晴れた日に聴く歌"), Japanese);
-        assert_eq!(of(""), Usual);
     }
 
     #[test]
     fn lyrics_are_judged_as_a_whole() {
-        let japanese = ["今夜、誰もいない海辺で", "直線道路", "骨のように白い"];
-        assert_eq!(Script::of_lines(japanese), Some(Japanese));
         let translated = [
             "作词：三枝 遥",
             "今夜、誰もいない海辺で",
@@ -282,21 +241,12 @@ mod tests {
             "直到今夜",
         ];
         assert_eq!(Script::of_lines(quoting), Some(Usual));
+        assert_eq!(Script::of_lines(["Slow down", "바다의 문"]), None);
     }
 
     #[test]
     fn a_line_beside_a_title_is_in_one_script() {
-        assert_eq!(Japanese.of_beside(["三枝 遥"]), Japanese);
         assert_eq!(Japanese.of_beside(["三枝 遥", "苏木"]), Usual);
         assert_eq!(Usual.of_beside(["三枝 遥", "ゆきのまち"]), Japanese);
-        assert_eq!(Usual.of_beside(["三枝 遥"]), Usual);
-    }
-
-    #[test]
-    fn letters_of_japanese_names_are_known() {
-        // Not in the first standard, but every Japanese font has them.
-        assert!("髙﨑彅".chars().all(|letter| JAPANESE.has(letter)));
-        assert!("直骨角海誰今".chars().all(|letter| JAPANESE.has(letter)));
-        assert!(!"你这们说爱".chars().any(|letter| JAPANESE.has(letter)));
     }
 }

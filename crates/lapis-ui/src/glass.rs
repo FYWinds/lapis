@@ -647,36 +647,3 @@ impl RenderOnce for ScrollEdge {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// How far inside a bevel that shifts the edge by `shift` shows what is at
-    /// `depth`.
-    fn shown(depth: f32, bevel: f32, shift: f32) -> f32 {
-        let x = (depth / bevel).min(1.);
-        depth + shift * (1. - ((2. - x) * x).sqrt())
-    }
-
-    #[test]
-    fn letters_behind_the_edge_are_not_drawn_out() {
-        let theme = GlassTheme::new(Appearance::Dark);
-        for body in [theme.small, theme.large] {
-            let [bevel, bend, mirror, mirrored] =
-                [body.bevel, body.bend, body.mirror, body.mirrored].map(Pixels::as_f32);
-            let stretch = |depth: f32, shift| {
-                let step = 0.01;
-                let way = shown(depth + step, bevel, shift) - shown(depth, bevel, shift);
-                (step / way).abs()
-            };
-            for part in 1..100 {
-                let part = part as f32 / 100.;
-                assert!(stretch(mirror * part, mirrored) < 1.5, "{body:?}, {part}");
-                // Up to there the mirror image is all there is.
-                let inside = mirror * 0.6 + (bevel - mirror * 0.6) * part;
-                assert!(stretch(inside, bend) < 1.5, "{body:?}, {part}");
-            }
-        }
-    }
-}

@@ -1062,16 +1062,7 @@ mod tests {
         assert_eq!(step(&entries, Some(1), true), Some(4));
         assert_eq!(step(&entries, Some(4), true), Some(1));
         assert_eq!(step(&entries, Some(1), false), Some(4));
-        assert_eq!(step(&entries, Some(4), false), Some(1));
-    }
-
-    #[test]
-    fn keyboard_finds_nothing_without_enabled_items() {
-        let entries = Menu::new()
-            .separator()
-            .item(MenuItem::new("一").disabled(true))
-            .entries;
-        assert_eq!(step(&entries, None, true), None);
+        assert_eq!(step(&entries[2..4], None, true), None);
         assert_eq!(step(&[], None, false), None);
     }
 }

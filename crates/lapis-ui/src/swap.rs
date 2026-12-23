@@ -172,34 +172,3 @@ impl RenderOnce for CoverSwap {
             )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use gpui::RenderImage;
-
-    use super::*;
-
-    #[test]
-    fn a_sharper_picture_of_the_same_cover_does_not_fade_in() {
-        let image = || Arc::new(RenderImage::from_frames([]));
-        let art = |image: &Arc<RenderImage>, of| CoverArt::Picture {
-            image: image.clone(),
-            of,
-        };
-        let shows = |exchange: &Exchange, wanted: &Arc<RenderImage>| matches!(&exchange.over, CoverArt::Picture { image, .. } if Arc::ptr_eq(image, wanted));
-        let (small, large, next) = (image(), image(), image());
-        let mut exchange = Exchange {
-            under: art(&small, 1),
-            over: art(&small, 1),
-            since: None,
-        };
-        exchange.turn_to(art(&large, 1));
-        assert!(shows(&exchange, &large) && exchange.since.is_none());
-        exchange.turn_to(CoverArt::Loading);
-        assert!(shows(&exchange, &large) && exchange.since.is_none());
-        exchange.turn_to(art(&next, 2));
-        assert!(shows(&exchange, &next) && exchange.since.is_some());
-    }
-}

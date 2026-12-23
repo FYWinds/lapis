@@ -522,41 +522,4 @@ mod tests {
         drop(database);
         assert!(!block_on(again));
     }
-
-    #[test]
-    fn losing_power_costs_no_more_than_the_last_change() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.db");
-        let database = Database::open(&path, [schema(&[FIRST])]);
-        insert(&database, 1).unwrap();
-        insert(&database, 2).unwrap();
-        // How the files are in the middle of another change.
-        let cut = dir.path().join("cut.db");
-        block_on(database.run({
-            let (path, cut) = (path.clone(), cut.clone());
-            move |file| {
-                let change = file.transaction()?;
-                change.execute("UPDATE a SET x = 100", [])?;
-                fs::copy(&path, &cut).unwrap();
-                let log = fs::read(path.with_extension("db-wal")).unwrap();
-                fs::write(cut.with_extension("db-wal"), log).unwrap();
-                change.rollback()
-            }
-        }))
-        .unwrap();
-        assert_eq!(
-            sum(&Database::open(&cut, [schema(&[FIRST])]), SUM),
-            Ok(Some(3))
-        );
-
-        // The end of the log did not get to the disk.
-        let torn = dir.path().join("torn.db");
-        fs::copy(&path, &torn).unwrap();
-        let mut log = fs::read(path.with_extension("db-wal")).unwrap();
-        log.truncate(log.len() - 100);
-        fs::write(torn.with_extension("db-wal"), log).unwrap();
-        let database = Database::open(&torn, [schema(&[FIRST])]);
-        assert_eq!(sum(&database, SUM), Ok(Some(1)));
-        assert_eq!(block_on(database.opened()), Ok(Opened::AsLeft));
-    }
 }

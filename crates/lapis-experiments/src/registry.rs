@@ -12,19 +12,14 @@ pub static ALL: &[&Experiment] = &[];
 mod tests {
     use super::*;
 
-    #[test]
-    fn declarations_are_well_formed() {
-        assert_eq!(crate::validate(ALL), Vec::<String>::new());
-    }
-
     /// Fails from an experiment's `review_by` date on: decide it and delete
     /// it, or move the date with a reason.
     #[test]
-    fn no_experiment_is_past_its_review_date() {
-        let overdue: Vec<_> = crate::stale(ALL, &crate::today())
-            .iter()
-            .map(|e| e.id)
-            .collect();
-        assert_eq!(overdue, Vec::<&str>::new());
+    fn experiments_are_well_formed_and_none_is_past_its_review_date() {
+        assert_eq!(crate::validate(ALL), Vec::<String>::new());
+        assert_eq!(
+            crate::stale(ALL, &crate::today()),
+            Vec::<&Experiment>::new()
+        );
     }
 }
