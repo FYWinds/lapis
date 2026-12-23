@@ -17,6 +17,7 @@ use crate::services::services;
 use crate::shell::route::Route;
 use crate::text::{common, home_today as text};
 use crate::things::song_actions;
+use crate::things::song_marks;
 
 fn tool(id: &'static str, icon: IconName, tip: &'static str, frame: &Frame) -> IconButton {
     let (side, sign) = match frame.size {
@@ -109,7 +110,7 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             let tools = tools.map(|button| button.rounded_full().bg(ground));
             let words = div()
                 .min_w_0()
-                .child(name(song.title.clone(), None, is_on, cx))
+                .child(name(song_marks::title(&song, cx), None, is_on, cx))
                 .child(about(&song, cx));
             let head = head.draw(frame, cx);
             if is_low {
@@ -178,7 +179,7 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
                 ..Wide::new(
                     artwork,
                     Head::new(common::roaming(), to),
-                    song.title.clone(),
+                    song_marks::title(&song, cx),
                 )
             }
             .draw(frame, window, cx)
@@ -188,7 +189,7 @@ pub(super) fn roam(frame: &Frame, window: &mut Window, cx: &mut App) -> Drawn {
             open: None,
             name: common::roaming().into(),
             to,
-            about: song.title.clone().into(),
+            about: song_marks::title(&song, cx),
             lit: is_on,
             buttons: vec![
                 when_on(skip.into_any_element()).into_any_element(),

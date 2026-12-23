@@ -24,7 +24,10 @@ use lapis_disk::Watch;
 use lapis_model::{
     Answer, Catalog, Error, ErrorKind, FileId, FolderId, LyricSheet, Quality, Result, SongId,
 };
-use lapis_store::{Database, Opened, Preferences, Schema};
+use lapis_store::{
+    Database, Opened, Preferences, Schema,
+    rusqlite::{self, Connection},
+};
 
 pub use song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong};
 pub use state::{Folder, Group, LibraryState, Scan, Songs, find_groups};
@@ -58,26 +61,30 @@ pub const SCHEMA: Schema = Schema {
             )
         },
         |file| records::without_zeros(file, "library_files"),
-        // These play since then, so they are to be read again.
-        |file| {
-            file.execute_batch(
-                r#"WITH parsed AS (
-                    SELECT id, CASE WHEN json_valid(record) THEN record END AS record
-                    FROM library_files
-                ), found AS (
-                    SELECT record ->> '$.path' AS path FROM parsed
-                    WHERE record ->> '$.content.Song.info.problem' = 'unsupported'
-                        AND record ->> '$.content.Song.info.format' IN ('ogg', 'm4a')
-                )
-                UPDATE library_files SET record = json_set(record, '$.modified', 0)
-                WHERE id IN (
-                    SELECT id FROM parsed
-                    WHERE record ->> '$.path' IN (SELECT path FROM found)
-                )"#,
-            )
-        },
+        |file| read_again(file, "'ogg', 'm4a'"),
+        // HE-AAC.
+        |file| read_again(file, "'aac', 'm4a'"),
     ],
 };
+
+/// For files of these formats that did not play before, and do now.
+fn read_again(file: &Connection, formats: &str) -> rusqlite::Result<()> {
+    file.execute_batch(&format!(
+        r#"WITH parsed AS (
+            SELECT id, CASE WHEN json_valid(record) THEN record END AS record
+            FROM library_files
+        ), found AS (
+            SELECT record ->> '$.path' AS path FROM parsed
+            WHERE record ->> '$.content.Song.info.problem' = 'unsupported'
+                AND record ->> '$.content.Song.info.format' IN ({formats})
+        )
+        UPDATE library_files SET record = json_set(record, '$.modified', 0)
+        WHERE id IN (
+            SELECT id FROM parsed
+            WHERE record ->> '$.path' IN (SELECT path FROM found)
+        )"#
+    ))
+}
 
 /// Until the service is asked about more songs.
 const GAP: Duration = Duration::from_secs(1);

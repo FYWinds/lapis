@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{App, SharedString};
 use lapis_files::{Failure, Progress, UploadFailureKind, UploadId, UploadsState};
-use lapis_ui::IconName;
+use lapis_ui::{IconName, Wording};
 
 use super::super::name_of;
 use super::{Act, Carrier, Fix, Line, LineState, Stuck, Words};
@@ -78,7 +78,7 @@ impl Carrier for UploadCarrier {
         let line = |job: &Arc<lapis_files::UploadJob>| Line {
             id: job.id.0,
             title: name_of(&job.path).into(),
-            about: SharedString::default(),
+            about: Wording::default(),
             picture: None,
             size: job.size,
             state: LineState::of(&job.state, |failure| LineState::Failed {

@@ -7,6 +7,7 @@ use lapis_ui::{Card, CardShape, LinkText, Section, Shelf, format::Calendar, metr
 
 use super::super::part::Stand;
 use super::{ArtistPage, HOT, TWO_COLUMNS, Tab, failed, pending_shelf};
+use crate::data::scripts;
 use crate::text;
 use crate::things::cards;
 use crate::things::song_marks;
@@ -44,7 +45,8 @@ impl ArtistPage {
                     if song.artists.len() > 1 {
                         row
                     } else {
-                        row.artists(song_marks::album(LinkText::new("album"), &song.album))
+                        let line = LinkText::new("album").script(scripts::song(song, cx).album);
+                        row.artists(song_marks::album(line, &song.album))
                     }
                 })
                 .collect();

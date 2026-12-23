@@ -81,6 +81,9 @@ keys! {
     lyrics(song: SongId) -> Lyrics = "lyrics/{song}";
     /// Of a song that only the drive of the account has.
     cloud_lyrics(song: SongId) -> Lyrics = "cloud_lyrics/{song}";
+    /// The titles and first artists of songs that were found to be sung in
+    /// Japanese, or not to be, where nothing else tells.
+    sung_scripts() -> Vec<(Arc<str>, Arc<str>, bool)> = "sung_scripts";
     /// The first page.
     cloud_files() -> CloudFiles = "cloud_files";
 

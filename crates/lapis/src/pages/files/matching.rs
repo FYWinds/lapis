@@ -12,14 +12,14 @@ use lapis_model::{Load, Phase, SearchQuery, Song};
 use lapis_ui::format::clock;
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, Cover, Dialog, Icon, IconName, InputState, Message,
-    SearchField, Skeleton, Toast, toast,
+    SearchField, Skeleton, Toast, Wording, toast,
 };
 
 use super::{name_of, shelf};
 use crate::data::artwork;
 use crate::services::services;
 use crate::text::{common, files_matching};
-use crate::things::song_marks::names;
+use crate::things::song_marks;
 use crate::words;
 
 /// After the last key, before the service is asked.
@@ -191,9 +191,11 @@ impl Matching {
                 true => dot.border(px(5.)).border_color(theme.accent),
                 false => dot.border(px(1.5)).border_color(theme.track),
             });
-        let mut under = names(&song.artists);
+        let mut under = song_marks::by(song, cx);
         if !album.name.is_empty() {
-            under = format!("{under} · {}", album.name).into();
+            // Both on one line, which is in one script.
+            let script = under.script().of_beside([&*album.name]);
+            under = Wording::new(format!("{} · {}", under.text(), album.name), script);
         }
         div()
             .id(("candidate", at))
@@ -218,7 +220,7 @@ impl Matching {
             }))
             .child(Cover::new(cover, px(40.)))
             .child(super::two_lines(
-                SharedString::from(song.title.clone()),
+                song_marks::title(song, cx),
                 under,
                 theme.text_body,
                 cx,

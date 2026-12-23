@@ -677,7 +677,7 @@ impl Today {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(song.title.clone())),
+                            .child(song_marks::title(&song, cx)),
                     )
                     .child(
                         div()
@@ -685,7 +685,7 @@ impl Today {
                             .flex_shrink(100.)
                             .truncate()
                             .opacity(0.75)
-                            .child(song_marks::names(&song.artists)),
+                            .child(song_marks::by(&song, cx)),
                     )
             });
             let face = div()

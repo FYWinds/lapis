@@ -12,6 +12,7 @@ pub mod days;
 pub mod library;
 pub mod listened;
 pub mod own_files;
+pub mod scripts;
 pub mod songs;
 pub mod stock;
 pub mod switch;

@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Duration};
 use gpui::{
     AnyElement, App, BoxShadow, Context, Corners, Div, Effect, FontWeight, Hsla, IntoElement,
     LinearMask, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Pixels, Render, RenderImage, SharedString, Window, black, canvas, div,
-    linear_color_stop, linear_gradient, mask_stop, point, prelude::*, px, white, with_effect,
+    ObjectFit, Pixels, Render, RenderImage, Window, black, canvas, div, linear_color_stop,
+    linear_gradient, mask_stop, point, prelude::*, px, white, with_effect,
 };
 use gpui_base::{Easing, Spring, Transition, spring, transition};
 use lapis_model::PlayState;
@@ -14,7 +14,7 @@ use lapis_store::settings::MiniView;
 use lapis_ui::{
     ActiveTheme, Appearance, BarButton, BarState, ContextMenu, CoverArt, CoverSwap, DropdownMenu,
     FadingEnd, FloatLayer, Icon, IconName, PlayDisc, SeekBar, SeekEdge, SeekLine, Theme, Tone,
-    Toned, Trouble, motion, swapped, tipped, with_theme,
+    Toned, Trouble, Wording, motion, swapped, tipped, with_theme,
 };
 
 use super::{
@@ -52,8 +52,8 @@ const WORDS: f32 = 58.;
 /// What plays, for one picture of the card.
 struct About {
     now: Option<Now>,
-    title: SharedString,
-    by: SharedString,
+    title: Wording,
+    by: Wording,
     trouble: Option<Trouble>,
     /// `None` with nothing to play.
     playing: Option<bool>,
@@ -264,7 +264,7 @@ impl Mini {
         let theme = cx.theme();
         let (small, quiet, bad) = (theme.text_small, theme.text_secondary, theme.danger);
         let second = match &about.trouble {
-            Some(trouble) => (trouble.text.clone(), Some(trouble.icon)),
+            Some(trouble) => (trouble.text.clone().into(), Some(trouble.icon)),
             None => (about.by.clone(), None),
         };
         let value = (about.title.clone(), second);
@@ -607,7 +607,7 @@ impl Mini {
         if queue.is_from_line() {
             return line.child(common::from_queue());
         }
-        match now::source(queue) {
+        match now::source(queue, cx) {
             Some(("", name)) => line.child(name),
             Some((kind, name)) => line.child(common::from_kind(kind)).child(
                 div()

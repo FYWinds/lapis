@@ -92,6 +92,7 @@ mod toned;
 mod track;
 mod unveil;
 mod window_controls;
+mod wording;
 
 pub use ambient::{PageTint, Wash};
 pub use arc_light::ArcLight;
@@ -183,6 +184,7 @@ pub use toned::{Toned, with_theme};
 pub use track::{Cell, Picked, TrackColumn, TrackRow, TrackTable};
 pub use unveil::Unveil;
 pub use window_controls::{WindowControls, set_title_bar};
+pub use wording::{Scripted, Wording};
 
 /// State types of the controls that keep their value in an entity.
 pub use gpui_base::input::{InputState, TextareaState};

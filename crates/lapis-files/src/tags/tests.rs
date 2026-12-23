@@ -274,15 +274,31 @@ fn all_that_plays_is_read() {
     }
 }
 
+/// It says that it is half of what it is, and here it even has another name.
+#[test]
+fn he_aac_is_read_as_what_it_sounds_like() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, from, format) in [
+        ("a.aac", "he.aac", Format::Aac),
+        ("b.mp3", "he.m4a", Format::M4a),
+        ("c.aac", "he-v2.aac", Format::Aac),
+    ] {
+        let info = read(&put(&dir, name, &fs::read(audio(from)).unwrap())).unwrap();
+        assert_eq!((info.format, info.problem), (format, None), "{name}");
+        assert_eq!(info.sample_rate, 44_100, "{name}");
+        assert_eq!(info.quality(), Quality::Standard, "{name}");
+        let length = info.duration.unwrap().as_secs_f64();
+        assert!((length - 1.65).abs() < 0.2, "{name}: {length}");
+    }
+}
+
 #[test]
 fn a_file_that_does_not_play_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let problem = |name, bytes: &[u8]| read(&put(&dir, name, bytes)).unwrap().problem;
     assert_eq!(problem("a.wma", &[7; 99]), Some(Problem::Unsupported));
-    for name in ["he.aac", "he.m4a", "dolby.mp4"] {
-        let bytes = fs::read(audio(name)).unwrap();
-        assert_eq!(problem(name, &bytes), Some(Problem::Unsupported), "{name}");
-    }
+    let dolby = fs::read(audio("dolby.mp4")).unwrap();
+    assert_eq!(problem("dolby.mp4", &dolby), Some(Problem::Unsupported));
     assert_eq!(problem("a.mid", b"MThd"), Some(Problem::Unsupported));
     assert_eq!(problem("a.mp3", b""), Some(Problem::Damaged));
     assert_eq!(problem("a.flac", b"fLaC\0\0\0"), Some(Problem::Damaged));

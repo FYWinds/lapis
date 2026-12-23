@@ -140,6 +140,23 @@ fn what_cannot_be_told_is_not_tried_again() {
 }
 
 #[test]
+fn what_could_not_be_told_once_is_tried_again() {
+    let mut home = Home::new();
+    let files = vec![
+        home.put("a.wav", &sound(-20.0, 1)),
+        home.put("silent.wav", &testing::tone(0.0, 1)),
+    ];
+    let meter = home.open();
+    meter.set_files(files);
+    until(meter, "both files", |state| state.known.len() == 2);
+    home.meter = None;
+    // As the table was before.
+    let change = "UPDATE schema_versions SET version = 1 WHERE name = 'loudness'";
+    block_on(home.database().run(|file| file.execute(change, []))).unwrap();
+    assert_eq!(home.recorded(), ["a.wav"]);
+}
+
+#[test]
 fn another_method_measures_everything_again() {
     let mut home = Home::new();
     let path = home.put("a.wav", &sound(-20.0, 1));

@@ -13,7 +13,8 @@ use crate::focus::{PRESSED, focus_of, is_reached};
 use crate::measure::{at_most, text_width};
 use crate::{
     ActiveTheme, CardShape, ComponentMeta, ComponentUse, ContextMenu, Cover, CoverArt, Icon,
-    IconName, LinkText, Menu, PlayButton, Skeleton, component_meta, focus_ring, motion, tipped,
+    IconName, LinkText, Menu, PlayButton, Skeleton, Wording, component_meta, focus_ring, motion,
+    tipped,
 };
 
 static META: ComponentMeta = component_meta!("Card");
@@ -33,7 +34,7 @@ pub struct Card {
     shape: CardShape,
     width: Pixels,
     cover: CoverArt,
-    title: SharedString,
+    title: Wording,
     details: Option<LinkText>,
     corner: Option<(Option<IconName>, SharedString)>,
     badge: Option<SharedString>,
@@ -54,7 +55,7 @@ impl Card {
         id: impl Into<ElementId>,
         shape: CardShape,
         width: Pixels,
-        title: impl Into<SharedString>,
+        title: impl Into<Wording>,
     ) -> Self {
         Self {
             id: id.into(),
@@ -99,10 +100,14 @@ impl Card {
     }
 
     /// The quiet line under the name.
-    pub fn details(mut self, details: impl Into<SharedString>) -> Self {
+    pub fn details(mut self, details: impl Into<Wording>) -> Self {
         let details = details.into();
         if !details.is_empty() {
-            self.details = Some(LinkText::new("details").text(details));
+            self.details = Some(
+                LinkText::new("details")
+                    .script(details.script())
+                    .text(details.text().clone()),
+            );
         }
         self
     }
@@ -417,7 +422,7 @@ impl RenderOnce for Card {
         let (shape, title) = (self.shape, self.title);
         self.usage
             .props(|| format!("shape={shape:?}"))
-            .text(|| title)
+            .text(|| title.text().clone())
             .tag(card)
             .into_any_element()
     }

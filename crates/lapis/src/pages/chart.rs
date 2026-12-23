@@ -17,7 +17,7 @@ use lapis_ui::format::{self, thousands};
 use lapis_ui::{
     Button, Cell, Chip, ComponentMeta, ComponentUse, DropdownMenu, IconButton, IconName, Message,
     Moved, PageFrame, PageHeader, PageScroll, PlaceCard, PlaceSize, Tabs, TrackColumn, TrackRow,
-    TrackTable, component_meta, metrics, page_width,
+    TrackTable, Wording, component_meta, metrics, page_width,
 };
 
 use super::common;
@@ -26,6 +26,7 @@ use crate::comments::Comments;
 use crate::data::asked::Asked;
 use crate::data::library::LibraryEvent;
 use crate::data::own_files::blocked;
+use crate::data::scripts;
 use crate::data::{ahead, artwork, days};
 use crate::playing::playback::{self, Turned};
 use crate::services::services;
@@ -348,7 +349,8 @@ impl ChartPage {
         } else {
             (text::common::save(), IconName::Plus)
         };
-        let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
+        let title = Wording::new(summary.title.clone(), scripts::sentence(&summary.title, cx));
+        let mut header = PageHeader::new("header", &self.scroll, title)
             .cover(cover)
             .kind(text::common::charts())
             .made(self.updated(chart, cx))
@@ -450,10 +452,10 @@ impl ChartPage {
                 ElementId::from(("place", id.0)),
                 rank,
                 size,
-                song.title.clone(),
+                song_marks::title(&song, cx),
             )
             .cover(cover)
-            .artists(song_marks::artists(&song.artists))
+            .artists(song_marks::artists(&song, cx))
             .moved(moved(rank, last))
             .playing(playing)
             .blocked(blocked)
@@ -569,7 +571,9 @@ impl Page for ChartPage {
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
-        Some(listing::headline(summary.title, cover, songs, cx))
+        let script = scripts::sentence(&summary.title, cx);
+        let title = Wording::new(summary.title, script);
+        Some(listing::headline(title, cover, songs, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {

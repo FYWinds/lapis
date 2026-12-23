@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use gpui::{App, SharedString};
-use lapis_model::{ErrorKind, Phase, PlayState, Track};
+use lapis_model::{ErrorKind, LyricLine, Phase, PlayState, Track};
 use lapis_store::settings::SecondLine;
-use lapis_ui::TimedWord;
+use lapis_ui::{TimedWord, Wording};
 
 use crate::lyrics::{GapKind, Lack, Moment, Sheet, timed};
 use crate::playing::now::{self, Now};
@@ -26,7 +26,7 @@ pub enum Light {
 /// One of the two lines.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
-    pub text: SharedString,
+    pub text: Wording,
     pub light: Light,
     /// Three dots tell how much of a gap has passed: after the text, or alone.
     pub has_dots: bool,
@@ -35,7 +35,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(text: impl Into<SharedString>, light: Light) -> Self {
+    fn new(text: impl Into<Wording>, light: Light) -> Self {
         Self {
             text: text.into(),
             light,
@@ -88,14 +88,14 @@ impl Scene {
             return Self::still(Row::new(common::loading(), Light::Dim), None);
         };
         // A title, with what there is to say about it below or behind it.
-        let titled = |below: SharedString, behind: Option<SharedString>| {
+        let titled = |below: Wording, behind: Option<Wording>| {
             if has_second {
                 let first = Row::new(now.title.clone(), Light::Full);
                 let second = (!below.is_empty()).then(|| Row::new(below, Light::Plain));
                 Self::still(first, second)
             } else {
                 let text = match behind.filter(|behind| !behind.is_empty()) {
-                    Some(behind) => format!("{} · {behind}", now.title).into(),
+                    Some(behind) => joined(&now.title, &behind),
                     None => now.title.clone(),
                 };
                 Self::still(Row::new(text, Light::Full), None)
@@ -108,7 +108,7 @@ impl Scene {
                     _ => now::trouble(cx).map_or_else(Default::default, |it| it.text),
                 };
                 return if has_second {
-                    titled(why, None)
+                    titled(why.into(), None)
                 } else {
                     Self::still(Row::new(why, Light::Full), None)
                 };
@@ -137,7 +137,7 @@ impl Scene {
             let below = if by.is_empty() {
                 why.into()
             } else {
-                format!("{by} · {why}").into()
+                joined(&by, &why.into())
             };
             return titled(below, Some(if is_failure { why.into() } else { by }));
         };
@@ -148,7 +148,7 @@ impl Scene {
                     let text = if by.is_empty() {
                         now.title.clone()
                     } else {
-                        format!("{} · {by}", now.title).into()
+                        joined(&now.title, &by)
                     };
                     let first = Row {
                         has_dots: !has_second,
@@ -175,6 +175,13 @@ impl Scene {
     }
 }
 
+/// Both on one line, which is in one script.
+fn joined(first: &Wording, second: &Wording) -> Wording {
+    let (first, script) = (first.text(), first.script());
+    let script = script.of_beside([&**first, &**second.text()]);
+    Wording::new(format!("{first} · {}", second.text()), script)
+}
+
 /// The title of what plays next, unless nobody can know.
 fn next_title(cx: &App) -> Option<Arc<str>> {
     let queue = &services(cx).playback.read(cx).snapshot().queue;
@@ -188,9 +195,13 @@ fn next_title(cx: &App) -> Option<Arc<str>> {
     }
 }
 
+fn said(sheet: &Sheet, line: &LyricLine) -> Wording {
+    Wording::new(line.text.clone(), sheet.script_of(&line.text))
+}
+
 fn announced(sheet: &Sheet, number: usize) -> Option<Row> {
     let line = sheet.lines.get(number)?;
-    Some(Row::new(line.text.clone(), Light::Plain))
+    Some(Row::new(said(sheet, line), Light::Plain))
 }
 
 fn sung(sheet: &Sheet, number: usize, has_begun: bool, wanted: SecondLine) -> Scene {
@@ -221,7 +232,7 @@ fn sung(sheet: &Sheet, number: usize, has_begun: bool, wanted: SecondLine) -> Sc
     Scene {
         first: Row {
             span,
-            ..Row::new(line.text.clone(), light)
+            ..Row::new(said(sheet, line), light)
         },
         second: second.map(|row| Row { span, ..row }),
         sings: Some(number),
@@ -232,8 +243,6 @@ fn sung(sheet: &Sheet, number: usize, has_begun: bool, wanted: SecondLine) -> Sc
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
-
-    use lapis_model::LyricLine;
 
     use super::*;
 
@@ -246,19 +255,16 @@ mod tests {
             translation: translation.map(Into::into),
             romanization: None,
         };
-        Sheet {
-            credits: Arc::new([]),
-            timed: true,
-            lines: Arc::new([
-                line(1, "one", Some("eins")),
-                line(4, "two", None),
-                line(9, "three", Some("drei")),
-            ]),
-        }
+        let lines = [
+            line(1, "one", Some("eins")),
+            line(4, "two", None),
+            line(9, "three", Some("drei")),
+        ];
+        Sheet::new(Arc::new([]), true, lines.into())
     }
 
     fn second(scene: &Scene) -> Option<&str> {
-        scene.second.as_ref().map(|row| row.text.as_ref())
+        scene.second.as_ref().map(|row| row.text.text().as_ref())
     }
 
     #[test]

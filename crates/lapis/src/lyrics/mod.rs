@@ -178,6 +178,11 @@ impl CurrentLyrics {
         }
     }
 
+    /// Whether the words are those of this track, and not of one before.
+    pub fn is_of(&self, track: Option<Track>) -> bool {
+        self.track == track
+    }
+
     /// `None` as long as nobody knows, and for what has no words to have.
     pub fn words(&self) -> Option<&Words> {
         self.words.value()
@@ -214,13 +219,9 @@ impl CurrentLyrics {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let playback = services(cx).playback.read(cx);
         let track = playback.track();
-        // The details can still be those of the song before.
-        let is_its = |song: &&Arc<Song>| match track {
-            Some(Track::Song(id)) => song.id == id,
-            _ => true,
-        };
-        let song = playback.song().filter(is_its);
-        let place = track.zip(song).and_then(|(it, song)| Place::of(it, song));
+        let place = track
+            .zip(playback.own_song())
+            .and_then(|(it, song)| Place::of(it, song));
         if (self.track, self.place) != (track, place) {
             cx.notify();
             if self.turn(track, place) {

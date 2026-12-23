@@ -3,6 +3,7 @@
 //! can be told to misbehave, and an output nobody hears. Every name in it is
 //! invented; none comes from a real service.
 
+mod abroad;
 mod albums;
 mod backend;
 mod catalogue;

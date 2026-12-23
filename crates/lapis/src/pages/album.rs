@@ -20,8 +20,9 @@ use lapis_store::CacheKey;
 use lapis_ui::format::{self, Calendar, thousands};
 use lapis_ui::{
     ActiveTheme, Button, CardShape, ComponentMeta, ComponentUse, CoverArt, DropdownMenu,
-    IconButton, IconName, Message, PageFrame, PageHeader, PageScroll, ProgressRing, Section, Shelf,
-    Tabs, Toast, TrackColumn, TrackRow, TrackTable, component_meta, metrics, page_width, toast,
+    IconButton, IconName, LinkText, Message, PageFrame, PageHeader, PageScroll, ProgressRing,
+    Section, Shelf, Tabs, Toast, TrackColumn, TrackRow, TrackTable, Wording, component_meta,
+    metrics, page_width, toast,
 };
 
 use super::common::{self, Facts};
@@ -29,6 +30,7 @@ use super::listing::{self, Listing};
 use crate::comments::Comments;
 use crate::data::asked::{Answered, Asked, DAY};
 use crate::data::own_files::blocked;
+use crate::data::scripts;
 use crate::data::{artists, artwork, collection};
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -407,7 +409,9 @@ impl AlbumPage {
         let is_empty = album.songs.is_empty();
         let size = PageHeader::cover_size(window, cx);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
-        let mut header = PageHeader::new("header", &self.scroll, summary.title.clone())
+        let names = scripts::album(summary, cx);
+        let title = Wording::new(summary.title.clone(), names.title);
+        let mut header = PageHeader::new("header", &self.scroll, title)
             .cover(cover)
             .kind(words::album_kind(summary.kind.as_ref()).to_owned())
             .introduction(album.description.clone());
@@ -420,14 +424,19 @@ impl AlbumPage {
                     _ => None,
                 }
             });
+            let others_line = LinkText::new("artists").script(names.artists);
             header = header
-                .owner(first.name.clone(), portrait, move |_, _, cx| {
-                    if let Some(id) = id {
-                        navigator::go(Route::Artist(id), cx);
-                    }
-                })
+                .owner(
+                    Wording::new(first.name.clone(), names.artists),
+                    portrait,
+                    move |_, _, cx| {
+                        if let Some(id) = id {
+                            navigator::go(Route::Artist(id), cx);
+                        }
+                    },
+                )
                 .without_letter()
-                .others(song_marks::artists(others));
+                .others(song_marks::credits(others_line, others));
         }
         if let Some(at) = summary.released_at {
             let day = Calendar::now().day_in_words(at);
@@ -575,7 +584,7 @@ impl AlbumPage {
         let mut facts = Facts::new(Some(description))
             .fact(
                 text::common::artist(),
-                song_marks::artists(&summary.artists),
+                song_marks::album_artists(summary, cx),
             )
             .fact(text::album::kind(), kind);
         if let Some(at) = summary.released_at {
@@ -656,7 +665,9 @@ impl Page for AlbumPage {
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let songs = this.read(cx).listing.songs().cloned();
-        Some(listing::headline(summary.title, cover, songs, cx))
+        let script = scripts::album(&summary, cx).title;
+        let title = Wording::new(summary.title, script);
+        Some(listing::headline(title, cover, songs, cx))
     }
 
     fn show_playing(this: &Entity<Self>, cx: &mut App) {

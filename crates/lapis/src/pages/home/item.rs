@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{App, Context, Entity, SharedString};
 use lapis_model::{Artwork, FeatureTarget, HomeKind, PlaylistId, PodcastSummary, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, length};
-use lapis_ui::{LinkText, Move};
+use lapis_ui::{LinkText, Move, Wording};
 
 use super::data::{HomeData, ranked};
 use crate::data::asked::Asked;
@@ -73,7 +73,7 @@ pub enum End {
 #[derive(Clone)]
 pub struct Line {
     pub track: Track,
-    pub title: SharedString,
+    pub title: Wording,
     pub by: LinkText,
     pub end: End,
     /// Why it does not play, in a word and in a sentence.
@@ -95,7 +95,7 @@ pub enum Play {
 pub struct Item {
     pub slot: Slot,
     pub kind: SharedString,
-    pub title: SharedString,
+    pub title: Wording,
     pub about: LinkText,
     pub artwork: Artwork,
     pub seed: u64,
@@ -129,8 +129,8 @@ fn song_line(song: &Song, cx: &App) -> Line {
         .map(|why| (song_marks::block(why).into(), words::blocked(why).into()));
     Line {
         track,
-        title: song.title.clone().into(),
-        by: song_marks::artists(&song.artists),
+        title: song_marks::title(song, cx),
+        by: song_marks::artists(song, cx),
         end: End::Text(clock(song.duration).into()),
         blocked,
     }
@@ -297,7 +297,7 @@ fn album(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Option<
     Some(Item {
         slot: Slot::Album,
         kind: kind.into(),
-        title: album.title.clone().into(),
+        title: thing.name(cx),
         about,
         artwork: album.artwork.clone(),
         seed: album.id.0,
@@ -361,7 +361,7 @@ fn playlist(near: bool, data: &mut HomeData, cx: &mut Context<HomeData>) -> Opti
     Some(Item {
         slot: Slot::Playlist,
         kind: text::suggested_playlist().into(),
-        title: thing.title.clone().into(),
+        title: thing.name(cx),
         about,
         artwork: thing.artwork.clone(),
         seed: id.0,

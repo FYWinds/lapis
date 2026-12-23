@@ -24,7 +24,7 @@ use lapis_ui::format::{Calendar, thousands};
 use lapis_ui::{
     Card, CardShape, ComponentMeta, ComponentUse, IconName, LinkText, Message, PageFrame,
     PageScroll, Section, Select, SelectOption, Shelf, Skeleton, SongRow, Tabs, TrackColumn,
-    TrackRow, TrackTable, component_meta, metrics, page_width,
+    TrackRow, TrackTable, Wording, component_meta, metrics, page_width,
 };
 
 use self::albums::{Choice, Shown};
@@ -35,6 +35,7 @@ use super::listing::Listing;
 use super::part::{self};
 use super::pieces::{self, AnyPieces, Pieces};
 use crate::data::asked::Asked;
+use crate::data::scripts;
 use crate::data::{artists, artwork};
 use crate::playing::playback::Turned;
 use crate::services::services;
@@ -536,11 +537,12 @@ impl Page for ArtistPage {
 
     fn headline(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> Option<Headline> {
         let summary = this.read(cx).artist.as_ref()?.summary.clone();
+        let script = scripts::name(&summary.name, cx);
         let size = px(HEADLINE_COVER);
         let cover = artwork::cover(&summary.artwork, summary.id.0, size, window, cx);
         let page = this.clone();
         Some(Headline {
-            title: summary.name.into(),
+            title: Wording::new(summary.name, script),
             cover,
             playing: this.read(cx).is_playing(cx),
             play: Some(Rc::new(move |_, cx| {

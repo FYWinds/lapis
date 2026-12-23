@@ -20,9 +20,9 @@ use lapis_model::{
 };
 use lapis_player::queue::{Candidate, Source};
 use lapis_store::{CacheKey, Cached, Pin, Reply};
-use lapis_ui::{IconName, Menu, MenuItem, toast};
+use lapis_ui::{IconName, Menu, MenuItem, Wording, toast};
 
-use crate::data::{arrangement, collection, stock::Item as _};
+use crate::data::{arrangement, collection, scripts, stock::Item as _};
 use crate::playing::playback;
 use crate::services::services;
 use crate::shell::account::{Act, needs_account};
@@ -127,6 +127,17 @@ impl Kind {
 }
 
 impl Thing {
+    /// What it is called, for showing it.
+    pub fn name(&self, cx: &App) -> Wording {
+        let script = match (&self.summary, self.kind) {
+            (Summary::Album(album), _) => scripts::album(album, cx).title,
+            (_, Kind::Album(_)) => scripts::titled(&self.title, &[], cx).title,
+            (_, Kind::Artist(_)) => scripts::name(&self.title, cx),
+            _ => scripts::sentence(&self.title, cx),
+        };
+        Wording::new(self.title.clone(), script)
+    }
+
     /// Where what is played from it comes from.
     pub fn source(&self) -> Source {
         Source {

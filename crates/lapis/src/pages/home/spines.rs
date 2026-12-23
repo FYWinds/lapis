@@ -400,7 +400,7 @@ impl Spines {
                     .when(is_current, |title| title.text_color(theme.accent))
                     .line_clamp(2)
                     .text_ellipsis()
-                    .child(SharedString::from(song.title.clone())),
+                    .child(song_marks::title(song, cx)),
             )
             .child(
                 div()
@@ -408,7 +408,7 @@ impl Spines {
                     .line_height(relative(1.4))
                     .text_color(theme.text_secondary)
                     .truncate()
-                    .child(song_marks::artists(&song.artists)),
+                    .child(song_marks::artists(song, cx)),
             )
             .when(!marks.is_empty(), |words| {
                 words.child(div().mt(px(8.)).flex().gap(px(5.)).children(marks))

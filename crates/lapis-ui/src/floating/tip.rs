@@ -14,7 +14,7 @@ use super::layer::Growing;
 use super::place::{Anchoring, FloatRoom, Side};
 use super::trigger::measured;
 use super::{FADE, GROW, floats, is_anything_open, redraw, shown_in};
-use crate::{ActiveTheme, Glass, motion};
+use crate::{ActiveTheme, Glass, Wording, motion};
 
 /// The pointer rests this long on a control before its tooltip shows.
 const TIP_DELAY: Duration = Duration::from_millis(520);
@@ -33,7 +33,7 @@ pub(super) struct Tip {
     /// Which of those with that name it is, once it was drawn under the pointer.
     path: Option<GlobalElementId>,
     anchor: Bounds<Pixels>,
-    text: SharedString,
+    text: Wording,
     state: TipState,
     /// There for as long as the pointer rests on the anchor.
     rests: bool,
@@ -72,7 +72,7 @@ fn later(
 pub(crate) fn hover_tip(
     id: &ElementId,
     anchor: Bounds<Pixels>,
-    text: &SharedString,
+    text: &Wording,
     hovered: bool,
     window: &mut Window,
     cx: &mut App,
@@ -130,7 +130,7 @@ pub(crate) fn tip_text(window: &Window, cx: &App) -> Option<SharedString> {
     shown_in(window, cx)?
         .tip
         .as_ref()
-        .map(|tip| tip.text.clone())
+        .map(|tip| tip.text.text().clone())
 }
 
 /// Shows a tooltip at once: at a point the pointer is choosing, such as a time
@@ -143,13 +143,13 @@ pub fn point_tip(
     cx: &mut App,
 ) {
     let anchor = Bounds::new(at, Size::default());
-    show_tip(id, anchor, text, window, cx);
+    show_tip(id, anchor, text.into(), window, cx);
 }
 
 fn show_tip(
     id: &ElementId,
     anchor: Bounds<Pixels>,
-    text: SharedString,
+    text: Wording,
     window: &mut Window,
     cx: &mut App,
 ) -> usize {
@@ -180,7 +180,7 @@ fn show_tip(
 pub(crate) fn flash_tip(
     id: &ElementId,
     anchor: Bounds<Pixels>,
-    text: impl Into<SharedString>,
+    text: impl Into<Wording>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -227,7 +227,7 @@ pub(super) fn follow_tip(id: &ElementId, at: Bounds<Pixels>, window: &mut Window
 pub(crate) fn correct_tip(
     id: &ElementId,
     at: Bounds<Pixels>,
-    text: &SharedString,
+    text: &Wording,
     window: &mut Window,
     cx: &mut App,
 ) {

@@ -27,6 +27,9 @@ use std::{
 
 #[cfg(any(test, feature = "generate"))]
 pub mod generate;
+mod script;
+
+pub use script::{Company, Script};
 
 /// The language in use, by its place in the list of a crate. All crates have
 /// the same list.

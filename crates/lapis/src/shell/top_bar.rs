@@ -172,7 +172,7 @@ impl TopBar {
         let title = headline.title;
         Some(
             ComponentUse::new(&HEADLINE)
-                .text(|| title)
+                .text(|| title.text().clone())
                 .tag(capsule)
                 .into_any_element(),
         )

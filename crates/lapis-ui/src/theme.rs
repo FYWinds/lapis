@@ -1,3 +1,4 @@
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -5,8 +6,26 @@ use gpui::{
     WindowAppearance, black, font, hsla, point, px, rgb, white,
 };
 
+use lapis_text::Script;
+
 use crate::text::theme as text;
 use crate::{GlassTheme, LogoPaint, LogoStyle, motion};
+
+/// Noto Sans SC before YaHei: YaHei has no weight between regular and bold, so
+/// medium and semibold text would come out bold.
+const CHINESE: [&str; 2] = ["Noto Sans SC", "Microsoft YaHei UI"];
+
+/// One that is not installed is passed over.
+fn fallbacks(names: impl IntoIterator<Item = &'static str>) -> FontFallbacks {
+    FontFallbacks::from_fonts(names.into_iter().map(str::to_owned).collect())
+}
+
+/// The Japanese sister of Noto Sans SC first, then the ones that come with
+/// Windows. The Chinese ones have the letters all of those lack.
+fn japanese(own: [&'static str; 2]) -> FontFallbacks {
+    let names = ["Segoe UI", "Noto Sans JP"].into_iter().chain(own);
+    fallbacks(names.chain(CHINESE).chain(["Malgun Gothic"]))
+}
 
 /// The accent colour of a theme. Everything else follows from the base palette.
 #[derive(Debug, Clone, Copy, Eq)]
@@ -203,7 +222,6 @@ pub struct Theme {
     text_scale: f32,
     pub(crate) dense_rows: bool,
     font_family: &'static str,
-    font_fallbacks: &'static [&'static str],
 
     /// The window behind the page.
     pub window: Hsla,
@@ -306,15 +324,6 @@ impl Theme {
             text_scale,
             dense_rows,
             font_family: "Segoe UI Variable Text",
-            // Noto Sans SC before YaHei: YaHei has no weight between regular
-            // and bold, so medium and semibold text would come out bold.
-            font_fallbacks: &[
-                "Segoe UI",
-                "Noto Sans SC",
-                "Microsoft YaHei UI",
-                "Yu Gothic UI",
-                "Malgun Gothic",
-            ],
 
             window,
             sidebar: pick(0x16161b, 0xececf0),
@@ -398,14 +407,49 @@ impl Theme {
 
     /// The interface font with its fallbacks for scripts it lacks.
     pub fn font(&self) -> Font {
+        self.font_for(Script::Usual)
+    }
+
+    /// The same for a text in this script. The height of a line and where the
+    /// letters stand in it come from the interface font and do not change.
+    pub fn font_for(&self, script: Script) -> Font {
         Font {
-            fallbacks: Some(FontFallbacks::from_fonts(
-                self.font_fallbacks
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect(),
-            )),
+            fallbacks: Some(Self::fallbacks(script)),
             ..font(self.font_family)
+        }
+    }
+
+    /// The same for lyrics, which can also stand top to bottom.
+    pub fn lyric_font(&self, script: Script) -> Font {
+        // The kana of a font for interfaces are narrow. One below the other they
+        // would overlap.
+        static JAPANESE: LazyLock<FontFallbacks> =
+            LazyLock::new(|| japanese(["Yu Gothic", "Meiryo"]));
+        match script {
+            Script::Usual => self.font(),
+            Script::Japanese => Font {
+                fallbacks: Some(JAPANESE.clone()),
+                ..font(self.font_family)
+            },
+        }
+    }
+
+    /// The fonts for letters that the interface font lacks.
+    pub(crate) fn fallbacks(script: Script) -> FontFallbacks {
+        static USUAL: LazyLock<FontFallbacks> = LazyLock::new(|| {
+            fallbacks(
+                ["Segoe UI"]
+                    .into_iter()
+                    .chain(CHINESE)
+                    .chain(["Yu Gothic UI", "Malgun Gothic"]),
+            )
+        });
+        // Yu Gothic itself is too thin for small text.
+        static JAPANESE: LazyLock<FontFallbacks> =
+            LazyLock::new(|| japanese(["Yu Gothic UI", "Meiryo UI"]));
+        match script {
+            Script::Usual => USUAL.clone(),
+            Script::Japanese => JAPANESE.clone(),
         }
     }
 

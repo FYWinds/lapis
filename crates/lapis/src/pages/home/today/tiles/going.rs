@@ -199,7 +199,7 @@ pub(super) fn resume(period: Period, frame: &Frame, window: &mut Window, cx: &mu
         let small = Small {
             artwork: first.artwork(),
             open: to,
-            name: first.title(),
+            name: first.title().into(),
             to: None,
             about: format!("{} · {}", text::go_on(), first.short()).into(),
             lit: false,

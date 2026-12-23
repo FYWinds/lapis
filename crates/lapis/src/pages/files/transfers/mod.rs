@@ -18,7 +18,7 @@ use lapis_model::Artwork;
 use lapis_ui::format::{self, size, thousands};
 use lapis_ui::{
     ActiveTheme, Button, Cover, DropdownMenu, Icon, IconButton, IconName, ListHeader, Menu,
-    MenuItem, ProgressBar, Toast, metrics, motion, toast,
+    MenuItem, ProgressBar, Toast, Wording, metrics, motion, toast,
 };
 
 use super::{more_line, tile};
@@ -100,8 +100,8 @@ impl LineState {
 #[derive(Clone)]
 pub struct Line {
     pub id: u64,
-    pub title: SharedString,
-    pub about: SharedString,
+    pub title: Wording,
+    pub about: Wording,
     /// Files that are sent have none.
     pub picture: Option<(Artwork, u64)>,
     /// Bytes, as far as one can tell before it begins.
@@ -591,7 +591,7 @@ impl Transfers {
                 .tooltip(tip)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let line = this.lines().find(|line| line.id == id);
-                    let Some(title) = line.map(|line| line.title.clone()) else {
+                    let Some(title) = line.map(|line| line.title.text().clone()) else {
                         return;
                     };
                     let said = if is_failed {
