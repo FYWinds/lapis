@@ -17,7 +17,7 @@ use rtrb::{Consumer, Producer, PushError};
 
 pub(crate) use self::{
     clock::Shared,
-    equalizer::amplitude,
+    equalizer::{Tuning, amplitude},
     voice::{End, Feed, Voice},
 };
 use self::{
@@ -48,12 +48,22 @@ pub(crate) enum Command {
     Next(Option<Next>),
     Pause,
     Resume,
-    Equalizer(Equalizer),
+    Equalizer(Tuning),
     /// Loudness correction of one voice.
     Gain {
         serial: u64,
         gain: f32,
+        pace: Pace,
     },
+}
+
+/// How fast a voice that can be heard comes to another gain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pace {
+    /// The user wants it that way.
+    Quick,
+    /// Nobody asked for it, so that nobody should notice.
+    Slow,
 }
 
 pub(crate) struct Next {
@@ -125,7 +135,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub(crate) fn new(rate: u32, shared: Arc<Shared>, equalizer: &Equalizer, lines: Lines) -> Self {
+    pub(crate) fn new(rate: u32, shared: Arc<Shared>, tuning: &Tuning, lines: Lines) -> Self {
         Self {
             rate,
             lines,
@@ -137,12 +147,13 @@ impl Renderer {
             tempo: Tempo::new(rate),
             transport: Ramp::at(1.0),
             volume: Ramp::at(shared.volume()),
-            filters: Filters::new(rate, equalizer),
+            filters: Filters::new(rate, tuning),
             limiter: Limiter::new(rate),
             lengths: Lengths {
                 edge: rate / 100,
                 volume: rate / 50,
                 gain: rate / 10,
+                slow_gain: 2 * rate,
                 refill: rate as usize,
             },
             shared,
@@ -424,13 +435,17 @@ impl Renderer {
                 }
                 Command::Pause => self.transport.go(0.0, self.lengths.edge),
                 Command::Resume => self.transport.go(1.0, self.lengths.edge),
-                Command::Equalizer(equalizer) => self.filters.set(&equalizer),
-                Command::Gain { serial, gain } => {
+                Command::Equalizer(tuning) => self.filters.set(&tuning),
+                Command::Gain { serial, gain, pace } => {
                     let next = self.next.as_mut().map(|next| &mut next.voice);
-                    for voice in self.current.iter_mut().chain(next) {
-                        if voice.serial == serial {
-                            voice.gain.go(gain, self.lengths.gain);
-                        }
+                    let mut voices = self.current.iter_mut().chain(next);
+                    if let Some(voice) = voices.find(|voice| voice.serial == serial) {
+                        let frames = match pace {
+                            _ if voice.played() == 0 => 0,
+                            Pace::Quick => self.lengths.gain,
+                            Pace::Slow => self.lengths.slow_gain,
+                        };
+                        voice.gain.go(gain, frames);
                     }
                 }
             }

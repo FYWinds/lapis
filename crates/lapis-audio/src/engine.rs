@@ -18,7 +18,8 @@ use crate::{
     deck::{Deck, DeckEvent, Job, RING},
     output::SystemHost,
     render::{
-        Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Shared, Voice, amplitude,
+        Command, Entry, Feed, Lines, MAX_SPEED, MIN_SPEED, Next, Notice, Pace, Shared, Tuning,
+        Voice, amplitude,
     },
 };
 
@@ -225,6 +226,7 @@ enum Message {
     Seek(Duration),
     Equalizer(Equalizer),
     Normalize(Option<f32>),
+    Loudness(TrackId, Option<Loudness>),
     /// It has changed.
     Speed,
     Select(Option<DeviceId>),
@@ -367,6 +369,12 @@ impl Engine {
     /// leaves them as they are.
     pub fn set_normalization(&self, target: Option<f32>) {
         self.send(Message::Normalize(target));
+    }
+
+    /// Says how loud a track is once that is known, or known better. One that can
+    /// be heard changes slowly. Without effect on tracks the engine does not have.
+    pub fn set_loudness(&self, track: TrackId, loudness: Option<Loudness>) {
+        self.send(Message::Loudness(track, loudness));
     }
 
     /// Plays on this device whenever it is there. `None` follows the system's
@@ -563,9 +571,24 @@ impl Control {
             }
             Message::Equalizer(equalizer) => {
                 self.equalizer = equalizer;
-                self.command(Command::Equalizer(equalizer));
+                if let Some(output) = &self.output {
+                    let tuning = Tuning::new(&equalizer, output.rate);
+                    self.command(Command::Equalizer(tuning));
+                }
             }
-            Message::Normalize(target) => self.normalize(target),
+            Message::Normalize(target) => {
+                self.target = target;
+                self.adjust(Pace::Quick, |_| true);
+            }
+            Message::Loudness(track, loudness) => {
+                let loaded = [&mut self.current, &mut self.next];
+                for loaded in loaded.into_iter().flatten() {
+                    if loaded.id == track {
+                        loaded.loudness = loudness;
+                    }
+                }
+                self.adjust(Pace::Slow, |loaded| loaded.id == track);
+            }
             Message::Speed => {
                 let tracks = self.current.iter().chain(&self.next).chain(&self.leaving);
                 for loaded in tracks {
@@ -716,16 +739,15 @@ impl Control {
         }
     }
 
-    fn normalize(&mut self, target: Option<f32>) {
-        self.target = target;
-        let voices = [&self.current, &self.next];
-        let gains: Vec<_> = voices
-            .into_iter()
-            .flatten()
-            .filter_map(|loaded| Some((loaded.serial?, self.gain(loaded))))
-            .collect();
-        for (serial, gain) in gains {
-            self.command(Command::Gain { serial, gain });
+    /// Tells the voices of some tracks how loud they are to be now.
+    fn adjust(&mut self, pace: Pace, which: impl Fn(&Loaded) -> bool) {
+        let loaded = [&self.current, &self.next];
+        let gains = loaded.map(|loaded| {
+            let loaded = loaded.as_ref().filter(|loaded| which(loaded))?;
+            Some((loaded.serial?, self.gain(loaded)))
+        });
+        for (serial, gain) in gains.into_iter().flatten() {
+            self.command(Command::Gain { serial, gain, pace });
         }
     }
 
@@ -1092,7 +1114,7 @@ impl Control {
                 notices: notice_queue,
                 retired: retired_queue,
             };
-            Renderer::new(rate, shared, &equalizer, lines)
+            Renderer::new(rate, shared, &Tuning::new(&equalizer, rate), lines)
         });
         // cpal has places where it panics if the device goes away at that
         // moment. Without this thread nothing would work any more.

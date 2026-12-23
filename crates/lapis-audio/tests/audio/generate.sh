@@ -15,6 +15,8 @@ for half in first second; do
 	make -f lavfi -i "$source" -c:a libmp3lame -b:a 128k $half.mp3
 	make -f lavfi -i "$source" -c:a aac -b:a 128k $half.m4a
 	make -f lavfi -i "$source" -c:a flac -sample_fmt s16 $half.flac
+	make -f lavfi -i "$source" -c:a alac -sample_fmt s16p $half-alac.m4a
+	make -f lavfi -i "$source" -c:a libvorbis -b:a 128k $half.ogg
 done
 
 # 24 bits at 192 kHz.
@@ -27,13 +29,21 @@ make -f lavfi -i "$sweep" -c:a libmp3lame -b:a 48k sweep-cbr.mp3
 make -f lavfi -i "$sweep" -c:a libmp3lame -b:a 48k -write_xing 0 -id3v2_version 0 sweep-bare.mp3
 make -f lavfi -i "$sweep" -c:a libmp3lame -q:a 7 sweep-vbr.mp3
 make -f lavfi -i "$sweep" -c:a aac -b:a 48k sweep.m4a
+make -f lavfi -i "$sweep" -c:a aac -b:a 48k sweep.aac
+make -f lavfi -i "$sweep" -c:a libvorbis -q:a 0 sweep.ogg
 make -f lavfi -i "aevalsrc=0.4*sin(2*PI*(200*t+150*t*t)):s=16000:d=4" \
 	-c:a flac -sample_fmt s16 sweep.flac
+make -f lavfi -i "aevalsrc=0.4*sin(2*PI*(200*t+150*t*t)):s=16000:d=4" \
+	-c:a alac -sample_fmt s16p sweep-alac.m4a
 
 # Only the centre and the low-frequency channel sound.
 make -f lavfi -i "aevalsrc=0|0|0.5*sin(2*PI*1000*t)|0.5*sin(2*PI*50*t)|0|0:c=5.1:s=44100:d=0.2" \
 	-c:a flac -sample_fmt s16 surround.flac
 make -f lavfi -i "aevalsrc=0|0|0.5*sin(2*PI*1000*t)|0|0|0:c=5.1:s=44100:d=0.1" -c:a aac surround.m4a
+
+# HE-AAC that does not say so. he.aac and he-v2.aac are 1.5 seconds of the tone,
+# made with fdk-aac, which ffmpeg does not come with.
+make -i he.aac -c copy he.m4a
 
 make -f lavfi -i "$first" -t 0.1 -c:a eac3 -b:a 96k -f mp4 dolby.mp4
 make -f lavfi -i "$first" -t 0.1 -c:a eac3 -b:a 96k -f eac3 dolby.ec3

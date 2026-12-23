@@ -10,14 +10,73 @@ pub const BAND_FREQUENCIES: [f32; BANDS] = [
 /// The most a band can be turned up or down, in dB.
 pub const MAX_BAND_GAIN: f32 = 12.0;
 
-/// One octave wide, so that neighbours just meet.
+/// One octave wide. Neighbours still reach into each other; see [`Tuning`].
 const Q: f32 = SQRT_2;
+/// Rounds after which the curve goes through what was set, within a thousandth
+/// of a decibel. Each takes away half of what is wrong.
+const ROUNDS: u32 = 30;
+/// How far up a band can be, as part of the sample rate.
+const HIGHEST: f32 = 0.45;
+
 /// Settings of the equalizer, in dB. Flat by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Equalizer {
+    /// What becomes of the sound at the frequencies of the bands.
     pub gains: [f32; BANDS],
     /// Applied to everything, to make room for bands that are turned up.
     pub preamp: f32,
+}
+
+/// The same for the filters at one sample rate. Every bell adds to its
+/// neighbours, so that they need other gains than the ones that are to come out.
+#[derive(Clone, Copy)]
+pub(crate) struct Tuning {
+    gains: [f32; BANDS],
+    preamp: f32,
+}
+
+impl Tuning {
+    /// Takes too long for the output thread.
+    pub fn new(settings: &Equalizer, rate: u32) -> Self {
+        let rate = rate as f32;
+        let places = BAND_FREQUENCIES.map(|frequency| prewarped(frequency, rate));
+        let wanted: [f32; BANDS] = std::array::from_fn(|band| match places[band] {
+            0.0 => 0.0,
+            _ => settings.gains[band].clamp(-MAX_BAND_GAIN, MAX_BAND_GAIN),
+        });
+        let mut gains = wanted;
+        for _ in 0..ROUNDS {
+            let now = gains;
+            for ((gain, wanted), at) in gains.iter_mut().zip(wanted).zip(places) {
+                if at > 0.0 {
+                    let bells = now.iter().zip(places).filter(|(_, centre)| *centre > 0.0);
+                    let sum: f32 = bells.map(|(gain, centre)| bell(*gain, at / centre)).sum();
+                    *gain += (wanted - sum) / 2.0;
+                }
+            }
+        }
+        Self {
+            gains,
+            preamp: settings.preamp,
+        }
+    }
+}
+
+/// The frequency as the filters need it. Zero for a band that is too high for
+/// the sample rate.
+fn prewarped(frequency: f32, rate: f32) -> f32 {
+    if frequency < HIGHEST * rate {
+        (PI * frequency / rate).tan()
+    } else {
+        0.0
+    }
+}
+
+/// What a band with this gain does, in dB, at `x` times its own frequency.
+fn bell(gain: f32, x: f32) -> f32 {
+    let a = 10f32.powf(gain / 40.0);
+    let side = (1.0 - x * x).powi(2);
+    10.0 * ((side + (x * a / Q).powi(2)) / (side + (x / (a * Q)).powi(2))).log10()
 }
 
 pub(super) struct Filters {
@@ -29,8 +88,7 @@ pub(super) struct Filters {
 /// A bell in the form of a state variable filter: it stays quiet while its gain
 /// changes, and without gain it leaves the signal exactly as it is.
 struct Band {
-    /// The frequency as the filter needs it. Zero for a band that is too high
-    /// for the sample rate.
+    /// See [`prewarped`].
     g: f32,
     /// In dB.
     gain: Ramp,
@@ -42,22 +100,21 @@ struct Band {
 }
 
 impl Filters {
-    pub fn new(rate: u32, settings: &Equalizer) -> Self {
+    pub fn new(rate: u32, tuning: &Tuning) -> Self {
         let mut filters = Self {
-            preamp: Ramp::at(amplitude(settings.preamp)),
+            preamp: Ramp::at(amplitude(tuning.preamp)),
             bands: BAND_FREQUENCIES.map(|frequency| Band::new(frequency, rate as f32)),
             glide: 0,
         };
-        filters.set(settings);
+        filters.set(tuning);
         filters.bands.iter_mut().for_each(Band::update);
         filters.glide = rate / 20;
         filters
     }
 
-    pub fn set(&mut self, settings: &Equalizer) {
-        self.preamp.go(amplitude(settings.preamp), self.glide);
-        for (band, gain) in self.bands.iter_mut().zip(settings.gains) {
-            let gain = gain.clamp(-MAX_BAND_GAIN, MAX_BAND_GAIN);
+    pub fn set(&mut self, tuning: &Tuning) {
+        self.preamp.go(amplitude(tuning.preamp), self.glide);
+        for (band, gain) in self.bands.iter_mut().zip(tuning.gains) {
             band.gain.go(gain, self.glide);
         }
     }
@@ -79,13 +136,8 @@ impl Filters {
 
 impl Band {
     fn new(frequency: f32, rate: f32) -> Self {
-        let g = if frequency < 0.45 * rate {
-            (PI * frequency / rate).tan()
-        } else {
-            0.0
-        };
         Self {
-            g,
+            g: prewarped(frequency, rate),
             gain: Ramp::at(0.0),
             a1: 0.0,
             a2: 0.0,

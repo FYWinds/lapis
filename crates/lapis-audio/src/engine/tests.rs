@@ -374,7 +374,7 @@ fn tracks_of_every_format_join_without_a_seam() {
         wav(44_100, &parts[..2 * CUT]),
         wav(44_100, &parts[2 * CUT..]),
     ];
-    for format in ["mp3", "m4a", "flac", "wav"] {
+    for format in ["mp3", "m4a", "flac", "ogg", "wav"] {
         for rate in [48_000, 44_100] {
             let files = match format {
                 "wav" => wavs.clone(),
@@ -422,7 +422,7 @@ fn tracks_of_every_format_join_without_a_seam() {
             println!("{format} at {rate} Hz: noise within 50 ms of the seam {noise:.1} dB");
             let most = match format {
                 "mp3" => -35.0,
-                "m4a" => -25.0,
+                "m4a" | "ogg" => -25.0,
                 _ => -80.0,
             };
             assert!(noise < most, "{format} at {rate}: {noise} dB");
@@ -892,6 +892,65 @@ fn loudness_is_evened_out_as_far_as_the_peaks_allow() {
     assert!((level(&heard[..9600]) - 0.5).abs() < 1e-3);
     let quiet = level(&heard[heard.len() - 9600..]);
     assert!((db(quiet / 0.5) + 6.0).abs() < 0.01, "{quiet}");
+}
+
+/// The level of a tone, which says how loud the track is at every hundredth of a
+/// second.
+fn levels(heard: &[f32]) -> Vec<f64> {
+    let blocks = heard.as_chunks::<{ 2 * BLOCK }>().0.iter();
+    blocks
+        .map(|block| rms(&left(block)) * 2f64.sqrt())
+        .collect()
+}
+
+#[test]
+fn loudness_that_becomes_known_later_comes_in_slowly() {
+    let known = |integrated| {
+        Some(Loudness {
+            integrated,
+            peak: Some(1.0),
+        })
+    };
+    // The guess is that the first one has to be turned down more than it has.
+    let file = |seconds| wav(RATE, &tone(TONE, RATE, 0.5, 0, seconds * RATE as usize));
+    let guessed = |id, seconds| Track {
+        loudness: known(-9.0),
+        ..track(id, file(seconds))
+    };
+    let rig = Rig::new(&[("speakers", RATE)]);
+    rig.stop_after(Duration::from_secs(1));
+    rig.engine.set_normalization(Some(-14.0));
+    rig.engine.play(guessed(1, 5), None);
+    rig.engine.set_next(Some((guessed(2, 1), None)));
+    rig.until(|event| matches!(event, Event::Opened { track: 2, .. }).then_some(()));
+    rig.listen(Duration::from_millis(900));
+    rig.engine.set_loudness(1, known(-12.0));
+    rig.engine.set_loudness(2, known(-20.0));
+    // Of a track that is not there any more.
+    rig.engine.set_loudness(7, known(0.0));
+    rig.go_on();
+    rig.until_finished(1);
+    rig.until_finished(2);
+    let heard = rig.heard();
+    check_smooth(&heard[..2 * 4 * RATE as usize], TONE, 0.5);
+
+    let gain = |db: f32| 0.5 * f64::from(amplitude(db));
+    let levels = levels(&heard);
+    let (first, second) = levels.split_at(500);
+    assert!((first[50] - gain(-5.0)).abs() < 1e-3, "{}", first[50]);
+    assert!((first[490] - gain(-2.0)).abs() < 1e-3, "{}", first[490]);
+    let change = (gain(-2.0) - gain(-5.0)) / 200.0;
+    for (at, pair) in first.windows(2).enumerate() {
+        let step = pair[1] - pair[0];
+        assert!(step > -1e-4 && step < 1.1 * change, "{step} at {at}");
+    }
+    let changing = first
+        .iter()
+        .filter(|level| (gain(-5.0) + 1e-3..gain(-2.0) - 1e-3).contains(*level));
+    assert!(changing.count().abs_diff(200) < 5);
+    // It had not begun, so nobody hears it change: it is right at once.
+    let right = second[1..95].iter().all(|level| (level - 0.5).abs() < 1e-3);
+    assert!(right, "{second:?}");
 }
 
 #[test]

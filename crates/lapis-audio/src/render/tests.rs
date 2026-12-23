@@ -3,9 +3,13 @@ use crate::testing::{db, fit, left, rms, tone};
 
 const RATE: u32 = 48_000;
 
+fn filters(settings: &Equalizer) -> Filters {
+    Filters::new(RATE, &Tuning::new(settings, RATE))
+}
+
 /// Gain of the filters at a frequency, in dB, measured with a tone.
 fn response(settings: &Equalizer, frequency: f64) -> f64 {
-    let mut filters = Filters::new(RATE, settings);
+    let mut filters = filters(settings);
     // Long enough for the lowest band to settle.
     let mut samples = tone(frequency, RATE, 0.1, 0, 2 * RATE as usize);
     for block in samples.chunks_mut(2 * BLOCK) {
@@ -38,14 +42,6 @@ fn every_band_changes_its_frequency_by_its_gain() {
         }
         println!("{line}");
     }
-    let all = Equalizer {
-        gains: [12.0; BANDS],
-        preamp: 0.0,
-    };
-    let line: Vec<String> = BAND_FREQUENCIES
-        .map(|frequency| format!("{:+.1}", response(&all, f64::from(frequency))))
-        .to_vec();
-    println!("all at +12 dB: {}", line.join(" "));
     let preamp = Equalizer {
         gains: [0.0; BANDS],
         preamp: -6.0,
@@ -53,17 +49,74 @@ fn every_band_changes_its_frequency_by_its_gain() {
     assert!((response(&preamp, 1000.0) + 6.0).abs() < 0.01);
 }
 
+/// What the filters do at some frequencies, in dB, from their answer to one
+/// sample.
+fn curve(settings: &Equalizer, rate: u32, frequencies: &[f64]) -> Vec<f64> {
+    let mut filters = Filters::new(rate, &Tuning::new(settings, rate));
+    // By then even the lowest band is still.
+    let mut samples = vec![0.0; rate as usize];
+    samples[0] = 1.0;
+    filters.process(&mut samples);
+    let samples = left(&samples);
+    let at = |frequency: &f64| {
+        let (sin, cos) = (std::f64::consts::TAU * frequency / f64::from(rate)).sin_cos();
+        let (re, im) = samples.iter().rev().fold((0.0, 0.0), |(re, im), sample| {
+            (re * cos + im * sin + sample, im * cos - re * sin)
+        });
+        db(f64::hypot(re, im))
+    };
+    frequencies.iter().map(at).collect()
+}
+
+#[test]
+fn the_curve_goes_through_what_was_set_and_not_above_the_highest() {
+    let up = MAX_BAND_GAIN;
+    let shapes = [
+        [7.0, 6.5, 5.0, 2.5, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0],
+        [-3.0, -2.5, -1.5, 1.0, 3.5, 4.5, 4.0, 2.5, 1.0, -0.5],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 4.0, 5.5, 6.0],
+        [2.0, 3.0, 3.5, 2.5, 1.0, 0.0, -1.0, -1.5, -2.0, -2.5],
+        [5.0, 4.0, 2.5, 0.5, -1.5, -1.0, 1.5, 3.5, 4.5, 5.0],
+        [6.0, 5.0, 2.0, 0.0, -2.0, 1.0, 0.5, 2.0, 4.5, 5.5],
+        [3.5, 3.0, 2.0, 1.0, -0.5, -0.5, 0.0, 1.5, 3.0, 3.5],
+        [-5.0, -4.0, -2.0, 0.0, 1.5, 2.0, 1.5, 0.0, -2.0, -4.0],
+        [up; BANDS],
+        [-up; BANDS],
+        std::array::from_fn(|band| if band % 2 == 0 { up } else { -up }),
+        std::array::from_fn(|band| if band % 2 == 0 { -up } else { up }),
+    ];
+    let sliders = BAND_FREQUENCIES.map(f64::from);
+    for rate in [44_100, 96_000] {
+        let steps = 400;
+        let highest = 0.499 * f64::from(rate);
+        let sweep = (0..=steps).map(|n| 15.0 * (highest / 15.0).powf(f64::from(n) / 400.0));
+        let sweep: Vec<f64> = sweep.collect();
+        for gains in shapes {
+            let settings = Equalizer { gains, preamp: 0.0 };
+            for (found, wanted) in curve(&settings, rate, &sliders).iter().zip(gains) {
+                let off = found - f64::from(wanted);
+                assert!(off.abs() < 0.05, "{gains:?} at {rate}: off by {off}");
+            }
+            let slider = gains.into_iter().fold(0.0, f32::max);
+            let curve = curve(&settings, rate, &sweep);
+            let over = curve.into_iter().fold(0.0, f64::max) - f64::from(slider);
+            println!("{gains:?} at {rate}: {over:+.3} dB");
+            assert!(over < 0.2, "{gains:?} at {rate}: {over} dB too high");
+        }
+    }
+}
+
 #[test]
 fn a_flat_equalizer_changes_nothing() {
     let input = tone(1000.0, RATE, 0.7, 0, 5000);
     let mut output = input.clone();
-    Filters::new(RATE, &Equalizer::default()).process(&mut output);
+    filters(&Equalizer::default()).process(&mut output);
     assert_eq!(input, output);
 
     // Not even after it was not flat.
-    let mut filters = Filters::new(RATE, &one_band(5, 12.0));
+    let mut filters = filters(&one_band(5, 12.0));
     filters.process(&mut output);
-    filters.set(&Equalizer::default());
+    filters.set(&Tuning::new(&Equalizer::default(), RATE));
     filters.process(&mut output);
     let mut later = input.clone();
     filters.process(&mut later);
@@ -80,14 +133,14 @@ fn roughness(samples: &[f64]) -> f64 {
 
 #[test]
 fn moving_a_band_makes_no_noise() {
-    let mut filters = Filters::new(RATE, &Equalizer::default());
+    let mut filters = filters(&Equalizer::default());
     let mut samples = tone(1000.0, RATE, 0.1, 0, RATE as usize);
     for (index, block) in samples.chunks_mut(2 * BLOCK).enumerate() {
         if index == 100 {
-            filters.set(&one_band(5, 12.0));
+            filters.set(&Tuning::new(&one_band(5, 12.0), RATE));
         }
         if index == 200 {
-            filters.set(&one_band(5, -12.0));
+            filters.set(&Tuning::new(&one_band(5, -12.0), RATE));
         }
         filters.process(block);
     }
@@ -151,7 +204,12 @@ impl Bench {
         };
         let shared = Arc::new(Shared::new());
         Self {
-            renderer: Renderer::new(RATE, shared, &Equalizer::default(), lines),
+            renderer: Renderer::new(
+                RATE,
+                shared,
+                &Tuning::new(&Equalizer::default(), RATE),
+                lines,
+            ),
             commands,
             notices,
             _retired: retired,

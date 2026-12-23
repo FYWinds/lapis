@@ -47,14 +47,18 @@ fn check_tone(name: &str, from: usize, frames: usize, codec: Codec, min_snr: f64
     assert!((found - TONE).abs() < 0.05, "{name}: {found} Hz");
     assert!(late.abs() < 0.01, "{name}: late by {late}");
     assert!(clean > min_snr, "{name}: noise at -{clean} dB");
-    // LAME turns everything down by a twentieth.
-    let amplitude = if codec == Codec::Mp3 { 0.475 } else { 0.5 };
+    // LAME turns everything down by a twentieth, and Vorbis is not that exact.
+    let (amplitude, tolerance) = match codec {
+        Codec::Mp3 => (0.475, 0.002),
+        Codec::Vorbis => (0.5, 0.005),
+        _ => (0.5, 0.002),
+    };
     assert!(
-        (tone.amplitude - amplitude).abs() < 0.002,
+        (tone.amplitude - amplitude).abs() < tolerance,
         "{name}: {tone:?}"
     );
     assert!(
-        (other.amplitude - amplitude / 2.0).abs() < 0.001,
+        (other.amplitude - amplitude / 2.0).abs() < tolerance / 2.0,
         "{name}: {other:?}"
     );
 }
@@ -65,6 +69,8 @@ fn every_format_gives_back_exactly_what_was_encoded() {
         check_tone(&format!("{half}.mp3"), from, frames, Codec::Mp3, 45.0);
         check_tone(&format!("{half}.m4a"), from, frames, Codec::Aac, 40.0);
         check_tone(&format!("{half}.flac"), from, frames, Codec::Flac, 85.0);
+        check_tone(&format!("{half}-alac.m4a"), from, frames, Codec::Alac, 85.0);
+        check_tone(&format!("{half}.ogg"), from, frames, Codec::Vorbis, 40.0);
     }
     check_tone("hires.flac", 0, 19200, Codec::Flac, 120.0);
     let (format, _) = decode("hires.flac");
@@ -82,6 +88,9 @@ fn a_seek_leads_to_the_exact_sample() {
         "sweep-bare.mp3",
         "sweep-vbr.mp3",
         "sweep.m4a",
+        "sweep.aac",
+        "sweep.ogg",
+        "sweep-alac.m4a",
         "sweep.flac",
         "hires.flac",
     ] {
@@ -116,6 +125,20 @@ fn a_seek_leads_to_the_exact_sample() {
     }
 }
 
+/// Without a container nothing tells the encoder's lead-in from the recording,
+/// so that is there as well.
+#[test]
+fn aac_plays_without_a_container() {
+    let (format, bare) = decode("sweep.aac");
+    let (_, contained) = decode("sweep.m4a");
+    assert_eq!((format.codec, format.channels), (Codec::Aac, 1));
+    assert_eq!(bare.len() % 2048, 0);
+    assert!(bare[2 * 1024..].starts_with(&contained));
+    let claimed = format.duration.unwrap().as_secs_f64();
+    let real = bare.len() as f64 / 2.0 / 44_100.0;
+    assert!((claimed - real).abs() < 0.2, "{claimed} s, {real} s");
+}
+
 /// Where the network would have to start over.
 #[test]
 fn a_seek_does_not_read_everything_before() {
@@ -140,7 +163,7 @@ fn a_seek_does_not_read_everything_before() {
 
 #[test]
 fn tags_before_the_sound_are_skipped() {
-    for name in ["first.mp3", "first.flac"] {
+    for name in ["first.mp3", "first.flac", "sweep.aac"] {
         let (_, expected) = decode(name);
         let mut file = b"ID3\x04\0\0\0\0\x08\0".to_vec();
         file.extend([0; 1024]);
@@ -161,7 +184,13 @@ fn an_excerpt_with_the_tag_of_the_whole_file_plays_to_its_end() {
 
 #[test]
 fn damage_costs_only_the_damaged_part() {
-    for name in ["sweep-cbr.mp3", "sweep.flac", "sweep.m4a"] {
+    for name in [
+        "sweep-cbr.mp3",
+        "sweep.flac",
+        "sweep.m4a",
+        "sweep.aac",
+        "sweep.ogg",
+    ] {
         let (_, whole) = decode(name);
         let mut file = audio(name);
         // The table of an m4a file is at its end.
@@ -169,9 +198,13 @@ fn damage_costs_only_the_damaged_part() {
         file[at..at + 500].fill(0x55);
         let rest = read_all(&mut open(file).unwrap());
         let tail = |samples: &[f32]| samples[samples.len() - 20_000..].to_vec();
-        if name.ends_with("cbr.mp3") {
+        if ["sweep-cbr.mp3", "sweep.aac"].contains(&name) {
             // A frame whose header is gone is not missed by anybody.
-            assert!(whole.len() - rest.len() <= 2 * 1152 * 4);
+            assert!(whole.len() - rest.len() <= 2 * 1152 * 4, "{name}");
+        } else if name == "sweep.ogg" {
+            // Pages are found by their checksums, and here the last one is not
+            // found, which tells where in its last block the sound ends.
+            assert!(rest.len().abs_diff(whole.len()) <= 2 * 1024);
         } else {
             assert_eq!(rest.len(), whole.len(), "{name}");
             assert_eq!(tail(&rest), tail(&whole), "{name}");
@@ -207,6 +240,14 @@ fn what_cannot_be_decoded_is_named() {
         unsupported(audio("surround.m4a")),
         Unsupported::Other(_)
     ));
+
+    // However it is marked, or not.
+    for name in ["he.aac", "he-v2.aac", "he.m4a"] {
+        assert_eq!(
+            unsupported(audio(name)),
+            Unsupported::Other("HE-AAC".into())
+        );
+    }
 
     for nothing in [
         b"".to_vec(),
@@ -317,6 +358,9 @@ fn no_damage_makes_it_panic() {
         "first.m4a",
         "surround.flac",
         "sweep.flac",
+        "first.ogg",
+        "first-alac.m4a",
+        "sweep.aac",
     ] {
         let whole = audio(name);
         for _ in 0..60 {

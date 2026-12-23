@@ -1,11 +1,14 @@
 //! From the bytes of a file to stereo samples at the file's own rate, exactly
 //! the ones the recording consists of.
 
+mod aac;
 mod mp3;
 mod mp4;
 
 use std::{
+    collections::VecDeque,
     io::{self, Read, Seek, SeekFrom},
+    mem,
     time::Duration,
 };
 
@@ -16,17 +19,20 @@ use symphonia::{
             CodecParameters,
             audio::{
                 AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions,
-                well_known::{CODEC_ID_AAC, CODEC_ID_FLAC, CODEC_ID_MP3},
+                well_known::{
+                    CODEC_ID_AAC, CODEC_ID_ALAC, CODEC_ID_FLAC, CODEC_ID_MP3, CODEC_ID_OPUS,
+                    CODEC_ID_VORBIS,
+                },
             },
         },
         errors::{Error as Symphonia, SeekErrorKind},
         formats::{FormatReader, SeekMode, SeekTo, TrackType},
         io::{MediaSourceStream, ReadBytes},
-        packet::PacketBuilder,
+        packet::{Packet, PacketBuilder},
         units::{Duration as Ticks, Timestamp},
     },
     default::{
-        formats::{FlacReader, IsoMp4Reader, WavReader},
+        formats::{AdtsReader, FlacReader, IsoMp4Reader, OggReader, WavReader},
         get_codecs,
     },
 };
@@ -40,6 +46,8 @@ const MAX_DAMAGED: u32 = 50;
 const MAX_GAP: u64 = 10;
 /// No codec has more samples in a packet.
 const MAX_PACKET: u64 = 1 << 16;
+/// Decades of sound.
+const MAX_LENGTH: u64 = 1 << 40;
 /// Far louder than anything a file can mean by 1 being full scale.
 const MAX_SAMPLE: f32 = 1e6;
 /// MP3 frames to decode before the wanted one. The sound of a frame depends on
@@ -47,6 +55,9 @@ const MAX_SAMPLE: f32 = 1e6;
 const MP3_LEAD: u64 = 10;
 /// The same for AAC, in samples.
 const AAC_LEAD: u64 = 2048;
+/// And for Vorbis: half of its longest block, of which only the end comes out
+/// right.
+const VORBIS_LEAD: u64 = 4096;
 
 /// What a file turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +68,7 @@ pub struct Format {
     /// Per sample, for codecs that keep them all.
     pub bits: Option<u32>,
     /// Missing when the file does not say. An estimate for MP3 files that do
-    /// not say.
+    /// not say, and for AAC without a container.
     pub duration: Option<Duration>,
 }
 
@@ -66,6 +77,8 @@ pub enum Codec {
     Mp3,
     Aac,
     Flac,
+    Alac,
+    Vorbis,
     Pcm,
 }
 
@@ -76,11 +89,19 @@ enum Demuxer {
 
 struct Container {
     reader: Box<dyn FormatReader>,
+    kind: Kind,
     track: u32,
     /// Units per second of the container's timestamps.
     timescale: u64,
+    /// The timestamp of the first sample that is decoded. Ogg gives zero to the
+    /// first one of the recording.
+    origin: i64,
     /// Samples to decode before a wanted one.
     lead: u64,
+    /// The next packet comes after a jump, or is the first one.
+    cold: bool,
+    /// Packets that were looked at before their turn.
+    ahead: VecDeque<Packet>,
 }
 
 pub(crate) struct Decoder {
@@ -147,6 +168,8 @@ impl Decoder {
         let reader: Box<dyn FormatReader> = match kind {
             Kind::Flac => Box::new(FlacReader::try_new(stream, Default::default())?),
             Kind::Wav => Box::new(WavReader::try_new(stream, Default::default())?),
+            Kind::Ogg => Box::new(OggReader::try_new(stream, Default::default())?),
+            Kind::Adts => Box::new(AdtsReader::try_new(stream, Default::default())?),
             _ => {
                 // It expects to be past the four bytes that gave it away.
                 stream.read_quad_bytes()?;
@@ -154,9 +177,16 @@ impl Decoder {
             }
         };
 
-        let track = reader
-            .default_track(TrackType::Audio)
-            .ok_or(Error::Damaged("no sound track".into()))?;
+        let no_track = match kind {
+            // Those with a codec it does not know are not there.
+            Kind::Ogg => other("an unknown codec in Ogg"),
+            _ => Error::Damaged("no sound track".into()),
+        };
+        let track = reader.default_track(TrackType::Audio).ok_or(no_track)?;
+        if kind == Kind::Ogg && reader.tracks().len() > 1 {
+            // A jump would never come to an end.
+            return Err(other("Ogg with several streams"));
+        }
         let Some(CodecParameters::Audio(params)) = &track.codec_params else {
             return Err(Error::Damaged("no sound track".into()));
         };
@@ -173,24 +203,67 @@ impl Decoder {
         let to_samples = |ticks: u64, timescale: u32| {
             (u128::from(ticks) * u128::from(sample_rate) / u128::from(timescale)) as u64
         };
-        let (skip, length) = match &mp4 {
-            Some(mp4) => (
+        let mut origin = 0;
+        let (skip, length) = match (&mp4, kind) {
+            (Some(mp4), _) => (
                 to_samples(mp4.skip, mp4.timescale),
                 mp4.length.map(|length| to_samples(length, mp4.timescale)),
             ),
-            None => (0, track.num_frames),
+            (None, Kind::Ogg) => {
+                // The end is a timestamp, not a length.
+                origin = track.start_ts.get();
+                if origin.unsigned_abs() > MAX_LENGTH {
+                    return Err(Error::Damaged("no usable timestamps".into()));
+                }
+                let start = (origin + i64::from(track.delay.unwrap_or(0))).max(0);
+                let end = track.num_frames.filter(|end| *end < MAX_LENGTH);
+                let length = end.map(|end| end.saturating_sub(start as u64));
+                ((start - origin) as u64, length)
+            }
+            // Only what the first packets suggest.
+            (None, Kind::Adts) => (0, None),
+            (None, _) => (0, track.num_frames),
         };
-        let kind = codec_kind(params.codec);
+        let estimate = length.or(track.num_frames);
+        let codec_kind = codec_kind(params.codec);
+        let mut container = Container {
+            kind,
+            track: track.id,
+            timescale: track
+                .time_base
+                .map_or(u64::from(sample_rate), |base| {
+                    u64::from(base.denom.get()) / u64::from(base.numer.get())
+                })
+                .max(1),
+            origin,
+            lead: match codec_kind {
+                Codec::Aac => AAC_LEAD,
+                Codec::Vorbis => VORBIS_LEAD,
+                _ => 0,
+            },
+            cold: true,
+            ahead: VecDeque::new(),
+            reader,
+        };
+        if codec_kind == Codec::Aac {
+            let config = params.extra_data.as_deref();
+            if config
+                .and_then(aac::configured)
+                .unwrap_or_else(|| container.has_sbr())
+            {
+                return Err(other("HE-AAC"));
+            }
+        }
         Ok(Self {
             format: Format {
-                codec: kind,
+                codec: codec_kind,
                 sample_rate,
                 channels: params.channels.as_ref().map_or(0, Channels::count) as u16,
-                bits: match kind {
-                    Codec::Flac | Codec::Pcm => params.bits_per_sample,
-                    Codec::Mp3 | Codec::Aac => None,
+                bits: match codec_kind {
+                    Codec::Flac | Codec::Alac | Codec::Pcm => params.bits_per_sample,
+                    Codec::Mp3 | Codec::Aac | Codec::Vorbis => None,
                 },
-                duration: length.map(|length| duration(length, sample_rate)),
+                duration: estimate.map(|length| duration(length, sample_rate)),
             },
             mix: Vec::new(),
             skip,
@@ -200,17 +273,7 @@ impl Decoder {
             astray: false,
             damaged: 0,
             samples: Vec::new(),
-            demuxer: Demuxer::Container(Container {
-                track: track.id,
-                timescale: track
-                    .time_base
-                    .map_or(u64::from(sample_rate), |base| {
-                        u64::from(base.denom.get()) / u64::from(base.numer.get())
-                    })
-                    .max(1),
-                lead: if kind == Codec::Aac { AAC_LEAD } else { 0 },
-                reader,
-            }),
+            demuxer: Demuxer::Container(container),
             codec,
         })
     }
@@ -309,6 +372,7 @@ impl Decoder {
 
     /// Decodes a packet into `samples` and tells how many per channel.
     fn decode(&mut self) -> Result<Option<usize>> {
+        let mut leads_in = false;
         let (decoded, count) = match &mut self.demuxer {
             Demuxer::Mp3(mp3) => {
                 let count = mp3.header().samples();
@@ -324,24 +388,20 @@ impl Decoder {
                 (self.codec.decode_ref(&packet), count)
             }
             Demuxer::Container(container) => {
-                let packet = loop {
-                    match container.reader.next_packet() {
-                        Ok(Some(packet)) if packet.track_id == container.track => break packet,
-                        Ok(Some(_)) => {}
-                        Ok(None) => return Ok(None),
-                        Err(error) if is_end(&error) => return Ok(None),
-                        Err(error) => return Err(error.into()),
-                    }
+                let Some(packet) = container.next()? else {
+                    return Ok(None);
                 };
                 // A damaged stretch can be left out without a word. Unless the
                 // number is part of the damage.
                 let rate = u64::from(self.format.sample_rate);
-                let start = packet.pts.get().max(0) as u64;
+                let start = packet.pts.get().saturating_sub(container.origin).max(0) as u64;
                 if container.timescale == rate && start < self.decoded + MAX_GAP * rate {
                     self.decoded = self.decoded.max(start);
                 }
-                let count = packet.dur.get() * rate / container.timescale;
+                let ticks = packet.dur.get() + packet.trim_start.get() + packet.trim_end.get();
+                let count = ticks * rate / container.timescale;
                 let count = count.min(MAX_PACKET);
+                leads_in = mem::take(&mut container.cold) && self.format.codec == Codec::Vorbis;
                 (self.codec.decode(&packet), count)
             }
         };
@@ -358,6 +418,12 @@ impl Decoder {
                 }
                 if self.mix.len() != buffer.num_planes() {
                     self.mix = stereo_mix(&buffer);
+                }
+                if leads_in {
+                    // The first block of Vorbis only prepares the next one. What
+                    // comes out of it is not even as long as it counts for.
+                    self.samples.clear();
+                    return Ok(Some(count as usize));
                 }
                 Ok(Some(buffer.frames()))
             }
@@ -399,27 +465,77 @@ impl Decoder {
 }
 
 impl Container {
+    fn next(&mut self) -> Result<Option<Packet>> {
+        match self.ahead.pop_front() {
+            Some(packet) => Ok(Some(packet)),
+            None => self.read(),
+        }
+    }
+
+    fn read(&mut self) -> Result<Option<Packet>> {
+        loop {
+            match self.reader.next_packet() {
+                Ok(Some(packet)) if packet.track_id == self.track => return Ok(Some(packet)),
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
+                Err(error) if is_end(&error) => return Ok(None),
+                // Another recording begins.
+                Err(Symphonia::ResetRequired) => return Ok(None),
+                // What looked like a frame was none; it goes on behind that.
+                Err(Symphonia::DecodeError(_)) if self.kind == Kind::Adts => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    /// Looks at the next packets, which still come in their turn. Those that are
+    /// alike count as one: in silence, chance would have it the same in all.
+    fn has_sbr(&mut self) -> bool {
+        let mut sample: Vec<usize> = Vec::new();
+        // An error comes again.
+        while sample.len() < aac::SAMPLED
+            && self.ahead.len() < aac::FARTHEST
+            && let Ok(Some(packet)) = self.read()
+        {
+            let is_same = |at: &usize| self.ahead[*at].data == packet.data;
+            if !sample.iter().any(is_same) {
+                sample.push(self.ahead.len());
+            }
+            self.ahead.push_back(packet);
+        }
+        aac::found(sample.iter().map(|at| &self.ahead[*at]))
+    }
+
     /// Gets to a packet at or before `sample` and tells which sample it starts
     /// with.
     fn seek(&mut self, sample: u64, sample_rate: u32) -> Result<u64> {
         let rate = u128::from(sample_rate);
         let timescale = u128::from(self.timescale);
         let second = u64::from(sample_rate);
-        // FLAC is searched by bisecting the bytes, which fails close to the end
-        // of the file and can land late. From further back it works out.
+        self.ahead.clear();
+        self.cold = true;
+        // FLAC and Ogg are searched by bisecting the bytes, which fails close to
+        // the end of the file and can land late. From further back it works out.
         let mut result = Err(Error::Damaged("cannot seek".into()));
+        let least = if self.kind == Kind::Ogg { self.lead } else { 0 };
         for back in [self.lead, second, 10 * second, u64::MAX] {
             let from = u128::from(sample.saturating_sub(back));
-            let to = SeekTo::Timestamp {
-                ts: Timestamp::new((from * timescale / rate) as i64),
-                track_id: self.track,
+            let ts = Timestamp::new((from * timescale / rate) as i64 + self.origin);
+            let track_id = self.track;
+            let seeked = loop {
+                let to = SeekTo::Timestamp { ts, track_id };
+                match self.reader.seek(SeekMode::Accurate, to) {
+                    // As in `read`.
+                    Err(Symphonia::DecodeError(_)) if self.kind == Kind::Adts => {}
+                    seeked => break seeked,
+                }
             };
-            match self.reader.seek(SeekMode::Accurate, to) {
+            match seeked {
                 Ok(seeked) => {
-                    let at = seeked.actual_ts.get().max(0) as u128;
+                    let at = seeked.actual_ts.get().saturating_sub(self.origin).max(0) as u128;
                     let at = (at * rate / timescale) as u64;
                     result = Ok(at);
-                    if at <= sample {
+                    if at + least <= sample || at == 0 {
                         break;
                     }
                 }
@@ -444,6 +560,9 @@ enum Kind {
     Mp4,
     Flac,
     Wav,
+    Ogg,
+    /// AAC without a container.
+    Adts,
 }
 
 /// Tells the format from the first bytes and where they are: tags may come
@@ -473,8 +592,27 @@ fn identify(mut file: SourceReader) -> Result<(Kind, u64)> {
             [_, _, _, _, b'f', b't', b'y', b'p', ..] => Kind::Mp4,
             // AC-3 and E-AC-3 without a container.
             [0x0b, 0x77, ..] => return Err(Error::Unsupported(Unsupported::Dolby)),
-            [b'O', b'g', b'g', b'S', ..] => return Err(other("Ogg")),
+            [b'O', b'g', b'g', b'S', ..] => Kind::Ogg,
             [b'M', b'A', b'C', b' ', ..] => return Err(other("Monkey's Audio")),
+            &[0xff, sync, profile, a, b, c, ..] if sync & 0xf6 == 0xf0 => {
+                let length = u64::from(a & 3) << 11 | u64::from(b) << 3 | u64::from(c) >> 5;
+                file.seek(SeekFrom::Start(start + length))?;
+                let mut next = [0; 2];
+                match file.read_exact(&mut next) {
+                    Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
+                    result => result?,
+                }
+                match next {
+                    // One frame, or a tag behind the last one.
+                    [0, 0] | [b'T', b'A'] => {}
+                    [0xff, sync] if sync & 0xf6 == 0xf0 => {}
+                    _ => return Ok((Kind::Mp3, start)),
+                }
+                if profile >> 6 != 1 {
+                    return Err(other(AAC_LC_ONLY));
+                }
+                Kind::Adts
+            }
             // Nothing marks an MP3 file: its frames have to be looked for.
             _ => Kind::Mp3,
         };
@@ -484,7 +622,7 @@ fn identify(mut file: SourceReader) -> Result<(Kind, u64)> {
 
 fn check_mp4_codec(codec: [u8; 4]) -> Result<()> {
     match &codec {
-        b"mp4a" | b"fLaC" => Ok(()),
+        b"mp4a" | b"fLaC" | b"alac" => Ok(()),
         b"ec-3" | b"ac-3" | b"ac-4" => Err(Error::Unsupported(Unsupported::Dolby)),
         b"av3a" => Err(Error::Unsupported(Unsupported::AudioVivid)),
         _ => Err(Error::Unsupported(Unsupported::Other(
@@ -493,12 +631,13 @@ fn check_mp4_codec(codec: [u8; 4]) -> Result<()> {
     }
 }
 
-/// symphonia only says that something is beyond its AAC decoder.
+const AAC_LC_ONLY: &str = "AAC other than LC with up to two channels";
+
+/// symphonia only says that something is beyond its decoders.
 fn explain(error: Symphonia, params: &AudioCodecParameters) -> Error {
     match error {
-        Symphonia::Unsupported(_) if params.codec == CODEC_ID_AAC => {
-            other("AAC other than LC with up to two channels")
-        }
+        Symphonia::Unsupported(_) if params.codec == CODEC_ID_AAC => other(AAC_LC_ONLY),
+        Symphonia::Unsupported(_) if params.codec == CODEC_ID_OPUS => other("Opus"),
         error => error.into(),
     }
 }
@@ -512,6 +651,8 @@ fn codec_kind(codec: AudioCodecId) -> Codec {
         CODEC_ID_MP3 => Codec::Mp3,
         CODEC_ID_AAC => Codec::Aac,
         CODEC_ID_FLAC => Codec::Flac,
+        CODEC_ID_ALAC => Codec::Alac,
+        CODEC_ID_VORBIS => Codec::Vorbis,
         // The only other decoder built in.
         _ => Codec::Pcm,
     }

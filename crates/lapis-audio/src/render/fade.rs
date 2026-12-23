@@ -141,11 +141,9 @@ impl Ramp {
     pub fn next(&mut self) -> f32 {
         if self.left > 0 {
             self.left -= 1;
-            self.value = if self.left == 0 {
-                self.target
-            } else {
-                self.value + self.step
-            };
+            // From the end, not by adding up: the steps of a long way are smaller
+            // than what the value can tell apart.
+            self.value = self.target - self.step * self.left as f32;
         }
         self.value
     }
