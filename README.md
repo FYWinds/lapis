@@ -86,6 +86,9 @@ Everything visible is defined in `crates/lapis-ui`:
   colours and opacity use timed transitions.
 - `icon.rs`: the icon set, embedded in the binary. The drawings are from
   [Lucide](https://lucide.dev) (ISC licence, `crates/lapis-ui/assets/LICENSE-lucide`).
+- `logo.rs`: the logo, in the windows and as the pictures the system shows. Its
+  marks in `assets/marks` are our own. After a change to them
+  `cargo run -p lapis-ui --example draw-icon` draws the icon of the program anew.
 - The components: buttons, toggles, checkboxes, sliders, segmented controls
   and tabs, a select, menus (context and dropdown), popovers, dialogs, toasts,
   skeletons, avatars, and the larger pieces the shell is made of.

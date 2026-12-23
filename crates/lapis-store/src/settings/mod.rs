@@ -2,6 +2,7 @@
 //!
 //! The names of the fields are the names in the file.
 
+mod color;
 mod secret;
 mod shortcuts;
 #[cfg(test)]
@@ -13,6 +14,7 @@ use std::{path::PathBuf, sync::Arc};
 use lapis_model::Quality;
 use toml_edit::{Array, DocumentMut, TableLike};
 
+pub use color::{Color, InvalidColor};
 pub use secret::Secret;
 pub(crate) use secret::{mask, seal};
 pub use shortcuts::{Action, InvalidShortcut, NoShortcut, Reach, Shortcut, Shortcuts};
@@ -99,6 +101,10 @@ group! {
         song_rows: SongRows = SongRows::Comfortable;
         motion: Motion = Motion::System;
         home: Home = Home::Cover;
+        icon: AppIcon = AppIcon::Repeat;
+        icon_color: IconColor = IconColor::Accent;
+        /// For `IconColor::Custom`, and stays when that is off.
+        icon_custom: Color = Color(0xf0556a);
     }
 }
 
@@ -121,6 +127,25 @@ choice! {
         Violet = "violet",
         Pink = "pink",
         Graphite = "graphite",
+    }
+}
+
+choice! {
+    /// What the logo of the program shows.
+    AppIcon {
+        Repeat = "repeat",
+        BassClef = "bass_clef",
+        Flat = "flat",
+        Rest = "rest",
+    }
+}
+
+choice! {
+    /// What is behind that.
+    IconColor {
+        Accent = "accent",
+        Coral = "coral",
+        Custom = "custom",
     }
 }
 

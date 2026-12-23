@@ -13,9 +13,9 @@ use gpui_base::{Presence, Spring, spring};
 use lapis_ui::{
     ActiveTheme, AppearanceMode, Badge, BadgeTone, BarState, Button, ButtonVariant, ColorScheme,
     ComponentMeta, ComponentUse, Cover, FloatRegion, Glass, GlassButton, Icon, IconButton,
-    IconName, InputState, LikeButton, Link, LinkText, Menu, MenuItem, ModeButton, MorphStyle,
-    NavItem, NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField, Segmented,
-    Slider, SliderState, Toggle, TrackColumn, TrackRow, component_meta, motion,
+    IconName, InputState, LikeButton, Link, LinkText, Logo, Mark, Menu, MenuItem, ModeButton,
+    MorphStyle, NavItem, NowPlaying, PageFrame, PageScroll, PlayerBar, Progress, SearchField,
+    Segmented, Slider, SliderState, Toggle, TrackColumn, TrackRow, component_meta, motion,
 };
 
 use crate::shell::navigator::{Headline, Page};
@@ -250,6 +250,13 @@ impl Render for GalleryPage {
                             )
                     })),
             );
+        let logos = card("Logo", "小于 48 像素时图案放大一些", cx).child(
+            row().children(
+                Mark::ALL
+                    .iter()
+                    .flat_map(|&mark| [16., 24., 40.].map(|side| Logo::new(px(side)).mark(mark))),
+            ),
+        );
 
         let theme = cx.theme();
         let surfaces = card("表面", "从窗口往上一层比一层亮", cx).child(
@@ -855,6 +862,7 @@ impl Render for GalleryPage {
                 .pb(px(28.))
                 .child(heading("主题", cx))
                 .child(schemes)
+                .child(logos)
                 .child(surfaces)
                 .child(typography)
                 .child(heading("组件", cx))

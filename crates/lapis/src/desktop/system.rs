@@ -23,7 +23,8 @@ use windows::{
                 CREATESTRUCTW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
                 GetWindowLongPtrW, RegisterClassW, RegisterWindowMessageW, SPI_SETWORKAREA,
                 SetForegroundWindow, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU,
-                WM_DISPLAYCHANGE, WM_HOTKEY, WM_NCCREATE, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
+                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_NCCREATE, WM_SETTINGCHANGE,
+                WNDCLASSW, WS_POPUP,
             },
         },
     },
@@ -108,8 +109,19 @@ impl SystemWindow {
 
     /// Puts the icon into the tray, or changes it. Where there is no tray yet,
     /// as may be while the user signs in, it comes with that.
-    pub fn set_tray(&self, icon: Icon, tip: &str) -> Result<()> {
-        let _old = self.state.tray.replace(Some((icon, tip.to_owned())));
+    pub fn set_icon(&self, icon: Icon) -> Result<()> {
+        // Kept until the system has the new one.
+        let old = self.state.tray.take();
+        let tip = old.as_ref().map_or("lapis", |(_, tip)| tip).to_owned();
+        self.state.tray.replace(Some((icon, tip)));
+        self.state.show(self.hwnd)
+    }
+
+    /// What is said when the pointer rests on it.
+    pub fn set_tip(&self, tip: &str) -> Result<()> {
+        if let Some((_, old)) = &mut *self.state.tray.borrow_mut() {
+            *old = tip.to_owned();
+        }
         self.state.show(self.hwnd)
     }
 
@@ -232,7 +244,7 @@ impl State {
     fn handle(&self, hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
         let low = |value: usize| (value & 0xffff) as u16;
         let event = match message {
-            WM_DISPLAYCHANGE => SystemEvent::Screens,
+            WM_DISPLAYCHANGE | WM_DPICHANGED => SystemEvent::Screens,
             WM_SETTINGCHANGE if wparam.0 == SPI_SETWORKAREA.0 as usize => SystemEvent::Screens,
             WM_SETTINGCHANGE => SystemEvent::Look,
             WM_HOTKEY => match Action::ALL.get(wparam.0) {

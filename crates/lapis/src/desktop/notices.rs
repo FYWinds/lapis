@@ -9,14 +9,16 @@ use std::{
 };
 
 use async_channel::Sender;
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, AppContext as _, AsyncApp, Task};
 use lapis_files::{DownloadId, DownloadsState, Item};
 use lapis_model::Track;
+use lapis_ui::{LogoPaint, LogoPicture};
 
 use super::{
     Desktop, Event, Shown,
-    toast::{Press, Toast, Toasts},
+    toast::{self, Press, Toast, Toasts},
 };
+use crate::app::looks;
 use crate::data::artwork;
 use crate::playing::now::Now;
 use crate::services::services;
@@ -40,6 +42,9 @@ type Like = Rc<dyn Fn(&mut App)>;
 pub struct Notices {
     /// From the first notice on.
     toasts: Option<Arc<Toasts>>,
+    /// The logo the system has for them, or gets at the moment.
+    logo: Option<LogoPaint>,
+    is_logo_coming: bool,
     /// The last one there was.
     track: Option<Track>,
     /// It is another one than before, and has not begun to play.
@@ -190,11 +195,14 @@ async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     if let Some(toasts) = cx.update(|cx| notices(cx)?.toasts.clone()) {
         return Some((toasts, folder));
     }
-    let events = cx.update(|cx| cx.global::<Desktop>().events.0.clone());
+    let (events, paint) = cx.update(|cx| {
+        let events = cx.global::<Desktop>().events.0.clone();
+        (events, looks::logo(cx))
+    });
     let place = folder.clone();
     let made = cx
         .background_executor()
-        .spawn(async move { register(&place, events) });
+        .spawn(async move { register(&place, paint, events) });
     let toasts = match made.await {
         Ok(toasts) => Arc::new(toasts),
         Err(error) => {
@@ -205,17 +213,73 @@ async fn toasts(cx: &mut AsyncApp) -> Option<(Arc<Toasts>, PathBuf)> {
     cx.update(|cx| {
         if let Some(notices) = notices(cx) {
             notices.toasts = Some(toasts.clone());
+            notices.logo = Some(paint);
         }
+        show_logo(cx);
     });
     Some((toasts, folder))
 }
 
-fn register(folder: &Path, events: Sender<Event>) -> windows::core::Result<Toasts> {
+fn register(
+    folder: &Path,
+    paint: LogoPaint,
+    events: Sender<Event>,
+) -> windows::core::Result<Toasts> {
     std::fs::create_dir_all(folder)?;
+    // Nothing is left that was said with one of those.
+    for file in std::fs::read_dir(folder)?.flatten() {
+        if file.file_name().to_string_lossy().starts_with(LOGO) {
+            _ = std::fs::remove_file(file.path());
+        }
+    }
+    introduce(folder, paint)?;
+    Toasts::new(APP_ID, events)
+}
+
+/// How the files with the logo begin.
+const LOGO: &str = "icon";
+
+/// Tells the system what lapis looks like. Every logo has a file of its own:
+/// what is already said may still be shown with another.
+fn introduce(folder: &Path, paint: LogoPaint) -> windows::core::Result<()> {
+    let LogoPaint { mark, ground, .. } = paint;
+    let name = format!("{LOGO}-{mark:?}-{ground:06x}.png");
     // The system only finds it by a path as it would write it itself.
-    let path = std::path::absolute(folder.join("icon.png"))?;
-    std::fs::write(&path, include_bytes!("../../assets/lapis.png"))?;
-    Toasts::new(APP_ID, &path, events)
+    let path = std::path::absolute(folder.join(name))?;
+    match LogoPicture::new(paint, 256) {
+        Some(picture) => std::fs::write(&path, picture.png())?,
+        None => std::fs::write(&path, include_bytes!("../../assets/lapis.png"))?,
+    }
+    toast::introduce(APP_ID, &path)
+}
+
+/// Has the notices come with the logo as it is now.
+pub fn show_logo(cx: &mut App) {
+    let paint = looks::logo(cx);
+    let folder = services(cx).engine.dir().join("notices");
+    let Some(notices) = notices(cx) else {
+        return;
+    };
+    // Before the first of them the system need not know.
+    if notices.toasts.is_none() || notices.is_logo_coming || notices.logo == Some(paint) {
+        return;
+    }
+    notices.logo = Some(paint);
+    notices.is_logo_coming = true;
+    let told = cx.background_spawn(async move { introduce(&folder, paint) });
+    cx.spawn(async move |cx| {
+        if let Err(error) = told.await {
+            log::warn!("the notifications keep the logo they have: {error}");
+        }
+        cx.update(|cx| {
+            if let Some(notices) = self::notices(cx) {
+                notices.is_logo_coming = false;
+            }
+            // It may be another one again.
+            show_logo(cx);
+        });
+    })
+    .detach();
 }
 
 /// Call for what was pressed on a notice, besides what is on the taskbar too.

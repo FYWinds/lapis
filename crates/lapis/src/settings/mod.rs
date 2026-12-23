@@ -10,6 +10,7 @@ mod account;
 mod art;
 mod blend;
 mod card;
+mod color_picker;
 mod desktop;
 mod eq_plot;
 mod equalizer;

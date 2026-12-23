@@ -9,6 +9,8 @@ use gpui::{
     prelude::*, px, radians, svg,
 };
 
+use crate::logo;
+
 macro_rules! icons {
     ($($variant:ident => $file:literal),+ $(,)?) => {
         /// An icon of the set embedded in the client.
@@ -227,6 +229,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(mark) = logo::asset(path) {
+            return Ok(Some(Cow::Borrowed(mark)));
+        }
         if path == LEVEL_BAR {
             let bytes = include_bytes!("../assets/shapes/level-bar.svg");
             return Ok(Some(Cow::Borrowed(bytes)));

@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::text::theme as text;
-use crate::{GlassTheme, motion};
+use crate::{GlassTheme, LogoPaint, LogoStyle, motion};
 
 /// The accent colour of a theme. Everything else follows from the base palette.
 #[derive(Debug, Clone, Copy, Eq)]
@@ -161,6 +161,7 @@ pub struct Looks {
     pub text_scale: f32,
     /// Whether lists of songs have lower rows, with small covers.
     pub dense_rows: bool,
+    pub logo: LogoStyle,
 }
 
 impl Default for Looks {
@@ -170,7 +171,17 @@ impl Default for Looks {
             scheme: ColorScheme::default(),
             text_scale: 1.,
             dense_rows: false,
+            logo: LogoStyle::default(),
         }
+    }
+}
+
+impl Looks {
+    /// What the logo is drawn with. While the colours of the theme are on
+    /// their way, this is where they go.
+    pub fn logo(&self) -> LogoPaint {
+        let ground = self.logo.ground.unwrap_or(self.scheme.accent);
+        LogoPaint::new(self.logo.mark, ground)
     }
 }
 
@@ -232,6 +243,10 @@ pub struct Theme {
     pub accent_soft: Hsla,
     /// Text and icons on `accent`.
     pub on_accent: Hsla,
+    pub logo_style: LogoStyle,
+    /// Behind the mark of the logo, and the mark itself.
+    pub logo: Hsla,
+    pub on_logo: Hsla,
     pub danger: Hsla,
     pub success: Hsla,
     /// Marks of audio quality.
@@ -264,9 +279,11 @@ impl Theme {
             scheme,
             text_scale,
             dense_rows,
+            logo: logo_style,
         } = looks;
         let text = |size: f32| px(size * text_scale);
         let accent: Hsla = rgb(scheme.accent).into();
+        let logo = looks.logo();
         // Mixes the accent with white or black; neither has a hue of its own.
         let mixed = |other: f32, amount: f32| Hsla {
             s: accent.s * (1. - amount),
@@ -323,6 +340,9 @@ impl Theme {
             accent_pressed: mixed(0., 0.12),
             accent_soft: accent.opacity(0.16),
             on_accent: white(),
+            logo_style,
+            logo: rgb(logo.ground).into(),
+            on_logo: rgb(logo.ink).into(),
             danger: pick(0xe5484d, 0xd13438),
             success: pick(0x3dd68c, 0x18a05f),
             gold: hsla(40. / 360., 0.85, if dark { 0.62 } else { 0.38 }, 1.),
@@ -405,6 +425,7 @@ impl Theme {
             scheme: self.scheme,
             text_scale: self.text_scale,
             dense_rows: self.dense_rows,
+            logo: self.logo_style,
         }
     }
 
@@ -419,7 +440,7 @@ impl Theme {
         colors! {
             ink window sidebar raised floating hover pressed border border_strong divider track
             thumb marker scrim text text_secondary text_tertiary text_on_glass accent accent_hover
-            accent_pressed accent_soft on_accent danger success gold
+            accent_pressed accent_soft on_accent logo on_logo danger success gold
         }
         mixed.glass = GlassTheme::mix(&from.glass, &to.glass, amount);
         mixed.glass.window = mixed.window;

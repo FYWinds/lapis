@@ -7,8 +7,8 @@ use lapis_model::{PlaylistKind, PlaylistSummary};
 use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
-    FadingEnd, Glass, Icon, IconName, Menu, MenuItem, NavItem, Skeleton, Slides, component_meta,
-    metrics, motion,
+    FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Skeleton, Slides,
+    component_meta, metrics, motion,
 };
 
 use crate::data::arrangement::{self, Arrangement};
@@ -813,20 +813,7 @@ impl Render for Sidebar {
             .items_center()
             .gap(px(10.))
             .window_control_area(WindowControlArea::Drag)
-            .child(
-                div()
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(theme.radius_md)
-                    .bg(theme.accent)
-                    .child(
-                        Icon::new(IconName::AudioLines)
-                            .size(px(15.))
-                            .color(theme.on_accent),
-                    ),
-            )
+            .child(Logo::new(px(26.)))
             .child(
                 div()
                     .flex_1()

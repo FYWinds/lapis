@@ -3609,6 +3609,7 @@ dependencies = [
  "kurbo",
  "lapis-experiments",
  "lapis-text",
+ "resvg",
  "windows-sys 0.101.0",
 ]
 

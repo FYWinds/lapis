@@ -1,12 +1,31 @@
-### Settings, 外观: colours, sizes, motion, and which home page. `.hint` is below
-### the name of an item; `.words` are other words it is found by, and nobody sees
-### them. The rest are what there is to choose from.
+### Settings, 外观: colours, the logo, sizes, motion, and which home page. `.hint`
+### is below the name of an item; `.words` are other words it is found by, and
+### nobody sees them. The rest are what there is to choose from.
 
 settings-look-theme = 主题
     .words = 深色 浅色 夜间 黑 白 暗色 模式
 
 settings-look-accent = 主色
     .words = 颜色 配色 主题色 强调色
+
+# The logo of the program: what is on it.
+settings-look-icon = 应用图标
+    .repeat = 反复记号
+    .bass-clef = 低音谱号
+    .flat = 降号
+    .rest = 休止符
+    .hint = 用于窗口、任务栏、托盘和通知。程序文件和固定到任务栏的快捷方式仍使用默认图标。
+    .words = 标志 logo 图案 外观
+
+# And what is behind that. With `.custom` a picker shows up: `.shade` and `.hue`
+# are read out for its two parts, `.bad` is below the field for the number.
+settings-look-icon-color = 图标颜色
+    .accent = 主题色
+    .custom = 自定义
+    .shade = 浓淡和深浅
+    .hue = 色相
+    .bad = 请输入 #RRGGBB 格式的颜色
+    .words = 应用图标 底色 背景 标志 logo 珊瑚红 取色
 
 settings-look-text-size = 字体大小
     .small = 小

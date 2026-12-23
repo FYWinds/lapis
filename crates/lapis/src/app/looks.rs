@@ -2,10 +2,12 @@
 
 use gpui::{App, Global};
 use gpui_base::ReduceMotionPreference;
-use lapis_store::settings::{Accent, Appearance, Motion, SongRows, TextSize, Theme};
-use lapis_ui::{AppearanceMode, ColorScheme, Looks};
+use lapis_store::settings::{
+    Accent, AppIcon, Appearance, Color, IconColor, Motion, SongRows, TextSize, Theme,
+};
+use lapis_ui::{AppearanceMode, ColorScheme, LogoPaint, LogoStyle, Looks, Mark};
 
-use crate::services::services;
+use crate::services::{Services, services};
 use crate::{onboarding, settings};
 
 /// Has things move as much as the user wants them to, or as the system says.
@@ -48,6 +50,23 @@ pub fn of(settings: &Appearance) -> Looks {
         scheme,
         text_scale,
         dense_rows: settings.song_rows == SongRows::Compact,
+        logo: LogoStyle {
+            mark: mark(settings.icon),
+            ground: match settings.icon_color {
+                IconColor::Accent => None,
+                IconColor::Coral => Some(ColorScheme::CORAL.accent),
+                IconColor::Custom => Some(settings.icon_custom.0),
+            },
+        },
+    }
+}
+
+pub fn mark(icon: AppIcon) -> Mark {
+    match icon {
+        AppIcon::Repeat => Mark::Repeat,
+        AppIcon::BassClef => Mark::BassClef,
+        AppIcon::Flat => Mark::Flat,
+        AppIcon::Rest => Mark::Rest,
     }
 }
 
@@ -75,6 +94,25 @@ pub fn apply(cx: &mut App) {
     } else {
         lapis_ui::set_looks(cx, looks);
     }
+}
+
+/// Shows the logo in a colour that may become the user's own, while they are
+/// still looking for it. Only within the windows of lapis: the system hears of
+/// it once it is among the settings.
+pub fn try_logo(ground: Color, cx: &mut App) {
+    let mut looks = cx.global::<Applied>().0;
+    looks.logo.ground = Some(ground.0);
+    cx.set_global(Applied(looks));
+    lapis_ui::set_looks(cx, looks);
+}
+
+/// The logo for the system: as it was chosen, not as it is being tried.
+pub fn logo(cx: &App) -> LogoPaint {
+    let looks = match cx.try_global::<Services>() {
+        Some(services) => of(&services.settings.read(cx).appearance),
+        None => cx.global::<Applied>().0,
+    };
+    looks.logo()
 }
 
 /// Changes the colours of the whole interface, from now on.

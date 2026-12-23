@@ -23,7 +23,7 @@ use lapis_model::Account;
 use lapis_store::settings::Home;
 use lapis_ui::metrics::{LOW, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, ArcLight, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconName,
+    ActiveTheme, ArcLight, Button, ButtonVariant, ComponentMeta, ComponentUse, IconName, Logo,
     Takeover, Theme, component_meta, focus, focus_ring, motion,
 };
 
@@ -519,18 +519,6 @@ impl Tour {
         );
         let names = Step::NAMED.map(|(step, name)| self.name(step, name(), window, cx));
         let theme = cx.theme();
-        let logo = div()
-            .size(px(26.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme.radius_md)
-            .bg(theme.accent)
-            .child(
-                Icon::new(IconName::AudioLines)
-                    .size(px(15.))
-                    .color(theme.on_accent),
-            );
         let top = div()
             .absolute()
             .left(px(place.left))
@@ -540,7 +528,7 @@ impl Tour {
             .items_center()
             .gap(px(9.))
             .opacity(shown * opacity)
-            .child(logo)
+            .child(Logo::new(px(26.)))
             .child(
                 div()
                     .text_size(theme.text_of(14.))

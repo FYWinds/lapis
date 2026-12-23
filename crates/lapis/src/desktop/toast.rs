@@ -67,6 +67,14 @@ pub struct Toast<'a> {
     pub lasts: Duration,
 }
 
+/// Tells the system what to call the program and how it looks: it shows nothing
+/// of one it does not know, and only an installer would have told it.
+pub fn introduce(app_id: &str, icon: &Path) -> Result<()> {
+    let key = CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{app_id}"))?;
+    key.set_string("DisplayName", "lapis")?;
+    key.set_string("IconUri", icon.to_string_lossy())
+}
+
 pub struct Toasts {
     id: HSTRING,
     notifier: ToastNotifier,
@@ -76,13 +84,8 @@ pub struct Toasts {
 }
 
 impl Toasts {
-    /// Tells the system what to call the program and how it looks: it shows
-    /// nothing of one it does not know, and only an installer would have told
-    /// it.
-    pub fn new(app_id: &str, icon: &Path, presses: Sender<Event>) -> Result<Self> {
-        let key = CURRENT_USER.create(format!(r"Software\Classes\AppUserModelId\{app_id}"))?;
-        key.set_string("DisplayName", "lapis")?;
-        key.set_string("IconUri", icon.to_string_lossy())?;
+    /// Only once the program is [introduced](introduce).
+    pub fn new(app_id: &str, presses: Sender<Event>) -> Result<Self> {
         let id = HSTRING::from(app_id);
         Ok(Self {
             notifier: ToastNotificationManager::CreateToastNotifierWithId(&id)?,

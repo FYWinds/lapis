@@ -119,6 +119,7 @@ impl Shell {
                 cx.observe_window_bounds(window, |_, window, cx| {
                     let scale = window.scale_factor();
                     services(cx).engine.set_display_scale(scale);
+                    desktop::logo::rescaled(scale, cx);
                 }),
             ],
             panel,

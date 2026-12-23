@@ -12,8 +12,8 @@ use gpui_base::{SelectableText, transition};
 use lapis_licenses::{Licenses, Part, Project};
 use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, FindField, Icon, IconName, InputState, focus, focus_ring,
-    motion,
+    ActiveTheme, Button, ButtonVariant, FindField, Icon, IconName, InputState, Logo, focus,
+    focus_ring, motion,
 };
 
 use super::item::{Group, Item, setting};
@@ -377,26 +377,13 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
         }
         _ => None,
     };
-    let logo = div()
-        .flex_none()
-        .size(px(48.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(theme.radius_lg)
-        .bg(theme.accent)
-        .child(
-            Icon::new(IconName::AudioLines)
-                .size(px(26.))
-                .color(theme.on_accent),
-        );
     div()
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(14.))
-                .child(logo)
+                .child(Logo::new(px(48.)))
                 .child(
                     div()
                         .flex_1()

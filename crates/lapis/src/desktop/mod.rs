@@ -7,6 +7,7 @@ pub mod autostart;
 mod geometry;
 pub mod hotkeys;
 mod icon;
+pub mod logo;
 pub mod lyrics;
 mod media;
 pub mod mini;
@@ -26,15 +27,13 @@ use lapis_store::{
     Settings,
     settings::{CloseButton, Remembered},
 };
-use lapis_ui::IconName;
-use windows::Win32::{
-    Foundation::RECT,
-    UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON},
-};
+use lapis_ui::{IconName, LogoPaint};
+use windows::Win32::Foundation::RECT;
 
 use self::{
     hotkeys::Hotkeys,
     icon::Icon,
+    logo::WindowIcons,
     media::{MediaControls, MediaEvent, Playing},
     notices::Notices,
     system::{SystemEvent, SystemWindow},
@@ -42,6 +41,7 @@ use self::{
     toast::Press,
     window::Handle,
 };
+use crate::app::looks;
 use crate::data::artwork;
 use crate::playing::{
     now::{self, Now},
@@ -67,7 +67,9 @@ struct Desktop {
     /// The taskbar and the media controls are extras: lapis runs without.
     taskbar: Option<Taskbar>,
     events: (Sender<Event>, Receiver<Event>),
-    _icons: Option<[Icon; 2]>,
+    /// How many pixels the screen of the main window has to a logical one.
+    scale: f32,
+    icons: WindowIcons,
     light_taskbar: bool,
     /// From when the engine runs.
     running: Option<Running>,
@@ -78,6 +80,8 @@ impl Global for Desktop {}
 struct Running {
     hotkeys: Hotkeys,
     system: SystemWindow,
+    /// What the icon in the notification area shows, and how large it is.
+    tray: Option<(LogoPaint, i32)>,
     media: Option<MediaControls>,
     shown: Shown,
     menu: Option<AnyWindowHandle>,
@@ -138,22 +142,17 @@ pub fn attach(window: &mut Window, cx: &mut App) {
     };
     let events = async_channel::unbounded();
     let buttons = buttons(&Shown::default(), cx);
-    let icons = [16., 32.].map(|side| (side * window.scale_factor()) as i32);
-    let icons = icons.map(Icon::of_lapis);
-    let icons = match icons {
-        [Ok(small), Ok(large)] => Some([small, large]),
-        _ => None,
-    };
-    if let Some([small, large]) = &icons {
-        handle.set_icon(small, large);
-    }
+    let scale = window.scale_factor();
+    let mut icons = WindowIcons::default();
+    icons.begin(handle, looks::logo(cx), scale);
     let taskbar = Taskbar::new(handle.hwnd(), buttons, events.0.clone());
     cx.set_global(Desktop {
         main: window.window_handle(),
         handle,
         taskbar: taskbar.map_err(unavailable("the taskbar")).ok(),
         events,
-        _icons: icons,
+        scale,
+        icons,
         light_taskbar: is_taskbar_light(),
         running: None,
     });
@@ -202,14 +201,11 @@ pub fn start(cx: &mut App) {
             return unavailable("the notification area")(error);
         }
     };
-    if let Err(error) = tray_icon().and_then(|icon| system.set_tray(icon, "lapis")) {
-        log::warn!("there is no icon in the notification area yet: {error}");
-        come_without_icon(cx);
-    }
     let media = MediaControls::new(system.hwnd(), sender);
     cx.global_mut::<Desktop>().running = Some(Running {
         hotkeys: Hotkeys::new(system.hwnd()),
         system,
+        tray: None,
         media: media.map_err(unavailable("the media controls")).ok(),
         shown: Shown {
             // The controls have them until they are told otherwise.
@@ -220,6 +216,13 @@ pub fn start(cx: &mut App) {
         notices: Notices::default(),
         cover: Task::ready(()),
     });
+    let paint = looks::logo(cx);
+    if let Some(running) = &mut cx.global_mut::<Desktop>().running
+        && let Err(error) = logo::show_in_tray(running, paint)
+    {
+        log::warn!("there is no icon in the notification area yet: {error}");
+        come_without_icon(cx);
+    }
 
     let (playback, library, thumbs, settings) = {
         let services = services(cx);
@@ -236,6 +239,7 @@ pub fn start(cx: &mut App) {
     cx.observe(&settings, |_, cx| {
         refresh(cx);
         hotkeys::follow(cx);
+        logo::follow(cx);
     })
     .detach();
     hotkeys::follow(cx);
@@ -372,9 +376,13 @@ fn handle(event: Event, cx: &mut App) {
         Event::System(SystemEvent::Look) => {
             cx.global_mut::<Desktop>().light_taskbar = is_taskbar_light();
             refresh(cx);
+            logo::follow(cx);
         }
         Event::System(SystemEvent::Hotkey(action)) => hotkeys::press(action, cx),
-        Event::System(SystemEvent::Screens) => lyrics::surroundings_changed(cx),
+        Event::System(SystemEvent::Screens) => {
+            lyrics::surroundings_changed(cx);
+            logo::follow(cx);
+        }
         Event::Media(MediaEvent::Play) => player.resume(),
         Event::Media(MediaEvent::Pause | MediaEvent::Stop) => player.pause(),
         Event::Media(MediaEvent::Next) => player.next(),
@@ -458,14 +466,13 @@ fn tell(before: &Shown, now: &Shown, cx: &mut App) {
     let turned = before.now != now.now;
     if turned {
         let title = title.clone().unwrap_or_else(|| "lapis".to_owned());
-        let icon = tray_icon();
         let main = cx.global::<Desktop>().main;
         let _ = main.update(cx, |_, window, _| window.set_window_title(&title));
         let system = cx.global::<Desktop>().running.as_ref().map(|it| &it.system);
-        if let (Some(system), Ok(icon)) = (system, icon)
-            && let Err(error) = system.set_tray(icon, &title)
+        if let Some(system) = system
+            && let Err(error) = system.set_tip(&title)
         {
-            log::warn!("the icon in the notification area is out of date: {error}");
+            log::warn!("the icon in the notification area says what was before: {error}");
         }
     }
     let buttons = buttons(now, cx);
@@ -599,13 +606,12 @@ fn buttons(now: &Shown, cx: &App) -> Vec<Button> {
             Does::Lyrics => ((IconName::Captions, common::show_desktop_lyrics()), true),
         };
         let strength = coverage(icon, PICTURE, cx)?;
-        let picture: Vec<_> = strength
+        let picture = strength
             .into_iter()
-            .map(|strength| [ink, ink, ink, strength])
-            .collect();
+            .map(|strength| [ink, ink, ink, strength]);
         Some(Button {
             does,
-            icon: Icon::new(PICTURE, &picture).ok()?,
+            icon: Icon::new(PICTURE, picture).ok()?,
             tip,
             enabled,
         })
@@ -622,8 +628,4 @@ fn coverage(icon: IconName, side: i32, cx: &App) -> Option<Vec<u8>> {
     let picture = renderer.render_parsed(&drawing, SvgSize::Size(size)).ok()?;
     let pixels = picture.as_bytes(0)?.as_chunks::<4>().0;
     Some(pixels.iter().map(|pixel| pixel[3]).collect())
-}
-
-fn tray_icon() -> windows::core::Result<Icon> {
-    Icon::of_lapis(unsafe { GetSystemMetrics(SM_CXSMICON) })
 }

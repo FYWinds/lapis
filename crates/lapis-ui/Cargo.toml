@@ -20,6 +20,7 @@ jiff.workspace = true
 kurbo.workspace = true
 lapis-experiments.workspace = true
 lapis-text.workspace = true
+resvg.workspace = true
 
 [build-dependencies]
 lapis-text = { workspace = true, features = ["generate"] }

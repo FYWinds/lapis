@@ -26,16 +26,16 @@ use windows::{
                 RemoveWindowSubclass, SHQueryUserNotificationState, SetWindowSubclass,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GWL_STYLE,
-                GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
-                HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic, IsWindowVisible,
-                LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA,
-                SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-                SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW, SetForegroundWindow,
-                SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-                WINDOW_EX_STYLE, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SETICON, WNDCLASSW, WS_CAPTION,
-                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_EX_TRANSPARENT, WS_POPUP,
+                CreateWindowExW, DefWindowProcW, DestroyWindow, GCLP_HICON, GCLP_HICONSM,
+                GWL_EXSTYLE, GWL_STYLE, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+                GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IsIconic,
+                IsWindowVisible, LWA_ALPHA, MA_NOACTIVATE, RegisterClassW, SW_HIDE, SW_RESTORE,
+                SW_SHOW, SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SendMessageW,
+                SetClassLongPtrW, SetForegroundWindow, SetLayeredWindowAttributes,
+                SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_MOUSEACTIVATE,
+                WM_NCDESTROY, WM_SETICON, WNDCLASSW, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -90,12 +90,21 @@ impl Handle {
         self.0
     }
 
-    /// What stands for it on the taskbar and between windows. The icons have
-    /// to live as long as the window.
+    /// What stands for it on the taskbar and between windows, and for every
+    /// other window of gpui: they are of one class, and have no icons of their
+    /// own. These have to live until there are others.
     pub fn set_icon(self, small: &Icon, large: &Icon) {
-        for (which, icon) in [(ICON_SMALL, small), (ICON_BIG, large)] {
-            let icon = LPARAM(icon.handle().0 as isize);
-            unsafe { SendMessageW(self.0, WM_SETICON, Some(WPARAM(which as usize)), Some(icon)) };
+        let ways = [
+            (ICON_SMALL, GCLP_HICONSM, small),
+            (ICON_BIG, GCLP_HICON, large),
+        ];
+        for (which, of_class, icon) in ways {
+            let icon = icon.handle().0 as isize;
+            let which = WPARAM(which as usize);
+            unsafe {
+                SetClassLongPtrW(self.0, of_class, icon);
+                SendMessageW(self.0, WM_SETICON, Some(which), Some(LPARAM(icon)));
+            }
         }
     }
 

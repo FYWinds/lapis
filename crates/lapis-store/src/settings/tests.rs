@@ -20,6 +20,9 @@ fn unusual() -> Settings {
             song_rows: SongRows::Compact,
             motion: Motion::Reduced,
             home: Home::Shelves,
+            icon: AppIcon::Rest,
+            icon_color: IconColor::Custom,
+            icon_custom: Color(0x00ff0a),
         },
         now_playing: NowPlaying {
             style: PageStyle::Cover,
@@ -202,10 +205,37 @@ fn every_choice_can_be_read_back() {
     }
     check(Accent::ALL);
     check(LyricColor::ALL);
+    check(AppIcon::ALL);
+    check(IconColor::ALL);
     use Quality::*;
     check(&[
         Standard, Higher, ExHigh, Lossless, HiRes, Dolby, JyEffect, JyMaster, Sky, Vivid,
     ]);
+}
+
+#[test]
+fn colours_are_written_with_all_their_digits() {
+    let color = |text: &str| {
+        let file = format!("[appearance]\nicon_color = \"custom\"\nicon_custom = {text}\n");
+        let appearance = read(&file).appearance;
+        assert_eq!(appearance.icon_color, IconColor::Custom);
+        appearance.icon_custom
+    };
+    assert_eq!(color("\"#00ff0a\""), Color(0x00ff0a));
+    assert_eq!(Color(0x00ff0a).to_string(), "#00FF0A");
+    let usual = Appearance::default().icon_custom;
+    for wrong in [
+        "\"00FF0A\"",
+        "\"#0F0\"",
+        "\"#+0FF0A\"",
+        "\"#00FF0G\"",
+        "\"#00FF0A00\"",
+        "\"绿\"",
+        "\"\"",
+        "65290",
+    ] {
+        assert_eq!(color(wrong), usual, "{wrong}");
+    }
 }
 
 #[test]

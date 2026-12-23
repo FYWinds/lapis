@@ -1,22 +1,45 @@
-//! Colours, sizes, motion, and which of the home pages.
+//! Colours, the logo, sizes, motion, and which of the home pages.
 
-use gpui::{Context, Window};
-use lapis_store::settings::{Accent, Appearance, Home, Motion, SongRows, TextSize, Theme};
-use lapis_ui::IconName;
+use gpui::{Context, Entity, FontWeight, Window, div, prelude::*, px, relative};
+use lapis_store::settings::{
+    Accent, AppIcon, Appearance, Home, IconColor, Motion, SongRows, TextSize, Theme,
+};
+use lapis_ui::{ActiveTheme, ColorScheme, IconName, Logo};
 
+use super::color_picker::{ColorEvent, ColorPicker};
 use super::item::{Group, Item, setting};
 use super::parts::{self, Framing, Picture, button, dots, pictures, quiet_button};
 use super::{Shows, art, close};
 use crate::app::looks;
+use crate::services::services;
 use crate::shell::route::Route;
 use crate::shell::{navigator, sidebar};
 use crate::text::{common, settings_look as text};
 
-pub struct Content;
+pub struct Content {
+    /// For the user's own colour of the logo.
+    picker: Entity<ColorPicker>,
+}
 
 impl Content {
-    pub fn new(_: &mut Window, _: &mut Context<Self>) -> Self {
-        Self
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let color = parts::now(cx).appearance.icon_custom;
+        let picker = cx.new(|cx| ColorPicker::new(color, window, cx));
+        cx.subscribe(&picker, |_, _, event, cx| match *event {
+            ColorEvent::Tried(color) => looks::try_logo(color, cx),
+            ColorEvent::Chosen(color) => {
+                parts::change(cx, |settings| settings.appearance.icon_custom = color);
+            }
+        })
+        .detach();
+        let settings = services(cx).settings.clone();
+        cx.observe_in(&settings, window, |this, settings, window, cx| {
+            let color = settings.read(cx).appearance.icon_custom;
+            this.picker
+                .update(cx, |picker, cx| picker.show(color, window, cx));
+        })
+        .detach();
+        Self { picker }
     }
 }
 
@@ -130,10 +153,16 @@ impl Shows for Content {
             close(cx);
             navigator::go(Route::Home, cx);
         });
+        let mut colours = Group::new().item(accents).item(icons()).item(icon_color());
+        if now.icon_color == IconColor::Custom {
+            let picker = self.picker.clone();
+            let picker = Item::block("icon-custom", "", move |_, _| picker).silent();
+            colours = colours.item(picker);
+        }
         vec![
             Group::new().item(themes),
+            colours,
             Group::new()
-                .item(accents)
                 .item(size)
                 .item(rows)
                 .item(motion)
@@ -141,6 +170,55 @@ impl Shows for Content {
             Group::titled(text::home()).tools(look).item(homes),
         ]
     }
+}
+
+/// What the logo of the program shows.
+fn icons() -> Item {
+    let choices = AppIcon::ALL.iter().map(|&icon| {
+        let name = match icon {
+            AppIcon::Repeat => text::icon_repeat(),
+            AppIcon::BassClef => text::icon_bass_clef(),
+            AppIcon::Flat => text::icon_flat(),
+            AppIcon::Rest => text::icon_rest(),
+        };
+        let art = div()
+            .flex()
+            .justify_center()
+            .child(Logo::new(px(52.)).mark(looks::mark(icon)));
+        Picture::new(icon, name, art)
+    });
+    Item::block("app-icon", text::icon(), move |window, cx| {
+        let field = setting!(appearance.icon);
+        let pictures = pictures("app-icon", Framing::Bare, choices, field, window, cx);
+        let theme = cx.theme();
+        let hint = div()
+            .line_height(relative(1.45))
+            .text_size(theme.text_small)
+            .text_color(theme.text_tertiary)
+            .child(text::icon_hint());
+        div()
+            .child(div().font_weight(FontWeight::MEDIUM).child(text::icon()))
+            .child(hint.mt(px(2.)).mb(px(10.)))
+            .child(pictures)
+    })
+    .hint(text::icon_hint())
+    .words(text::icon_words())
+    .of(setting!(appearance.icon))
+}
+
+fn icon_color() -> Item {
+    Item::segments(
+        "icon-color",
+        text::icon_color(),
+        setting!(appearance.icon_color),
+        &[
+            (IconColor::Accent, text::icon_color_accent()),
+            (IconColor::Coral, ColorScheme::CORAL.name()),
+            (IconColor::Custom, text::icon_color_custom()),
+        ],
+    )
+    .words(text::icon_color_words())
+    .of(setting!(appearance.icon_custom))
 }
 
 pub fn home_name(home: Home) -> &'static str {
