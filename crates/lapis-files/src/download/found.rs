@@ -8,7 +8,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{Arc, Mutex, PoisonError, atomic::AtomicBool},
     time::Instant,
@@ -315,11 +315,22 @@ impl Hub {
         let folder = self.settings().folder;
         // Before it is read, so that no change is missed.
         self.watch_folder(&folder);
-        let known = self.lists().known();
+        let known = self.begin_look();
         let look = {
             let folder = folder.clone();
             unblock(move || look(&folder, &known)).await
         };
+        self.end_look(folder, look);
+    }
+
+    /// Says what need not be read again.
+    pub fn begin_look(&self) -> HashMap<String, Option<Stamp>> {
+        let mut lists = self.lists();
+        lists.back.clear();
+        lists.known()
+    }
+
+    pub fn end_look(&self, folder: PathBuf, look: Look) {
         // Otherwise it is looked through again.
         if self.settings().folder != folder {
             return;
@@ -532,7 +543,7 @@ impl Lists {
                 read.remove(&key);
                 return true;
             }
-            if is_gone(&file.path) {
+            if is_gone(&file.path) && !self.back.contains(&file.id) {
                 changes.lost.push(file.id);
                 return false;
             }

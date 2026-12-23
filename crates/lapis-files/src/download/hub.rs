@@ -177,6 +177,9 @@ pub(super) struct Lists {
     vain: HashSet<Track>,
     /// Taken off the list, to be put back.
     removed: HashMap<DownloadId, Arc<Downloaded>>,
+    /// Put back since the last look at the folder began, which may have missed
+    /// them.
+    pub back: HashSet<DownloadId>,
     pub albums: HashMap<AlbumId, Rc<Album>>,
     opened: Option<Opened>,
 }
@@ -273,6 +276,7 @@ impl Hub {
             looked: None,
             vain: HashSet::new(),
             removed: HashMap::new(),
+            back: HashSet::new(),
             albums: HashMap::new(),
             opened: None,
         };
@@ -942,6 +946,7 @@ impl Hub {
         {
             let mut lists = self.lists();
             lists.files.edit().extend(back.iter().cloned());
+            lists.back.extend(back.iter().map(|file| file.id));
             lists.sort_files();
         }
         self.save_files(&back);

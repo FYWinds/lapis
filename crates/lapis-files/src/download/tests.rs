@@ -1030,6 +1030,23 @@ fn files_of_the_services_client_are_downloads() {
 }
 
 #[test]
+fn a_file_put_back_during_a_look_stays_the_same() {
+    let home = Home::new();
+    home.put_noted("a.mp3", 1, &testing::mp3(10));
+    let id = home.listed(&["a.mp3"]).files()[0].id;
+    let folder = home.settings.folder.clone();
+    let after = home.downloads().worker.ask_async(async move |hub| {
+        hub.remove(&[id], true).await;
+        let known = hub.begin_look();
+        let look = found::look(&folder, &known);
+        hub.clone().restore(vec![id]).await;
+        hub.end_look(folder, look);
+        Ok(hub.file(id).is_some())
+    });
+    assert!(block_on(after).unwrap());
+}
+
+#[test]
 fn what_was_taken_off_the_list_does_not_come_up_again() {
     let mut home = Home::new();
     home.sell(2);
