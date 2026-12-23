@@ -17,8 +17,8 @@ use super::sizes::{GAP, Sizes};
 use super::words::{menu, tertiary, waiting_rows};
 use crate::data::artwork;
 
-/// How far below the covers their shadows reach.
-const SHADOW: f32 = 64.;
+/// How far above and below the covers their shadows can be seen.
+const SHADOW: [f32; 2] = [104., 152.];
 /// What a cover is loaded as, whatever size the window gives it: so many
 /// physical pixels, and more where the interface is larger than usual.
 const PICTURE: f32 = 800.;
@@ -347,15 +347,31 @@ impl Covers {
         let names = self.names(&sizes, window, cx);
         let deck = self.deck(&sizes, width, window, cx);
         let place = self.stage.clone();
+        let [above, below] = SHADOW;
+        let stage = div()
+            .absolute()
+            .top(px(above))
+            .left_0()
+            .w_full()
+            .h(px(sizes.height()))
+            .child(
+                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
+                    .absolute()
+                    .size_full(),
+            )
+            .children(words)
+            .child(names)
+            .child(deck);
         div()
             .id("stage")
             .relative()
             .w(px(width))
-            .h(px(sizes.height() + SHADOW))
-            .mt(px(14.))
-            .mb(px(40. - SHADOW))
-            // The shadows of the covers are cut off with them.
-            .overflow_x_hidden()
+            .h(px(above + sizes.height() + below))
+            .mt(px(14. - above))
+            .mb(px(40. - below))
+            // To the sides the covers go on. What is cut off there is cut off
+            // above and below as well.
+            .overflow_hidden()
             .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                 let ScrollDelta::Pixels(by) = event.delta else {
                     if event.modifiers.shift
@@ -372,17 +388,7 @@ impl Covers {
                     cx.stop_propagation();
                 }
             }))
-            .child(
-                canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| {})
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(sizes.height())),
-            )
-            .children(words)
-            .child(names)
-            .child(deck)
+            .child(stage)
             .into_any_element()
     }
 
