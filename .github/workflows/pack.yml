@@ -10,6 +10,9 @@ on:
 
 permissions:
   contents: write
+  # To vouch for which commit the files were made from.
+  id-token: write
+  attestations: write
 
 jobs:
   pack:
@@ -31,5 +34,8 @@ jobs:
         run: |
           packaging/pack.ps1 -Version $env:VERSION
           echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: dist/${{ inputs.version }}/SHA256SUMS.txt
       - name: Release
         run: packaging/publish.ps1 -Version $env:VERSION -Commit $env:GITHUB_SHA

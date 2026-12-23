@@ -251,7 +251,7 @@ try {
         '| 下载 | 说明 |', '|---|---|',
         "| ``$name-setup.exe`` | 安装版，适合大多数人 |",
         "| ``$name-portable.zip`` | 便携版，解压即用，数据放在程序旁边 |", '',
-        '其余文件供应用内更新和包管理器使用。校验值见 `SHA256SUMS.txt`。'
+        '其余文件供应用内更新和包管理器使用。校验值见 `SHA256SUMS.txt`，来源可以用 `gh attestation verify <文件> -R FYWinds/lapis` 核对。'
     )
     if ($isPreview) {
         $download += '', '这是每日构建，可能不稳定，更新后不能退回正式版，只能等下一个正式版。'

@@ -1,6 +1,9 @@
 name: nightly
 
 on:
+  schedule:
+    # Four in the morning in Beijing.
+    - cron: '0 20 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -47,6 +50,8 @@ jobs:
     needs: [decide, check]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pack.yml
     with:
       version: ${{ needs.decide.outputs.version }}

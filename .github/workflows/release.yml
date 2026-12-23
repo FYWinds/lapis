@@ -47,6 +47,8 @@ jobs:
     needs: [decide, check]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/pack.yml
     with:
       version: ${{ needs.decide.outputs.version }}
