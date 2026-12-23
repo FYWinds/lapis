@@ -30,6 +30,7 @@ jobs:
           cache: lint
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
       - run: cargo clippy --workspace --all-targets --features lapis/devtools -- -D warnings
       - name: Room that is left
         if: always()
@@ -44,6 +45,7 @@ jobs:
         with:
           cache: test
       - run: cargo test --workspace --features lapis/devtools --no-run
+      - run: echo 'CACHE_ON_FAILURE=true' >> $env:GITHUB_ENV
       - run: cargo test --workspace --features lapis/devtools --no-fail-fast
       - name: Room that is left
         if: always()
