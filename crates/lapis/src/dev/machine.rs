@@ -25,8 +25,13 @@ pub struct Pretend {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Releases {
+    None,
     Newest,
     New,
+    /// And it does not come to the end.
+    Breaks,
+    /// A package manager has to get it.
+    Elsewhere,
     Unreachable,
 }
 
@@ -65,15 +70,22 @@ pub fn offer(cx: &mut App) {
             "releases",
             "检查更新",
             &[
-                (None, "nowhere", "没有发布地址"),
+                (None, "real", "真的"),
+                (Some(Releases::None), "nowhere", "没有发布过"),
                 (Some(Releases::Newest), "newest", "是最新的"),
                 (Some(Releases::New), "new", "有新版本"),
+                (Some(Releases::Breaks), "breaks", "有新版本，下载会断"),
+                (
+                    Some(Releases::Elsewhere),
+                    "elsewhere",
+                    "有新版本，要用原来的方式装",
+                ),
                 (Some(Releases::Unreachable), "unreachable", "连不上"),
             ],
             |cx| pretend(cx).releases,
             |releases, cx| cx.default_global::<Pretend>().releases = releases,
         )
-        .note("从下一次检查开始"),
+        .note("从下一次检查开始。真的是问 LAPIS_DEV_RELEASES 指的服务器"),
     );
 }
 

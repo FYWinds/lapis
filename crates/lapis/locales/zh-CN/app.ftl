@@ -33,3 +33,10 @@ app-key-space = 空格
 # Why it does not start, in a box of the system's.
 app-not-answering = lapis 已在运行，但没有响应。请在任务管理器中结束进程，然后重新打开。
 app-no-data-folder = 无法打开数据文件夹，启动失败。
+app-no-portable-data = 便携版的数据保存在程序所在的文件夹中，但该位置无法写入。请将整个文件夹移动到可写入的位置，然后重新打开。
+
+# The new version does not take over: before it is tried, and when it was. The
+# box is there after the window is gone.
+app-no-updater = 无法启动更新程序，更新未安装。当前版本仍可使用，请重新打开。
+app-not-updated = 更新安装失败，仍在使用原版本
+    .text = 可以在设置的关于页中重试

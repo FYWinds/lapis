@@ -5,6 +5,7 @@ use gpui::{App, AppContext as _, AsyncApp, BorrowAppContext as _, Global, Task};
 use lapis_ui::{Toast, ToastTone, toast};
 use windows_registry::{CURRENT_USER, Key, Result};
 
+use crate::engine::setup::Home;
 use crate::services::services;
 use crate::text::{app, desktop};
 
@@ -26,6 +27,33 @@ enum State {
     TurnedOff,
 }
 
+/// What starts this program. It stays the same when a new version takes over.
+fn command() -> std::io::Result<String> {
+    let program = std::env::current_exe()?;
+    Ok(format!("\"{}\" {BY_SYSTEM}", program.display()))
+}
+
+/// Takes this program off the list, whatever it is called there.
+pub fn forget() -> Result<()> {
+    forget_command(CURRENT_USER, &command()?)
+}
+
+fn forget_command(root: &Key, command: &str) -> Result<()> {
+    let list = root.create(LIST)?;
+    let names = list.values()?.filter_map(|(name, value)| {
+        let is_it = String::try_from(value).is_ok_and(|it| it == command);
+        is_it.then_some(name)
+    });
+    for name in names.collect::<Vec<_>>() {
+        let entry = Entry {
+            name,
+            command: command.to_owned(),
+        };
+        entry.set(root, false)?;
+    }
+    Ok(())
+}
+
 /// Lapis in the list.
 #[derive(Clone)]
 struct Entry {
@@ -36,16 +64,27 @@ struct Entry {
 impl Entry {
     /// Lapis with other data is another one, and so is a development build.
     fn new(cx: &App) -> std::io::Result<Self> {
-        let dir = services(cx).engine.dir().file_name().unwrap_or_default();
-        let mut name = dir.to_string_lossy().into_owned();
+        let mut name = if Home::here().and_then(Home::data).is_some() {
+            "lapis-portable".to_owned()
+        } else {
+            let dir = services(cx).engine.dir().file_name().unwrap_or_default();
+            dir.to_string_lossy().into_owned()
+        };
         if cfg!(feature = "devtools") {
             name.push_str("-dev");
         }
-        let program = std::env::current_exe()?;
-        Ok(Self {
-            name,
-            command: format!("\"{}\" {BY_SYSTEM}", program.display()),
-        })
+        let command = command()?;
+        Ok(Self { name, command })
+    }
+
+    /// Has the system find it where it is now. Whether it is started stays as
+    /// it is.
+    fn follow_move(&self, root: &Key) -> Result<()> {
+        let list = root.create(LIST)?;
+        match list.get_string(&self.name) {
+            Ok(command) if command != self.command => list.set_string(&self.name, &self.command),
+            _ => Ok(()),
+        }
     }
 
     fn state(&self, root: &Key) -> State {
@@ -101,9 +140,19 @@ pub fn start(cx: &mut App) {
         Err(error) => return log::error!("where is this program? {error}"),
     };
     let settings = services(cx).settings.clone();
+    let is_on = settings.read(cx).system.autostart;
+    if is_on {
+        let entry = entry.clone();
+        cx.background_spawn(async move {
+            if let Err(error) = entry.follow_move(CURRENT_USER) {
+                log::warn!("the system may start lapis from where it was: {error}");
+            }
+        })
+        .detach();
+    }
     cx.set_global(Autostart {
         entry,
-        is_on: settings.read(cx).system.autostart,
+        is_on,
         is_turned_off: false,
         work: None,
     });
@@ -224,6 +273,18 @@ mod tests {
             ..entry.clone()
         };
         assert_eq!(moved.state(&root), State::Off);
+        turn(3)?;
+        moved.follow_move(&root)?;
+        assert_eq!(moved.state(&root), State::TurnedOff);
+        entry.follow_move(&root)?;
+        forget_command(&root, &moved.command)?;
+        assert_eq!(entry.state(&root), State::TurnedOff);
+        forget_command(&root, &entry.command)?;
+        assert_eq!(entry.state(&root), State::Off);
+        entry.follow_move(&root)?;
+        assert_eq!(entry.state(&root), State::Off);
+
+        entry.set(&root, true)?;
         entry.set(&root, false)?;
         assert_eq!(entry.state(&root), State::Off);
         assert!(root.open(LIST)?.get_string(&entry.name).is_err());

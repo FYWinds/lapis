@@ -135,6 +135,20 @@ pub fn identify(cx: &App) {
     cx.set_app_identity(notices::APP_ID, "lapis");
 }
 
+/// Removes what the system was told about this program, before it is
+/// uninstalled.
+pub fn forget() {
+    let told = [
+        ("starts it", autostart::forget()),
+        ("knows it", toast::forget(notices::APP_ID)),
+    ];
+    for (what, forgotten) in told {
+        if let Err(error) = forgotten {
+            log::warn!("the system still {what}: {error}");
+        }
+    }
+}
+
 /// Call where gpui builds the main window: it is not on the taskbar yet.
 pub fn attach(window: &mut Window, cx: &mut App) {
     let Some(handle) = Handle::of(window) else {

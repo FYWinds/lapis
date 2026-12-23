@@ -36,12 +36,14 @@ use gpui::{
 use gpui_base::Root;
 
 use app::main_window::MainWindow;
-use app::{keys, logs, looks};
+use app::{keys, logs, looks, updates};
 #[cfg(feature = "devtools")]
 use dev::seams;
-use engine::{Engine, Ground, Source, Taken, instance};
+use engine::{Engine, Ground, Source, Taken, instance, setup};
 
 fn main() {
+    setup::answer_updater(desktop::forget);
+    let home = setup::Home::here();
     let source = seams::source();
     let ground = match Ground::take(&source) {
         Ok(Taken::Ours(ground)) => Arc::new(ground),
@@ -52,11 +54,23 @@ fn main() {
             return;
         }
         Err(error) => {
-            instance::complain(&format!("{}\n\n{error}", text::app::no_data_folder()));
+            let is_portable = home.is_some_and(|home| home.data().is_some());
+            let said = if is_portable {
+                text::app::no_portable_data()
+            } else {
+                text::app::no_data_folder()
+            };
+            instance::complain(&format!("{said}\n\n{error}"));
             return;
         }
     };
     logs::start(ground.dir());
+    if let Some(home) = home {
+        home.step_out();
+        if home.finish_update() {
+            return logs::finish();
+        }
+    }
     let (ring, rings) = async_channel::unbounded();
     let answering = instance::answer(ground.dir(), move || {
         // Fails only when the program is about to end.
@@ -68,6 +82,8 @@ fn main() {
 
     let engine = Rc::new(Cell::new(None));
     let left = engine.clone();
+    let is_leaving = Rc::new(Cell::new(false));
+    let leaves = is_leaving.clone();
     gpui_platform::application()
         .with_assets(lapis_ui::Assets)
         .run(move |cx: &mut App| {
@@ -75,6 +91,7 @@ fn main() {
             // happens below, when the window is gone.
             cx.on_app_quit(move |cx| {
                 left.set(services::engine(cx));
+                leaves.set(updates::is_leaving(cx));
                 async {}
             })
             .detach();
@@ -82,6 +99,13 @@ fn main() {
         });
     if let Some(engine) = engine.take() {
         Engine::close(engine);
+    }
+    if is_leaving.get()
+        && let Some(home) = home
+        && let Err(error) = home.hand_over([""; 0])
+    {
+        log::error!("the new version does not take over: {error}");
+        instance::complain(text::app::no_updater());
     }
     logs::finish();
 }

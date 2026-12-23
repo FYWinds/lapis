@@ -104,7 +104,8 @@ pub fn finish() {
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         let target = metadata.target();
-        // Libraries say what they like, addresses and names among it.
+        // Libraries say what they like, addresses and names among it, and some
+        // all that comes over the network.
         target.starts_with("lapis")
             || (target.starts_with("gpui") && metadata.level() <= Level::Warn)
     }
@@ -455,6 +456,27 @@ mod tests {
         ];
         for (said, kept) in cases {
             assert_eq!(clean(said), kept);
+        }
+    }
+
+    #[test]
+    fn what_others_say_is_not_written_down_at_any_level() {
+        let (lines, _written) = mpsc::sync_channel(1);
+        let logger = Logger { lines };
+        let hears = |target: &str, level| {
+            let metadata = Metadata::builder().target(target).level(level).build();
+            logger.enabled(&metadata)
+        };
+        for level in Level::iter() {
+            assert!(hears("lapis::engine::releases", level));
+            for other in [
+                "velopack::manager",
+                "ureq_proto::util",
+                "hyper_util",
+                "reqwest",
+            ] {
+                assert!(!hears(other, level), "{other} says something, {level}");
+            }
         }
     }
 

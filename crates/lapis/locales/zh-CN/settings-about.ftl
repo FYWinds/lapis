@@ -11,18 +11,31 @@ settings-about-unofficial = 第三方客户端，与网易云音乐官方无关
 # Whether there is a newer one. `$ago` is such as 3 分钟前, or empty when nobody knows.
 settings-about-check = 检查更新
 settings-about-checking = 正在检查
-settings-about-no-releases = 尚未设置更新地址
+settings-about-no-releases = 暂无已发布的版本
 settings-about-newest = { $ago }已检查，当前为最新版本
-settings-about-not-checked = { $ago }检查失败，无法连接更新服务器
 settings-about-load = 下载更新
 settings-about-restart = 重启并更新
+
+# What went wrong, with one of the reasons below.
+settings-about-not-checked = { $ago }检查失败，{ $reason }
+settings-about-not-loaded = 下载失败，{ $reason }
+settings-about-offline = 无法连接更新服务器
+settings-about-too-often = 请求过于频繁，请稍后重试
+settings-about-bad-server = 更新服务器响应异常
+settings-about-damaged = 更新包校验未通过
+settings-about-disk-full = 磁盘空间不足
+settings-about-not-written = 无法写入更新文件
+
+# For a copy that came from a package manager or was unpacked by hand: it cannot
+# update itself. The button leads to the page of the new version.
+settings-about-not-managed = 请通过原安装方式更新
+settings-about-release-page = 查看发布页面
 
 # At the mark beside the section.
 settings-about-new-version = 有新版本
 
 settings-about-auto-check = 自动检查更新
     .hint = 每次启动时检查一次
-    .hint-no-releases = 更新地址确定后，每次启动时检查一次
     .words = 升级 版本
 
 settings-about-licenses = 开源许可

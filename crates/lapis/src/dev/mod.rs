@@ -17,7 +17,7 @@ use lapis_model::Track;
 use lapis_player::queue::Entry;
 use lapis_store::Settings;
 
-use crate::engine::{Change, Source};
+use crate::engine::{Change, Source, setup::Home};
 use crate::services::{self, Services, services};
 use crate::shell::{navigator, route::Route};
 use crate::song_list;
@@ -47,10 +47,11 @@ pub fn source() -> Source {
     {
         backend.set_scene(*scene);
     }
-    Source::MadeUp {
-        backend,
-        dir: dir.unwrap_or_else(std::env::temp_dir).join("lapis-made-up"),
-    }
+    // A portable copy has it where it has everything.
+    let portable = Home::here().and_then(Home::data);
+    let dir =
+        portable.unwrap_or_else(|| dir.unwrap_or_else(std::env::temp_dir).join("lapis-made-up"));
+    Source::MadeUp { backend, dir }
 }
 
 /// The tools, without anything to change.

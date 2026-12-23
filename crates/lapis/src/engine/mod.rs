@@ -17,8 +17,10 @@ mod local;
 mod network;
 mod pictures;
 mod queue;
+pub mod releases;
 mod session;
 mod settings;
+pub mod setup;
 #[cfg(test)]
 mod tests;
 
@@ -84,8 +86,14 @@ impl Source {
         let none = || io::Error::new(io::ErrorKind::NotFound, "this user has no folders");
         match self {
             Self::Service => {
+                if let Some(data) = setup::Home::here().and_then(setup::Home::data) {
+                    let music = data.join("downloads");
+                    return Ok((data, music));
+                }
                 let music = dirs::audio_dir().or_else(dirs::home_dir);
                 Ok((
+                    // Never where it is installed to: that goes when it is
+                    // uninstalled. See `packaging/pack.ps1`.
                     dirs::data_local_dir().ok_or_else(none)?.join("lapis"),
                     music.ok_or_else(none)?.join("lapis"),
                 ))

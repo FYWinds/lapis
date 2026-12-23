@@ -20,8 +20,8 @@ use super::item::{Group, Item, setting};
 use super::parts::{self, busy, button};
 use super::{Shows, turned};
 use crate::app::outside;
-use crate::app::updates::{Release, Stage, updates};
-use crate::seams;
+use crate::app::updates::{Stage, updates};
+use crate::engine::releases::{Package, Release, Trouble};
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
 
@@ -322,6 +322,17 @@ fn check(cx: &mut App) {
     updates(cx).update(cx, |updates, cx| updates.check(cx));
 }
 
+fn why(trouble: Trouble) -> &'static str {
+    match trouble {
+        Trouble::Offline => text::offline(),
+        Trouble::TooOften => text::too_often(),
+        Trouble::Server => text::bad_server(),
+        Trouble::Damaged => text::damaged(),
+        Trouble::DiskFull => text::disk_full(),
+        Trouble::Disk => text::not_written(),
+    }
+}
+
 /// The program, and at the end how it stands with newer ones.
 fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
     let theme = cx.theme();
@@ -346,34 +357,55 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
             again(text::check()),
         ],
         Stage::Newest => vec![said(text::newest(ago), quiet), again(text::check())],
-        Stage::Failed => vec![
-            said(text::not_checked(ago), theme.danger),
+        Stage::Failed(trouble) => vec![
+            said(text::not_checked(ago, why(*trouble)), theme.danger),
             again(common::retry()),
         ],
-        Stage::New(_) | Stage::Loading(..) | Stage::Ready(_) => Vec::new(),
+        Stage::New(..) | Stage::Loading(..) | Stage::Ready(_) => Vec::new(),
     };
     let news = match stage {
-        Stage::New(release) => {
-            let load = Button::new("load-update", text::load())
+        Stage::New(release, _) if release.package.is_none() => {
+            let page = release.page.clone();
+            let open = button("release-page", text::release_page(), move |_, cx| {
+                outside::open_page(&page, cx);
+            });
+            let open = open.icon(IconName::ExternalLink);
+            let hint = said(text::not_managed().into(), theme.text_secondary);
+            let end = div().flex().items_center().gap(px(10.));
+            let end = end.child(hint).child(open);
+            Some((release, end.into_any_element(), None, None))
+        }
+        Stage::New(release, trouble) => {
+            let label = if trouble.is_some() {
+                common::retry()
+            } else {
+                text::load()
+            };
+            let load = Button::new("load-update", label)
                 .small()
                 .variant(ButtonVariant::Primary)
                 .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.load(cx)));
-            Some((release, load.into_any_element(), None))
+            let failed = trouble.map(|it| said(text::not_loaded(why(it)), theme.danger));
+            let end = div().flex().items_center().gap(px(10.)).children(failed);
+            let size = release.package.as_ref().map(Package::size);
+            Some((release, end.child(load).into_any_element(), size, None))
         }
-        Stage::Loading(release, part) => {
+        Stage::Loading(release, progress) => {
+            let part = progress.part();
             let percent = div()
                 .flex_none()
                 .font_features(format::tabular())
                 .text_color(theme.text_secondary)
                 .child(format!("{:.0}%", part * 100.));
-            Some((release, percent.into_any_element(), Some(*part)))
+            let size = Some(progress.size);
+            Some((release, percent.into_any_element(), size, Some(part)))
         }
         Stage::Ready(release) => {
             let restart = Button::new("restart", text::restart())
                 .small()
                 .variant(ButtonVariant::Primary)
                 .on_click(|_, _, cx| updates(cx).update(cx, |it, cx| it.restart(cx)));
-            Some((release, restart.into_any_element(), None))
+            Some((release, restart.into_any_element(), None, None))
         }
         _ => None,
     };
@@ -410,13 +442,15 @@ fn version(stage: &Stage, asked_at: Option<i64>, cx: &App) -> AnyElement {
                 )
                 .children(end),
         )
-        .children(news.map(|(release, end, part)| new_version(release, end, part, cx)))
+        .children(news.map(|(release, end, size, part)| new_version(release, end, size, part, cx)))
         .into_any_element()
 }
 
+/// `size` is what there is to load, in bytes, and `part` how much of it is here.
 fn new_version(
     release: &Release,
     end: AnyElement,
+    size: Option<u64>,
     part: Option<f32>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -426,7 +460,12 @@ fn new_version(
             .flex()
             .gap(px(8.))
             .child(div().flex_none().child("•"))
-            .child(div().flex_1().min_w_0().child(change.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(SharedString::from(change.clone())),
+            )
     });
     div()
         .mt(px(16.))
@@ -447,13 +486,10 @@ fn new_version(
                         .text_size(theme.text_body)
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text)
-                        .child(release.version.clone()),
+                        .child(SharedString::from(release.version.clone())),
                 )
-                .child(format!(
-                    "{}　{}",
-                    release.published_on,
-                    format::size(release.size)
-                ))
+                .child(SharedString::from(release.published_on.clone()))
+                .children(size.map(format::size))
                 .child(div().flex_1())
                 .child(end),
         )
@@ -489,11 +525,7 @@ impl Shows for Content {
             text::auto_check(),
             setting!(system.check_updates),
         )
-        .hint(if seams::has_releases(cx) {
-            text::auto_check_hint()
-        } else {
-            text::auto_check_hint_no_releases()
-        })
+        .hint(text::auto_check_hint())
         .words(text::auto_check_words());
 
         let this = cx.weak_entity();

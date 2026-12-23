@@ -3,14 +3,16 @@
 
 use std::path::PathBuf;
 
-use async_channel::Receiver;
 use gpui::{App, Empty, Task, Window, WindowBounds, WindowOptions};
 use lapis_experiments::{Experiments, registry};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
 
-use crate::app::updates::Release;
-use crate::engine::Source;
+use crate::app::updates::Load;
+use crate::engine::{
+    Source,
+    releases::{Found, Package, Trouble},
+};
 use crate::pages::HomePast;
 use crate::shell::route::Route;
 
@@ -93,18 +95,22 @@ pub fn past(_: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
     None
 }
 
-/// Whether there is a place that new versions are published at.
-pub fn has_releases(_: &App) -> bool {
-    false
+/// Where new versions are asked for, if anywhere.
+pub fn releases() -> Option<String> {
+    Some("https://api.github.com".into())
 }
 
-/// Asks for the newest version, if it is not this one. `None` as there is no
-/// place yet that they are published at.
-pub fn newest_release(_: &App) -> Option<Task<Result<Option<Release>, ()>>> {
+/// What to take for the answer to that.
+pub fn newest_release(_: &App) -> Option<Task<Result<Found, Trouble>>> {
     None
 }
 
-/// Loads a version. Says how much of it is there, from 0 to 1, until all is.
-pub fn load_release(_: &Release, _: &App) -> Receiver<f32> {
-    async_channel::bounded(1).1
+/// What to take for loading one.
+pub fn load_release(_: &Package, _: &App) -> Option<Load> {
+    None
+}
+
+/// Whether there is no other version to go over to.
+pub fn is_update_made_up(_: &App) -> bool {
+    false
 }

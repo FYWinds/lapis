@@ -1,7 +1,7 @@
 //! What the settings mean to everybody who goes by them.
 
 use std::{
-    mem,
+    io, mem,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -15,10 +15,14 @@ use lapis_store::{
     Settings,
     settings::{self, FadeCurve, ProxyMode, Service},
 };
+use reqwest::Client;
 
 use super::{Engine, Notice, lock};
 
 const GIGABYTE: u64 = 1_000_000_000;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+/// Between two pieces of a file.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How the service is asked, where that is up to the user.
 pub fn ways(service: &Service) -> Ways {
@@ -46,6 +50,25 @@ pub fn proxy(settings: &settings::Proxy) -> Option<Proxy> {
         )
         .map(Proxy::Custom),
     }
+}
+
+/// For files that are public: it has the proxy of the user, but nothing else in
+/// common with the requests to the service.
+pub fn client(settings: &settings::Proxy) -> io::Result<Client> {
+    let builder = Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        // Far from the servers one connection is slow, whatever it is asked for
+        // at the same time: it can take three times as long as many.
+        .http1_only();
+    let builder = match proxy(settings).ok_or(io::ErrorKind::InvalidInput)? {
+        Proxy::System => builder,
+        Proxy::None => builder.no_proxy(),
+        Proxy::Custom(server) => {
+            builder.proxy(reqwest::Proxy::all(server.url()).map_err(io::Error::other)?)
+        }
+    };
+    builder.build().map_err(io::Error::other)
 }
 
 /// A proxy that nobody runs, in place of one that cannot be: nothing gets out

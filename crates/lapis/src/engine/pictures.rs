@@ -16,7 +16,6 @@ use std::{
 
 use blocking::{Task, unblock};
 use bytes::{Bytes, BytesMut};
-use lapis_api::Proxy;
 use lapis_model::{Answer, Error, ErrorKind, Result};
 use lapis_store::settings::{self, ProxyMode};
 use md5::{Digest, Md5};
@@ -26,7 +25,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::lock;
+use super::{lock, settings::client};
 
 /// Gets a file from exactly this address.
 pub type Fetch = Arc<dyn Fn(Arc<str>) -> Answer<Bytes> + Send + Sync>;
@@ -40,9 +39,6 @@ const WHOLE: u32 = u32::MAX;
 const USED_AGAIN: Duration = Duration::from_secs(24 * 60 * 60);
 /// No picture is this large, in bytes.
 const LARGEST: usize = 32 << 20;
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
-/// Between two pieces of a file.
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// Where the service keeps its pictures. It gives some of the addresses without
 /// encryption.
 const DOMAIN: &str = ".music.126.net";
@@ -447,24 +443,6 @@ impl Line {
     }
 }
 
-fn client(proxy: &settings::Proxy) -> io::Result<Client> {
-    let builder = Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .read_timeout(READ_TIMEOUT)
-        // Far from the servers one connection is slow, whatever it is asked for
-        // at the same time: it can take three times as long as many.
-        .http1_only();
-    let proxy = super::settings::proxy(proxy).ok_or(io::ErrorKind::InvalidInput)?;
-    let builder = match proxy {
-        Proxy::System => builder,
-        Proxy::None => builder.no_proxy(),
-        Proxy::Custom(server) => {
-            builder.proxy(reqwest::Proxy::all(server.url()).map_err(io::Error::other)?)
-        }
-    };
-    builder.build().map_err(io::Error::other)
-}
-
 impl Web {
     fn new(proxy: &settings::Proxy) -> io::Result<Self> {
         let runtime = Builder::new_multi_thread()
@@ -780,7 +758,7 @@ mod tests {
         pictures.reconnect();
         let since = std::time::Instant::now();
         assert_eq!(get("b")?, "picture");
-        assert!(since.elapsed() < READ_TIMEOUT / 2);
+        assert!(since.elapsed() < Duration::from_secs(5));
         Ok(())
     }
 

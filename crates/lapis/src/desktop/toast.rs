@@ -75,6 +75,15 @@ pub fn introduce(app_id: &str, icon: &Path) -> Result<()> {
     key.set_string("IconUri", icon.to_string_lossy())
 }
 
+/// Takes that back.
+pub fn forget(app_id: &str) -> Result<()> {
+    let apps = CURRENT_USER.create(r"Software\Classes\AppUserModelId")?;
+    match apps.open(app_id) {
+        Ok(_) => apps.remove_tree(app_id),
+        Err(_) => Ok(()),
+    }
+}
+
 pub struct Toasts {
     id: HSTRING,
     notifier: ToastNotifier,

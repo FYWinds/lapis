@@ -1,9 +1,8 @@
 //! Where a development build steps into the app. A release has the same
 //! functions, in `seams.rs` beside `main.rs`, and there they do nothing.
 
-use std::{path::PathBuf, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use async_channel::Receiver;
 use gpui::{App, AppContext as _, Task, WindowBounds};
 use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
@@ -17,8 +16,11 @@ use super::{
     MadeUp,
     machine::{Releases, pretend},
 };
-use crate::app::updates::Release;
-use crate::engine::Source;
+use crate::app::updates::Load;
+use crate::engine::{
+    Source,
+    releases::{Found, Package, Progress, Release, Trouble},
+};
 use crate::pages::HomePast;
 use crate::services::services;
 use crate::shell::route::Route;
@@ -98,48 +100,65 @@ pub fn past(cx: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
     Some((HomePast { lists, days, top }, episodes))
 }
 
-/// Whether there is a place that new versions are published at.
-pub fn has_releases(cx: &App) -> bool {
-    pretend(cx).releases.is_some()
+/// Where new versions are asked for: at a server that answers like GitHub does,
+/// if `LAPIS_DEV_RELEASES` names one.
+pub fn releases() -> Option<String> {
+    std::env::var("LAPIS_DEV_RELEASES").ok()
 }
 
-/// Asks for the newest version, if it is not this one. `None` if there is no
-/// place that they are published at.
-pub fn newest_release(cx: &App) -> Option<Task<Result<Option<Release>, ()>>> {
+/// What to take for the answer to that.
+pub fn newest_release(cx: &App) -> Option<Task<Result<Found, Trouble>>> {
     let releases = pretend(cx).releases?;
     let timer = cx.background_executor().timer(Duration::from_millis(1_100));
+    let is_ours = releases != Releases::Elsewhere;
     Some(cx.background_spawn(async move {
         timer.await;
         match releases {
-            Releases::Unreachable => Err(()),
-            Releases::Newest => Ok(None),
-            Releases::New => Ok(Some(Release {
-                version: "0.2.0".into(),
-                published_on: "2026-12-19".into(),
-                size: 38 << 20,
-                changes: vec![
-                    "桌面歌词可以显示翻译".into(),
-                    "均衡器可以存自己的预设".into(),
-                    "修好了换输出设备时偶尔没有声音".into(),
-                ],
-            })),
+            Releases::Unreachable => Err(Trouble::Offline),
+            Releases::None => Ok(Found::Nothing),
+            Releases::Newest => Ok(Found::Newest),
+            Releases::New | Releases::Breaks | Releases::Elsewhere => {
+                Ok(Found::New(Arc::new(Release {
+                    version: "0.2.0".into(),
+                    published_on: "2026-12-19".into(),
+                    changes: vec![
+                        "桌面歌词可以显示翻译".into(),
+                        "均衡器可以存自己的预设".into(),
+                        "修好了换输出设备时偶尔没有声音".into(),
+                    ],
+                    page: "https://example.com/releases/0.2.0".into(),
+                    package: is_ours.then(|| Package::made_up(38 << 20)),
+                })))
+            }
         }
     }))
 }
 
-/// Loads a version. Says how much of it is there, from 0 to 1, until all is.
-pub fn load_release(_: &Release, cx: &App) -> Receiver<f32> {
-    let (tell, told) = async_channel::bounded(1);
+/// What to take for loading one.
+pub fn load_release(package: &Package, cx: &App) -> Option<Load> {
+    let breaks = pretend(cx).releases? == Releases::Breaks;
+    let (tell, progress) = async_channel::bounded(1);
     let executor = cx.background_executor().clone();
+    let size = package.size();
     let work = async move {
-        for step in 0..12_u8 {
-            // Nobody waits any more.
-            if tell.send(f32::from(step) * 0.09).await.is_err() {
-                return;
+        for step in 1..=12 {
+            if breaks && step == 8 {
+                return Err(Trouble::Offline);
             }
+            let loaded = size / 12 * step;
+            // Fails when nobody waits any more.
+            let _ = tell.send(Progress { size, loaded }).await;
             executor.timer(Duration::from_millis(160)).await;
         }
+        Ok(())
     };
-    cx.background_spawn(work).detach();
-    told
+    Some(Load {
+        progress,
+        done: cx.background_spawn(work),
+    })
+}
+
+/// Whether there is no other version to go over to.
+pub fn is_update_made_up(cx: &App) -> bool {
+    pretend(cx).releases.is_some()
 }
