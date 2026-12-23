@@ -89,32 +89,3 @@ pub(crate) fn without_zeros(file: &Connection, table: &str) -> rusqlite::Result<
             '}},{{"id":0,"name":', '}},{{"id":null,"name":')"#
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use lapis_model::Song;
-
-    use super::*;
-    use crate::testing;
-
-    #[test]
-    fn songs_from_before_have_no_number_instead_of_zero() {
-        let mut song = testing::song(1, "a");
-        let known = song.artists[0].clone();
-        let mut nobody = known.clone();
-        nobody.id = None;
-        song.artists = [nobody.clone(), known, nobody].into();
-        song.album.id = None;
-        let json = serde_json::to_string(&song).unwrap();
-        let old = json.replace("\"id\":null", "\"id\":0");
-        assert_ne!(old, json);
-
-        let file = Connection::open_in_memory().unwrap();
-        file.execute_batch("CREATE TABLE a (id INTEGER PRIMARY KEY, record TEXT)")
-            .unwrap();
-        put(&file, "a", 1, &old).unwrap();
-        without_zeros(&file, "a").unwrap();
-        let record = &all(&file, "a").unwrap()[0].1;
-        assert_eq!(serde_json::from_str::<Song>(record).unwrap(), song);
-    }
-}

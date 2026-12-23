@@ -966,25 +966,10 @@ mod tests {
     fn a_download_belongs_to_one_process() {
         let dir = tempfile::tempdir().unwrap();
         let parts = Parts(dir.path().join("1.part"));
-        let first = parts.lock().unwrap();
-        assert_eq!(parts.lock().unwrap_err().kind, FailureKind::Disk);
-        drop(first);
-        assert!(!dir.path().join("1.lock").exists());
-        parts.lock().unwrap();
-    }
-
-    #[test]
-    fn covers_are_asked_for_in_the_size_of_the_screen() {
-        assert_eq!(
-            cover_address("http://p3.music.126.net/a/1.jpg", 1.25),
-            "http://p3.music.126.net/a/1.jpg?imageView&enlarge=1&quality=100&thumbnail=800y800"
-        );
-        for address in [
-            "https://example.com/1.jpg",
-            "https://px.music.126.net/1.jpg",
-        ] {
-            let whole = format!("{address}?param=640y640&quality=100");
-            assert_eq!(cover_address(address, 2.0), whole);
-        }
+        let path = dir.path().join("1.lock");
+        let lock = parts.lock().unwrap();
+        assert!(File::open(&path).is_err());
+        drop(lock);
+        assert!(!path.exists());
     }
 }

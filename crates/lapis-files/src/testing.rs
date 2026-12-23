@@ -71,47 +71,6 @@ pub fn tone(amplitude: f32, seconds: u32) -> Vec<u8> {
     file
 }
 
-fn atom(name: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
-    let content = parts.concat();
-    let mut atom = (content.len() as u32 + 8).to_be_bytes().to_vec();
-    atom.extend(name);
-    atom.extend(content);
-    atom
-}
-
-/// AAC as far as its description goes, with one chunk after it.
-pub fn m4a(seconds: u32) -> Vec<u8> {
-    let length = (seconds * 1000).to_be_bytes();
-    let rate = 1000_u32.to_be_bytes();
-    let times = [&[0; 12], &rate[..], &length].concat();
-    let config = [0x05, 2, 0x12, 0x10];
-    let decoder = [&[0x04, 13 + 4, 0x40, 0x15, 0, 0, 0], &[0; 8][..], &config].concat();
-    let sound = [&[0x03, 3 + 2 + 17, 0, 0, 0], &decoder[..]].concat();
-    let esds = atom(b"esds", &[&[0; 4], &sound]);
-    let entry = [
-        &[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0][..],
-        &[0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0],
-        &esds,
-    ];
-    let mp4a = atom(b"mp4a", &entry);
-    let stsd = atom(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1], &mp4a]);
-    let make = |chunk: u32| {
-        let stco = [&[0, 0, 0, 0, 0, 0, 0, 1], &chunk.to_be_bytes()[..]].concat();
-        let table = atom(b"stbl", &[&stsd, &atom(b"stco", &[&stco])]);
-        let media = [
-            atom(b"mdhd", &[&times, &[0; 4]]),
-            atom(b"hdlr", &[&[0; 8], b"soun", &[0; 13]]),
-            atom(b"minf", &[&table]),
-        ];
-        let track = atom(b"trak", &[&atom(b"mdia", &[&media.concat()])]);
-        let movie = atom(b"moov", &[&atom(b"mvhd", &[&times, &[0; 80]]), &track]);
-        [atom(b"ftyp", &[b"M4A \0\0\0\0M4A "]), movie].concat()
-    };
-    let head = make(0).len() as u32;
-    let sound: Vec<u8> = (0..seconds * 100).map(|n| (n % 251) as u8).collect();
-    [make(head + 8), atom(b"mdat", &[&sound])].concat()
-}
-
 /// What becomes of a database when a page of it turns out to be damaged.
 pub fn damage(database: &lapis_store::Database) {
     use lapis_store::rusqlite::{Error, ffi};
@@ -154,17 +113,13 @@ pub fn song(id: u64, title: &str) -> Song {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Call {
-    /// Asked for the address, which may count for a limit.
-    Download(Track, Quality),
-    Audio(Track, Range<u64>),
-}
-
 /// What the service does.
 #[derive(Default)]
 pub struct Shop {
-    pub calls: Vec<Call>,
+    /// How often an address was asked for.
+    pub asked: HashMap<Track, usize>,
+    /// What was loaded then.
+    pub ranges: HashMap<Track, Vec<Range<u64>>>,
     pub files: HashMap<Track, Arc<[u8]>>,
     /// The next answers to a question for the address; then it works.
     pub refuse: HashMap<Track, VecDeque<Error>>,
@@ -204,22 +159,8 @@ pub struct Shop {
 }
 
 impl Shop {
-    pub fn asked(&self, track: Track) -> usize {
-        let calls = self.calls.iter();
-        let asked = calls.filter(|call| matches!(call, Call::Download(of, _) if *of == track));
-        asked.count()
-    }
-
-    pub fn ranges(&self, track: Track) -> Vec<Range<u64>> {
-        let calls = self.calls.iter();
-        let ranges = calls.filter_map(|call| match call {
-            Call::Audio(of, range) if *of == track => Some(range.clone()),
-            _ => None,
-        });
-        ranges.collect()
-    }
-
     fn media(&mut self, track: Track, quality: Quality) -> Result<Media> {
+        *self.asked.entry(track).or_default() += 1;
         if self.offline {
             return Err(error(ErrorKind::Offline));
         }
@@ -372,7 +313,6 @@ pub fn cloud_file(id: u64, name: &str, size: u64) -> CloudFile {
 impl Sound for Service {
     fn download(&self, track: Track, quality: Quality) -> Answer<Download> {
         self.answer(|shop| {
-            shop.calls.push(Call::Download(track, quality));
             Ok(Download {
                 media: shop.media(track, quality)?,
                 label: shop.labels.get(&track).cloned().unwrap_or_default(),
@@ -395,7 +335,8 @@ impl Sound for Service {
         self.answer(|shop| {
             assert_eq!(request.purpose, Purpose::Download);
             let track = request.media.track;
-            shop.calls.push(Call::Audio(track, request.range.clone()));
+            let ranges = shop.ranges.entry(track).or_default();
+            ranges.push(request.range.clone());
             if shop.offline {
                 return Err(error(ErrorKind::Offline));
             }
@@ -493,7 +434,6 @@ impl Cloud for Service {
     fn cloud_download(&self, file: &CloudFile) -> Answer<Download> {
         let track = Track::Song(file.song.id);
         self.answer(|shop| {
-            shop.calls.push(Call::Download(track, Quality::Standard));
             let media = shop.media(track, Quality::Standard)?;
             Ok(Download {
                 media: Media { md5: None, ..media },

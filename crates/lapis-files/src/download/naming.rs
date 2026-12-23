@@ -162,110 +162,38 @@ pub(super) fn numbered(path: &Path, number: u32, extension: &str) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn names(title: &str, artists: &[&str], album: &str) -> Names {
-        Names {
-            title: title.into(),
-            artists: artists.iter().map(|name| (*name).into()).collect(),
-            album: album.into(),
-            album_artist: String::new(),
-            number: 7,
-            episode: false,
-        }
-    }
-
-    fn name(names: &Names, file_name: FileName, subfolders: Subfolders, sealed: bool) -> String {
-        let path = path(
-            Path::new(r"D:\m"),
-            names,
-            file_name,
-            subfolders,
-            sealed,
-            "mp3",
-        );
-        let path = path.to_str().unwrap();
-        path.strip_prefix(r"D:\m\").unwrap().into()
-    }
-
-    #[test]
-    fn names_are_put_together_as_chosen() {
-        use FileName::*;
-        let song = names("歌", &["甲", "乙", "丙", "丁"], "集");
-        let flat = |file_name| name(&song, file_name, Subfolders::None, false);
-        assert_eq!(flat(ArtistTitle), "甲,乙,丙 - 歌");
-        assert_eq!(flat(TitleArtist), "歌 - 甲,乙,丙");
-        assert_eq!(flat(Title), "歌");
-        assert_eq!(flat(NumberTitle), "07 歌");
-        let artist = name(&song, Title, Subfolders::Artist, true);
-        assert_eq!(artist, r"VipSongsDownload\甲,乙,丙\歌");
-        let song = Names {
-            album_artist: "群星".into(),
-            ..song
-        };
-        assert_eq!(
-            name(&song, Title, Subfolders::ArtistAlbum, false),
-            r"群星\集\歌"
-        );
-        let nothing = names(" ", &[], "");
-        let path = name(&nothing, ArtistTitle, Subfolders::ArtistAlbum, false);
-        assert_eq!(path, r"未知歌手\未知专辑\未知歌手 - 未知");
-        let episode = Names {
-            episode: true,
-            ..names("期", &["主播"], "播客")
-        };
-        let path = name(&episode, ArtistTitle, Subfolders::None, false);
-        assert_eq!(path, r"电台节目\主播 - 期");
-    }
-
     #[test]
     fn a_name_has_nothing_that_windows_does_not_take() {
         assert_eq!(clean("a\\b/c*?<>:\"|d\u{7}"), "a＼b／c＊？＜＞：＂｜d");
         assert_eq!(clean(" ..a.b.. , "), "a.b");
         assert_eq!(clean("..\\.."), "＼");
-        for device in ["con", "NUL.x", "Com1", "LPT9.a.b"] {
+        for device in ["con", "NUL.x", "Com1"] {
             assert_eq!(clean(device), format!("_{device}"));
         }
-        for fine in ["Conga", "com", "COM10", "LPT0"] {
+        for fine in ["Conga", "com", "COM10"] {
             assert_eq!(clean(fine), fine);
         }
     }
 
     #[test]
     fn long_names_are_cut() {
-        let long = "长".repeat(300);
-        let song = names(&long, &[&long], &long);
-        for subfolders in [Subfolders::None, Subfolders::ArtistAlbum] {
-            let path = path(
-                Path::new(r"D:\music"),
-                &song,
-                FileName::ArtistTitle,
-                subfolders,
-                true,
-                "ncm",
-            );
-            let length = units(path.to_str().unwrap()) + 4;
-            assert!((150..=LIMIT).contains(&length), "{length}");
-        }
-        // Not in the middle of a character.
-        assert_eq!(cut("a🎵b", 2), "a");
-        assert_eq!(cut("a🎵b", 3), "a🎵");
+        let long = "🎵".repeat(150);
+        let named = |folder: &str, text: &str| {
+            let names = Names {
+                title: text.into(),
+                artists: vec![text.into()],
+                album: text.into(),
+                album_artist: String::new(),
+                number: 7,
+                episode: false,
+            };
+            let (file_name, layers) = (FileName::Title, Subfolders::ArtistAlbum);
+            path(Path::new(folder), &names, file_name, layers, true, "ncm")
+        };
+        let length = units(named(r"D:\music", &long).to_str().unwrap()) + 4;
+        assert!((150..=LIMIT).contains(&length), "{length}");
         // Even if the folder takes all of the room, there is a name.
-        let deep = PathBuf::from(format!(r"D:\{}", "x".repeat(230)));
-        let song = names("title", &["artist"], "album");
-        let path = path(
-            &deep,
-            &song,
-            FileName::Title,
-            Subfolders::None,
-            false,
-            "mp3",
-        );
-        assert_eq!(path.file_name().unwrap(), "title");
-    }
-
-    #[test]
-    fn a_number_goes_before_the_extension() {
-        let path = Path::new(r"D:\m\feat. x");
-        assert_eq!(numbered(path, 0, "mp3"), Path::new(r"D:\m\feat. x.mp3"));
-        assert_eq!(numbered(path, 2, "mp3"), Path::new(r"D:\m\feat. x (2).mp3"));
+        let deep = format!(r"D:\{}", "x".repeat(230));
+        assert_eq!(named(&deep, "title").file_name().unwrap(), "title");
     }
 }

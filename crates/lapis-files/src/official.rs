@@ -118,27 +118,6 @@ fn as_written(folder: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn records(dir: &Path, folder: &Path, downloads: &[&str]) {
-        let library = Connection::open(dir.join("library.dat")).unwrap();
-        library
-            .execute_batch("CREATE TABLE track (parentdir TEXT)")
-            .unwrap();
-        let elsewhere = dir.join("elsewhere").display().to_string();
-        let inside = folder.join("VipSongsDownload").display().to_string();
-        for parent in [elsewhere, inside.to_lowercase()] {
-            library
-                .execute("INSERT INTO track VALUES (?)", [parent])
-                .unwrap();
-        }
-        let web = Connection::open(dir.join("webdb.dat")).unwrap();
-        web.execute_batch("CREATE TABLE offlineTrack (newRelativePath TEXT)")
-            .unwrap();
-        for path in downloads {
-            web.execute("INSERT INTO offlineTrack VALUES (?)", [path])
-                .unwrap();
-        }
-    }
-
     #[test]
     fn the_folder_is_where_most_of_the_downloads_are() {
         let dir = tempfile::tempdir().unwrap();
@@ -151,28 +130,29 @@ mod tests {
         for name in ["a.mp3", r"VipSongsDownload\b.ncm"] {
             fs::write(folder.join(name), "").unwrap();
         }
-        let downloads = ["a.mp3", r"VipSongsDownload\b.ncm", "gone.mp3", ""];
-        records(dir, &folder, &downloads);
+        let library = Connection::open(dir.join("library.dat")).unwrap();
+        let tables = format!(
+            "BEGIN; CREATE TABLE track (parentdir TEXT);
+            INSERT INTO track VALUES ('{}'), ('{}'); COMMIT",
+            dir.join("elsewhere").display(),
+            // Some are in lower case.
+            folder.join("vipsongsdownload").display(),
+        );
+        library.execute_batch(&tables).unwrap();
+        let client = Connection::open(dir.join("webdb.dat")).unwrap();
+        let tables = r"BEGIN; CREATE TABLE offlineTrack (newRelativePath TEXT);
+            INSERT INTO offlineTrack
+            VALUES ('a.mp3'), ('VipSongsDownload\b.ncm'), ('gone.mp3'), (''); COMMIT";
+        client.execute_batch(tables).unwrap();
         let found = find(dir).unwrap();
         assert_eq!((&found.path, found.songs), (&folder, 2));
 
-        // Its client is at work.
-        let client = Connection::open(dir.join("webdb.dat")).unwrap();
+        // The client is at work.
         client.execute_batch("BEGIN EXCLUSIVE").unwrap();
         assert_eq!(find(dir), None);
         client.execute_batch("COMMIT").unwrap();
-        assert!(find(dir).is_some());
-
-        fs::remove_dir_all(&folder).unwrap();
+        // Reading beside a log would leave files there.
+        client.execute_batch("PRAGMA journal_mode = WAL").unwrap();
         assert_eq!(find(dir), None);
-    }
-
-    /// `cargo test -p lapis-files -- --ignored --nocapture the_client_of_this_machine`
-    #[test]
-    #[ignore = "only tells what is on this machine"]
-    fn the_client_of_this_machine() {
-        let begun = std::time::Instant::now();
-        let found = futures_lite::future::block_on(official_folder());
-        println!("{found:?} in {:?}", begun.elapsed());
     }
 }

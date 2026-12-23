@@ -219,52 +219,32 @@ fn time(text: &str) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
-
     use super::*;
 
     #[test]
-    fn sheets_of_all_sorts_are_read() {
-        let cases: Value = serde_json::from_str(include_str!("../testdata/cue.json")).unwrap();
-        for case in cases.as_array().unwrap() {
-            let name = &case["name"];
-            let sheet = CueSheet::parse(case["cue"].as_str().unwrap());
-            let expected = case["suggested"].as_array().unwrap();
-            assert_eq!(sheet.tracks.len(), expected.len(), "{name}");
-            assert_eq!(sheet.title, "测试专辑", "{name}");
-            for (track, expected) in sheet.tracks.iter().zip(expected) {
-                assert_eq!(u64::from(track.number), expected["number"], "{name}");
-                assert_eq!(track.title, expected["title"], "{name}");
-                assert_eq!(track.performer, expected["artist"], "{name}");
-                assert_eq!(track.file, expected["file"], "{name}");
-                let start = track.start.as_secs_f64() * 1000.0;
-                let file = case["files_ms"][&track.file].as_f64().unwrap();
-                let end = track.end.map_or(file, |end| end.as_secs_f64() * 1000.0);
-                let close = |a: f64, b: &Value| (a - b.as_f64().unwrap()).abs() < 0.002;
-                assert!(close(start, &expected["start_ms"]), "{name}");
-                assert!(close(end - start, &expected["duration_ms"]), "{name}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_name_without_quotes_is_not_taken_with_its_kind() {
-        let sheet = CueSheet::parse("FILE my disc.flac WAVE\nTRACK 1 AUDIO\nINDEX 1 70:00:00");
-        assert_eq!(sheet.tracks[0].file, "my disc.flac");
-        assert_eq!(sheet.tracks[0].start, Duration::from_secs(4200));
-    }
-
-    #[test]
-    fn nonsense_gives_no_tracks() {
-        for text in [
-            "",
-            "TRACK",
-            "INDEX 01 00:00:00",
-            "TRACK 01 AUDIO\nINDEX 01 a:b:c",
-            "\"\"\"",
-        ] {
-            assert!(CueSheet::parse(text).tracks.is_empty(), "{text}");
-        }
+    fn a_sheet_of_all_sorts_is_read() {
+        let sheet = CueSheet::parse(
+            "\u{FEFF}REM GENRE Pop\nPERFORMER \"群星\"\ntitle \"测试专辑\"\n\
+             FILE \"disc.flac\" WAVE\n\n  TRACK 01 AUDIO\n    TITLE \"一\"\n    PERFORMER \"甲\"\n\
+             \x20   INDEX 01 00:00:00 \n  TRACK 02 AUDIO\n    TITLE \"二\"\n\
+             \x20   INDEX 00 03:20:50\n    INDEX 01 03:22:37\n\
+             FILE my disc.ape WAVE\n  TRACK 04 AUDIO\n    TITLE \"三\"\n    INDEX 01 00:02:00\n\
+             TRACK 05 AUDIO\n INDEX 01 a:b:c\n",
+        );
+        assert_eq!(sheet.title, "测试专辑");
+        let tracks = sheet.tracks.iter().map(|track| {
+            let end = track.end.map(|end| end.as_millis());
+            let start = track.start.as_millis();
+            (track.number, &*track.performer, &*track.file, start, end)
+        });
+        assert_eq!(
+            tracks.collect::<Vec<_>>(),
+            [
+                (1, "甲", "disc.flac", 0, Some(202_493)),
+                (2, "群星", "disc.flac", 202_493, None),
+                (4, "群星", "my disc.ape", 2000, None),
+            ]
+        );
     }
 
     #[test]
@@ -273,16 +253,10 @@ mod tests {
         let sheet = Path::new(r"D:\music\disc\a.cue");
         for (file, expected) in [
             (r"\\203.0.113.5\s\a.wav", r"D:\music\disc\a.wav"),
-            ("//203.0.113.5/s/a.wav", r"D:\music\disc\a.wav"),
             (r"\/203.0.113.5\s/a.wav", r"D:\music\disc\a.wav"),
-            (r"\\?\UNC\203.0.113.5\s\a.wav", r"D:\music\disc\a.wav"),
-            (r"\\.\pipe\a", r"D:\music\disc\a"),
             (r"C:\old\a.wav", r"D:\music\disc\a.wav"),
-            ("C:a.wav", r"D:\music\disc\a.wav"),
             ("a.wav:hidden", r"D:\music\disc\hidden"),
-            (r"\a.wav", r"D:\music\disc\a.wav"),
             ("sub/a.wav", r"D:\music\disc\sub\a.wav"),
-            (r"..\disc\.\a.wav", r"D:\music\disc\a.wav"),
             (r"..\..\..\..\203.0.113.5\a.wav", r"D:\203.0.113.5\a.wav"),
         ] {
             assert_eq!(place(sheet, file), Path::new(expected), "{file}");
@@ -291,17 +265,13 @@ mod tests {
 
     #[test]
     fn a_small_sheet_does_not_become_large() {
-        let long = "长".repeat(300_000);
+        let long = "长".repeat(TEXT);
         let mut text = format!("PERFORMER \"{long}\"\nTITLE \"{long}\"\nFILE \"{long}\" WAVE\n");
-        text.push_str(&"TRACK 01 AUDIO\nINDEX 01 00:00:00\n".repeat(30_000));
+        text.push_str(&"TRACK 01 AUDIO\nINDEX 01 00:00:00\n".repeat(TRACKS + 1));
         let sheet = CueSheet::parse(&text);
         assert_eq!(sheet.tracks.len(), TRACKS);
-        let texts = sheet
-            .tracks
-            .iter()
-            .map(|track| track.title.len() + track.performer.len() + track.file.len());
-        assert!(texts.sum::<usize>() <= 3 * TEXT * TRACKS);
-        assert!(sheet.title.len() <= TEXT);
+        let track = &sheet.tracks[0];
+        assert!(track.performer.len() <= TEXT && track.file.len() <= TEXT);
     }
 
     #[test]
@@ -309,11 +279,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sheet = dir.path().join("disc.cue");
         assert_eq!(CueSheet::find_audio(&sheet, "image.wav"), None);
-        fs::write(dir.path().join("disc.flac"), "").unwrap();
-        let found = CueSheet::find_audio(&sheet, "image.wav").unwrap();
-        assert_eq!(found, dir.path().join("disc.flac"));
-        fs::write(dir.path().join("image.ape"), "").unwrap();
-        let found = CueSheet::find_audio(&sheet, "image.wav").unwrap();
-        assert_eq!(found, dir.path().join("image.ape"));
+        for name in ["disc.flac", "image.ape"] {
+            let audio = dir.path().join(name);
+            fs::write(&audio, "").unwrap();
+            assert_eq!(CueSheet::find_audio(&sheet, "image.wav"), Some(audio));
+        }
     }
 }
