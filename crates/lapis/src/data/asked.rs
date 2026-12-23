@@ -2,6 +2,7 @@
 //! asked for by itself, shows what was kept from last time until the answer is
 //! there, and can fail and be asked for again without the others.
 
+use std::future::pending;
 use std::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -214,6 +215,28 @@ impl<T: Clone + Send + 'static> Asked<T> {
         Self::build(None, i64::MIN, Duration::ZERO, ask, cx)
     }
 
+    /// For what is there from the start, of which nobody is asked.
+    pub fn given(value: T) -> Self {
+        Self::with(None, i64::MIN, |_| Box::pin(pending()), Load::ready(value))
+    }
+
+    fn with(
+        shelf: Option<Shelf<T>>,
+        fresh_since: i64,
+        ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
+        load: Load<T>,
+    ) -> Self {
+        Self {
+            ask: Rc::new(ask),
+            shelf,
+            fresh_since,
+            load,
+            is_old: false,
+            came: None,
+            asking: Task::ready(()),
+        }
+    }
+
     fn build(
         shelf: Option<Shelf<T>>,
         fresh_since: i64,
@@ -221,15 +244,10 @@ impl<T: Clone + Send + 'static> Asked<T> {
         ask: impl Fn(&Arc<dyn Backend>) -> Answer<T> + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self {
-            ask: Rc::new(ask),
-            shelf,
-            fresh_since,
-            load: Load::default(),
-            is_old: false,
-            came: None,
-            asking: Task::ready(()),
-        };
+        let mut this = Self::with(shelf, fresh_since, ask, Load::default());
+        if services(cx).is_example() {
+            return this;
+        }
         let network = services(cx).network.clone();
         cx.subscribe(&network, |this, _, _: &Back, cx| {
             let error = this.load.error();

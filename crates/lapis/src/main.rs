@@ -7,6 +7,7 @@ mod desktop;
 #[cfg(feature = "devtools")]
 mod dev;
 mod dialogs;
+mod elsewhere;
 mod engine;
 mod login;
 mod lyrics;

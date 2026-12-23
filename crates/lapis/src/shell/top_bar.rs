@@ -6,10 +6,10 @@ use gpui_base::{Presence, spring, transition};
 use lapis_ui::metrics::{CAPSULE, FLOAT_GAP, NARROW, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, ButtonVariant, ComponentMeta, ComponentUse, Cover, CoverArt, Glass, GlassButton,
-    Icon, IconButton, IconName, InputState, ScrollEdge, component_meta, motion,
+    Icon, IconButton, IconName, InputState, ScrollEdge, component_meta, motion, window_size,
 };
 
-use crate::search::{self, SearchPanel};
+use crate::search::SearchPanel;
 use crate::services::services;
 use crate::shell::account::AccountCapsule;
 use crate::shell::navigator::{HEADLINE_COVER, Navigator};
@@ -36,7 +36,6 @@ impl TopBar {
     pub fn new(navigator: Entity<Navigator>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::search_hint()));
         let panel = cx.new(|cx| SearchPanel::new(&search, &navigator, window, cx));
-        search::install(&panel, cx);
         let network = services(cx).network.clone();
         Self {
             search,
@@ -48,6 +47,10 @@ impl TopBar {
             ],
             navigator,
         }
+    }
+
+    pub fn search_panel(&self) -> &Entity<SearchPanel> {
+        &self.panel
     }
 
     pub fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -209,7 +212,7 @@ impl Render for TopBar {
         let titled = scroll.is_titled();
         // Next to a page's title a narrow window has no room for a wide field.
         let narrow = titled
-            && window.viewport_size().width < px(NARROW)
+            && window_size(window, cx).width < px(NARROW)
             && !self.search.read(cx).focus_handle(cx).is_focused(window);
         let width = spring(
             "search-width",

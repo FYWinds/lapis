@@ -11,9 +11,17 @@ use crate::services::services;
 /// Notifies when there are others than before.
 pub struct OwnFiles;
 
+fn file_of(track: Track, cx: &App) -> Option<OwnFile> {
+    let services = services(cx);
+    if services.is_example() {
+        return None;
+    }
+    services.engine.file_of(track)
+}
+
 /// The sign for it, in a list.
 pub fn on_disk(track: Track, cx: &App) -> Option<OnDisk> {
-    services(cx).engine.file_of(track).map(|file| match file {
+    file_of(track, cx).map(|file| match file {
         OwnFile::Download(_) => OnDisk::Downloaded,
         OwnFile::Library(_) => OnDisk::InFolder,
     })
@@ -22,7 +30,7 @@ pub fn on_disk(track: Track, cx: &App) -> Option<OnDisk> {
 /// What keeps something from playing.
 pub fn blocked(track: Track, song: &Song, cx: &App) -> Option<Block> {
     match song.access.play {
-        Playability::Blocked(why) => services(cx).engine.file_of(track).is_none().then_some(why),
+        Playability::Blocked(why) => file_of(track, cx).is_none().then_some(why),
         Playability::Playable => None,
     }
 }

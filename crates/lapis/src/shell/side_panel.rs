@@ -13,7 +13,7 @@ use lapis_ui::metrics::{BAR_ROOM, FLOAT_GAP, PAGE_LEFT, TOP_BAR};
 use lapis_ui::{
     ActiveTheme, BarButton, ComponentMeta, ComponentUse, CoverSwap, DropdownMenu, FloatRegion,
     Glass, Icon, IconName, Links, Mist, Palette, PanelEdge, PanelTabs, TroubleLine, at_most,
-    component_meta, motion,
+    component_meta, motion, window_size,
 };
 
 use crate::comments::{self, Comments, CommentsPane};
@@ -148,7 +148,6 @@ impl SidePanel {
         })
         .detach();
         this.ask(cx);
-        installed::set(cx);
         this
     }
 
@@ -592,7 +591,7 @@ impl SidePanel {
                 )
                 .into_any_element(),
             Tab::Comments => {
-                let width = self.width(window.viewport_size().width);
+                let width = self.width(window_size(window, cx).width);
                 let pane = self.written(window, cx);
                 pane.update(cx, |pane, _| pane.set_width(width));
                 pane.into_any_element()
@@ -603,7 +602,7 @@ impl SidePanel {
 
 impl Render for SidePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let size = window.viewport_size();
+        let size = window_size(window, cx);
         let width = self.width(size.width);
         let height = (size.height - px(TOP_BAR + BAR_ROOM + FLOAT_GAP)).as_f32();
         let now = Now::get(cx);
@@ -664,7 +663,7 @@ impl Render for SidePanel {
         let new = self.pane(shown, window, cx);
         let new = page(new, entered.0, side(shown) * (1. - entered.1));
 
-        let covers = Self::covers(window.viewport_size().width);
+        let covers = Self::covers(window_size(window, cx).width);
         let theme = cx.theme();
         let this = cx.entity().downgrade();
         let measured = cx.entity().downgrade();

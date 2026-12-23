@@ -8,7 +8,7 @@ use lapis_store::{Pin, SidebarSection};
 use lapis_ui::{
     ActiveTheme, BarButton, Button, ButtonVariant, Carry, ComponentMeta, ComponentUse, ContextMenu,
     FadingEnd, Glass, Icon, IconName, Logo, Menu, MenuItem, NavItem, Skeleton, Slides, Wording,
-    component_meta, metrics, motion,
+    component_meta, metrics, motion, window_size,
 };
 
 use crate::data::arrangement::{self, Arrangement};
@@ -202,7 +202,6 @@ pub fn edit(cx: &mut App) {
 
 impl Sidebar {
     pub fn new(navigator: Entity<Navigator>, cx: &mut Context<Self>) -> Self {
-        installed::set(cx);
         let (library, arrangement) = {
             let services = services(cx);
             (services.library.clone(), services.arrangement.clone())
@@ -794,7 +793,7 @@ fn menu(
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let low = window.viewport_size().height < px(metrics::LOW);
+        let low = window_size(window, cx).height < px(metrics::LOW);
         let lists = self.lists(low, window, cx);
         let this = cx.entity().downgrade();
         let watch = self.carry.watch(px(5.), move |carried, _, cx| {

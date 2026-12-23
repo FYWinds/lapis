@@ -3,13 +3,13 @@
 //! preview beside the choices.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, Window, div, prelude::*, px,
 };
 use lapis_store::settings::{Home, PageStyle, Theme};
 use lapis_ui::{ActiveTheme, Segmented};
 
 use super::choices::Card;
-use super::preview::View;
+use super::preview::{self, View};
 use super::{Place, Tour, change, choices, now, title};
 use crate::settings::{home_name, style_name};
 use crate::text::{Say, common, onboarding};
@@ -93,8 +93,7 @@ impl Tour {
                     choices::home(value, cx),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         change(cx, |settings| settings.appearance.home = value);
-                        this.preview.view = View::Home;
-                        cx.notify();
+                        this.look_at(View::Home, cx);
                     }),
                     window,
                     cx,
@@ -114,8 +113,7 @@ impl Tour {
                     choices::page(value, cx),
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         change(cx, |settings| settings.now_playing.style = value);
-                        this.preview.view = View::Player;
-                        cx.notify();
+                        this.look_at(View::Player, cx);
                     }),
                     window,
                     cx,
@@ -132,23 +130,16 @@ impl Tour {
         ]
     }
 
-    pub(super) fn look_stage(
-        &mut self,
-        place: Place,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let settings = now(cx);
+    fn look_at(&mut self, view: View, cx: &mut Context<Self>) {
+        if let Some(preview) = &mut self.preview {
+            preview.show(view, cx);
+        }
+    }
+
+    pub(super) fn look_stage(&self, place: Place, cx: &App) -> AnyElement {
         // As wide as there is room, and never higher than fits.
         let width = place.stage().min(1.18 * place.height);
-        self.preview.draw(
-            settings.appearance.home,
-            settings.now_playing.style,
-            width,
-            self.pictures.as_ref(),
-            window,
-            cx,
-        )
+        preview::frame(width, self.preview.as_ref(), cx)
     }
 }
 
@@ -156,6 +147,6 @@ fn row(cards: impl IntoIterator<Item = impl IntoElement>) -> Div {
     div().flex_none().flex().gap(px(GAP)).children(cards)
 }
 
-fn set_theme(theme: Theme, cx: &mut gpui::App) {
+fn set_theme(theme: Theme, cx: &mut App) {
     change(cx, |settings| settings.appearance.theme = theme);
 }

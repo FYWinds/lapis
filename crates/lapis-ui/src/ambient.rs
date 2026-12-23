@@ -16,7 +16,7 @@ use gpui::{
 use gpui_base::Easing;
 
 use crate::palette::{Palette, Rgb, Tone};
-use crate::{ActiveTheme, Appearance, PageScroll, motion};
+use crate::{ActiveTheme, Appearance, PageScroll, motion, window_size};
 
 static WASH: LazyLock<CustomShader> = LazyLock::new(|| {
     CustomShader::new(
@@ -336,7 +336,7 @@ impl RenderOnce for PageTint {
                             with_alpha(low, 1.),
                             with_alpha(high, 1.),
                         ]);
-                        let all = Bounds::new(bounds.origin, window.viewport_size());
+                        let all = Bounds::new(bounds.origin, window_size(window, cx));
                         window.paint_shader(all, Corners::default(), &FIELD, uniforms, cx);
                     }
                 }

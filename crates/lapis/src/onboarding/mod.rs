@@ -3,6 +3,7 @@
 //! settings, from where the whole of it can be gone through again.
 
 mod choices;
+mod example;
 mod folders;
 mod look;
 mod pictures;
@@ -10,10 +11,12 @@ mod preview;
 mod quality;
 mod record;
 mod stone;
+mod wall;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_lite::FutureExt as _;
 use gpui::{
     AnyElement, App, BoxShadow, ClickEvent, Context, Div, Effect, Entity, EventEmitter, FontWeight,
     IntoElement, Pixels, Render, RenderImage, SharedString, Size, Subscription, Task, Window,
@@ -122,7 +125,7 @@ impl Onboarding {
             return;
         }
         ArcLight::prepare(window, cx);
-        let tour = cx.new(|cx| Tour::new(again, cx));
+        let tour = cx.new(|cx| Tour::new(again, window, cx));
         let gone = cx.subscribe(&tour, |this, _, _: &Gone, cx| {
             this.tour = None;
             for then in this.after.drain(..) {
@@ -256,7 +259,8 @@ struct Tour {
     pictures: Option<Pictures>,
     code: Entity<CodeLogin>,
     account: Whose,
-    preview: Preview,
+    /// Once it is made.
+    preview: Option<Preview>,
     folders: Folders,
     _watching: [Subscription; 4],
     _loading: [Task<()>; 4],
@@ -265,15 +269,16 @@ struct Tour {
 impl EventEmitter<Gone> for Tour {}
 
 impl Tour {
-    fn new(again: bool, cx: &mut Context<Self>) -> Self {
+    fn new(again: bool, window: &Window, cx: &mut Context<Self>) -> Self {
         let code = cx.new(|_| CodeLogin::new());
         let (library, settings) = {
             let services = services(cx);
             (services.library.clone(), services.settings.clone())
         };
         let stone = cx.background_spawn(async { stone::load() });
-        let pictures = cx.background_spawn(async { Pictures::draw() });
-        let mut changed = services(cx).engine.local().watch();
+        let pictures = cx.background_spawn(async { pictures::draw() });
+        let engine = &services(cx).engine;
+        let (mut own, mut downloads) = (engine.local().watch(), engine.downloads().watch());
         let official = services(cx).engine.official_folder();
         cx.on_release(|this, cx| this.let_go(cx)).detach();
         Self {
@@ -289,10 +294,15 @@ impl Tour {
             stone: None,
             pictures: None,
             account: Whose::Kept,
-            preview: Preview::new(),
+            preview: None,
             folders: Folders::new(cx),
             _watching: [
-                cx.observe(&settings, |_, _, cx| cx.notify()),
+                cx.observe(&settings, |this, _, cx| {
+                    if let Some(preview) = &this.preview {
+                        preview.follow(cx);
+                    }
+                    cx.notify();
+                }),
                 cx.observe(&library, |this, _, cx| this.account_changed(cx)),
                 cx.observe(&code, |_, _, cx| cx.notify()),
                 cx.subscribe(&code, |this, _, _: &SignedIn, cx| {
@@ -316,10 +326,12 @@ impl Tour {
                         cx.notify();
                     });
                 }),
-                cx.spawn(async move |this, cx| {
-                    let pictures = pictures.await;
+                cx.spawn_in(window, async move |this, cx| {
+                    let (pictures, files) = pictures.await;
+                    let _ = this.update(cx, |this, _| this.pictures = Some(pictures));
+                    let preview = Preview::new(files, cx);
                     let _ = this.update(cx, |this, cx| {
-                        this.pictures = Some(pictures);
+                        this.preview = preview;
                         cx.notify();
                     });
                 }),
@@ -328,7 +340,9 @@ impl Tour {
                         this.folders.follow(cx);
                         cx.notify();
                     };
-                    while changed.changed().await && this.update(cx, follow).is_ok() {}
+                    while (own.changed().or(downloads.changed())).await
+                        && this.update(cx, follow).is_ok()
+                    {}
                 }),
             ],
             code,
@@ -341,6 +355,10 @@ impl Tour {
         let pictures = self.pictures.take().map(Pictures::into_all);
         for picture in stone.into_iter().chain(pictures.into_iter().flatten()) {
             cx.drop_image(picture, None);
+        }
+        self.folders.wall.let_go(cx);
+        if let Some(preview) = self.preview.take() {
+            preview.let_go(cx);
         }
     }
 
@@ -629,7 +647,7 @@ impl Tour {
         match self.shown {
             Step::Welcome => None,
             Step::Login => Some(self.login_stage(window, cx)),
-            Step::Look => Some(self.look_stage(place, window, cx)),
+            Step::Look => Some(self.look_stage(place, cx)),
             Step::Record => Some(self.record_stage(place, window, cx)),
             Step::Local => Some(self.local_stage(place, window, cx)),
             Step::Quality => Some(self.quality_stage(place, cx)),

@@ -81,6 +81,19 @@ impl Library {
         }
     }
 
+    /// With everything that would have to be asked for.
+    pub fn given(
+        account: Account,
+        playlists: Vec<PlaylistSummary>,
+        liked: impl IntoIterator<Item = SongId>,
+    ) -> Self {
+        Self {
+            playlists: Load::ready(playlists),
+            liked: liked.into_iter().collect(),
+            ..Self::new(Some(account))
+        }
+    }
+
     pub fn user(&self) -> Option<&Account> {
         self.account.as_ref()
     }

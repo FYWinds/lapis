@@ -21,6 +21,7 @@ use lapis_store::settings::PageStyle;
 use lapis_ui::{
     ActiveTheme, BarButton, Cover, CoverArt, IconName, inert,
     motion::{self, mix, smoothstep},
+    window_size,
 };
 
 use self::{
@@ -197,7 +198,7 @@ impl PlayerPage {
             services.settings.clone(),
         );
         let style = settings.read(cx).now_playing.style;
-        let size = window.viewport_size();
+        let size = window_size(window, cx);
         let geometry = Geometry::new(size.width.as_f32(), size.height.as_f32());
         let grounds = Grounds::new(geometry, cx);
         let plan = Plan {
@@ -214,7 +215,6 @@ impl PlayerPage {
             cx.new(|cx| Stage::new(style, this, controls, bakery, plan, cx))
         });
         let close = this.clone();
-        installed::set(cx);
         let watching = [
             cx.observe(&playback, |this, playback, cx| {
                 if playback.read(cx).track().is_none() && this.is_open() {
@@ -269,6 +269,11 @@ impl PlayerPage {
             hold: Hold::new(cx),
             _watching: watching,
         }
+    }
+
+    /// Gives up its pictures, for a page that goes itself.
+    pub fn let_go(&self, cx: &mut App) {
+        (self.grounds.bakery).update(cx, |bakery, cx| bakery.let_go(cx));
     }
 
     pub fn is_open(&self) -> bool {
@@ -604,7 +609,7 @@ impl PlayerPage {
         }
         (self.grounds.bakery).update(cx, |bakery, cx| bakery.follow(cx));
 
-        let size = window.viewport_size();
+        let size = window_size(window, cx);
         let (width, height) = (size.width.as_f32(), size.height.as_f32());
         let lack = self.words.read(cx).lack();
         if self.laid_out.is_none() {

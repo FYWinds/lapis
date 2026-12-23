@@ -80,6 +80,13 @@ impl<T: Item> Stock<T> {
         }
     }
 
+    /// With all there is to know.
+    pub fn given(items: impl IntoIterator<Item = Arc<T>>) -> Self {
+        let mut this = Self::new();
+        this.keep(items.into_iter().collect());
+        this
+    }
+
     pub fn get(&self, id: T::Id) -> Option<&Known<T>> {
         self.known.get(&id)
     }

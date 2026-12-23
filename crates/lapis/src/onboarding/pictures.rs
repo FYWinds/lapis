@@ -1,17 +1,22 @@
-//! Pictures for the examples: a sun, a sky, three ranges of hills. The first
-//! start has no covers to show yet.
+//! Covers for the example: a sun, a sky, three ranges of hills. The first start
+//! has none of the user's own to show yet.
 
+use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{ImageFrame, RenderImage, Rgba, hsla, rgb};
-use image::imageops;
+use bytes::Bytes;
+use gpui::{ImageFrame, RenderImage, Rgba, rgb};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{Rgb, RgbImage};
 
-/// How many there are. The first two are large somewhere.
-const COUNT: usize = 29;
-const SMALL: u32 = 192;
-const LARGE: [u32; 2] = [640, 448];
+use super::example;
+
+/// How many of them the list on the phone has.
+const LISTED: usize = 6;
+const SMALL: u32 = 256;
+/// Those that are drawn larger than the others somewhere.
+const LARGE: [(usize, u32); 4] = [(0, 640), (1, 640), (6, 448), (23, 448)];
 
 /// The sky from top to bottom, the sun, the hills from far to near.
 const SKIES: [[u32; 7]; 7] = [
@@ -38,56 +43,37 @@ const SKIES: [[u32; 7]; 7] = [
     ],
 ];
 
-/// What the examples are drawn with.
-pub struct Pictures {
-    small: Vec<Arc<RenderImage>>,
-    large: Vec<Arc<RenderImage>>,
-    /// The first one out of focus, in the shape of the frame.
-    pub blurred: Arc<RenderImage>,
-    /// Soft colours on a dark and on a light ground.
-    fields: [Arc<RenderImage>; 2],
-}
+/// The covers in the list on the phone.
+pub struct Pictures(Vec<Arc<RenderImage>>);
 
 impl Pictures {
-    /// Takes a while.
-    pub fn draw() -> Self {
-        Self {
-            small: (0..COUNT).map(|at| finish(&scene(at, SMALL))).collect(),
-            large: (0..)
-                .zip(LARGE)
-                .map(|(at, side)| finish(&scene(at, side)))
-                .collect(),
-            blurred: finish(&blurred()),
-            fields: [finish(&field(true)), finish(&field(false))],
-        }
-    }
-
-    /// The one that looks best when it is drawn so many pixels wide.
-    pub fn at(&self, index: usize, pixels: f32) -> Arc<RenderImage> {
-        match self.large.get(index) {
-            Some(large) if pixels > SMALL as f32 => large.clone(),
-            _ => self.small[index].clone(),
-        }
-    }
-
-    pub fn field(&self, dark: bool) -> Arc<RenderImage> {
-        self.fields[usize::from(!dark)].clone()
+    pub fn at(&self, index: usize) -> Arc<RenderImage> {
+        self.0[index].clone()
     }
 
     /// All of them, for giving them up.
     pub fn into_all(self) -> impl Iterator<Item = Arc<RenderImage>> {
-        let Self {
-            small,
-            large,
-            blurred,
-            fields,
-        } = self;
-        small
-            .into_iter()
-            .chain(large)
-            .chain([blurred])
-            .chain(fields)
+        self.0.into_iter()
     }
+}
+
+/// Draws them, and the files of all that the example has. It takes a while.
+pub fn draw() -> (Pictures, Vec<Bytes>) {
+    let pictures = (0..LISTED).map(|at| finish(&scene(at, 96)));
+    let files = (0..example::PICTURES).map(|at| {
+        let large = LARGE.iter().find(|(index, _)| *index == at);
+        file(&scene(at, large.map_or(SMALL, |(_, side)| *side)))
+    });
+    (Pictures(pictures.collect()), files.collect())
+}
+
+fn file(picture: &RgbImage) -> Bytes {
+    let mut file = Cursor::new(Vec::new());
+    let png = PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::Adaptive);
+    picture
+        .write_with_encoder(png)
+        .expect("it is written to memory");
+    file.into_inner().into()
 }
 
 fn finish(picture: &RgbImage) -> Arc<RenderImage> {
@@ -171,69 +157,6 @@ fn scene(index: usize, side: u32) -> RgbImage {
         for (heights, hill) in &ranges {
             let into_hill = down - heights[x as usize];
             color = mix(color, *hill, (into_hill * sharp + 0.5).clamp(0., 1.));
-        }
-        *pixel = bytes(color);
-    }
-    picture
-}
-
-/// The part of the first one behind a page that it fills with some to spare, so
-/// that its soft edges are outside.
-fn blurred() -> RgbImage {
-    let soft = imageops::blur(&scene(0, SMALL), 9.);
-    let mut part = imageops::crop_imm(&soft, 19, 48, 154, 96).to_image();
-    for pixel in part.pixels_mut() {
-        let [r, g, b] = pixel.0.map(f32::from);
-        let grey = 0.213 * r + 0.715 * g + 0.072 * b;
-        // As vivid as it was before.
-        pixel.0 = [r, g, b].map(|part| (grey + 1.2 * (part - grey)) as u8);
-    }
-    part
-}
-
-/// Three lights on a ground. It is stretched to where it is drawn.
-fn field(dark: bool) -> RgbImage {
-    let color = |hue: f32, saturation: f32, lightness: f32| {
-        let Rgba { r, g, b, .. } = hsla(hue / 360., saturation, lightness, 1.).into();
-        [r, g, b]
-    };
-    let (lights, ground) = if dark {
-        (
-            [
-                color(248., 0.46, 0.40),
-                color(12., 0.52, 0.46),
-                color(312., 0.32, 0.34),
-            ],
-            color(250., 0.36, 0.20),
-        )
-    } else {
-        (
-            [
-                color(248., 0.60, 0.86),
-                color(18., 0.88, 0.84),
-                color(324., 0.54, 0.88),
-            ],
-            color(250., 0.40, 0.94),
-        )
-    };
-    // The middle of each light and how far it reaches.
-    let places = [
-        (0.14, 0.2, 0.55, 0.7),
-        (0.88, 0.12, 0.6, 0.7),
-        (0.7, 1., 0.7, 0.7),
-    ];
-    let (width, height) = (160, 100);
-    let mut picture = RgbImage::new(width, height);
-    for (x, y, pixel) in picture.enumerate_pixels_mut() {
-        let (x, y) = (
-            (x as f32 + 0.5) / width as f32,
-            (y as f32 + 0.5) / height as f32,
-        );
-        let mut color = ground;
-        // The first one is in front.
-        for (light, (at_x, at_y, wide, high)) in lights.into_iter().zip(places).rev() {
-            let far = ((x - at_x) / wide).hypot((y - at_y) / high);
-            color = mix(color, light, (1. - far).max(0.));
         }
         *pixel = bytes(color);
     }

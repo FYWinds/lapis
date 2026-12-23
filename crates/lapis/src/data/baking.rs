@@ -90,6 +90,13 @@ impl<T: Baked> Bakery<T> {
         });
     }
 
+    /// Lets go of all there is, for one that goes itself.
+    pub fn let_go(&mut self, cx: &mut App) {
+        self.forget(cx);
+        self.before = self.now.take();
+        self.forget(cx);
+    }
+
     /// Lets go of the one before.
     pub fn forget(&mut self, cx: &mut App) {
         let before = self.before.take();

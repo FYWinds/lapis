@@ -5,6 +5,7 @@ use gpui::{
 
 use crate::{
     ActiveTheme, Button, ComponentMeta, ComponentUse, Icon, IconName, component_meta, metrics,
+    window_size,
 };
 
 static META: ComponentMeta = component_meta!("Message");
@@ -125,11 +126,11 @@ impl RenderOnce for Message {
             }
             Room::Block => px(220.),
             Room::Page => {
-                window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.)
+                window_size(window, cx).height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.)
             }
             Room::Below(header) => {
                 let page =
-                    window.viewport_size().height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
+                    window_size(window, cx).height - px(metrics::TOP_BAR + metrics::BAR_ROOM + 24.);
                 (page - header).max(px(220.))
             }
         };

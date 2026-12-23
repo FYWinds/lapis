@@ -6,33 +6,26 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, BoxShadow, ClickEvent, Context, Effect, ExternalPaths, FontWeight,
-    IntoElement, ScrollHandle, SharedString, Window, black, div, point, prelude::*, px, relative,
-    white, with_effect,
+    AnyElement, App, ClickEvent, Context, ExternalPaths, FontWeight, IntoElement, ScrollHandle,
+    SharedString, Window, black, div, prelude::*, px, relative, white,
 };
 use gpui_base::transition;
-use lapis_files::{Folder, LibraryState, OfficialFolder, Scan};
-use lapis_model::FolderId;
-use lapis_model::{Artwork, ErrorKind, FileId};
+use lapis_files::{Folder, OfficialFolder, Scan};
+use lapis_model::{ErrorKind, FolderId};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, Toggle, motion,
-    tipped, toast,
+    ActiveTheme, Button, Icon, IconButton, IconName, Toast, Toggle, motion, tipped, toast,
 };
 
+use super::wall::{CELLS, Wall};
 use super::{Place, Tour, text, title};
 use crate::app::outside::{self, Wanted};
-use crate::data::artwork;
 use crate::pages::files::official;
 use crate::services::services;
 use crate::text::{common, files_official, onboarding};
 use crate::words;
 
 const COLUMNS: usize = 4;
-const CELLS: usize = 12;
 const GAP: f32 = 12.;
-/// How a cover comes, and how long after the one before it.
-const POPS: Duration = Duration::from_millis(420);
-const POPS_APART: Duration = Duration::from_millis(45);
 const ROW: f32 = 44.;
 const ROW_GAP: f32 = 4.;
 /// How long a line takes to open its room and to close it again.
@@ -46,47 +39,19 @@ struct Row {
     left: Option<Instant>,
 }
 
-/// When a cover came to its place.
-enum Came {
-    /// It was there from the start.
-    Before,
-    /// It is not loaded yet.
-    Not,
-    At(Instant),
-}
-
-struct Lit {
-    song: FileId,
-    came: Came,
-}
-
 pub struct Folders {
     /// Of the service's own client.
     official: Option<OfficialFolder>,
     rows: Vec<Row>,
     scan: Option<Scan>,
-    lit: Vec<Lit>,
+    pub wall: Wall,
     scroll: ScrollHandle,
 }
 
-/// Songs with different covers, as far as one can tell without looking at them.
-fn covers(state: &LibraryState) -> Vec<FileId> {
-    let mut albums: Vec<(&str, &str)> = Vec::new();
-    let mut songs = Vec::new();
-    for song in state.songs.all() {
-        let album = (&*song.tags.album, &*song.tags.album_artist);
-        if !album.0.is_empty() {
-            if albums.contains(&album) {
-                continue;
-            }
-            albums.push(album);
-        }
-        songs.push(song.id);
-        if songs.len() == CELLS {
-            break;
-        }
-    }
-    songs
+/// How large a cover is.
+fn side(place: Place) -> f32 {
+    let width = (0.82 * place.stage()).min(0.66 * place.height);
+    (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32
 }
 
 impl Folders {
@@ -97,15 +62,11 @@ impl Folders {
             came: None,
             left: None,
         });
-        let lit = covers(&state).into_iter().map(|song| Lit {
-            song,
-            came: Came::Before,
-        });
         Self {
             official: None,
             rows: rows.collect(),
             scan: state.scan,
-            lit: lit.collect(),
+            wall: Wall::new(cx),
             scroll: ScrollHandle::new(),
         }
     }
@@ -122,8 +83,8 @@ impl Folders {
         self.official = folder;
     }
 
-    /// The library is another one than before.
-    pub fn follow(&mut self, cx: &App) {
+    /// The library or the downloads are others than before.
+    pub fn follow(&mut self, cx: &mut App) {
         let state = services(cx).engine.local().state();
         self.scan = state.scan;
         for row in &mut self.rows {
@@ -144,16 +105,7 @@ impl Folders {
                 });
             }
         }
-        let songs = covers(&state);
-        self.lit.retain(|lit| songs.contains(&lit.song));
-        for song in songs {
-            if !self.lit.iter().any(|lit| lit.song == song) {
-                self.lit.push(Lit {
-                    song,
-                    came: Came::Not,
-                });
-            }
-        }
+        self.wall.follow(cx);
     }
 
     fn songs(&self) -> u32 {
@@ -320,57 +272,14 @@ impl Tour {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let width = (0.82 * place.stage()).min(0.66 * place.height);
-        let side = (width - GAP * (COLUMNS - 1) as f32) / COLUMNS as f32;
+        let side = side(place);
+        let width = side * COLUMNS as f32 + GAP * (COLUMNS - 1) as f32;
         let radius = cx.theme().radius_lg;
-        let mut last: Option<Instant> = None;
-        let mut waits = false;
-        let covers: Vec<_> = self
-            .folders
-            .lit
-            .iter_mut()
-            .map(|lit| {
-                let file = Artwork::File(lit.song);
-                let art = artwork::cover(&file, lit.song.0, px(side), window, cx);
-                // They come in their order, whichever is loaded first.
-                waits |= matches!(art, CoverArt::Loading);
-                if waits {
-                    return None;
-                }
-                if let Came::Not = lit.came {
-                    let next = last.map(|last| last + motion::paced(POPS_APART));
-                    let now = Instant::now();
-                    lit.came = Came::At(next.map_or(now, |next| next.max(now)));
-                }
-                let cover = div()
-                    .size_full()
-                    .rounded(radius)
-                    .shadow(vec![BoxShadow {
-                        color: black().opacity(0.5),
-                        offset: point(px(0.), px(10.)),
-                        blur_radius: px(12.),
-                        spread_radius: px(-8.),
-                        inset: false,
-                    }])
-                    .child(Cover::new(art, px(side)).radius(radius));
-                let Came::At(since) = lit.came else {
-                    return Some(cover.into_any_element());
-                };
-                last = Some(since);
-                // Until then the place is an empty one.
-                if since > Instant::now() {
-                    window.request_animation_frame();
-                    return None;
-                }
-                let come = motion::since(since, POPS, motion::EMPHASIZED_OUT, window, cx);
-                Some(if come < 1. {
-                    let effect = Effect::new().opacity(come).scale(0.7 + 0.3 * come);
-                    with_effect(cover, effect).into_any_element()
-                } else {
-                    cover.into_any_element()
-                })
-            })
-            .collect();
+        // The window may still grow to that.
+        let largest = window.display(cx).map(|display| display.bounds().size);
+        let largest = largest.map_or(side, |size| self::side(Place::new(size)).max(side));
+        let pixels = (largest * window.scale_factor()).round() as u32;
+        let covers = self.folders.wall.draw(side, pixels, window, cx);
         let is_empty = covers.iter().all(Option::is_none);
         let mut covers = covers.into_iter().flatten();
         let cells = (0..CELLS).map(|_| {
