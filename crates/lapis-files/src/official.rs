@@ -142,7 +142,9 @@ mod tests {
     #[test]
     fn the_folder_is_where_most_of_the_downloads_are() {
         let dir = tempfile::tempdir().unwrap();
-        let dir = dir.path();
+        // It may be given in the short form that Windows has for long names.
+        let dir = fs::canonicalize(dir.path()).unwrap();
+        let dir = Path::new(dir.to_str().unwrap().trim_start_matches(r"\\?\"));
         assert_eq!(find(dir), None);
         let folder = dir.join("Music");
         fs::create_dir_all(folder.join("VipSongsDownload")).unwrap();

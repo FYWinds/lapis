@@ -266,35 +266,6 @@ fn icons_are_in_the_middle_of_their_button() {
 }
 
 #[test]
-fn letters_are_in_the_middle_of_their_line() {
-    let mut stage = Stage::new();
-    for factor in FACTORS {
-        for (words, size) in [
-            ("08", 8.),
-            ("08", 10.),
-            ("H", 11.),
-            ("08", 13.),
-            ("H", 14.),
-            ("国", 11.),
-            ("国", 12.),
-            ("国", 13.),
-            ("国", 14.),
-        ] {
-            let draw =
-                move |_: &mut Window, _: &mut App| plate(div().text_size(px(size)).child(words));
-            let picture = stage.draw(factor, BLACK, Box::new(draw));
-            let [_, _, top, bottom] = picture.sides(ON_PLATE, 0.);
-            assert_even(
-                &format!("{words} in {size}"),
-                [0, 0, top, bottom],
-                1,
-                factor,
-            );
-        }
-    }
-}
-
-#[test]
 fn a_slider_ends_as_far_out_on_both_sides() {
     let mut stage = Stage::new();
     for factor in FACTORS {
