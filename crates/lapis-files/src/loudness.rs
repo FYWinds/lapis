@@ -27,25 +27,30 @@ use crate::{ncm::AudioFile, paths, walk::Stamp};
 /// told. Its course is a byte for every tenth of a second; see [`packed`].
 pub const SCHEMA: Schema = Schema {
     name: "loudness",
-    steps: &[|file| {
-        file.execute_batch(
-            "CREATE TABLE loudness (
-                path TEXT NOT NULL PRIMARY KEY,
-                size INTEGER NOT NULL,
-                modified INTEGER NOT NULL,
-                method INTEGER NOT NULL,
-                integrated REAL,
-                peak REAL,
-                true_peak REAL,
-                course BLOB
-            )",
-        )
-    }],
+    steps: &[
+        |file| {
+            file.execute_batch(
+                "CREATE TABLE loudness (
+                    path TEXT NOT NULL PRIMARY KEY,
+                    size INTEGER NOT NULL,
+                    modified INTEGER NOT NULL,
+                    method INTEGER NOT NULL,
+                    integrated REAL,
+                    peak REAL,
+                    true_peak REAL,
+                    course BLOB
+                )",
+            )
+        },
+        // HE-AAC can be decoded since then.
+        |file| file.execute_batch("DELETE FROM loudness WHERE integrated IS NULL"),
+    ],
 };
 
-/// To be counted up when files would get other values than before, or some that
-/// could not be measured now can. All are measured again then.
-const METHOD: u32 = 2;
+/// To be counted up when files would get other values than before. All are
+/// measured again then. If only some that could not be measured now can, a step of
+/// [`SCHEMA`] forgets those.
+const METHOD: u32 = 1;
 
 /// The files change often while a folder is looked through. They are gone
 /// through no more often than this.
