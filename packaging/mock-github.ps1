@@ -20,7 +20,7 @@ or with everything:
 .PARAMETER KilobytesPerSecond
 How fast files come. 0 for no limit.
 #>
-#Requires -Version 5.1
+#Requires -Version 7
 [CmdletBinding()]
 param(
     [string] $Folder = (Join-Path (Split-Path $PSScriptRoot) 'dist'),
@@ -38,7 +38,7 @@ $address = "http://127.0.0.1:$Port"
 
 function Get-Releases {
     $folders = Get-ChildItem $Folder -Directory | Where-Object Name -Match '^\d+\.\d+\.\d+'
-    $releases = foreach ($release in $folders | Sort-Object { [version]($_.Name -replace '-.*') } -Descending) {
+    $releases = foreach ($release in $folders | Sort-Object { [semver] $_.Name } -Descending) {
         $notes = Join-Path $release.FullName 'notes.md'
         [ordered]@{
             tag_name     = "v$($release.Name)"

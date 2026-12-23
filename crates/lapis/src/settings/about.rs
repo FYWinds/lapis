@@ -10,18 +10,21 @@ use gpui::{
 };
 use gpui_base::{SelectableText, transition};
 use lapis_licenses::{Licenses, Part, Project};
+use lapis_store::settings::{IS_PREVIEW, UpdateChannel};
 use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
     ActiveTheme, Button, ButtonVariant, FindField, Ground, Grounded, Icon, IconName, InputState,
     Logo, focus, focus_ring, motion,
 };
 
-use super::item::{Group, Item, setting};
+use super::item::{Field, Group, Item, setting};
 use super::parts::{self, busy, button};
 use super::{Shows, turned};
 use crate::app::outside;
 use crate::app::updates::{Stage, updates};
+use crate::engine::changes::{Kind, Section};
 use crate::engine::releases::{Package, Release, Trouble};
+use crate::seams;
 use crate::services::services;
 use crate::text::{common, settings, settings_about as text};
 
@@ -464,17 +467,27 @@ fn new_version(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let changes = release.changes.iter().map(|change| {
+    let news = &release.news;
+    let is_silent = news.sections.is_empty();
+    let before = release.before.iter().map(|news| {
         div()
-            .flex()
-            .gap(px(8.))
-            .child(div().flex_none().child("•"))
+            .mt(px(14.))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(SharedString::from(change.clone())),
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .text_size(theme.text_small)
+                    .text_color(theme.text_tertiary)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text)
+                            .child(SharedString::from(news.version.clone())),
+                    )
+                    .child(SharedString::from(news.published_on.clone())),
             )
+            .children(news.sections.iter().map(|it| section(it, cx)))
     });
     div()
         .mt(px(16.))
@@ -495,21 +508,69 @@ fn new_version(
                         .text_size(theme.text_body)
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.text)
-                        .child(SharedString::from(release.version.clone())),
+                        .child(SharedString::from(news.version.clone())),
                 )
-                .child(SharedString::from(release.published_on.clone()))
+                .child(SharedString::from(news.published_on.clone()))
                 .children(size.map(format::size))
                 .child(div().flex_1())
                 .child(end),
         )
         .children(part.map(|part| parts::bar(part, cx)))
+        .children(news.sections.iter().map(|it| section(it, cx)))
+        .when(is_silent, |it| {
+            it.child(
+                div()
+                    .mt(px(8.))
+                    .text_color(theme.text_tertiary)
+                    .child(text::nothing_told()),
+            )
+        })
+        .children(before)
+}
+
+/// The changes of one kind.
+fn section(section: &Section, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let title = match section.kind {
+        Kind::Notice => Some(text::notice()),
+        Kind::Data => Some(text::data()),
+        Kind::New => Some(text::new()),
+        Kind::Better => Some(text::better()),
+        Kind::Fixed => Some(text::fixed()),
+        Kind::Other => None,
+    };
+    let (color, changes) = if section.kind.is_warning() {
+        (theme.danger, theme.text)
+    } else {
+        (theme.text_tertiary, theme.text_secondary)
+    };
+    let items = section.changes.iter().map(|change| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().flex_none().child("•"))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(SharedString::from(change.clone())),
+            )
+    });
+    div()
+        .mt(px(8.))
+        .children(title.map(|title| {
+            div()
+                .text_size(theme.text_small)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color)
+                .child(title)
+        }))
         .child(
             div()
-                .mt(px(8.))
                 .pl(px(4.))
                 .line_height(gpui::relative(1.7))
-                .text_color(theme.text_secondary)
-                .children(changes),
+                .text_color(changes)
+                .children(items),
         )
 }
 
@@ -537,6 +598,29 @@ impl Shows for Content {
         .hint(text::auto_check_hint())
         .words(text::auto_check_words());
 
+        const CHANNEL: Field<UpdateChannel> = Field {
+            get: |settings| settings.system.channel(),
+            set: |settings, channel| settings.system.update_channel = Some(channel),
+        };
+        let is_stable = *(CHANNEL.get)(&parts::now(cx)) == UpdateChannel::Stable;
+        let channel = Item::segments(
+            "update-channel",
+            text::channel(),
+            CHANNEL,
+            &[
+                (UpdateChannel::Stable, text::channel_stable()),
+                (UpdateChannel::Nightly, text::channel_nightly()),
+            ],
+        )
+        .hint(if IS_PREVIEW && is_stable {
+            text::channel_waits()
+        } else {
+            text::channel_hint()
+        })
+        .words(text::channel_words());
+        // Whoever has put another copy where it is chooses its versions.
+        let channel = seams::updates_itself(cx).then_some(channel);
+
         let this = cx.weak_entity();
         let licenses = Item::row("licenses", text::licenses(), move |_, _| {
             button("licenses", common::see(), move |window, cx| {
@@ -561,7 +645,9 @@ impl Shows for Content {
         .hint(text::logs_hint())
         .words(text::logs_words());
         vec![
-            Group::new().item(version).item(checks),
+            channel
+                .into_iter()
+                .fold(Group::new().item(version).item(checks), Group::item),
             Group::new().item(licenses).item(source).item(logs),
         ]
     }

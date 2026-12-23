@@ -6,6 +6,7 @@ use std::sync::Arc;
 use async_channel::Receiver;
 use blocking::unblock;
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use lapis_store::settings::{IS_PREVIEW, UpdateChannel};
 use lapis_ui::{Toast, ToastTone, toast};
 
 use crate::data::days;
@@ -15,6 +16,7 @@ use crate::engine::{
 };
 use crate::seams;
 use crate::services::services;
+use crate::settings;
 use crate::text::app as text;
 
 #[derive(Clone, Default)]
@@ -45,6 +47,8 @@ pub struct Load {
 pub struct Updates {
     stage: Stage,
     asked_at: Option<i64>,
+    /// Whether previews were among what was looked at.
+    with_previews: bool,
     /// The next version is to begin when this one ends.
     is_leaving: bool,
     work: Option<Task<()>>,
@@ -56,7 +60,24 @@ impl Global for Installed {}
 
 /// Call once, when the settings are there.
 pub fn start(cx: &mut App) {
-    let updates = cx.new(|_| Updates::default());
+    let settings = services(cx).settings.clone();
+    // A preview is followed by the version it is one of. Who had it goes on to
+    // the next previews from there.
+    if IS_PREVIEW && settings.read(cx).system.update_channel.is_none() {
+        settings::change(cx, |settings| {
+            settings.system.update_channel = Some(UpdateChannel::Nightly);
+        });
+    }
+    let updates = cx.new(|cx| {
+        cx.observe(&settings, |this: &mut Updates, _, cx| {
+            this.follow_channel(cx)
+        })
+        .detach();
+        Updates {
+            with_previews: wants_previews(cx),
+            ..Default::default()
+        }
+    });
     cx.set_global(Installed(updates.clone()));
     if Home::here().is_some_and(Home::has_failed) {
         log::error!("the new version could not take over");
@@ -68,6 +89,11 @@ pub fn start(cx: &mut App) {
     if services(cx).settings.read(cx).system.check_updates {
         updates.update(cx, |updates, cx| updates.check(cx));
     }
+}
+
+fn wants_previews(cx: &App) -> bool {
+    let settings = services(cx).settings.read(cx);
+    seams::updates_itself(cx) && *settings.system.channel() == UpdateChannel::Nightly
 }
 
 pub fn updates(cx: &App) -> Entity<Updates> {
@@ -99,12 +125,23 @@ impl Updates {
         cx.notify();
     }
 
+    /// Looks again when other versions are wanted than were looked at, once
+    /// nothing is being loaded.
+    fn follow_channel(&mut self, cx: &mut Context<Self>) {
+        let is_other = wants_previews(cx) != self.with_previews;
+        if is_other && !matches!(self.stage, Stage::Loading(..)) {
+            self.check(cx);
+        }
+    }
+
     /// Looks for a new version.
     pub fn check(&mut self, cx: &mut Context<Self>) {
+        let previews = wants_previews(cx);
+        self.with_previews = previews;
         let answer = seams::newest_release(cx).or_else(|| {
             let api = seams::releases()?;
             let proxy = services(cx).settings.read(cx).proxy.clone();
-            let answer = unblock(move || releases::newest(&api, &proxy, Home::here()));
+            let answer = unblock(move || releases::newest(&api, &proxy, previews, Home::here()));
             Some(cx.background_spawn(answer))
         });
         let Some(answer) = answer else {
@@ -159,7 +196,10 @@ impl Updates {
                 Ok(()) => Stage::Ready(release),
                 Err(trouble) => Stage::New(release, Some(trouble)),
             };
-            let _ = this.update(cx, |this, cx| this.show(stage, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.show(stage, cx);
+                this.follow_channel(cx);
+            });
         }));
     }
 

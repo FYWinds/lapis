@@ -12,6 +12,7 @@
 //! another thread. Everything else returns at once.
 
 mod around;
+pub mod changes;
 pub mod instance;
 mod local;
 mod network;
@@ -47,7 +48,7 @@ use lapis_model::{
 use lapis_player::{
     Better, CacheConfig, Config, Heard, Listener, OnHeard, OutputError, Player, queue::Queue,
 };
-use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Store};
+use lapis_store::{Database, Opened, Preferences, Profile, SCHEMA, Schema, Store};
 
 #[cfg(any(test, feature = "devtools"))]
 use lapis_fixtures::FakeBackend;
@@ -62,6 +63,15 @@ pub use session::{Change, Changed};
 use local::Files;
 use network::Line;
 use settings::Applied;
+
+/// What is kept in the file with the records.
+const SCHEMAS: [Schema; 5] = [
+    SCHEMA,
+    LIBRARY_SCHEMA,
+    DOWNLOADS_SCHEMA,
+    UPLOADS_SCHEMA,
+    LOUDNESS_SCHEMA,
+];
 
 /// Where everything comes from.
 #[derive(Clone)]
@@ -315,14 +325,7 @@ impl Engine {
         }
 
         let dir = &ground.dir;
-        let schemas = [
-            SCHEMA,
-            LIBRARY_SCHEMA,
-            DOWNLOADS_SCHEMA,
-            UPLOADS_SCHEMA,
-            LOUDNESS_SCHEMA,
-        ];
-        let database = Database::open(dir.join("lapis.db"), schemas);
+        let database = Database::open(dir.join("lapis.db"), SCHEMAS);
         match database.opened().await? {
             Opened::AsLeft => {}
             Opened::Replaced(old) => tell(Notice::RecordsReplaced(old)),

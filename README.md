@@ -40,11 +40,16 @@ user's own account; without it they send nothing.
 
 ## Packages
 
-`packaging/pack.ps1 -Notes changes.md` makes all packages of the version in
-`Cargo.toml` and puts what belongs to its release into `dist/<version>`. It also
-takes a .NET SDK, 8 or newer, for `vpk`, which it gets by itself. `changes.md` is a
-Markdown list; the same text is what the release on GitHub says, and what lapis
-shows about the new version.
+`packaging/pack.ps1` makes all packages of the version in `Cargo.toml` and puts
+what belongs to its release into `dist/<version>`. It takes PowerShell 7 and a
+.NET SDK, 8 or newer, for `vpk`, which it gets by itself. The part of the version
+in `CHANGELOG.md` is what the release on GitHub says, and what lapis shows about
+the new version.
+
+With `-Version 0.2.0-nightly.20261223.1` it makes a preview, whose text is the
+part of `CHANGELOG.md` that is not released yet. Previews are offered to those
+who have chosen them in the settings. Nobody is taken back to a lower version:
+who no longer wants previews keeps the one there is until the next version.
 
 | Package | Where the program is | Where its data is | Who updates it |
 |---|---|---|---|
@@ -64,14 +69,17 @@ computer: somewhere else one has to sign in again.
 
 An update is only small if the full `.nupkg` of the version before is in
 `dist/updates` when the new one is packed. After packing on another computer it
-has to be taken from the last release first.
+has to be taken from its release first. Before a preview comes whatever is
+released before it, before any other version the last that is no preview. The
+first update of a portable copy is always all of it, as it has nothing to go on
+from.
 
 ### Trying updates
 
 Updates can be tried on one computer, with development builds:
 
 ```
-packaging/pack.ps1 -Development        # then raise the version in Cargo.toml, and once more
+packaging/pack.ps1 -Development        # and once more with a higher -Version
 packaging/mock-github.ps1              # answers like GitHub, with what is in dist
 ```
 

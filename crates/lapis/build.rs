@@ -28,13 +28,14 @@ FILETYPE 1
   {{
     BLOCK "040904b0"
     {{
+      VALUE "CompanyName", "FYWinds"
       VALUE "FileDescription", "lapis"
       VALUE "ProductName", "lapis"
       VALUE "InternalName", "lapis"
       VALUE "OriginalFilename", "lapis.exe"
       VALUE "FileVersion", "{version}"
       VALUE "ProductVersion", "{version}"
-      VALUE "LegalCopyright", "GPL-3.0-or-later"
+      VALUE "LegalCopyright", "Copyright (c) 2026 FYWinds, GPL-3.0-or-later"
     }}
   }}
   BLOCK "VarFileInfo"

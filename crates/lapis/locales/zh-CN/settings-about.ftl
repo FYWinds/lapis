@@ -34,6 +34,24 @@ settings-about-release-page = 查看发布页面
 # At the mark beside the section.
 settings-about-new-version = 有新版本
 
+# Above what is new, by what it is about. The first two are in red.
+settings-about-notice = 注意
+settings-about-data = 数据变动
+settings-about-new = 新增
+settings-about-better = 改进
+settings-about-fixed = 修复
+# For a version that has nothing to say.
+settings-about-nothing-told = 没有明显的变化
+
+# Which versions are offered. The second hint is for a preview that is not to be
+# followed by others.
+settings-about-channel = 更新渠道
+    .stable = 正式版
+    .nightly = 每日构建
+    .hint = 每日构建最早用上新功能，但可能不稳定
+    .waits = 正在使用每日构建，下一个正式版发布后会更新过去
+    .words = 版本 测试版 预览 nightly beta stable
+
 settings-about-auto-check = 自动检查更新
     .hint = 每次启动时检查一次
     .words = 升级 版本

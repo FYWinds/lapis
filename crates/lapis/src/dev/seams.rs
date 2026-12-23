@@ -20,7 +20,9 @@ use crate::app::updates::Load;
 use crate::desktop::discord::Place;
 use crate::engine::{
     Source,
-    releases::{Found, Package, Progress, Release, Trouble},
+    changes::sections,
+    releases::{Found, News, Package, Progress, Release, Trouble},
+    setup::Home,
 };
 use crate::pages::HomePast;
 use crate::services::services;
@@ -116,6 +118,12 @@ pub fn releases() -> Option<String> {
     std::env::var("LAPIS_DEV_RELEASES").ok()
 }
 
+/// Whether this copy gets new versions by itself.
+pub fn updates_itself(cx: &App) -> bool {
+    let releases = pretend(cx).releases;
+    releases.map_or(Home::here().is_some(), |it| it != Releases::Elsewhere)
+}
+
 /// What to take for the answer to that.
 pub fn newest_release(cx: &App) -> Option<Task<Result<Found, Trouble>>> {
     let releases = pretend(cx).releases?;
@@ -128,21 +136,37 @@ pub fn newest_release(cx: &App) -> Option<Task<Result<Found, Trouble>>> {
             Releases::None => Ok(Found::Nothing),
             Releases::Newest => Ok(Found::Newest),
             Releases::New | Releases::Breaks | Releases::Elsewhere => {
+                let news = |version: &str, published_on: &str, text| News {
+                    version: version.into(),
+                    published_on: published_on.into(),
+                    sections: sections(text),
+                };
                 Ok(Found::New(Arc::new(Release {
-                    version: "0.2.0".into(),
-                    published_on: "2026-12-19".into(),
-                    changes: vec![
-                        "桌面歌词可以显示翻译".into(),
-                        "均衡器可以存自己的预设".into(),
-                        "修好了换输出设备时偶尔没有声音".into(),
-                    ],
-                    page: "https://example.com/releases/0.2.0".into(),
+                    news: news("0.3.0", "2027-01-10", NEWS),
+                    before: vec![news("0.2.0", "2026-12-19", NEWS_BEFORE)],
+                    page: "https://example.com/releases/0.3.0".into(),
                     package: is_ours.then(|| Package::made_up(38 << 20)),
                 })))
             }
         }
     }))
 }
+
+const NEWS: &str = "\
+### 注意
+- 更新后需要重新选择一次输出设备
+### 数据变动
+- 播放记录改用新的格式，更新后无法再用旧版本打开
+### 新增
+- 桌面歌词可以显示翻译
+- 均衡器可以存自己的预设
+### 修复
+- 修好了换输出设备时偶尔没有声音";
+const NEWS_BEFORE: &str = "\
+### 改进
+- 打开大歌单更快
+### 修复
+- 修好了从托盘恢复窗口时位置不对";
 
 /// What to take for loading one.
 pub fn load_release(package: &Package, cx: &App) -> Option<Load> {

@@ -13,6 +13,7 @@ use crate::desktop::discord::Place;
 use crate::engine::{
     Source,
     releases::{Found, Package, Trouble},
+    setup::Home,
 };
 use crate::pages::HomePast;
 use crate::shell::route::Route;
@@ -103,6 +104,11 @@ pub fn past(_: &App) -> Option<(HomePast, Vec<UnfinishedEpisode>)> {
 /// Where new versions are asked for, if anywhere.
 pub fn releases() -> Option<String> {
     Some("https://api.github.com".into())
+}
+
+/// Whether this copy gets new versions by itself.
+pub fn updates_itself(_: &App) -> bool {
+    Home::here().is_some()
 }
 
 /// What to take for the answer to that.

@@ -107,6 +107,7 @@ fn unusual() -> Settings {
             notify_song: true,
             notify_download: false,
             check_updates: false,
+            update_channel: Some(UpdateChannel::Nightly),
         },
         proxy: Proxy {
             mode: ProxyMode::Custom,

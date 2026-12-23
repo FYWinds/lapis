@@ -94,6 +94,19 @@ impl Home {
         }
     }
 
+    /// Forgets the previews that were loaded and wait to take over: they would at
+    /// the next start.
+    pub(super) fn withdraw_previews(&self) -> Result<(), velopack::Error> {
+        let manager = self.manager(NoneSource {})?;
+        while let Some(next) = manager.get_update_pending_restart()
+            && Version::parse(&next.Version).is_ok_and(|version| !version.pre.is_empty())
+        {
+            fs::remove_file(self.paths.PackagesDir.join(&next.FileName))?;
+            log::info!("lapis {} is not to take over any more", next.Version);
+        }
+        Ok(())
+    }
+
     /// Leaves the folder of the program, which it is usually started in. It is
     /// passed on to every program that is started from here, and as long as one
     /// of them is in it no other version can take its place.

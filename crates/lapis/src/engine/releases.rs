@@ -23,12 +23,20 @@ use velopack::{
     sources::UpdateSource,
 };
 
-use super::{lock, settings::client, setup::Home, setup::current};
+use super::{
+    changes::{Section, sections},
+    lock,
+    settings::client,
+    setup::{Home, current},
+};
 
 const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// More steps than this from one version to another take longer than all of the
 /// new one.
 const MOST_STEPS: usize = 10;
+/// How many releases are looked at. Only some previews are kept, so there are
+/// always others among them.
+const ASKED_FOR: usize = 50;
 
 /// Why there is no answer, or no new version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,14 +79,21 @@ pub enum Found {
 }
 
 pub struct Release {
-    pub version: String,
-    /// Like `2026-12-19`.
-    pub published_on: String,
-    pub changes: Vec<String>,
+    pub news: News,
+    /// Of the versions that are passed over, the newest first.
+    pub before: Vec<News>,
     /// Where one can read about it, and get it.
     pub page: String,
     /// `None` when it is not for this copy to load it.
     pub package: Option<Package>,
+}
+
+/// What a version brings.
+pub struct News {
+    pub version: String,
+    /// Like `2026-12-19`.
+    pub published_on: String,
+    pub sections: Vec<Section>,
 }
 
 /// What there is to load for a version.
@@ -161,62 +176,118 @@ impl Published {
         Version::parse(version).ok()
     }
 
-    fn describe(&self, version: &Version, package: Option<Package>) -> Release {
+    fn is_preview(&self, version: &Version) -> bool {
+        self.prerelease || !version.pre.is_empty()
+    }
+
+    /// Without what is `known` already.
+    fn news(&self, version: &Version, known: &[String]) -> News {
         let published = self.published_at.as_ref().and_then(|at| {
             let at: Timestamp = at.parse().ok()?;
             Some(TimeZone::system().to_datetime(at).date().to_string())
         });
-        Release {
+        let mut sections = sections(self.body.as_deref().unwrap_or_default());
+        for section in &mut sections {
+            section.changes.retain(|change| !known.contains(change));
+        }
+        sections.retain(|section| !section.changes.is_empty());
+        News {
             version: version.to_string(),
             published_on: published.unwrap_or_default(),
-            changes: changes(self.body.as_deref().unwrap_or_default()),
-            page: format!("{REPOSITORY}/releases/tag/{}", self.tag_name),
-            package,
+            sections,
         }
     }
 }
 
-/// The items of the list in a Markdown text, or its lines if it has none.
-fn changes(text: &str) -> Vec<String> {
-    let lines = text.lines().map(str::trim);
-    let lines = lines.filter(|line| !line.is_empty() && !line.starts_with('#'));
-    let plain = |line: &str| line.replace("**", "").replace('`', "");
-    let item = |line: &str| {
-        line.strip_prefix("- ")
-            .or(line.strip_prefix("* "))
-            .map(plain)
-    };
-    let items: Vec<_> = lines.clone().filter_map(item).collect();
-    if items.is_empty() {
-        lines.map(plain).collect()
-    } else {
-        items
+/// All that were published, the highest version first.
+struct Releases(Vec<(Version, Published)>);
+
+impl Releases {
+    fn new(published: Vec<Published>) -> Self {
+        let published = published.into_iter().filter(|it| !it.draft);
+        let versions = published.filter_map(|it| Some((it.version()?, it)));
+        let mut versions: Vec<_> = versions.collect();
+        versions.sort_by(|(one, _), (other, _)| other.cmp(one));
+        Self(versions)
+    }
+
+    fn offered(&self, previews: bool) -> impl Iterator<Item = &(Version, Published)> {
+        let all = self.0.iter();
+        all.filter(move |(version, it)| previews || !it.is_preview(version))
+    }
+
+    /// Whether what has changed in each of these versions, the lowest first,
+    /// leads from one version to another. It is made from the version before; for
+    /// one that is no preview, from the last that was none either.
+    fn lead<'a>(
+        &self,
+        from: &Version,
+        steps: impl IntoIterator<Item = &'a str>,
+        to: &Version,
+    ) -> bool {
+        let mut at = from.clone();
+        for step in steps {
+            let Some((step, release)) = self.0.iter().find(|(it, _)| it.to_string() == step) else {
+                return false;
+            };
+            let mut before = self.offered(release.is_preview(step));
+            if before.find(|(it, _)| it < step).map(|(it, _)| it) != Some(&at) {
+                return false;
+            }
+            at = step.clone();
+        }
+        at == *to
+    }
+
+    /// A version, for somebody who has another one. The text of a preview has
+    /// all that is new since the last version that was none, so those between
+    /// have nothing to add.
+    fn describe(&self, to: &Version, from: &Version, package: Option<Package>) -> Option<Release> {
+        let find = |version| self.0.iter().find(|(it, _)| it == version);
+        let (_, release) = find(to)?;
+        let known = find(from).and_then(|(_, it)| it.body.as_deref());
+        let known = sections(known.unwrap_or_default()).into_iter();
+        let known: Vec<String> = known.flat_map(|section| section.changes).collect();
+        let between = self.offered(false).filter(|(it, _)| from < it && it < to);
+        Some(Release {
+            news: release.news(to, &known),
+            before: between
+                .map(|(it, release)| release.news(it, &known))
+                .collect(),
+            page: format!("{REPOSITORY}/releases/tag/{}", release.tag_name),
+            package,
+        })
     }
 }
 
 /// Looks for the newest version, for a copy that updates itself or for any
-/// other. `api` is where GitHub answers programs. Waits for the network.
-pub fn newest(api: &str, proxy: &settings::Proxy, home: Option<&Home>) -> Result<Found, Trouble> {
+/// other; with `previews`, among those as well. `api` is where GitHub answers
+/// programs. Waits for the network.
+pub fn newest(
+    api: &str,
+    proxy: &settings::Proxy,
+    previews: bool,
+    home: Option<&Home>,
+) -> Result<Found, Trouble> {
+    if !previews && let Some(Err(error)) = home.map(Home::withdraw_previews) {
+        log::warn!("a preview may still take over: {error}");
+    }
     let line = Arc::new(Line::new(proxy, None)?);
     let repository = REPOSITORY.trim_start_matches("https://github.com/");
-    let address = format!("{api}/repos/{repository}/releases?per_page=20");
+    let address = format!("{api}/repos/{repository}/releases?per_page={ASKED_FOR}");
     let answer = line.ask(&address)?;
     if answer.status() == StatusCode::NOT_FOUND {
         return Ok(Found::Nothing);
     }
-    let releases: Vec<Published> = line.read(answer)?;
-    let releases = releases.into_iter();
-    let releases = releases.filter(|release| !release.draft && !release.prerelease);
-    let mut releases: Vec<_> = releases
-        .filter_map(|release| Some((release.version()?, release)))
-        .collect();
-    releases.sort_by(|(one, _), (other, _)| other.cmp(one));
-    let Some((newest, release)) = releases.first() else {
+    let releases = Releases::new(line.read(answer)?);
+    let Some((newest, _)) = releases.offered(previews).next() else {
         return Ok(Found::Nothing);
     };
+    let current = current();
     let Some(home) = home else {
-        let is_newer = *newest > current();
-        return Ok(match is_newer.then(|| release.describe(newest, None)) {
+        let is_newer = *newest > current;
+        let release = is_newer.then(|| releases.describe(newest, &current, None));
+        return Ok(match release.flatten() {
             Some(release) => Found::New(Arc::new(release)),
             None => Found::Newest,
         });
@@ -227,9 +298,11 @@ pub fn newest(api: &str, proxy: &settings::Proxy, home: Option<&Home>) -> Result
         let files = files.map(|it| (it.name.clone(), it.browser_download_url.clone()));
         files.collect::<Vec<_>>()
     };
-    let addresses = releases.iter().flat_map(|(_, release)| files(release));
+    let offered = releases.offered(previews);
+    let addresses = offered.flat_map(|(_, release)| files(release));
     let addresses: Arc<HashMap<_, _>> = Arc::new(addresses.collect());
-    let since = releases.iter().filter(|(version, _)| *version > current());
+    let since = releases.offered(previews);
+    let since = since.filter(|(version, _)| *version > current);
     let source = Source {
         line: line.clone(),
         addresses: addresses.clone(),
@@ -240,30 +313,32 @@ pub fn newest(api: &str, proxy: &settings::Proxy, home: Option<&Home>) -> Result
         let UpdateCheck::UpdateAvailable(mut update) = manager.check_for_updates()? else {
             return Ok(None);
         };
+        let to = Version::parse(&update.TargetFullRelease.Version)?;
+        // Velopack takes all that are between two versions, whether or not each
+        // goes on from the one before.
         let steps = &update.DeltasToTarget;
-        if steps.len() > MOST_STEPS || sum(steps) >= update.TargetFullRelease.Size {
+        let names = steps.iter().map(|step| step.Version.as_str());
+        let leads = update.BaseRelease.as_ref().is_some_and(|base| {
+            Version::parse(&base.Version).is_ok_and(|base| releases.lead(&base, names, &to))
+        });
+        if !leads || steps.len() > MOST_STEPS || sum(steps) >= update.TargetFullRelease.Size {
             update.BaseRelease = None;
             update.DeltasToTarget.clear();
         }
         let waiting = manager.get_update_pending_restart();
         let is_here = waiting.is_some_and(|it| it.Version == update.TargetFullRelease.Version);
-        Ok(Some((*update, is_here)))
+        Ok(Some((*update, to, is_here)))
     };
-    let Some((update, is_here)) = look().map_err(|error| line.why(&error))? else {
+    let Some((update, to, is_here)) = look().map_err(|error| line.why(&error))? else {
         return Ok(Found::Newest);
     };
-    let version = &update.TargetFullRelease.Version;
-    let release = releases
-        .iter()
-        .find(|(it, _)| Version::parse(version).is_ok_and(|version| version == *it));
-    let (version, release) = release.ok_or(Trouble::Server)?;
     let package = Package {
         update,
         addresses,
         is_here,
     };
-    let release = release.describe(version, Some(package));
-    Ok(Found::New(Arc::new(release)))
+    let release = releases.describe(&to, &current, Some(package));
+    Ok(Found::New(Arc::new(release.ok_or(Trouble::Server)?)))
 }
 
 /// Loads a version, and has it ready to take over. Waits for the network.
@@ -574,7 +649,7 @@ mod tests {
     fn a_copy_of_somebody_else_is_told_of_the_newest_version_only() -> Outcome {
         let server = Server::default();
         let api = server.start()?;
-        let ask = || newest(&api, &direct(), None);
+        let ask = || newest(&api, &direct(), false, None);
         assert!(matches!(ask(), Ok(Found::Nothing)), "no repository");
         server.put(LIST, 200, "[]");
         assert!(matches!(ask(), Ok(Found::Nothing)), "no release");
@@ -591,22 +666,100 @@ mod tests {
         ]"##;
         server.put(LIST, 200, releases);
         let release = newer(ask().map_err(|it| format!("{it:?}"))?).ok_or("a new one")?;
-        assert_eq!(release.version, "900.10.0");
-        assert_eq!(release.changes, ["Only words"]);
+        assert_eq!(release.news.version, "900.10.0");
+        assert_eq!(told(&release.news), ["Only words"]);
+        let before: Vec<_> = release.before.iter().map(|it| &*it.version).collect();
+        assert_eq!(before, ["900.9.0"]);
         assert!(release.page.ends_with("/releases/tag/v900.10.0"));
         assert!(release.package.is_none(), "not for lapis to load");
-        assert_eq!(
-            changes("## New\r\n- **One** thing\n* `Two`\n\nmore"),
-            ["One thing", "Two"]
-        );
+        let found = newest(&api, &direct(), true, None).map_err(|it| format!("{it:?}"))?;
+        assert_eq!(newer(found).ok_or("a preview")?.news.version, "980.0.0");
 
         server.put(LIST, 403, "{}");
         assert_eq!(ask().err(), Some(Trouble::TooOften));
         server.put(LIST, 200, "<html>");
         assert_eq!(ask().err(), Some(Trouble::Server));
-        let nobody = newest("http://127.0.0.1:1", &direct(), None);
+        let nobody = newest("http://127.0.0.1:1", &direct(), false, None);
         assert_eq!(nobody.err(), Some(Trouble::Offline));
         Ok(())
+    }
+
+    fn told(news: &News) -> Vec<&str> {
+        let changes = news.sections.iter().flat_map(|section| &section.changes);
+        changes.map(String::as_str).collect()
+    }
+
+    fn published(versions: &[(&str, &str)]) -> Releases {
+        let release = |&(version, body): &(&str, &str)| Published {
+            tag_name: format!("v{version}"),
+            draft: false,
+            prerelease: version.contains('-'),
+            published_at: None,
+            body: Some(body.into()),
+            assets: Vec::new(),
+        };
+        Releases::new(versions.iter().map(release).collect())
+    }
+
+    fn version(text: &str) -> Version {
+        Version::parse(text).expect("a version")
+    }
+
+    #[test]
+    fn changes_are_only_loaded_when_each_goes_on_from_the_one_before() {
+        // The first previews of 0.2.0 were removed.
+        let all = [
+            "0.1.0",
+            "0.1.1",
+            "0.2.0-n.3",
+            "0.2.0-n.4",
+            "0.2.0",
+            "0.3.0-n.1",
+            "0.3.0",
+        ];
+        let releases = published(&all.map(|it| (it, "")));
+        let lead = |from: &str, steps: &[&str]| {
+            let to = steps.last().map_or(from, |it| it);
+            releases.lead(&version(from), steps.iter().copied(), &version(to))
+        };
+        assert!(lead("0.1.0", &["0.1.1"]));
+        assert!(lead("0.1.0", &["0.1.1", "0.2.0", "0.3.0"]), "no previews");
+        assert!(lead("0.2.0-n.3", &["0.2.0-n.4"]));
+        assert!(lead("0.2.0", &["0.3.0-n.1"]), "the first after a version");
+
+        assert!(!lead("0.2.0-n.4", &["0.2.0"]), "made from 0.1.1");
+        assert!(!lead("0.2.0-n.4", &["0.2.0", "0.3.0-n.1"]));
+        assert!(!lead("0.2.0-n.2", &["0.2.0-n.3", "0.2.0-n.4"]), "removed");
+        assert!(!lead("0.1.0", &["0.2.0"]), "one has none");
+        assert!(!releases.lead(&version("0.1.0"), ["0.1.1"], &version("0.2.0")));
+        assert!(!releases.lead(&version("0.1.0"), [], &version("0.1.1")));
+    }
+
+    #[test]
+    fn what_is_new_is_told_once() {
+        let releases = published(&[
+            ("0.1.0", "- Zero"),
+            ("0.2.0-n.1", "- One"),
+            ("0.2.0-n.2", "- One\n- Two"),
+            ("0.2.0", "- One\n- Two\n- Three"),
+            ("0.3.0-n.1", "- Four"),
+            ("0.3.0-n.2", "- Four\n- Five"),
+        ]);
+        let tell = |from: &str, to: &str| {
+            let release = releases.describe(&version(to), &version(from), None);
+            let release = release.expect("it is there");
+            let news = [&release.news].into_iter().chain(&release.before);
+            news.map(|it| format!("{}: {}", it.version, told(it).join(" ")))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tell("0.1.0", "0.2.0"), ["0.2.0: One Two Three"]);
+        assert_eq!(tell("0.2.0-n.1", "0.2.0-n.2"), ["0.2.0-n.2: Two"]);
+        assert_eq!(tell("0.2.0-n.2", "0.2.0"), ["0.2.0: Three"]);
+        assert_eq!(
+            tell("0.2.0-n.2", "0.3.0-n.2"),
+            ["0.3.0-n.2: Four Five", "0.2.0: Three"]
+        );
+        assert_eq!(tell("0.3.0-n.2", "0.3.0-n.2"), ["0.3.0-n.2: "]);
     }
 
     #[test]
@@ -635,7 +788,7 @@ mod tests {
         );
         server.put(LIST, 200, releases);
 
-        let found = newest(&api, &direct(), Some(&home)).map_err(|it| format!("{it:?}"))?;
+        let found = newest(&api, &direct(), false, Some(&home)).map_err(|it| format!("{it:?}"))?;
         let release = newer(found).ok_or("a new one")?;
         let package = release.package.as_ref().ok_or("it is for this copy")?;
         assert_eq!((package.size(), package.is_here), (size as u64, false));

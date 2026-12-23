@@ -570,6 +570,32 @@ group! {
         notify_download: bool = true;
         /// At every start.
         check_updates: bool = true;
+        /// Which versions are offered. See [`System::channel`].
+        update_channel: Option<UpdateChannel> = None;
+    }
+}
+
+choice! {
+    UpdateChannel {
+        Stable = "stable",
+        /// The previews of the next version as well, one for every day that
+        /// something changed.
+        Nightly = "nightly",
+    }
+}
+
+/// Whether this program is a preview of the version it names.
+pub const IS_PREVIEW: bool = !env!("CARGO_PKG_VERSION_PRE").is_empty();
+
+impl System {
+    /// The one that was chosen. Before that a preview is followed by others,
+    /// and nothing else is.
+    pub fn channel(&self) -> &UpdateChannel {
+        self.update_channel.as_ref().unwrap_or(if IS_PREVIEW {
+            &UpdateChannel::Nightly
+        } else {
+            &UpdateChannel::Stable
+        })
     }
 }
 
