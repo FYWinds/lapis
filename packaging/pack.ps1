@@ -220,7 +220,7 @@ try {
         Compress-Archive (Join-Path $files '*') $zip -CompressionLevel Optimal
         $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($zip))
         $manifest = [ordered]@{
-            version      = $version
+            version      = "$version"
             description  = 'A third-party desktop client for NetEase Cloud Music'
             homepage     = $repository
             license      = 'GPL-3.0-or-later'
