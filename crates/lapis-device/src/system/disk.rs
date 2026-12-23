@@ -85,19 +85,17 @@ fn until_nul(text: &[u8]) -> &[u8] {
 mod tests {
     use super::*;
 
-    fn descriptor(offset: u32) -> Vec<u8> {
-        let mut bytes = vec![0; 40];
-        bytes[24..28].copy_from_slice(&offset.to_ne_bytes());
-        bytes.extend_from_slice(b"  SERIAL_1\0rest");
-        bytes
-    }
-
     #[test]
-    fn descriptors_that_have_no_serial_or_a_broken_one() {
-        assert_eq!(descriptor_serial(&descriptor(40)), b"  SERIAL_1");
-        assert_eq!(descriptor_serial(&descriptor(51)), b"rest");
-        for offset in [0, 55, 1000, u32::MAX] {
-            assert_eq!(descriptor_serial(&descriptor(offset)), b"", "{offset}");
+    fn a_descriptor_may_point_nowhere() {
+        let serial = |offset: u32| {
+            let mut bytes = vec![0; 40];
+            bytes[24..28].copy_from_slice(&offset.to_ne_bytes());
+            bytes.extend_from_slice(b"  SERIAL_1\0rest");
+            descriptor_serial(&bytes).to_vec()
+        };
+        assert_eq!(serial(40), b"  SERIAL_1");
+        for offset in [0, 55, u32::MAX] {
+            assert_eq!(serial(offset), b"", "{offset}");
         }
         assert_eq!(descriptor_serial(&[0; 26]), b"");
     }

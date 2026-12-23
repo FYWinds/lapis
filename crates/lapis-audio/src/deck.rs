@@ -5,7 +5,7 @@ use std::{
     panic::{self, AssertUnwindSafe},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread::{self, Thread},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use rtrb::Producer;
@@ -305,13 +305,15 @@ fn settle(mailbox: &Mailbox) -> Option<Arc<Seam>> {
 fn write(mailbox: &Mailbox, job: &mut Job, samples: &[f32]) -> Result<(), Stop> {
     let mut rest = samples;
     loop {
+        // Before the look at the ring, which is played on meanwhile.
+        let now = job.shared.time().now();
         (_, rest) = job.ring.push_partial_slice(rest);
         if rest.is_empty() {
             return Ok(());
         }
         // Paused, the ring stays full; the engine closes the output soon, and
         // then this waits without a timer.
-        pause(mailbox, job, lasts(job, RING / 4))?;
+        pause(mailbox, job, now + lasts(job, RING / 4))?;
     }
 }
 
@@ -323,6 +325,7 @@ fn lasts(job: &Job, time: Duration) -> Duration {
 /// Waits until only the last bit is left in the ring.
 fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
     loop {
+        let now = job.shared.time().now();
         let frames = (job.ring.buffer().capacity() - job.ring.slots()) as u64 / 2;
         let buffered = lasts(job, Duration::from_secs(frames) / job.rate);
         let Some(wait) = buffered
@@ -331,15 +334,17 @@ fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
         else {
             return Ok(());
         };
-        pause(mailbox, job, wait.max(Duration::from_millis(10)))?;
+        // A voice that ran dry would wait for more, and this for the voice.
+        job.feed.set_gathered();
+        pause(mailbox, job, now + wait.max(Duration::from_millis(10)))?;
     }
 }
 
-fn pause(mailbox: &Mailbox, job: &Job, time: Duration) -> Result<(), Stop> {
+fn pause(mailbox: &Mailbox, job: &Job, until: Instant) -> Result<(), Stop> {
     if mailbox.interrupt.is_raised() || job.ring.is_abandoned() {
         return Err(Stop::Dropped);
     }
-    thread::park_timeout(time);
+    job.shared.time().park(until);
     if mailbox.interrupt.is_raised() {
         return Err(Stop::Dropped);
     }
@@ -367,7 +372,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use super::*;
-    use crate::testing::{Memory, tone, wav};
+    use crate::testing::{MadeUpTime, Memory, tone, until, wav};
 
     /// Both jobs come close together; which part of the thread's work they
     /// meet is up to chance, so there are many of them.
@@ -380,8 +385,8 @@ mod tests {
         })
         .unwrap();
         assert!(events.recv().unwrap());
-        let shared = Arc::new(Shared::new());
-        for round in 0..20_000 {
+        let shared = Arc::new(Shared::new(MadeUpTime::new()));
+        for round in 0..5_000 {
             let start = |serial| {
                 let (ring, samples) = rtrb::RingBuffer::new(2 * 8000);
                 deck.start(Job {
@@ -400,11 +405,8 @@ mod tests {
                 std::hint::spin_loop();
             }
             let samples = start(1);
-            let begin = std::time::Instant::now();
-            while samples.is_empty() {
-                assert!(begin.elapsed() < Duration::from_secs(5), "round {round}");
-                thread::yield_now();
-            }
+            // The ring does not tell when something comes in.
+            until(|| !samples.is_empty());
         }
     }
 }

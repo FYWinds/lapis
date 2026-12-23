@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicU8, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
 };
 
 use rtrb::Consumer;
@@ -14,6 +14,7 @@ pub(crate) struct Feed {
     total: AtomicU64,
     /// Frames at the start that still belong to the track before.
     lead: AtomicU64,
+    gathered: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ impl Feed {
             end: AtomicU8::new(End::Open as u8),
             total: AtomicU64::new(u64::MAX),
             lead: AtomicU64::new(0),
+            gathered: AtomicBool::new(false),
         }
     }
 
@@ -44,6 +46,16 @@ impl Feed {
 
     pub fn set_lead(&self, frames: u64) {
         self.lead.store(frames, Ordering::Relaxed);
+    }
+
+    /// To be called when nothing more is to be waited for: what is left of the
+    /// track is in the ring, up to a last bit that comes with the end.
+    pub fn set_gathered(&self) {
+        self.gathered.store(true, Ordering::Release);
+    }
+
+    fn is_gathered(&self) -> bool {
+        self.gathered.load(Ordering::Acquire)
     }
 
     /// To be called after the last frame was written.
@@ -139,8 +151,9 @@ impl Voice {
         self.samples.slots() / 2
     }
 
+    /// Whether there is enough to go on with, or no use in waiting for more.
     pub fn is_ready(&self) -> bool {
-        self.feed.end() != End::Open || self.buffered() >= self.enough
+        self.feed.end() != End::Open || self.feed.is_gathered() || self.buffered() >= self.enough
     }
 
     pub fn is_flowing(&self) -> bool {
@@ -150,7 +163,7 @@ impl Voice {
     /// Whether rendering `frames` frames would not have to wait for data.
     pub(super) fn can_play(&self, frames: usize, lengths: Lengths) -> bool {
         self.feed.end() != End::Open
-            || self.buffered() >= self.enough.max(frames + lengths.edge as usize)
+            || self.is_ready() && self.buffered() >= frames + lengths.edge as usize
     }
 
     /// Whether everything it will ever play is in the ring.
@@ -195,13 +208,8 @@ impl Voice {
     /// Adds the next frames to `out` and tells how many there were. `spliced`
     /// is whether the next ring is there to follow without a seam.
     pub(super) fn mix(&mut self, out: &mut [f32], spliced: bool, lengths: Lengths) -> usize {
-        // In this order: once the end is announced, all of it is in the ring.
-        let end = self.feed.end();
-        let buffered = self.buffered();
-        let wanted = out.len() / 2;
-
         if self.flow == Flow::Waiting {
-            if end == End::Open && buffered < self.enough {
+            if !self.is_ready() {
                 return 0;
             }
             self.flow = Flow::Flowing;
@@ -209,6 +217,10 @@ impl Voice {
             self.edge.go(1.0, if self.soft { lengths.edge } else { 0 });
             self.soft = true;
         }
+        // In this order: once the end is announced, all of it is in the ring.
+        let end = self.feed.end();
+        let buffered = self.buffered();
+        let wanted = out.len() / 2;
         let sealed = match end {
             End::Closed | End::Broken => true,
             End::Continued => spliced,

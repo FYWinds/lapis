@@ -82,7 +82,7 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use std::{thread, time::Duration};
+    use std::pin::pin;
 
     use futures_lite::future::{block_on, poll_once};
 
@@ -93,23 +93,17 @@ mod tests {
         let signal = Signal::new();
         signal.notify();
         let mut watch = signal.watch();
-        assert_eq!(
-            block_on(poll_once(watch.changed())),
-            None,
-            "that was before"
-        );
-        signal.notify();
-        signal.notify();
-        assert!(block_on(watch.changed()));
-        assert_eq!(block_on(poll_once(watch.changed())), None);
-
-        let other = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(20));
+        {
+            let mut changed = pin!(watch.changed());
+            let early = block_on(poll_once(changed.as_mut()));
+            assert_eq!(early, None, "that was before");
             signal.notify();
-        });
+            assert_eq!(block_on(poll_once(changed)), Some(true));
+        }
         // The last change, and then the end.
-        assert!(block_on(watch.changed()));
-        assert!(!block_on(watch.changed()));
-        other.join().unwrap();
+        signal.notify();
+        drop(signal);
+        assert_eq!(block_on(poll_once(watch.changed())), Some(true));
+        assert_eq!(block_on(poll_once(watch.changed())), Some(false));
     }
 }

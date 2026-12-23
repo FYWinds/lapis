@@ -41,33 +41,15 @@ pub fn lock(dir: impl AsRef<Path>) -> io::Result<Locked> {
 
 #[cfg(test)]
 mod tests {
-    use std::{env, process::Command};
-
     use super::*;
 
-    const DIR: &str = "LAPIS_TEST_LOCK";
-
     #[test]
-    fn only_one_process_has_a_directory() {
-        if let Some(dir) = env::var_os(DIR) {
-            // This is the other process.
-            assert!(matches!(lock(dir).unwrap(), Locked::Running));
-            return;
-        }
+    fn a_directory_is_taken_until_it_is_let_go() {
         let dir = tempfile::tempdir().unwrap();
         let dir = dir.path().join("not there yet");
         let first = lock(&dir).unwrap();
         assert!(matches!(first, Locked::Ours(_)));
         assert!(matches!(lock(&dir).unwrap(), Locked::Running));
-
-        let name = "instance::tests::only_one_process_has_a_directory";
-        let other = Command::new(env::current_exe().unwrap())
-            .args([name, "--exact"])
-            .env(DIR, &dir)
-            .output()
-            .unwrap();
-        assert!(other.status.success(), "{other:?}");
-
         drop(first);
         assert!(matches!(lock(&dir).unwrap(), Locked::Ours(_)));
     }

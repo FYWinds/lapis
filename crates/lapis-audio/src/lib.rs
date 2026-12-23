@@ -22,6 +22,7 @@ mod output;
 mod render;
 mod resample;
 mod source;
+mod time;
 
 pub use decode::{Codec, Format};
 pub use engine::{
