@@ -13,6 +13,7 @@ use gpui::{
 use gpui_base::transition;
 
 use crate::focus::{STEERED, focus_of, focus_ring};
+use crate::metrics::centering;
 use crate::scrub::{Grip, Scrub, Straight, TimeTip};
 use crate::text::parts as text;
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, format, motion};
@@ -116,6 +117,7 @@ impl RenderOnce for ChapterLine {
         let theme = cx.theme();
 
         let thick = 4. + 2. * hot;
+        let above = centering(px(HEIGHT), px(thick), window);
         let segments = self.parts.iter().enumerate().map(|(index, part)| {
             let next = self.parts.get(index + 1).map(|next| next.at);
             let (from, to) = (
@@ -125,7 +127,7 @@ impl RenderOnce for ChapterLine {
             let filled = ((now - from) / (to - from).max(f32::EPSILON)).clamp(0., 1.);
             div()
                 .absolute()
-                .top(px((HEIGHT - thick) / 2.))
+                .top(above)
                 .left(relative(from))
                 .w(relative(to - from))
                 .h(px(thick))
@@ -142,9 +144,9 @@ impl RenderOnce for ChapterLine {
         let thumb = (hot > 0.).then(|| {
             div()
                 .absolute()
-                .top(px((HEIGHT - THUMB) / 2.))
+                .top(centering(px(HEIGHT), px(THUMB), window))
                 .left(relative(now))
-                .ml(px(-THUMB / 2.))
+                .ml(-window.box_length(px(THUMB)) / 2.)
                 .size(px(THUMB))
                 .rounded_full()
                 .bg(theme.thumb)

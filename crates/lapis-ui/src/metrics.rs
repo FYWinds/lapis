@@ -1,5 +1,7 @@
 //! The distances the shell and every page agree on, in logical pixels.
 
+use gpui::{Pixels, Window};
+
 /// Height of the strip along the top of the window that holds the capsules and
 /// the window buttons, and that moves the window when dragged.
 pub const TOP_BAR: f32 = 60.;
@@ -26,3 +28,15 @@ pub const SECTION_GAP: f32 = 30.;
 pub const NARROW: f32 = 1100.;
 /// A window lower than this gets tighter rows in the sidebar.
 pub const LOW: f32 = 700.;
+
+/// The distance to the edges for what lies in the middle of something else and
+/// is placed by numbers. Worked out from the sizes both are drawn in: rounded by
+/// itself it would be off by a pixel at some scales.
+pub fn centering(around: Pixels, inner: Pixels, window: &Window) -> Pixels {
+    (window.box_length(around) - window.box_length(inner)) / 2.
+}
+
+/// How far above its baseline the middle of a line of text is, in ems. Digits and
+/// capitals have theirs at 0.35, and Chinese characters at 0.37: between them
+/// neither is off by a whole pixel.
+pub const MIDDLE: f32 = 0.355;

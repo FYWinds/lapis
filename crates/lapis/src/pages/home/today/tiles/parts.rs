@@ -7,7 +7,7 @@ use gpui::{
 use lapis_model::{Artwork, Song};
 use lapis_ui::{
     ActiveTheme, Button, Cover, DropdownMenu, Icon, IconButton, IconName, Levels, PlayButton,
-    Skeleton, SongRow, Wording, menu_is_open, tipped,
+    Skeleton, SongRow, Wording, menu_is_open, metrics, tipped,
 };
 
 use super::super::Today;
@@ -368,8 +368,8 @@ impl Wide {
             .child(
                 div()
                     .absolute()
-                    .left(px((wide - side) / 2.))
-                    .top(px((frame.h - side) / 2.))
+                    .left(metrics::centering(px(wide), px(side), window))
+                    .top(metrics::centering(px(frame.h), px(side), window))
                     .child(Cover::new(cover, px(side)).radius(px(0.))),
             );
         let picture = with_effect(

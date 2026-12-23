@@ -755,7 +755,8 @@ pub fn cover(
     if *artwork == Artwork::None {
         return without;
     }
-    let pixels = (size.as_f32() * window.scale_factor()).round() as u32;
+    let drawn = window.box_length(size).as_f32();
+    let pixels = (drawn * window.scale_factor()).round() as u32;
     let view = window.current_view();
     let cache = services(cx).artwork.clone();
     cache

@@ -1,12 +1,18 @@
-use gpui::{App, ElementId, IntoElement, RenderOnce, Window, prelude::*, px};
+use gpui::{App, ElementId, IntoElement, RenderOnce, Window, div, prelude::*, px};
 use gpui_base::{Switch, SwitchThumb, SwitchTrack, spring, transition};
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
+use crate::metrics::centering;
 use crate::{ActiveTheme, ComponentMeta, ComponentUse, component_meta, motion};
 
 static META: ComponentMeta = component_meta!("Toggle");
 
 type ChangeHandler = Box<dyn Fn(bool, &mut Window, &mut App) + 'static>;
+
+const HEIGHT: f32 = 22.;
+const THUMB: f32 = 16.;
+/// How far the thumb goes from one end to the other.
+const WAY: f32 = 14.;
 
 /// An on/off switch. The owner holds the value and passes it back in.
 #[derive(IntoElement)]
@@ -50,10 +56,9 @@ impl RenderOnce for Toggle {
         let (on, off) = (theme.accent, theme.track);
         let (thumb, thumb_shadow) = (theme.thumb, theme.shadow_thumb());
 
-        // The thumb travels the track's inner width minus its own.
-        let offset = spring(
+        let at = spring(
             (self.id.clone(), "thumb"),
-            if checked { 14. } else { 0. },
+            f32::from(checked),
             motion::quick(),
             window,
             cx,
@@ -68,22 +73,36 @@ impl RenderOnce for Toggle {
         let focus = focus_of(&self.id, window, cx);
         let ring = focus_ring(&focus, px(11.), window, cx);
 
+        // Between two gaps that share what the thumb leaves of the track, so it
+        // rests as far from one end as from the other. The spring goes a little
+        // too far, where there is no gap any more.
+        let part = at.clamp(0., 1.);
+        let gap = |share: f32| {
+            let mut gap = div().h_full();
+            gap.style().flex_basis = Some(px(0.).into());
+            gap.style().flex_grow = Some(share);
+            gap
+        };
         let track = SwitchTrack::new("track")
             .checked(checked)
             .relative()
+            .flex()
             .w(px(36.))
-            .h(px(22.))
-            .p(px(3.))
+            .h(px(HEIGHT))
+            .p(centering(px(HEIGHT), px(THUMB), window))
             .rounded_full()
             .bg(track_color)
+            .child(gap(part))
             .child(
                 SwitchThumb::new(checked)
-                    .size(px(16.))
+                    .flex_none()
+                    .size(px(THUMB))
                     .rounded_full()
                     .bg(thumb)
                     .shadow(thumb_shadow)
-                    .ml(px(offset)),
+                    .when(at != part, |thumb| thumb.left(px((at - part) * WAY))),
             )
+            .child(gap(1. - part))
             .children(ring);
         let mut switch = Switch::new(self.id)
             .track_focus(&focus)

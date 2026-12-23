@@ -132,6 +132,12 @@ impl Photo {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
+        // Made in the size it is drawn in, or its pixels would be mixed.
+        let shape = Shape {
+            width: window.box_length(shape.width),
+            height: window.box_length(shape.height),
+            ..shape
+        };
         self.make(shape, window.scale_factor(), cx);
         let (_, picture) = self.drawn.as_ref()?;
         let shown = self.came.map_or(1., |at| {

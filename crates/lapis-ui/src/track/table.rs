@@ -191,7 +191,7 @@ impl TrackTable {
 }
 
 impl RenderOnce for TrackTable {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let dense = is_dense(self.dense, cx);
         let height = TrackRow::height(self.dense, cx);
         let count = self.count;
@@ -225,8 +225,8 @@ impl RenderOnce for TrackTable {
         let gap = self.gap.map(|gap| {
             let above = if self.headless { 0. } else { HEAD + HEAD_GAP };
             let headings = self.headings.as_ref();
-            let row = height.as_f32();
-            let top = headings.map_or(gap as f32 * row, |(it, _)| it.top(gap, row));
+            let row = window.box_length(height).as_f32();
+            let top = headings.map_or(gap as f32 * row, |(it, _)| it.fitted(window).top(gap, row));
             div()
                 .absolute()
                 .left(px(PADDING))

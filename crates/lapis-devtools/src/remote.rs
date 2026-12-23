@@ -39,6 +39,7 @@
 //! theme dark
 //! quit
 //! say                      what the app has to say about itself
+//! even                     what is to be in the middle of something and is not
 //! on NAME                  the window that is worked from here on: `main`, or one
 //!                          that was given a name
 //! ```
@@ -401,6 +402,12 @@ async fn run(
             let mode = words.next().and_then(AppearanceMode::from_id);
             let mode = mode.ok_or("no such theme")?;
             cx.update(|cx| lapis_ui::set_appearance_mode(cx, mode));
+        }
+        "even" => {
+            let uneven = window.update(cx, |_, window, _| crate::uneven(window))?;
+            for (what, count) in uneven {
+                let _ = writeln!(said, "{count} times {what}");
+            }
         }
         "say" => {
             let report = main.update(cx, |_, window, cx| {

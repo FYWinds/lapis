@@ -8,7 +8,7 @@ use gpui::{
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton, IconName,
-    Levels, Skeleton, Wording, component_meta, format,
+    Levels, Skeleton, Wording, component_meta, format, metrics::centering,
 };
 
 static META: ComponentMeta = component_meta!("QueueRow");
@@ -126,7 +126,7 @@ impl QueueRow {
 const COVER: Pixels = px(40.);
 
 impl RenderOnce for QueueRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (hover, pressed) = (theme.hover, theme.pressed);
         let is_current = self.current.is_some();
@@ -244,7 +244,7 @@ impl RenderOnce for QueueRow {
             div()
                 .absolute()
                 .right(px(8.))
-                .top(px((Self::HEIGHT - 28.) / 2.))
+                .top(centering(px(Self::HEIGHT), px(28.), window))
                 .invisible()
                 .when(live, |remove| {
                     remove.group_hover(group, |style| style.visible())
