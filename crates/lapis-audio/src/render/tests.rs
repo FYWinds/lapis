@@ -1,7 +1,11 @@
 use std::f64::consts::TAU;
 
 use super::*;
-use crate::testing::{db, fit, left, right, rms, tone};
+use crate::{
+    Part,
+    deck::{Deck, DeckEvent, Job},
+    testing::{Memory, db, fit, left, right, rms, tone, until, wav},
+};
 
 const RATE: u32 = 48_000;
 
@@ -84,7 +88,7 @@ struct Bench {
     renderer: Renderer,
     commands: Producer<Command>,
     notices: Consumer<Notice>,
-    _retired: Consumer<Voice>,
+    retired: Consumer<Voice>,
     rings: Vec<Producer<f32>>,
 }
 
@@ -104,7 +108,7 @@ impl Bench {
             renderer: Renderer::new(RATE, shared, &tuning, 1.0, lines),
             commands,
             notices,
-            _retired: retired,
+            retired,
             rings: Vec::new(),
         }
     }
@@ -184,6 +188,71 @@ fn an_old_track_that_breaks_off_does_not_keep_a_new_one_from_starting() {
             Notice::Ended(2)
         ]
     );
+}
+
+/// Half a second of a track plays until nothing more is there, and then `then`
+/// happens to the source. What the engine is told last, and how many frames
+/// were played.
+fn runs_dry(left: Duration, speed: f32, then: impl FnOnce(&Memory)) -> (Notice, u64) {
+    let there = RATE as usize / 2;
+    let frames = there + (left.as_secs_f64() * f64::from(RATE)) as usize;
+    let file = wav(RATE, &tone(1000.0, RATE, 0.5, 0, frames));
+    let source = Memory::partial(file, 44 + 8 * there);
+    let (sender, events) = std::sync::mpsc::channel();
+    let deck = Deck::open(source.clone(), Part::default(), move |event| {
+        let _ = sender.send(event);
+    });
+    let deck = deck.unwrap();
+    assert!(matches!(events.recv().unwrap(), DeckEvent::Opened(_)));
+
+    let mut bench = Bench::new();
+    let shared = bench.renderer.shared.clone();
+    shared.set_speed(speed);
+    let (ring, samples) = rtrb::RingBuffer::new(2 * 2 * RATE as usize);
+    let feed = Arc::new(Feed::new());
+    let voice = Voice::new(1, samples, feed.clone(), 1.0, 0, RATE as usize / 5);
+    deck.start(Job {
+        serial: 1,
+        from: Duration::ZERO,
+        rate: RATE,
+        ring,
+        feed,
+        shared,
+        after: None,
+    });
+    source.until_waited_for();
+    bench.send(Command::Cut(Some(voice)));
+    let mut told = None;
+    while told != Some(Notice::Starved(1)) {
+        bench.play(450);
+        told = bench.notices.pop().ok().or(told);
+    }
+
+    then(&source);
+    until(|| {
+        // It would look at the ring again only after some time.
+        deck.hurry();
+        if bench.renderer.is_ready(450) {
+            bench.play(450);
+        }
+        told = bench.notices.pop().ok().or(told);
+        matches!(told, Some(Notice::Ended(_) | Notice::Broken(_)))
+    });
+    (told.unwrap(), bench.retired.pop().unwrap().played())
+}
+
+#[test]
+fn a_track_that_runs_dry_near_its_end_goes_on_with_what_is_left() {
+    for (left, speed) in [(300, 1.0), (600, 1.0), (900, 1.0), (1200, 1.0), (400, 0.5)] {
+        let left = Duration::from_millis(left);
+        let all = |source: &Memory| source.arrive(usize::MAX);
+        let frames = u64::from(RATE / 2) + left.as_millis() as u64 * u64::from(RATE / 1000);
+        assert_eq!(runs_dry(left, speed, all), (Notice::Ended(1), frames));
+    }
+    // Up to a packet of what was there is missing.
+    let (told, played) = runs_dry(Duration::from_millis(600), 1.0, Memory::fail);
+    assert_eq!(told, Notice::Broken(1));
+    assert!(played.abs_diff(u64::from(RATE / 2)) < 1200, "{played}");
 }
 
 #[test]

@@ -331,6 +331,8 @@ fn drain(mailbox: &Mailbox, job: &Job) -> Result<(), Stop> {
         else {
             return Ok(());
         };
+        // A voice that ran dry would wait for more, and this for the voice.
+        job.feed.set_gathered();
         pause(mailbox, job, wait.max(Duration::from_millis(10)))?;
     }
 }

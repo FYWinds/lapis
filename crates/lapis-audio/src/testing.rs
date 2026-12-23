@@ -6,8 +6,10 @@ use std::{
     cell::Cell,
     f64::consts::TAU,
     io,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     task::{Context, Poll, Waker},
+    thread,
+    time::{Duration, Instant},
 };
 
 use crate::ByteSource;
@@ -107,10 +109,24 @@ pub fn fit(samples: &[f64], frequency: f64, rate: u32) -> Tone {
     }
 }
 
+/// Only a broken test waits this long.
+pub const LIMIT: Duration = Duration::from_secs(10);
+
+/// For what another thread does without telling.
+pub fn until(mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < LIMIT, "it is stuck");
+        thread::yield_now();
+    }
+}
+
 /// A file of which only the first bytes have arrived so far, or a complete one.
 pub struct Memory {
     data: Vec<u8>,
     state: Mutex<Loading>,
+    /// Somebody waits for bytes.
+    told: Condvar,
 }
 
 struct Loading {
@@ -136,6 +152,7 @@ impl Memory {
                 waker: None,
                 given: 0,
             }),
+            told: Condvar::new(),
         })
     }
 
@@ -158,6 +175,14 @@ impl Memory {
     /// Whether a reader is waiting for bytes that are not there.
     pub fn is_waited_for(&self) -> bool {
         self.state.lock().unwrap().waker.is_some()
+    }
+
+    /// Blocks until a reader has taken all that is there and waits for more.
+    pub fn until_waited_for(&self) {
+        let state = self.state.lock().unwrap();
+        let there = |state: &mut Loading| state.waker.is_none();
+        let (_state, late) = self.told.wait_timeout_while(state, LIMIT, there).unwrap();
+        assert!(!late.timed_out(), "nobody reads");
     }
 
     /// How many bytes were read since this was asked last.
@@ -184,6 +209,7 @@ impl ByteSource for Memory {
                 return Poll::Ready(Err(io::ErrorKind::ConnectionReset.into()));
             }
             state.waker = Some(cx.waker().clone());
+            self.told.notify_all();
             return Poll::Pending;
         }
         let end = (start + buf.len()).min(state.there);
