@@ -39,8 +39,9 @@ use gpui::{
 };
 use gpui_base::Scrollbar;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Icon, IconButton, IconName,
-    InputState, Overlay, TextField, component_meta, focus, focus_ring, motion, tipped,
+    ActiveTheme, Button, ButtonVariant, ComponentMeta, ComponentUse, Ground, Grounded, Icon,
+    IconButton, IconName, InputState, Overlay, TextField, component_meta, focus, focus_ring,
+    motion, tipped,
 };
 
 pub use self::equalizer::name as equalizer_name;
@@ -548,35 +549,30 @@ impl SettingsLayer {
         let ring = focus_ring(&handle, theme.radius_md, window, cx);
         let theme = cx.theme();
         let chosen = section == self.section;
-        let (hover, lit) = (theme.hover, theme.text);
+        let lit = theme.text;
+        let ground = Ground::new(theme.radius_md).ring(ring);
+        let ground = if chosen {
+            ground.rest(theme.accent_soft)
+        } else {
+            ground.hover(theme.hover)
+        };
         let news = self.content(section).and_then(|it| it.news(cx));
         let row = div()
             .id(section.id())
-            .relative()
             .h(px(32.))
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(theme.radius_md)
+            .ground(ground)
             .cursor_pointer()
             .track_focus(&handle.tab_stop(true))
             .key_context(focus::PRESSED)
             .text_color(theme.text_secondary)
             .when(chosen, |row| {
-                row.bg(theme.accent_soft)
-                    .text_color(lit)
-                    .font_weight(FontWeight::MEDIUM)
+                row.text_color(lit).font_weight(FontWeight::MEDIUM)
             })
-            // Without one while it is chosen, it would not notice that the
-            // pointer leaves, and stay bright.
-            .hover(move |style| {
-                if chosen {
-                    style
-                } else {
-                    style.bg(hover).text_color(lit)
-                }
-            })
+            .hover(move |style| style.text_color(lit))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.show(section, None, window, cx);
             }))
@@ -592,8 +588,7 @@ impl SettingsLayer {
                     why,
                     div().size(px(7.)).rounded_full().bg(color),
                 )
-            }))
-            .children(ring);
+            }));
         if section.begins() {
             let line = div().mx(px(10.)).my(px(5.)).h(px(1.)).bg(theme.divider);
             return div().child(line).child(row).into_any_element();

@@ -7,9 +7,9 @@ use gpui::{
     prelude::*, px,
 };
 use lapis_ui::{
-    ActiveTheme, Button, DropdownMenu, FloatRegion, Glass, Icon, IconButton, IconName, LinkText,
-    Menu, MenuItem, MenuPanel, Popover, PopoverHandle, SliderState, TrackColumn, TrackRow,
-    VolumeButton,
+    ActiveTheme, Button, DropdownMenu, FloatRegion, Glass, Ground, Grounded, Icon, IconButton,
+    IconName, LinkText, Menu, MenuItem, MenuPanel, Popover, PopoverHandle, SliderState,
+    TrackColumn, TrackRow, VolumeButton,
 };
 
 /// Rows in the context menu card.
@@ -465,11 +465,10 @@ impl Render for MenusDemo {
                         .p(px(8.))
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
                         .child(
                             div()
                                 .px(px(8.))
-                                .pb(px(6.))
+                                .pb(px(7.))
                                 .text_size(theme.text_caption)
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_tertiary)
@@ -479,13 +478,12 @@ impl Render for MenusDemo {
                             let (handle, this) = (*handle, this.clone());
                             div()
                                 .id(index)
-                                .h(px(44.))
+                                .h(px(46.))
                                 .px(px(8.))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.))
-                                .rounded(theme.radius_sm)
-                                .hover(move |style| style.bg(hover))
+                                .ground(Ground::new(theme.radius_sm).hover(hover))
                                 .on_click(move |_, window, cx| {
                                     let _ = this.update(cx, |demo, cx| {
                                         demo.quality = index;

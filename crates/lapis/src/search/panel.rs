@@ -20,8 +20,9 @@ use lapis_model::{
 use lapis_store::PastSearch;
 use lapis_ui::metrics::{BAR_ROOM, TOP_BAR};
 use lapis_ui::{
-    ActiveTheme, Badge, BadgeTone, Cover, Glass, Icon, IconName, SearchField, Skeleton, Wording,
-    close_menu, has_suggestions, on_suggestions_left, open_suggestions, text_width,
+    ActiveTheme, Badge, BadgeTone, Cover, Glass, Ground, Grounded, Icon, IconName, SearchField,
+    Skeleton, Wording, close_menu, has_suggestions, on_suggestions_left, open_suggestions,
+    text_width,
 };
 
 use super::{History, hits};
@@ -669,6 +670,13 @@ impl SearchPanel {
             }))
     }
 
+    /// What one of the lines to choose lies on.
+    fn row_ground(&self, at: usize, cx: &App) -> Ground {
+        let theme = cx.theme();
+        let is_at = self.at == Some(at);
+        Ground::new(theme.radius_md).rest(is_at.then_some(theme.pressed))
+    }
+
     /// What is read out for one of the things to choose.
     fn name(&self, at: usize, cx: &App) -> Option<SharedString> {
         let item = self.items.get(at)?;
@@ -851,7 +859,6 @@ impl SearchPanel {
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(theme.radius_md)
         };
         if let Some(hot) = self.hot.value() {
             let before = self.past(cx).len();
@@ -876,7 +883,7 @@ impl SearchPanel {
                     Badge::new(label).tone(tone)
                 });
                 let row = line()
-                    .when(self.at == Some(at), |row| row.bg(theme.pressed))
+                    .ground(self.row_ground(at, cx))
                     .child(
                         div()
                             .flex_none()
@@ -961,9 +968,8 @@ impl SearchPanel {
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(theme.radius_md)
             .text_color(theme.text_secondary)
-            .when(self.at == Some(at), |row| row.bg(theme.pressed))
+            .ground(self.row_ground(at, cx))
             .child(Icon::new(icon).size(px(14.)).color(theme.text_tertiary))
             .child(div().flex_1().min_w_0().truncate().child(words));
         self.item(at, row, cx)
@@ -988,8 +994,7 @@ impl SearchPanel {
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(theme.radius_md)
-            .when(self.at == Some(at), |row| row.bg(theme.pressed))
+            .ground(self.row_ground(at, cx))
             .child(Cover::new(art, px(40.)).radius(radius))
             .child(
                 div()

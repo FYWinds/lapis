@@ -16,8 +16,8 @@ use crate::floating::{
     self, ClickHandler, FloatRegion, Handler, OpenSubmenu, Opens, Side, update_menu,
 };
 use crate::{
-    ActiveTheme, BarButton, Button, Chip, ComponentMeta, ComponentUse, Glass, GlassButton, Icon,
-    IconButton, IconName, LargeButton, Theme, component_meta, initials, motion,
+    ActiveTheme, BarButton, Button, Chip, ComponentMeta, ComponentUse, Glass, GlassButton, Ground,
+    Grounded, Icon, IconButton, IconName, LargeButton, Theme, component_meta, initials, motion,
 };
 
 static MENU: ComponentMeta = component_meta!("Menu");
@@ -235,12 +235,12 @@ impl RenderOnce for ItemSwitch {
     }
 }
 
-/// The look of an item. `nested` shows the mark of a submenu.
+/// The look of an item on its ground. `nested` shows the mark of a submenu.
 fn item_row(
     item: &MenuItem,
     leading: Option<f32>,
     nested: bool,
-    highlighted: bool,
+    ground: Ground,
     theme: &Theme,
 ) -> Div {
     let (ink, icon_ink) = if item.danger {
@@ -265,9 +265,8 @@ fn item_row(
         .flex()
         .items_center()
         .gap(px(10.))
-        .rounded(theme.radius_sm)
+        .ground(ground)
         .text_color(ink)
-        .when(highlighted, |row| row.bg(theme.hover))
         .when(item.disabled, |row| row.opacity(0.4))
         .when_some(leading, |row, width| {
             row.child(
@@ -311,6 +310,11 @@ fn item_row(
                     .color(theme.text_tertiary),
             )
         })
+}
+
+/// As far from the edges of the panel at every side.
+fn item_ground(theme: &Theme) -> Ground {
+    Ground::new(theme.radius_sm).all_round()
 }
 
 fn separator(theme: &Theme) -> Div {
@@ -745,21 +749,20 @@ fn level_panel(
             Entry::Separator => separator(theme).into_any_element(),
             Entry::Label(text) => section_label(text.clone(), theme).into_any_element(),
             Entry::Item(item) => {
-                let row = item_row(
-                    item,
-                    leading,
-                    level == Level::Root,
-                    highlight == Some(index),
-                    theme,
-                )
-                .id(index);
-                if item.disabled || !live {
-                    // The pointer over it is over no item.
+                // The pointer over any other is over no item.
+                let reacts = live && !item.disabled;
+                let ground =
+                    item_ground(theme).rest((highlight == Some(index)).then_some(theme.hover));
+                let ground = if reacts {
+                    ground.pressed(theme.pressed)
+                } else {
+                    ground
+                };
+                let row = item_row(item, leading, level == Level::Root, ground, theme).id(index);
+                if !reacts {
                     return row.into_any_element();
                 }
-                let pressed = theme.pressed;
                 row.cursor_pointer()
-                    .active(move |style| style.bg(pressed))
                     .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
                         cx.stop_propagation();
                         update_menu(window, cx, |menu| {
@@ -867,16 +870,17 @@ impl RenderOnce for MenuPanel {
                 Entry::Separator => separator(theme).into_any_element(),
                 Entry::Label(text) => section_label(text, theme).into_any_element(),
                 Entry::Item(item) => {
-                    let row = item_row(&item, leading, true, false, theme).id(index);
-                    if item.disabled {
-                        return row.into_any_element();
-                    }
-                    let highlight = theme.hover;
-                    row.hover(move |style| style.bg(highlight))
-                        .when_some(item.action, |row, action| {
-                            row.on_click(move |_, window, cx| action(window, cx))
-                        })
-                        .into_any_element()
+                    let ground = if item.disabled {
+                        item_ground(theme)
+                    } else {
+                        item_ground(theme).hover(theme.hover)
+                    };
+                    let row = item_row(&item, leading, true, ground, theme).id(index);
+                    let action = item.action.filter(|_| !item.disabled);
+                    row.when_some(action, |row, action| {
+                        row.on_click(move |_, window, cx| action(window, cx))
+                    })
+                    .into_any_element()
                 }
             })
             .collect();

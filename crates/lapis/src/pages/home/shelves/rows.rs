@@ -30,6 +30,9 @@ use crate::things::song_rows::Group;
 /// The side of the cover a row of songs begins with.
 pub(super) const SEED: f32 = 176.;
 
+/// The height of one of three songs beside an album.
+const THIRD: f32 = SongRow::HEIGHT + 3.;
+
 type Loading = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 
 /// What a row needs to be drawn.
@@ -259,7 +262,7 @@ impl Shelves {
                         None => row,
                     }
                 });
-                column(rows, 3.)
+                column(rows.map(|row| row.height(px(THIRD))), 0.)
             });
             Some(shelf.into_any_element())
         });
@@ -268,7 +271,8 @@ impl Shelves {
                 if at % 2 == 0 {
                     Card::loading(CardShape::Square, px(132.), at).into_any_element()
                 } else {
-                    column((0..3).map(|row| SongRow::loading(at + row)), 3.)
+                    let rows = (0..3).map(|row| SongRow::loading(at + row));
+                    column(rows.map(|row| row.height(px(THIRD))), 0.)
                 }
             });
             pending.into_any_element()

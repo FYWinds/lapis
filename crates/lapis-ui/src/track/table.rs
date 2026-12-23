@@ -209,13 +209,19 @@ impl RenderOnce for TrackTable {
                 }
                 let columns = TrackColumns::fit(&for_rows(room.width), dense, room.width);
                 let columns = Rc::new(columns);
-                range
+                let mut rows: Vec<TrackRow> = range
                     .map(|index| {
                         row(index, window, cx)
                             .columns(columns.clone())
                             .pointed(room.pointed == Some(index))
                     })
-                    .collect()
+                    .collect();
+                // Close above a ground a line would look like an edge of it.
+                for at in 1..rows.len() {
+                    let is_lit = rows[at].is_on_ground(window, cx);
+                    rows[at - 1].is_parted = !is_lit;
+                }
+                rows
             },
         )
         .head(px(head_room));

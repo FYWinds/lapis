@@ -17,8 +17,8 @@ use lapis_files::{Failure, Progress, TransferState};
 use lapis_model::Artwork;
 use lapis_ui::format::{self, size, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, DropdownMenu, Icon, IconButton, IconName, ListHeader, Menu,
-    MenuItem, ProgressBar, Toast, Wording, metrics, motion, toast,
+    ActiveTheme, Button, Cover, DropdownMenu, Ground, Grounded, Icon, IconButton, IconName,
+    ListHeader, Menu, MenuItem, ProgressBar, Toast, Wording, metrics, motion, toast,
 };
 
 use super::{more_line, tile};
@@ -624,7 +624,6 @@ impl Transfers {
         });
         let about = self.about(line, is_stuck);
         let theme = cx.theme();
-        let hover = theme.hover;
         let words = div()
             .min_w_0()
             .flex_1()
@@ -675,8 +674,7 @@ impl Transfers {
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(theme.radius_md)
-            .hover(move |style| style.bg(hover))
+            .ground(Ground::new(theme.radius_md).hover(theme.hover))
             .child(picture)
             .child(words)
             .children(bar)

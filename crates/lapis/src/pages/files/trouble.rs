@@ -9,7 +9,8 @@ use lapis_files::{LocalSong, Songs};
 use lapis_model::{Artwork, FileId};
 use lapis_ui::format::{clock, size, thousands};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, IconName, Message, Section, Spinner, Toast, metrics, toast,
+    ActiveTheme, Button, Cover, Ground, Grounded, IconName, Message, Section, Spinner, Toast,
+    metrics, toast,
 };
 
 use super::rows::{self, cannot_match, find_again, match_file, not_back, problem, title_of};
@@ -70,7 +71,6 @@ fn row(
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
-    let hover = theme.hover;
     div()
         .id(("trouble", id.0))
         .h(px(56.))
@@ -78,8 +78,7 @@ fn row(
         .flex()
         .items_center()
         .gap(px(12.))
-        .rounded(theme.radius_md)
-        .hover(move |style| style.bg(hover))
+        .ground(Ground::new(theme.radius_md).hover(theme.hover))
         .child(picture)
         .child(two_lines(name, note, theme.text_body, cx))
         .child(act)

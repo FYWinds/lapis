@@ -7,8 +7,8 @@ use gpui::{
 
 use crate::text::parts as text;
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconButton, IconName,
-    Levels, Skeleton, Wording, component_meta, format,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Ground, Grounded, Icon,
+    IconButton, IconName, Levels, Skeleton, Wording, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("QueueRow");
@@ -132,33 +132,31 @@ impl RenderOnce for QueueRow {
         let is_current = self.current.is_some();
         let live = !self.still;
         let group: SharedString = format!("{:?}", self.id).into();
+        let rest = if self.held || self.selected {
+            Some(pressed)
+        } else {
+            is_current.then_some(hover)
+        };
+        let light = (self.light > 0.).then(|| theme.accent.opacity(0.26 * self.light));
+        let ground = Ground::new(theme.radius_md)
+            .group(group.clone())
+            .rest(rest)
+            .light(light);
         let row = div()
             .id(self.id.clone())
-            .group(group.clone())
-            .relative()
             .w_full()
             .h(px(Self::HEIGHT))
             .px(px(8.))
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(theme.radius_md)
-            .when(is_current, |row| row.bg(hover))
-            .when(live, |row| {
-                row.hover(move |style| style.bg(hover))
-                    .active(move |style| style.bg(pressed))
+            .ground(if live {
+                // One that is held stays that under the pointer.
+                ground.hover(rest.unwrap_or(hover)).pressed(pressed)
+            } else {
+                ground
             })
-            .when(self.held || self.selected, |row| row.bg(pressed))
             .when(self.faint, |row| row.opacity(0.4))
-            .when(self.light > 0., |row| {
-                row.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(theme.radius_md)
-                        .bg(theme.accent.opacity(0.26 * self.light)),
-                )
-            })
             .when_some(self.on_press, |row, on_press| {
                 row.on_mouse_down(gpui::MouseButton::Left, move |event, window, cx| {
                     on_press(event, window, cx);

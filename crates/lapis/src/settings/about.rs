@@ -12,8 +12,8 @@ use gpui_base::{SelectableText, transition};
 use lapis_licenses::{Licenses, Part, Project};
 use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, FindField, Icon, IconName, InputState, Logo, focus,
-    focus_ring, motion,
+    ActiveTheme, Button, ButtonVariant, FindField, Ground, Grounded, Icon, IconName, InputState,
+    Logo, focus, focus_ring, motion,
 };
 
 use super::item::{Group, Item, setting};
@@ -255,7 +255,6 @@ impl List {
         let radius = cx.theme().radius_md;
         let ring = focus_ring(&handle, radius, window, cx);
         let theme = cx.theme();
-        let hover = theme.hover;
         let part = match project.part {
             Part::Library => text::library(),
             Part::Icons => text::icons(),
@@ -272,15 +271,19 @@ impl List {
         };
         div()
             .id(("license", index))
-            .relative()
             .w_full()
             .h(px(ROW))
             .px(px(16.))
             .flex()
             .items_center()
             .gap(px(12.))
+            .ground(
+                Ground::new(radius)
+                    .beside(px(4.))
+                    .hover(theme.hover)
+                    .ring(ring),
+            )
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
             .track_focus(&handle.tab_stop(true))
             .key_context(focus::PRESSED)
             .on_click(move |_, _, cx| {
@@ -313,7 +316,6 @@ impl List {
                     .color(theme.text_tertiary)
                     .turn(turn),
             )
-            .children(ring)
             .into_any_element()
     }
 }

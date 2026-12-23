@@ -7,7 +7,8 @@ use gpui::{
 use gpui_base::spring;
 use lapis_store::{HomeShelf, Layout};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Carry, Dialog, Icon, IconName, Slides, Toggle, motion,
+    ActiveTheme, Button, ButtonVariant, Carry, Dialog, Ground, Grounded, Icon, IconName, Slides,
+    Toggle, motion,
 };
 
 use super::shelves::{icon, name, offered};
@@ -81,7 +82,7 @@ impl Arrange {
 
     fn line(shelf: HomeShelf, shown: bool, lifted: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let hover = theme.hover;
+        let ground = Ground::new(theme.radius_md);
         let faded = if shown { 1. } else { 0.45 };
         let toggle = Toggle::new(("show", shelf as usize), shown).on_change(move |on, _, cx| {
             Self::change(
@@ -103,15 +104,12 @@ impl Arrange {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(theme.radius_md)
-            .cursor_grab()
-            .map(|line| {
-                if lifted {
-                    line.bg(theme.floating).shadow(theme.shadow_raised())
-                } else {
-                    line.hover(move |style| style.bg(hover))
-                }
+            .ground(if lifted {
+                ground.rest(theme.floating).shadow(theme.shadow_raised())
+            } else {
+                ground.hover(theme.hover)
             })
+            .cursor_grab()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, _| {

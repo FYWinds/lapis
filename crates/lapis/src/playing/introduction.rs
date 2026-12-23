@@ -12,7 +12,7 @@ use gpui::{
 };
 use lapis_model::{Episode, Origin, Scene, Track};
 use lapis_player::queue::Source;
-use lapis_ui::{ActiveTheme, format};
+use lapis_ui::{ActiveTheme, Ground, Grounded, format};
 
 use crate::services::services;
 use crate::text::playing as text;
@@ -296,7 +296,9 @@ impl Introduction {
 
     fn row(&self, index: usize, mark: &Mark, is_now: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let (hover, pressed) = (theme.hover, theme.pressed);
+        let ground = Ground::new(theme.radius_md)
+            .hover(theme.hover)
+            .pressed(theme.pressed);
         let (time, name) = if is_now {
             (theme.accent, theme.accent)
         } else {
@@ -312,10 +314,8 @@ impl Introduction {
             .flex()
             .items_baseline()
             .gap(px(14.))
-            .rounded(theme.radius_md)
+            .ground(ground)
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
             .on_click(move |_, _, cx| among.play_from(at, moment, cx))
             .child(
                 div()

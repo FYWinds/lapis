@@ -9,7 +9,8 @@ use gpui_base::{Align, POPUP_PRIORITY, Placement, Positioner, Presence, Scrollba
 
 use crate::focus::focus_ring;
 use crate::{
-    ActiveTheme, ComponentMeta, ComponentUse, Glass, Icon, IconName, component_meta, motion,
+    ActiveTheme, ComponentMeta, ComponentUse, Glass, Ground, Grounded, Icon, IconName,
+    component_meta, motion,
 };
 
 static META: ComponentMeta = component_meta!("Select");
@@ -343,11 +344,15 @@ impl RenderOnce for Select {
                         .h(ROW_HEIGHT)
                         .pl(px(10.))
                         .pr(px(8.))
-                        .rounded(theme.radius_sm)
+                        .ground(
+                            Ground::new(theme.radius_sm)
+                                .all_round()
+                                .rest(lit.then_some(theme.hover)),
+                        )
                         .role(Role::ListBoxOption)
                         .aria_selected(chosen)
                         .aria_disabled(option.disabled)
-                        .when(lit, |row| row.bg(theme.hover).aria_active_descendant())
+                        .when(lit, |row| row.aria_active_descendant())
                         .when(option.disabled, |row| row.text_color(theme.text_tertiary))
                         .when(!option.disabled && is_open, |row| {
                             let state = state.clone();

@@ -611,7 +611,9 @@ impl PersonPage {
             let pending = CardGrid::new(people::SHAPE, PENDING, |at, width, _, _| {
                 people::pending(people::Among::Friends, width, at).into_any_element()
             });
-            return div().pt(px(6.)).child(pending.rows_of(people::ROW, 2.));
+            return div()
+                .pt(px(6.))
+                .child(pending.rows_of(people::Among::Friends.row(), 0.));
         };
         if all.is_empty() {
             let title = if self.is_mine {
@@ -637,7 +639,7 @@ impl PersonPage {
         let grid = CardGrid::new(people::SHAPE, count, move |at, width, window, cx| {
             people::row(&found[at], people::Among::Friends, width, window, cx).into_any_element()
         })
-        .rows_of(people::ROW, 2.)
+        .rows_of(people::Among::Friends.row(), 0.)
         .titles(move |at| names[at].user.name.clone().into());
         div().pt(px(6.)).pb(px(20.)).child(grid)
     }

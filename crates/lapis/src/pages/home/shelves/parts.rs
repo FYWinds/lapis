@@ -8,8 +8,8 @@ use gpui::{
 };
 use lapis_model::{Artwork, Chart, ChartEntry, Episode, PlaylistSummary, Song, Track};
 use lapis_ui::{
-    ActiveTheme, Card, CardShape, ContextMenu, Cover, Moved, PlayButton, ProgressBar, Skeleton,
-    Wording, format::Calendar, format::length, tipped,
+    ActiveTheme, Card, CardShape, ContextMenu, Cover, Ground, Grounded, Moved, PlayButton,
+    ProgressBar, Skeleton, Wording, format::Calendar, format::length, tipped,
 };
 
 use super::super::below::set_source;
@@ -180,9 +180,8 @@ pub(super) fn chart_column(
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(theme.radius_md)
+                .ground(Ground::new(theme.radius_md).hover(hover))
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover))
                 .on_click(move |_, _, cx| {
                     things::press(&from, id, cx);
                 })

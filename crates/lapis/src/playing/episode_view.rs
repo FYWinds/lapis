@@ -12,7 +12,9 @@ use gpui::{
 use gpui_base::transition;
 use lapis_model::Track;
 use lapis_store::settings::LyricAlignment;
-use lapis_ui::{ActiveTheme, Button, FadingEnd, IconName, Message, Skeleton, format, motion};
+use lapis_ui::{
+    ActiveTheme, Button, FadingEnd, Ground, Grounded, IconName, Message, Skeleton, format, motion,
+};
 
 use crate::lyrics::Metrics;
 use crate::playing::introduction::Introduction;
@@ -249,8 +251,6 @@ impl EpisodeView {
         let pad = px(self.metrics.pad);
         div()
             .id(("time", index))
-            .group(group.clone())
-            .relative()
             .flex_none()
             .w_full()
             .px(pad)
@@ -258,9 +258,12 @@ impl EpisodeView {
             .flex()
             .items_baseline()
             .gap(px(em * 0.6))
-            .rounded(theme.radius_lg)
+            .ground(
+                Ground::new(theme.radius_lg)
+                    .group(group.clone())
+                    .hover(hover),
+            )
             .cursor_pointer()
-            .hover(move |style| style.bg(hover))
             .on_click(move |_, _, cx| among.play_from(at, start, cx))
             .child(
                 div()
@@ -290,7 +293,7 @@ impl EpisodeView {
                     .absolute()
                     .left(pad)
                     .right(pad)
-                    .bottom_0()
+                    .bottom(Ground::INSET)
                     .h(px(2.))
                     .rounded(px(1.))
                     .overflow_hidden()

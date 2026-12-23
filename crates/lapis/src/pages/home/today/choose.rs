@@ -8,7 +8,7 @@ use gpui::{
 };
 use lapis_model::{Artwork, PlaylistKind};
 use lapis_store::HomeTile;
-use lapis_ui::{ActiveTheme, Badge, Cover, Dialog, Icon, IconName, motion};
+use lapis_ui::{ActiveTheme, Badge, Cover, Dialog, Ground, Grounded, Icon, IconName, motion};
 
 use super::Today;
 use super::tiles::KINDS;
@@ -188,9 +188,8 @@ impl Render for Choose {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .rounded(radius)
+                .ground(Ground::new(radius).all_round().hover(hover))
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| match leads {
                     Ok(tile) => {
                         this.close(cx);
@@ -224,9 +223,8 @@ impl Render for Choose {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .rounded(radius)
+                .ground(Ground::new(radius).all_round().hover(hover))
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(|this, _, _, cx| this.step_to(Step::Kinds, cx)))
                 .child(
                     Icon::new(IconName::ChevronLeft)

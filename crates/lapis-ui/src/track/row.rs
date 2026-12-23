@@ -14,9 +14,9 @@ use crate::measure::text_width;
 use crate::play_cover::{PlayCover, play_look};
 use crate::text::parts as text;
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu, Icon,
-    IconButton, IconName, Levels, LikeButton, LinkText, Menu, PageScroll, Skeleton, Theme, Wording,
-    component_meta, floating, metrics, tipped,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu, Ground,
+    Grounded, Icon, IconButton, IconName, Levels, LikeButton, LinkText, Menu, PageScroll, Skeleton,
+    Theme, Wording, component_meta, floating, metrics, tipped,
 };
 
 static META: ComponentMeta = component_meta!("TrackRow");
@@ -155,6 +155,8 @@ pub struct TrackRow {
     ticked: Option<bool>,
     focused: bool,
     pointed: bool,
+    /// A line parts it from the next one.
+    pub(super) is_parted: bool,
     liked: bool,
     /// How far it is on its way out of the list.
     leaving: f32,
@@ -204,6 +206,7 @@ impl TrackRow {
             ticked: None,
             focused: false,
             pointed: false,
+            is_parted: true,
             liked: false,
             leaving: 0.,
             coming: 1.,
@@ -267,6 +270,11 @@ impl TrackRow {
     pub(super) fn pointed(mut self, pointed: bool) -> Self {
         self.pointed = pointed;
         self
+    }
+
+    /// Whether anything is drawn behind it.
+    pub(super) fn is_on_ground(&self, window: &mut Window, cx: &App) -> bool {
+        self.pointed || self.selected || Self::is_held(self.id.clone(), window, cx)
     }
 
     /// Which one it is where that is not the same as its place in the list: on
@@ -940,7 +948,6 @@ impl RenderOnce for TrackRow {
             .collect();
 
         let theme = cx.theme();
-        let hover = theme.hover;
         let still = self.content == Content::Loading;
         let line = div()
             .absolute()
@@ -949,54 +956,47 @@ impl RenderOnce for TrackRow {
             .bottom_0()
             .h(px(1.))
             .bg(theme.divider);
-        let light = (self.light > 0.).then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(theme.radius_md)
-                .bg(theme.accent.opacity(0.26 * self.light))
-        });
+        let light = (self.light > 0.).then(|| theme.accent.opacity(0.26 * self.light));
         let ring = self.focused.then(|| {
-            div()
-                .absolute()
-                .inset_0()
-                .rounded(theme.radius_md)
-                .border_2()
-                .border_color(theme.accent)
+            let ring = div().absolute().border_2();
+            ring.border_color(theme.accent)
         });
+        let ground = Ground::new(theme.radius_md)
+            .group(GROUP)
+            .rest(lit.then_some(theme.pressed))
+            .light(light)
+            .ring(ring);
+        let ground = if lit || still {
+            ground
+        } else {
+            ground.hover(theme.hover)
+        };
         let mut row = div()
             .id(self.id.clone())
-            .group(GROUP)
-            .relative()
             .h(Self::height_of(columns.dense))
             .w_full()
             .px(px(PADDING))
             .flex()
             .items_center()
             .gap(px(GAP))
-            .rounded(theme.radius_md)
             .text_size(theme.text_body)
             .when(self.leaving > 0., |row| {
                 row.left(px(16. * self.leaving)).opacity(1. - self.leaving)
             })
-            .map(|row| {
-                if lit {
-                    row.bg(theme.pressed)
-                } else if still {
-                    row.child(line)
+            .ground(ground)
+            .when(!lit && self.is_parted, |row| {
+                row.child(if still {
+                    line
                 } else {
-                    row.hover(move |style| style.bg(hover))
-                        .child(line.group_hover(GROUP, |style| style.invisible()))
-                }
+                    line.group_hover(GROUP, |style| style.invisible())
+                })
             })
-            .children(light)
             .children(cells.into_iter().map(|cell| {
                 cell.when(self.coming < 1., |cell| {
                     let below = px(6. * (1. - self.coming));
                     cell.relative().top(below).opacity(self.coming)
                 })
-            }))
-            .children(ring);
+            }));
         if let Some(on_press) = self.on_press.take() {
             row = row.on_mouse_down(MouseButton::Left, on_press);
         }

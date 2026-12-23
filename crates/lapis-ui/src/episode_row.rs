@@ -12,8 +12,8 @@ use crate::floating;
 use crate::play_cover::PlayCover;
 use crate::song_row::{place, waiting};
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, HeardMark, Icon,
-    IconName, LinkText, Menu, component_meta,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Ground, Grounded,
+    HeardMark, Icon, IconName, LinkText, Menu, component_meta,
 };
 
 static META: ComponentMeta = component_meta!("EpisodeRow");
@@ -185,7 +185,6 @@ impl EpisodeRow {
 impl RenderOnce for EpisodeRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = div()
-            .relative()
             .w_full()
             .h(self.height)
             .px(px(self.padding))
@@ -242,14 +241,12 @@ impl RenderOnce for EpisodeRow {
         let hover = theme.hover;
         let row = row
             .id(self.id)
-            .group(GROUP)
-            .rounded(theme.radius_md)
             .map(|row| {
+                let ground = Ground::new(theme.radius_md).group(GROUP);
                 if self.is_here {
-                    return row.bg(theme.ink(0.06));
+                    return row.ground(ground.rest(theme.ink(0.06)));
                 }
-                row.hover(move |style| style.bg(hover))
-                    .when(held, |row| row.bg(hover))
+                row.ground(ground.rest(held.then_some(hover)).hover(hover))
                     .when_some(self.on_open, |row, on_open| {
                         row.cursor_pointer()
                             .on_click(move |event, window, cx| on_open(event, window, cx))

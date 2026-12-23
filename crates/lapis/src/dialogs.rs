@@ -12,8 +12,8 @@ use gpui::{
 };
 use lapis_model::{Error, ErrorKind, Playlist, PlaylistId, PlaylistSummary, SongId};
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Icon, IconName,
-    InputState, TextField, Toast, toast,
+    ActiveTheme, Button, ButtonVariant, Checkbox, ConfirmDialog, Cover, Dialog, Ground, Grounded,
+    Icon, IconName, InputState, TextField, Toast, toast,
 };
 
 use self::edit::EditPlaylist;
@@ -443,9 +443,8 @@ impl Dialogs {
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .rounded(radius)
+                .ground(Ground::new(radius).hover(hover))
                 .cursor_pointer()
-                .hover(move |style| style.bg(hover))
         };
         let new = row("new".into())
             .child(plus)

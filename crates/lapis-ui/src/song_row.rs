@@ -13,8 +13,8 @@ use crate::marks::{self, Kept, Marks, OnDisk};
 use crate::play_cover::PlayCover;
 use crate::text::parts as text;
 use crate::{
-    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Icon, IconName,
-    LinkText, Menu, Skeleton, Wording, component_meta, format,
+    ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, Ground, Grounded, Icon,
+    IconName, LinkText, Menu, Skeleton, Wording, component_meta, format,
 };
 
 static META: ComponentMeta = component_meta!("SongRow");
@@ -252,7 +252,6 @@ pub(crate) fn waiting(row: gpui::Div, side: Pixels, index: usize) -> gpui::Div {
 impl RenderOnce for SongRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let row = div()
-            .relative()
             .w_full()
             .h(px(self.height))
             .pl(px(6.))
@@ -321,10 +320,12 @@ impl RenderOnce for SongRow {
         });
         let row = row
             .id(self.id)
-            .group(GROUP)
-            .rounded(theme.radius_md)
-            .hover(move |style| style.bg(hover))
-            .when(held, |row| row.bg(hover))
+            .ground(
+                Ground::new(theme.radius_md)
+                    .group(GROUP)
+                    .rest(held.then_some(hover))
+                    .hover(hover),
+            )
             .when_some(self.on_play, |row, on_play| {
                 row.on_click(move |event, window, cx| {
                     if event.click_count() == 2 {

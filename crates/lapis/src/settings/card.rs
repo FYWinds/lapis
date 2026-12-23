@@ -251,16 +251,19 @@ impl SettingsLayer {
         let this = cx.weak_entity();
         div()
             .absolute()
-            .inset_0()
+            // Off the edges of the card, whose corners are round.
+            .inset(px(4.))
+            .rounded(theme.radius_md)
             .opacity(1. - gone)
             .bg(theme.accent_soft)
             .child(
                 div()
                     .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
+                    .left(px(4.))
+                    .top(px(8.))
+                    .bottom(px(8.))
                     .w(px(3.))
+                    .rounded_full()
                     .bg(theme.accent),
             )
             .child(

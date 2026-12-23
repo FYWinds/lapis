@@ -4,7 +4,9 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 use lapis_model::{Episode, HomeKind};
-use lapis_ui::{ActiveTheme, Cover, CoverArt, Icon, IconName, ProgressRing, tipped};
+use lapis_ui::{
+    ActiveTheme, Cover, CoverArt, Ground, Grounded, Icon, IconName, ProgressRing, tipped,
+};
 
 use super::super::Period;
 use super::super::places::Size;
@@ -78,7 +80,6 @@ struct Go {
 impl Go {
     fn draw(self, at: usize, frame: &Frame, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let hover = theme.hover;
         let is_wide = frame.size == Size::Wide;
         let side = go_cover(frame);
         let act = self.act.clone();
@@ -116,18 +117,24 @@ impl Go {
             );
         div()
             .id(("go-row", at))
-            .h(px(if is_wide { 44. } else { 52. }))
+            .map(|row| {
+                if is_wide {
+                    // They share out what room there is.
+                    row.flex_1().max_h(px(62.))
+                } else {
+                    row.h(px(56.))
+                }
+            })
             .px(px(8.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(theme.radius_md)
             .map(|row| {
                 if self.is_away {
                     row.opacity(0.45)
                 } else {
-                    row.cursor_pointer()
-                        .hover(move |style| style.bg(hover))
+                    row.ground(Ground::new(theme.radius_md).hover(theme.hover))
+                        .cursor_pointer()
                         .on_click(move |_, _, cx| act(cx))
                 }
             })
@@ -161,7 +168,7 @@ fn go_list(rows: Vec<AnyElement>, frame: &Frame) -> Div {
     if frame.size == Size::Wide {
         list.justify_around().children(rows)
     } else {
-        list.gap(px(4.)).children(rows)
+        list.mt(px(-2.)).children(rows)
     }
 }
 

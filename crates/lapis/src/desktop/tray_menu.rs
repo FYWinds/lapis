@@ -9,8 +9,8 @@ use gpui::{
 use gpui_base::Root;
 use lapis_store::settings::MiniView;
 use lapis_ui::{
-    ActiveTheme, BarButton, Cover, CoverArt, Icon, IconName, ItemSwitch, Slider, SliderState,
-    format,
+    ActiveTheme, BarButton, Cover, CoverArt, Ground, Grounded, Icon, IconName, ItemSwitch, Slider,
+    SliderState, format,
 };
 use windows::Win32::Foundation::POINT;
 
@@ -480,7 +480,12 @@ impl TrayMenu {
             Item::Quit => ("quit", IconName::Power, common::quit(), None),
         };
         let theme = cx.theme();
-        let (hover, pressed) = (theme.hover, theme.pressed);
+        let hover = theme.hover;
+        let ground = Ground::new(theme.radius_sm)
+            .all_round()
+            .rest((self.selected == Some(item)).then_some(hover))
+            .hover(hover)
+            .pressed(theme.pressed);
         div()
             .id(id)
             .h(px(ROW))
@@ -488,13 +493,10 @@ impl TrayMenu {
             .flex()
             .items_center()
             .gap(px(10.))
-            .rounded(theme.radius_sm)
+            .ground(ground)
             .when(item == Item::Open, |row| {
                 row.font_weight(FontWeight::SEMIBOLD)
             })
-            .when(self.selected == Some(item), |row| row.bg(hover))
-            .hover(move |style| style.bg(hover))
-            .active(move |style| style.bg(pressed))
             // Only one of them is lit.
             .on_mouse_move(cx.listener(|this, _, _, cx| {
                 if this.selected.take().is_some() {

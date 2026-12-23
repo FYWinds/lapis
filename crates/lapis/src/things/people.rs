@@ -5,7 +5,10 @@ use gpui::{
 };
 use lapis_model::Person;
 use lapis_ui::format::count;
-use lapis_ui::{ActiveTheme, Button, ButtonVariant, CardShape, ContextMenu, IconName, Skeleton};
+use lapis_ui::{
+    ActiveTheme, Button, ButtonVariant, CardShape, ContextMenu, Ground, Grounded, IconName,
+    Skeleton,
+};
 
 use crate::data::collection;
 use crate::services::services;
@@ -15,7 +18,6 @@ use crate::shell::route::Route;
 use crate::text::{common, things as text};
 use crate::things::{self, Thing};
 
-pub const ROW: f32 = 64.;
 /// Among whom somebody is listed.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Among {
@@ -25,6 +27,14 @@ pub enum Among {
 }
 
 impl Among {
+    /// How high a row is.
+    pub fn row(self) -> f32 {
+        match self {
+            Self::Found => 64.,
+            Self::Friends => 66.,
+        }
+    }
+
     fn picture(self) -> f32 {
         match self {
             Self::Found => 48.,
@@ -94,20 +104,18 @@ pub fn row(
     };
     let thing = Thing::from(person);
     let theme = cx.theme();
-    let hover = theme.hover;
     let name = ElementId::NamedInteger("person".into(), id.0);
     let row = div()
         .id(name.clone())
         .w(width + px(16.))
         .mx(px(-8.))
-        .h(px(ROW))
+        .h(px(among.row()))
         .px(px(8.))
         .flex()
         .items_center()
         .gap(px(12.))
-        .rounded(theme.radius_md)
+        .ground(Ground::new(theme.radius_md).hover(theme.hover))
         .cursor_pointer()
-        .hover(move |style| style.bg(hover))
         .on_click(move |_, _, cx| navigator::go(Route::Person(id), cx))
         .child(picture)
         .child(
@@ -142,7 +150,7 @@ pub fn pending(among: Among, width: Pixels, index: usize) -> impl IntoElement {
     let bar = |bar: Skeleton, height: f32| bar.h(px(height)).rounded_full();
     div()
         .w(width)
-        .h(px(ROW))
+        .h(px(among.row()))
         .flex()
         .items_center()
         .gap(px(12.))

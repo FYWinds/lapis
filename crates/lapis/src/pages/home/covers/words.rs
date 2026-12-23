@@ -8,8 +8,9 @@ use gpui::{
 };
 use lapis_model::Track;
 use lapis_ui::{
-    ActiveTheme, Badge, Button, ButtonVariant, ContextMenu, DropdownMenu, Icon, IconButton,
-    IconName, Levels, Menu, Moved, Skeleton, at_most, metrics, motion, text_width, tipped,
+    ActiveTheme, Badge, Button, ButtonVariant, ContextMenu, DropdownMenu, Ground, Grounded, Icon,
+    IconButton, IconName, Levels, Menu, Moved, Skeleton, at_most, metrics, motion, text_width,
+    tipped,
 };
 
 use super::super::item::{Body, End, Item, Line, Play, Slot};
@@ -370,14 +371,12 @@ fn row(item: &Item, at: usize, sizes: &Sizes, cx: &App) -> AnyElement {
     };
     let line = div()
         .id(("line", at))
-        .group("line")
         .h(px(sizes.row))
         .px(px(8.))
         .flex()
         .items_center()
         .gap(px(8.))
-        .rounded(theme.radius_md)
-        .hover(move |style| style.bg(hover))
+        .ground(Ground::new(theme.radius_md).group("line").hover(hover))
         .on_click(move |event, _, cx| {
             if event.click_count() == 2 {
                 twice.press(at, cx);

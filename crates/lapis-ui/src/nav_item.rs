@@ -3,18 +3,16 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, ClickEvent, Div, ElementId, FontWeight, IntoElement, Pixels, RenderOnce,
-    ScrollHandle, SharedString, StyleRefinement, Window, canvas, div, prelude::*, px,
+    ScrollHandle, SharedString, Window, canvas, div, prelude::*, px,
 };
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
 use crate::{
-    ActiveTheme, BarButton, ComponentMeta, ComponentUse, Icon, IconName, Wording, component_meta,
+    ActiveTheme, BarButton, ComponentMeta, ComponentUse, Ground, Grounded, Icon, IconName, Wording,
+    component_meta,
 };
 
 static META: ComponentMeta = component_meta!("NavItem");
-
-/// Items do not nest, so one name serves every item.
-const GROUP: &str = "nav-item";
 
 /// What is left between an item that was scrolled to and the edge, which fades.
 const ROOM: Pixels = px(20.);
@@ -24,9 +22,7 @@ type ToolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// An entry of the sidebar that switches the page.
 ///
-/// Stack items without a gap: each one is a pixel taller on both sides than
-/// its highlight, so the pointer is never between two items while the
-/// highlights still stand apart.
+/// Stack items without a gap: their [grounds](Ground) stand apart by themselves.
 #[derive(IntoElement)]
 pub struct NavItem {
     id: ElementId,
@@ -48,7 +44,7 @@ pub struct NavItem {
 }
 
 impl NavItem {
-    /// Height of an item, the pixel above and below its highlight included.
+    /// Height of an item, with what is left clear around its ground.
     pub const HEIGHT: f32 = 38.;
 
     #[track_caller]
@@ -190,66 +186,41 @@ impl RenderOnce for NavItem {
             )
         };
 
-        let highlight = div()
-            .id("highlight")
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .rounded(theme.radius_md)
-            .when(self.bare, |highlight| highlight.justify_center())
-            .map(|highlight| {
-                if self.lifted {
-                    let (shadow, bg) = (theme.shadow_raised(), theme.ink(0.14));
-                    // Only an element with such a style learns that it is
-                    // let go, and it has that style when it is put down.
-                    let pressed = move |style: StyleRefinement| style.bg(bg);
-                    return highlight.bg(bg).shadow(shadow).group_active(GROUP, pressed);
-                }
-                highlight
-                    .when_some(rest, |highlight, color| highlight.bg(color))
-                    .group_hover(GROUP, move |style| style.bg(hover))
-                    .group_active(GROUP, move |style| style.bg(pressed))
-            })
-            .when(self.grip, |highlight| {
-                highlight.cursor_grab().child(
-                    div().flex_none().ml(px(-6.)).mr(px(-4.)).child(
-                        Icon::new(IconName::Grip)
-                            .size(px(14.))
-                            .color(theme.text_tertiary),
-                    ),
-                )
-            })
-            .when(self.tool.is_some(), |highlight| highlight.pr(px(34.)))
-            .child(Icon::new(self.icon).size(px(17.)).color(if self.selected {
-                theme.accent
-            } else {
-                theme.text_secondary
-            }))
-            .when(!self.bare, |highlight| {
-                highlight.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.label.clone()),
-                )
-            })
-            // On its edge: there is no room around an item where it would show.
-            .children(ring.map(|ring| ring.inset_0().rounded(theme.radius_md)));
+        let ground = Ground::new(theme.radius_md).ring(ring);
+        let ground = if self.lifted {
+            // Pressed as well, which it is until it is put down.
+            let color = theme.ink(0.14);
+            let shadow = theme.shadow_raised();
+            ground.rest(color).pressed(color).shadow(shadow)
+        } else {
+            ground.rest(rest).hover(hover).pressed(pressed)
+        };
+        let grip = self.grip.then(|| {
+            div().flex_none().ml(px(-6.)).mr(px(-4.)).child(
+                Icon::new(IconName::Grip)
+                    .size(px(14.))
+                    .color(theme.text_tertiary),
+            )
+        });
+        let label = (!self.bare).then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(self.label.clone())
+        });
 
         let id = ElementId::from((self.id.clone(), "item"));
         let mut item = gpui_base::Button::new(self.id)
             .track_focus(&focus)
             .key_context(PRESSED)
-            .group(GROUP)
             .w_full()
             .h(px(self.height))
-            .py(px(1.))
+            .px(px(10.))
+            .when(self.tool.is_some(), |item| item.pr(px(34.)))
+            .gap(px(10.))
+            .when(!self.bare, |item| item.justify_start())
+            .when(self.grip, |item| item.cursor_grab())
             .text_size(theme.text_body)
             .text_color(if self.selected {
                 theme.text
@@ -258,7 +229,14 @@ impl RenderOnce for NavItem {
             })
             .when(self.selected, |item| item.font_weight(FontWeight::MEDIUM))
             .selected(self.selected)
-            .child(highlight);
+            .ground(ground)
+            .children(grip)
+            .child(Icon::new(self.icon).size(px(17.)).color(if self.selected {
+                theme.accent
+            } else {
+                theme.text_secondary
+            }))
+            .children(label);
         if let Some(on_click) = self.on_click {
             item = item.on_click(on_click);
         }

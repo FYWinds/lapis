@@ -3,7 +3,7 @@
 use gpui::{
     AnyElement, App, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px,
 };
-use lapis_ui::ActiveTheme;
+use lapis_ui::{ActiveTheme, Ground, Grounded};
 
 use super::item::Item;
 use super::{Section, SettingsLayer};
@@ -81,7 +81,7 @@ impl SettingsLayer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let hover = theme.hover;
+        let ground = Ground::new(theme.radius_md);
         let found = matched(&hit.label, query.trim());
         let label = match found {
             None => div().child(hit.label.clone()),
@@ -103,15 +103,12 @@ impl SettingsLayer {
             .flex()
             .flex_col()
             .gap(px(1.))
-            .rounded(theme.radius_md)
-            .cursor_pointer()
-            .map(|row| {
-                if index == self.active {
-                    row.bg(theme.pressed)
-                } else {
-                    row.hover(move |style| style.bg(hover))
-                }
+            .ground(if index == self.active {
+                ground.rest(theme.pressed)
+            } else {
+                ground.hover(theme.hover)
             })
+            .cursor_pointer()
             // The search keeps the keyboard, so that the arrows go on.
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.prevent_default();

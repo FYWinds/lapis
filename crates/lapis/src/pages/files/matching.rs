@@ -11,8 +11,8 @@ use lapis_files::{LocalSong, MatchedBy, Online, OnlineSong};
 use lapis_model::{Load, Phase, SearchQuery, Song};
 use lapis_ui::format::clock;
 use lapis_ui::{
-    ActiveTheme, Button, ButtonVariant, Cover, Dialog, Icon, IconName, InputState, Message,
-    SearchField, Skeleton, Toast, Wording, toast,
+    ActiveTheme, Button, ButtonVariant, Cover, Dialog, Ground, Grounded, Icon, IconName,
+    InputState, Message, SearchField, Skeleton, Toast, Wording, toast,
 };
 
 use super::{name_of, shelf};
@@ -166,7 +166,7 @@ impl Matching {
         let cover = artwork::cover(&album.artwork, artwork::seed(album), px(40.), window, cx);
         let theme = cx.theme();
         let is_chosen = at == self.chosen;
-        let (hover, quiet) = (theme.hover, theme.text_tertiary);
+        let quiet = theme.text_tertiary;
         let is_current = self.file.online.song().is_some_and(|it| it.id == song.id);
         let gap = (self.file.duration).map(|it| difference(it, song.duration));
         let gap = gap.map(|gap| match gap {
@@ -197,6 +197,7 @@ impl Matching {
             let script = under.script().of_beside([&*album.name]);
             under = Wording::new(format!("{} · {}", under.text(), album.name), script);
         }
+        let ground = Ground::new(theme.radius_md);
         div()
             .id(("candidate", at))
             .h(px(ROW))
@@ -205,12 +206,11 @@ impl Matching {
             .flex()
             .items_center()
             .gap(px(12.))
-            .rounded(theme.radius_md)
-            .cursor_pointer()
-            .map(|row| match is_chosen {
-                true => row.bg(theme.pressed),
-                false => row.hover(move |style| style.bg(hover)),
+            .ground(match is_chosen {
+                true => ground.rest(theme.pressed),
+                false => ground.hover(theme.hover),
             })
+            .cursor_pointer()
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.chosen = at;
                 cx.notify();
