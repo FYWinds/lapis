@@ -11,18 +11,20 @@ use gpui::{
     white, with_effect,
 };
 use gpui_base::transition;
-use lapis_files::{Folder, LibraryState, Scan};
+use lapis_files::{Folder, LibraryState, OfficialFolder, Scan};
 use lapis_model::FolderId;
 use lapis_model::{Artwork, ErrorKind, FileId};
 use lapis_ui::{
-    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, motion, tipped, toast,
+    ActiveTheme, Button, Cover, CoverArt, Icon, IconButton, IconName, Toast, Toggle, motion,
+    tipped, toast,
 };
 
 use super::{Place, Tour, text, title};
 use crate::app::outside::{self, Wanted};
 use crate::data::artwork;
+use crate::pages::files::official;
 use crate::services::services;
-use crate::text::{common, onboarding};
+use crate::text::{common, files_official, onboarding};
 use crate::words;
 
 const COLUMNS: usize = 4;
@@ -59,6 +61,8 @@ struct Lit {
 }
 
 pub struct Folders {
+    /// Of the service's own client.
+    official: Option<OfficialFolder>,
     rows: Vec<Row>,
     scan: Option<Scan>,
     lit: Vec<Lit>,
@@ -98,6 +102,7 @@ impl Folders {
             came: Came::Before,
         });
         Self {
+            official: None,
             rows: rows.collect(),
             scan: state.scan,
             lit: lit.collect(),
@@ -107,6 +112,14 @@ impl Folders {
 
     pub fn is_empty(&self) -> bool {
         self.rows.iter().all(|row| row.left.is_some())
+    }
+
+    pub fn has_official(&self) -> bool {
+        self.official.is_some()
+    }
+
+    pub fn set_official(&mut self, folder: Option<OfficialFolder>) {
+        self.official = folder;
     }
 
     /// The library is another one than before.
@@ -150,6 +163,49 @@ impl Folders {
 }
 
 impl Tour {
+    /// The folder of the service's own client, with a switch to go on in that.
+    fn official(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let folder = self.folders.official.as_ref()?;
+        let path = folder.path.clone();
+        let is_used = official::is_used(&path, cx);
+        let theme = cx.theme();
+        let hint = files_official::folder_hint(path.display(), folder.songs);
+        let toggle = Toggle::new("use-official", is_used).on_change(move |on, _, cx| {
+            official::set_used(path.clone(), on, cx);
+        });
+        let row = div()
+            .flex_none()
+            .mt(px(16.))
+            .px(px(14.))
+            .py(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .rounded(theme.radius_lg)
+            .bg(theme.ink(0.04))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(onboarding::official()),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme.text_small)
+                            .text_color(theme.text_tertiary)
+                            .child(hint),
+                    ),
+            )
+            .child(toggle);
+        Some(row.into_any_element())
+    }
+
     fn choose_folders(&self, cx: &mut Context<Self>) {
         let folders = outside::choose(Wanted::Folders, onboarding::local_choose(), cx);
         cx.spawn(async move |this, cx| {
@@ -229,8 +285,10 @@ impl Tour {
         if newest.is_some_and(|came| came.elapsed() < motion::paced(OPENS)) {
             self.folders.scroll.scroll_to_bottom();
         }
+        let official = self.official(cx);
         // Everything else has to have room as well.
-        let most = place.height - 350.;
+        let others = if official.is_some() { 440. } else { 350. };
+        let most = place.height - others;
         let list = div()
             .id("folders")
             .flex_none()
@@ -246,12 +304,14 @@ impl Tour {
         let add = Button::new("add-folder", common::add_folder())
             .icon(IconName::FolderPlus)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose_folders(cx)));
-        vec![
+        let mut words = vec![
             title(onboarding::local(), cx),
             text(onboarding::local_text(), cx),
-            list.into_any_element(),
-            div().flex_none().flex().child(add).into_any_element(),
-        ]
+        ];
+        words.extend(official);
+        words.push(list.into_any_element());
+        words.push(div().flex_none().flex().child(add).into_any_element());
+        words
     }
 
     pub(super) fn local_stage(

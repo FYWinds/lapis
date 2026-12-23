@@ -1,4 +1,4 @@
-//! The first start: a welcome, then four steps with one choice each, all of
+//! The first start: a welcome, then five steps with a choice or two each, all of
 //! which can be skipped. What is chosen counts at once, as it does in the
 //! settings, from where the whole of it can be gone through again.
 
@@ -7,6 +7,7 @@ mod folders;
 mod look;
 mod pictures;
 mod preview;
+mod quality;
 mod record;
 mod stone;
 
@@ -31,6 +32,7 @@ use self::folders::Folders;
 use self::pictures::Pictures;
 use self::preview::Preview;
 use crate::login::{self, CodeLogin, SignedIn};
+use crate::pages::files::official;
 use crate::services::services;
 use crate::settings::{self, change, now};
 use crate::shell::account::avatar;
@@ -148,23 +150,26 @@ enum Step {
     Look,
     Record,
     Local,
+    Quality,
 }
 
 impl Step {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Welcome,
         Self::Login,
         Self::Look,
         Self::Record,
         Self::Local,
+        Self::Quality,
     ];
 
     /// Those that have a name at the top.
-    const NAMED: [(Self, Say); 4] = [
+    const NAMED: [(Self, Say); 5] = [
         (Self::Login, common::sign_in),
         (Self::Look, onboarding::look),
         (Self::Record, onboarding::record),
         (Self::Local, common::local_music),
+        (Self::Quality, onboarding::quality),
     ];
 
     fn before(self) -> Self {
@@ -254,7 +259,7 @@ struct Tour {
     preview: Preview,
     folders: Folders,
     _watching: [Subscription; 4],
-    _loading: [Task<()>; 3],
+    _loading: [Task<()>; 4],
 }
 
 impl EventEmitter<Gone> for Tour {}
@@ -269,6 +274,7 @@ impl Tour {
         let stone = cx.background_spawn(async { stone::load() });
         let pictures = cx.background_spawn(async { Pictures::draw() });
         let mut changed = services(cx).engine.local().watch();
+        let official = services(cx).engine.official_folder();
         cx.on_release(|this, cx| this.let_go(cx)).detach();
         Self {
             again,
@@ -296,6 +302,13 @@ impl Tour {
                 }),
             ],
             _loading: [
+                cx.spawn(async move |this, cx| {
+                    let official = official.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.folders.set_official(official);
+                        cx.notify();
+                    });
+                }),
                 cx.spawn(async move |this, cx| {
                     let stone = stone.await;
                     let _ = this.update(cx, |this, cx| {
@@ -396,6 +409,9 @@ impl Tour {
             && !self.code.read(cx).is_done()
         {
             return self.ask_for(Whose::Kept, cx);
+        }
+        if self.shown == Step::Local && self.folders.has_official() {
+            official::was_asked(cx);
         }
         match self.step.next() {
             Some(next) => self.go(next, cx),
@@ -599,6 +615,7 @@ impl Tour {
             Step::Look => self.look_words(place, window, cx),
             Step::Record => self.record_words(window, cx),
             Step::Local => self.local_words(place, window, cx),
+            Step::Quality => self.quality_words(window, cx),
         }
     }
 
@@ -615,6 +632,7 @@ impl Tour {
             Step::Look => Some(self.look_stage(place, window, cx)),
             Step::Record => Some(self.record_stage(place, window, cx)),
             Step::Local => Some(self.local_stage(place, window, cx)),
+            Step::Quality => Some(self.quality_stage(place, cx)),
         }
     }
 
@@ -764,10 +782,9 @@ impl Tour {
                 Whose::Changing(_) => (onboarding::change_account_keep(), false),
                 Whose::Kept => (onboarding::next(), true),
             },
-            Step::Look | Step::Record => (onboarding::next(), true),
-            Step::Local if self.again => (common::done(), true),
-            Step::Local if self.folders.is_empty() => (onboarding::skip_and_enter(), false),
-            Step::Local => (onboarding::enter(), true),
+            Step::Look | Step::Record | Step::Local => (onboarding::next(), true),
+            Step::Quality if self.again => (common::done(), true),
+            Step::Quality => (onboarding::enter(), true),
         };
         let back = Button::new("previous", onboarding::back())
             .icon(IconName::ChevronLeft)

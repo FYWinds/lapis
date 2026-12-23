@@ -165,7 +165,7 @@ fn drawn(settings: &Settings) -> fade_art::Shape {
 }
 
 /// What there is to say about a quality in the list of them.
-fn detail(quality: Quality) -> &'static str {
+pub fn detail(quality: Quality) -> &'static str {
     match (quality, now::needs(quality)) {
         (_, Membership::Vip) => "VIP",
         (_, Membership::Svip) => "SVIP",
@@ -196,50 +196,54 @@ fn quality(id: &'static str, label: &'static str, field: Field<Quality>, cx: &Ap
     Item::pick(id, label, field, 190., choices)
 }
 
+/// The quality of what is played, and that of what is downloaded.
+pub fn qualities(cx: &App) -> [Item; 2] {
+    let settings = parts::now(cx);
+    let online = quality(
+        "quality-online",
+        text::online(),
+        setting!(sound.quality),
+        cx,
+    )
+    .hint(
+        too_good(
+            settings.sound.quality,
+            (text::online_hint_no_member, text::online_hint_no_svip),
+            cx,
+        )
+        .unwrap_or_else(|| {
+            let is_member = now::membership(cx) > Membership::None;
+            match services(cx).library.read(cx).user() {
+                _ if is_member => "",
+                Some(_) => text::online_hint_better(),
+                None => text::online_hint_signed_out(),
+            }
+        }),
+    )
+    .words(text::online_words());
+    let offline = quality(
+        "quality-downloads",
+        text::downloads(),
+        setting!(downloads.quality),
+        cx,
+    )
+    .hint(
+        too_good(
+            settings.downloads.quality,
+            (text::downloads_hint_no_member, text::downloads_hint_no_svip),
+            cx,
+        )
+        .unwrap_or_default(),
+    )
+    .words(text::downloads_words());
+    [online, offline]
+}
+
 impl Shows for Content {
     fn groups(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Vec<Group> {
         let settings = parts::now(cx);
         let (sound, fades) = (settings.sound.clone(), settings.crossfade.clone());
-
-        let wanted = sound.quality;
-        let online = quality(
-            "quality-online",
-            text::online(),
-            setting!(sound.quality),
-            cx,
-        )
-        .hint(
-            too_good(
-                wanted,
-                (text::online_hint_no_member, text::online_hint_no_svip),
-                cx,
-            )
-            .unwrap_or_else(|| {
-                let is_member = now::membership(cx) > Membership::None;
-                match services(cx).library.read(cx).user() {
-                    _ if is_member => "",
-                    Some(_) => text::online_hint_better(),
-                    None => text::online_hint_signed_out(),
-                }
-            }),
-        )
-        .words(text::online_words());
-        let wanted = settings.downloads.quality;
-        let offline = quality(
-            "quality-downloads",
-            text::downloads(),
-            setting!(downloads.quality),
-            cx,
-        )
-        .hint(
-            too_good(
-                wanted,
-                (text::downloads_hint_no_member, text::downloads_hint_no_svip),
-                cx,
-            )
-            .unwrap_or_default(),
-        )
-        .words(text::downloads_words());
+        let [online, offline] = qualities(cx);
 
         let follows = sound.output.is_none();
         let unplugged = Item::row("output-gone", text::unplugged(), move |_, cx| {

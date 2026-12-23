@@ -1,4 +1,4 @@
-### The first start: a welcome, then four steps with one choice each.
+### The first start: a welcome, then five steps.
 
 # Only for screen readers.
 onboarding-label = 欢迎使用 lapis
@@ -15,7 +15,6 @@ onboarding-leave = 退出
 onboarding-back = 上一步
 onboarding-next = 下一步
 onboarding-enter = 进入 lapis
-onboarding-skip-and-enter = 跳过，进入 lapis
 
 # The account.
 onboarding-sign-in-text = 使用网易云音乐账号登录，同步你的歌单、收藏和喜欢的歌曲。
@@ -43,13 +42,22 @@ onboarding-keep-quiet = 不上报
     .hint = 播放的歌曲不会出现在网易云音乐的「最近播放」中
 
 # The music on this computer. `.choose` is on the button of the system's file
-# dialog.
+# dialog. `onboarding-official` is beside a switch.
 onboarding-local = { common-local-music }
     .text = 选择文件夹，其中的歌曲会显示在「本地与下载」中。文件只会被读取，不会移动或上传。
     .choose = 选择文件夹
     .drop = 将文件夹拖放到此处
+onboarding-official = 使用网易云音乐的下载文件夹
 onboarding-folder-in-downloads = 「{ $folder }」中的歌曲在「下载」中
 onboarding-folder-failed = 「{ $folder }」添加失败
 
 # Beside a folder.
 onboarding-no-music = 未找到音乐
+
+# How good the sound is. In the table are what the qualities come in and how
+# large a song is; $size is one such as 9.6 MB.
+onboarding-quality = { common-quality }
+    .text = 音质越高，占用的流量和空间越大。之后可以在设置中更改。
+    .sizes = 每首歌曲的大小
+    .length = 按 4 分钟估算
+    .about = 约 { $size }

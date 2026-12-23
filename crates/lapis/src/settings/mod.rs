@@ -50,6 +50,7 @@ pub use self::parts::{change, now};
 pub use self::player::style_name;
 use self::put_back::{reset_all, usual};
 use self::search::Hit;
+pub use self::sound::{detail as quality_detail, qualities};
 use crate::services::services;
 use crate::shell::{installed, navigator};
 use crate::text::{common, settings as text};
