@@ -102,6 +102,12 @@ pub struct Access {
     pub exclusive: bool,
     /// The best quality the catalogue has, regardless of the account.
     pub best: Option<Quality>,
+    /// The best one this account can hear, and the best one it can have as a
+    /// file. `None` if that is none, or if the service does not tell.
+    #[serde(default)]
+    pub hears: Option<Quality>,
+    #[serde(default)]
+    pub keeps: Option<Quality>,
 }
 
 impl Song {
@@ -121,6 +127,8 @@ impl Access {
         tag: None,
         exclusive: false,
         best: None,
+        hears: None,
+        keeps: None,
     };
 
     /// With the same recording to play in its place, if the song cannot be had.

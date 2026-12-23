@@ -78,8 +78,9 @@ fn a_song_is_read_with_what_the_account_may_do() {
         {"id": {"unexpected": true}, "name": "Third"},
     ]);
     let privileges = json!([
-        {"id": 2, "st": -200, "pl": 0},
+        {"id": 2, "st": -200, "pl": 0, "plLevel": "none", "dlLevel": "none"},
         {"id": 1, "fee": 1, "payed": 1, "pl": 320000, "maxBrLevel": "hires",
+         "plLevel": "lossless", "dlLevel": "exhigh",
          "freeTrialPrivilege": null},
     ]);
     let answer = json!({"code": 200, "songs": songs, "privileges": privileges});
@@ -97,6 +98,9 @@ fn a_song_is_read_with_what_the_account_may_do() {
     assert_eq!(first.access.play, Playability::Playable);
     assert_eq!(first.access.tag, Some(Tag::Vip));
     assert_eq!(first.access.best, Some(Quality::HiRes));
+    assert_eq!(first.access.hears, Some(Quality::Lossless));
+    assert_eq!(first.access.keeps, Some(Quality::ExHigh));
+    assert_eq!((second.access.hears, second.access.keeps), (None, None));
     assert!(matches!(&first.album.artwork, Artwork::Remote(url) if url.ends_with("1.jpg")));
     assert_eq!(
         second.access.play,

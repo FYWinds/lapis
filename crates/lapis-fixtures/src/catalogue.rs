@@ -335,6 +335,12 @@ pub fn song(id: SongId) -> Option<Song> {
         },
         _ => Access::FREE,
     };
+    let best = Some(match (dice >> 40) % 3 {
+        0 => Quality::ExHigh,
+        1 => Quality::Lossless,
+        _ => Quality::HiRes,
+    });
+    let hears = best.filter(|_| access.play == Playability::Playable);
     Some(Song {
         id,
         title,
@@ -347,11 +353,10 @@ pub fn song(id: SongId) -> Option<Song> {
         released_at: Some(1_700_000_000_000 - (album * 31) as i64 * DAY),
         in_cloud: dice % 23 == 5,
         access: Access {
-            best: Some(match (dice >> 40) % 3 {
-                0 => Quality::ExHigh,
-                1 => Quality::Lossless,
-                _ => Quality::HiRes,
-            }),
+            best,
+            hears,
+            // Not everything that plays is given away as a file.
+            keeps: hears.filter(|_| !dice.is_multiple_of(11)),
             ..access
         },
     })

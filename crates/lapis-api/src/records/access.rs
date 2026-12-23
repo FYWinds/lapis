@@ -32,6 +32,9 @@ pub struct Privilege {
     #[serde(default, deserialize_with = "lax")]
     pub maxbr: i64,
     pub max_br_level: Option<String>,
+    /// What the account can hear, and what it can have as a file.
+    pub pl_level: Option<String>,
+    pub dl_level: Option<String>,
     #[serde(default, deserialize_with = "lax")]
     pub free_trial_privilege: FreeTrial,
 }
@@ -158,6 +161,8 @@ pub fn access(privilege: Option<&Privilege>, is_member: bool) -> Access {
         tag: tag(privilege, is_member),
         exclusive: privilege.flag & FLAG_EXCLUSIVE != 0,
         best: best(privilege),
+        hears: privilege.pl_level.as_deref().and_then(quality_named),
+        keeps: privilege.dl_level.as_deref().and_then(quality_named),
     }
 }
 
