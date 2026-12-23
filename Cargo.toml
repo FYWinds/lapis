@@ -93,12 +93,11 @@ opt-level = 2
 [profile.release]
 strip = "symbols"
 
-# What is published. Two thirds of the size of a release build, but it takes many
-# times as long to make.
+# What is published: about 70 % of the size of a release build. Fat LTO would
+# save another tenth, but works on one core and takes three times as long.
 [profile.dist]
 inherits = "release"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 opt-level = "s"
 
 # These work on every sample, pixel, glyph or byte.
