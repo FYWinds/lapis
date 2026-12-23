@@ -4,8 +4,9 @@ use super::*;
 use crate::testing::{self, PATIENCE};
 
 struct Home {
-    dir: tempfile::TempDir,
     meter: Option<Meter>,
+    /// Goes last: nothing in it can be deleted while it is open.
+    dir: tempfile::TempDir,
 }
 
 impl Home {

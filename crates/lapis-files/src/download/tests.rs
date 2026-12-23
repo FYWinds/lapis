@@ -19,11 +19,12 @@ use crate::{
 const COVER: &[u8] = b"\xFF\xD8\xFFcover";
 
 struct Home {
-    dir: tempfile::TempDir,
     service: Service,
     clock: Clock,
     settings: DownloadSettings,
     downloads: Option<Downloads>,
+    /// Goes last: nothing in it can be deleted while it is open.
+    dir: tempfile::TempDir,
 }
 
 impl Home {

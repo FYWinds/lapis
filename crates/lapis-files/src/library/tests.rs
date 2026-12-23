@@ -10,9 +10,10 @@ use crate::{
 };
 
 struct Home {
-    dir: tempfile::TempDir,
     music: PathBuf,
     library: Option<Library>,
+    /// Goes last: nothing in it can be deleted while it is open.
+    dir: tempfile::TempDir,
 }
 
 impl Home {
