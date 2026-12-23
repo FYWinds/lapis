@@ -1,199 +1,74 @@
+<div align="center">
+
+<img src="crates/lapis/assets/lapis.png" width="96" alt="">
+
 # lapis
 
-A desktop client for NetEase Cloud Music (网易云音乐) on Windows, made with gpui.
-It signs in with the user's own account: home page, search, library, playlists,
-albums, artists, charts, podcasts, comments and private roaming, a full page for
-the song that plays, lyrics on the desktop and a mini player. Tracks are played
-without gaps or crossfaded, with an equalizer. Songs can be downloaded, the
-user's own files can be put into the cloud drive, and the music that is on the
-computer already is in the library as well. The interface is in Chinese.
+**网易云音乐的第三方 Windows 客户端**
 
-This is a third-party client. It is not affiliated with, authorized by or
-endorsed by NetEase. What can be played depends on the account.
+原生、轻快，只做听歌这件事。
 
-Work in progress: there is no release yet.
+[![下载](https://img.shields.io/github/v/release/FYWinds/lapis?include_prereleases&label=%E4%B8%8B%E8%BD%BD&color=ef5468)](https://github.com/FYWinds/lapis/releases)
+[![检查](https://img.shields.io/github/actions/workflow/status/FYWinds/lapis/check.yml?branch=main&label=%E6%A3%80%E6%9F%A5)](https://github.com/FYWinds/lapis/actions/workflows/check.yml)
+[![许可证](https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-blue)](LICENSE)
 
-This repository builds on its own and holds no request-signing material.
-Requests go out unsigned unless a sign backend is set up in the settings: a
-server, or a library on this computer, that implements
-`crates/lapis-signer-api`. Signing in and playing work without one.
+[下载](#下载) · [功能](#功能) · [签名服务](#签名服务) · [English](README.en.md)
 
-## Building
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.webp">
+  <img src="docs/images/home-light.webp" alt="首页">
+</picture>
 
-It takes [rustup](https://rustup.rs), the C++ build tools of Visual Studio and a
-Windows SDK, whose `rc.exe` and `fxc.exe` are used.
+</div>
 
-```
-cargo run                 # the client
-cargo dev                 # the development build (feature `devtools`)
-cargo test --workspace --features lapis/devtools
-```
+## 优点
 
-The toolchain is pinned in `rust-toolchain.toml`. gpui comes from a fork that
-adds effect layers, glass and shaders of the application and gets over a lost
-graphics device, pinned to one commit through `[patch.crates-io]` in
-`Cargo.toml`.
+- **原生**：用 Rust 编写，界面由显卡绘制，没有内嵌浏览器。安装包约 30 MB。
+- **干净**：没有广告、直播和商城。
+- **好看**：玻璃质感，颜色跟随封面；深浅两套主题，三种首页，三种播放页。
+- **好听**：无缝播放、交叉淡化、响度均衡、十段均衡器。
+- **尊重隐私**：不收集使用数据和日志，是否上报播放记录由你决定。
 
-A test is there for something a user would suffer from, and that no other test
-notices: break the code, and only then is it known whether it does. There are none
-for looks, for tables that repeat the code, or for what Windows and other people's
-libraries do. None waits for real time: clocks are handed in and moved on by the
-test, and what another thread does is waited for by being told. They run in any
-order, and in a random one on GitHub.
+<div align="center">
+<img src="docs/images/playing.webp" width="71%" alt="播放页，歌词逐字高亮"> <img src="docs/images/mini.webp" width="27.3%" alt="迷你播放器">
+</div>
 
-The examples of `lapis-api`, `lapis-player` and `lapis-files` try out their
-crates on the terminal. With `--live` they talk to the real service with the
-user's own account; without it they send nothing.
+## 功能
 
-## Packages
-
-`packaging/pack.ps1` makes all packages of the version in `Cargo.toml` and puts
-what belongs to its release into `dist/<version>`. It takes PowerShell 7 and a
-.NET SDK, 8 or newer, for `vpk`, which it gets by itself. The part of the version
-in `CHANGELOG.md` is what the release on GitHub says, and what lapis shows about
-the new version.
-
-With `-Version 0.2.0-nightly.20261223.1` it makes a preview, whose text is the
-part of `CHANGELOG.md` that is not released yet. Previews are offered to those
-who have chosen them in the settings. Nobody is taken back to a lower version:
-who no longer wants previews keeps the one there is until the next version.
-
-| Package | Where the program is | Where its data is | Who updates it |
-|---|---|---|---|
-| `…-setup.exe` | `%LOCALAPPDATA%\FYWinds.Lapis` | `%LOCALAPPDATA%\lapis` | lapis |
-| `…-portable.zip` | where it was unpacked, in `current` | beside that, in `data` | lapis |
-| `….zip`, `lapis.json` for scoop | up to the package manager or the user | `%LOCALAPPDATA%\lapis` | whoever put it there; lapis only says that there is a new version |
-
-The first two are made with [Velopack](https://velopack.io), whose `Update.exe`
-puts a new version in the place of the old one. lapis looks for one at the start,
-which can be turned off, and loads it only when asked to: what has changed since
-the version before, or all of it where that is not possible. If it cannot take
-over, the old one starts again.
-
-Uninstalling removes the program and leaves the data. A portable copy can be
-moved with all it has, but who is signed in is encrypted for the user of the
-computer: somewhere else one has to sign in again.
-
-An update is only small if the full `.nupkg` of the version before is in
-`dist/updates` when the new one is packed. After packing on another computer it
-has to be taken from its release first. Before a preview comes whatever is
-released before it, before any other version the last that is no preview. The
-first update of a portable copy is always all of it, as it has nothing to go on
-from.
-
-### Trying updates
-
-Updates can be tried on one computer, with development builds:
-
-```
-packaging/pack.ps1 -Development        # and once more with a higher -Version
-packaging/mock-github.ps1              # answers like GitHub, with what is in dist
-```
-
-Unpack the portable package of the older version and start its `lapis dev.exe`
-with `LAPIS_DEV_RELEASES` set to the address that the second script prints, and with
-`LAPIS_DEV_DATA=made-up`. `Get-Help packaging/mock-github.ps1 -Detailed` tells
-which failures it can make up. A development build asks nobody for updates
-without that variable.
-
-## Crates
-
-| Crate | Purpose |
+| 类别 | 已实现 |
 |---|---|
-| `lapis` | The application: windows, pages, routing, what is in the taskbar and the tray. `src/engine` puts the crates below together and knows nothing of the interface; `src/services.rs` is where the two meet. The rest is sorted by what it is about: `src/app` is what the program has once, `src/data` what is known, `src/playing` what plays, `src/things` what can be done with songs and lists, `src/shell` the frame around the pages |
-| `lapis-model` | What the other crates talk to each other in: songs, accounts, playback, and `Backend`, which is all the interface knows of a music service. No network, no interface |
-| `lapis-api` | The music service behind `Backend`: sign-in, the library, the catalogue, search, home page, comments, podcasts, the cloud drive, sound and downloads. Takes care of the proxy, of the sign backend and of which device the service sees. `cargo run -p lapis-api --example console` tries it on the terminal |
-| `lapis-disk` | What everything that keeps files needs: writing them safely, encrypting them for the Windows user, one process at a time, and telling others of changes |
-| `lapis-device` | The device identity shown to the service, derived from the machine or made up |
-| `lapis-player` | The play queue and play modes, and getting the sound of the current song |
-| `lapis-audio` | Decodes and plays sound: gapless and crossfaded tracks, even loudness, the equalizer, output devices. Knows nothing about songs or networks |
-| `lapis-files` | Music files on this computer: the library of the user's own folders, tags and lyrics, downloads, and uploads to the cloud drive. `cargo run -p lapis-files --example download` tries a download |
-| `lapis-store` | What is kept on this computer between two runs: the settings as a text file, and a database of what was searched, heard and seen |
-| `lapis-text` | Makes functions of the texts in `locales/` when the client is built, see [Texts](#texts) |
-| `lapis-ui` | Design tokens and components. Behaviour comes from `gpui-base`, the looks are defined here |
-| `lapis-licenses` | The licences of everything that is built into the program, collected at build time |
-| `lapis-experiments` | Temporary switches between alternative behaviours, declared in code; `src/registry.rs` lists all of them |
-| `lapis-devtools` | Development mode. Linked only with the `devtools` feature |
-| `lapis-fixtures` | A made-up music service and an output nobody hears, for the development build and for tests |
-| `lapis-dev-bridge` | Client of the development feedback bridge, see `docs/dev-bridge.md` |
-| `no-ureq` | Stands in for the HTTP client that Velopack brings along: what lapis loads goes by its own, with the proxy of the user |
-| `lapis-signer-api` | Wire contract between the client and a sign backend: operation codes, message types, error codes |
+| **发现** | 首页推荐、每日推荐、私人漫游、心动模式、排行榜、搜索 |
+| **音乐库** | 喜欢、收藏、最近播放、云盘；新建、编辑和排序歌单；评论 |
+| **播客** | 订阅和更新、倍速播放、从上次的位置继续 |
+| **播放** | 音质最高到超清母带（取决于会员）、播放队列、定时关闭、切换输出设备 |
+| **歌词** | 逐字高亮、翻译、音译、桌面歌词、迷你播放器 |
+| **本地** | 本地音乐库；下载歌曲，带封面、歌词和标签；升级音质；与官方客户端共用下载文件夹 |
+| **桌面** | 媒体键、全局快捷键、任务栏进度和按钮、托盘、Discord 状态 |
+| **其他** | 离线浏览、代理、界面缩放、应用内更新 |
 
-## Development build
+<div align="center">
+<img src="docs/images/playlist.webp" width="49.4%" alt="歌单，浅色主题"> <img src="docs/images/podcasts.webp" width="49.4%" alt="播客，深色主题">
+</div>
 
-`cargo dev` adds, on top of the client:
+## 下载
 
-- **Development panel** (`Ctrl+Shift+D`): override the treatment of any
-  experiment and see the windows follow at once; debug switches.
-- **Pick tool** (`Ctrl+Shift+C`): move the mouse to highlight an element, use
-  the wheel to move between inner and outer elements, click to select. The
-  panel shows which components the element belongs to and where they are
-  defined and used. Write a comment, add it to the list, and send the list to a
-  coding agent that implements `docs/dev-bridge.md`. Each comment travels with
-  the source locations and a picture of the element.
-- **Component gallery**: a page with the theme, every component in each of its
-  states, and the motion presets side by side. Light or dark and the colour
-  scheme are switched here.
-- **Scripts**: with `LAPIS_DEV_REMOTE` set to a directory, the windows can be
-  worked and pictured from a script. `crates/lapis-devtools/src/remote.rs` lists
-  the commands.
-- The page and the window frame are remembered, so a rebuild and restart comes
-  back to the same place.
+在 [Releases](https://github.com/FYWinds/lapis/releases) 下载，需要 64 位 Windows。
 
-Its files live in `%LOCALAPPDATA%\lapis\dev` (`LAPIS_DEV_DIR` overrides).
+- **安装版** `…-setup.exe`：适合大多数人。
+- **便携版** `…-portable.zip`：解压即用，数据放在程序旁边。
 
-It talks to the music service like the client does. With `LAPIS_DEV_DATA=made-up`,
-or the choice in the development panel, it makes everything up instead: nothing
-is sent, nothing is heard, and its data is kept in `lapis-made-up` in the
-temporary directory (or in `LAPIS_DEV_DIR`), never in the real place.
+安装包没有代码签名。如果 Windows 弹出提示，点“更多信息”，再点“仍要运行”。
 
-## Look
+## 签名服务
 
-Everything visible is defined in `crates/lapis-ui`:
+网易云音乐的新版接口要求对请求签名，**本仓库不包含签名的实现**。
 
-- `theme.rs`: the design tokens. There is a dark and a light palette, chosen
-  by hand or following the system, and a colour scheme is one accent colour
-  on top of either.
-- `motion.rs`: the timing of every animation. Positions and sizes use springs,
-  colours and opacity use timed transitions.
-- `icon.rs`: the icon set, embedded in the binary. The drawings are from
-  [Lucide](https://lucide.dev) (ISC licence, `crates/lapis-ui/assets/LICENSE-lucide`).
-- `logo.rs`: the logo, in the windows and as the pictures the system shows. Its
-  marks in `assets/marks` are our own. After a change to them
-  `cargo run -p lapis-ui --example draw-icon` draws the icon of the program anew.
-- The components: buttons, toggles, checkboxes, sliders, segmented controls
-  and tabs, a select, menus (context and dropdown), popovers, dialogs, toasts,
-  skeletons, avatars, and the larger pieces the shell is made of.
+不设置也能登录和播放，这时使用旧版接口。如果你有自己的签名服务，在“设置 → 签名服务”里填写地址，或选择本机扩展。接口定义在 [`lapis-signer-api`](crates/lapis-signer-api)。
 
-The interface font is Segoe UI Variable; Chinese text falls back to Noto Sans
-SC, then Microsoft YaHei UI.
+## 更多
 
-## Texts
+[从源码构建](docs/development.md) · [更新内容](CHANGELOG.md) · [隐私说明](docs/privacy.md) · [报告安全问题](SECURITY.md)
 
-What the interface says is not in the code. It is in
-`crates/lapis/locales/zh-CN/*.ftl` (and in `crates/lapis-ui/locales` for what
-components say by themselves), in the format of
-[Fluent](https://projectfluent.org). The build makes a function of each
-message: `common-songs` in `common.ftl` is `text::common::songs(count)`.
-A wrong name or a missing value does not compile, and a message that nobody
-uses is a warning. `crates/lapis-text` has the details.
+lapis 与网易云音乐官方无关。歌曲由网易云音乐提供，可播放的内容取决于你的账号。截图中的歌曲、歌手和封面均为虚构。
 
-A message is a whole sentence with places in it, never a piece of one. What
-several places say is in `common.ftl`.
-
-A new language is a new directory with the same files. What it lacks is said in
-Chinese, and the build lists it. Chinese is the only one so far, so the settings
-offer no choice.
-
-## Experiments
-
-An experiment is a temporary choice between ways of doing one thing. Declare it
-in `crates/lapis-experiments/src/registry.rs`; read it with
-`cx.experiment::<T>()`. The first treatment is the default; a release build
-always uses it, a development build can override it. Every experiment states
-when it is to be deleted and a review date, and a test fails once that date has
-passed.
-
-## License
-
-GPL-3.0-or-later. See `LICENSE`.
+以 [GPL-3.0-or-later](LICENSE) 许可证发布。

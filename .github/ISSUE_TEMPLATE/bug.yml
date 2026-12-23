@@ -1,0 +1,37 @@
+name: 问题反馈
+description: 出错、崩溃，或者和预期不一样
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么，出现了什么，本来应该怎样。有截图更好。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: lapis 版本
+      description: 在“设置 → 关于”里
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: Windows 11 25H2
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 在“设置 → 关于 → 日志文件”里打开文件夹，把最新的一份拖到这里。提交前请看一眼有没有不想公开的内容。
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: 确认
+      options:
+        - label: 已经搜索过，没有相同的反馈
+          required: true
