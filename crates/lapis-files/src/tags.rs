@@ -294,14 +294,22 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
             let properties = &found.properties;
             let mut duration = Some(properties.duration()).filter(|length| !length.is_zero());
             let mut kbps = properties.audio_bitrate().filter(|kbps| *kbps > 0);
+            let mut sample_rate = properties.sample_rate().unwrap_or(0);
             let mut plays = format.plays() && found.plays;
             // There are kinds of AAC that do not play, and not every file of one
             // says so.
             if matches!(format, Format::Aac | Format::M4a) {
                 match lapis_audio::probe(file.clone()) {
-                    // Nothing in the file tells, and the other guess goes by its
-                    // first moment alone.
-                    Ok(sound) if format == Format::Aac => (duration, kbps) = (sound.duration, None),
+                    Ok(sound) => {
+                        // The tables can be about the half of HE-AAC that others
+                        // decode.
+                        sample_rate = sound.sample_rate;
+                        // Nothing in the file tells, and the other guess goes by its
+                        // first moment alone.
+                        if format == Format::Aac {
+                            (duration, kbps) = (sound.duration, None);
+                        }
+                    }
                     Err(lapis_audio::Error::Unsupported(_)) => plays = false,
                     _ => {}
                 }
@@ -321,7 +329,7 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
                 tags: found.tags,
                 duration,
                 bitrate,
-                sample_rate: properties.sample_rate().unwrap_or(0),
+                sample_rate,
                 bit_depth: properties.bit_depth().unwrap_or(0),
                 gain: found.gain,
                 peak: found.peak,
