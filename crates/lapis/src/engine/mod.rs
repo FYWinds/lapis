@@ -55,7 +55,7 @@ use lapis_fixtures::FakeBackend;
 pub use around::{Cached, is_proxy};
 pub use local::OwnFile;
 pub use network::Reach;
-pub use pictures::Pictures;
+pub use pictures::{Pictures, public_address};
 pub use queue::EpisodeSpot;
 pub use session::{Change, Changed};
 

@@ -18,6 +18,7 @@ use super::{
     machine::{Releases, pretend},
 };
 use crate::app::updates::Load;
+use crate::desktop::discord::Place;
 use crate::engine::{
     Source,
     releases::{Found, Package, Progress, Release, Trouble},
@@ -88,6 +89,19 @@ pub fn space(real: Space, cx: &App) -> Space {
         real.free
     };
     Space { free, ..real }
+}
+
+/// Where Discord is told what plays, as this application. `None` if nowhere.
+/// `LAPIS_DEV_DISCORD_ID` names another application, and
+/// `LAPIS_DEV_DISCORD_PIPE` what the pipe is called before its number. What is
+/// made up only goes to a pipe that was named.
+pub fn discord(application: Option<&str>, cx: &App) -> Option<Place> {
+    let named = std::env::var("LAPIS_DEV_DISCORD_ID").ok();
+    let usual = Place::usual(named.or_else(|| application.map(Into::into))?);
+    match std::env::var("LAPIS_DEV_DISCORD_PIPE") {
+        Ok(pipe) => Some(Place { pipe, ..usual }),
+        Err(_) => (!cx.has_global::<MadeUp>()).then_some(usual),
+    }
 }
 
 /// What was heard on this machine, for a profile that has nothing yet.

@@ -204,11 +204,15 @@ fn downloading(
         .action(common::see(), |_, cx| navigator::go(Route::Downloads, cx))
 }
 
+/// Where something of the catalogue is on the web.
+pub fn web_address(kind: &str, id: u64) -> String {
+    format!("https://music.163.com/{kind}?id={id}")
+}
+
 /// Puts the address of something on the web into the clipboard, for who says so
 /// by other means than [`copy_link`].
 pub fn put_link(kind: &str, id: u64, cx: &mut App) {
-    let address = format!("https://music.163.com/{kind}?id={id}");
-    clipboard::write(address, cx);
+    clipboard::write(web_address(kind, id), cx);
 }
 
 /// Puts the address of something on the web into the clipboard.

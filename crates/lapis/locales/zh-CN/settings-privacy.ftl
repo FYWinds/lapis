@@ -6,6 +6,11 @@ settings-privacy-report = 上报播放记录
     .hint-off = 在 lapis 播放的歌曲不会记入账号的最近播放
     .words = 历史 听歌 隐私 上传
 
+# Friends and members of the same servers see it there.
+settings-privacy-discord = 在 Discord 中显示正在播放的内容
+    .hint = 开启后，其他人可在你的 Discord 资料中看到你在听的歌曲或播客，以及播放进度
+    .words = 动态 状态 活动 好友 正在听 Rich Presence RPC
+
 # There is no switch for this one: it is always off.
 settings-privacy-telemetry = 使用数据和日志
     .hint = lapis 不收集使用数据和日志，此项无法开启

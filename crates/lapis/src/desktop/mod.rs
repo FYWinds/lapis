@@ -1,9 +1,11 @@
 //! What there is of lapis outside of its window: the icon in the notification
 //! area and its menu, the buttons and the progress on the taskbar, the media
 //! controls of the system, and its notifications. And what the system does for
-//! lapis: starting it, and passing on keys that are pressed elsewhere.
+//! lapis: starting it, and passing on keys that are pressed elsewhere. And what
+//! another program shows of it.
 
 pub mod autostart;
+pub mod discord;
 mod geometry;
 pub mod hotkeys;
 mod icon;
@@ -204,6 +206,7 @@ fn hides_on_close(cx: &App) -> bool {
 /// Call once, when there are services.
 pub fn start(cx: &mut App) {
     lyrics::start(cx);
+    discord::start(cx);
     let Some(desktop) = cx.try_global::<Desktop>() else {
         return;
     };

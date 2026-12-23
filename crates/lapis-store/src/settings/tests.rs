@@ -123,6 +123,7 @@ fn unusual() -> Settings {
         },
         privacy: Privacy {
             report_plays: false,
+            show_in_discord: true,
             random_device: true,
         },
         signing: Signing {

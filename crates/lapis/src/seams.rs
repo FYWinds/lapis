@@ -10,6 +10,7 @@ use lapis_files::Space;
 use lapis_store::UnfinishedEpisode;
 
 use crate::app::updates::Load;
+use crate::desktop::discord::Place;
 use crate::engine::{
     Source,
     releases::{Found, Package, Trouble},
@@ -88,6 +89,11 @@ pub fn picks(_: &App) -> Option<Task<Vec<PathBuf>>> {
 
 pub fn space(real: Space, _: &App) -> Space {
     real
+}
+
+/// Where Discord is told what plays, as this application. `None` if nowhere.
+pub fn discord(application: Option<&str>, _: &App) -> Option<Place> {
+    application.map(Place::usual)
 }
 
 /// What was heard on this machine, for a profile that has nothing yet.

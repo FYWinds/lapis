@@ -522,6 +522,13 @@ fn secure(address: &str) -> Result<Url> {
     Ok(url)
 }
 
+/// Where anybody gets a picture that is at least so wide, without this program.
+/// `None` for one that is nowhere but here.
+pub fn public_address(address: &str, pixels: u32) -> Option<String> {
+    let url = secure(&plain(address, side(address, pixels))).ok()?;
+    (url.scheme() == "https").then(|| url.into())
+}
+
 /// What kept a request from being answered to its end.
 fn broken(error: reqwest::Error) -> Error {
     // Anything but a wrong request is the way there: no connection, one that
@@ -644,6 +651,18 @@ mod tests {
         while !path.exists() {
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn others_only_get_addresses_that_work_for_them() {
+        let address = |address: &str| public_address(address, 400);
+        assert_eq!(
+            address("http://p1.music.126.net/a.jpg").as_deref(),
+            Some("https://p1.music.126.net/a.jpg?param=400y400")
+        );
+        assert_eq!(address("http://example.org/a.jpg"), None);
+        assert_eq!(address("made-up:cover"), None);
+        assert_eq!(address(""), None);
     }
 
     #[test]
