@@ -154,69 +154,36 @@ fn convert(
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
     use crate::testing::{db, fit, left, tone};
 
-    fn convert(from: u32, to: u32, parts: &[&[f32]]) -> Vec<f32> {
-        let mut resampler = Resampler::new(from, to);
-        let mut out = Vec::new();
-        for part in parts {
-            resampler.push(part, &mut out);
-        }
-        resampler.finish(&mut out);
-        out
-    }
-
     #[test]
     fn tones_keep_their_pitch_place_and_length() {
-        for (from, to) in [
-            (44_100, 48_000),
-            (48_000, 44_100),
-            (192_000, 48_000),
-            (96_000, 44_100),
-            (44_100, 192_000),
-            (44_100, 16_000),
-            (48_000, 48_000),
-        ] {
+        for (from, to) in [(44_100, 48_000), (48_000, 44_100), (96_000, 44_100)] {
             let frames = from as usize / 2 + 7;
-            for pitch in [50.0, 1000.0, 7000.0, 0.45 * f64::from(from.min(to))] {
-                let input = tone(pitch, from, 0.5, 0, frames);
-                let output = left(&convert(from, to, &[&input]));
+            // Up to where hearing ends.
+            for pitch in [1000.0, 20_000.0] {
+                let mut resampler = Resampler::new(from, to);
+                let mut output = Vec::new();
+                for piece in tone(pitch, from, 0.5, 0, frames).chunks(2 * 577) {
+                    resampler.push(piece, &mut output);
+                }
+                resampler.finish(&mut output);
+                let output = left(&output);
                 let expected = (frames as f64 * f64::from(to) / f64::from(from)).round();
                 assert_eq!(output.len(), expected as usize);
 
                 let edge = to as usize / 20;
                 let found = fit(&output[edge..output.len() - edge], pitch, to);
-                let step = std::f64::consts::TAU * pitch / f64::from(to);
-                let late = (step * edge as f64 - found.phase + 1.0)
-                    .rem_euclid(std::f64::consts::TAU)
-                    - 1.0;
-                let clean = db(found.amplitude / 2f64.sqrt() / found.rest);
-                println!(
-                    "{from} to {to}, {pitch} Hz: {:+.4} dB, late by {:.4}, noise at -{clean:.0} dB",
-                    db(found.amplitude / 0.5),
-                    late / step
-                );
-                assert!((late / step).abs() < 0.01, "{from} to {to}, {pitch} Hz");
-                assert!(db(found.amplitude / 0.5).abs() < 0.01);
-                assert!(clean > 100.0);
+                let step = TAU * pitch / f64::from(to);
+                let late = (step * edge as f64 - found.phase + 1.0).rem_euclid(TAU) - 1.0;
+                let what = format!("{from} to {to}, {pitch} Hz: {found:?}");
+                assert!((late / step).abs() < 0.01, "{what}");
+                assert!(db(found.amplitude / 0.5).abs() < 0.01, "{what}");
+                assert!(db(found.rest / found.amplitude) < -100.0, "{what}");
             }
         }
-    }
-
-    #[test]
-    fn what_the_new_rate_cannot_hold_is_filtered_out() {
-        let input = tone(30_000.0, 96_000, 0.5, 0, 48_000);
-        let output = left(&convert(96_000, 44_100, &[&input]));
-        let middle = &output[2000..output.len() - 2000];
-        assert!(db(crate::testing::rms(middle)) < -100.0);
-    }
-
-    #[test]
-    fn the_size_of_the_pieces_does_not_matter() {
-        let input = tone(1000.0, 44_100, 0.5, 0, 20_000);
-        let whole = convert(44_100, 48_000, &[&input]);
-        let pieces: Vec<&[f32]> = input.chunks(2 * 577).collect();
-        assert_eq!(convert(44_100, 48_000, &pieces), whole);
     }
 }

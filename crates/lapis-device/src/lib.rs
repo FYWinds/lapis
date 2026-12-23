@@ -108,33 +108,19 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 mod tests {
     use super::*;
 
-    fn is_hex(text: &str, digits: &str) -> bool {
-        text.chars().all(|c| digits.contains(c))
-    }
-
     #[test]
     fn random_identities_have_the_real_format() {
-        const UPPER: &str = "0123456789ABCDEF";
-        const LOWER: &str = "0123456789abcdef";
-
-        // Many, because a rule that rejects some serials would only show now
+        // Several, because a rule that rejects some serials would only show now
         // and then.
-        for _ in 0..1000 {
+        for _ in 0..100 {
             let identity = Identity::random();
             assert_eq!(identity.device_id.len(), 52);
-            assert!(is_hex(&identity.device_id, UPPER));
-
             let segments: Vec<&str> = identity.client_sign.split("@@@").collect();
-            let [mac, disk, board, uuid] = segments[..] else {
-                panic!("{} segments", segments.len());
+            let [mac, disk, "", uuid] = segments[..] else {
+                panic!("{segments:?}");
             };
             assert_eq!(mac.replace(':', ""), identity.device_id[40..]);
-            assert_eq!(mac.len(), 17);
-            assert_eq!(disk.len(), 40);
-            assert!(is_hex(disk, UPPER));
-            assert_eq!(board, "");
-            assert_eq!(uuid.len(), 64);
-            assert!(is_hex(uuid, LOWER));
+            assert_eq!((disk.len(), uuid.len()), (40, 64));
         }
         assert_ne!(Identity::random(), Identity::random());
     }

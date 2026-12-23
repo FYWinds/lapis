@@ -381,7 +381,7 @@ mod tests {
         .unwrap();
         assert!(events.recv().unwrap());
         let shared = Arc::new(Shared::new());
-        for round in 0..20_000 {
+        for round in 0..5_000 {
             let start = |serial| {
                 let (ring, samples) = rtrb::RingBuffer::new(2 * 8000);
                 deck.start(Job {

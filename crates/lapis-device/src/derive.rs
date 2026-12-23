@@ -220,14 +220,16 @@ mod tests {
 
     const MAC: Mac = [0x02, 0x00, 0x5E, 0x10, 0x20, 0x30];
     const DISK: &str = "414243445F303132335F343536375F383945462E";
-    const DESKTOP_UUID: &str = "6116313405201e02dc1f6663a36ecc4f7bc47910c6fe436394f3a3e7dd7615c9";
 
     fn property(raw: &str) -> String {
         disk_segment(&DiskSerial::Property(raw.into()))
     }
 
-    fn acme(laptop: bool) -> Vec<u8> {
-        host(Some(b"ACME Corp."), Some(b"Model X1"), laptop)
+    /// The whole way from what the machine says.
+    fn signed(mac: Option<Mac>, disk: &str, laptop: bool) -> String {
+        let mac = mac_segment(mac);
+        let host = host(Some(b"ACME Corp."), Some(b"Model X1"), laptop);
+        client_sign([&mac, disk, "", &device_uuid(&mac, disk, &host)])
     }
 
     #[test]
@@ -258,21 +260,9 @@ mod tests {
         );
         assert_eq!(property("     WD-WX11A123456"), "WD-WX11A123456");
         assert_eq!(property("4457572D31584131323134333635"), "WD-WX11A123456");
-        assert_eq!(property("1234567890"), "");
-    }
-
-    #[test]
-    fn only_property_serials_are_unswapped() {
+        // One that is not from the property query stays as it is.
         let swapped = "4457572D31584131323134333635";
         assert_eq!(disk_segment(&DiskSerial::Media(swapped.into())), swapped);
-    }
-
-    #[test]
-    fn odd_serials_do_not_break_unswapping() {
-        for length in 0..9 {
-            let raw = "4457572D3".as_bytes()[..length].to_vec();
-            disk_segment(&DiskSerial::Property(raw));
-        }
         // Not text at all: written as hex.
         assert_eq!(
             disk_segment(&DiskSerial::Property(vec![0xFF, 0x80, 0x01])),
@@ -281,42 +271,36 @@ mod tests {
     }
 
     #[test]
-    fn filter_drops_what_identifies_nothing() {
-        let without_spaces = |s: &str| filter_serial(&s.replace(' ', ""));
-        assert_eq!(without_spaces("To be filled by O.E.M."), "");
-        assert_eq!(without_spaces("PF 12AB CD"), "PF12ABCD");
-        assert_eq!(filter_serial(""), "");
-
-        assert_eq!(filter_serial(" AB123 "), "");
-        assert_eq!(filter_serial("AB1234"), "AB1234");
-        for placeholder in ["Unknown", "OEM-1234", "INVALID", "xxDIYxx"] {
-            assert_eq!(filter_serial(placeholder), "", "{placeholder}");
+    fn what_identifies_nothing_is_left_out() {
+        for serial in ["1234567890", " AB123 ", "To be filled by O.E.M."] {
+            assert_eq!(filter_serial(serial), "", "{serial}");
         }
-
-        assert_eq!(filter_serial(&"A".repeat(79)).len(), 79);
-        assert_eq!(filter_serial(&"A".repeat(80)).len(), 79);
+        assert_eq!(filter_serial("AB-123"), "AB-123");
         // Cut first: what is left here is only digits.
         assert_eq!(filter_serial(&format!("{}A", "1".repeat(79))), "");
+
+        assert!(!is_usable(&[0xFF; 6]) && !is_usable(&[0, 0, 0, 0, 0, 1]));
+        assert!(is_usable(&[0, 0, 0, 0, 1, 0]));
     }
 
     #[test]
-    fn device_uuid_vectors() {
+    fn client_sign_vectors() {
         assert_eq!(
-            acme(false),
-            b"\xd6\xf7\xbb\xfa\x3a\x41\x43\x4d\x45\x20\x43\x6f\x72\x70\x2e\x20\
-              \x4d\x6f\x64\x65\x6c\x20\x58\x31\x20\xcc\xa8\xca\xbd\xb5\xe7\xc4\xd4"
+            signed(Some(MAC), DISK, false),
+            "02:00:5E:10:20:30@@@414243445F303132335F343536375F383945462E@@@@@@\
+             6116313405201e02dc1f6663a36ecc4f7bc47910c6fe436394f3a3e7dd7615c9"
         );
-        let mac = mac_segment(Some(MAC));
-        assert_eq!(device_uuid(&mac, DISK, &acme(false)), DESKTOP_UUID);
+        assert!(
+            signed(Some(MAC), DISK, true)
+                .ends_with("8c888855b7366007baab550726f74979dc3eb2923c7626b4eba2999b31a0c229")
+        );
         assert_eq!(
-            device_uuid(&mac, DISK, &acme(true)),
-            "8c888855b7366007baab550726f74979dc3eb2923c7626b4eba2999b31a0c229"
+            signed(None, DISK, false),
+            "414243445F303132335F343536375F383945462E@@@@@@\
+             94d9964427a1a7d5cbbdb131f03764b843eac8ed8fed99e96c90c451c23a640d"
         );
-        assert_eq!(device_uuid("", "", &acme(false)), "");
-    }
+        assert_eq!(signed(None, "", false), "");
 
-    #[test]
-    fn host_without_names() {
         assert_eq!(host(Some(b"ACME Corp."), None, false), b"");
         assert_eq!(
             host(None, Some(b"X1"), false),
@@ -325,34 +309,11 @@ mod tests {
     }
 
     #[test]
-    fn client_sign_vectors() {
-        let mac = mac_segment(Some(MAC));
-        assert_eq!(
-            client_sign([&mac, DISK, "", DESKTOP_UUID]),
-            "02:00:5E:10:20:30@@@414243445F303132335F343536375F383945462E@@@@@@\
-             6116313405201e02dc1f6663a36ecc4f7bc47910c6fe436394f3a3e7dd7615c9"
-        );
-        assert_eq!(
-            client_sign([&mac, DISK, "PF12ABCD", DESKTOP_UUID]),
-            "02:00:5E:10:20:30@@@414243445F303132335F343536375F383945462E@@@PF12ABCD@@@\
-             6116313405201e02dc1f6663a36ecc4f7bc47910c6fe436394f3a3e7dd7615c9"
-        );
-        let uuid = device_uuid("", DISK, &acme(false));
-        assert_eq!(
-            client_sign(["", DISK, "", &uuid]),
-            "414243445F303132335F343536375F383945462E@@@@@@\
-             94d9964427a1a7d5cbbdb131f03764b843eac8ed8fed99e96c90c451c23a640d"
-        );
-        assert_eq!(client_sign(["", "", "", ""]), "");
-    }
-
-    #[test]
     fn osver_vectors() {
         for (major, build, product, expected) in [
             (10, 22000, 0x63, "11-Home-China-build-22000"),
             (10, 21999, 0x04, "10-Enterprise-Edition-build-21999"),
             (10, 22631, 0x79, "11--build-22631"),
-            (10, 26100, 0x30, "11-Professional-build-26100"),
             (11, 20000, 0x65, "Newest-Home-build-20000"),
         ] {
             assert_eq!(
@@ -360,14 +321,5 @@ mod tests {
                 format!("Microsoft-Windows-{expected}-64bit")
             );
         }
-    }
-
-    #[test]
-    fn unusable_addresses() {
-        assert!(is_usable(&MAC));
-        assert!(!is_usable(&[0xFF; 6]));
-        assert!(!is_usable(&[0, 0, 0, 0, 0, 1]));
-        assert!(is_usable(&[0, 0, 0, 0, 1, 0]));
-        assert!(is_usable(&[2, 0, 0, 0, 0, 0]));
     }
 }

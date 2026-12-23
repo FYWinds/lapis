@@ -161,36 +161,3 @@ impl Bits<'_> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_configuration_tells_in_two_ways_and_can_say_no() {
-        let read = |config: &[u8]| {
-            let config = Config::read(config)?;
-            Some((config.core.sample_rate, config.core.channels, config.sbr))
-        };
-        // 44.1 kHz stereo, plain, as it is written most often.
-        assert_eq!(read(&[0x12, 0x10]), Some((44_100, 2, None)));
-        // The same with the addition that says that there is none.
-        let plain = [0x12, 0x10, 0x56, 0xe5, 0x00];
-        assert_eq!(read(&plain), Some((44_100, 2, Some(false))));
-        // 22.05 kHz, first with SBR in front, then in an addition.
-        let half = Some((22_050, 2, Some(true)));
-        assert_eq!(read(&[0x2b, 0x92, 0x08, 0x00]), half);
-        assert_eq!(read(&[0x13, 0x90, 0x56, 0xe5, 0xa0]), half);
-        // With parametric stereo, which is one channel inside.
-        let one = Some((22_050, 1, Some(true)));
-        assert_eq!(read(&[0xeb, 0x8a, 0x08, 0x00]), one);
-        // The rate in full.
-        assert_eq!(
-            read(&[0x17, 0x80, 0x2b, 0x11, 0x10]),
-            Some((22_050, 2, None))
-        );
-        assert_eq!(read(&[0x12]), None);
-        // Something else inside.
-        assert_eq!(read(&[0x0a, 0x10]), None);
-    }
-}

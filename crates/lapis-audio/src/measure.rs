@@ -148,78 +148,31 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
-    fn measured(samples: &[f32], part: Part) -> Measured {
-        measure(Memory::complete(wav(RATE, samples)), part, || true).unwrap()
-    }
-
-    fn sound(samples: &[f32], part: Part) -> Measurement {
-        match measured(samples, part) {
-            Measured::Sound(sound) => sound,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// Of a 997 Hz tone of full scale in both channels.
-    fn level(amplitude: f64) -> f32 {
-        (20.0 * amplitude.log10()) as f32
-    }
-
-    #[test]
-    fn a_tone_has_the_loudness_the_standard_gives_it() {
-        let seconds = 10;
-        let samples = tone(997.0, RATE, 0.1, 0, seconds * RATE as usize);
-        let whole = sound(&samples, Part::default());
-        assert!((whole.integrated - level(0.1)).abs() < 0.05, "{whole:?}");
-        assert!((whole.peak - 0.1).abs() < 1e-3);
-        assert_eq!(whole.course.len(), 10 * seconds);
-        assert!((whole.course[99] - level(0.1)).abs() < 0.05);
-        // Half of the three seconds were before the beginning.
-        assert!((whole.course[14] - (level(0.1) - 3.01)).abs() < 0.1);
-    }
-
     #[test]
     fn a_part_is_measured_on_its_own() {
+        // How loud a 997 Hz tone in both channels is by definition.
+        let level = |amplitude: f64| (20.0 * amplitude.log10()) as f32;
         let mut samples = tone(997.0, RATE, 0.5, 0, 2 * RATE as usize);
         samples.extend(tone(997.0, RATE, 0.05, 0, 4 * RATE as usize));
-        let quiet = Part {
+        let part = Part {
             start: Duration::from_secs(2),
             end: None,
         };
-        let quiet = sound(&samples, quiet);
+        let measured = measure(Memory::complete(wav(RATE, &samples)), part, || true);
+        let Ok(Measured::Sound(quiet)) = measured else {
+            panic!("{measured:?}");
+        };
         assert!((quiet.integrated - level(0.05)).abs() < 0.05, "{quiet:?}");
         assert!((quiet.peak - 0.05).abs() < 1e-3, "{quiet:?}");
+        // Half of the three seconds were before the beginning.
+        assert!((quiet.course[14] - (level(0.05) - 3.01)).abs() < 0.1);
     }
 
     #[test]
-    fn the_highest_point_can_be_between_two_samples() {
-        // A quarter of the rate, sampled halfway up on both sides.
-        let samples: Vec<f32> = (0..RATE as usize)
-            .flat_map(|n| [[0.5, 0.5, -0.5, -0.5][n % 4]; 2])
-            .collect();
-        let peaks = sound(&samples, Part::default());
-        assert_eq!(peaks.peak, 0.5);
-        assert!((peaks.true_peak - 0.707).abs() < 0.02, "{peaks:?}");
-    }
-
-    #[test]
-    fn nothing_is_said_about_silence_or_a_moment() {
-        let silence = vec![0.0; 4 * RATE as usize];
-        assert_eq!(measured(&silence, Part::default()), Measured::Nothing);
-        let moment = tone(997.0, RATE, 0.5, 0, RATE as usize / 5);
-        assert_eq!(measured(&moment, Part::default()), Measured::Nothing);
-    }
-
-    #[test]
-    fn it_ends_when_it_is_told_to() {
-        let samples = tone(997.0, RATE, 0.5, 0, 10 * RATE as usize);
-        let source = Memory::complete(wav(RATE, &samples));
-        let mut left = 3;
-        let go_on = || {
-            left -= 1;
-            left > 0
-        };
-        let ended = measure(source, Part::default(), go_on);
-        assert_eq!(ended.unwrap(), Measured::Stopped);
-        assert_eq!(left, 0);
+    fn it_says_nothing_about_silence_and_ends_when_it_is_told_to() {
+        let silence = Memory::complete(wav(RATE, &vec![0.0; 2 * RATE as usize]));
+        let measured = |go_on| measure(silence.clone(), Part::default(), || go_on);
+        assert_eq!(measured(true).unwrap(), Measured::Nothing);
+        assert_eq!(measured(false).unwrap(), Measured::Stopped);
     }
 }

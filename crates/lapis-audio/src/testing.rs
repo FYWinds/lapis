@@ -15,7 +15,6 @@ use crate::ByteSource;
 pub const TONE: f64 = 1000.0;
 /// Where the tone in the files `first.*` and `second.*` is cut.
 pub const CUT: usize = 33333;
-pub const SECOND: usize = 20000;
 
 /// One of the files in `tests/audio`.
 pub fn audio(name: &str) -> Vec<u8> {
@@ -108,24 +107,6 @@ pub fn fit(samples: &[f64], frequency: f64, rate: u32) -> Tone {
     }
 }
 
-/// The exact frequency of a tone that is close to `about`, from how far its
-/// phase drifts between the two halves.
-pub fn frequency(samples: &[f64], about: f64, rate: u32) -> f64 {
-    let half = samples.len() / 2;
-    let (a, b) = (
-        fit(&samples[..half], about, rate).phase,
-        fit(&samples[half..2 * half], about, rate).phase,
-    );
-    let expected = TAU * about * half as f64 / f64::from(rate);
-    let drift = (b - a - expected).rem_euclid(TAU);
-    let drift = if drift > TAU / 2.0 {
-        drift - TAU
-    } else {
-        drift
-    };
-    about + drift * f64::from(rate) / TAU / half as f64
-}
-
 /// A file of which only the first bytes have arrived so far, or a complete one.
 pub struct Memory {
     data: Vec<u8>,
@@ -136,9 +117,8 @@ struct Loading {
     there: usize,
     broken: bool,
     waker: Option<Waker>,
-    /// Offsets that were asked for and do not follow the read before.
-    jumps: Vec<u64>,
-    end: u64,
+    /// Bytes given out so far.
+    given: u64,
 }
 
 impl Memory {
@@ -154,8 +134,7 @@ impl Memory {
                 there,
                 broken: false,
                 waker: None,
-                jumps: Vec::new(),
-                end: 0,
+                given: 0,
             }),
         })
     }
@@ -181,8 +160,9 @@ impl Memory {
         self.state.lock().unwrap().waker.is_some()
     }
 
-    pub fn jumps(&self) -> Vec<u64> {
-        std::mem::take(&mut self.state.lock().unwrap().jumps)
+    /// How many bytes were read since this was asked last.
+    pub fn given(&self) -> u64 {
+        std::mem::take(&mut self.state.lock().unwrap().given)
     }
 }
 
@@ -206,12 +186,9 @@ impl ByteSource for Memory {
             state.waker = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        if offset != state.end {
-            state.jumps.push(offset);
-        }
         let end = (start + buf.len()).min(state.there);
         buf[..end - start].copy_from_slice(&self.data[start..end]);
-        state.end = end as u64;
+        state.given += (end - start) as u64;
         Poll::Ready(Ok(end - start))
     }
 }
