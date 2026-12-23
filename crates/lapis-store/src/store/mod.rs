@@ -80,6 +80,17 @@ impl Store {
         &self.database
     }
 
+    /// Tells when nobody has the store or a profile of it any more and its files
+    /// are closed. Does not hold on to them itself.
+    pub fn closed(&self) -> impl Future<Output = ()> + Send + use<> {
+        let files = [&self.database, &self.cache].map(|file| file.replaced(u64::MAX));
+        async {
+            for file in files {
+                file.await;
+            }
+        }
+    }
+
     /// What belongs to an account, or to nobody while nobody is signed in.
     /// After a change of account, ask for another one.
     pub fn profile(&self, account: Option<UserId>) -> Profile {

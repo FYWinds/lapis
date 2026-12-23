@@ -73,6 +73,12 @@ impl Preferences {
     /// something to work with; see [`Self::unread`] and [`Self::backup`] for
     /// what it is. The only call here that waits for the disk.
     pub fn open(dir: impl AsRef<Path>) -> Self {
+        Self::open_with(dir, PAUSE)
+    }
+
+    /// The same with another pause before a file that somebody holds is tried
+    /// again.
+    pub fn open_with(dir: impl AsRef<Path>, pause: Duration) -> Self {
         let mut file = SettingsFile {
             path: dir.as_ref().join(FILE),
             known: Settings::default(),
@@ -80,7 +86,7 @@ impl Preferences {
         let mut tries = 1;
         let opened = loop {
             match file.open() {
-                Err(_) if tries < TRIES => thread::sleep(PAUSE),
+                Err(_) if tries < TRIES => thread::sleep(pause),
                 opened => break opened,
             }
             tries += 1;
@@ -674,7 +680,7 @@ mod tests {
         ));
         let before = text(&dir);
         let seized = seize(&dir);
-        let preferences = Preferences::open(dir.path());
+        let preferences = Preferences::open_with(dir.path(), Duration::ZERO);
         assert_eq!(preferences.unread().unwrap().kind, ErrorKind::Storage);
         let mut watch = preferences.watch();
         preferences.update(|settings| {

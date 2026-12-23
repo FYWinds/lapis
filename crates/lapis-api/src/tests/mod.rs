@@ -22,6 +22,7 @@ mod signing;
 mod social;
 
 use std::{
+    ops::Deref,
     path::Path,
     sync::{Arc, Mutex, Once, PoisonError},
     task::{Context, Poll, Waker},
@@ -149,8 +150,38 @@ const STILL: Upkeep = Upkeep {
     recover: true,
 };
 
+/// Its threads have ended when it is gone. One of them may be writing the
+/// session, which is not to come after the directory has gone.
+struct Running(Api);
+
+impl Running {
+    fn start(config: Config, tuning: Tuning) -> Self {
+        Self(Api::with_tuning(config, tuning).expect("an API"))
+    }
+
+    fn end(&mut self) {
+        if let Some(runtime) = self.0.runtime.take() {
+            runtime.shutdown_timeout(PATIENCE);
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+impl Deref for Running {
+    type Target = Api;
+
+    fn deref(&self) -> &Api {
+        &self.0
+    }
+}
+
 struct Bench {
-    api: Api,
+    api: Running,
     clock: Arc<TestClock>,
     service: Service,
     dir: tempfile::TempDir,
@@ -168,7 +199,7 @@ impl Bench {
         let mut tuning = tuning(&service.base, &clock);
         change(&mut tuning);
         Self {
-            api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
+            api: Running::start(config(dir.path()), tuning),
             clock,
             service,
             dir,
@@ -196,8 +227,7 @@ impl Bench {
     }
 
     fn reopen(&mut self, signer: SignerConfig, upkeep: Upkeep) {
-        // The threads of the last run may take a moment to end. For them the time
-        // stands still.
+        self.api.end();
         self.clock = Arc::default();
         let config = Config {
             signer,
@@ -205,6 +235,6 @@ impl Bench {
             ..config(self.dir.path())
         };
         let tuning = tuning(&self.service.base, &self.clock);
-        self.api = Api::with_tuning(config, tuning).expect("an API");
+        self.api = Running::start(config, tuning);
     }
 }

@@ -186,8 +186,7 @@ pub fn services(cx: &App) -> &Services {
 }
 
 /// Call once, when the engine runs.
-pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
-    let engine = Arc::new(engine);
+pub fn install(engine: Arc<Engine>, notices: Receiver<Notice>, cx: &mut App) {
     let (changes, happened) = async_channel::unbounded();
     let settings = cx.new(|_| engine.preferences().get());
     follow(

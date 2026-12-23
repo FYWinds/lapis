@@ -10,11 +10,11 @@ use lapis_model::{
 use serde_json::json;
 
 use super::{
-    Bench, SECRET, STILL, block_on, config, eventually, glance, identity,
+    Bench, Running, SECRET, STILL, block_on, config, eventually, glance, identity,
     server::{Say, Service},
     tuning, wait_for,
 };
-use crate::{Api, Config, Connection, SignerConfig, Upkeep};
+use crate::{Config, Connection, SignerConfig, Upkeep};
 
 const ACCOUNT: &str = "/api/w/nuser/account/get";
 const LOGIN: &str = "/api/login/qrcode/client/login";
@@ -239,7 +239,7 @@ fn a_session_stays_with_its_device() {
             ..config(dir.path())
         };
         let tuning = tuning(&service.base, &Default::default());
-        Api::with_tuning(config, tuning).expect("an API")
+        Running::start(config, tuning)
     };
     // The setting was changed by hand.
     let api = open(true);

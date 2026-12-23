@@ -479,6 +479,12 @@ impl Engine {
         log::error!("somebody still uses the engine");
     }
 
+    /// Tells when the engine is gone and nobody has its records open any more.
+    #[cfg(all(test, feature = "devtools"))]
+    pub fn closed(&self) -> impl Future<Output = ()> + use<> {
+        self.store.closed()
+    }
+
     /// Who is signed in.
     pub fn account(&self) -> Option<Account> {
         lock(&self.account).clone()

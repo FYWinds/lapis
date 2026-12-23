@@ -8,11 +8,10 @@ use lapis_model::{
 };
 
 use super::{
-    LOG, block_on, config, eventually,
+    LOG, Running, block_on, config, eventually,
     server::{Listener, Say, Seen},
     tuning,
 };
-use crate::Api;
 
 const SIZE: u64 = 1000;
 
@@ -56,7 +55,7 @@ pub fn part(range: Range<u64>, size: u64) -> Say {
 }
 
 struct Hosts {
-    api: Api,
+    api: Running,
     listener: Arc<Listener>,
     _dir: tempfile::TempDir,
 }
@@ -69,7 +68,7 @@ impl Hosts {
         tuning.files = Some(port.parse().expect("a number"));
         let dir = tempfile::tempdir().expect("a directory");
         Self {
-            api: Api::with_tuning(config(dir.path()), tuning).expect("an API"),
+            api: Running::start(config(dir.path()), tuning),
             listener,
             _dir: dir,
         }
