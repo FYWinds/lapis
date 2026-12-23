@@ -716,6 +716,53 @@ fn records_that_are_not_understood_stay() {
 }
 
 #[test]
+fn what_did_not_play_once_is_read_again() {
+    let mut home = Home::new();
+    let ogg = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../lapis-audio/tests/audio/first.ogg"
+    );
+    home.put("a.ogg", &fs::read(ogg).unwrap());
+    home.put_song("b.mp3", &named("乙"));
+    let music = home.music();
+    let options = || LibraryOptions {
+        min_duration: Duration::ZERO,
+        ..quiet()
+    };
+    let library = home.open(options());
+    block_on(library.add_folder(&music)).unwrap();
+    let songs = library.settled().songs.all().to_vec();
+    assert_eq!(songs.len(), 2);
+    home.library = None;
+
+    // As it was written down before.
+    let database = Database::open(home.dir.path().join("test.db"), [SCHEMA]);
+    let changed = block_on(database.run(|file| {
+        file.execute(
+            "UPDATE schema_versions SET version = 2 WHERE name = 'library'",
+            [],
+        )?;
+        file.execute(
+            "INSERT INTO library_files VALUES (999, 'not understood')",
+            [],
+        )?;
+        file.execute(
+            r#"UPDATE library_files
+                SET record = replace(record, '"problem":null', '"problem":"unsupported"')
+                WHERE id != 999 AND record ->> '$.content.Song.info.format' = 'ogg'"#,
+            [],
+        )
+    }));
+    assert_eq!(changed.unwrap(), 1);
+    drop(database);
+
+    let state = home.open(options()).scanned();
+    assert!(state.songs.unplayable().is_empty());
+    let ids = |songs: &[Arc<LocalSong>]| songs.iter().map(|song| song.id).collect::<Vec<_>>();
+    assert_eq!(ids(state.songs.all()), ids(&songs));
+}
+
+#[test]
 fn damaged_records_are_put_aside() {
     let mut home = Home::new();
     home.put_song("a.mp3", &named("甲"));

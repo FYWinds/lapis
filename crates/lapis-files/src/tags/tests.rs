@@ -2,11 +2,12 @@ use std::{fs, path::PathBuf};
 
 use lofty::{
     config::WriteOptions,
+    file::TaggedFile,
     id3::{
         v1::Id3v1Tag,
         v2::{CommentFrame, ExtendedTextFrame},
     },
-    tag::TagExt,
+    tag::{TagExt, TagType},
 };
 
 use super::*;
@@ -229,11 +230,59 @@ fn a_sealed_file_tells_what_is_inside() {
     assert_eq!(read(&path).unwrap().problem, Some(Problem::Damaged));
 }
 
+/// One of the files that the decoders are tried with.
+fn audio(name: &str) -> PathBuf {
+    let tests = concat!(env!("CARGO_MANIFEST_DIR"), "/../lapis-audio/tests/audio");
+    Path::new(tests).join(name)
+}
+
+#[test]
+fn all_that_plays_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = note();
+    for (name, format, kind, seconds) in [
+        ("first.ogg", Format::Ogg, TagType::VorbisComments, 0.756),
+        ("first-alac.m4a", Format::M4a, TagType::Mp4Ilst, 0.756),
+        ("sweep.aac", Format::Aac, TagType::Id3v2, 6.0),
+    ] {
+        let path = put(&dir, name, &fs::read(audio(name)).unwrap());
+        let bare = read(&path).unwrap();
+        assert_eq!((bare.format, bare.problem), (format, None), "{name}");
+        let length = bare.duration.unwrap().as_secs_f64();
+        assert!((length - seconds).abs() < 0.15, "{name}: {length}");
+
+        let mut tag = Tag::new(kind);
+        tag.set_title("歌".into());
+        tag.set_artist("甲".into());
+        tag.set_album("集".into());
+        tag.set_track(4);
+        tag.set_comment(note.clone());
+        tag.insert_text(ItemKey::ReplayGainTrackGain, "-6.50 dB".into());
+        tag.insert_text(ItemKey::ReplayGainTrackPeak, "0.75".into());
+        let file: TaggedFile = Probe::open(&path).unwrap().read().unwrap();
+        assert_eq!(file.primary_tag_type(), kind, "{name}");
+        tag.save_to_path(&path, WriteOptions::new()).unwrap();
+        let info = read(&path).unwrap();
+        assert_eq!(info.problem, None, "{name}");
+        assert_eq!(
+            (&*info.tags.title, &*info.tags.album, info.tags.number),
+            ("歌", "集", 4),
+            "{name}"
+        );
+        assert_eq!(info.note.as_deref(), Some(&*note), "{name}");
+        assert_eq!((info.gain, info.peak), (Some(-6.5), Some(0.75)), "{name}");
+    }
+}
+
 #[test]
 fn a_file_that_does_not_play_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let problem = |name, bytes: &[u8]| read(&put(&dir, name, bytes)).unwrap().problem;
     assert_eq!(problem("a.wma", &[7; 99]), Some(Problem::Unsupported));
+    for name in ["he.aac", "he.m4a", "dolby.mp4"] {
+        let bytes = fs::read(audio(name)).unwrap();
+        assert_eq!(problem(name, &bytes), Some(Problem::Unsupported), "{name}");
+    }
     assert_eq!(problem("a.mid", b"MThd"), Some(Problem::Unsupported));
     assert_eq!(problem("a.mp3", b""), Some(Problem::Damaged));
     assert_eq!(problem("a.flac", b"fLaC\0\0\0"), Some(Problem::Damaged));

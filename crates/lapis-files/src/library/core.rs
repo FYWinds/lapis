@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     LibraryOptions,
-    scan::{self, Found, Job, Listing, Stamp, What},
+    scan::{self, Found, Job, Listing, What},
     song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong},
     state::{Folder, LibraryState, Scan, Songs},
 };
@@ -30,6 +30,7 @@ use crate::{
     paths,
     records::{self, Records},
     signal::Shown,
+    stamp::Stamp,
     tags::{FileInfo, Tags},
 };
 

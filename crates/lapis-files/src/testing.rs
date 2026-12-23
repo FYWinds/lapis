@@ -51,6 +51,26 @@ pub fn flac(seconds: u32) -> Vec<u8> {
     file
 }
 
+/// A WAV file with a tone in both channels.
+pub fn tone(amplitude: f32, seconds: u32) -> Vec<u8> {
+    const RATE: u32 = 8000;
+    let data = seconds * RATE * 4;
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + data).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
+    file.extend(RATE.to_le_bytes());
+    file.extend((RATE * 4).to_le_bytes());
+    file.extend(b"\x04\0\x10\0data");
+    file.extend(data.to_le_bytes());
+    file.extend((0..seconds * RATE).flat_map(|n| {
+        let turn = (n * 997 % RATE) as f32 / RATE as f32;
+        let sample = amplitude * (turn * std::f32::consts::TAU).sin();
+        let [low, high] = ((sample * 32767.0) as i16).to_le_bytes();
+        [low, high, low, high]
+    }));
+    file
+}
+
 fn atom(name: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
     let content = parts.concat();
     let mut atom = (content.len() as u32 + 8).to_be_bytes().to_vec();

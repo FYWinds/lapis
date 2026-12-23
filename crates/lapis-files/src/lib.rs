@@ -3,15 +3,16 @@
 //! - [`Library`] has the songs in the folders that the user chose.
 //! - [`Downloads`] loads songs and episodes into a folder of its own.
 //! - [`Uploads`] puts files into the cloud drive of an account.
+//! - [`Meter`] finds out how loud the files are.
 //! - [`AudioFile`] reads the sound of any of them from any place on, also when
 //!   it is inside an `.ncm` file; [`ncm`] reads and writes those.
 //! - [`read`] and [`label`] read and write what a file says about itself, and
 //!   [`Note`] is what the service's client knows its own files by.
 //!
-//! The first three keep their records in a [`Database`](lapis_store::Database)
-//! that has to be opened with [`LIBRARY_SCHEMA`], [`DOWNLOADS_SCHEMA`] and
-//! [`UPLOADS_SCHEMA`], and never make the caller wait for a disk or the network. Functions that do say
-//! so.
+//! The first four keep their records in a [`Database`](lapis_store::Database)
+//! that has to be opened with [`LIBRARY_SCHEMA`], [`DOWNLOADS_SCHEMA`],
+//! [`UPLOADS_SCHEMA`] and [`LOUDNESS_SCHEMA`], and never make the caller wait
+//! for a disk or the network. Functions that do say so.
 //!
 //! Points in time are milliseconds since the epoch.
 
@@ -20,12 +21,14 @@ mod cue;
 mod download;
 mod label;
 mod library;
+mod loudness;
 mod ncm;
 mod note;
 mod paths;
 mod queue;
 mod records;
 mod signal;
+mod stamp;
 mod tags;
 #[cfg(test)]
 mod testing;
@@ -46,6 +49,7 @@ pub use library::{
     CuePart, FileState, Folder, Group, Library, LibraryOptions, LibraryState, LocalSong,
     LocalSound, MatchedBy, Online, OnlineSong, SCHEMA as LIBRARY_SCHEMA, Scan, Songs, find_groups,
 };
+pub use loudness::{Known, Meter, SCHEMA as LOUDNESS_SCHEMA};
 pub use ncm::{AudioFile, AudioReader, NcmFile};
 pub use note::{Note, NoteKind, NotedSong};
 pub use tags::{FileInfo, Format, Problem, Tags, cover, read};

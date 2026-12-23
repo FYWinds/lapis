@@ -9,7 +9,7 @@ mod tests;
 
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         mpsc::{self, Sender},
@@ -29,11 +29,8 @@ use lapis_store::{Database, Opened, Preferences, Schema};
 pub use song::{CuePart, FileState, LocalSong, MatchedBy, Online, OnlineSong};
 pub use state::{Folder, Group, LibraryState, Scan, Songs, find_groups};
 
-use self::{
-    core::{Core, Message},
-    scan::Stamp,
-};
-use crate::{ncm::AudioFile, paths, records, signal::Shown, tags};
+use self::core::{Core, Message};
+use crate::{ncm::AudioFile, paths, records, signal::Shown, stamp::Stamp, tags};
 
 /// The tables of [`Library`].
 pub const SCHEMA: Schema = Schema {
@@ -53,6 +50,24 @@ pub const SCHEMA: Schema = Schema {
             )
         },
         |file| records::without_zeros(file, "library_files"),
+        // These play since then, so they are to be read again.
+        |file| {
+            file.execute_batch(
+                r#"WITH parsed AS (
+                    SELECT id, CASE WHEN json_valid(record) THEN record END AS record
+                    FROM library_files
+                ), found AS (
+                    SELECT record ->> '$.path' AS path FROM parsed
+                    WHERE record ->> '$.content.Song.info.problem' = 'unsupported'
+                        AND record ->> '$.content.Song.info.format' IN ('ogg', 'm4a')
+                )
+                UPDATE library_files SET record = json_set(record, '$.modified', 0)
+                WHERE id IN (
+                    SELECT id FROM parsed
+                    WHERE record ->> '$.path' IN (SELECT path FROM found)
+                )"#,
+            )
+        },
     ],
 };
 
@@ -97,6 +112,7 @@ impl Default for LibraryOptions {
 /// A song that is about to be played.
 pub struct LocalSound {
     pub file: AudioFile,
+    pub path: Arc<Path>,
     /// The song is only this part of the file. Without an end it goes on until
     /// that of the file.
     pub start: Duration,
@@ -268,10 +284,7 @@ impl Library {
             let (path, stamp, info) = unblock(move || {
                 let path = paths::tidy(&path)?;
                 let meta = fs::metadata(&path)?;
-                let stamp = Stamp {
-                    size: meta.len(),
-                    modified: meta.modified().map_or(0, paths::millis),
-                };
+                let stamp = Stamp::of(&meta);
                 let info = tags::read(&path)?;
                 Ok::<_, std::io::Error>((path, stamp, info))
             })
@@ -299,6 +312,7 @@ impl Library {
             };
             Ok(LocalSound {
                 file,
+                path: song.path.clone(),
                 start,
                 end,
                 online: song.online.song().map(|online| online.id),

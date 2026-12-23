@@ -108,7 +108,7 @@ impl Format {
     pub fn plays(self) -> bool {
         matches!(
             self,
-            Self::Mp3 | Self::M4a | Self::Flac | Self::Wav | Self::Aac
+            Self::Mp3 | Self::M4a | Self::Flac | Self::Wav | Self::Aac | Self::Ogg
         )
     }
 }
@@ -235,7 +235,7 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
     };
     let claimed = Format::of_extension(path);
     let file = match AudioFile::open(path) {
-        Ok(file) => file,
+        Ok(file) => Arc::new(file),
         Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(damaged(claimed)),
         Err(error) => return Err(error),
     };
@@ -253,13 +253,25 @@ fn try_read(path: &Path) -> io::Result<FileInfo> {
     let mut info = match found {
         Some(found) => {
             let properties = &found.properties;
-            let duration = Some(properties.duration()).filter(|length| !length.is_zero());
-            let kbps = properties.audio_bitrate().filter(|kbps| *kbps > 0);
+            let mut duration = Some(properties.duration()).filter(|length| !length.is_zero());
+            let mut kbps = properties.audio_bitrate().filter(|kbps| *kbps > 0);
+            let mut plays = format.plays() && found.plays;
+            // There are kinds of AAC that do not play, and not every file of one
+            // says so.
+            if matches!(format, Format::Aac | Format::M4a) {
+                match lapis_audio::probe(file.clone()) {
+                    // Nothing in the file tells, and the other guess goes by its
+                    // first moment alone.
+                    Ok(sound) if format == Format::Aac => (duration, kbps) = (sound.duration, None),
+                    Err(lapis_audio::Error::Unsupported(_)) => plays = false,
+                    _ => {}
+                }
+            }
             let bitrate = kbps.map_or_else(
                 || average_bitrate(file.size(), duration),
                 |kbps| kbps.saturating_mul(1000),
             );
-            let problem = match (format.plays() && found.plays, duration) {
+            let problem = match (plays, duration) {
                 (false, _) => Some(Problem::Unsupported),
                 // One that is made of fragments does not say.
                 (true, None) if format == Format::M4a => None,
@@ -395,7 +407,7 @@ fn parse(
             let properties = file.properties().clone();
             plays = matches!(
                 properties.codec(),
-                Some(Mp4Codec::AAC | Mp4Codec::MP3 | Mp4Codec::FLAC)
+                Some(Mp4Codec::AAC | Mp4Codec::MP3 | Mp4Codec::FLAC | Mp4Codec::ALAC)
             );
             FileProperties::from(properties)
         }

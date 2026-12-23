@@ -21,6 +21,7 @@ use super::{
 use crate::{
     cue::CueSheet,
     paths,
+    stamp::Stamp,
     tags::{self, FileInfo, Problem, Tags},
 };
 
@@ -46,13 +47,6 @@ pub(super) enum What {
     All,
     /// Only these. With a true, everything in it if it is a directory.
     Paths(Vec<(PathBuf, bool)>),
-}
-
-/// A file that has the same as before has not changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct Stamp {
-    pub size: u64,
-    pub modified: i64,
 }
 
 /// A new or changed file.
@@ -201,11 +195,7 @@ fn take(
         return;
     }
     listing.seen.insert(paths::key(&path));
-    let stamp = Stamp {
-        size: meta.len(),
-        modified: meta.modified().map_or(0, paths::millis),
-    };
-    files.push((path, stamp));
+    files.push((path, Stamp::of(meta)));
 }
 
 pub(super) fn is_sheet(path: &Path) -> bool {

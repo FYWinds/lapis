@@ -10,12 +10,15 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     os::windows::fs::FileExt,
     path::Path,
+    task::{Context, Poll},
 };
 
 use aes::{
     Aes128,
     cipher::{Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit, array::sizes::U16},
 };
+
+use lapis_audio::ByteSource;
 
 use crate::label::Id3Header;
 
@@ -449,6 +452,22 @@ impl AudioFile {
     /// The same, for whoever reads step by step.
     pub fn reader(&self) -> AudioReader<'_> {
         AudioReader { file: self, at: 0 }
+    }
+}
+
+/// All of it is there.
+impl ByteSource for AudioFile {
+    fn size(&self) -> u64 {
+        self.size()
+    }
+
+    fn poll_read_at(
+        &self,
+        _: &mut Context<'_>,
+        offset: u64,
+        buf: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        Poll::Ready(self.read_at(offset, buf))
     }
 }
 
