@@ -125,7 +125,7 @@ pub use floating::{
 };
 pub use flow::{Flow, FlowStyle};
 pub use focus::focus_ring;
-pub use glass::{Glass, GlassBody, GlassButton, GlassTheme, ScrollEdge};
+pub use glass::{Glass, GlassBody, GlassButton, GlassLight, GlassTheme, ScrollEdge};
 pub use heard_mark::HeardMark;
 pub use icon::{Assets, Icon, IconName};
 pub use inert::{inert, seen};

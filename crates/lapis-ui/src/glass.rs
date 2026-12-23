@@ -5,10 +5,10 @@
 //! Every number of the material is in [`GlassTheme::new`].
 
 use gpui::{
-    App, Backdrop, BackdropShadow, Corners, DispatchPhase, Effect, Entity, Fresnel, Glare, Hsla,
-    IntoElement, LinearMask, MouseDownEvent, MouseUpEvent, Pixels, Point, Radians, Refraction,
-    RenderOnce, Touch, Window, canvas, div, hsla, linear_color_stop, linear_gradient, mask_stop,
-    point, prelude::*, px, with_effect,
+    App, Backdrop, BackdropShadow, Bleed, Corners, DispatchPhase, Effect, Entity, Hsla,
+    IntoElement, LinearMask, MouseDownEvent, MouseUpEvent, Outline, Pixels, Point, Radians,
+    Refraction, RenderOnce, Rim, Surroundings, Touch, Window, canvas, div, hsla, linear_color_stop,
+    linear_gradient, mask_stop, point, prelude::*, px, with_effect,
 };
 use gpui_base::transition;
 
@@ -21,13 +21,30 @@ use crate::{ActiveTheme, Appearance, Theme, motion};
 pub struct GlassBody {
     /// Standard deviation of the blur.
     pub blur: Pixels,
+    /// The same at the edge.
+    pub edge_blur: Pixels,
     pub saturation: f32,
     /// What black and white behind it become. The narrower the range, the
     /// better text reads on it; it follows the theme, never the backdrop.
     pub black: f32,
     pub white: f32,
-    /// How far the bevel shifts what is behind the edge.
+    /// How much light it takes from what is light behind it, so that dark glass
+    /// stays dark over a white cover. From 0 to 0.5.
+    pub compression: f32,
+    /// Width of the bevel, and how far it shifts what is behind the edge.
+    pub bevel: Pixels,
     pub bend: Pixels,
+}
+
+/// The light on the edge of a piece of glass, from above and from below.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassLight {
+    pub above: f32,
+    pub below: f32,
+    /// How bright the line at the edge is, and what is left of it in the glow
+    /// behind it.
+    pub line: f32,
+    pub glow: f32,
 }
 
 /// What glass is made of in one appearance.
@@ -35,49 +52,95 @@ pub struct GlassBody {
 pub struct GlassTheme {
     /// Capsules, menus, tooltips, messages.
     pub small: GlassBody,
-    /// The sidebar and the player bar. Thicker: a softer blur, and a wider
-    /// range with more colour, so covers passing under it stay recognisable.
+    /// The sidebar and the player bar. Covers and letters passing under them
+    /// stay recognisable.
     pub large: GlassBody,
+    /// Darkens glass in light surroundings, and lightens it in dark ones.
+    pub darken: f32,
+    pub lighten: f32,
     /// Mixed into every piece that has no backing of its own.
     pub fill: Hsla,
-    /// The window's colour, for [`Glass::backing`].
-    pub window: Hsla,
-    /// The even light along the edge.
-    pub rim: f32,
-    /// The highlight at the top right and bottom left corners.
-    pub glint: f32,
-    /// How far in from the edge both reach.
-    pub edge_width: Pixels,
+    /// What glass looks like over the empty window, for [`Glass::backing`].
+    pub ground: Hsla,
+    pub light: GlassLight,
+    /// The dark line around it, where the edge faces the light and elsewhere.
+    pub outline_lit: f32,
+    pub outline: f32,
+    /// Light from next to it that falls on its edge.
+    pub spill: f32,
     pub shadow: f32,
 }
 
 impl GlassTheme {
-    pub(crate) fn new(appearance: Appearance, window: Hsla) -> Self {
-        let (small, large, rim, glint) = match appearance {
-            Appearance::Dark => ((0.10, 0.30), (0.08, 0.38), 0.09, 0.42),
-            Appearance::Light => ((0.76, 1.00), (0.62, 1.00), 0.10, 0.45),
+    pub(crate) fn new(appearance: Appearance) -> Self {
+        let small = GlassBody {
+            blur: px(2.5),
+            edge_blur: px(0.8),
+            saturation: 1.4,
+            black: 0.156,
+            white: 0.44,
+            compression: 0.45,
+            bevel: px(10.),
+            bend: px(18.),
         };
-        Self {
-            small: GlassBody {
-                blur: px(6.),
-                saturation: 1.,
-                black: small.0,
-                white: small.1,
-                bend: px(40.),
+        let large = GlassBody {
+            blur: px(0.8),
+            edge_blur: px(0.5),
+            saturation: 1.6,
+            black: 0.156,
+            white: 0.6,
+            compression: 0.45,
+            bevel: px(16.),
+            bend: px(32.),
+        };
+        match appearance {
+            Appearance::Dark => Self {
+                small,
+                large,
+                darken: 0.5,
+                lighten: 0.,
+                fill: hsla(0.6, 0.5, 0.6, 0.02),
+                ground: gpui::rgb(0x2e2f33).into(),
+                light: GlassLight {
+                    above: 0.62,
+                    below: 0.62,
+                    line: 0.29,
+                    glow: 0.2,
+                },
+                outline_lit: 0.,
+                outline: 0.6,
+                spill: 0.25,
+                shadow: 0.24,
             },
-            large: GlassBody {
-                blur: px(8.),
-                saturation: 1.4,
-                black: large.0,
-                white: large.1,
-                bend: px(30.),
+            Appearance::Light => Self {
+                small: GlassBody {
+                    black: 0.84,
+                    white: 0.985,
+                    compression: 0.,
+                    ..small
+                },
+                large: GlassBody {
+                    saturation: 1.8,
+                    black: 0.8,
+                    white: 0.97,
+                    compression: 0.,
+                    ..large
+                },
+                darken: 0.,
+                lighten: 0.35,
+                fill: hsla(0.6, 0.6, 0.6, 0.015),
+                ground: gpui::rgb(0xf6f7f9).into(),
+                light: GlassLight {
+                    above: 0.6,
+                    below: 0.8,
+                    line: 0.15,
+                    glow: 0.6,
+                },
+                outline_lit: 0.07,
+                outline: 0.25,
+                spill: 0.,
+                shadow: 0.05,
             },
-            fill: hsla(0., 0., 1., 0.02),
-            window,
-            rim,
-            glint,
-            edge_width: px(16.),
-            shadow: 0.10,
         }
     }
 }
@@ -87,22 +150,35 @@ impl GlassTheme {
     pub(crate) fn mix(from: &Self, to: &Self, amount: f32) -> Self {
         let mix = |from: f32, to: f32| from + (to - from) * amount;
         let body = |from: &GlassBody, to: &GlassBody| GlassBody {
+            saturation: mix(from.saturation, to.saturation),
             black: mix(from.black, to.black),
             white: mix(from.white, to.white),
+            compression: mix(from.compression, to.compression),
             ..*to
         };
         Self {
             small: body(&from.small, &to.small),
             large: body(&from.large, &to.large),
-            rim: mix(from.rim, to.rim),
-            glint: mix(from.glint, to.glint),
-            ..*to
+            darken: mix(from.darken, to.darken),
+            lighten: mix(from.lighten, to.lighten),
+            fill: crate::theme::mix(from.fill, to.fill, amount),
+            ground: crate::theme::mix(from.ground, to.ground, amount),
+            light: GlassLight {
+                above: mix(from.light.above, to.light.above),
+                below: mix(from.light.below, to.light.below),
+                line: mix(from.light.line, to.light.line),
+                glow: mix(from.light.glow, to.light.glow),
+            },
+            outline_lit: mix(from.outline_lit, to.outline_lit),
+            outline: mix(from.outline, to.outline),
+            spill: mix(from.spill, to.spill),
+            shadow: mix(from.shadow, to.shadow),
         }
     }
 }
 
-/// A piece of glass: which body, how round, and how much of the window's
-/// colour it carries.
+/// A piece of glass: which body, how round, and how much of its own colour it
+/// carries.
 ///
 /// ```ignore
 /// // A bar that stays: the glass goes behind the content.
@@ -155,8 +231,9 @@ impl Glass {
         }
     }
 
-    /// Mixes in this much of the window's colour. For more text than a label:
-    /// 0.35 for a message, 0.7 for a dialog.
+    /// Lets this much less of what is behind it show, in the colour it has over
+    /// the empty window. For more text than a label: 0.35 for a message, 0.7 for
+    /// a dialog.
     pub fn backing(mut self, amount: f32) -> Self {
         self.backing = amount;
         self
@@ -175,43 +252,60 @@ impl Glass {
         let light = 1. + 0.7 * self.lift;
         Backdrop {
             blur: body.blur,
-            edge_blur: Some(px(0.5)),
+            edge_blur: Some(body.edge_blur),
             saturation: body.saturation,
             black: body.black,
             white: body.white,
+            compression: body.compression,
+            surroundings: Some(Surroundings {
+                blur: px(16.),
+                darken: glass.darken,
+                lighten: glass.lighten,
+            }),
             tint: match self.tint {
                 Some(tint) => tint,
-                None if self.backing > 0. => glass.window.opacity(self.backing),
+                None if self.backing > 0. => glass.ground.opacity(self.backing),
                 None => glass.fill,
             },
             corner_radii: Corners::all(self.radius),
             refraction: Some(Refraction {
-                thickness: px(14.).min(self.radius),
+                depth: body.bevel,
                 distance: body.bend,
-                index: 1.4,
-                dispersion: 0.04,
             }),
-            fresnel: Some(Fresnel {
-                range: glass.edge_width,
-                hardness: 0.2,
-                factor: glass.rim * light,
+            rim: Some(Rim {
+                key_angle: Radians(0.),
+                key: glass.light.above,
+                fill_angle: Radians(std::f32::consts::PI),
+                fill: glass.light.below,
+                // Upright edges catch a little of both.
+                spread: -0.1,
+                width: px(0.75),
+                glow_width: px(7.),
+                glow: glass.light.glow,
+                response: 0.,
+                saturation: 1.,
+                gain: 1.,
+                lift: glass.light.line * light,
             }),
-            glare: Some(Glare {
-                angle: Radians(std::f32::consts::FRAC_PI_4),
-                factor: glass.glint * light,
-                range: glass.edge_width,
-                hardness: 0.2,
-                convergence: 0.5,
-                opposite: 0.8,
+            outline: Some(Outline {
+                width: px(0.5),
+                opacity: glass.outline,
+                lit_opacity: glass.outline_lit,
+            }),
+            bleed: (glass.spill > 0.).then_some(Bleed {
+                distance: px(8.),
+                width: px(12.),
+                blur: px(6.),
+                strength: glass.spill,
             }),
             shadow: Some(BackdropShadow {
-                offset: point(px(0.), px(8.)),
-                expand: px(18.),
+                offset: point(px(0.), px(4.)),
+                blur: px(7.),
                 opacity: glass.shadow + self.shade,
             }),
             touch: self.touch,
             // Keeps wide, flat blurs from banding.
-            noise: 0.006,
+            noise: 0.003,
             ..Backdrop::default()
         }
     }

@@ -45,8 +45,7 @@ mod tests {
         };
         assert_eq!(find("gpui").license, "Apache-2.0");
         assert_eq!(find("Lucide").part, Part::Icons);
-        assert_eq!(find("liquid-glass-studio").part, Part::Code);
-        for name in ["gpui", "Lucide", "liquid-glass-studio", "serde", "tokio"] {
+        for name in ["gpui", "Lucide", "serde", "tokio"] {
             let text = licenses.text_of(find(name)).expect(name);
             assert!(text.len() > 500, "{name} has no more than: {text}");
         }

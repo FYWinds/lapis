@@ -599,7 +599,51 @@ impl Render for GalleryPage {
         let covers = |size: f32| {
             (0..12_u64).map(move |seed| Cover::new(seed * 7 + 2, px(size)).radius(px(0.)))
         };
-        let glass = card("Glass", "上：小块。下：大块，和加了底色的", cx)
+        let under = (0..12_u64).map(|seed| {
+            let words = div()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Hollow Parade 夏日花火"),
+                )
+                .child(
+                    div()
+                        .text_color(cx.theme().text_secondary)
+                        .child("Astra Vale / 青柠计划"),
+                );
+            div()
+                .flex_none()
+                .h(px(60.))
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(Cover::new(seed * 7 + 2, px(44.)))
+                .child(words)
+        });
+        // As the player bar is over a page.
+        let scrolled = div()
+            .relative()
+            .h(px(230.))
+            .child(
+                div()
+                    .id("under-glass")
+                    .size_full()
+                    .px(px(40.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(under),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(24.))
+                    .left_0()
+                    .right_0()
+                    .h(px(64.))
+                    .child(Glass::large(px(32.)).pane(cx)),
+            );
+        let glass = card("Glass", "上：小块。中：大块。下：压着列表", cx)
             .child(
                 div()
                     .relative()
@@ -663,7 +707,8 @@ impl Render for GalleryPage {
                                     )
                             })),
                     ),
-            );
+            )
+            .child(scrolled);
 
         // Motion.
         let travel = 360.;

@@ -244,7 +244,9 @@ fn item_row(
     theme: &Theme,
 ) -> Div {
     let (ink, icon_ink) = if item.danger {
-        (theme.danger, theme.danger)
+        // Red alone is too close to the glass to be read on it.
+        let danger = crate::theme::mix(theme.danger, theme.text, 0.4);
+        (danger, danger)
     } else {
         (theme.text, theme.text_secondary)
     };
@@ -290,7 +292,7 @@ fn item_row(
                 .flex_none()
                 .pl(px(12.))
                 .text_size(theme.text_small)
-                .text_color(theme.text_tertiary)
+                .text_color(theme.text_on_glass)
                 .child(hint)
         }))
         .when(item.chosen, |row| {
@@ -329,7 +331,7 @@ fn section_label(text: SharedString, theme: &Theme) -> Div {
         .truncate()
         .text_size(theme.text_caption)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_tertiary)
+        .text_color(theme.text_on_glass)
         .child(text)
 }
 
