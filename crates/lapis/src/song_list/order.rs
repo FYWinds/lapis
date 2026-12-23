@@ -15,7 +15,7 @@ use lapis_model::{
     Access, AlbumRef, DeviceKind, Episode, PodcastId, Song, SongId, Track, TrackEntry,
 };
 use lapis_ui::format::Calendar;
-use lapis_ui::{Place, TrackColumn};
+use lapis_ui::{Place, TrackColumn, Wording};
 
 use crate::text::song_list as text;
 
@@ -45,7 +45,7 @@ pub struct Entry {
     pub device: Option<DeviceKind>,
     /// Stands under the title: a line of its words, and which bytes of that
     /// were looked for.
-    pub line: Option<(SharedString, Vec<Range<usize>>)>,
+    pub line: Option<(Wording, Vec<Range<usize>>)>,
     /// How many places it climbed on a chart. Those that are new climbed more
     /// than any other.
     pub climbed: Option<i32>,
@@ -120,6 +120,7 @@ impl From<&Episode> for Entry {
             number: 0,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         };
         Self {
@@ -542,6 +543,7 @@ mod tests {
             number: 1,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         })
     }

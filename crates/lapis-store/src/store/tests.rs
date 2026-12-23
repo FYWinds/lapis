@@ -71,6 +71,7 @@ fn song(id: u64) -> Song {
         number: id as u32,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     }
 }

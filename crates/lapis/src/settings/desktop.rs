@@ -2,13 +2,14 @@
 //! the window they are in goes by it.
 
 use gpui::{
-    AnyElement, App, Context, Div, Effect, FontWeight, Hsla, IntoElement, SharedString, TextRun,
-    Window, black, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, white,
-    with_effect,
+    AnyElement, App, Context, Div, Effect, Font, FontWeight, Hsla, IntoElement, SharedString,
+    TextRun, Window, black, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
+    white, with_effect,
 };
 use lapis_store::settings::{
     Action, DesktopAlignment, DesktopLyrics, LyricColor, LyricDirection, Reach, SecondLine,
 };
+use lapis_text::Script;
 use lapis_ui::{ActiveTheme, IconName, Toast, toast};
 
 use super::Shows;
@@ -43,6 +44,7 @@ fn lit(color: LyricColor, cx: &App) -> Hsla {
 }
 
 struct Sample {
+    script: Script,
     /// What is sung, and what is not.
     line: (&'static str, &'static str),
     next: &'static str,
@@ -53,12 +55,14 @@ struct Sample {
 
 /// One that is set top to bottom is written with ideographs.
 const ACROSS: Sample = Sample {
+    script: Script::Usual,
     line: ("We lit the p", "aper lanterns by the shore"),
     next: "And watched them drift where we had been before",
     translation: text::sample_across,
     romanization: None,
 };
 const DOWN: Sample = Sample {
+    script: Script::Japanese,
     line: ("夜明け前", "の駅で"),
     next: "君の声を探していた",
     translation: text::sample_down,
@@ -70,8 +74,8 @@ struct Words {
     sung: SharedString,
     rest: SharedString,
     colors: (Hsla, Hsla),
+    font: Font,
     size: f32,
-    weight: FontWeight,
     height: f32,
     edge: Option<(Hsla, Hsla)>,
     is_down: bool,
@@ -104,7 +108,7 @@ impl Words {
                     .w(px(self.size * self.height))
             })
             .whitespace_nowrap()
-            .font_weight(self.weight)
+            .font(self.font.clone())
             .text_size(px(self.size))
             .line_height(relative(if self.is_down { 1. } else { self.height }))
             .when(!self.sung.is_empty(), |text| {
@@ -197,12 +201,20 @@ fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyE
         let dark = black().opacity(0.55);
         (dark, dark)
     });
+    let font = |script, weight| Font {
+        weight,
+        ..cx.theme().lyric_font(script)
+    };
+    let second_script = match lyrics.second_line {
+        SecondLine::Next => sample.script,
+        _ => Script::Usual,
+    };
     let words = Words {
         sung: sung.into(),
         rest: rest.into(),
         colors: (lit(lyrics.color, cx), white()),
+        font: font(sample.script, FontWeight::BOLD),
         size: first,
-        weight: FontWeight::BOLD,
         height: 1.25,
         edge: if is_ink {
             edge.map(|(_, rest)| (white().opacity(0.9), rest))
@@ -215,8 +227,8 @@ fn preview(lyrics: &DesktopLyrics, room: f32, window: &Window, cx: &App) -> AnyE
         sung: SharedString::default(),
         rest: second.into(),
         colors: (white(), white().opacity(0.92)),
+        font: font(second_script, FontWeight::MEDIUM),
         size: small,
-        weight: FontWeight::MEDIUM,
         height: 1.4,
         edge,
         is_down,

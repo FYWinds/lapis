@@ -5,11 +5,14 @@ use std::sync::Arc;
 use gpui::{App, ClickEvent, ElementId, Entity, SharedString, Window};
 use lapis_model::{ArtistId, ArtistRef, Playability, Song, Track};
 use lapis_ui::format::{Calendar, clock, count, size};
-use lapis_ui::{Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, TrackRow, motion};
+use lapis_ui::{
+    Badge, Cell, IconName, LinkText, Menu, MenuItem, TrackColumn, TrackRow, Wording, motion,
+};
 
 use super::{Drawn, FADE, GIVE_WAY, SongList, Start, TAKE_PLACE};
 use crate::data::artwork;
 use crate::data::own_files::{blocked, on_disk};
+use crate::data::scripts;
 use crate::data::stock::Known;
 use crate::services::services;
 use crate::text::{common, song_list as text};
@@ -143,6 +146,7 @@ fn of_song(
     let (is_free, hosts) = (this.spec.free, this.spec.hosts.clone());
     let file = given.file.clone();
     let id = id(this, entry);
+    let names = scripts::song(song, cx);
     let cover = artwork::cover(
         &song.album.artwork,
         artwork::seed(&song.album),
@@ -153,11 +157,11 @@ fn of_song(
     let mut row = TrackRow::new(id, at)
         .number(number)
         .cover(cover)
-        .title(song.title.clone())
-        .alias(song.subtitle.clone())
+        .title(Wording::new(song.title.clone(), names.title))
+        .alias((song.subtitle.clone()).map(|alias| Wording::new(alias, names.alias)))
         .cell(
             TrackColumn::Album,
-            song_marks::album(LinkText::new("album"), &song.album),
+            song_marks::album(LinkText::new("album").script(names.album), &song.album),
         )
         .in_cloud(song.in_cloud);
     if !song.duration.is_zero() {
@@ -171,8 +175,11 @@ fn of_song(
     }
     if kind.is_none() {
         row = match hosts {
-            Some(hosts) => row.cell(TrackColumn::Guests, guests(song, &hosts)),
-            None => row.artists(song_marks::artists(&song.artists)),
+            Some(hosts) => {
+                let guests = guests(song, &hosts).script(names.artists);
+                row.cell(TrackColumn::Guests, guests)
+            }
+            None => row.artists(song_marks::artists(song, cx)),
         };
         for (mark, tip) in marks(song, is_free, cx) {
             row = row.mark(mark, tip);

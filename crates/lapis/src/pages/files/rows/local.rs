@@ -224,7 +224,7 @@ impl Kind for LocalKind {
         let mut row = if drawn.song.artists.is_empty() {
             row.note(text::no_artist())
         } else {
-            drawn.artists(row)
+            drawn.artists(row, cx)
         };
         let Some(song) = Self::song(drawn.track, cx) else {
             return row;

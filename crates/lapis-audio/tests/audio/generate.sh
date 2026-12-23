@@ -41,8 +41,11 @@ make -f lavfi -i "aevalsrc=0|0|0.5*sin(2*PI*1000*t)|0.5*sin(2*PI*50*t)|0|0:c=5.1
 	-c:a flac -sample_fmt s16 surround.flac
 make -f lavfi -i "aevalsrc=0|0|0.5*sin(2*PI*1000*t)|0|0|0:c=5.1:s=44100:d=0.1" -c:a aac surround.m4a
 
-# HE-AAC that does not say so. he.aac and he-v2.aac are 1.5 seconds of the tone,
-# made with fdk-aac, which ffmpeg does not come with.
+# HE-AAC that does not say so, made with fdk-aac, which ffmpeg does not come with.
+# he.aac and he-v2.aac are 1.5 seconds of the tone. he-sweep.aac at 48 kbit/s and
+# he-v2-sweep.aac at 24 kbit/s are two sweeps in noise:
+#   aevalsrc=0.3*sin(2*PI*(200*t+150*t*t))+0.1*(random(0)-random(1))
+#     |0.15*sin(2*PI*(2000*t-150*t*t))+0.05*(random(2)-random(3)):s=44100:d=4
 make -i he.aac -c copy he.m4a
 
 make -f lavfi -i "$first" -t 0.1 -c:a eac3 -b:a 96k -f mp4 dolby.mp4

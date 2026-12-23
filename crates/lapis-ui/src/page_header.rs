@@ -14,7 +14,7 @@ use crate::press::Manner;
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Avatar, Badge, ComponentMeta, ComponentUse, Cover, CoverArt, Icon, IconName,
-    LinkText, PageScroll, Skeleton, component_meta, metrics, motion, page_width,
+    LinkText, PageScroll, Skeleton, Wording, component_meta, metrics, motion, page_width,
 };
 
 static META: ComponentMeta = component_meta!("PageHeader");
@@ -48,7 +48,7 @@ struct Introduction {
 }
 
 struct Owner {
-    name: SharedString,
+    name: Wording,
     /// Whether a letter stands in for a missing picture.
     has_letter: bool,
     avatar: Option<gpui::ImageSource>,
@@ -63,7 +63,7 @@ pub struct PageHeader {
     scroll: PageScroll,
     cover: CoverArt,
     kind: LinkText,
-    title: SharedString,
+    title: Wording,
     owner: Option<Owner>,
     /// Who else made it.
     others: Option<LinkText>,
@@ -87,11 +87,7 @@ fn is_narrow(window: &Window, cx: &App) -> bool {
 
 impl PageHeader {
     #[track_caller]
-    pub fn new(
-        id: impl Into<ElementId>,
-        scroll: &PageScroll,
-        title: impl Into<SharedString>,
-    ) -> Self {
+    pub fn new(id: impl Into<ElementId>, scroll: &PageScroll, title: impl Into<Wording>) -> Self {
         Self {
             id: id.into(),
             scroll: scroll.clone(),
@@ -199,7 +195,7 @@ impl PageHeader {
     /// Who made it, and what a click on them does.
     pub fn owner(
         mut self,
-        name: impl Into<SharedString>,
+        name: impl Into<Wording>,
         avatar: Option<gpui::ImageSource>,
         open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
@@ -389,7 +385,7 @@ fn back(
 fn by(owner: Owner, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
     let (text, radius) = (theme.text, px(10.));
-    let avatar = Avatar::new(px(20.)).name(owner.name.clone());
+    let avatar = Avatar::new(px(20.)).name(owner.name.text().clone());
     let avatar = match owner.avatar {
         Some(image) => Some(avatar.image(image)),
         None => owner.has_letter.then_some(avatar),
@@ -564,7 +560,7 @@ impl RenderOnce for PageHeader {
             .line_height(relative(1.3))
             .font_weight(FontWeight::BOLD)
             .child(self.scroll.title_marker());
-        let is_long = letters(&self.title) > 34;
+        let is_long = letters(self.title.text()) > 34;
         let mut marks = (!self.marks.is_empty()).then(|| {
             div()
                 .min_w_0()
@@ -681,6 +677,6 @@ impl RenderOnce for PageHeader {
             .child(meta);
         let header = beside(header, self.aside, window, cx).id(self.id);
         let title = self.title;
-        self.usage.text(|| title).tag(header)
+        self.usage.text(|| title.text().clone()).tag(header)
     }
 }

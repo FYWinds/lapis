@@ -156,6 +156,7 @@ fn noted(path: &Path, stamp: Stamp, info: &FileInfo) -> io::Result<Option<Downlo
             number: info.tags.number,
             released_at: None,
             in_cloud: false,
+            loudness: None,
             access: Access::FREE,
         })),
         None => note.episode().map(Item::Episode),

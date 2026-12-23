@@ -241,14 +241,6 @@ fn what_cannot_be_decoded_is_named() {
         Unsupported::Other(_)
     ));
 
-    // However it is marked, or not.
-    for name in ["he.aac", "he-v2.aac", "he.m4a"] {
-        assert_eq!(
-            unsupported(audio(name)),
-            Unsupported::Other("HE-AAC".into())
-        );
-    }
-
     for nothing in [
         b"".to_vec(),
         b"<html>Not found</html>".to_vec(),
@@ -261,10 +253,12 @@ fn what_cannot_be_decoded_is_named() {
     assert!(matches!(open(cut), Err(Error::Damaged(_))));
 }
 
+mod he_aac;
+
 mod gaps {
     use super::super::mp4::{self, Mp4};
 
-    fn atom(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
+    pub fn atom(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
         let body = parts.concat();
         let mut atom = (body.len() as u32 + 8).to_be_bytes().to_vec();
         atom.extend(kind);
@@ -272,8 +266,22 @@ mod gaps {
         atom
     }
 
-    fn words(words: &[u32]) -> Vec<u8> {
+    pub fn words(words: &[u32]) -> Vec<u8> {
         words.iter().flat_map(|word| word.to_be_bytes()).collect()
+    }
+
+    /// The tags of a file, which are what iTunes notes about the gaps.
+    pub fn noted(note: &str) -> Vec<u8> {
+        let item = atom(
+            b"----",
+            &[
+                &atom(b"mean", &[&[0; 4], b"com.apple.iTunes"]),
+                &atom(b"name", &[&[0; 4], b"iTunSMPB"]),
+                &atom(b"data", &[&words(&[1, 0]), note.as_bytes()]),
+            ],
+        );
+        let ilst = atom(b"ilst", &[&item]);
+        atom(b"udta", &[&atom(b"meta", &[&[0; 4], &ilst])])
     }
 
     /// A file with a track of 100 packets of 1024 samples.
@@ -297,18 +305,7 @@ mod gaps {
                 &atom(b"minf", &[&stbl]),
             ],
         );
-        let udta = note.map_or(Vec::new(), |note| {
-            let item = atom(
-                b"----",
-                &[
-                    &atom(b"mean", &[&[0; 4], b"com.apple.iTunes"]),
-                    &atom(b"name", &[&[0; 4], b"iTunSMPB"]),
-                    &atom(b"data", &[&words(&[1, 0]), note.as_bytes()]),
-                ],
-            );
-            let ilst = atom(b"ilst", &[&item]);
-            atom(b"udta", &[&atom(b"meta", &[&[0; 4], &ilst])])
-        });
+        let udta = note.map_or(Vec::new(), noted);
         let mvhd = atom(b"mvhd", &[&words(&[0, 0, 0, 1000, 0])]);
         let trak = atom(b"trak", &[&atom(b"edts", &[&elst]), &mdia]);
         let moov = atom(b"moov", &[&mvhd, &trak, &udta]);
@@ -361,6 +358,9 @@ fn no_damage_makes_it_panic() {
         "first.ogg",
         "first-alac.m4a",
         "sweep.aac",
+        "he-sweep.aac",
+        "he-v2-sweep.aac",
+        "he.m4a",
     ] {
         let whole = audio(name);
         for _ in 0..60 {

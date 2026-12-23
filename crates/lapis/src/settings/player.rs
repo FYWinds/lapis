@@ -2,12 +2,13 @@
 //! a song goes that is to be heard next.
 
 use gpui::{
-    App, Context, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window, canvas,
-    div, prelude::*, px, relative,
+    App, Context, Font, FontWeight, IntoElement, Pixels, SharedString, Task, TextAlign, Window,
+    canvas, div, prelude::*, px, relative,
 };
 use lapis_store::settings::{
     Backdrop, LyricAlignment, LyricFont, LyricSize, Lyrics, ModeAnimation, PageStyle, PlayNext,
 };
+use lapis_text::Script;
 use lapis_ui::{
     ActiveTheme, IconName, LyricFill, LyricPlace, LyricStyle, LyricText, MorphIcon, SelectOption,
     TimedWord,
@@ -132,16 +133,12 @@ const LINES: [Line; 2] = [
 fn sung(
     line: &Line,
     size: Pixels,
+    font: Font,
     lyrics: &Lyrics,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
-    let mut font = theme.font();
-    font.weight = FontWeight::BOLD;
-    if let Some(family) = family(lyrics.font) {
-        font.family = family.into();
-    }
     let words = [
         TimedWord {
             text: 0..line.sung,
@@ -198,6 +195,11 @@ fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use
         LyricSize::Medium => 1.,
         LyricSize::Large => 1.16,
     } * 21.;
+    let mut font = theme.lyric_font(Script::Japanese);
+    font.weight = FontWeight::BOLD;
+    if let Some(family) = family(lyrics.font) {
+        font.family = family.into();
+    }
     let lines = LINES.iter().enumerate().map(|(index, line)| {
         let is_sung = index == 0;
         let small = |text: &'static str| {
@@ -209,7 +211,7 @@ fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use
                 .child(text)
         };
         let words = if is_sung && lyrics.word_by_word {
-            sung(line, px(size), lyrics, window, cx).into_any_element()
+            sung(line, px(size), font.clone(), lyrics, window, cx).into_any_element()
         } else {
             SharedString::new_static(line.text).into_any_element()
         };
@@ -219,7 +221,7 @@ fn preview(lyrics: &Lyrics, window: &Window, cx: &App) -> impl IntoElement + use
                 div()
                     .text_size(px(size))
                     .line_height(relative(1.28))
-                    .font_weight(FontWeight::BOLD)
+                    .font(font.clone())
                     .child(words),
             )
             .when(lyrics.romanization, |it| it.child(small(line.romanization)))

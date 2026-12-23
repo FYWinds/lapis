@@ -15,7 +15,7 @@ use crate::play_cover::{PlayCover, play_look};
 use crate::text::parts as text;
 use crate::{
     ActiveTheme, Badge, ComponentMeta, ComponentUse, ContextMenu, CoverArt, DropdownMenu, Icon,
-    IconButton, IconName, Levels, LikeButton, LinkText, Menu, PageScroll, Skeleton, Theme,
+    IconButton, IconName, Levels, LikeButton, LinkText, Menu, PageScroll, Skeleton, Theme, Wording,
     component_meta, floating, metrics, tipped,
 };
 
@@ -140,8 +140,8 @@ pub struct TrackRow {
     content: Content,
     columns: Option<Rc<TrackColumns>>,
     cover: CoverArt,
-    title: SharedString,
-    alias: Option<SharedString>,
+    title: Wording,
+    alias: Option<Wording>,
     artists: LinkText,
     note: Option<SharedString>,
     cells: Vec<(TrackColumn, Cell)>,
@@ -190,7 +190,7 @@ impl TrackRow {
             content: Content::Track,
             columns: None,
             cover: CoverArt::default(),
-            title: SharedString::default(),
+            title: Wording::default(),
             alias: None,
             artists: LinkText::new("artists"),
             note: None,
@@ -232,11 +232,7 @@ impl TrackRow {
     /// A row whose track could not be had; `reason` stands where its title
     /// would.
     #[track_caller]
-    pub fn missing(
-        id: impl Into<ElementId>,
-        index: usize,
-        reason: impl Into<SharedString>,
-    ) -> Self {
+    pub fn missing(id: impl Into<ElementId>, index: usize, reason: impl Into<Wording>) -> Self {
         Self {
             content: Content::Missing,
             title: reason.into(),
@@ -285,13 +281,13 @@ impl TrackRow {
         self
     }
 
-    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+    pub fn title(mut self, title: impl Into<Wording>) -> Self {
         self.title = title.into();
         self
     }
 
     /// Dimmed after the title: a translation or another name.
-    pub fn alias(mut self, alias: Option<impl Into<SharedString>>) -> Self {
+    pub fn alias(mut self, alias: Option<impl Into<Wording>>) -> Self {
         self.alias = alias.map(Into::into);
         self
     }
@@ -1019,7 +1015,7 @@ impl RenderOnce for TrackRow {
         };
         self.usage
             .props(|| format!("index={index} selected={selected} playing={playing:?}"))
-            .text(|| title)
+            .text(|| title.text().clone())
             .tag(row)
     }
 }

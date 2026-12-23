@@ -8,11 +8,12 @@ use gpui::{AnyElement, App, Pixels, SharedString, Window, prelude::*};
 use lapis_files::{Group, LocalSong};
 use lapis_model::{Artwork, LocalPart, Origin, PlayMode, Scene};
 use lapis_player::queue::{Candidate, Source};
-use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem};
+use lapis_ui::{Card, CardShape, IconName, Menu, MenuItem, Wording};
 
 use super::name_of;
 use super::shelf::shelf;
 use crate::data::artwork;
+use crate::data::scripts;
 use crate::services::services;
 use crate::shell::navigator;
 use crate::shell::route::Route;
@@ -38,6 +39,15 @@ impl GroupKind {
             Self::Album => LocalPart::Album(key_of(&group.key)),
             Self::Artist => LocalPart::Artist(key_of(&group.key)),
         }
+    }
+
+    /// The same for showing it.
+    pub fn name(self, group: &Group, cx: &App) -> Wording {
+        let script = match self {
+            Self::Album => scripts::pair(&group.name, &group.artist, cx).title,
+            Self::Artist => scripts::name(&group.name, cx),
+        };
+        Wording::new(self.title(group), script)
     }
 
     pub fn title(self, group: &Group) -> SharedString {
@@ -198,8 +208,9 @@ pub fn card(
     let cover = artwork::cover(&artwork, seed, side, window, cx);
     let part = kind.part(group);
     let (songs, source) = (group.songs.clone(), part_source(part, &title));
+    let name = kind.name(group, cx);
     let group = group.clone();
-    Card::new(("group", key_of(&group.key)), shape, width, title)
+    Card::new(("group", key_of(&group.key)), shape, width, name)
         .cover(cover)
         .details(details)
         .playing(services(cx).playback.read(cx).plays_from(source.origin))
@@ -211,7 +222,7 @@ pub fn card(
 
 /// What a page about one of them shows.
 pub struct Opened {
-    pub title: SharedString,
+    pub title: Wording,
     pub songs: Arc<[Arc<LocalSong>]>,
     /// Its page in the catalogue.
     pub page: Option<Origin>,
@@ -222,10 +233,10 @@ pub struct Opened {
 /// `None`: there is nothing left of it.
 pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
     let state = shelf(cx).read(cx).local().clone();
-    let of = |kind: GroupKind, groups: Arc<[Group]>, key: u64| {
+    let of = |kind: GroupKind, groups: Arc<[Group]>, key: u64, cx: &App| {
         let group = groups.iter().find(|group| key_of(&group.key) == key)?;
         Some(Opened {
-            title: kind.title(group),
+            title: kind.name(group, cx),
             songs: group.songs.clone(),
             page: group.page,
             artist: group.artist.clone().into(),
@@ -233,8 +244,8 @@ pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
         })
     };
     match part {
-        LocalPart::Album(key) => of(GroupKind::Album, state.songs.albums(), key),
-        LocalPart::Artist(key) => of(GroupKind::Artist, state.songs.artists(), key),
+        LocalPart::Album(key) => of(GroupKind::Album, state.songs.albums(), key, cx),
+        LocalPart::Artist(key) => of(GroupKind::Artist, state.songs.artists(), key, cx),
         LocalPart::Folder(id) => {
             let folder = state.folders.iter().find(|folder| folder.id == id)?;
             let mut songs = state.songs.of_folder(id);

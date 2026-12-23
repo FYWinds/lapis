@@ -7,7 +7,9 @@ use gpui::{
 };
 
 use crate::focus::{PRESSED, focus_of, focus_ring};
-use crate::{ActiveTheme, BarButton, ComponentMeta, ComponentUse, Icon, IconName, component_meta};
+use crate::{
+    ActiveTheme, BarButton, ComponentMeta, ComponentUse, Icon, IconName, Wording, component_meta,
+};
 
 static META: ComponentMeta = component_meta!("NavItem");
 
@@ -29,7 +31,7 @@ type ToolHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct NavItem {
     id: ElementId,
     icon: IconName,
-    label: SharedString,
+    label: Wording,
     selected: bool,
     held: bool,
     height: f32,
@@ -50,7 +52,7 @@ impl NavItem {
     pub const HEIGHT: f32 = 38.;
 
     #[track_caller]
-    pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<SharedString>) -> Self {
+    pub fn new(id: impl Into<ElementId>, icon: IconName, label: impl Into<Wording>) -> Self {
         Self {
             id: id.into(),
             icon,
@@ -284,7 +286,7 @@ impl RenderOnce for NavItem {
         let (selected, label) = (self.selected, self.label);
         self.usage
             .props(|| format!("selected={selected}"))
-            .text(|| label)
+            .text(|| label.text().clone())
             .tag(item)
     }
 }

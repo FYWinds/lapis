@@ -100,6 +100,7 @@ fn gone(id: SongId) -> Song {
         number: 0,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access {
             play: NOT_THERE,
             greyed: true,

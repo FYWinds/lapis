@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use lapis_model::{ErrorKind, LyricCredit, LyricLine, LyricSheet, LyricWord, Lyrics, SongId};
 
-use super::catalogue::mix;
+use super::{abroad, catalogue::mix};
 
 /// What a song is given to be sung.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub enum Verses {
     Words,
     Translated,
     Romanized,
+    /// The same in Japanese with other ideographs.
+    Seaside,
     Lines,
     Untimed,
     Long,
@@ -26,11 +28,12 @@ pub enum Verses {
 }
 
 impl Verses {
-    pub const ALL: [(Self, &'static str, &'static str); 11] = [
+    pub const ALL: [(Self, &'static str, &'static str); 12] = [
         (Self::Usual, "usual", "看是哪首歌"),
         (Self::Words, "words", "逐字"),
         (Self::Translated, "translated", "逐字，有翻译"),
         (Self::Romanized, "romanized", "逐字，有翻译和音译"),
+        (Self::Seaside, "seaside", "逐字，日文，有翻译和音译"),
         (Self::Lines, "lines", "逐行"),
         (Self::Untimed, "untimed", "没有时间"),
         (Self::Long, "long", "很长的句子"),
@@ -44,18 +47,21 @@ impl Verses {
     pub fn lyrics(self, song: SongId) -> Option<Result<Lyrics, ErrorKind>> {
         let written = |song: &Song, timing| Some(Ok(Lyrics::Written(song.sheet(timing))));
         match self {
-            Self::Usual => match mix(song.0) % 11 {
-                0 => Self::Missing,
-                1 => Self::Instrumental,
-                2 | 3 => Self::Translated,
-                4 | 5 => Self::Romanized,
-                6 => Self::Lines,
-                _ => Self::Words,
+            Self::Usual => {
+                let by_number = || match mix(song.0) % 11 {
+                    0 => Self::Missing,
+                    1 => Self::Instrumental,
+                    2 | 3 => Self::Translated,
+                    4 | 5 => Self::Romanized,
+                    6 => Self::Lines,
+                    _ => Self::Words,
+                };
+                abroad::verses(song).unwrap_or_else(by_number).lyrics(song)
             }
-            .lyrics(song),
             Self::Words => written(&TRAIN, Timing::Words),
             Self::Translated => written(&LANTERNS, Timing::Words),
             Self::Romanized => written(&STATION, Timing::Words),
+            Self::Seaside => written(&SEASIDE, Timing::Words),
             Self::Lines => written(&TRAIN, Timing::Lines),
             Self::Untimed => written(&LANTERNS, Timing::None),
             Self::Long => written(&LONG, Timing::Words),
@@ -362,6 +368,82 @@ static STATION: Song = Song {
             "きっと会えるから",
             "一定能再相见",
             "kitto aeru kara",
+        ),
+    ],
+};
+
+static SEASIDE: Song = Song {
+    credits: &[("作词", "三枝 遥"), ("作曲", "北織 直")],
+    lines: &[
+        (
+            4.,
+            4.6,
+            "今夜、誰もいない海辺で",
+            "今夜，在空无一人的海边",
+            "konya, dare mo inai umibe de",
+        ),
+        (
+            0.6,
+            4.8,
+            "直線の道が骨のように白い",
+            "笔直的路像骨头一样白",
+            "chokusen no michi ga hone no you ni shiroi",
+        ),
+        (
+            0.6,
+            4.4,
+            "角を曲がれば会えるだろうか",
+            "转过街角就能见到你吗",
+            "kado wo magareba aeru darou ka",
+        ),
+        (
+            0.6,
+            4.6,
+            "曖昧な空を飲み込んで",
+            "把暧昧的天空一饮而尽",
+            "aimai na sora wo nomikonde",
+        ),
+        (
+            2.,
+            4.6,
+            "誰の名前も呼ばないまま",
+            "谁的名字也没有呼唤",
+            "dare no namae mo yobanai mama",
+        ),
+        (
+            0.6,
+            4.6,
+            "冷たい風が角笛を鳴らす",
+            "冷风吹响了号角",
+            "tsumetai kaze ga tsunobue wo narasu",
+        ),
+        (
+            0.6,
+            4.4,
+            "遠い花火「おかえり」と",
+            "远处的烟花说着“欢迎回来”",
+            "tooi hanabi okaeri to",
+        ),
+        (
+            0.6,
+            5.,
+            "海はまだ、今日を知らない",
+            "大海还不知道今天",
+            "umi wa mada, kyou wo shiranai",
+        ),
+        (
+            9.,
+            4.6,
+            "直した時計が刻む朝",
+            "修好的时钟刻下清晨",
+            "naoshita tokei ga kizamu asa",
+        ),
+        (
+            0.6,
+            6.,
+            "骨の奥まで晴れていく",
+            "连骨头深处都放晴了",
+            "hone no oku made harete iku",
         ),
     ],
 };

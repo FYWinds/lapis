@@ -527,6 +527,7 @@ fn sample() -> Song {
         number: 3,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     }
 }

@@ -2,9 +2,9 @@
 
 use std::rc::Rc;
 
+use gpui::Window;
 use gpui::{AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, Global, Render};
-use gpui::{SharedString, Window};
-use lapis_ui::{CoverArt, PageScroll};
+use lapis_ui::{CoverArt, PageScroll, Wording};
 
 use crate::data::artwork::ArtworkCache;
 use crate::data::collection;
@@ -40,7 +40,7 @@ pub trait Page: Render + Sized {
 pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct Headline {
-    pub title: SharedString,
+    pub title: Wording,
     pub cover: CoverArt,
     /// It is what plays now.
     pub playing: bool,

@@ -9,13 +9,14 @@ use lapis_model::{Chart, ChartEntry, ChartGroup, SongId, Track};
 use lapis_ui::{
     ActiveTheme, Card, CardGrid, CardShape, Chip, ComponentMeta, ComponentUse, CoverArt, Icon,
     IconName, LinkText, ListHeader, Message, PageFrame, PageScroll, Section, Skeleton, Slides,
-    SongRow, component_meta, metrics, page_width, tipped,
+    SongRow, Wording, component_meta, metrics, page_width, tipped,
 };
 
 use super::common;
 use crate::data::artwork;
 use crate::data::asked::Asked;
 use crate::data::charts::{Charts, all};
+use crate::data::scripts;
 use crate::playing::playback::Turned;
 use crate::services::services;
 use crate::shell::navigator;
@@ -239,9 +240,12 @@ fn place(chart: &Thing, entry: &ChartEntry, window: &mut Window, cx: &mut App) -
     let cover = artwork::cover(&entry.artwork, id.0, SongRow::cover_size(), window, cx);
     let playback = services(cx).playback.read(cx);
     let is_current = playback.track() == Some(Track::Song(id));
-    let row = SongRow::new(ElementId::from(("song", id.0)), entry.title.clone())
+    let names = scripts::pair(&entry.title, &entry.artists, cx);
+    let title = Wording::new(entry.title.clone(), names.title);
+    let artists = LinkText::new("artists").script(names.artists);
+    let row = SongRow::new(ElementId::from(("song", id.0)), title)
         .cover(cover)
-        .artists(LinkText::new("artists").text(entry.artists.clone()))
+        .artists(artists.text(entry.artists.clone()))
         .playing(is_current.then(|| playback.is_playing()));
     ranked(row, chart, entry)
 }

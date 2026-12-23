@@ -250,6 +250,7 @@ pub fn song(id: SongId) -> Option<Song> {
         number: place as u32,
         released_at: Some(released_at(album)),
         in_cloud: false,
+        loudness: None,
         access: Access {
             best,
             hears,

@@ -11,6 +11,8 @@ use lapis_model::{
     UserRef,
 };
 
+use super::abroad;
+
 const HEADS: [&str; 24] = [
     "午夜",
     "漂流",
@@ -166,7 +168,10 @@ const fn kept(
     }
 }
 
-const PLAYLISTS: [Outline; 11] = [
+/// The one with the songs of [`abroad`].
+const OVERSEAS: &str = "海的那一边";
+
+const PLAYLISTS: [Outline; 12] = [
     Outline {
         title: "我喜欢的音乐",
         description: "",
@@ -199,6 +204,12 @@ const PLAYLISTS: [Outline; 11] = [
     kept("跑步 170", "步频一百七", "步频一百七，不快不慢。", 33),
     kept("老唱片", "旧物商店", "从别人那里收藏来的。", 46),
     kept("两千首后摇", "远雷", "攒了八年，还在加。", 2_137),
+    kept(
+        OVERSEAS,
+        "旧港唱片",
+        "日语和韩语的歌，还有几首看着像的。",
+        abroad::COUNT,
+    ),
 ];
 
 /// A well mixed number for `value`.
@@ -256,6 +267,9 @@ pub fn me() -> UserRef {
 /// A few of the numbers no longer have a song.
 pub fn song(id: SongId) -> Option<Song> {
     if let Some(song) = super::albums::song(id) {
+        return Some(song);
+    }
+    if let Some(song) = abroad::song(id) {
         return Some(song);
     }
     let number = id.0.checked_sub(FIRST)?;
@@ -352,6 +366,7 @@ pub fn song(id: SongId) -> Option<Song> {
         number: 1 + (dice >> 50) as u32 % 12,
         released_at: Some(1_700_000_000_000 - (album * 31) as i64 * DAY),
         in_cloud: dice % 23 == 5,
+        loudness: None,
         access: Access {
             best,
             hears,
@@ -458,16 +473,16 @@ pub fn playlist(id: PlaylistId, size: Size, now: i64) -> Option<Playlist> {
     let pace = if count > 5_000 { 5 } else { outline.pace } * HOUR;
     let entries: Arc<[TrackEntry]> = (0..count as u64)
         .map(|position| {
-            let song = if outline.title == "黑白" {
-                PLAIN + position
-            } else {
+            let song = match outline.title {
+                "黑白" => SongId(PLAIN + position),
+                OVERSEAS => abroad::at(position),
                 // Seven has no factor in common with the number of songs, so
                 // no song comes twice.
-                FIRST + (position * 7 + index as u64 * 613) % SONGS
+                _ => SongId(FIRST + (position * 7 + index as u64 * 613) % SONGS),
             };
             let jitter = (mix(position + 77) % pace as u64) as i64;
             TrackEntry {
-                song: SongId(song),
+                song,
                 added_at: Some(now - position as i64 * pace - jitter),
                 last_rank: LastRank::Unknown,
             }

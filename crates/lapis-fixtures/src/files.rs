@@ -167,6 +167,7 @@ fn recording(number: u64, title: &str, length: Duration) -> Song {
         number: 0,
         released_at: None,
         in_cloud: true,
+        loudness: None,
         access: Access::FREE,
     }
 }
@@ -189,6 +190,7 @@ fn file(number: u64, now: i64) -> CloudFile {
     });
     let song = Song {
         in_cloud: true,
+        loudness: None,
         access: Access::FREE,
         ..song
     };
@@ -306,6 +308,7 @@ impl Drive {
         let file = CloudFile {
             song: Song {
                 in_cloud: true,
+                loudness: None,
                 access: Access::FREE,
                 ..song
             },

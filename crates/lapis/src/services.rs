@@ -29,6 +29,7 @@ use crate::data::{
     library::Library,
     listened::Listened,
     own_files::OwnFiles,
+    scripts::Scripts,
     songs::Songs,
     thumbs::Thumbs,
 };
@@ -83,6 +84,8 @@ pub struct Services {
     pub playback: Entity<Playback>,
     /// The words of what plays.
     pub lyrics: Entity<CurrentLyrics>,
+    /// Which texts are Japanese; see [`scripts`](crate::data::scripts).
+    pub scripts: Entity<Scripts>,
     pub network: Entity<Network>,
     /// What was searched for before.
     pub searches: Entity<History>,
@@ -146,6 +149,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         follow(&own_files, watch, cx, |_, cx| cx.notify());
     }
     let lyrics = cx.new(|_| CurrentLyrics::new());
+    let scripts = cx.new(|_| Scripts::default());
     let arrangement = cx.new(|_| Arrangement::new());
     let services = Services {
         settings,
@@ -160,6 +164,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
         artwork: cx.new(|_| ArtworkCache::new()),
         playback: playback.clone(),
         lyrics: lyrics.clone(),
+        scripts: scripts.clone(),
         network: network.clone(),
         searches: cx.new(|_| History::new()),
         arrangement: arrangement.clone(),
@@ -207,6 +212,7 @@ pub fn install(engine: Engine, notices: Receiver<Notice>, cx: &mut App) {
     playback.update(cx, |playback, cx| playback.start(cx));
     thumbs.update(cx, Thumbs::follow);
     listened.update(cx, Listened::follow);
+    scripts.update(cx, |scripts, cx| scripts.follow(&lyrics, cx));
     lyrics.update(cx, |lyrics, cx| lyrics.start(&playback, cx));
 }
 

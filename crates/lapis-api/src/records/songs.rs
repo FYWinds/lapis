@@ -48,11 +48,24 @@ pub struct SongRecord {
     /// What there is in its place, if it cannot be played.
     #[serde(default, deserialize_with = "loose")]
     pub no_copyright_rcmd: Option<InItsPlace>,
+    /// Not zero for a file of the user's that is no song of the catalogue. What is
+    /// said about its loudness is something else.
+    #[serde(default, deserialize_with = "loose")]
+    pub t: i64,
+    /// Its files, from CD quality down.
+    #[serde(default, deserialize_with = "loose")]
+    sq: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    h: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    m: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    l: Option<Encoding>,
     /// Comes along in search results and recommendations.
     #[serde(default, deserialize_with = "embedded")]
     pub privilege: Option<Privilege>,
 
-    // The older names of `ar`, `al`, `alia`, `tns`, `dt` and `cd`.
+    // The older names of `ar`, `al`, `alia`, `tns`, `dt`, `cd` and the files.
     #[serde(default)]
     artists: List<ArtistOfSong>,
     #[serde(default, deserialize_with = "loose")]
@@ -65,6 +78,42 @@ pub struct SongRecord {
     duration: u64,
     #[serde(default, deserialize_with = "loose")]
     disc: Option<Arc<str>>,
+    #[serde(default, deserialize_with = "loose")]
+    sq_music: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    h_music: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    m_music: Option<Encoding>,
+    #[serde(default, deserialize_with = "loose")]
+    l_music: Option<Encoding>,
+}
+
+#[derive(Deserialize)]
+struct Encoding {
+    /// In ten thousandths of a decibel, what brings it to [`Self::REFERENCE`].
+    /// About zero when nobody has measured it.
+    #[serde(default, deserialize_with = "loose")]
+    vd: f64,
+    /// The older name.
+    #[serde(default, deserialize_with = "loose", rename = "volumeDelta")]
+    volume_delta: f64,
+}
+
+impl Encoding {
+    const REFERENCE: f64 = -14.0;
+
+    /// In hundredths of a LUFS.
+    fn loudness(&self) -> Option<i16> {
+        let correction = if self.vd == 0.0 {
+            self.volume_delta
+        } else {
+            self.vd
+        };
+        let loudness = Self::REFERENCE - correction / 10_000.0;
+        // Anything else is a mistake.
+        let is_told = correction.abs() >= 100.0 && (-70.0..=10.0).contains(&loudness);
+        is_told.then_some((loudness * 100.0).round() as i16)
+    }
 }
 
 #[derive(Deserialize)]
@@ -144,6 +193,11 @@ impl SongRecord {
     /// `access` is what the privilege was turned into; `in_cloud` what it said.
     fn into_song(self, access: Access, in_cloud: bool) -> Song {
         let in_cloud = in_cloud || self.pc.is_some();
+        let files = [&self.sq, &self.h, &self.m, &self.l];
+        let older = [&self.sq_music, &self.h_music, &self.m_music, &self.l_music];
+        let mut files = files.into_iter().chain(older).flatten();
+        let is_of_catalogue = self.t == 0;
+        let loudness = is_of_catalogue.then(|| files.find_map(Encoding::loudness));
         // A file the catalogue does not know is described by nothing but itself.
         let (file_title, file_artist, file_album) = match self.pc {
             Some(file) => (
@@ -190,6 +244,7 @@ impl SongRecord {
             number: self.no,
             released_at: self.publish_time.or(album.publish_time),
             in_cloud,
+            loudness: loudness.flatten(),
             access,
         }
     }
@@ -309,6 +364,25 @@ mod tests {
         assert_eq!(song.released_at, Some(1000));
         assert_eq!(song.subtitle.as_deref(), Some("translated"));
         assert_eq!(song, old.into_song(Access::FREE, false));
+    }
+
+    #[test]
+    fn songs_say_how_loud_they_are() {
+        let loudness = |fields: &str| {
+            let record = format!(r#"{{"id":1,{fields}}}"#);
+            let record: SongRecord = serde_json::from_str(&record).expect("a record");
+            record.into_song(Access::FREE, false).loudness
+        };
+        let new = r#""sq":{"vd":-73000.0},"h":{"vd":-72980},"l":{"vd":-68000}"#;
+        assert_eq!(loudness(new), Some(-670));
+        assert_eq!(loudness(r#""hMusic":{"volumeDelta":21000}"#), Some(-1610));
+        // About zero says nothing, and an uploaded file means something else.
+        assert_eq!(
+            loudness(r#""sq":null,"h":{"vd":-2},"l":{"vd":18600}"#),
+            Some(-1586)
+        );
+        assert_eq!(loudness(r#""h":{"vd":0},"m":{},"l":"x""#), None);
+        assert_eq!(loudness(r#""t":1,"l":{"vd":-9000}"#), None);
     }
 
     #[test]

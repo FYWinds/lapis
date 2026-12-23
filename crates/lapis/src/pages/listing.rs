@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, ClickEvent, Context, Entity, SharedString, Window, px};
 use lapis_ui::{
     Button, ButtonVariant, CoverArt, FindField, IconButton, IconName, InputState, PageFrame,
-    PageScroll,
+    PageScroll, Wording,
 };
 
 use crate::shell::navigator::{Action, Headline};
@@ -191,7 +191,7 @@ pub fn pick_button(pick: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) 
 
 /// For the top bar, once the header with the buttons is out of sight.
 pub fn headline(
-    title: impl Into<SharedString>,
+    title: impl Into<Wording>,
     cover: CoverArt,
     songs: Option<Entity<SongList>>,
     cx: &App,

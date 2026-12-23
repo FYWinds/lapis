@@ -2,24 +2,23 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, RenderOnce, SharedString, Window, canvas, div,
-    prelude::*,
+    AnyElement, App, Bounds, ElementId, IntoElement, RenderOnce, Window, canvas, div, prelude::*,
 };
 
-use crate::floating;
+use crate::{Wording, floating};
 
 /// Something that explains itself when the pointer rests on it. For what is no
 /// button: those have tooltips of their own.
 #[derive(IntoElement)]
 pub struct Tipped {
     id: ElementId,
-    text: SharedString,
+    text: Wording,
     child: AnyElement,
 }
 
 pub fn tipped(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
+    text: impl Into<Wording>,
     child: impl IntoElement,
 ) -> Tipped {
     Tipped {

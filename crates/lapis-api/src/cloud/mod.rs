@@ -193,6 +193,7 @@ impl Client {
             number: 0,
             released_at: None,
             in_cloud: true,
+            loudness: None,
             access: Access::FREE,
         });
         let name = record.file_name.unwrap_or_default();

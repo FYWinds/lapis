@@ -93,6 +93,43 @@ opt-level = 2
 [profile.release]
 strip = "symbols"
 
+# What is published. Two thirds of the size of a release build, but it takes many
+# times as long to make.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+# These work on every sample, pixel, glyph or byte.
+[profile.dist.package]
+lapis-audio.opt-level = 3
+symphonia.opt-level = 3
+symphonia-core.opt-level = 3
+symphonia-common.opt-level = 3
+symphonia-bundle-flac.opt-level = 3
+symphonia-bundle-mp3.opt-level = 3
+symphonia-codec-aac.opt-level = 3
+symphonia-codec-alac.opt-level = 3
+symphonia-codec-vorbis.opt-level = 3
+symphonia-codec-pcm.opt-level = 3
+rubato.opt-level = 3
+ebur128.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+zune-jpeg.opt-level = 3
+png.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
+tiny-skia.opt-level = 3
+gpui_renderer_d3d11.opt-level = 3
+taffy.opt-level = 3
+harfrust.opt-level = 3
+aes.opt-level = 3
+md-5.opt-level = 3
+memchr.opt-level = 3
+libsqlite3-sys.opt-level = 3
+
 [patch.crates-io]
 # Velopack brings an HTTP client that lapis does not use.
 ureq = { path = "crates/no-ureq" }

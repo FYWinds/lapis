@@ -251,6 +251,7 @@ fn details(id: u64, album: u64) -> Song {
         number: 0,
         released_at: None,
         in_cloud: false,
+        loudness: None,
         access: Access::FREE,
     }
 }

@@ -1,7 +1,5 @@
 //! The one thing the words most likely mean, large.
 
-use std::sync::Arc;
-
 use gpui::{
     App, FontWeight, IntoElement, Pixels, SharedString, Window, div, prelude::*, px, relative,
 };
@@ -130,7 +128,7 @@ pub fn card(
     } else {
         theme.radius_lg
     };
-    let title: Arc<str> = thing.title.clone();
+    let title = thing.name(cx);
     let words = div()
         .min_w_0()
         .flex()
@@ -149,7 +147,7 @@ pub fn card(
                 .line_height(relative(1.3))
                 .text_ellipsis()
                 .line_clamp(2)
-                .child(SharedString::from(title)),
+                .child(title),
         )
         .child(
             div()

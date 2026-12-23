@@ -10,23 +10,26 @@ use std::time::Instant;
 
 use gpui::{
     App, AppContext as _, Context, Div, Entity, Focusable as _, FontWeight, IntoElement,
-    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Subscription, Task,
-    TextRun, Window, div, point, prelude::*, px, relative,
+    KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, Subscription, Task, TextRun, Window,
+    div, point, prelude::*, px, relative,
 };
 
 use gpui_base::input::Input;
 use lapis_model::{
     Answer, Comment, CommentId, CommentOrder, Cursor, Error, Load, Phase, Thread, UserId,
 };
+use lapis_text::Script;
 use lapis_ui::format::{self, Calendar};
 use lapis_ui::{
     ActiveTheme, Avatar, Button, ButtonVariant, ConfirmDialog, Icon, IconName, InputState,
-    LinkText, Message, Segmented, Skeleton, Spinner, Toast, clipboard, motion, tipped, toast,
+    LinkText, Message, Segmented, Skeleton, Spinner, Toast, Wording, clipboard, motion, tipped,
+    toast,
 };
 
 pub use pane::{CommentsPane, Surface};
 
 use crate::data::library::Library;
+use crate::data::scripts;
 use crate::data::switch::{self, Switch, Telling};
 use crate::services::services;
 use crate::shell::account::{self, Act};
@@ -462,7 +465,7 @@ impl Comments {
     }
 
     /// Whether a text is longer than what is shown of it.
-    fn is_long(&self, text: &str, window: &Window, cx: &App) -> bool {
+    fn is_long(&self, text: &str, script: Script, window: &Window, cx: &App) -> bool {
         let theme = cx.theme();
         // Beside the avatar, and within the margins of the list.
         let width = self.width - px(32. + 10.);
@@ -473,7 +476,7 @@ impl Comments {
         }
         let run = TextRun {
             len: text.len(),
-            font: theme.font(),
+            font: theme.font_for(script),
             color: theme.text,
             background_color: None,
             underline: None,
@@ -506,7 +509,8 @@ impl Comments {
         let picture = account::avatar(&author, 32., window, cx);
         let is_mine =
             (services(cx).library.read(cx).user()).is_some_and(|me| me.user.id == author.id);
-        let is_long = self.is_long(&comment.text, window, cx);
+        let script = scripts::sentence(&comment.text, cx);
+        let is_long = self.is_long(&comment.text, script, window, cx);
         let is_open = self.unfolded.contains(&id);
         let come = (self.fresh)
             .filter(|(fresh, _)| *fresh == id)
@@ -538,7 +542,7 @@ impl Comments {
             .when(is_long && !is_open, |text| {
                 text.line_clamp(FOLDED).text_ellipsis()
             })
-            .child(SharedString::from(comment.text.clone()));
+            .child(Wording::new(comment.text.clone(), script));
         let unfold = is_long.then(|| {
             div()
                 .id("unfold")
@@ -560,8 +564,12 @@ impl Comments {
                 })
         });
         let quote = comment.quote.as_ref().map(|quote| {
-            let text: SharedString = match &quote.text {
-                Some(text) => text::comments::quote(&quote.author.name, text).into(),
+            let text: Wording = match &quote.text {
+                Some(text) => {
+                    // The name is on the same line.
+                    let script = scripts::sentence(text, cx).of_beside([&*quote.author.name]);
+                    Wording::new(text::comments::quote(&quote.author.name, text), script)
+                }
                 None => text::comments::quote_deleted(&quote.author.name).into(),
             };
             div()

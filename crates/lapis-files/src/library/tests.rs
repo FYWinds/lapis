@@ -798,12 +798,19 @@ fn records_that_are_not_understood_stay() {
 
 #[test]
 fn what_did_not_play_once_is_read_again() {
+    // By how the tables were before.
+    for (version, name, sound, format) in [
+        (2, "a.ogg", "first.ogg", "ogg"),
+        (3, "a.mp3", "he.m4a", "m4a"),
+    ] {
+        is_read_again(version, name, sound, format);
+    }
+}
+
+fn is_read_again(version: u32, name: &str, sound: &str, format: &'static str) {
     let mut home = Home::new();
-    let ogg = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../lapis-audio/tests/audio/first.ogg"
-    );
-    home.put("a.ogg", &fs::read(ogg).unwrap());
+    let sounds = concat!(env!("CARGO_MANIFEST_DIR"), "/../lapis-audio/tests/audio");
+    home.put(name, &fs::read(Path::new(sounds).join(sound)).unwrap());
     home.put_song("b.mp3", &named("乙"));
     let music = home.music();
     let options = || LibraryOptions {
@@ -818,10 +825,10 @@ fn what_did_not_play_once_is_read_again() {
 
     // As it was written down before.
     let database = Database::open(home.dir.path().join("test.db"), [SCHEMA]);
-    let changed = block_on(database.run(|file| {
+    let changed = block_on(database.run(move |file| {
         file.execute(
-            "UPDATE schema_versions SET version = 2 WHERE name = 'library'",
-            [],
+            "UPDATE schema_versions SET version = ?1 WHERE name = 'library'",
+            [version],
         )?;
         file.execute(
             "INSERT INTO library_files VALUES (999, 'not understood')",
@@ -830,8 +837,8 @@ fn what_did_not_play_once_is_read_again() {
         file.execute(
             r#"UPDATE library_files
                 SET record = replace(record, '"problem":null', '"problem":"unsupported"')
-                WHERE id != 999 AND record ->> '$.content.Song.info.format' = 'ogg'"#,
-            [],
+                WHERE id != 999 AND record ->> '$.content.Song.info.format' = ?1"#,
+            [format],
         )
     }));
     assert_eq!(changed.unwrap(), 1);
