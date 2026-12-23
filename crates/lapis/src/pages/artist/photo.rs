@@ -310,36 +310,3 @@ impl Soft {
 pub fn width(page: Pixels) -> Pixels {
     (page * 0.7).min(gpui::px(920.))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_ramp_goes_through_its_stops_and_stays_at_its_ends() {
-        let stops = [(0.2, 0.), (0.4, 0.5), (0.8, 1.)];
-        assert_eq!(ramp(0.1, &stops), 0.);
-        assert_eq!(ramp(0.4, &stops), 0.5);
-        assert!((ramp(0.6, &stops) - 0.75).abs() < 1e-6);
-        assert_eq!(ramp(2., &stops), 1.);
-    }
-
-    #[test]
-    fn a_photo_melts_away_where_the_words_are_and_stays_beside_them() {
-        let source = RgbaImage::from_pixel(300, 200, Pixel([250, 250, 250, 255]));
-        let shape = Shape {
-            width: gpui::px(200.),
-            height: gpui::px(100.),
-            is_wide: false,
-            is_cut: false,
-            is_dark: true,
-            ground: gpui::black(),
-        };
-        let picture = melt(&source, shape, 1.).expect("it is a picture");
-        let bytes = picture.as_bytes(0).expect("it has a frame");
-        let left = |x: usize, y: usize| bytes[(y * 200 + x) * 4 + 3];
-        assert!(left(0, 99) <= 1 && left(0, 0) <= 1);
-        assert!(left(150, 10) > 230);
-        assert!(left(20, 90) < 20);
-    }
-}

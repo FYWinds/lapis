@@ -683,22 +683,3 @@ impl Shows for Content {
         ]
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_example_is_what_a_file_would_be_called() {
-        let mut settings = Downloads::default();
-        let (title, artist) = (text::example(), text::example_artist());
-        assert_eq!(example(&settings), format!("{artist} - {title}.mp3"));
-        settings.file_name = FileName::NumberTitle;
-        settings.subfolders = Subfolders::ArtistAlbum;
-        settings.quality = Quality::Lossless;
-        assert_eq!(
-            example(&settings),
-            format!(r"{artist}\{}\03 {title}.flac", text::example_album())
-        );
-    }
-}

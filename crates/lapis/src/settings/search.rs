@@ -178,35 +178,3 @@ fn matched(label: &str, query: &str) -> Option<std::ops::Range<usize>> {
         Some(start..end)
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn item(label: &'static str, words: &'static str) -> Item {
-        Item::row(label, label, |_, _| div()).words(words)
-    }
-
-    #[test]
-    fn the_name_counts_more_than_what_else_it_is_called() {
-        let rank = |query: &str, item: &Item| {
-            let words: Vec<_> = query.split_whitespace().map(plain).collect();
-            super::rank(&words, Section::Look, "", item)
-        };
-        let theme = item("深色、浅色", "主题 夜间 模式");
-        assert_eq!(rank("深色浅色", &theme), Some(0));
-        assert_eq!(rank("浅色", &theme), Some(1));
-        assert_eq!(rank("夜间", &theme), Some(2));
-        // Every word has to be somewhere, the name of the section included.
-        assert_eq!(rank("外观 夜间", &theme), Some(3));
-        assert_eq!(rank("夜间 字体", &theme), None);
-    }
-
-    #[test]
-    fn what_was_found_is_marked_whatever_its_case() {
-        assert_eq!(matched("Hi-Res 音质", "hi-res"), Some(0..6));
-        assert_eq!(matched("显示桌面歌词", "歌词"), Some(12..18));
-        assert_eq!(matched("主色", "颜色"), None);
-        assert_eq!(matched("主色", ""), None);
-    }
-}

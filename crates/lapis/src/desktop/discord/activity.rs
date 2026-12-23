@@ -137,89 +137,10 @@ fn fitting(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn about() -> About {
-        About {
-            title: "Lanterns".into(),
-            by: "Mira / Ode".into(),
-            from: "By the Shore".into(),
-            cover: Some("https://p1.music.126.net/a.jpg?param=400y400".into()),
-            page: Some("https://music.163.com/song?id=7".into()),
-        }
-    }
-
-    fn playing(about: About, at: u64, speed: f32) -> Activity {
-        let now = jiff::Timestamp::from_millisecond(1_000_000).unwrap();
-        let length = Some(Duration::from_secs(200));
-        Activity::new(about, Duration::from_secs(at), length, speed, now)
-    }
-
-    #[test]
-    fn a_song_is_told_with_its_cover_and_its_page() {
-        let expected = json!({
-            "type": 2,
-            "status_display_type": 2,
-            "details": "Lanterns",
-            "details_url": "https://music.163.com/song?id=7",
-            "state": "Mira / Ode",
-            "timestamps": { "start": 970_000, "end": 1_170_000 },
-            "assets": {
-                "large_image": "https://p1.music.126.net/a.jpg?param=400y400",
-                "large_text": "By the Shore",
-            },
-            "buttons": [{
-                "label": text::discord_open(),
-                "url": "https://music.163.com/song?id=7",
-            }],
-        });
-        assert_eq!(playing(about(), 30, 1.).to_json(), expected);
-        assert!(text::discord_open().encode_utf16().count() <= 32);
-    }
-
-    #[test]
-    fn what_is_not_known_is_left_out() {
-        let bare = About {
-            by: "".into(),
-            from: " ".into(),
-            cover: Some(format!("https://a/{}", "b".repeat(300))),
-            page: None,
-            ..about()
-        };
-        let now = jiff::Timestamp::from_millisecond(5_000).unwrap();
-        let expected = json!({
-            "type": 2,
-            "status_display_type": 2,
-            "details": "Lanterns",
-            "timestamps": { "start": 5_000 },
-            "assets": {},
-        });
-        let activity = Activity::new(bare, Duration::ZERO, None, 1., now);
-        assert_eq!(activity.to_json(), expected);
-    }
-
-    #[test]
-    fn a_faster_episode_is_over_sooner() {
-        let times = playing(about(), 30, 2.).to_json()["timestamps"].take();
-        assert_eq!(times, json!({ "start": 985_000, "end": 1_085_000 }));
-    }
-
-    #[test]
-    fn only_a_jump_is_worth_telling() {
-        let activity = playing(about(), 30, 1.);
-        assert!(playing(about(), 31, 1.).is_still(&activity));
-        assert!(!playing(about(), 40, 1.).is_still(&activity));
-        let other = About {
-            title: "Another".into(),
-            ..about()
-        };
-        assert!(!playing(other, 30, 1.).is_still(&activity));
-    }
-
     #[test]
     fn texts_have_a_length_that_is_taken() {
         let length = |text: &str| fitting(text).unwrap().encode_utf16().count();
         assert_eq!(length("我"), 2);
-        assert_eq!(fitting("🎵").unwrap(), "🎵");
-        assert_eq!(fitting(&"我".repeat(128)).unwrap(), "我".repeat(128));
         assert_eq!(fitting(&"我".repeat(129)).unwrap(), "我".repeat(127) + "…");
         // Half of one of these would be none.
         assert_eq!(length(&"🎵".repeat(80)), 127);

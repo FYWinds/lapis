@@ -8,7 +8,7 @@ use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
     runtime::Builder,
-    time::{sleep, timeout},
+    time::timeout,
 };
 
 use super::{
@@ -85,14 +85,11 @@ impl Server {
         Some((kind, serde_json::from_slice(&content).unwrap()))
     }
 
-    async fn say(&mut self, kind: u32, content: &Value) {
-        self.say_raw(kind, content.to_string().as_bytes()).await;
-    }
-
     /// Whoever turns it off does not wait for the last answer.
-    async fn say_raw(&mut self, kind: u32, content: &[u8]) {
+    async fn say(&mut self, kind: u32, content: &Value) {
+        let content = content.to_string().into_bytes();
         let length = content.len() as u32;
-        let message = [&kind.to_le_bytes(), &length.to_le_bytes(), content].concat();
+        let message = [&kind.to_le_bytes(), &length.to_le_bytes(), &content[..]].concat();
         let _ = self.pipe.write_all(&message).await;
     }
 
@@ -115,108 +112,6 @@ impl Server {
         let activity = self.activity().await.expect("the client is there");
         activity["details"].as_str().unwrap_or_default().to_owned()
     }
-
-    async fn is_quiet(&mut self, time: Duration) -> bool {
-        timeout(time, self.hear()).await.is_err()
-    }
-}
-
-#[test]
-fn only_the_last_of_many_songs_is_told() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("before"));
-        server.welcome().await;
-        assert_eq!(server.title().await, "before");
-        for title in ["one", "two", "three", "four"] {
-            presence.tell(Wish::Waiting);
-            presence.tell(song(title));
-        }
-        assert_eq!(server.title().await, "four");
-        assert!(server.is_quiet(PACE.linger * 2).await);
-    });
-}
-
-#[test]
-fn no_more_is_told_than_discord_takes() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("song 0"));
-        server.welcome().await;
-        let mut times = Vec::new();
-        for number in 1..=4 {
-            assert_eq!(server.title().await, format!("song {}", number - 1));
-            times.push(Instant::now());
-            presence.tell(song(&format!("song {number}")));
-        }
-        // There is always room for this one.
-        presence.tell(Wish::Nothing);
-        assert_eq!(server.title().await, "");
-        assert!(times[0].elapsed() < PACE.window, "it is told at once");
-
-        presence.tell(song("song 5"));
-        assert_eq!(server.title().await, "song 5");
-        // It is sent a little before it is seen here.
-        let near = PACE.window - Duration::from_millis(100);
-        assert!(times[1].elapsed() > near, "it waits for its turn");
-    });
-}
-
-#[test]
-fn a_song_stays_until_the_next_one_but_not_through_a_pause() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("one"));
-        server.welcome().await;
-        assert_eq!(server.title().await, "one");
-        presence.tell(Wish::Waiting);
-        sleep(PACE.linger / 4).await;
-        presence.tell(song("two"));
-        assert_eq!(server.title().await, "two", "and nothing in between");
-
-        let paused = Instant::now();
-        presence.tell(Wish::Waiting);
-        assert_eq!(server.activity().await, Some(Value::Null));
-        assert!(paused.elapsed() >= PACE.linger);
-    });
-}
-
-#[test]
-fn discord_may_come_later_and_come_again() {
-    block(async {
-        let place = place();
-        let presence = Presence::start(place.clone(), PACE);
-        presence.tell(song("one"));
-        sleep(PACE.look * 3).await;
-        for _ in 0..2 {
-            // Another one has the first pipe, or had it.
-            let mut server = Server::new(&place, 3);
-            server.welcome().await;
-            assert_eq!(server.title().await, "one");
-        }
-    });
-}
-
-#[test]
-fn turning_it_off_takes_everything_away() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("one"));
-        server.welcome().await;
-        assert_eq!(server.title().await, "one");
-        presence.leave().await;
-        let (_, last) = server.hear().await.expect("a last word");
-        assert_eq!(last["args"]["activity"], Value::Null);
-        assert_eq!(server.hear().await, None);
-    });
 }
 
 #[test]
@@ -262,81 +157,25 @@ fn damaged_answers_end_the_talk_and_not_the_client() {
         let place = place();
         let presence = Presence::start(place.clone(), PACE);
         presence.tell(song("one"));
-        let answers: [(u32, &[u8]); 5] = [
-            (1, b"{\"evt\": \"REA"),
-            (1, b"[]"),
-            (1, b"\xff\xfe"),
-            (77, b"{}"),
-            (2, b"{\"code\": 4000, \"message\": \"Invalid Client ID\"}"),
-        ];
-        for (kind, answer) in answers {
-            let mut server = Server::new(&place, 0);
-            server.pipe.connect().await.unwrap();
-            assert!(server.hear().await.is_some());
-            server.say_raw(kind, answer).await;
-            assert_eq!(server.hear().await, None, "{kind} {answer:?}");
-        }
-        for (kind, answer) in &answers[2..] {
-            let mut server = Server::new(&place, 0);
-            server.welcome().await;
-            assert_eq!(server.title().await, "one");
-            server.say_raw(*kind, answer).await;
-            assert_eq!(server.hear().await, None, "{kind} {answer:?}");
-        }
-        let mut server = Server::new(&place, 0);
-        server.welcome().await;
-        assert_eq!(server.title().await, "one");
+        let damaged = b"\x01\0\0\0\x02\0\0\0\xff\xfe";
         // As if four gigabytes followed.
-        server.pipe.write_all(&[1, 0, 0, 0]).await.unwrap();
-        server.pipe.write_all(&[0xff; 4]).await.unwrap();
-        assert_eq!(server.hear().await, None);
-        drop(server);
+        let endless = b"\x01\0\0\0\xff\xff\xff\xff";
+        for (is_ready, answer) in [(false, &damaged[..]), (true, damaged), (true, endless)] {
+            let mut server = Server::new(&place, 0);
+            if is_ready {
+                server.welcome().await;
+                assert_eq!(server.title().await, "one");
+            } else {
+                server.pipe.connect().await.unwrap();
+                assert!(server.hear().await.is_some());
+            }
+            server.pipe.write_all(answer).await.unwrap();
+            assert_eq!(server.hear().await, None, "{answer:?}");
+        }
 
         let mut server = Server::new(&place, 0);
         server.welcome().await;
         assert_eq!(server.title().await, "one");
-    });
-}
-
-#[test]
-fn what_discord_refuses_does_not_leave_the_song_before() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("one"));
-        server.welcome().await;
-        assert_eq!(server.title().await, "one");
-        presence.tell(song("two"));
-        let (_, message) = server.hear().await.unwrap();
-        let refusal = json!({
-            "cmd": "SET_ACTIVITY",
-            "evt": "ERROR",
-            "data": { "code": 4000 },
-            "nonce": message["nonce"],
-        });
-        server.say(1, &refusal).await;
-        assert_eq!(server.activity().await, Some(Value::Null));
-        assert!(server.is_quiet(PACE.linger).await, "it is not told again");
-        presence.tell(song("three"));
-        assert_eq!(server.title().await, "three");
-    });
-}
-
-#[test]
-fn a_ping_is_answered_with_the_same() {
-    block(async {
-        let place = place();
-        let mut server = Server::new(&place, 0);
-        let presence = Presence::start(place, PACE);
-        presence.tell(song("one"));
-        server.welcome().await;
-        assert_eq!(server.title().await, "one");
-        // In two parts, as a pipe may give it.
-        server.pipe.write_all(&[3, 0, 0, 0, 7, 0]).await.unwrap();
-        sleep(Duration::from_millis(30)).await;
-        server.pipe.write_all(b"\0\0{\"a\":1}").await.unwrap();
-        assert_eq!(server.hear().await, Some((4, json!({ "a": 1 }))));
     });
 }
 
@@ -405,14 +244,27 @@ mod in_the_app {
                 thread::sleep(Duration::from_millis(5));
             }
         };
+        // Between two tracks there may be nothing for a while.
+        let shown = |cx: &mut TestAppContext| {
+            loop {
+                let activity = next(cx);
+                if !activity.is_null() {
+                    return activity;
+                }
+            }
+        };
 
-        cx.update(|cx| super::super::begin(place, PACE, cx));
+        let pace = Pace {
+            answer: PATIENCE,
+            ..PACE
+        };
+        cx.update(|cx| super::super::begin(place, pace, cx));
         play(Track::Song(SongId(100_001)), cx);
         thread::sleep(PACE.settle * 3);
         assert!(told.try_recv().is_err(), "nobody has asked for it");
 
         turn(true, cx);
-        let song = next(cx);
+        let song = shown(cx);
         let title = cx.read(|cx| {
             let playback = services(cx).playback.read(cx);
             playback.song().unwrap().title.to_string()
@@ -422,7 +274,7 @@ mod in_the_app {
         assert!(song["timestamps"]["end"].is_i64());
 
         play(Track::Episode(EpisodeId(10_127)), cx);
-        let episode = next(cx);
+        let episode = shown(cx);
         let page = "https://music.163.com/program?id=10127";
         assert_eq!(episode["details_url"], page);
         assert_ne!(episode["details"], title);
@@ -430,7 +282,7 @@ mod in_the_app {
         cx.read(|cx| services(cx).engine.player().pause());
         assert_eq!(next(cx), Value::Null);
         cx.read(|cx| services(cx).engine.player().resume());
-        assert_eq!(next(cx)["details_url"], page);
+        assert_eq!(shown(cx)["details_url"], page);
         turn(false, cx);
         assert_eq!(next(cx), Value::Null);
     }

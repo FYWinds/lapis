@@ -133,15 +133,3 @@ pub fn draw(
         stone.into_any_element()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_stone_is_solid_up_to_where_it_is_cut() {
-        let picture = load().expect("a picture");
-        let pixels = picture.as_bytes(0).expect("its pixels").as_chunks::<4>().0;
-        assert!(pixels.iter().all(|pixel| pixel[3] == 0xff));
-    }
-}

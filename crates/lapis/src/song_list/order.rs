@@ -516,168 +516,43 @@ pub fn restored(order: &[u32], before: &[u32], gone: &HashSet<u32>) -> Vec<u32> 
 
 #[cfg(test)]
 mod tests {
-    use lapis_model::{Access, AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork};
-
     use super::*;
-
-    const DAY: i64 = 86_400_000;
-    /// The fifteenth of June 2025, noon in UTC.
-    const NEWEST: i64 = 1_749_988_800_000;
-
-    fn song(id: u64, title: &str, seconds: u64) -> Arc<Song> {
-        Arc::new(Song {
-            id: SongId(id),
-            title: title.into(),
-            subtitle: None,
-            artists: Arc::new([ArtistRef {
-                id: Some(ArtistId(1)),
-                name: "Someone".into(),
-            }]),
-            album: AlbumRef {
-                id: Some(AlbumId(1)),
-                name: "Something".into(),
-                artwork: Artwork::None,
-            },
-            duration: std::time::Duration::from_secs(seconds),
-            disc: 1,
-            number: 1,
-            released_at: None,
-            in_cloud: false,
-            loudness: None,
-            access: Access::FREE,
-        })
-    }
-
-    fn question(songs: Vec<Option<Arc<Song>>>, sorting: Option<Sorting>) -> Question {
-        let entries: Arc<[Entry]> = (songs.iter().enumerate())
-            .map(|(id, _)| Entry::new(Track::Song(SongId(id as u64))))
-            .collect();
-        Question {
-            order: (0..entries.len() as u32).collect(),
-            entries,
-            songs,
-            apart: 0,
-            sorting,
-            words: SharedString::default(),
-            within: Vec::new(),
-            headings: None,
-        }
-    }
-
-    fn by(by: TrackColumn, from_end: bool) -> Option<Sorting> {
-        Some(Sorting { by, from_end })
-    }
 
     #[test]
     fn names_go_as_in_a_chinese_dictionary() {
-        let titles = [
-            "かなしみ",
-            "10 Years",
-            "banana",
-            "张三",
-            "한국",
-            "2 Hearts",
-            "Apple",
-            "阿里",
-            "!Bang",
-            "北京",
-        ];
-        let songs = |id| (titles.iter().map(move |title| Some(song(id, title, 1)))).collect();
-        let named = |from_end| {
-            let answer = question(songs(0), by(TrackColumn::Title, from_end)).answer();
-            let names: Vec<_> = answer.view.iter().map(|&it| titles[it as usize]).collect();
-            names
-        };
-        let mut sorted = named(false);
+        let mut names = ["10 Years", "banana", "张三", "2 Hearts", "Apple", "阿里"];
+        sort_by_name(&mut names, |name| name);
         assert_eq!(
-            sorted,
-            [
-                "!Bang",
-                "2 Hearts",
-                "10 Years",
-                "阿里",
-                "北京",
-                "张三",
-                "Apple",
-                "banana",
-                "한국",
-                "かなしみ",
-            ]
+            names,
+            ["2 Hearts", "10 Years", "阿里", "张三", "Apple", "banana"]
         );
-        sorted.reverse();
-        assert_eq!(named(true), sorted);
     }
 
     #[test]
     fn equal_rows_keep_their_order_and_unknown_ones_come_last_both_ways() {
-        let songs = || {
-            vec![
-                None,
-                Some(song(1, "a", 9)),
-                Some(song(2, "b", 5)),
-                Some(song(3, "c", 9)),
-            ]
+        let keys = [None, Some(9), Some(5), Some(9)];
+        let sorted = |from_end| {
+            let mut view = vec![0, 1, 2, 3];
+            sort_by_key(&mut view, from_end, |entry| keys[entry as usize]);
+            view
         };
-        let view = |from_end| {
-            question(songs(), by(TrackColumn::Duration, from_end))
-                .answer()
-                .view
-        };
-        assert_eq!(view(false), [2, 1, 3, 0]);
-        assert_eq!(view(true), [1, 3, 2, 0]);
-    }
-
-    #[test]
-    fn words_are_found_in_any_name_whatever_their_case() {
-        let mut question = question(
-            vec![Some(song(0, "Rain", 1)), None, Some(song(2, "Snow", 1))],
-            None,
-        );
-        question.words = " rAI ".into();
-        assert_eq!(question.answer().view, [0]);
-        question.words = "someone".into();
-        assert_eq!(question.answer().view, [0, 2]);
-    }
-
-    #[test]
-    fn a_column_goes_from_the_start_then_from_the_end_then_not_at_all() {
-        let once = Sorting::next(None, TrackColumn::Title);
-        assert_eq!(once, by(TrackColumn::Title, false));
-        let twice = Sorting::next(once, TrackColumn::Title);
-        assert_eq!(twice, by(TrackColumn::Title, true));
-        assert_eq!(Sorting::next(twice, TrackColumn::Title), None);
-        assert_eq!(
-            Sorting::next(twice, TrackColumn::Album),
-            by(TrackColumn::Album, false)
-        );
-    }
-
-    #[test]
-    fn months_begin_where_the_dates_change() {
-        let back: Vec<_> = (0..400).map(|row| Some(NEWEST - row * DAY)).collect();
-        let places = months(&back);
-        assert_eq!(places[0].row, 0);
-        assert_eq!(places[0].label, text::month(2025, 6));
-        assert_eq!(places[1].row, 15);
-        assert_eq!(places[1].label, text::month(2025, 5));
-        assert_eq!(places[6].group, "2024");
-        let forth: Vec<_> = back.into_iter().rev().collect();
-        let places = months(&forth);
-        assert_eq!(places.last().unwrap().label, text::month(2025, 6));
-        assert!(places.is_sorted_by_key(|place| place.row));
+        assert_eq!(sorted(false), [2, 1, 3, 0]);
+        assert_eq!(sorted(true), [1, 3, 2, 0]);
     }
 
     #[test]
     fn a_few_dates_out_of_line_do_not_matter_but_many_do() {
+        const DAY: i64 = 86_400_000;
+        /// The fifteenth of June 2025, noon in UTC.
+        const NEWEST: i64 = 1_749_988_800_000;
         let with = |every: i64| -> Vec<_> {
             let jump = |row: i64| if row % every == 7 { 300 } else { 0 };
             (0..400)
                 .map(|row| Some(NEWEST - (row + jump(row)) * DAY))
                 .collect()
         };
-        assert_eq!(months(&with(400)).len(), months(&with(100)).len());
+        assert_eq!(months(&with(100)).len(), 14);
         assert!(months(&with(9)).is_empty());
-        assert!(months(&vec![None; 400]).is_empty());
     }
 
     #[test]

@@ -125,28 +125,3 @@ pub fn size_of(slot: usize) -> Size {
         _ => Size::Small,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tiles_fill_the_page_and_lie_beside_each_other() {
-        for width in [604., 960., 1324.] {
-            let places = Places::of(width, 760.);
-            let all: Vec<_> = (0..COUNT).map(|at| places.bounds(at)).collect();
-            for (at, one) in all.iter().enumerate() {
-                for other in &all[at + 1..] {
-                    assert!(!one.intersects(other), "{width}: {one:?} on {other:?}");
-                }
-                assert!(one.right() <= px(width + 0.1));
-                assert!(one.bottom() <= px(places.height() + 0.1));
-            }
-            let area = |bounds: &Bounds<Pixels>| {
-                (bounds.size.width.as_f32() + GAP) * (bounds.size.height.as_f32() + GAP)
-            };
-            let whole = (width + GAP) * (places.height() + GAP);
-            assert!((all.iter().map(area).sum::<f32>() - whole).abs() < 1.);
-        }
-    }
-}

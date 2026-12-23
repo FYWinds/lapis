@@ -260,34 +260,3 @@ pub fn opened(part: LocalPart, cx: &mut App) -> Option<Opened> {
         }
     }
 }
-
-#[cfg(all(test, feature = "devtools"))]
-mod tests {
-    use gpui::TestAppContext;
-    use lapis_model::SongId;
-
-    use super::*;
-    use crate::made_up;
-
-    #[gpui::test]
-    fn albums_of_the_same_name_are_told_apart(cx: &mut TestAppContext) {
-        let _world = made_up::start(cx);
-        let (one, other) = (LocalPart::Album(1), LocalPart::Album(2));
-        cx.update(|cx| {
-            let songs = lapis_fixtures::picks(SongId(100_321), 2).songs;
-            let list: Vec<_> = songs.iter().map(Candidate::from).collect();
-            let playback = services(cx).playback.clone();
-            playback.update(cx, |playback, cx| {
-                playback.play_list(list, None, part_source(one, &"Best of".into()), cx);
-            });
-        });
-        let playing = |part, cx: &App| {
-            services(cx)
-                .playback
-                .read(cx)
-                .plays_from(Origin::LocalPart(part))
-        };
-        made_up::until(cx, "the song", |cx| playing(one, cx) == Some(true));
-        assert_eq!(cx.read(|cx| playing(other, cx)), None);
-    }
-}

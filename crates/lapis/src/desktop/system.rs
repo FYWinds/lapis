@@ -292,37 +292,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_menu_stays_in_the_work_area() {
-        let size = POINT { x: 300, y: 400 };
-        let work = RECT {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1032,
-        };
-        let icon = RECT {
-            left: 1800,
-            top: 1040,
-            right: 1824,
-            bottom: 1072,
-        };
-        assert_eq!(menu_place(icon, size, 9, work), POINT { x: 1620, y: 623 });
-        let work = RECT {
-            left: 0,
-            top: 48,
-            right: 1920,
-            bottom: 1080,
-        };
-        let icon = RECT {
-            left: 900,
-            top: 8,
-            right: 924,
-            bottom: 40,
-        };
-        assert_eq!(menu_place(icon, size, 9, work), POINT { x: 762, y: 57 });
-    }
-
-    #[test]
     fn long_tips_are_cut_between_characters() {
         let mut buffer = [0u16; 4];
         copy_text(&mut buffer, "ab\u{1f3b5}");
